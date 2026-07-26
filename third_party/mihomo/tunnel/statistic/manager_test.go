@@ -1,0 +1,60 @@
+package statistic
+
+import (
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/common/atomic"
+	"github.com/metacubex/mihomo/common/utils"
+)
+
+func TestSnapshotWithRecentlyClosedRetainsThenExpiresShortLivedTracker(t *testing.T) {
+	manager := testManager()
+	now := time.Unix(1_700_000_000, 0)
+	info := &TrackerInfo{
+		UUID:          utils.NewUUIDV4(),
+		UploadTotal:   atomic.NewInt64(7),
+		DownloadTotal: atomic.NewInt64(11),
+		Start:         now.Add(-time.Second),
+	}
+	manager.rememberClosed(info.UUID.String(), info, now)
+
+	retained := manager.snapshotWithRecentlyClosed(5*time.Second, now.Add(4*time.Second))
+	if len(retained.Connections) != 1 || retained.Connections[0] != info {
+		t.Fatalf("recently closed snapshot = %#v, want retained tracker", retained.Connections)
+	}
+
+	expired := manager.snapshotWithRecentlyClosed(5*time.Second, now.Add(6*time.Second))
+	if len(expired.Connections) != 0 {
+		t.Fatalf("expired recently closed snapshot = %#v, want empty", expired.Connections)
+	}
+}
+
+func TestResetRecentlyClosedFencesTheNextEmbeddedRuntime(t *testing.T) {
+	manager := testManager()
+	now := time.Unix(1_700_000_000, 0)
+	info := &TrackerInfo{
+		UUID:          utils.NewUUIDV4(),
+		UploadTotal:   atomic.NewInt64(0),
+		DownloadTotal: atomic.NewInt64(0),
+		Start:         now,
+	}
+	manager.rememberClosed(info.UUID.String(), info, now)
+
+	manager.ResetRecentlyClosed()
+
+	if got := manager.snapshotWithRecentlyClosed(5*time.Second, now); len(got.Connections) != 0 {
+		t.Fatalf("reset recently closed snapshot = %#v, want empty", got.Connections)
+	}
+}
+
+func testManager() *Manager {
+	return &Manager{
+		uploadTemp:    atomic.NewInt64(0),
+		downloadTemp:  atomic.NewInt64(0),
+		uploadBlip:    atomic.NewInt64(0),
+		downloadBlip:  atomic.NewInt64(0),
+		uploadTotal:   atomic.NewInt64(0),
+		downloadTotal: atomic.NewInt64(0),
+	}
+}
