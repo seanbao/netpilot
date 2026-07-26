@@ -1,0 +1,311 @@
+{
+  "profile": "../mihomo/realistic.yaml",
+  "scenarios": [
+    {
+      "name": "direct-fails-proxy-group-succeeds",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "direct" },
+          { "type": "proxy_group", "name": "Proxy" }
+        ],
+        "strategy": "manual_order",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "direct-fallback-proxy",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "docs.example.net",
+          "candidate_paths": [
+            { "type": "direct" },
+            { "type": "proxy_group", "name": "Proxy" }
+          ],
+          "strategy": "manual_order"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "docs.example.net",
+          "path": { "type": "direct" },
+          "success": false,
+          "failure_reason": "runtime connection closed without downstream traffic"
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "docs.example.net",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": true,
+          "latency_ms": 86,
+          "throughput_bps": 8000000
+        }
+      ],
+      "expected_selected_path": { "type": "proxy_group", "name": "Proxy" }
+    },
+    {
+      "name": "cn-site-latency-prefers-direct",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "direct" },
+          { "type": "proxy_group", "name": "Proxy" }
+        ],
+        "strategy": "latency_first",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "cn-example-fallback",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "bank.example.cn",
+          "candidate_paths": [
+            { "type": "direct" },
+            { "type": "proxy_group", "name": "Proxy" }
+          ],
+          "strategy": "latency_first"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "bank.example.cn",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": false,
+          "failure_reason": "runtime connection closed without downstream traffic"
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "bank.example.cn",
+          "path": { "type": "direct" },
+          "success": true,
+          "latency_ms": 18,
+          "throughput_bps": 6000000
+        }
+      ],
+      "expected_selected_path": { "type": "direct" }
+    },
+    {
+      "name": "proxy-group-fails-next-proxy-group-succeeds",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "proxy_group", "name": "OpenAI" },
+          { "type": "proxy_group", "name": "Proxy" },
+          { "type": "direct" }
+        ],
+        "strategy": "manual_order",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "proxy-group-to-proxy-group",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "vendor-api.example",
+          "candidate_paths": [
+            { "type": "proxy_group", "name": "OpenAI" },
+            { "type": "proxy_group", "name": "Proxy" },
+            { "type": "direct" }
+          ],
+          "strategy": "manual_order"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "vendor-api.example",
+          "path": { "type": "proxy_group", "name": "OpenAI" },
+          "success": false,
+          "failure_reason": "probe timeout"
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "vendor-api.example",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": true,
+          "latency_ms": 75,
+          "throughput_bps": 9000000
+        }
+      ],
+      "expected_selected_path": { "type": "proxy_group", "name": "Proxy" }
+    },
+    {
+      "name": "proxy-group-fails-direct-succeeds",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "proxy_group", "name": "Proxy" },
+          { "type": "direct" }
+        ],
+        "strategy": "manual_order",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "proxy-fallback-direct",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "direct-fallback.example",
+          "candidate_paths": [
+            { "type": "proxy_group", "name": "Proxy" },
+            { "type": "direct" }
+          ],
+          "strategy": "manual_order"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "direct-fallback.example",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": false,
+          "failure_reason": "probe timeout"
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "direct-fallback.example",
+          "path": { "type": "direct" },
+          "success": true,
+          "latency_ms": 24,
+          "throughput_bps": 7000000
+        }
+      ],
+      "expected_selected_path": { "type": "direct" }
+    },
+    {
+      "name": "openai-latency-prefers-openai-group",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "proxy_group", "name": "OpenAI" },
+          { "type": "proxy_group", "name": "Proxy" },
+          { "type": "direct" }
+        ],
+        "strategy": "latency_first",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "openai-latency",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "api.openai.com",
+          "candidate_paths": [
+            { "type": "proxy_group", "name": "OpenAI" },
+            { "type": "proxy_group", "name": "Proxy" },
+            { "type": "direct" }
+          ],
+          "strategy": "latency_first"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "api.openai.com",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": true,
+          "latency_ms": 160
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "api.openai.com",
+          "path": { "type": "proxy_group", "name": "OpenAI" },
+          "success": true,
+          "latency_ms": 42
+        }
+      ],
+      "expected_selected_path": { "type": "proxy_group", "name": "OpenAI" }
+    },
+    {
+      "name": "download-bandwidth-prefers-hysteria2-node",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "proxy_group", "name": "Auto" },
+          { "type": "node", "name": "香港 VPS Hysteria2" },
+          { "type": "node", "name": "tokyo-hysteria2" }
+        ],
+        "strategy": "bandwidth_first",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "download-bandwidth",
+          "enabled": true,
+          "kind": "DOMAIN-SUFFIX",
+          "value": "download.example",
+          "candidate_paths": [
+            { "type": "proxy_group", "name": "Auto" },
+            { "type": "node", "name": "香港 VPS Hysteria2" },
+            { "type": "node", "name": "tokyo-hysteria2" }
+          ],
+          "strategy": "bandwidth_first"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN-SUFFIX",
+          "match_value": "download.example",
+          "path": { "type": "node", "name": "tokyo-hysteria2" },
+          "success": true,
+          "latency_ms": 90,
+          "throughput_bps": 12000000
+        },
+        {
+          "match_kind": "DOMAIN-SUFFIX",
+          "match_value": "download.example",
+          "path": { "type": "node", "name": "香港 VPS Hysteria2" },
+          "success": true,
+          "latency_ms": 110,
+          "throughput_bps": 52000000
+        }
+      ],
+      "expected_selected_path": { "type": "node", "name": "香港 VPS Hysteria2" }
+    },
+    {
+      "name": "sticky-initial-cache-prefers-healthiest-path",
+      "runtime_policy": {
+        "enabled": true,
+        "candidate_paths": [
+          { "type": "direct" },
+          { "type": "proxy_group", "name": "Proxy" }
+        ],
+        "strategy": "sticky",
+        "cache_ttl_seconds": 604800
+      },
+      "rule_overlays": [
+        {
+          "id": "sticky-route",
+          "enabled": true,
+          "kind": "DOMAIN",
+          "value": "sticky.example",
+          "candidate_paths": [
+            { "type": "direct" },
+            { "type": "proxy_group", "name": "Proxy" }
+          ],
+          "strategy": "sticky"
+        }
+      ],
+      "metric_samples": [
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "sticky.example",
+          "path": { "type": "direct" },
+          "success": true,
+          "latency_ms": 220
+        },
+        {
+          "match_kind": "DOMAIN",
+          "match_value": "sticky.example",
+          "path": { "type": "proxy_group", "name": "Proxy" },
+          "success": true,
+          "latency_ms": 35
+        }
+      ],
+      "expected_selected_path": { "type": "proxy_group", "name": "Proxy" }
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+package routing
+
+import "errors"
+
+const (
+	RoutePlanSchemaVersion uint32 = 1
+	MaxRoutePlanCandidates        = 8
+	MaxRoutePlanBytes             = 256 * 1024
+	MaxRouteMatchTextBytes        = 2_048
+	MaxHealthThroughputBPS        = 1 << 50
+)
+
+var (
+	ErrInvalidRankInput = errors.New("adaptive routing: Rank input is invalid")
+	ErrRankFence        = errors.New("adaptive routing: Rank input fence mismatch")
+	ErrNoEligiblePath   = errors.New("adaptive routing: no eligible path")
+	ErrInvalidRoutePlan = errors.New("adaptive routing: RoutePlan is invalid")
+)
+
+type RouteMatchKey struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+type FlowContext struct {
+	AllowedPaths   []BoundPathRef `json:"allowed_paths"`
+	ForbiddenPaths []BoundPathRef `json:"forbidden_paths"`
+	MatchKey       RouteMatchKey  `json:"match_key"`
+	RequireIPv4    bool           `json:"require_ipv4"`
+	RequireIPv6    bool           `json:"require_ipv6"`
+}
+
+type NetworkTransport string
+
+const (
+	NetworkTransportWiFi     NetworkTransport = "wifi"
+	NetworkTransportEthernet NetworkTransport = "ethernet"
+	NetworkTransportCellular NetworkTransport = "cellular"
+	NetworkTransportOther    NetworkTransport = "other"
+)
+
+type NetworkContext struct {
+	AndroidNetworkGeneration uint64           `json:"android_network_generation"`
+	DNSEpoch                 uint64           `json:"dns_epoch"`
+	Generation               uint64           `json:"generation"`
+	IPv4Available            bool             `json:"ipv4_available"`
+	IPv6Available            bool             `json:"ipv6_available"`
+	Metered                  bool             `json:"metered"`
+	OpaqueID                 string           `json:"opaque_context_id"`
+	PolicySHA256             string           `json:"policy_sha256"`
+	ProfileContentSHA256     string           `json:"profile_content_sha256"`
+	RouteEpoch               uint64           `json:"route_epoch"`
+	Transport                NetworkTransport `json:"transport"`
+}
+
+type PathHealthState string
+
+const (
+	PathHealthUnknown     PathHealthState = "unknown"
+	PathHealthWarming     PathHealthState = "warming"
+	PathHealthHealthy     PathHealthState = "healthy"
+	PathHealthDegraded    PathHealthState = "degraded"
+	PathHealthUnhealthy   PathHealthState = "unhealthy"
+	PathHealthQuarantined PathHealthState = "quarantined"
+)
+
+type PathHealth struct {
+	AvailabilityConfidenceBPS uint16          `json:"availability_confidence_bps"`
+	CircuitOpenUntilUnixMS    int64           `json:"circuit_open_until_unix_ms"`
+	ConnectLatencyP50MS       uint32          `json:"connect_latency_p50_ms"`
+	ConnectLatencyP95MS       uint32          `json:"connect_latency_p95_ms"`
+	ConsecutiveFailures       uint16          `json:"consecutive_failures"`
+	ContextID                 string          `json:"context_id"`
+	EvidenceCount             uint32          `json:"evidence_count"`
+	JitterMS                  uint32          `json:"jitter_ms"`
+	LastObservedUnixMS        int64           `json:"last_observed_unix_ms"`
+	LossRateBPS               uint16          `json:"loss_rate_bps"`
+	MeteredCostBPS            uint16          `json:"metered_cost_bps"`
+	Path                      BoundPathRef    `json:"path"`
+	State                     PathHealthState `json:"state"`
+	ThroughputEWMABPS         uint64          `json:"throughput_ewma_bps"`
+}
+
+type PathHealthSnapshot struct {
+	ContextID        string       `json:"context_id"`
+	ObservedAtUnixMS int64        `json:"observed_at_unix_ms"`
+	Paths            []PathHealth `json:"paths"`
+}
+
+type RoutePlanReasonCode string
+
+const (
+	RoutePlanReasonFixedPath          RoutePlanReasonCode = "fixed_path"
+	RoutePlanReasonOnlyEligible       RoutePlanReasonCode = "only_eligible_path"
+	RoutePlanReasonWeightedScore      RoutePlanReasonCode = "highest_weighted_score"
+	RoutePlanReasonPreferenceTieBreak RoutePlanReasonCode = "preference_tie_break"
+	RoutePlanReasonPreviousHysteresis RoutePlanReasonCode = "previous_plan_hysteresis"
+)
+
+type RoutePlan struct {
+	ConfidenceBPS          uint16              `json:"confidence_bps"`
+	EligibleCandidateCount uint16              `json:"eligible_candidate_count"`
+	Generation             uint64              `json:"generation"`
+	GraphGeneration        uint64              `json:"graph_generation"`
+	GraphSHA256            string              `json:"graph_sha256"`
+	HedgeDelayMS           uint32              `json:"hedge_delay_ms"`
+	MatchKey               RouteMatchKey       `json:"match_key"`
+	NetworkContextID       string              `json:"network_context_id"`
+	OrderedCandidates      []BoundPathRef      `json:"ordered_candidates"`
+	PolicySHA256           string              `json:"policy_sha256"`
+	Primary                BoundPathRef        `json:"primary"`
+	ReasonCode             RoutePlanReasonCode `json:"reason_code"`
+	SchemaVersion          uint32              `json:"schema_version"`
+	Secondary              *BoundPathRef       `json:"secondary,omitempty"`
+	ValidUntilUnixMS       int64               `json:"valid_until_unix_ms"`
+}
+
+// PreparedRankContext is the immutable, validated part of RankInput. Profile
+// parsing, canonical validation, SHA-256, and path indexes are performed once
+// when a Core snapshot changes, never on the per-flow Rank fast path.
+// Unexported fields prevent platform adapters from inventing a prepared value.
+type PreparedRankContext struct {
+	allowed      []BoundPathRef
+	forbidden    map[pathIdentity]struct{}
+	graph        PathGraph
+	graphPaths   map[pathIdentity]struct{}
+	graphSHA256  string
+	policy       CanonicalPolicySpec
+	policySHA256 string
+	preference   map[pathIdentity]int
+	ready        bool
+}
+
+type RankInput struct {
+	Flow              FlowContext
+	Health            PathHealthSnapshot
+	Network           NetworkContext
+	NowUnixMS         int64
+	PlanGeneration    uint64
+	Prepared          PreparedRankContext
+	PreviousRoutePlan *RoutePlan
+}
