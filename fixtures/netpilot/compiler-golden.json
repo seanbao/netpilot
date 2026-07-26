@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "source": "../mihomo/realistic.yaml",
+  "profile_id": "profile_6696bc24acadefc2",
+  "targets": {
+    "mihomo": {
+      "format": "yaml",
+      "output_sha256": "8e8f98082bf3c45b64f42974bd335a289228135095ea42525521b0ef853797d9",
+      "warning_count": 0
+    }
+  }
+}
