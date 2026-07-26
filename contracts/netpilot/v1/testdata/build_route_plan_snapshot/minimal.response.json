@@ -1,0 +1,28 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "buildRoutePlanSnapshot": {
+      "androidNetworkGeneration": "7",
+      "canonicalSnapshotJson": "e30=",
+      "contentSha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "droppedPlanCount": 0,
+      "generation": "9",
+      "graphGeneration": "9",
+      "graphSha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "networkContextId": "network:11111111111111111111111111111111",
+      "networkGeneration": "3",
+      "planCount": 1,
+      "policySha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "profileId": "profile-home",
+      "schemaVersion": 1,
+      "sourcePlanCount": 1,
+      "sourceStateVersion": {
+        "generation": "9",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-build-route-plan-snapshot-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

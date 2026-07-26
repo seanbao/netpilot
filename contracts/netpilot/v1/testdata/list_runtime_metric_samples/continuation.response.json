@@ -1,0 +1,75 @@
+{
+  "completedUnixMs": "1735689600002",
+  "execute": {
+    "listRuntimeMetricSamples": {
+      "matchedTotal": 2,
+      "owner": {
+        "profileId": "profile-runtime-metrics",
+        "tunnelArtifact": {
+          "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "smartRouting": false,
+          "sourceStateVersion": {
+            "generation": "7",
+            "lineage": "s1:33333333333333333333333333333333"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "5",
+            "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "revision": "9",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "samples": [
+        {
+          "id": "metric-runtime-stable",
+          "matchKind": "DOMAIN",
+          "matchValue": "www.baidu.com",
+          "path": {
+            "type": "PATH_TYPE_DIRECT"
+          },
+          "profileId": "profile-runtime-metrics",
+          "provenance": {
+            "producer": {
+              "generation": "10",
+              "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+              "opaqueId": "rm1:44444444444444444444444444444444"
+            },
+            "profileId": "profile-runtime-metrics",
+            "tunnelArtifact": {
+              "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "smartRouting": false,
+              "sourceStateVersion": {
+                "generation": "7",
+                "lineage": "s1:33333333333333333333333333333333"
+              }
+            },
+            "tunnelSession": {
+              "ref": {
+                "generation": "5",
+                "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+              },
+              "revision": "9",
+              "updatedUnixMs": "1735689599000"
+            }
+          },
+          "recordedUnixSeconds": "1735689598",
+          "success": false
+        }
+      ],
+      "snapshotId": "rms1_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "snapshotUnixMs": "1735689600000",
+      "sourceRetentionSaturated": false,
+      "sourceTotal": 3,
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:33333333333333333333333333333333"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-metric-samples-continuation",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

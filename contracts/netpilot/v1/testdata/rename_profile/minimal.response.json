@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600004",
+  "execute": {
+    "renameProfile": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:33333333333333333333333333333333",
+          "operation": "OPERATION_RENAME_PROFILE",
+          "payloadFingerprint": "sha256:54c161b7efa99d7005a666e7853a9b36e9b83a3dc4dd84bd3c1df71dc105954f"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "8",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600004"
+      },
+      "profileId": "profile-saved"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-rename-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

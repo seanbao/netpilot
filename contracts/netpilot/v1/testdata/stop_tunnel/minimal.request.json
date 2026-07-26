@@ -1,0 +1,30 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "stopTunnel": {
+      "expectedHostStateVersion": {
+        "generation": "13",
+        "lineage": "h1:11111111111111111111111111111111"
+      },
+      "expectedTunnel": {
+        "ref": {
+          "generation": "4",
+          "opaqueId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "revision": "9",
+        "updatedUnixMs": "1735689599000"
+      },
+      "reason": "TUNNEL_STOP_REASON_USER"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:51111111111111111111111111111111",
+    "operation": "OPERATION_STOP_TUNNEL",
+    "payloadFingerprint": "sha256:7265cae8401cc060dd81279434ff70018439bb061edd172974471cfdc7630446"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-stop-tunnel-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

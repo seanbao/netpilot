@@ -1,0 +1,82 @@
+{
+  "completedUnixMs": "1735689600002",
+  "execute": {
+    "listRuntimeObservations": {
+      "matchedTotal": 2,
+      "observations": [
+        {
+          "chain": [
+            "DIRECT"
+          ],
+          "createdUnixSeconds": "1735689580",
+          "destination": "110.242.68.66:443",
+          "downloadBytes": "4096",
+          "host": "www.baidu.com",
+          "id": "observation-runtime-continuation",
+          "observedUnixSeconds": "1735689588",
+          "outbound": "DIRECT",
+          "outboundType": "direct",
+          "profileId": "profile-runtime-observations",
+          "provenance": {
+            "producer": {
+              "generation": "2",
+              "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+              "opaqueId": "rm1:55555555555555555555555555555555"
+            },
+            "profileId": "profile-runtime-observations",
+            "tunnelArtifact": {
+              "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "smartRouting": false,
+              "sourceStateVersion": {
+                "generation": "7",
+                "lineage": "s1:33333333333333333333333333333333"
+              }
+            },
+            "tunnelSession": {
+              "ref": {
+                "generation": "5",
+                "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+              },
+              "revision": "9",
+              "updatedUnixMs": "1735689599000"
+            }
+          },
+          "rule": "DOMAIN-SUFFIX,baidu.com",
+          "state": "closed",
+          "suspect": true,
+          "uploadBytes": "1536"
+        }
+      ],
+      "owner": {
+        "profileId": "profile-runtime-observations",
+        "tunnelArtifact": {
+          "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "smartRouting": false,
+          "sourceStateVersion": {
+            "generation": "7",
+            "lineage": "s1:33333333333333333333333333333333"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "5",
+            "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "revision": "9",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "snapshotId": "ros1_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "snapshotUnixMs": "1735689600000",
+      "sourceRetentionSaturated": false,
+      "sourceTotal": 3,
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:33333333333333333333333333333333"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-observations-continuation",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

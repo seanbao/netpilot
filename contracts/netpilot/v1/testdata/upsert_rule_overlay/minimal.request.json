@@ -1,0 +1,34 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "upsertRuleOverlay": {
+      "create": {
+        "cacheTtlSeconds": "604800",
+        "candidatePaths": [
+          {
+            "type": "PATH_TYPE_DIRECT"
+          }
+        ],
+        "enabled": true,
+        "fixedPath": {
+          "type": "PATH_TYPE_DIRECT"
+        },
+        "kind": "RUNTIME_MATCH_KIND_DOMAIN_SUFFIX",
+        "name": "Example",
+        "strategy": "RUNTIME_STRATEGY_MANUAL_ORDER",
+        "value": "example.com"
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:33333333333333333333333333333333",
+    "operation": "OPERATION_UPSERT_RULE_OVERLAY",
+    "payloadFingerprint": "sha256:30437dadad5e8403b579c3542457f2a87fd117bc8f752acf7d1923a34f85f990"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-upsert-rule-overlay-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

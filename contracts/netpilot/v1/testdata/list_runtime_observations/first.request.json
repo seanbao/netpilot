@@ -1,0 +1,36 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "listRuntimeObservations": {
+      "start": {
+        "minimumStateVersion": {
+          "generation": "7",
+          "lineage": "s1:33333333333333333333333333333333"
+        },
+        "owner": {
+          "profileId": "profile-runtime-observations",
+          "tunnelArtifact": {
+            "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "smartRouting": false,
+            "sourceStateVersion": {
+              "generation": "7",
+              "lineage": "s1:33333333333333333333333333333333"
+            }
+          },
+          "tunnelSession": {
+            "ref": {
+              "generation": "5",
+              "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+            },
+            "revision": "9",
+            "updatedUnixMs": "1735689599000"
+          }
+        },
+        "pageSize": 1
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-observations-first",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

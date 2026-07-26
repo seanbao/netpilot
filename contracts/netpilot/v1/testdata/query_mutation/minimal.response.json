@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600006",
+  "execute": {
+    "queryMutation": {
+      "committedProfileId": "profile-home",
+      "receipt": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:11111111111111111111111111111111",
+          "operation": "OPERATION_SAVE_PROFILE",
+          "payloadFingerprint": "sha256:3cd9cfd799946f58e9a42916a976909a88ae2b0160cd8498327b0db58f73bb6b"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "6",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600002"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-query-mutation-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

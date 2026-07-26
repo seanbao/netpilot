@@ -1,0 +1,36 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "renameProfile": {
+      "owner": {
+        "catalogActiveProfileId": "profile-saved",
+        "catalogStateVersion": {
+          "generation": "7",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "summary": {
+          "active": true,
+          "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+          "contentSizeBytes": "22",
+          "engine": "mihomo",
+          "id": "profile-saved",
+          "importedUnixSeconds": "1735689600",
+          "sourceName": "saved.yaml",
+          "updatedUnixSeconds": "1735689600"
+        }
+      },
+      "profileId": "profile-saved",
+      "sourceName": "renamed.yaml"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:33333333333333333333333333333333",
+    "operation": "OPERATION_RENAME_PROFILE",
+    "payloadFingerprint": "sha256:54c161b7efa99d7005a666e7853a9b36e9b83a3dc4dd84bd3c1df71dc105954f"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-rename-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,14 @@
+{
+  "completedUnixMs": "1735689600013",
+  "execute": {
+    "getNotificationPermissionStatus": {
+      "granted": false,
+      "permanentlyDenied": true,
+      "requested": true,
+      "required": true
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-notification-permission-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

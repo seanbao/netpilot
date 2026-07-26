@@ -1,0 +1,19 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "reconcileExpiredDecisionCaches": {
+      "changed": true,
+      "committedUnixSeconds": "1735689600",
+      "expiredDecisionCount": 2,
+      "nextDecisionExpiryUnixSeconds": "1735693200",
+      "profileId": "profile-home",
+      "stateVersion": {
+        "generation": "9",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-reconcile-expired-decision-caches-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,96 @@
+{
+  "completedUnixMs": "1735689600009",
+  "execute": {
+    "getTunnelStatus": {
+      "lifecycle": {
+        "artifactApply": {
+          "appliedArtifact": {
+            "configSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "smartRouting": true,
+            "sourceStateVersion": {
+              "generation": "41",
+              "lineage": "s1:11111111111111111111111111111111"
+            }
+          },
+          "appliedCoreStateVersion": {
+            "generation": "41",
+            "lineage": "s1:11111111111111111111111111111111"
+          },
+          "desiredArtifact": {
+            "configSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "smartRouting": true,
+            "sourceStateVersion": {
+              "generation": "41",
+              "lineage": "s1:11111111111111111111111111111111"
+            }
+          },
+          "recoveryRequired": false,
+          "state": "TUNNEL_ARTIFACT_APPLY_STATE_APPLIED",
+          "targetCoreStateVersion": {
+            "generation": "41",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "hostStateVersion": {
+          "generation": "41",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "profileId": "profile-home",
+        "session": {
+          "session": {
+            "ref": {
+              "generation": "9",
+              "opaqueId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "revision": "3",
+            "updatedUnixMs": "1735689599900"
+          }
+        },
+        "state": "TUNNEL_LIFECYCLE_STATE_RUNNING"
+      },
+      "runtime": {
+        "activeElapsedMs": "1200",
+        "activeSinceUnixMs": "1735689598800",
+        "controlEndpoint": {
+          "host": "127.0.0.1",
+          "port": 39100
+        },
+        "controlEndpointActive": true,
+        "events": [
+          {
+            "detail": "VPN running",
+            "kind": "TUNNEL_RUNTIME_EVENT_KIND_LIFECYCLE_CHANGED",
+            "lifecycleState": "TUNNEL_LIFECYCLE_STATE_RUNNING",
+            "observedUnixMs": "1735689600000"
+          }
+        ],
+        "hostRuntimeActive": true,
+        "ingressActive": true,
+        "monitor": {
+          "connectionState": "RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED",
+          "droppedEventBatches": "0",
+          "eventCount": "12",
+          "lastError": "",
+          "metricReports": "2",
+          "metricSamplesReported": "4",
+          "observationReports": "3",
+          "observationsReported": "6",
+          "pendingEventBatches": "0",
+          "probeQueued": "2",
+          "probeRun": "1",
+          "reportFailures": "0",
+          "skippedEventCount": "1",
+          "successfulMetricSamplesSkipped": "7"
+        },
+        "nativeOwnerConfirmed": true,
+        "observedUnixMs": "1735689600000",
+        "transition": {
+          "phase": "TUNNEL_TRANSITION_PHASE_IDLE"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-tunnel-status-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,19 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "deleteRuleOverlay": {
+      "profileId": "profile-home",
+      "ruleId": "rule-example"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:44444444444444444444444444444444",
+    "operation": "OPERATION_DELETE_RULE_OVERLAY",
+    "payloadFingerprint": "sha256:d654f68e6d36a9ba2790f645b4495315542cde846893f874750d930104a63fb7"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-delete-rule-overlay-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

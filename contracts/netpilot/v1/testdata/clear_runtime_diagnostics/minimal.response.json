@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "clearRuntimeDiagnostics": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:77777777777777777777777777777777",
+          "operation": "OPERATION_CLEAR_RUNTIME_DIAGNOSTICS",
+          "payloadFingerprint": "sha256:1af21c45b620219f8dbca3d559bd3d2cb1d1f6137b7f5692423c984a1255bd25"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "14",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600016"
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-clear-runtime-diagnostics-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

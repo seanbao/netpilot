@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600002",
+  "execute": {
+    "saveProfile": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:11111111111111111111111111111111",
+          "operation": "OPERATION_SAVE_PROFILE",
+          "payloadFingerprint": "sha256:ae71bc3d6e264ee4de870b8a66b5f0ae91346f970c57c9db26b2858b348cb914"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "6",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600002"
+      },
+      "profileId": "profile-saved"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-save-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

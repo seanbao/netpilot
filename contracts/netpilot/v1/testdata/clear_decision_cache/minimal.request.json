@@ -1,0 +1,22 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "clearDecisionCache": {
+      "match": {
+        "matchKind": "RUNTIME_MATCH_KIND_DOMAIN",
+        "matchValue": "example.com"
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:55555555555555555555555555555555",
+    "operation": "OPERATION_CLEAR_DECISION_CACHE",
+    "payloadFingerprint": "sha256:b6795136cea117b90b569b0b645815c5271f059707ab0ba4f94ef7ae20f06cad"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-clear-decision-cache-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

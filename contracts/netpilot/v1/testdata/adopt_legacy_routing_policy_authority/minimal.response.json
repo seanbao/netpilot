@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600011",
+  "execute": {
+    "adoptLegacyRoutingPolicyAuthority": {
+      "adoptionWitnessSha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:32323232323232323232323232323232",
+          "operation": "OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY",
+          "payloadFingerprint": "sha256:58611d6538579885cf442557bd075927dc435738a577e6c37256e746b6d82b64"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "8",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600011"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-adopt-legacy-routing-policy-authority-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

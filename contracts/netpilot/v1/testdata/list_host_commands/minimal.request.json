@@ -1,0 +1,17 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "listHostCommands": {
+      "pageSize": 64,
+      "states": [
+        "MUTATION_STATE_RESERVED",
+        "MUTATION_STATE_RUNNING",
+        "MUTATION_STATE_COMMITTED",
+        "MUTATION_STATE_REJECTED_TERMINAL"
+      ]
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-host-commands-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

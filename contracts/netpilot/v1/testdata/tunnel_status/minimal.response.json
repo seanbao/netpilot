@@ -1,0 +1,34 @@
+{
+  "completedUnixMs": "1735689600008",
+  "execute": {
+    "getTunnelStatus": {
+      "lifecycle": {
+        "artifactApply": {
+          "recoveryRequired": false,
+          "state": "TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED"
+        },
+        "hostStateVersion": {
+          "generation": "1",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "session": {
+          "absent": true
+        },
+        "state": "TUNNEL_LIFECYCLE_STATE_STOPPED"
+      },
+      "runtime": {
+        "controlEndpointActive": false,
+        "hostRuntimeActive": false,
+        "ingressActive": false,
+        "nativeOwnerConfirmed": false,
+        "observedUnixMs": "1735689600008",
+        "transition": {
+          "phase": "TUNNEL_TRANSITION_PHASE_IDLE"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-tunnel-status-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

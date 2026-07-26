@@ -1,0 +1,15 @@
+{
+  "completedUnixMs": "1735689600004",
+  "execute": {
+    "listProfiles": {
+      "profiles": [],
+      "stateVersion": {
+        "generation": "1",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-profiles-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

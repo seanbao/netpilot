@@ -1,0 +1,55 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "reportMetricSamples": {
+      "evidenceBatchId": "batch-metric-0001",
+      "metricSampleLimit": 1,
+      "observationLimit": 1,
+      "profileId": "profile-home",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "samples": [
+        {
+          "attemptSource": "FLOW_ATTEMPT_SOURCE_PASSIVE",
+          "id": "metric-connection-0001",
+          "latencyMs": "42",
+          "matchKind": "DOMAIN",
+          "matchValue": "example.com",
+          "networkContextId": "context:11111111111111111111111111111111",
+          "path": {
+            "type": "PATH_TYPE_DIRECT"
+          },
+          "profileId": "profile-home",
+          "recordedUnixSeconds": "1735689600",
+          "routePlanGeneration": "9",
+          "success": true
+        }
+      ]
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-metric-samples-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

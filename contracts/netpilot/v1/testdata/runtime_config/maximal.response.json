@@ -1,0 +1,260 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "getRuntimeConfig": {
+      "availablePaths": [
+        {
+          "type": "PATH_TYPE_DIRECT"
+        },
+        {
+          "name": "AUTO",
+          "type": "PATH_TYPE_PROXY_GROUP"
+        }
+      ],
+      "changeHistory": [
+        {
+          "action": "update",
+          "createdUnixSeconds": "1735689500",
+          "id": "change-1",
+          "kind": "runtime_policy",
+          "matchKind": "DOMAIN",
+          "matchValue": "example.com",
+          "previousDecisionCache": {
+            "id": "cache-before",
+            "matchKind": "DOMAIN",
+            "matchValue": "example.com",
+            "profileId": "profile-home",
+            "selectedPath": {
+              "type": "PATH_TYPE_DIRECT"
+            },
+            "strategy": "RUNTIME_STRATEGY_BALANCED"
+          },
+          "previousMetricSamples": [
+            {
+              "matchKind": "DOMAIN",
+              "matchValue": "example.com",
+              "path": {
+                "type": "PATH_TYPE_DIRECT"
+              },
+              "profileId": "profile-home",
+              "provenance": {
+                "producer": {
+                  "generation": "1",
+                  "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+                  "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "profileId": "profile-home",
+                "tunnelArtifact": {
+                  "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "smartRouting": true,
+                  "sourceStateVersion": {
+                    "generation": "8",
+                    "lineage": "s1:11111111111111111111111111111111"
+                  }
+                },
+                "tunnelSession": {
+                  "ref": {
+                    "generation": "7",
+                    "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "revision": "3",
+                  "updatedUnixMs": "1735689490000"
+                }
+              },
+              "recordedUnixSeconds": "1735689400",
+              "success": true
+            }
+          ],
+          "previousRuleOverlay": {
+            "enabled": true,
+            "id": "rule-before",
+            "kind": "DOMAIN_SUFFIX",
+            "profileId": "profile-home",
+            "strategy": "RUNTIME_STRATEGY_MANUAL_ORDER",
+            "value": "example.com"
+          },
+          "previousRuntimePolicy": {
+            "candidatePaths": [
+              {
+                "type": "PATH_TYPE_DIRECT"
+              }
+            ],
+            "enabled": true,
+            "profileId": "profile-home",
+            "strategy": "RUNTIME_STRATEGY_BALANCED"
+          },
+          "profileId": "profile-home",
+          "rollbackAction": "restore_policy",
+          "selectedPath": "AUTO",
+          "summary": "strategy=sticky",
+          "targetId": "profile-home"
+        }
+      ],
+      "changeHistoryTotal": 1,
+      "decisionCache": [
+        {
+          "confidence": 0.95,
+          "createdUnixSeconds": "1735689300",
+          "expiresUnixSeconds": "1736294100",
+          "id": "cache-1",
+          "lastSampleUnixSeconds": "1735689500",
+          "latencyMs": "42",
+          "matchKind": "DOMAIN",
+          "matchValue": "example.com",
+          "profileId": "profile-home",
+          "reason": "lowest measured latency",
+          "sampleCount": 5,
+          "selectedPath": {
+            "name": "AUTO",
+            "type": "PATH_TYPE_PROXY_GROUP"
+          },
+          "source": "runtime",
+          "strategy": "RUNTIME_STRATEGY_LATENCY_FIRST",
+          "successRate": 1.0,
+          "throughputBps": "12000000",
+          "updatedUnixSeconds": "1735689500"
+        }
+      ],
+      "metricSampleTotal": 1,
+      "metricSamples": [
+        {
+          "latencyMs": "42",
+          "matchKind": "DOMAIN",
+          "matchValue": "example.com",
+          "path": {
+            "name": "AUTO",
+            "type": "PATH_TYPE_PROXY_GROUP"
+          },
+          "profileId": "profile-home",
+          "provenance": {
+            "producer": {
+              "generation": "1",
+              "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+              "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profileId": "profile-home",
+            "tunnelArtifact": {
+              "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "smartRouting": true,
+              "sourceStateVersion": {
+                "generation": "8",
+                "lineage": "s1:11111111111111111111111111111111"
+              }
+            },
+            "tunnelSession": {
+              "ref": {
+                "generation": "7",
+                "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": "3",
+              "updatedUnixMs": "1735689490000"
+            }
+          },
+          "recordedUnixSeconds": "1735689500",
+          "success": true,
+          "throughputBps": "12000000",
+          "transferBytes": "4096"
+        }
+      ],
+      "observationTotal": 1,
+      "observations": [
+        {
+          "chain": [
+            "AUTO",
+            "node-a"
+          ],
+          "closedUnixSeconds": "1735689500",
+          "createdUnixSeconds": "1735689490",
+          "destination": "example.com:443",
+          "downloadBytes": "8192",
+          "host": "example.com",
+          "id": "observation-1",
+          "observedUnixSeconds": "1735689500",
+          "outbound": "AUTO",
+          "outboundType": "selector",
+          "profileId": "profile-home",
+          "provenance": {
+            "producer": {
+              "generation": "1",
+              "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+              "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profileId": "profile-home",
+            "tunnelArtifact": {
+              "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "smartRouting": true,
+              "sourceStateVersion": {
+                "generation": "8",
+                "lineage": "s1:11111111111111111111111111111111"
+              }
+            },
+            "tunnelSession": {
+              "ref": {
+                "generation": "7",
+                "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": "3",
+              "updatedUnixMs": "1735689490000"
+            }
+          },
+          "reason": "",
+          "rule": "MATCH",
+          "state": "closed",
+          "uploadBytes": "2048"
+        }
+      ],
+      "profileId": "profile-home",
+      "ruleOverlays": [
+        {
+          "cacheTtlSeconds": "604800",
+          "candidatePaths": [
+            {
+              "name": "AUTO",
+              "type": "PATH_TYPE_PROXY_GROUP"
+            }
+          ],
+          "createdUnixSeconds": "1735689400",
+          "enabled": true,
+          "fixedPath": {
+            "name": "AUTO",
+            "type": "PATH_TYPE_PROXY_GROUP"
+          },
+          "id": "rule-1",
+          "kind": "DOMAIN_SUFFIX",
+          "name": "Example",
+          "profileId": "profile-home",
+          "strategy": "RUNTIME_STRATEGY_BANDWIDTH_FIRST",
+          "updatedUnixSeconds": "1735689500",
+          "value": "example.com"
+        }
+      ],
+      "runtimePolicy": {
+        "bandwidthBytes": "524288",
+        "cacheTtlSeconds": "604800",
+        "candidatePaths": [
+          {
+            "type": "PATH_TYPE_DIRECT"
+          },
+          {
+            "name": "AUTO",
+            "type": "PATH_TYPE_PROXY_GROUP"
+          }
+        ],
+        "enabled": true,
+        "logLevel": "RUNTIME_LOG_LEVEL_INFO",
+        "probeExpected": "auto",
+        "probeTimeoutMs": 5000,
+        "profileId": "profile-home",
+        "strategy": "RUNTIME_STRATEGY_STICKY",
+        "suspectThreshold": 2
+      },
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-runtime-config-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

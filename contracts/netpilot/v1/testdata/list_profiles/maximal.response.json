@@ -1,0 +1,33 @@
+{
+  "completedUnixMs": "1735689600005",
+  "execute": {
+    "listProfiles": {
+      "activeProfileId": "profile-home",
+      "nextPageToken": "page-2",
+      "profiles": [
+        {
+          "active": true,
+          "configHash": "source-sha256",
+          "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+          "contentSizeBytes": "22",
+          "engine": "mihomo",
+          "id": "profile-home",
+          "importedUnixSeconds": "1735689400",
+          "nodeCount": 1,
+          "proxyGroupCount": 1,
+          "ruleCount": 1,
+          "sourceName": "home.yaml",
+          "updatedUnixSeconds": "1735689550",
+          "warningCount": 1
+        }
+      ],
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-profiles-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

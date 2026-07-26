@@ -1,0 +1,81 @@
+{
+  "completedUnixMs": "1735689600008",
+  "execute": {
+    "previewProfileArtifact": {
+      "baseProfileId": "profile-home",
+      "configHash": "e5f1eb4d806641698a35efe20e098efd20d7d57a9b90ee69079d5bb650920726",
+      "configYaml": "{\"ok\":true}\n",
+      "contentDescriptor": {
+        "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+        "contentSizeBytes": "22"
+      },
+      "executionSummary": {
+        "mihomo": {
+          "configAutoRouteEnabled": false,
+          "configRouteAutoDetectInterfaceEnabled": false,
+          "configStrictRouteEnabled": false,
+          "configTunEnabled": false,
+          "dnsHijackEnabled": true,
+          "firstMatchRuleTarget": "AUTO",
+          "hostAutoRouteEnabled": true,
+          "hostStrictRouteEnabled": true,
+          "proxyCount": 1,
+          "proxyGroupCount": 1,
+          "routeRuleCount": 2,
+          "tunExecutionMode": "TUNNEL_ARTIFACT_TUN_EXECUTION_MODE_HOST_EXTERNAL_FD",
+          "tunMtu": 9000,
+          "tunStack": "system"
+        }
+      },
+      "hostExecutionCapability": {
+        "capabilityId": "netpilot.android.mihomo",
+        "ingressMode": "TUNNEL_ARTIFACT_INGRESS_MODE_TUN",
+        "ownerRuleResolution": "TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE",
+        "platform": "PLATFORM_ANDROID",
+        "revision": 2,
+        "routeAutoDetectInterface": true,
+        "ruleSetPolicy": "TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE",
+        "tun": {
+          "addresses": [
+            "172.19.0.1/30",
+            "fdfe:dcba:9876::1/126"
+          ],
+          "autoRoute": true,
+          "dnsAddresses": [
+            "172.19.0.2",
+            "fdfe:dcba:9876::2"
+          ],
+          "dnsCaptureMode": "TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK",
+          "mtu": 9000,
+          "stack": "system",
+          "strictRoute": true
+        }
+      },
+      "runtimeRulesApplied": [
+        {
+          "matchKind": "DOMAIN",
+          "matchValue": "draft.example",
+          "path": {
+            "name": "AUTO",
+            "type": "PATH_TYPE_PROXY_GROUP"
+          },
+          "reason": "inherited snapshot path",
+          "source": "fixed_overlay",
+          "sourceId": "overlay-1"
+        }
+      ],
+      "sourceStateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "target": "TUNNEL_ARTIFACT_TARGET_MIHOMO",
+      "validUntilUnixSeconds": "1735693200",
+      "warnings": [
+        "draft preview warning"
+      ]
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-preview-profile-artifact-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

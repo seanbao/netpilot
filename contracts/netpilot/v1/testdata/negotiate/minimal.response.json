@@ -1,0 +1,10 @@
+{
+  "completedUnixMs": "1735689600000",
+  "negotiate": {
+    "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6",
+    "selectedProtocolVersion": 1
+  },
+  "protocolVersion": 1,
+  "requestId": "req-negotiate-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,15 @@
+{
+  "completedUnixMs": "1735689600011",
+  "execute": {
+    "loadUiPreferences": {
+      "preferences": {
+        "generation": "4",
+        "languageTag": "en-US",
+        "smartRouting": false
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-ui-preferences-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

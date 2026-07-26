@@ -1,0 +1,26 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "applyTunnelPreferences": {
+      "expectedHostStateVersion": {
+        "generation": "11",
+        "lineage": "h1:11111111111111111111111111111111"
+      },
+      "expectedPreferencesGeneration": "8",
+      "expectedTunnel": {
+        "absent": true
+      },
+      "smartRouting": false
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:31111111111111111111111111111111",
+    "operation": "OPERATION_APPLY_TUNNEL_PREFERENCES",
+    "payloadFingerprint": "sha256:d4516b085b2e00da2f4772d7ba4ba7afa3fcd0145531436072ff02f02e46cc1a"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-apply-tunnel-preferences-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

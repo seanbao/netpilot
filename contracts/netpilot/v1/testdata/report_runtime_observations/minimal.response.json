@@ -1,0 +1,64 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "reportRuntimeObservations": {
+      "acceptedCount": 1,
+      "evidenceBatchId": "batch-observation-0001",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "runtimeConfig": {
+        "availablePaths": [
+          {
+            "type": "PATH_TYPE_DIRECT"
+          }
+        ],
+        "profileId": "profile-home",
+        "runtimePolicy": {
+          "bandwidthBytes": "1048576",
+          "cacheTtlSeconds": "300",
+          "candidatePaths": [
+            {
+              "type": "PATH_TYPE_DIRECT"
+            }
+          ],
+          "enabled": true,
+          "logLevel": "RUNTIME_LOG_LEVEL_INFO",
+          "probeExpected": "auto",
+          "probeTimeoutMs": 5000,
+          "profileId": "profile-home",
+          "strategy": "RUNTIME_STRATEGY_BALANCED",
+          "suspectThreshold": 2
+        },
+        "stateVersion": {
+          "generation": "9",
+          "lineage": "s1:11111111111111111111111111111111"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-runtime-observations-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

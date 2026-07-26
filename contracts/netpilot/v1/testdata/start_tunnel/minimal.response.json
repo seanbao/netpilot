@@ -1,0 +1,75 @@
+{
+  "completedUnixMs": "1735689600012",
+  "execute": {
+    "startTunnel": {
+      "command": {
+        "hostStateVersion": {
+          "generation": "13",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "phase": "HOST_COMMAND_PHASE_WAITING_EXTERNAL",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:41111111111111111111111111111111",
+          "operation": "OPERATION_START_TUNNEL",
+          "payloadFingerprint": "sha256:97bf28f92a0172a20deacf41830c2e89c77cc0ed32a122db80b7aaa7a51e168a"
+        },
+        "state": "MUTATION_STATE_RUNNING",
+        "tunnelSession": {
+          "ref": {
+            "generation": "1",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "1",
+          "updatedUnixMs": "1735689600012"
+        },
+        "updatedUnixMs": "1735689600012"
+      },
+      "tunnel": {
+        "lifecycle": {
+          "artifactApply": {
+            "recoveryRequired": false,
+            "state": "TUNNEL_ARTIFACT_APPLY_STATE_PENDING",
+            "targetCoreStateVersion": {
+              "generation": "7",
+              "lineage": "s1:11111111111111111111111111111111"
+            }
+          },
+          "hostStateVersion": {
+            "generation": "13",
+            "lineage": "h1:11111111111111111111111111111111"
+          },
+          "profileId": "profile-home",
+          "session": {
+            "session": {
+              "ref": {
+                "generation": "1",
+                "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": "1",
+              "updatedUnixMs": "1735689600012"
+            }
+          },
+          "state": "TUNNEL_LIFECYCLE_STATE_AWAITING_AUTHORIZATION"
+        },
+        "runtime": {
+          "controlEndpointActive": false,
+          "hostRuntimeActive": false,
+          "ingressActive": false,
+          "nativeOwnerConfirmed": false,
+          "observedUnixMs": "1735689600012",
+          "transition": {
+            "elapsedMs": "0",
+            "phase": "TUNNEL_TRANSITION_PHASE_AWAITING_AUTHORIZATION",
+            "startedUnixMs": "1735689600012",
+            "timeoutMs": "15000"
+          }
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-start-tunnel-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

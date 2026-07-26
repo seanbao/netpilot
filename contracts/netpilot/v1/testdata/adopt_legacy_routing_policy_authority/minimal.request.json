@@ -1,0 +1,27 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "adoptLegacyRoutingPolicyAuthority": {
+      "expectedCatalogStateVersion": {
+        "generation": "7",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "legacyHostStateVersion": {
+        "generation": "9",
+        "lineage": "h1:22222222222222222222222222222222"
+      },
+      "legacyPreferencesGeneration": "4",
+      "legacySmartRouting": true
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:32323232323232323232323232323232",
+    "operation": "OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY",
+    "payloadFingerprint": "sha256:58611d6538579885cf442557bd075927dc435738a577e6c37256e746b6d82b64"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-adopt-legacy-routing-policy-authority-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

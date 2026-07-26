@@ -1,0 +1,18 @@
+{
+  "completedUnixMs": "1735689600005",
+  "execute": {
+    "getProfileContent": {
+      "content": "  # \u539f\u59cb\u7a7a\u767d\nproxies: []\nrules: []\n\n",
+      "contentSha256": "sha256:7283c08aef5f20b2bf23399d7598de87032c3ba6a25ebf1db28f8ce3827dbdfd",
+      "contentSizeBytes": "40",
+      "profileId": "profile_000102030405060708090a0b0c0d0e0f",
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-get-profile-content-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

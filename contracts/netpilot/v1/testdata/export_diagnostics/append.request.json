@@ -1,0 +1,24 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "exportDiagnostics": {
+      "appendChunk": {
+        "chunk": {
+          "data": "ZGlhZ25vc3RpY3MK",
+          "dataSha256": "sha256:a933caf3592b6be5e9b28337878200d8d1513466e8dbbe7fd5025467880f480c",
+          "index": 1
+        },
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689690000",
+          "logicalId": "a1:210:1735689600000:1735689690000:21011111111111111111111111111111",
+          "operation": "OPERATION_EXPORT_DIAGNOSTICS",
+          "payloadFingerprint": "sha256:b29203f0efc0bb7d7b6a9d3d71b30b6c2649a431ca9ac89d7b80bbefb8a1b99e"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-export-diagnostics-append",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

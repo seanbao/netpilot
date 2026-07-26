@@ -1,0 +1,45 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "planRuntimePaths": {
+      "confidenceBps": 0,
+      "eligibleCandidateCount": 1,
+      "graphGeneration": "9",
+      "graphSha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "hedgeDelayMs": 0,
+      "matchKey": {
+        "kind": "RUNTIME_MATCH_KIND_DOMAIN",
+        "value": "example.com"
+      },
+      "networkContextId": "unobserved:11111111111111111111111111111111",
+      "paths": [
+        {
+          "type": "PATH_TYPE_DIRECT"
+        }
+      ],
+      "policySha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "primary": {
+        "type": "PATH_TYPE_DIRECT"
+      },
+      "probePolicy": {
+        "enabled": true,
+        "logLevel": "RUNTIME_LOG_LEVEL_INFO",
+        "probeExpected": "auto",
+        "probeTimeoutMs": 5000,
+        "suspectThreshold": 2
+      },
+      "profileId": "profile-home",
+      "reasonCode": "ROUTE_PLAN_REASON_CODE_FIXED_PATH",
+      "routePlanGeneration": "9",
+      "source": "RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY",
+      "sourceStateVersion": {
+        "generation": "9",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "validUntilUnixMs": "1735689900000"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-plan-runtime-paths-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

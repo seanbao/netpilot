@@ -1,0 +1,16 @@
+{
+  "completedUnixMs": "1735689600010",
+  "execute": {
+    "reportUiHeartbeat": {
+      "receipt": {
+        "acceptedSequence": "1",
+        "acceptedUnixMs": "1735689600009",
+        "disposition": "UI_TELEMETRY_DISPOSITION_ACCEPTED",
+        "sessionId": "ui-session-1"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-ui-heartbeat-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

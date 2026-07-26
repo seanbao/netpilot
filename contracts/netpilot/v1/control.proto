@@ -1,0 +1,485 @@
+syntax = "proto3";
+
+package netpilot.v1;
+
+import "netpilot/v1/common.proto";
+import "netpilot/v1/read_models.proto";
+
+option go_package = "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1;contractv1";
+option java_multiple_files = true;
+option java_package = "app.netpilot.contract.v1";
+
+// DeferredOperationRequest is a Phase-0 inventory marker. An operation using
+// this message must not be advertised as enabled until it receives a typed
+// request and response schema in a later migration phase.
+message DeferredOperationRequest {}
+
+message DeferredOperationResponse {}
+
+enum CoreLifecycleState {
+  CORE_LIFECYCLE_STATE_UNSPECIFIED = 0;
+  CORE_LIFECYCLE_STATE_INITIALIZED = 1;
+  CORE_LIFECYCLE_STATE_FLUSHED = 2;
+  CORE_LIFECYCLE_STATE_CLOSED = 3;
+}
+
+message InitializeCoreRequest {
+  string data_dir = 1;
+}
+
+message FlushCoreRequest {}
+
+message CloseCoreRequest {}
+
+message CoreLifecycleResponse {
+  CoreLifecycleState state = 1;
+}
+
+message RedactTextRequest {
+  string text = 1;
+}
+
+message RedactTextResponse {
+  string text = 1;
+}
+
+message QueryMutationRequest {
+  MutationRef ref = 1;
+}
+
+// QueryMutationResponse reports durable state only. Command callers refresh
+// authoritative profile data through read operations after observing COMMITTED.
+// A terminal error is replayable only when Core recorded it as a deterministic
+// no-side-effect rejection.
+message QueryMutationResponse {
+  MutationReceipt receipt = 1;
+  // Present only for COMMITTED journal outcomes. Android needs this compact
+  // Core-owned identity to durably stage a recovered runtime mutation before
+  // releasing the replayed receipt; it is not a business-state snapshot.
+  optional string committed_profile_id = 2;
+  StructuredError terminal_error = 13;
+}
+
+message ListMutationsRequest {
+  repeated MutationState states = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListMutationsResponse {
+  repeated MutationReceipt mutations = 1;
+  string next_page_token = 2;
+  int64 dedupe_floor_unix_ms = 3;
+  StateVersion snapshot_version = 4;
+  int64 snapshot_unix_ms = 5;
+}
+
+// Runtime evidence is Host-internal telemetry, not a user mutation. A stable
+// batch ID correlates one bounded retry sequence; each item also carries its
+// own durable ID so Core can ignore duplicates after an uncertain response.
+message ReportMetricSamplesRequest {
+  string profile_id = 1;
+  string evidence_batch_id = 2;
+  // Items must not carry provenance. This batch-level value is the sole
+  // authority Core validates and installs on every accepted item.
+  repeated MetricSample samples = 3;
+  uint32 observation_limit = 4;
+  uint32 metric_sample_limit = 5;
+  RuntimeEvidenceProvenance provenance = 6;
+}
+
+message ReportMetricSamplesResponse {
+  string evidence_batch_id = 1;
+  RuntimeConfigResponse runtime_config = 2;
+  bool executable_route_changed = 3;
+  StateVersion committed_state_version = 4;
+  optional int64 committed_unix_seconds = 5;
+  optional int64 next_decision_expiry_unix_seconds = 6;
+  uint32 accepted_count = 7;
+  uint32 ignored_count = 8;
+  uint32 duplicate_count = 9;
+  // Exact echo of the accepted batch authority.
+  RuntimeEvidenceProvenance provenance = 10;
+}
+
+message ReportRuntimeObservationsRequest {
+  string profile_id = 1;
+  string evidence_batch_id = 2;
+  // Items must not carry provenance. Core installs this single batch authority
+  // on every accepted process-local or durable observation.
+  repeated RuntimeObservation observations = 3;
+  uint32 observation_limit = 4;
+  uint32 metric_sample_limit = 5;
+  RuntimeEvidenceProvenance provenance = 6;
+}
+
+message ReportRuntimeObservationsResponse {
+  string evidence_batch_id = 1;
+  RuntimeConfigResponse runtime_config = 2;
+  uint32 accepted_count = 3;
+  uint32 ignored_count = 4;
+  uint32 duplicate_count = 5;
+  // Exact echo of the accepted batch authority.
+  RuntimeEvidenceProvenance provenance = 6;
+}
+
+// The first page carries every selector. A continuation carries only the opaque
+// process-local capability, preventing owner, page-size, and version drift.
+message ListRuntimeObservationsStart {
+  RuntimeEvidenceOwner owner = 1;
+  uint32 page_size = 2;
+  optional StateVersion minimum_state_version = 3;
+}
+
+message ListRuntimeObservationsRequest {
+  oneof page {
+    ListRuntimeObservationsStart start = 1;
+    string page_token = 2;
+  }
+}
+
+// StateVersion identifies the durable Core configuration captured alongside the
+// observation window. snapshot_id separately identifies the frozen live/durable
+// projection because process-local live records are not content-addressed by
+// StateVersion. source_retention_saturated distinguishes a complete drain of
+// the retained window from a claim of complete historical retention.
+message ListRuntimeObservationsResponse {
+  RuntimeEvidenceOwner owner = 1;
+  repeated RuntimeObservation observations = 2;
+  uint32 source_total = 3;
+  uint32 matched_total = 4;
+  string next_page_token = 5;
+  StateVersion state_version = 6;
+  string snapshot_id = 7;
+  int64 snapshot_unix_ms = 8;
+  bool source_retention_saturated = 9;
+}
+
+// Runtime metric samples are Host evidence and therefore use the same exact
+// tunnel-owner selector and continuation discipline as runtime observations.
+message ListRuntimeMetricSamplesStart {
+  RuntimeEvidenceOwner owner = 1;
+  uint32 page_size = 2;
+  optional StateVersion minimum_state_version = 3;
+}
+
+message ListRuntimeMetricSamplesRequest {
+  oneof page {
+    ListRuntimeMetricSamplesStart start = 1;
+    string page_token = 2;
+  }
+}
+
+message ListRuntimeMetricSamplesResponse {
+  RuntimeEvidenceOwner owner = 1;
+  repeated MetricSample samples = 2;
+  uint32 source_total = 3;
+  uint32 matched_total = 4;
+  string next_page_token = 5;
+  StateVersion state_version = 6;
+  string snapshot_id = 7;
+  int64 snapshot_unix_ms = 8;
+  bool source_retention_saturated = 9;
+}
+
+// Runtime changes are Core-authored profile history rather than Host evidence.
+// The continuation binds profile_id, page_size, and minimum_state_version.
+message ListRuntimeChangesStart {
+  string profile_id = 1;
+  uint32 page_size = 2;
+  optional StateVersion minimum_state_version = 3;
+}
+
+message ListRuntimeChangesRequest {
+  oneof page {
+    ListRuntimeChangesStart start = 1;
+    string page_token = 2;
+  }
+}
+
+message ListRuntimeChangesResponse {
+  string profile_id = 1;
+  repeated RuntimeChange changes = 2;
+  uint32 source_total = 3;
+  string next_page_token = 4;
+  StateVersion state_version = 5;
+  string snapshot_id = 6;
+  int64 snapshot_unix_ms = 7;
+  bool source_retention_saturated = 8;
+}
+
+// Deprecated AR0 shape. OP123 no longer accepts Host-projected policy fields;
+// Core reads the exact authoritative snapshot named by RuntimePathPlanningContext.
+message RuntimePathPlanningSnapshot {
+  string profile_id = 1;
+  StateVersion state_version = 2;
+  RuntimePolicy runtime_policy = 3;
+  repeated PathRef available_paths = 4;
+  repeated RuleOverlay rule_overlays = 5;
+}
+
+message RuntimePathPlanningContext {
+  string profile_id = 1;
+  StateVersion expected_state_version = 2;
+  RuntimeNetworkContextSnapshot network_context = 3;
+}
+
+enum RuntimeNetworkTransport {
+  RUNTIME_NETWORK_TRANSPORT_UNSPECIFIED = 0;
+  RUNTIME_NETWORK_TRANSPORT_WIFI = 1;
+  RUNTIME_NETWORK_TRANSPORT_ETHERNET = 2;
+  RUNTIME_NETWORK_TRANSPORT_CELLULAR = 3;
+  RUNTIME_NETWORK_TRANSPORT_OTHER = 4;
+}
+
+// Contains no Android Network handle, SSID/BSSID, carrier identity, interface
+// name, or DNS address. Core derives the opaque context identity.
+message RuntimeNetworkContextSnapshot {
+  uint64 android_network_generation = 1;
+  uint64 revision = 2;
+  RuntimeNetworkTransport transport = 3;
+  bool metered = 4;
+  bool ipv4_available = 5;
+  bool ipv6_available = 6;
+  uint64 dns_epoch = 7;
+  uint64 route_epoch = 8;
+}
+
+message PlanRuntimePathsRequest {
+  optional RuntimePathPlanningSnapshot snapshot = 1 [deprecated = true];
+  string host = 2;
+  optional RuntimePathPlanningContext context = 3;
+}
+
+enum RuntimePathPlanSource {
+  RUNTIME_PATH_PLAN_SOURCE_UNSPECIFIED = 0;
+  RUNTIME_PATH_PLAN_SOURCE_AVAILABLE_PATHS = 1;
+  RUNTIME_PATH_PLAN_SOURCE_RULE_OVERLAY_FIXED = 2;
+  RUNTIME_PATH_PLAN_SOURCE_RULE_OVERLAY = 3;
+  RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY = 4;
+}
+
+message RuntimePathMatchKey {
+  RuntimeMatchKind kind = 1;
+  string value = 2;
+}
+
+message RuntimeProbePolicySnapshot {
+  bool enabled = 1;
+  RuntimeLogLevel log_level = 2;
+  uint32 suspect_threshold = 3;
+  uint32 probe_timeout_ms = 4;
+  string probe_expected = 5;
+}
+
+enum RoutePlanReasonCode {
+  ROUTE_PLAN_REASON_CODE_UNSPECIFIED = 0;
+  ROUTE_PLAN_REASON_CODE_FIXED_PATH = 1;
+  ROUTE_PLAN_REASON_CODE_ONLY_ELIGIBLE_PATH = 2;
+  ROUTE_PLAN_REASON_CODE_HIGHEST_WEIGHTED_SCORE = 3;
+  ROUTE_PLAN_REASON_CODE_PREFERENCE_TIE_BREAK = 4;
+  ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS = 5;
+}
+
+message PlanRuntimePathsResponse {
+  optional string profile_id = 1;
+  StateVersion source_state_version = 2;
+  repeated PathRef paths = 3;
+  RuntimePathPlanSource source = 4;
+  RuntimePathMatchKey match_key = 5;
+  RuntimeProbePolicySnapshot probe_policy = 6;
+  PathRef primary = 7;
+  optional PathRef secondary = 8;
+  uint32 hedge_delay_ms = 9;
+  uint32 confidence_bps = 10;
+  RoutePlanReasonCode reason_code = 11;
+  int64 valid_until_unix_ms = 12;
+  uint64 route_plan_generation = 13;
+  uint64 graph_generation = 14;
+  string graph_sha256 = 15;
+  string policy_sha256 = 16;
+  uint32 eligible_candidate_count = 17;
+  string network_context_id = 18;
+}
+
+message BuildRoutePlanSnapshotRequest {
+  RuntimePathPlanningContext context = 1;
+}
+
+message BuildRoutePlanSnapshotResponse {
+  string profile_id = 1;
+  StateVersion source_state_version = 2;
+  bytes canonical_snapshot_json = 3;
+  uint64 generation = 4;
+  string content_sha256 = 5;
+  string graph_sha256 = 6;
+  string policy_sha256 = 7;
+  string network_context_id = 8;
+  uint32 plan_count = 9;
+  uint32 source_plan_count = 10;
+  uint32 dropped_plan_count = 11;
+  uint32 schema_version = 12;
+  uint64 graph_generation = 13;
+  uint64 android_network_generation = 14;
+  uint64 network_generation = 15;
+}
+
+message ExecuteRequest {
+  oneof operation {
+    InitializeCoreRequest initialize_core = 100;
+    FlushCoreRequest flush_core = 101;
+    CloseCoreRequest close_core = 102;
+    ImportProfileRequest import_profile = 103;
+    SaveProfileRequest save_profile = 104;
+    ListProfilesRequest list_profiles = 105;
+    ActivateProfileRequest activate_profile = 106;
+    RenameProfileRequest rename_profile = 107;
+    DeleteProfileRequest delete_profile = 108;
+    PrepareTunnelArtifactRequest prepare_tunnel_artifact = 109;
+    RuntimeConfigRequest get_runtime_config = 110;
+    UpsertRuntimePolicyRequest upsert_runtime_policy = 111;
+    UpsertRuleOverlayRequest upsert_rule_overlay = 112;
+    DeleteRuleOverlayRequest delete_rule_overlay = 113;
+    ClearDecisionCacheRequest clear_decision_cache = 114;
+    RestoreDecisionCacheRequest restore_decision_cache = 115;
+    ClearRuntimeDiagnosticsRequest clear_runtime_diagnostics = 116;
+    ReportMetricSamplesRequest report_metric_samples = 117;
+    ReportRuntimeObservationsRequest report_runtime_observations = 118;
+    RedactTextRequest redact_text = 119;
+    QueryMutationRequest query_mutation = 120;
+    ListMutationsRequest list_mutations = 121;
+    ReconcileExpiredDecisionCachesRequest reconcile_expired_decision_caches = 122;
+    PlanRuntimePathsRequest plan_runtime_paths = 123;
+    GetProfileContentRequest get_profile_content = 124;
+    PutProfileContentRequest put_profile_content = 125;
+    PreviewProfileArtifactRequest preview_profile_artifact = 126;
+    ListRuntimeObservationsRequest list_runtime_observations = 127;
+    ListRuntimeMetricSamplesRequest list_runtime_metric_samples = 128;
+    ListRuntimeChangesRequest list_runtime_changes = 129;
+    GetProfileDetailRequest get_profile_detail = 130;
+    ListBuiltInPoliciesRequest list_built_in_policies = 131;
+    AdoptLegacyRoutingPolicyAuthorityRequest adopt_legacy_routing_policy_authority = 132;
+    BuildRoutePlanSnapshotRequest build_route_plan_snapshot = 133;
+
+    ReportUiHeartbeatRequest report_ui_heartbeat = 200;
+    ReportUiSessionEndRequest report_ui_session_end = 201;
+    ProbePathsRequest probe_paths = 202;
+    LoadUiPreferencesRequest load_ui_preferences = 203;
+    UpdateUiPreferencesRequest update_ui_preferences = 204;
+    ApplyTunnelPreferencesRequest apply_tunnel_preferences = 205;
+    NotificationPermissionStatusRequest get_notification_permission_status = 206;
+    EnsureNotificationPermissionRequest ensure_notification_permission = 207;
+    OpenSettingsRequest open_app_settings = 208;
+    DeferredOperationRequest open_battery_optimization_settings = 209;
+    ExportDiagnosticsRequest export_diagnostics = 210;
+    PickProfileFileRequest pick_profile_file = 211;
+    StartTunnelRequest start_tunnel = 212;
+    StopTunnelRequest stop_tunnel = 213;
+    TunnelStatusRequest get_tunnel_status = 214;
+    RecoverTunnelSessionRequest recover_tunnel_session = 215;
+    QueryHostCommandRequest query_host_command = 216;
+    ListHostCommandsRequest list_host_commands = 217;
+    HostDiagnosticsRequest get_host_diagnostics = 218;
+    HostSnapshotRequest get_host_snapshot = 219;
+  }
+}
+
+message ExecuteResponse {
+  oneof result {
+    CoreLifecycleResponse initialize_core = 100;
+    CoreLifecycleResponse flush_core = 101;
+    CoreLifecycleResponse close_core = 102;
+    ImportProfileResponse import_profile = 103;
+    SaveProfileResponse save_profile = 104;
+    ListProfilesResponse list_profiles = 105;
+    ActivateProfileResponse activate_profile = 106;
+    RenameProfileResponse rename_profile = 107;
+    DeleteProfileResponse delete_profile = 108;
+    PrepareTunnelArtifactResponse prepare_tunnel_artifact = 109;
+    RuntimeConfigResponse get_runtime_config = 110;
+    RuntimeMutationResponse upsert_runtime_policy = 111;
+    RuntimeMutationResponse upsert_rule_overlay = 112;
+    RuntimeMutationResponse delete_rule_overlay = 113;
+    RuntimeMutationResponse clear_decision_cache = 114;
+    RuntimeMutationResponse restore_decision_cache = 115;
+    RuntimeMutationResponse clear_runtime_diagnostics = 116;
+    ReportMetricSamplesResponse report_metric_samples = 117;
+    ReportRuntimeObservationsResponse report_runtime_observations = 118;
+    RedactTextResponse redact_text = 119;
+    QueryMutationResponse query_mutation = 120;
+    ListMutationsResponse list_mutations = 121;
+    ReconcileExpiredDecisionCachesResponse reconcile_expired_decision_caches = 122;
+    PlanRuntimePathsResponse plan_runtime_paths = 123;
+    GetProfileContentResponse get_profile_content = 124;
+    PutProfileContentResponse put_profile_content = 125;
+    PreviewProfileArtifactResponse preview_profile_artifact = 126;
+    ListRuntimeObservationsResponse list_runtime_observations = 127;
+    ListRuntimeMetricSamplesResponse list_runtime_metric_samples = 128;
+    ListRuntimeChangesResponse list_runtime_changes = 129;
+    GetProfileDetailResponse get_profile_detail = 130;
+    ListBuiltInPoliciesResponse list_built_in_policies = 131;
+    AdoptLegacyRoutingPolicyAuthorityResponse adopt_legacy_routing_policy_authority = 132;
+    BuildRoutePlanSnapshotResponse build_route_plan_snapshot = 133;
+
+    ReportUiHeartbeatResponse report_ui_heartbeat = 200;
+    ReportUiSessionEndResponse report_ui_session_end = 201;
+    ProbePathsResponse probe_paths = 202;
+    LoadUiPreferencesResponse load_ui_preferences = 203;
+    UpdateUiPreferencesResponse update_ui_preferences = 204;
+    ApplyTunnelPreferencesResponse apply_tunnel_preferences = 205;
+    NotificationPermissionStatusResponse get_notification_permission_status = 206;
+    EnsureNotificationPermissionResponse ensure_notification_permission = 207;
+    OpenSettingsResponse open_app_settings = 208;
+    DeferredOperationResponse open_battery_optimization_settings = 209;
+    ExportDiagnosticsResponse export_diagnostics = 210;
+    PickProfileFileResponse pick_profile_file = 211;
+    StartTunnelResponse start_tunnel = 212;
+    StopTunnelResponse stop_tunnel = 213;
+    TunnelStatusResponse get_tunnel_status = 214;
+    RecoverTunnelSessionResponse recover_tunnel_session = 215;
+    QueryHostCommandResponse query_host_command = 216;
+    ListHostCommandsResponse list_host_commands = 217;
+    HostDiagnosticsResponse get_host_diagnostics = 218;
+    HostSnapshotResponse get_host_snapshot = 219;
+  }
+}
+
+// Every transport request must use this envelope, including negotiation and
+// cancellation. Validation is fail-closed: protocol_version, fingerprint and
+// request_id are mandatory; non-negotiate calls additionally require a future
+// deadline, and mutation calls require a durable MutationRef.
+message RequestEnvelope {
+  optional uint32 protocol_version = 1;
+  optional string schema_fingerprint = 2;
+  optional string request_id = 3;
+  optional int64 deadline_unix_ms = 4;
+  MutationRef mutation_ref = 5;
+  // Optional for compatibility. If present it is validated fail-closed.
+  TraceContext trace_context = 6;
+  // Transport-only bearer capability for OP103/104/126. Business fingerprints
+  // use only the matching descriptor inside the typed operation.
+  ProfileContentLease profile_content_lease = 7;
+
+  oneof request {
+    NegotiateRequest negotiate = 10;
+    ExecuteRequest execute = 11;
+    CancelRequest cancel = 12;
+  }
+}
+
+message ResponseEnvelope {
+  optional uint32 protocol_version = 1;
+  optional string schema_fingerprint = 2;
+  optional string request_id = 3;
+  optional int64 completed_unix_ms = 4;
+  // Absent when the request had no trace context. Otherwise this preserves the
+  // request trace identifier; a host may create a new response parent span.
+  TraceContext trace_context = 5;
+
+  oneof response {
+    NegotiateResponse negotiate = 10;
+    ExecuteResponse execute = 11;
+    CancelResponse cancel = 12;
+    StructuredError error = 13;
+  }
+}

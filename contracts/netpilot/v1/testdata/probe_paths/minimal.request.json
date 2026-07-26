@@ -1,0 +1,16 @@
+{
+  "deadlineUnixMs": "1735689610000",
+  "execute": {
+    "probePaths": {
+      "expected": "204",
+      "maxPaths": 1,
+      "profileId": "profile-home",
+      "recordSamples": true,
+      "timeoutMs": 5000,
+      "url": "https://cp.cloudflare.com/generate_204"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-probe-paths-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

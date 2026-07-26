@@ -1,0 +1,35 @@
+{
+  "completedUnixMs": "1735689601010",
+  "execute": {
+    "pickProfileFile": {
+      "completed": {
+        "contentLease": {
+          "createdUnixMs": "1735689600000",
+          "descriptor": {
+            "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+            "contentSizeBytes": "22"
+          },
+          "expiresUnixMs": "1735689900000",
+          "opaqueToken": "pcl1:1735689600000:1735689900000:21111111111111111111111111111111"
+        },
+        "sourceName": "profile.yaml"
+      },
+      "receipt": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689900000",
+          "logicalId": "a1:211:1735689600000:1735689900000:21111111111111111111111111111111",
+          "operation": "OPERATION_PICK_PROFILE_FILE",
+          "payloadFingerprint": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "replayed": false,
+        "state": "ACTIVITY_REQUEST_STATE_COMPLETED",
+        "terminalUnixMs": "1735689601009",
+        "updatedUnixMs": "1735689601009"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-pick-profile-file-query-completed",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,21 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "recoverTunnelSession": {
+      "expectedCorruptSnapshot": {
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "sizeBytes": "4096"
+      }
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:61111111111111111111111111111111",
+    "operation": "OPERATION_RECOVER_TUNNEL_SESSION",
+    "payloadFingerprint": "sha256:2a9d9dea434ea3ec1597cdcb5587cb8405b7633968461e27ea2c0df3a048006f"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-recover-tunnel-session-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

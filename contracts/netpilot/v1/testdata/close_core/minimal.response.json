@@ -1,0 +1,11 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "closeCore": {
+      "state": "CORE_LIFECYCLE_STATE_CLOSED"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-close-core-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

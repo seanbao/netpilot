@@ -1,0 +1,43 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "listHostCommands": {
+      "commands": [
+        {
+          "hostStateVersion": {
+            "generation": "14",
+            "lineage": "h1:11111111111111111111111111111111"
+          },
+          "phase": "HOST_COMMAND_PHASE_SETTLED",
+          "ref": {
+            "createdUnixMs": "1735689600000",
+            "expiresUnixMs": "1738281600000",
+            "logicalId": "m1:1735689600000:1738281600000:51111111111111111111111111111111",
+            "operation": "OPERATION_STOP_TUNNEL",
+            "payloadFingerprint": "sha256:7265cae8401cc060dd81279434ff70018439bb061edd172974471cfdc7630446"
+          },
+          "state": "MUTATION_STATE_COMMITTED",
+          "terminalUnixMs": "1735689600013",
+          "tunnelSession": {
+            "ref": {
+              "generation": "5",
+              "opaqueId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            },
+            "revision": "1",
+            "updatedUnixMs": "1735689600013"
+          },
+          "updatedUnixMs": "1735689600013"
+        }
+      ],
+      "dedupeFloorUnixMs": "1735689500000",
+      "snapshotUnixMs": "1735689600016",
+      "snapshotVersion": {
+        "generation": "14",
+        "lineage": "h1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-host-commands-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

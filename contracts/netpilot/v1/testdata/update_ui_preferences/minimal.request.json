@@ -1,0 +1,23 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "updateUiPreferences": {
+      "expectedGeneration": "7",
+      "expectedHostStateVersion": {
+        "generation": "10",
+        "lineage": "h1:11111111111111111111111111111111"
+      },
+      "languageTag": "zh-CN"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:21111111111111111111111111111111",
+    "operation": "OPERATION_UPDATE_UI_PREFERENCES",
+    "payloadFingerprint": "sha256:4764548a1d2fdd10e19024e40241fd3fe6a4f1db7bb1e060b02dd99591c5b5ee"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-update-ui-preferences-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

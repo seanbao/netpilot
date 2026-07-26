@@ -1,0 +1,14 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "listMutations": {
+      "pageSize": 64,
+      "states": [
+        "MUTATION_STATE_COMMITTED"
+      ]
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-mutations-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,32 @@
+{
+  "completedUnixMs": "1735689600010",
+  "execute": {
+    "updateUiPreferences": {
+      "command": {
+        "hostStateVersion": {
+          "generation": "11",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "phase": "HOST_COMMAND_PHASE_SETTLED",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:21111111111111111111111111111111",
+          "operation": "OPERATION_UPDATE_UI_PREFERENCES",
+          "payloadFingerprint": "sha256:4764548a1d2fdd10e19024e40241fd3fe6a4f1db7bb1e060b02dd99591c5b5ee"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "terminalUnixMs": "1735689600010",
+        "updatedUnixMs": "1735689600010"
+      },
+      "preferences": {
+        "generation": "8",
+        "languageTag": "zh-CN",
+        "smartRouting": true
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-update-ui-preferences-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

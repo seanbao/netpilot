@@ -1,0 +1,274 @@
+{
+  "completedUnixMs": "1735689600010",
+  "execute": {
+    "getHostDiagnostics": {
+      "diagnostics": {
+        "android": {
+          "batteryOptimization": "ANDROID_BATTERY_OPTIMIZATION_STATE_EXEMPT",
+          "device": {
+            "brand": "google",
+            "manufacturer": "Google",
+            "model": "Pixel 9",
+            "supportedAbis": [
+              "arm64-v8a",
+              "armeabi-v7a"
+            ]
+          },
+          "mainLooper": {
+            "lastAckUnixMs": "1735689599998",
+            "lastLagMs": "2",
+            "lastPingUnixMs": "1735689599996",
+            "lastStallLagMs": "0",
+            "lastStallStack": "",
+            "lastStallUnixMs": "0",
+            "maxLagMs": "8",
+            "pending": false,
+            "pendingLagMs": "0",
+            "sessionStartedUnixMs": "1735689500000",
+            "stallCount": "0"
+          },
+          "nativeInput": {
+            "lastPointerAgeMs": "50",
+            "lastPointerCancelUnixMs": "0",
+            "lastPointerDownUnixMs": "1735689599900",
+            "lastPointerKind": "UI_POINTER_EVENT_KIND_UP",
+            "lastPointerUnixMs": "1735689599950",
+            "lastPointerUpUnixMs": "1735689599950",
+            "pointerCancelCount": "0",
+            "pointerDownCount": "1",
+            "pointerUpCount": "1"
+          },
+          "os": {
+            "release": "15",
+            "sdkInt": 35
+          },
+          "previousNativeInput": {
+            "lastPointerAgeMs": "120050",
+            "lastPointerCancelUnixMs": "0",
+            "lastPointerDownUnixMs": "1735689479900",
+            "lastPointerKind": "UI_POINTER_EVENT_KIND_CANCEL",
+            "lastPointerUnixMs": "1735689479950",
+            "lastPointerUpUnixMs": "0",
+            "pointerCancelCount": "1",
+            "pointerDownCount": "1",
+            "pointerUpCount": "0"
+          },
+          "recentApplicationExits": [
+            {
+              "description": "low memory",
+              "importance": 100,
+              "pssKb": "2048",
+              "reason": "low_memory",
+              "reasonCode": 3,
+              "rssKb": "4096",
+              "status": 0,
+              "timestampUnixMs": "1735689470000"
+            }
+          ],
+          "vpnDataPlane": {
+            "establishedVpnUnderlayApplied": true,
+            "exactPhysicalRoute": {
+              "bindFailureCount": "1",
+              "cleanupPending": false,
+              "commitRevision": "6",
+              "coordinatorPhase": "ATTACHED",
+              "dnsServers": [
+                "8.8.8.8",
+                "1.1.1.1"
+              ],
+              "exactOwnerConsistent": true,
+              "exactTunGenerationConsistent": true,
+              "failureDetail": "none",
+              "failureKind": "none",
+              "failureStage": "none",
+              "invalidFdRejectedCount": "1",
+              "monitorGeneration": "9",
+              "networkHandle": "12345",
+              "networkRevision": "11",
+              "protectRejectedCount": "1",
+              "ready": true,
+              "readyInvariantsSatisfied": true,
+              "routeAttemptCount": "24",
+              "routeGateGeneration": "8",
+              "routeSuccessCount": "20",
+              "running": true,
+              "serviceGeneration": "4",
+              "sessionGeneration": "5",
+              "sessionRevision": "13",
+              "staleLeaseRejectedCount": "1",
+              "transactionStateRevision": "14",
+              "tunGeneration": "7"
+            },
+            "lastAcceptedNetworkRevision": "11",
+            "networkMonitorRunning": true,
+            "networkReady": true,
+            "owningAppRoutedInsideVpn": true,
+            "protectAttemptCount": "24",
+            "protectFailureCount": "0",
+            "protectSuccessCount": "24",
+            "protectWithoutOwnerCount": "0",
+            "publishedSystemDnsServers": [
+              "8.8.8.8",
+              "1.1.1.1"
+            ],
+            "resourceRevision": "12",
+            "serviceBinding": {
+              "capturedUnixMs": "1735689600000",
+              "resourceRevision": "12",
+              "resourceRouteAtomic": true,
+              "serviceGeneration": "4",
+              "servicePresent": true,
+              "tunnelSession": {
+                "ref": {
+                  "generation": "5",
+                  "opaqueId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                },
+                "revision": "13",
+                "updatedUnixMs": "1735689599990"
+              }
+            },
+            "socketProtectorAttached": true,
+            "socketProtectorGeneration": "3",
+            "systemDnsPublished": true,
+            "tunOpen": true
+          }
+        },
+        "app": {
+          "applicationId": "app.netpilot",
+          "versionCode": "10000",
+          "versionName": "1.0.0"
+        },
+        "collectionIssues": [
+          {
+            "code": "ERROR_CODE_UNAVAILABLE",
+            "message": "Previous UI frame history was partially unavailable",
+            "retryable": false,
+            "section": "HOST_DIAGNOSTIC_SECTION_UI"
+          }
+        ],
+        "observedUnixMs": "1735689600000",
+        "ui": {
+          "currentFrames": {
+            "frameCount": "30",
+            "frozenFrameCount": "0",
+            "lastSlowFrameUnixMs": "0",
+            "maxBuildMs": "8",
+            "maxRasterMs": "7",
+            "maxTotalMs": "15",
+            "slowFrameCount": "0"
+          },
+          "currentInput": {
+            "lastPointerAgeMs": "50",
+            "lastPointerCancelUnixMs": "0",
+            "lastPointerDownUnixMs": "1735689599900",
+            "lastPointerKind": "UI_POINTER_EVENT_KIND_UP",
+            "lastPointerUnixMs": "1735689599950",
+            "lastPointerUpUnixMs": "1735689599950",
+            "pointerCancelCount": "0",
+            "pointerDownCount": "1",
+            "pointerUpCount": "1"
+          },
+          "currentSession": {
+            "busy": false,
+            "busyPhase": "idle",
+            "cleanShutdown": false,
+            "endReason": "",
+            "endedUnixMs": "0",
+            "exportDiagnosticsInProgress": false,
+            "heartbeatCount": "10",
+            "lastEventLoopLagMs": "3",
+            "lastForegroundUnixMs": "1735689599000",
+            "lastHeartbeatGapMs": "1000",
+            "lastHeartbeatUnixMs": "1735689600000",
+            "lifecycle": "UI_LIFECYCLE_STATE_RESUMED",
+            "maxEventLoopLagMs": "8",
+            "maxForegroundGapMs": "2000",
+            "maxHeartbeatGapMs": "1100",
+            "restartGapMs": "0",
+            "runtimeRefreshInProgress": false,
+            "sequence": "10",
+            "sessionId": "ui-session-current",
+            "sinceLastForegroundMs": "1000",
+            "startedUnixMs": "1735689500000",
+            "startupSelfTestInProgress": false,
+            "tabIndex": 0,
+            "tunnelState": "TUNNEL_LIFECYCLE_STATE_RUNNING"
+          },
+          "previousFrames": {
+            "frameCount": "42",
+            "frozenFrameCount": "1",
+            "lastSlowFrameUnixMs": "1735689475000",
+            "maxBuildMs": "20",
+            "maxRasterMs": "18",
+            "maxTotalMs": "38",
+            "slowFrameCount": "2"
+          },
+          "previousInput": {
+            "lastPointerAgeMs": "120050",
+            "lastPointerCancelUnixMs": "1735689479950",
+            "lastPointerDownUnixMs": "1735689479900",
+            "lastPointerKind": "UI_POINTER_EVENT_KIND_CANCEL",
+            "lastPointerUnixMs": "1735689479950",
+            "lastPointerUpUnixMs": "0",
+            "pointerCancelCount": "1",
+            "pointerDownCount": "1",
+            "pointerUpCount": "0"
+          },
+          "previousSession": {
+            "busy": true,
+            "busyPhase": "runtime-refresh",
+            "cleanShutdown": false,
+            "endReason": "process_exit",
+            "endedUnixMs": "1735689480000",
+            "exportDiagnosticsInProgress": false,
+            "heartbeatCount": "20",
+            "lastEventLoopLagMs": "15",
+            "lastForegroundUnixMs": "1735689470000",
+            "lastHeartbeatGapMs": "5000",
+            "lastHeartbeatUnixMs": "1735689479000",
+            "lifecycle": "UI_LIFECYCLE_STATE_RESUMED",
+            "maxEventLoopLagMs": "80",
+            "maxForegroundGapMs": "7000",
+            "maxHeartbeatGapMs": "9000",
+            "restartGapMs": "20000",
+            "runtimeRefreshInProgress": true,
+            "sequence": "20",
+            "sessionId": "ui-session-previous",
+            "sinceLastForegroundMs": "130000",
+            "startedUnixMs": "1735689400000",
+            "startupSelfTestInProgress": false,
+            "tabIndex": 1,
+            "tunnelState": "TUNNEL_LIFECYCLE_STATE_RUNNING"
+          },
+          "telemetryOwner": {
+            "acceptedCount": "21",
+            "activeClaimId": "44",
+            "laneExhaustionCount": "1",
+            "laneRotationCount": "2",
+            "lastTerminal": "UI_TELEMETRY_TERMINAL_KIND_SUCCEEDED",
+            "lateCompletionCount": "3",
+            "ownerGeneration": "12",
+            "rejectedCount": "4",
+            "runningTimeoutCount": "5",
+            "startTimeoutCount": "6",
+            "state": "UI_TELEMETRY_OWNER_STATE_OPEN",
+            "terminalCallbackErrorCount": "1"
+          },
+          "watchdog": {
+            "lastStallAgeMs": "120000",
+            "lastStallBusyPhase": "runtime-refresh",
+            "lastStallLifecycle": "UI_LIFECYCLE_STATE_RESUMED",
+            "lastStallSessionId": "ui-session-previous",
+            "lastStallTunnelState": "TUNNEL_LIFECYCLE_STATE_RUNNING",
+            "lastStallUnixMs": "1735689480000",
+            "maxStallAgeMs": "120000",
+            "stallCount": "1"
+          }
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-host-diagnostics-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

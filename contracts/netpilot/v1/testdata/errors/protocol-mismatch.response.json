@@ -1,0 +1,20 @@
+{
+  "completedUnixMs": "1735689600003",
+  "error": {
+    "code": "ERROR_CODE_PROTOCOL_MISMATCH",
+    "fieldViolations": [
+      {
+        "description": "protocol version 2 is not supported",
+        "field": "protocol_version"
+      }
+    ],
+    "message": "unsupported bridge protocol",
+    "metadata": {
+      "supported_protocol_versions": "1"
+    },
+    "origin": "ERROR_ORIGIN_TRANSPORT"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-invalid-version",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

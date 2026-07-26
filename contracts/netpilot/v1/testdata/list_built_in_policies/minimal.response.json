@@ -1,0 +1,265 @@
+{
+  "completedUnixMs": "1735689600005",
+  "execute": {
+    "listBuiltInPolicies": {
+      "catalogSha256": "sha256:ac84300429131f8d38dcec15b19bd3a103a7cbbb27be0653d851227aa845154f",
+      "policies": [
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+          "descriptionKey": "policy.smart_balanced.description",
+          "displayNameKey": "policy.smart_balanced.name",
+          "displayOrder": 1,
+          "iconKey": "sparkles",
+          "ref": {
+            "id": "smart-balanced-v1",
+            "version": 1
+          },
+          "resolved": {
+            "builtIn": {
+              "id": "smart-balanced-v1",
+              "version": 1
+            },
+            "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+            "dynamicRulesEnabled": true,
+            "migrationState": "ROUTING_POLICY_MIGRATION_STATE_NOT_REQUIRED",
+            "mode": "ROUTING_POLICY_MODE_BUILT_IN",
+            "policySha256": "sha256:53e4d752f3f0aa93d5f59a60aaeeedd228f626f3237fb934984e01952861af22",
+            "profileId": "profile-a",
+            "resolvedProfileContentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runtimePolicy": {
+              "bandwidthBytes": "524288",
+              "cacheTtlSeconds": "604800",
+              "candidatePaths": [
+                {
+                  "type": "PATH_TYPE_DIRECT"
+                },
+                {
+                  "name": "AUTO",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "SELECT",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "node-a",
+                  "type": "PATH_TYPE_NODE"
+                }
+              ],
+              "enabled": true,
+              "logLevel": "RUNTIME_LOG_LEVEL_ERROR",
+              "probeExpected": "auto",
+              "probeTimeoutMs": 5000,
+              "profileId": "profile-a",
+              "strategy": "RUNTIME_STRATEGY_BALANCED",
+              "suspectThreshold": 2
+            }
+          }
+        },
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+          "descriptionKey": "policy.low_latency.description",
+          "displayNameKey": "policy.low_latency.name",
+          "displayOrder": 2,
+          "iconKey": "bolt",
+          "ref": {
+            "id": "low-latency-v1",
+            "version": 1
+          },
+          "resolved": {
+            "builtIn": {
+              "id": "low-latency-v1",
+              "version": 1
+            },
+            "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+            "dynamicRulesEnabled": true,
+            "migrationState": "ROUTING_POLICY_MIGRATION_STATE_NOT_REQUIRED",
+            "mode": "ROUTING_POLICY_MODE_BUILT_IN",
+            "policySha256": "sha256:9e5488ce3f11f7121922e1760743e2e6a2e24af5a8a45ce212b6e56ee1239782",
+            "profileId": "profile-a",
+            "resolvedProfileContentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runtimePolicy": {
+              "bandwidthBytes": "131072",
+              "cacheTtlSeconds": "86400",
+              "candidatePaths": [
+                {
+                  "type": "PATH_TYPE_DIRECT"
+                },
+                {
+                  "name": "AUTO",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "SELECT",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "node-a",
+                  "type": "PATH_TYPE_NODE"
+                }
+              ],
+              "enabled": true,
+              "logLevel": "RUNTIME_LOG_LEVEL_ERROR",
+              "probeExpected": "auto",
+              "probeTimeoutMs": 3000,
+              "profileId": "profile-a",
+              "strategy": "RUNTIME_STRATEGY_LATENCY_FIRST",
+              "suspectThreshold": 2
+            }
+          }
+        },
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+          "descriptionKey": "policy.stable.description",
+          "displayNameKey": "policy.stable.name",
+          "displayOrder": 3,
+          "iconKey": "stable",
+          "ref": {
+            "id": "stable-v1",
+            "version": 1
+          },
+          "resolved": {
+            "builtIn": {
+              "id": "stable-v1",
+              "version": 1
+            },
+            "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+            "dynamicRulesEnabled": true,
+            "migrationState": "ROUTING_POLICY_MIGRATION_STATE_NOT_REQUIRED",
+            "mode": "ROUTING_POLICY_MODE_BUILT_IN",
+            "policySha256": "sha256:afd70824e0d99fcb51ef2a172c7e32b7cd77dc91e4a2dfaff54a15f9f789c7a0",
+            "profileId": "profile-a",
+            "resolvedProfileContentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runtimePolicy": {
+              "bandwidthBytes": "524288",
+              "cacheTtlSeconds": "604800",
+              "candidatePaths": [
+                {
+                  "type": "PATH_TYPE_DIRECT"
+                },
+                {
+                  "name": "AUTO",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "SELECT",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "node-a",
+                  "type": "PATH_TYPE_NODE"
+                }
+              ],
+              "enabled": true,
+              "logLevel": "RUNTIME_LOG_LEVEL_ERROR",
+              "probeExpected": "auto",
+              "probeTimeoutMs": 10000,
+              "profileId": "profile-a",
+              "strategy": "RUNTIME_STRATEGY_STICKY",
+              "suspectThreshold": 3
+            }
+          }
+        },
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+          "descriptionKey": "policy.large_transfer.description",
+          "displayNameKey": "policy.large_transfer.name",
+          "displayOrder": 4,
+          "iconKey": "download",
+          "ref": {
+            "id": "large-transfer-v1",
+            "version": 1
+          },
+          "resolved": {
+            "builtIn": {
+              "id": "large-transfer-v1",
+              "version": 1
+            },
+            "compatibility": "ROUTING_POLICY_COMPATIBILITY_APPLICABLE",
+            "dynamicRulesEnabled": true,
+            "migrationState": "ROUTING_POLICY_MIGRATION_STATE_NOT_REQUIRED",
+            "mode": "ROUTING_POLICY_MODE_BUILT_IN",
+            "policySha256": "sha256:823c6a43a2b046fc86dbd712ca5450e6e950f307ec02fe5c85bba5ba7a3b8add",
+            "profileId": "profile-a",
+            "resolvedProfileContentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runtimePolicy": {
+              "bandwidthBytes": "2097152",
+              "cacheTtlSeconds": "86400",
+              "candidatePaths": [
+                {
+                  "type": "PATH_TYPE_DIRECT"
+                },
+                {
+                  "name": "AUTO",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "SELECT",
+                  "type": "PATH_TYPE_PROXY_GROUP"
+                },
+                {
+                  "name": "node-a",
+                  "type": "PATH_TYPE_NODE"
+                }
+              ],
+              "enabled": true,
+              "logLevel": "RUNTIME_LOG_LEVEL_ERROR",
+              "probeExpected": "auto",
+              "probeTimeoutMs": 10000,
+              "profileId": "profile-a",
+              "strategy": "RUNTIME_STRATEGY_BANDWIDTH_FIRST",
+              "suspectThreshold": 2
+            }
+          }
+        },
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_NEEDS_PATH_SELECTION",
+          "descriptionKey": "policy.direct_first.description",
+          "displayNameKey": "policy.direct_first.name",
+          "displayOrder": 5,
+          "iconKey": "direct_first",
+          "issues": [
+            {
+              "code": "routing_policy.proxy_path_required",
+              "field": "selected_proxy_path",
+              "messageKey": "policy.issue.proxy_path_required"
+            }
+          ],
+          "ref": {
+            "id": "direct-first-v1",
+            "version": 1
+          },
+          "requiresProxyPathSelection": true
+        },
+        {
+          "compatibility": "ROUTING_POLICY_COMPATIBILITY_NEEDS_PATH_SELECTION",
+          "descriptionKey": "policy.proxy_first.description",
+          "displayNameKey": "policy.proxy_first.name",
+          "displayOrder": 6,
+          "iconKey": "proxy_first",
+          "issues": [
+            {
+              "code": "routing_policy.proxy_path_required",
+              "field": "selected_proxy_path",
+              "messageKey": "policy.issue.proxy_path_required"
+            }
+          ],
+          "ref": {
+            "id": "proxy-first-v1",
+            "version": 1
+          },
+          "requiresProxyPathSelection": true
+        }
+      ],
+      "profileContentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "profileId": "profile-a",
+      "stateVersion": {
+        "generation": "7",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-built-in-policies-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

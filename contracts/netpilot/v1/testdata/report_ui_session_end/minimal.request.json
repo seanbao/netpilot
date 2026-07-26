@@ -1,0 +1,16 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "reportUiSessionEnd": {
+      "clientUnixMs": "1735689601000",
+      "lifecycle": "UI_LIFECYCLE_STATE_DETACHED",
+      "reason": "dispose",
+      "sequence": "2",
+      "sessionId": "ui-session-1",
+      "tunnelState": "TUNNEL_LIFECYCLE_STATE_RUNNING"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-ui-session-end-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

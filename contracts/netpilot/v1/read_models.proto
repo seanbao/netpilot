@@ -1,0 +1,2027 @@
+syntax = "proto3";
+
+package netpilot.v1;
+
+import "netpilot/v1/common.proto";
+
+option go_package = "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1;contractv1";
+option java_multiple_files = true;
+option java_package = "app.netpilot.contract.v1";
+
+enum RuntimeStrategy {
+  RUNTIME_STRATEGY_UNSPECIFIED = 0;
+  RUNTIME_STRATEGY_BALANCED = 1;
+  RUNTIME_STRATEGY_MANUAL_ORDER = 2;
+  RUNTIME_STRATEGY_LATENCY_FIRST = 3;
+  RUNTIME_STRATEGY_BANDWIDTH_FIRST = 4;
+  RUNTIME_STRATEGY_STICKY = 5;
+}
+
+enum RuntimeLogLevel {
+  RUNTIME_LOG_LEVEL_UNSPECIFIED = 0;
+  RUNTIME_LOG_LEVEL_ERROR = 1;
+  RUNTIME_LOG_LEVEL_INFO = 2;
+  RUNTIME_LOG_LEVEL_DEBUG = 3;
+}
+
+enum PathType {
+  PATH_TYPE_UNSPECIFIED = 0;
+  PATH_TYPE_DIRECT = 1;
+  PATH_TYPE_PROXY_GROUP = 2;
+  PATH_TYPE_NODE = 3;
+}
+
+enum RoutingPolicyMode {
+  ROUTING_POLICY_MODE_UNSPECIFIED = 0;
+  ROUTING_POLICY_MODE_BUILT_IN = 1;
+  ROUTING_POLICY_MODE_CUSTOM = 2;
+}
+
+enum RoutingPolicyMigrationState {
+  ROUTING_POLICY_MIGRATION_STATE_UNSPECIFIED = 0;
+  ROUTING_POLICY_MIGRATION_STATE_NOT_REQUIRED = 1;
+  ROUTING_POLICY_MIGRATION_STATE_LEGACY_HOST_PREFERENCE_REQUIRED = 2;
+  ROUTING_POLICY_MIGRATION_STATE_ADOPTED = 3;
+}
+
+enum RoutingPolicyCompatibility {
+  ROUTING_POLICY_COMPATIBILITY_UNSPECIFIED = 0;
+  ROUTING_POLICY_COMPATIBILITY_APPLICABLE = 1;
+  ROUTING_POLICY_COMPATIBILITY_NEEDS_PATH_SELECTION = 2;
+  ROUTING_POLICY_COMPATIBILITY_PROFILE_CHANGED = 3;
+  ROUTING_POLICY_COMPATIBILITY_TEMPLATE_UNAVAILABLE = 4;
+  ROUTING_POLICY_COMPATIBILITY_MIGRATION_REQUIRED = 5;
+}
+
+// AdaptiveRoutingScope is the Core-owned, user-facing projection of the
+// canonical policy scope. Flutter renders this value but never derives it from
+// the legacy RuntimePolicy strategy or candidate order.
+enum AdaptiveRoutingScope {
+  ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY = 1;
+  ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES = 2;
+}
+
+enum AdaptiveRoutingEnforcementMode {
+  ADAPTIVE_ROUTING_ENFORCEMENT_MODE_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTING_ENFORCEMENT_MODE_OBSERVE = 1;
+  ADAPTIVE_ROUTING_ENFORCEMENT_MODE_ENFORCE = 2;
+}
+
+enum AdaptiveRoutingMigrationState {
+  ADAPTIVE_ROUTING_MIGRATION_STATE_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTING_MIGRATION_STATE_NOT_REQUIRED = 1;
+  ADAPTIVE_ROUTING_MIGRATION_STATE_PREVIEW_REQUIRED = 2;
+  ADAPTIVE_ROUTING_MIGRATION_STATE_APPLIED = 3;
+}
+
+enum AdaptiveRoutePlanReason {
+  ADAPTIVE_ROUTE_PLAN_REASON_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTE_PLAN_REASON_FIXED_PATH = 1;
+  ADAPTIVE_ROUTE_PLAN_REASON_ONLY_ELIGIBLE_PATH = 2;
+  ADAPTIVE_ROUTE_PLAN_REASON_HIGHEST_WEIGHTED_SCORE = 3;
+  ADAPTIVE_ROUTE_PLAN_REASON_PREFERENCE_TIE_BREAK = 4;
+  ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS = 5;
+}
+
+enum AdaptiveRouteConstraintClass {
+  ADAPTIVE_ROUTE_CONSTRAINT_CLASS_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTE_CONSTRAINT_CLASS_FIXED = 1;
+  ADAPTIVE_ROUTE_CONSTRAINT_CLASS_ADAPTIVE = 2;
+  ADAPTIVE_ROUTE_CONSTRAINT_CLASS_FALLBACK = 3;
+}
+
+enum AdaptiveRouteConstraintSource {
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_FIXED_OVERLAY = 1;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_SELECTED_RULE = 2;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_IMPORTED_RULE = 3;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_PROFILE_FALLBACK = 4;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_ENGINE_MODE = 5;
+  ADAPTIVE_ROUTE_CONSTRAINT_SOURCE_RESOLUTION_MISSING = 6;
+}
+
+enum AdaptiveRoutePlanRefreshState {
+  ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_UNSPECIFIED = 0;
+  ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_IDLE = 1;
+  ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_READY = 2;
+  ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_NO_ELIGIBLE_PATH = 3;
+  ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_FAILED = 4;
+}
+
+// RuntimeMatchKind is the closed command vocabulary accepted by the current
+// Core decision engine. New kinds can be added without weakening validation of
+// existing clients.
+enum RuntimeMatchKind {
+  RUNTIME_MATCH_KIND_UNSPECIFIED = 0;
+  RUNTIME_MATCH_KIND_MATCH = 1;
+  RUNTIME_MATCH_KIND_DOMAIN = 2;
+  RUNTIME_MATCH_KIND_DOMAIN_SUFFIX = 3;
+  RUNTIME_MATCH_KIND_DOMAIN_KEYWORD = 4;
+  RUNTIME_MATCH_KIND_IP_CIDR = 5;
+  RUNTIME_MATCH_KIND_IP_CIDR6 = 6;
+}
+
+// TunnelLifecycleState is the platform-independent user-visible lifecycle.
+// Durable session identity and corruption evidence are carried separately by
+// TunnelSessionExpectation, so this enum never encodes persistence ownership.
+enum TunnelLifecycleState {
+  TUNNEL_LIFECYCLE_STATE_UNSPECIFIED = 0;
+  TUNNEL_LIFECYCLE_STATE_STOPPED = 1;
+  TUNNEL_LIFECYCLE_STATE_AWAITING_AUTHORIZATION = 2;
+  TUNNEL_LIFECYCLE_STATE_STARTING = 3;
+  TUNNEL_LIFECYCLE_STATE_RUNNING = 4;
+  TUNNEL_LIFECYCLE_STATE_STOPPING = 5;
+  TUNNEL_LIFECYCLE_STATE_FAILED = 6;
+}
+
+message CompileSummary {
+  string target = 1;
+  string config_hash = 2;
+  string config_format = 3;
+  int64 generated_unix_seconds = 4;
+  uint32 warning_count = 5;
+  string last_error = 6;
+  int64 updated_unix_seconds = 7;
+}
+
+message ProfileSummary {
+  string id = 1;
+  string source_name = 2;
+  string engine = 3;
+  string config_hash = 4;
+  int64 imported_unix_seconds = 5;
+  int64 updated_unix_seconds = 6;
+  uint32 node_count = 7;
+  uint32 proxy_group_count = 8;
+  uint32 rule_count = 9;
+  uint32 warning_count = 10;
+  bool active = 11;
+  reserved 12;
+  reserved "compile_summary";
+  uint64 content_size_bytes = 13;
+  // Canonical "sha256:" followed by 64 lowercase hexadecimal characters,
+  // computed over the exact raw UTF-8 profile bytes. OP124 and OP130 copy
+  // this value into their optimistic content fences.
+  string content_sha256 = 14;
+}
+
+message ProfileNode {
+  string display_name = 1;
+  string type = 2;
+  string endpoint_hash = 3;
+}
+
+message ProfileProxyGroup {
+  string name = 1;
+  string type = 2;
+}
+
+message ProfileRouteRule {
+  string raw = 1;
+  string kind = 2;
+  string target = 3;
+  string policy = 4;
+}
+
+message Profile {
+  string id = 1;
+  string source_name = 2;
+  string config_hash = 3;
+  string engine = 4;
+  repeated ProfileNode nodes = 5;
+  repeated ProfileProxyGroup proxy_groups = 6;
+  repeated ProfileRouteRule rules = 7;
+  repeated string warnings = 8;
+  uint64 content_size_bytes = 9;
+  // Canonical "sha256:" followed by 64 lowercase hexadecimal characters,
+  // computed over the exact raw UTF-8 profile bytes.
+  string content_sha256 = 10;
+}
+
+message ProfileRecord {
+  Profile profile = 1;
+  reserved 2;
+  reserved "content";
+  int64 updated_unix_seconds = 3;
+  optional CompileSummary compile_summary = 4;
+  bool active = 5;
+}
+
+message ProfileContentDescriptor {
+  optional uint64 content_size_bytes = 1;
+  // Canonical "sha256:" followed by 64 lowercase hexadecimal characters.
+  optional string content_sha256 = 2;
+}
+
+// Bearer capability for one immutable Core-owned staged body. The descriptor
+// is business identity; opaque_token and lifetime are transport attachment
+// data and therefore never participate in MutationRef fingerprints.
+message ProfileContentLease {
+  optional string opaque_token = 1;
+  ProfileContentDescriptor descriptor = 2;
+  optional int64 created_unix_ms = 3;
+  optional int64 expires_unix_ms = 4;
+}
+
+message ImportProfileRequest {
+  string source_name = 1;
+  reserved 2;
+  reserved "content";
+  ProfileContentDescriptor content_descriptor = 3;
+}
+
+message ImportProfileResponse {
+  Profile profile = 1;
+}
+
+message SaveProfileRequest {
+  string source_name = 1;
+  reserved 2;
+  reserved "content";
+  // Absent creates a new stable identity. Present updates exactly this
+  // existing profile and never acts as an upsert.
+  optional string profile_id = 3;
+  ProfileContentDescriptor content_descriptor = 4;
+  // Required when profile_id is present. This prevents a stale editor from
+  // silently overwriting a newer version of the same stable Profile.
+  optional string expected_profile_content_sha256 = 5;
+  InitialRoutingPolicySelection initial_routing_policy = 6;
+  RoutingPolicyReconcileDecision routing_policy_reconcile = 7;
+}
+
+message SaveProfileResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+}
+
+message ListProfilesRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+  // Optional causal fence for the first page. The immutable catalogue
+  // snapshot must cover this exact Core lineage and generation.
+  optional StateVersion minimum_state_version = 3;
+}
+
+message ListProfilesResponse {
+  string active_profile_id = 1;
+  repeated ProfileSummary profiles = 2;
+  string next_page_token = 3;
+  StateVersion state_version = 4;
+}
+
+message GetProfileContentRequest {
+  string profile_id = 1;
+  // Required optimistic fence copied from Profile.content_sha256.
+  string expected_content_sha256 = 2;
+}
+
+message GetProfileContentResponse {
+  string profile_id = 1;
+  string content_sha256 = 2;
+  uint64 content_size_bytes = 3;
+  // Exact stored bytes decoded as UTF-8; never trimmed or normalized.
+  string content = 4;
+  // Core snapshot version captured with the content under one store lock.
+  StateVersion state_version = 5;
+}
+
+message GetProfileDetailRequest {
+  string profile_id = 1;
+  string expected_content_sha256 = 2;
+  optional StateVersion minimum_state_version = 3;
+}
+
+message GetProfileDetailResponse {
+  Profile profile = 1;
+  int64 updated_unix_seconds = 2;
+  StateVersion state_version = 3;
+}
+
+enum PutProfileContentState {
+  PUT_PROFILE_CONTENT_STATE_UNSPECIFIED = 0;
+  PUT_PROFILE_CONTENT_STATE_UPLOADING = 1;
+  PUT_PROFILE_CONTENT_STATE_COMPLETE = 2;
+  PUT_PROFILE_CONTENT_STATE_RELEASED = 3;
+}
+
+message BeginPutProfileContentRequest {
+  ProfileContentLease lease = 1;
+}
+
+message AppendPutProfileContentRequest {
+  ProfileContentLease lease = 1;
+  optional uint64 offset_bytes = 2;
+  optional bytes chunk = 3;
+  optional string chunk_sha256 = 4;
+}
+
+message QueryPutProfileContentRequest {
+  ProfileContentLease lease = 1;
+}
+
+message FinalizePutProfileContentRequest {
+  ProfileContentLease lease = 1;
+}
+
+message ReleasePutProfileContentRequest {
+  ProfileContentLease lease = 1;
+}
+
+message PutProfileContentRequest {
+  oneof action {
+    BeginPutProfileContentRequest begin = 1;
+    AppendPutProfileContentRequest append = 2;
+    QueryPutProfileContentRequest query = 3;
+    FinalizePutProfileContentRequest finalize = 4;
+    ReleasePutProfileContentRequest release = 5;
+  }
+}
+
+message PutProfileContentResponse {
+  ProfileContentLease lease = 1;
+  optional PutProfileContentState state = 2;
+  optional uint64 bytes_received = 3;
+  optional bool replayed = 4;
+}
+
+message ActivateProfileRequest {
+  string profile_id = 1;
+}
+
+message ActivateProfileResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+}
+
+// ProfileCatalogMutationOwner is the exact OP105 catalogue snapshot which
+// authorized one destructive profile metadata mutation. The Core compares the
+// complete owner after reserving the durable mutation and rejects stale owners
+// terminally instead of applying a blind write.
+message ProfileCatalogMutationOwner {
+  StateVersion catalog_state_version = 1;
+  string catalog_active_profile_id = 2;
+  ProfileSummary summary = 3;
+}
+
+message RenameProfileRequest {
+  string profile_id = 1;
+  string source_name = 2;
+  ProfileCatalogMutationOwner owner = 3;
+}
+
+message RenameProfileResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+}
+
+message DeleteProfileRequest {
+  string profile_id = 1;
+  ProfileCatalogMutationOwner owner = 2;
+}
+
+message DeleteProfileResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+}
+
+message PathRef {
+  PathType type = 1;
+  string name = 2;
+}
+
+message RuntimePolicy {
+  string profile_id = 1;
+  optional bool enabled = 2;
+  repeated PathRef candidate_paths = 3;
+  RuntimeStrategy strategy = 4;
+  RuntimeLogLevel log_level = 5;
+  int64 cache_ttl_seconds = 6;
+  uint32 suspect_threshold = 7;
+  uint32 probe_timeout_ms = 8;
+  string probe_expected = 9;
+  int64 bandwidth_bytes = 10;
+}
+
+message BuiltInPolicyRef {
+  string id = 1;
+  uint32 version = 2;
+}
+
+message RoutingPolicyIssue {
+  string code = 1;
+  string message_key = 2;
+  string field = 3;
+  PathRef path = 4;
+}
+
+message RoutingPolicyBundle {
+  string profile_id = 1;
+  RoutingPolicyMode mode = 2;
+  BuiltInPolicyRef built_in = 3;
+  RuntimePolicy runtime_policy = 4;
+  optional bool dynamic_rules_enabled = 5;
+  string policy_sha256 = 6;
+  string resolved_profile_content_sha256 = 7;
+  RoutingPolicyCompatibility compatibility = 8;
+  repeated RoutingPolicyIssue issues = 9;
+  RoutingPolicyMigrationState migration_state = 10;
+}
+
+// AdaptiveRoutingPolicySummary is a bounded projection produced by the same
+// Core compiler that creates CanonicalPolicySpec. It intentionally omits raw
+// weights and legacy strategy fields from the ordinary UI contract.
+message AdaptiveRoutingPolicySummary {
+  uint32 schema_version = 1;
+  string canonical_policy_sha256 = 2;
+  AdaptiveRoutingScope adaptive_scope = 3;
+  AdaptiveRoutingEnforcementMode enforcement_mode = 4;
+  optional bool optimization_enabled = 5;
+  uint32 allowed_path_count = 6;
+  optional bool direct_allowed = 7;
+  optional bool proxy_allowed = 8;
+  optional bool connection_fallback_enabled = 9;
+  uint32 max_parallel_attempts = 10;
+}
+
+// A v1 built-in remains active until the user accepts this exact, Core-built
+// target. Selection uses the existing optimistic policy/Profile fences, so a
+// failed commit leaves the current v1 bundle unchanged.
+message AdaptiveRoutingMigrationPreview {
+  AdaptiveRoutingMigrationState state = 1;
+  uint32 source_model_version = 2;
+  uint32 target_model_version = 3;
+  BuiltInPolicyRef target_built_in = 4;
+  string current_canonical_policy_sha256 = 5;
+  string target_canonical_policy_sha256 = 6;
+  optional bool behavior_equivalent = 7;
+  PathRef selected_proxy_path = 8;
+}
+
+// Exact native RoutePlanSnapshot status captured by the current Android
+// runtime-monitor owner. An absent message means the Host could not observe
+// the native owner; installed=false is an observed empty snapshot.
+message AdaptiveRoutePlanStatus {
+  optional bool installed = 1;
+  string profile_id = 2;
+  string profile_content_sha256 = 3;
+  string canonical_policy_sha256 = 4;
+  string network_context_id = 5;
+  uint64 generation = 6;
+  uint32 plan_count = 7;
+  uint32 dropped_plan_count = 8;
+  PathRef primary = 9;
+  PathRef secondary = 10;
+  uint32 confidence_bps = 11;
+  int64 valid_until_unix_ms = 12;
+  uint32 hedge_delay_ms = 13;
+  uint32 eligible_candidate_count = 14;
+  AdaptiveRouteConstraintClass constraint_class = 15;
+  AdaptiveRouteConstraintSource constraint_source = 16;
+  AdaptiveRoutingEnforcementMode enforcement_mode = 17;
+  AdaptiveRoutePlanReason reason = 18;
+}
+
+// Last observed data-plane winner for the installed RoutePlan generation. It
+// contains adapter labels only; destinations and request data are excluded.
+message AdaptiveRoutePlanOutcome {
+  uint64 generation = 1;
+  string recommended_adapter = 2;
+  string winner_adapter = 3;
+  uint32 failed_candidate_count = 4;
+  optional bool hedged = 5;
+  int64 observed_unix_ms = 6;
+}
+
+message RoutingPolicyEvidence {
+  string policy_sha256 = 1;
+  RoutingPolicyMode mode = 2;
+  BuiltInPolicyRef built_in = 3;
+  optional bool dynamic_rules_enabled = 4;
+  string profile_content_sha256 = 5;
+}
+
+message RoutingPolicyImpact {
+  string old_profile_content_sha256 = 1;
+  string new_profile_content_sha256 = 2;
+  string old_policy_sha256 = 3;
+  string new_policy_sha256 = 4;
+  RoutingPolicyCompatibility compatibility = 5;
+  repeated RoutingPolicyIssue issues = 6;
+  bool requires_user_decision = 7;
+}
+
+message RuleOverlay {
+  string id = 1;
+  string profile_id = 2;
+  string name = 3;
+  bool enabled = 4;
+  string kind = 5;
+  string value = 6;
+  repeated PathRef candidate_paths = 7;
+  RuntimeStrategy strategy = 8;
+  int64 cache_ttl_seconds = 9;
+  optional PathRef fixed_path = 10;
+  int64 created_unix_seconds = 11;
+  int64 updated_unix_seconds = 12;
+}
+
+message DecisionCache {
+  string id = 1;
+  string profile_id = 2;
+  string match_kind = 3;
+  string match_value = 4;
+  PathRef selected_path = 5;
+  RuntimeStrategy strategy = 6;
+  string reason = 7;
+  double confidence = 8;
+  int64 latency_ms = 9;
+  int64 throughput_bps = 10;
+  double success_rate = 11;
+  string source = 12;
+  uint32 sample_count = 13;
+  int64 last_sample_unix_seconds = 14;
+  int64 created_unix_seconds = 15;
+  int64 updated_unix_seconds = 16;
+  int64 expires_unix_seconds = 17;
+}
+
+message RuntimeObservation {
+  string id = 1;
+  string profile_id = 2;
+  string state = 3;
+  string host = 4;
+  string destination = 5;
+  string rule = 6;
+  string outbound = 7;
+  string outbound_type = 8;
+  repeated string chain = 9;
+  int64 upload_bytes = 10;
+  int64 download_bytes = 11;
+  int64 created_unix_seconds = 12;
+  int64 observed_unix_seconds = 13;
+  int64 closed_unix_seconds = 14;
+  bool suspect = 15;
+  string reason = 16;
+  // Query projection populated by Core. ReportRuntimeObservationsRequest items
+  // must leave this unset: the request-level provenance is the sole ingestion
+  // authority and Core installs it on every accepted live/durable item.
+  RuntimeEvidenceProvenance provenance = 17;
+}
+
+enum FlowAttemptSource {
+  FLOW_ATTEMPT_SOURCE_UNSPECIFIED = 0;
+  FLOW_ATTEMPT_SOURCE_PASSIVE = 1;
+  FLOW_ATTEMPT_SOURCE_WARM_PROBE = 2;
+  FLOW_ATTEMPT_SOURCE_REACTIVE_PROBE = 3;
+  FLOW_ATTEMPT_SOURCE_HALF_OPEN = 4;
+}
+
+message MetricSample {
+  string profile_id = 1;
+  string match_kind = 2;
+  string match_value = 3;
+  PathRef path = 4;
+  bool success = 5;
+  int64 latency_ms = 6;
+  int64 throughput_bps = 7;
+  int64 transfer_bytes = 8;
+  string failure_reason = 9;
+  int64 recorded_unix_seconds = 10;
+  // Stable ingestion identity generated by the platform host. It allows an
+  // uncertain report response to be retried without increasing learning weight.
+  string id = 11;
+  // Query and rollback projection populated by Core. ReportMetricSamplesRequest
+  // items must leave this unset; their exact scope comes only from the batch.
+  RuntimeEvidenceProvenance provenance = 12;
+  string network_context_id = 13;
+  uint64 route_plan_generation = 14;
+  FlowAttemptSource attempt_source = 15;
+}
+
+message RuntimeChange {
+  string id = 1;
+  string profile_id = 2;
+  string kind = 3;
+  string action = 4;
+  string target_id = 5;
+  string match_kind = 6;
+  string match_value = 7;
+  string selected_path = 8;
+  string summary = 9;
+  string rollback_action = 10;
+  optional RuntimePolicy previous_runtime_policy = 11;
+  optional RuleOverlay previous_rule_overlay = 12;
+  optional DecisionCache previous_decision_cache = 13;
+  repeated MetricSample previous_metric_samples = 14;
+  int64 created_unix_seconds = 15;
+}
+
+message RuntimeConfigRequest {
+  string profile_id = 1;
+  uint32 observation_limit = 2;
+  uint32 metric_sample_limit = 3;
+  uint32 change_history_limit = 4;
+}
+
+message RuntimeConfigResponse {
+  string profile_id = 1;
+  RuntimePolicy runtime_policy = 2;
+  repeated PathRef available_paths = 3;
+  repeated RuleOverlay rule_overlays = 4;
+  repeated DecisionCache decision_cache = 5;
+  repeated RuntimeObservation observations = 6;
+  uint32 observation_total = 7;
+  repeated MetricSample metric_samples = 8;
+  uint32 metric_sample_total = 9;
+  repeated RuntimeChange change_history = 10;
+  StateVersion state_version = 11;
+  uint32 change_history_total = 12;
+  RoutingPolicyBundle routing_policy = 13;
+  AdaptiveRoutingPolicySummary adaptive_routing_policy = 14;
+  AdaptiveRoutingMigrationPreview adaptive_routing_migration = 15;
+}
+
+enum TunnelArtifactTarget {
+  TUNNEL_ARTIFACT_TARGET_UNSPECIFIED = 0;
+  // Retired target retained only for wire compatibility; production rejects it.
+  TUNNEL_ARTIFACT_TARGET_SING_BOX = 1;
+  TUNNEL_ARTIFACT_TARGET_MIHOMO = 2;
+}
+
+// TunnelArtifactTunExecutionMode identifies the owner of the platform TUN and
+// the boundary used by the selected engine. HOST_EXTERNAL_FD means the Host
+// owns the OS interface while the engine attaches to a duplicated copy of its
+// borrowed descriptor; it does not mean the engine's external-FD listener is
+// disabled.
+enum TunnelArtifactTunExecutionMode {
+  TUNNEL_ARTIFACT_TUN_EXECUTION_MODE_UNSPECIFIED = 0;
+  TUNNEL_ARTIFACT_TUN_EXECUTION_MODE_HOST_EXTERNAL_FD = 1;
+}
+
+// MihomoExecutionSummary is projected by Core from the exact structured config
+// before YAML encoding. Flutter must render this typed evidence and must never
+// reinterpret config_yaml. config_tun_enabled describes Mihomo's YAML
+// tun.enable only: it is false for Android because VpnService owns the external
+// TUN and mobile/mihomo attaches to a duplicate of the borrowed descriptor.
+message MihomoExecutionSummary {
+  TunnelArtifactTunExecutionMode tun_execution_mode = 1;
+  bool host_auto_route_enabled = 2;
+  bool host_strict_route_enabled = 3;
+  bool config_tun_enabled = 4;
+  bool config_auto_route_enabled = 5;
+  bool config_strict_route_enabled = 6;
+  bool config_route_auto_detect_interface_enabled = 7;
+  bool dns_hijack_enabled = 8;
+  string tun_stack = 9;
+  uint32 tun_mtu = 10;
+  uint32 route_rule_count = 11;
+  uint32 proxy_count = 12;
+  uint32 proxy_group_count = 13;
+  optional string first_match_rule_target = 14;
+}
+
+// The oneof keeps future engine-specific execution evidence typed without
+// flattening incompatible routing models into generic fields.
+message TunnelArtifactExecutionSummary {
+  oneof engine {
+    MihomoExecutionSummary mihomo = 1;
+  }
+}
+
+message TunnelArtifactClashAPI {
+  optional bool enabled = 1;
+  string external_controller = 2;
+  string secret = 3;
+}
+
+// PrepareTunnelArtifact is a pure snapshot projection. It never records a
+// compile summary or normalizes live state. The returned source version is the
+// exact Core snapshot cloned before compilation.
+message PrepareTunnelArtifactRequest {
+  string profile_id = 1;
+  StateVersion minimum_state_version = 2;
+  TunnelArtifactTarget target = 3;
+  optional bool smart_routing = 4;
+  TunnelArtifactClashAPI clash_api = 5;
+  // Exact capability advertised by the platform Host. Missing or unspecified
+  // fields are invalid; Core never supplies platform defaults.
+  TunnelArtifactHostExecutionCapability host_execution_capability = 6;
+  string expected_policy_sha256 = 7;
+}
+
+message PrepareTunnelArtifactResponse {
+  string profile_id = 1;
+  StateVersion source_state_version = 2;
+  TunnelArtifactTarget target = 3;
+  string config_yaml = 4;
+  string config_hash = 5;
+  repeated string warnings = 6;
+  repeated CompiledRuntimeRule runtime_rules_applied = 7;
+  // Earliest expiry of a decision-cache rule compiled into config_yaml.
+  // Zero means the artifact has no decision-cache TTL known to Core.
+  int64 valid_until_unix_seconds = 8;
+  // Exact capability used to compile config_yaml. It must equal the request.
+  TunnelArtifactHostExecutionCapability host_execution_capability = 9;
+  // Exact engine-specific execution projection from the same immutable
+  // structured artifact used to encode config_yaml.
+  TunnelArtifactExecutionSummary execution_summary = 10;
+  RoutingPolicyEvidence routing_policy_evidence = 11;
+}
+
+// PreviewProfileArtifact is a pure staged-draft projection. A new draft uses
+// the default runtime state for its parsed paths. A bound draft must provide
+// both base fields and inherits policy, overlays, and decision cache from the
+// exact base-profile snapshot fenced by expected_base_profile_content_sha256.
+// It never stores the draft, records compile metadata, emits telemetry, or
+// advances StateVersion.
+message PreviewProfileArtifactRequest {
+  string source_name = 1;
+  ProfileContentDescriptor content_descriptor = 2;
+  optional string base_profile_id = 3;
+  optional string expected_base_profile_content_sha256 = 4;
+  StateVersion minimum_state_version = 5;
+  TunnelArtifactTarget target = 6;
+  // Presence is required so preview bytes never depend on an implicit Core
+  // default. Both explicit true and explicit false are valid.
+  optional bool smart_routing = 7;
+  TunnelArtifactClashAPI clash_api = 8;
+  // Exact capability advertised by the platform Host. Missing or unspecified
+  // fields are invalid; Core never supplies platform defaults.
+  TunnelArtifactHostExecutionCapability host_execution_capability = 9;
+  string expected_policy_sha256 = 10;
+}
+
+message PreviewProfileArtifactResponse {
+  ProfileContentDescriptor content_descriptor = 1;
+  optional string base_profile_id = 2;
+  StateVersion source_state_version = 3;
+  TunnelArtifactTarget target = 4;
+  string config_yaml = 5;
+  string config_hash = 6;
+  repeated string warnings = 7;
+  repeated CompiledRuntimeRule runtime_rules_applied = 8;
+  // Earliest expiry of an inherited decision-cache rule compiled into
+  // config_yaml. Zero means no inherited cache rule has a known deadline.
+  int64 valid_until_unix_seconds = 9;
+  // Exact capability used to compile config_yaml. It must equal the request.
+  TunnelArtifactHostExecutionCapability host_execution_capability = 10;
+  TunnelArtifactExecutionSummary execution_summary = 11;
+  RoutingPolicyEvidence routing_policy_evidence = 12;
+  RoutingPolicyImpact routing_policy_impact = 13;
+}
+
+// Compile metadata projected from the same immutable profile/runtime snapshot
+// as PrepareTunnelArtifactResponse. It is evidence only and never a mutation.
+message CompiledRuntimeRule {
+  string source = 1;
+  string source_id = 2;
+  string match_kind = 3;
+  string match_value = 4;
+  PathRef path = 5;
+  string reason = 6;
+}
+
+// RuntimePolicyCommand is the caller-owned policy state. Server-owned profile
+// identity and timestamps are intentionally carried outside this message.
+message RuntimePolicyCommand {
+  optional bool enabled = 1;
+  repeated PathRef candidate_paths = 2;
+  RuntimeStrategy strategy = 3;
+  RuntimeLogLevel log_level = 4;
+  uint64 cache_ttl_seconds = 5;
+  uint32 suspect_threshold = 6;
+  uint32 probe_timeout_ms = 7;
+  string probe_expected = 8;
+  uint64 bandwidth_bytes = 9;
+}
+
+message SelectBuiltInPolicyCommand {
+  BuiltInPolicyRef ref = 1;
+  optional PathRef selected_proxy_path = 2;
+  string expected_profile_content_sha256 = 3;
+  string expected_current_policy_sha256 = 4;
+}
+
+message UpsertCustomRoutingPolicyCommand {
+  RuntimePolicyCommand runtime_policy = 1;
+  optional bool dynamic_rules_enabled = 2;
+  string expected_profile_content_sha256 = 3;
+  string expected_current_policy_sha256 = 4;
+}
+
+message InitialRoutingPolicySelection {
+  oneof selection {
+    SelectBuiltInPolicyCommand built_in = 1;
+    UpsertCustomRoutingPolicyCommand custom = 2;
+  }
+}
+
+message RoutingPolicyReconcileDecision {
+  string expected_current_policy_sha256 = 1;
+  oneof decision {
+    SelectBuiltInPolicyCommand accept_builtin_resolution = 2;
+    bool acknowledge_custom_needs_attention = 3;
+  }
+}
+
+message UpsertRuntimePolicyRequest {
+  string profile_id = 1;
+  // Deprecated legacy shape. New clients select exactly one of built_in or
+  // custom; Core accepts policy only during the bounded migration epoch.
+  RuntimePolicyCommand policy = 2;
+  SelectBuiltInPolicyCommand built_in = 3;
+  UpsertCustomRoutingPolicyCommand custom = 4;
+}
+
+message ListBuiltInPoliciesRequest {
+  string profile_id = 1;
+  string expected_profile_content_sha256 = 2;
+  optional StateVersion minimum_state_version = 3;
+}
+
+message BuiltInPolicyResolution {
+  BuiltInPolicyRef ref = 1;
+  string display_name_key = 2;
+  string description_key = 3;
+  string icon_key = 4;
+  uint32 display_order = 5;
+  RoutingPolicyCompatibility compatibility = 6;
+  RoutingPolicyBundle resolved = 7;
+  repeated RoutingPolicyIssue issues = 8;
+  bool requires_proxy_path_selection = 9;
+}
+
+message ListBuiltInPoliciesResponse {
+  string profile_id = 1;
+  string profile_content_sha256 = 2;
+  repeated BuiltInPolicyResolution policies = 3;
+  StateVersion state_version = 4;
+  string catalog_sha256 = 5;
+}
+
+message AdoptLegacyRoutingPolicyAuthorityRequest {
+  StateVersion expected_catalog_state_version = 1;
+  optional bool legacy_smart_routing = 2;
+  uint64 legacy_preferences_generation = 3;
+  HostStateVersion legacy_host_state_version = 4;
+}
+
+message AdoptLegacyRoutingPolicyAuthorityResponse {
+  MutationReceipt mutation = 1;
+  string adoption_witness_sha256 = 2;
+}
+
+// RuleOverlayCommand excludes server-owned rule identity and timestamps. A
+// create receives its deterministic identity from MutationRef.logical_id.
+message RuleOverlayCommand {
+  string name = 1;
+  optional bool enabled = 2;
+  RuntimeMatchKind kind = 3;
+  string value = 4;
+  repeated PathRef candidate_paths = 5;
+  RuntimeStrategy strategy = 6;
+  uint64 cache_ttl_seconds = 7;
+  PathRef fixed_path = 8;
+}
+
+message UpdateRuleOverlayCommand {
+  string rule_id = 1;
+  RuleOverlayCommand rule = 2;
+}
+
+message UpsertRuleOverlayRequest {
+  string profile_id = 1;
+  oneof action {
+    RuleOverlayCommand create = 2;
+    UpdateRuleOverlayCommand update = 3;
+  }
+}
+
+message DeleteRuleOverlayRequest {
+  string profile_id = 1;
+  string rule_id = 2;
+}
+
+// ClearAllDecisionCache is deliberately empty: its presence is the explicit
+// destructive all-scope selector. An omitted scope must be rejected.
+message ClearAllDecisionCache {}
+
+message DecisionCacheMatch {
+  RuntimeMatchKind match_kind = 1;
+  string match_value = 2;
+}
+
+message ClearDecisionCacheRequest {
+  string profile_id = 1;
+  oneof scope {
+    ClearAllDecisionCache all = 2;
+    DecisionCacheMatch match = 3;
+  }
+}
+
+// Core owns rollback snapshots. Callers select a recorded change instead of
+// sending cache or metric data that could be stale or injected.
+message RestoreDecisionCacheRequest {
+  string profile_id = 1;
+  string runtime_change_id = 2;
+}
+
+message ClearRuntimeDiagnosticsRequest {
+  string profile_id = 1;
+}
+
+// Runtime mutations commit only identity plus a durable receipt. Callers read
+// RuntimeConfig after COMMITTED instead of treating command output as a fresh
+// authoritative snapshot.
+message RuntimeMutationResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+}
+
+// ReconcileExpiredDecisionCaches is a Core-clocked maintenance transaction,
+// not a caller-authored mutation. It therefore never carries MutationRef and
+// never accepts an evaluation time from the platform Host.
+message ReconcileExpiredDecisionCachesRequest {
+  string profile_id = 1;
+}
+
+// state_version always identifies the authoritative Core snapshot after the
+// maintenance attempt. This remains true for a no-op replay after an earlier
+// response was lost. committed_unix_seconds is present exactly when changed is
+// true; next_decision_expiry_unix_seconds is absent when no future deadline is
+// known for the profile.
+message ReconcileExpiredDecisionCachesResponse {
+  string profile_id = 1;
+  bool changed = 2;
+  uint32 expired_decision_count = 3;
+  StateVersion state_version = 4;
+  optional int64 committed_unix_seconds = 5;
+  optional int64 next_decision_expiry_unix_seconds = 6;
+}
+
+// RuntimeMonitorConnectionState exposes the monitor's process-local lifecycle
+// without collapsing startup and terminal failures into a single boolean.
+enum RuntimeMonitorConnectionState {
+  RUNTIME_MONITOR_CONNECTION_STATE_UNSPECIFIED = 0;
+  RUNTIME_MONITOR_CONNECTION_STATE_NEW = 1;
+  RUNTIME_MONITOR_CONNECTION_STATE_STARTING = 2;
+  RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED = 3;
+  RUNTIME_MONITOR_CONNECTION_STATE_FAILED = 4;
+  RUNTIME_MONITOR_CONNECTION_STATE_STOPPED = 5;
+}
+
+message RuntimeMonitorStatus {
+  uint64 event_count = 1;
+  uint64 observation_reports = 2;
+  uint64 observations_reported = 3;
+  uint64 metric_reports = 4;
+  uint64 metric_samples_reported = 5;
+  uint64 successful_metric_samples_skipped = 6;
+  uint64 skipped_event_count = 7;
+  uint64 probe_queued = 8;
+  uint64 probe_run = 9;
+  reserved 10;
+  reserved "reload_requests";
+  uint64 report_failures = 11;
+  string last_error = 12;
+  uint64 pending_event_batches = 13;
+  uint64 dropped_event_batches = 14;
+  reserved 15;
+  RuntimeMonitorConnectionState connection_state = 16;
+  AdaptiveRoutePlanStatus adaptive_route_plan = 17;
+  AdaptiveRoutePlanOutcome adaptive_route_plan_outcome = 18;
+  AdaptiveRoutePlanRefreshState adaptive_route_plan_refresh_state = 19;
+}
+
+// TunnelArtifactApplyState describes the Host-owned stage after a Core state
+// commit. It never changes the authority of the referenced Core StateVersion.
+enum TunnelArtifactApplyState {
+  TUNNEL_ARTIFACT_APPLY_STATE_UNSPECIFIED = 0;
+  TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED = 1;
+  TUNNEL_ARTIFACT_APPLY_STATE_PENDING = 2;
+  TUNNEL_ARTIFACT_APPLY_STATE_APPLIED = 3;
+  TUNNEL_ARTIFACT_APPLY_STATE_FAILED = 4;
+}
+
+// TunnelSessionRef is a platform-neutral capability reference. Android maps
+// opaque_id to its internal random token; callers must treat it as opaque.
+message TunnelSessionRef {
+  string opaque_id = 1;
+  uint64 generation = 2;
+}
+
+// TunnelSessionCursor is the compare-and-swap identity used by every host
+// lifecycle command. updated_unix_ms is part of the durable session snapshot,
+// not the process-local status tracker.
+message TunnelSessionCursor {
+  TunnelSessionRef ref = 1;
+  uint64 revision = 2;
+  int64 updated_unix_ms = 3;
+}
+
+message TunnelSessionExpectation {
+  oneof current {
+    bool absent = 1;
+    TunnelSessionCursor session = 2;
+    CorruptTunnelSnapshot corrupt = 3;
+  }
+}
+
+message TunnelArtifactIdentity {
+  string config_sha256 = 1;
+  StateVersion source_state_version = 2;
+  optional bool smart_routing = 3;
+  string routing_policy_sha256 = 4;
+}
+
+// RuntimeEvidenceProducerKind identifies the exact Host producer generation.
+// A profile or timestamp is never sufficient provenance for runtime evidence.
+enum RuntimeEvidenceProducerKind {
+  RUNTIME_EVIDENCE_PRODUCER_KIND_UNSPECIFIED = 0;
+  RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR = 1;
+  RUNTIME_EVIDENCE_PRODUCER_KIND_AUTOMATIC_PROBE = 2;
+  RUNTIME_EVIDENCE_PRODUCER_KIND_MANUAL_PROBE = 3;
+  RUNTIME_EVIDENCE_PRODUCER_KIND_STARTUP_SELF_TEST = 4;
+}
+
+message RuntimeEvidenceProducerRef {
+  string opaque_id = 1;
+  uint64 generation = 2;
+  RuntimeEvidenceProducerKind kind = 3;
+}
+
+// RuntimeEvidenceProvenance is a complete, platform-neutral proof that one
+// observation, metric batch, or path-probe result belongs to an exact native
+// tunnel owner. tunnel_session identifies the exact Host cursor, while
+// tunnel_artifact identifies the exact immutable bytes and Core snapshot.
+message RuntimeEvidenceProvenance {
+  string profile_id = 1;
+  TunnelSessionCursor tunnel_session = 2;
+  TunnelArtifactIdentity tunnel_artifact = 3;
+  RuntimeEvidenceProducerRef producer = 4;
+}
+
+// RuntimeEvidenceOwner intentionally omits producer: one tunnel owner may emit
+// connection records across multiple monitor generations. Exact-owner equality
+// requires every field below, including smart_routing presence and value.
+message RuntimeEvidenceOwner {
+  string profile_id = 1;
+  TunnelSessionCursor tunnel_session = 2;
+  TunnelArtifactIdentity tunnel_artifact = 3;
+}
+
+message CorruptTunnelSnapshot {
+  string sha256 = 1;
+  uint64 size_bytes = 2;
+}
+
+// HostStateVersion identifies one durable platform-state envelope. It is
+// intentionally distinct from Core StateVersion; neither authority may claim
+// that its generation orders the other.
+message HostStateVersion {
+  string lineage = 1;
+  uint64 generation = 2;
+}
+
+// TunnelArtifactApplySnapshot is the single authority for desired and applied
+// artifact provenance. target_core_state_version may exist before compilation
+// has produced desired_artifact. recovery_required is not duplicated elsewhere
+// in the lifecycle snapshot.
+message TunnelArtifactApplySnapshot {
+  TunnelArtifactApplyState state = 1;
+  StateVersion target_core_state_version = 2;
+  StateVersion applied_core_state_version = 3;
+  TunnelArtifactIdentity desired_artifact = 4;
+  TunnelArtifactIdentity applied_artifact = 5;
+  StructuredError failure = 6;
+  optional bool recovery_required = 7;
+}
+
+// TunnelLifecycleSnapshot contains only Host-durable intent and its derived
+// platform-independent lifecycle. session must select exactly one of absent,
+// session, or corrupt; a corrupt identity is the sole corruption authority.
+message TunnelLifecycleSnapshot {
+  TunnelLifecycleState state = 1;
+  TunnelSessionExpectation session = 2;
+  HostStateVersion host_state_version = 3;
+  optional string profile_id = 4;
+  TunnelArtifactApplySnapshot artifact_apply = 5;
+  StructuredError failure = 6;
+}
+
+message TunnelControlEndpoint {
+  optional string host = 1;
+  optional uint32 port = 2;
+}
+
+enum TunnelTransitionPhase {
+  TUNNEL_TRANSITION_PHASE_UNSPECIFIED = 0;
+  TUNNEL_TRANSITION_PHASE_IDLE = 1;
+  TUNNEL_TRANSITION_PHASE_REQUESTING_HOST_RUNTIME = 2;
+  TUNNEL_TRANSITION_PHASE_AWAITING_AUTHORIZATION = 3;
+  TUNNEL_TRANSITION_PHASE_STARTING_RUNTIME = 4;
+  TUNNEL_TRANSITION_PHASE_STOPPING_RUNTIME = 5;
+  TUNNEL_TRANSITION_PHASE_RECOVERING = 6;
+}
+
+message TunnelTransitionSnapshot {
+  TunnelTransitionPhase phase = 1;
+  optional int64 started_unix_ms = 2;
+  optional uint64 elapsed_ms = 3;
+  optional uint64 timeout_ms = 4;
+}
+
+enum TunnelRuntimeEventKind {
+  TUNNEL_RUNTIME_EVENT_KIND_UNSPECIFIED = 0;
+  TUNNEL_RUNTIME_EVENT_KIND_LIFECYCLE_CHANGED = 1;
+  TUNNEL_RUNTIME_EVENT_KIND_START_REQUESTED = 2;
+  TUNNEL_RUNTIME_EVENT_KIND_START_DELIVERED = 3;
+  TUNNEL_RUNTIME_EVENT_KIND_AUTHORIZATION_REQUESTED = 4;
+  TUNNEL_RUNTIME_EVENT_KIND_AUTHORIZATION_DENIED = 5;
+  TUNNEL_RUNTIME_EVENT_KIND_START_TIMED_OUT = 6;
+  TUNNEL_RUNTIME_EVENT_KIND_STOP_REQUESTED = 7;
+  TUNNEL_RUNTIME_EVENT_KIND_STOPPED = 8;
+  TUNNEL_RUNTIME_EVENT_KIND_RUNTIME_FAILED = 9;
+  TUNNEL_RUNTIME_EVENT_KIND_MONITOR_FAILED = 10;
+  TUNNEL_RUNTIME_EVENT_KIND_RECOVERY_REQUIRED = 11;
+}
+
+message TunnelRuntimeEvent {
+  TunnelRuntimeEventKind kind = 1;
+  int64 observed_unix_ms = 2;
+  optional TunnelLifecycleState lifecycle_state = 3;
+  string detail = 4;
+}
+
+// TunnelRuntimeSnapshot is one process-local observation. observed_unix_ms is
+// the observation clock and must never be compared with or substituted for the
+// durable TunnelSessionCursor.updated_unix_ms value.
+message TunnelRuntimeSnapshot {
+  optional bool host_runtime_active = 1;
+  optional bool ingress_active = 2;
+  optional bool control_endpoint_active = 3;
+  optional bool native_owner_confirmed = 4;
+  TunnelControlEndpoint control_endpoint = 5;
+  RuntimeMonitorStatus monitor = 6;
+  repeated TunnelRuntimeEvent events = 7;
+  optional int64 observed_unix_ms = 8;
+  optional int64 active_since_unix_ms = 9;
+  optional uint64 active_elapsed_ms = 10;
+  TunnelTransitionSnapshot transition = 11;
+}
+
+message TunnelStatusRequest {}
+
+// OP214 intentionally contains no platform diagnostics. Durable lifecycle and
+// volatile runtime evidence remain separate typed sections with explicit owners.
+message TunnelStatusResponse {
+  TunnelLifecycleSnapshot lifecycle = 1;
+  TunnelRuntimeSnapshot runtime = 2;
+}
+
+message HostApplicationDiagnostics {
+  optional string application_id = 1;
+  optional string version_name = 2;
+  optional uint64 version_code = 3;
+}
+
+message UiSessionDiagnostics {
+  optional string session_id = 1;
+  optional uint64 sequence = 2;
+  optional int64 started_unix_ms = 3;
+  optional int64 last_heartbeat_unix_ms = 4;
+  optional int64 last_foreground_unix_ms = 5;
+  optional uint64 heartbeat_count = 6;
+  optional uint64 last_heartbeat_gap_ms = 7;
+  optional uint64 max_heartbeat_gap_ms = 8;
+  optional uint64 last_event_loop_lag_ms = 9;
+  optional uint64 max_event_loop_lag_ms = 10;
+  optional uint64 max_foreground_gap_ms = 11;
+  optional int32 tab_index = 12;
+  optional bool busy = 13;
+  optional string busy_phase = 14;
+  optional bool runtime_refresh_in_progress = 15;
+  optional bool startup_self_test_in_progress = 16;
+  optional bool export_diagnostics_in_progress = 17;
+  optional UiLifecycleState lifecycle = 18;
+  optional TunnelLifecycleState tunnel_state = 19;
+  optional bool clean_shutdown = 20;
+  optional int64 ended_unix_ms = 21;
+  optional string end_reason = 22;
+  optional uint64 restart_gap_ms = 23;
+  optional uint64 since_last_foreground_ms = 24;
+}
+
+message UiFrameDiagnostics {
+  optional uint64 frame_count = 1;
+  optional uint64 slow_frame_count = 2;
+  optional uint64 frozen_frame_count = 3;
+  optional uint64 max_build_ms = 4;
+  optional uint64 max_raster_ms = 5;
+  optional uint64 max_total_ms = 6;
+  optional int64 last_slow_frame_unix_ms = 7;
+}
+
+message PointerInputDiagnostics {
+  optional uint64 pointer_down_count = 1;
+  optional uint64 pointer_up_count = 2;
+  optional uint64 pointer_cancel_count = 3;
+  optional int64 last_pointer_down_unix_ms = 4;
+  optional int64 last_pointer_up_unix_ms = 5;
+  optional int64 last_pointer_cancel_unix_ms = 6;
+  optional int64 last_pointer_unix_ms = 7;
+  optional UiPointerEventKind last_pointer_kind = 8;
+  optional uint64 last_pointer_age_ms = 9;
+}
+
+message UiWatchdogDiagnostics {
+  optional uint64 stall_count = 1;
+  optional int64 last_stall_unix_ms = 2;
+  optional uint64 last_stall_age_ms = 3;
+  optional uint64 max_stall_age_ms = 4;
+  optional string last_stall_session_id = 5;
+  optional UiLifecycleState last_stall_lifecycle = 6;
+  optional TunnelLifecycleState last_stall_tunnel_state = 7;
+  optional string last_stall_busy_phase = 8;
+}
+
+// UiTelemetryOwnerState describes the bounded Host lane that persists UI
+// heartbeat/session telemetry. It is platform-neutral: every Host may choose a
+// different implementation, but must expose the same fail-closed owner states.
+enum UiTelemetryOwnerState {
+  UI_TELEMETRY_OWNER_STATE_UNSPECIFIED = 0;
+  UI_TELEMETRY_OWNER_STATE_OPEN = 1;
+  UI_TELEMETRY_OWNER_STATE_POISONED = 2;
+  UI_TELEMETRY_OWNER_STATE_CLOSED = 3;
+}
+
+enum UiTelemetryTerminalKind {
+  UI_TELEMETRY_TERMINAL_KIND_UNSPECIFIED = 0;
+  UI_TELEMETRY_TERMINAL_KIND_SUCCEEDED = 1;
+  UI_TELEMETRY_TERMINAL_KIND_ACTION_FAILED = 2;
+  UI_TELEMETRY_TERMINAL_KIND_START_DEADLINE_EXCEEDED = 3;
+  UI_TELEMETRY_TERMINAL_KIND_RUNNING_DEADLINE_EXCEEDED_OUTCOME_UNKNOWN = 4;
+  UI_TELEMETRY_TERMINAL_KIND_RUNNING_DEADLINE_UNAVAILABLE_BEFORE_ACTION = 5;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_CAPACITY = 6;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_DEADLINE_LANE = 7;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_EXECUTION_LANE = 8;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_SYNCHRONOUS_EXECUTION = 9;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_OWNER_POISONED = 10;
+  UI_TELEMETRY_TERMINAL_KIND_REJECTED_OWNER_CLOSED = 11;
+  UI_TELEMETRY_TERMINAL_KIND_CLOSED_BEFORE_START = 12;
+  UI_TELEMETRY_TERMINAL_KIND_CLOSED_OUTCOME_UNKNOWN = 13;
+}
+
+// These counters are process-local diagnostics, never durable UI-session
+// authority. active_claim_id is meaningful only with owner_generation.
+message UiTelemetryOwnerDiagnostics {
+  UiTelemetryOwnerState state = 1;
+  uint64 owner_generation = 2;
+  optional uint64 active_claim_id = 3;
+  optional UiTelemetryTerminalKind last_terminal = 4;
+  uint64 accepted_count = 5;
+  uint64 rejected_count = 6;
+  uint64 start_timeout_count = 7;
+  uint64 running_timeout_count = 8;
+  uint64 late_completion_count = 9;
+  uint64 lane_rotation_count = 10;
+  uint64 lane_exhaustion_count = 11;
+  uint64 terminal_callback_error_count = 12;
+}
+
+message UiHostDiagnostics {
+  UiSessionDiagnostics current_session = 1;
+  UiFrameDiagnostics current_frames = 2;
+  PointerInputDiagnostics current_input = 3;
+  UiSessionDiagnostics previous_session = 4;
+  UiFrameDiagnostics previous_frames = 5;
+  PointerInputDiagnostics previous_input = 6;
+  UiWatchdogDiagnostics watchdog = 7;
+  UiTelemetryOwnerDiagnostics telemetry_owner = 8;
+}
+
+message AndroidOsDiagnostics {
+  optional uint32 sdk_int = 1;
+  optional string release = 2;
+}
+
+message AndroidDeviceDiagnostics {
+  optional string manufacturer = 1;
+  optional string model = 2;
+  optional string brand = 3;
+  repeated string supported_abis = 4;
+}
+
+enum AndroidBatteryOptimizationState {
+  ANDROID_BATTERY_OPTIMIZATION_STATE_UNSPECIFIED = 0;
+  ANDROID_BATTERY_OPTIMIZATION_STATE_NOT_APPLICABLE = 1;
+  ANDROID_BATTERY_OPTIMIZATION_STATE_EXEMPT = 2;
+  ANDROID_BATTERY_OPTIMIZATION_STATE_NOT_EXEMPT = 3;
+}
+
+message AndroidMainLooperDiagnostics {
+  optional int64 session_started_unix_ms = 1;
+  optional int64 last_ping_unix_ms = 2;
+  optional int64 last_ack_unix_ms = 3;
+  optional bool pending = 4;
+  optional uint64 pending_lag_ms = 5;
+  optional uint64 last_lag_ms = 6;
+  optional uint64 max_lag_ms = 7;
+  optional uint64 stall_count = 8;
+  optional int64 last_stall_unix_ms = 9;
+  optional uint64 last_stall_lag_ms = 10;
+  optional string last_stall_stack = 11;
+}
+
+// AndroidApplicationExitInfo is the typed platform extension for Android's
+// ApplicationExitInfo evidence. Raw numeric values are preserved so future OS
+// reason and importance values remain lossless.
+message AndroidApplicationExitInfo {
+  string reason = 1;
+  int32 reason_code = 2;
+  int64 timestamp_unix_ms = 3;
+  int32 importance = 4;
+  int32 status = 5;
+  uint64 pss_kb = 6;
+  uint64 rss_kb = 7;
+  string description = 8;
+}
+
+// AndroidVpnExactRouteDiagnostics is a redacted, generation-fenced observation of one physical
+// route handoff. Session tokens are deliberately excluded.
+message AndroidVpnExactRouteDiagnostics {
+  optional uint64 service_generation = 1;
+  optional uint64 tun_generation = 2;
+  optional uint64 monitor_generation = 3;
+  optional uint64 transaction_state_revision = 4;
+  optional uint64 network_revision = 5;
+  optional uint64 commit_revision = 6;
+  optional uint64 route_gate_generation = 7;
+  optional uint64 network_handle = 8;
+  repeated string dns_servers = 9;
+  optional bool running = 10;
+  optional bool ready = 11;
+  optional bool cleanup_pending = 12;
+  optional string coordinator_phase = 13;
+  optional string failure_stage = 14;
+  optional string failure_kind = 15;
+  optional string failure_detail = 16;
+  optional uint64 session_generation = 17;
+  optional uint64 session_revision = 18;
+  optional bool exact_owner_consistent = 19;
+  optional bool exact_tun_generation_consistent = 20;
+  optional bool ready_invariants_satisfied = 21;
+
+  // Exact route-lease telemetry is populated only by the lease-scoped binder. Process-global
+  // Mihomo bridge counters must never be copied into these fields.
+  optional uint64 route_attempt_count = 22;
+  optional uint64 route_success_count = 23;
+  optional uint64 protect_rejected_count = 24;
+  optional uint64 bind_failure_count = 25;
+  optional uint64 stale_lease_rejected_count = 26;
+  optional uint64 invalid_fd_rejected_count = 27;
+}
+
+// AndroidVpnServiceDiagnosticsBinding proves which exact process Service and
+// TunnelSessionCursor owned one OP218 resource/route capture. The opaque ID is
+// already exposed by OP214 as a platform-neutral capability; diagnostic text
+// exporters must redact it rather than weakening this typed equality contract.
+//
+// Semantics:
+// - service_present=false + resource_route_atomic=true proves owner-fenced no-Service absence;
+// - a published Service before capability binding carries only generation/time and atomic=false;
+// - a bound capability always carries an atomic resource/route pair, including revision-zero
+//   empty resources plus an EMPTY route before the first native operation.
+message AndroidVpnServiceDiagnosticsBinding {
+  bool service_present = 1;
+  optional uint64 service_generation = 2;
+  TunnelSessionCursor tunnel_session = 3;
+  optional uint64 resource_revision = 4;
+  bool resource_route_atomic = 5;
+  optional int64 captured_unix_ms = 6;
+}
+
+// AndroidVpnDataPlaneDiagnostics is volatile process-local evidence for the
+// Android VPN ingress and underlay boundary. A true control-plane lifecycle
+// state is deliberately insufficient: these fields show whether an established
+// TUN has a selected underlay, usable system DNS and a working Mihomo socket
+// protector in the process that owns the current runtime.
+message AndroidVpnDataPlaneDiagnostics {
+  optional uint64 resource_revision = 1;
+  optional bool tun_open = 2;
+  optional bool network_monitor_running = 3;
+  optional bool network_ready = 4;
+  optional bool established_vpn_underlay_applied = 5;
+  optional bool system_dns_published = 6;
+  optional uint64 last_accepted_network_revision = 7;
+  repeated string published_system_dns_servers = 8;
+  optional bool socket_protector_attached = 9;
+  optional uint64 socket_protector_generation = 10;
+  optional uint64 protect_attempt_count = 11;
+  optional uint64 protect_success_count = 12;
+  optional uint64 protect_failure_count = 13;
+  optional uint64 protect_without_owner_count = 14;
+  // True only while the established TUN keeps Mihomo's system-stack owner UID routed inside the
+  // VPN. Real upstream sockets bypass the VPN individually through VpnService.protect().
+  optional bool owning_app_routed_inside_vpn = 15;
+  optional AndroidVpnExactRouteDiagnostics exact_physical_route = 16;
+  AndroidVpnServiceDiagnosticsBinding service_binding = 17;
+}
+
+message AndroidHostDiagnostics {
+  AndroidOsDiagnostics os = 1;
+  AndroidDeviceDiagnostics device = 2;
+  optional AndroidBatteryOptimizationState battery_optimization = 3;
+  AndroidMainLooperDiagnostics main_looper = 4;
+  PointerInputDiagnostics native_input = 5;
+  PointerInputDiagnostics previous_native_input = 6;
+  repeated AndroidApplicationExitInfo recent_application_exits = 7;
+  AndroidVpnDataPlaneDiagnostics vpn_data_plane = 8;
+}
+
+enum HostDiagnosticSection {
+  HOST_DIAGNOSTIC_SECTION_UNSPECIFIED = 0;
+  HOST_DIAGNOSTIC_SECTION_APPLICATION = 1;
+  HOST_DIAGNOSTIC_SECTION_UI = 2;
+  HOST_DIAGNOSTIC_SECTION_PLATFORM = 3;
+}
+
+message HostDiagnosticCollectionIssue {
+  HostDiagnosticSection section = 1;
+  ErrorCode code = 2;
+  string message = 3;
+  bool retryable = 4;
+}
+
+message HostDiagnosticsSnapshot {
+  HostApplicationDiagnostics app = 1;
+  UiHostDiagnostics ui = 2;
+  optional int64 observed_unix_ms = 3;
+  repeated HostDiagnosticCollectionIssue collection_issues = 4;
+  oneof platform {
+    AndroidHostDiagnostics android = 10;
+  }
+}
+
+message HostDiagnosticsRequest {}
+
+message HostDiagnosticsResponse {
+  HostDiagnosticsSnapshot diagnostics = 1;
+}
+
+message LoadUiPreferencesRequest {}
+
+message UiPreferences {
+  string language_tag = 1;
+  optional bool smart_routing = 2;
+  uint64 generation = 3;
+  ExperienceMode experience_mode = 4;
+  // Device-local onboarding acknowledgement. This records that the user has
+  // seen the Quick Settings instructions; it is not evidence that SystemUI
+  // currently contains the NetPilot tile.
+  optional bool quick_settings_hint_acknowledged = 5;
+}
+
+enum ExperienceMode {
+  EXPERIENCE_MODE_UNSPECIFIED = 0;
+  EXPERIENCE_MODE_SIMPLE = 1;
+  EXPERIENCE_MODE_ADVANCED = 2;
+}
+
+message LoadUiPreferencesResponse {
+  UiPreferences preferences = 1;
+}
+
+// HostCommandReceipt uses MutationRef only as a durable idempotency identity.
+// It deliberately has no Core StateVersion: Android platform side effects and
+// Core state commits have different authorities.
+enum HostCommandPhase {
+  HOST_COMMAND_PHASE_UNSPECIFIED = 0;
+  HOST_COMMAND_PHASE_PREPARING = 1;
+  HOST_COMMAND_PHASE_WAITING_EXTERNAL = 2;
+  HOST_COMMAND_PHASE_DISPATCHED = 3;
+  HOST_COMMAND_PHASE_SETTLED = 4;
+}
+
+message HostCommandReceipt {
+  MutationRef ref = 1;
+  MutationState state = 2;
+  HostCommandPhase phase = 3;
+  bool replayed = 4;
+  // Operation-specific lifecycle binding. StartTunnel first records the
+  // request's compare-and-set baseline, then may advance exactly once to the
+  // newly allocated next generation at revision 1 in a newer HostStateVersion.
+  // Every other operation keeps this cursor immutable. Receipts observed at
+  // the same HostStateVersion are immutable except replayed, canonical expiry,
+  // and the monotonic observation time of a synthetic OUTCOME_EVICTED result.
+  // This field may be absent for a Store-missing OUTCOME_EVICTED or EXPIRED
+  // QueryHostCommand result, which preserves command identity but no target.
+  TunnelSessionCursor tunnel_session = 5;
+  int64 updated_unix_ms = 6;
+  int64 terminal_unix_ms = 7;
+  StructuredError terminal_error = 8;
+  HostStateVersion host_state_version = 9;
+}
+
+// Language is a simple UI preference. smart_routing is intentionally changed
+// only through ApplyTunnelPreferences so preference and native desired state
+// share one durable command.
+message UpdateUiPreferencesRequest {
+  uint64 expected_generation = 1;
+  optional string language_tag = 2;
+  HostStateVersion expected_host_state_version = 3;
+  ExperienceMode experience_mode = 4;
+  optional bool quick_settings_hint_acknowledged = 5;
+}
+
+message UpdateUiPreferencesResponse {
+  UiPreferences preferences = 1;
+  HostCommandReceipt command = 2;
+}
+
+message ApplyTunnelPreferencesRequest {
+  uint64 expected_preferences_generation = 1;
+  optional bool smart_routing = 2;
+  TunnelSessionExpectation expected_tunnel = 3;
+  HostStateVersion expected_host_state_version = 4;
+}
+
+message ApplyTunnelPreferencesResponse {
+  UiPreferences preferences = 1;
+  HostCommandReceipt command = 2;
+  TunnelStatusResponse tunnel = 3;
+}
+
+message StartTunnelRequest {
+  string profile_id = 1;
+  optional bool smart_routing = 2;
+  TunnelSessionExpectation expected_tunnel = 3;
+  HostStateVersion expected_host_state_version = 4;
+  string expected_routing_policy_sha256 = 5;
+}
+
+message StartTunnelResponse {
+  HostCommandReceipt command = 1;
+  TunnelStatusResponse tunnel = 2;
+}
+
+enum TunnelStopReason {
+  TUNNEL_STOP_REASON_UNSPECIFIED = 0;
+  TUNNEL_STOP_REASON_USER = 1;
+  TUNNEL_STOP_REASON_START_TIMEOUT = 2;
+  TUNNEL_STOP_REASON_RECOVERY = 3;
+}
+
+message StopTunnelRequest {
+  TunnelSessionCursor expected_tunnel = 1;
+  TunnelStopReason reason = 2;
+  HostStateVersion expected_host_state_version = 3;
+}
+
+message StopTunnelResponse {
+  HostCommandReceipt command = 1;
+  TunnelStatusResponse tunnel = 2;
+}
+
+message RecoverTunnelSessionRequest {
+  CorruptTunnelSnapshot expected_corrupt_snapshot = 1;
+}
+
+message TunnelSessionRecoveryEvidence {
+  string evidence_id = 1;
+  CorruptTunnelSnapshot snapshot = 2;
+}
+
+message RecoverTunnelSessionResponse {
+  HostCommandReceipt command = 1;
+  TunnelStatusResponse tunnel = 2;
+  TunnelSessionRecoveryEvidence evidence = 3;
+}
+
+message QueryHostCommandRequest {
+  MutationRef ref = 1;
+}
+
+message QueryHostCommandResponse {
+  HostCommandReceipt command = 1;
+}
+
+message ListHostCommandsRequest {
+  repeated MutationState states = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListHostCommandsResponse {
+  repeated HostCommandReceipt commands = 1;
+  string next_page_token = 2;
+  int64 dedupe_floor_unix_ms = 3;
+  HostStateVersion snapshot_version = 4;
+  // Frozen wall-clock observation used for retention and stable pagination.
+  // Host command timestamps use a monotonic logical clock and may legitimately
+  // be greater than this value after multiple same-millisecond state changes.
+  int64 snapshot_unix_ms = 5;
+}
+
+message HostSnapshotRequest {}
+
+// HostDurableSnapshot is one all-or-nothing read of the Android platform
+// authority. Every nested Host version must equal host_state_version. The
+// command inventory contains only non-terminal public commands, is sorted by
+// created time descending and logical ID ascending, and is never truncated.
+message HostDurableSnapshot {
+  HostStateVersion host_state_version = 1;
+  UiPreferences preferences = 2;
+  TunnelLifecycleSnapshot tunnel_lifecycle = 3;
+  repeated HostCommandReceipt nonterminal_public_commands = 4;
+  int64 dedupe_floor_unix_ms = 5;
+  int64 captured_unix_ms = 6;
+}
+
+// runtime is sampled only after durable has been captured. It is volatile
+// observation evidence and deliberately carries no HostStateVersion.
+message HostSnapshotResponse {
+  HostDurableSnapshot durable = 1;
+  TunnelRuntimeSnapshot runtime = 2;
+}
+
+message NotificationPermissionStatusRequest {}
+
+message NotificationPermissionStatusResponse {
+  optional bool granted = 1;
+  optional bool required = 2;
+  optional bool requested = 3;
+  optional bool permanently_denied = 4;
+}
+
+// UiLifecycleState is the closed Flutter application lifecycle vocabulary.
+// Presence is mandatory on telemetry requests so an omitted value cannot be
+// mistaken for an observed lifecycle state.
+enum UiLifecycleState {
+  UI_LIFECYCLE_STATE_UNSPECIFIED = 0;
+  UI_LIFECYCLE_STATE_RESUMED = 1;
+  UI_LIFECYCLE_STATE_INACTIVE = 2;
+  UI_LIFECYCLE_STATE_PAUSED = 3;
+  UI_LIFECYCLE_STATE_DETACHED = 4;
+  UI_LIFECYCLE_STATE_HIDDEN = 5;
+}
+
+enum UiPointerEventKind {
+  UI_POINTER_EVENT_KIND_UNSPECIFIED = 0;
+  UI_POINTER_EVENT_KIND_DOWN = 1;
+  UI_POINTER_EVENT_KIND_UP = 2;
+  UI_POINTER_EVENT_KIND_CANCEL = 3;
+}
+
+// ReportUiHeartbeatRequest preserves every field of the current Flutter
+// diagnostics heartbeat. session_id and sequence identify a totally ordered
+// stream. Every accepted request must have a sequence strictly greater than
+// the durable high-water mark; stale or post-end requests never mutate it.
+message ReportUiHeartbeatRequest {
+  optional string session_id = 1;
+  optional uint64 sequence = 2;
+  optional int64 client_unix_ms = 3;
+  optional int32 tab_index = 4;
+  optional bool busy = 5;
+  optional string busy_phase = 6;
+  optional bool runtime_refresh_in_progress = 7;
+  optional bool startup_self_test_in_progress = 8;
+  optional bool export_diagnostics_in_progress = 9;
+  optional UiLifecycleState lifecycle = 10;
+  optional TunnelLifecycleState tunnel_state = 11;
+  optional uint64 event_loop_lag_ms = 12;
+  optional uint64 max_event_loop_lag_ms = 13;
+  optional uint64 skipped_count = 14;
+  optional uint64 frame_count = 15;
+  optional uint64 frame_slow_count = 16;
+  optional uint64 frame_frozen_count = 17;
+  optional uint64 frame_max_build_ms = 18;
+  optional uint64 frame_max_raster_ms = 19;
+  optional uint64 frame_max_total_ms = 20;
+  optional int64 frame_last_slow_unix_ms = 21;
+  optional uint64 input_pointer_down_count = 22;
+  optional uint64 input_pointer_up_count = 23;
+  optional uint64 input_pointer_cancel_count = 24;
+  optional int64 input_last_pointer_down_unix_ms = 25;
+  optional int64 input_last_pointer_up_unix_ms = 26;
+  optional int64 input_last_pointer_cancel_unix_ms = 27;
+  optional int64 input_last_pointer_unix_ms = 28;
+  optional UiPointerEventKind input_last_pointer_kind = 29;
+  optional string reason = 30;
+}
+
+message ReportUiSessionEndRequest {
+  optional string session_id = 1;
+  optional uint64 sequence = 2;
+  optional int64 client_unix_ms = 3;
+  optional UiLifecycleState lifecycle = 4;
+  optional TunnelLifecycleState tunnel_state = 5;
+  optional string reason = 6;
+}
+
+enum UiTelemetryDisposition {
+  UI_TELEMETRY_DISPOSITION_UNSPECIFIED = 0;
+  UI_TELEMETRY_DISPOSITION_ACCEPTED = 1;
+  UI_TELEMETRY_DISPOSITION_PERSISTED = 2;
+  UI_TELEMETRY_DISPOSITION_COALESCED = 3;
+  UI_TELEMETRY_DISPOSITION_ENDED = 4;
+  UI_TELEMETRY_DISPOSITION_ALREADY_ENDED = 5;
+  UI_TELEMETRY_DISPOSITION_STALE = 6;
+  UI_TELEMETRY_DISPOSITION_REJECTED_ENDED = 7;
+}
+
+// UiTelemetryReceipt is returned synchronously. accepted_sequence is the lane
+// admission high-water mark. durable_sequence is present only for PERSISTED,
+// ENDED, and ALREADY_ENDED. ended_sequence is the durable fence that rejects
+// later heartbeats. disposition is the sole authority for the call outcome.
+message UiTelemetryReceipt {
+  optional string session_id = 1;
+  optional uint64 accepted_sequence = 2;
+  optional UiTelemetryDisposition disposition = 3;
+  optional uint64 durable_sequence = 4;
+  optional uint64 ended_sequence = 5;
+  optional int64 accepted_unix_ms = 6;
+}
+
+message ReportUiHeartbeatResponse {
+  UiTelemetryReceipt receipt = 1;
+}
+
+message ReportUiSessionEndResponse {
+  UiTelemetryReceipt receipt = 1;
+}
+
+enum PathProbeSource {
+  PATH_PROBE_SOURCE_UNSPECIFIED = 0;
+  PATH_PROBE_SOURCE_REQUEST = 1;
+  PATH_PROBE_SOURCE_AVAILABLE_PATHS = 2;
+  PATH_PROBE_SOURCE_RULE_OVERLAY_FIXED = 3;
+  PATH_PROBE_SOURCE_RULE_OVERLAY = 4;
+  PATH_PROBE_SOURCE_RUNTIME_POLICY = 5;
+  PATH_PROBE_SOURCE_UNAVAILABLE = 6;
+}
+
+enum PathProbeSampleMode {
+  PATH_PROBE_SAMPLE_MODE_UNSPECIFIED = 0;
+  PATH_PROBE_SAMPLE_MODE_MANUAL = 1;
+  PATH_PROBE_SAMPLE_MODE_STARTUP_SELF_TEST = 2;
+}
+
+// The host derives candidates from the authoritative runtime plan. max_paths is
+// mandatory and must be within 1..64; callers use 16 as the normal UI budget.
+message ProbePathsRequest {
+  optional string profile_id = 1;
+  optional string url = 2;
+  optional uint32 timeout_ms = 3;
+  optional string expected = 4;
+  reserved 5;
+  optional bool record_samples = 6;
+  optional uint32 max_paths = 7;
+}
+
+message PathProbeResult {
+  PathRef path = 1;
+  optional string tag = 2;
+  optional uint64 elapsed_ms = 3;
+  optional bool ok = 4;
+  optional string expected = 5;
+  optional uint32 status_code = 6;
+  optional uint64 delay_ms = 7;
+  optional string error = 8;
+}
+
+message ProbePathsResponse {
+  optional string profile_id = 1;
+  optional string url = 2;
+  optional uint32 timeout_ms = 3;
+  optional string expected = 4;
+  optional PathProbeSource path_source = 5;
+  optional uint32 path_count = 6;
+  optional uint32 path_count_total = 7;
+  optional uint32 max_paths = 8;
+  optional bool paths_truncated = 9;
+  optional bool record_samples = 10;
+  optional PathProbeSampleMode sample_mode = 11;
+  optional bool samples_recorded = 12;
+  optional uint32 sample_count = 13;
+  optional string sample_error = 14;
+  optional bool cache_updated = 15;
+  optional bool reload_requested = 16;
+  repeated PathProbeResult results = 17;
+  // Required even when record_samples is false. This binds every result to the
+  // exact tunnel session, applied artifact, and manual/startup probe generation.
+  RuntimeEvidenceProvenance provenance = 18;
+}
+
+// ActivityRequestRef is a stable idempotency identity for one user-facing
+// Android Activity broker intent. logical_id is exactly
+// "a1:<operation-number>:<created-unix-ms>:<expires-unix-ms>:<32-lower-hex>";
+// its non-zero random suffix, operation number, and timestamps must equal the
+// other ref fields. Lifetimes for operations 207, 208, and 210 are at most 120
+// seconds; operation 211 is at most 300 seconds.
+// payload_fingerprint uses the MutationRef canonical JSON algorithm over the
+// immutable operation intent, excluding this ref and transport/chunk bytes. A
+// begin replay must carry the same intent.
+message ActivityRequestRef {
+  optional string logical_id = 1;
+  optional Operation operation = 2;
+  optional string payload_fingerprint = 3;
+  optional int64 created_unix_ms = 4;
+  optional int64 expires_unix_ms = 5;
+}
+
+enum ActivityRequestState {
+  ACTIVITY_REQUEST_STATE_UNSPECIFIED = 0;
+  ACTIVITY_REQUEST_STATE_PENDING = 1;
+  ACTIVITY_REQUEST_STATE_COMPLETED = 2;
+  ACTIVITY_REQUEST_STATE_CANCELLED = 3;
+  ACTIVITY_REQUEST_STATE_EXPIRED = 4;
+  ACTIVITY_REQUEST_STATE_FAILED = 5;
+}
+
+message ActivityResumeFence {
+  // activity_generation changes whenever the owning Activity is recreated.
+  optional uint64 activity_generation = 1;
+  // resume_sequence is monotonic within one activity_generation.
+  optional uint64 resume_sequence = 2;
+}
+
+message ActivityRequestReceipt {
+  ActivityRequestRef ref = 1;
+  optional ActivityRequestState state = 2;
+  optional bool replayed = 3;
+  optional int64 updated_unix_ms = 4;
+  optional int64 terminal_unix_ms = 5;
+  // Required only for ACTIVITY_REQUEST_STATE_FAILED.
+  StructuredError terminal_error = 6;
+}
+
+message QueryActivityRequest {
+  ActivityRequestRef ref = 1;
+}
+
+message ActivityRequestCancelled {
+  optional string reason = 1;
+}
+
+message ActivityRequestExpired {
+  optional int64 expired_unix_ms = 1;
+}
+
+message BeginEnsureNotificationPermissionRequest {
+  ActivityRequestRef ref = 1;
+}
+
+message EnsureNotificationPermissionRequest {
+  oneof action {
+    BeginEnsureNotificationPermissionRequest begin = 1;
+    QueryActivityRequest query = 2;
+  }
+}
+
+message EnsureNotificationPermissionResponse {
+  ActivityRequestReceipt receipt = 1;
+  oneof outcome {
+    NotificationPermissionStatusResponse completed = 2;
+    ActivityRequestCancelled cancelled = 3;
+    ActivityRequestExpired expired = 4;
+  }
+}
+
+enum SettingsDestination {
+  SETTINGS_DESTINATION_UNSPECIFIED = 0;
+  SETTINGS_DESTINATION_APPLICATION_DETAILS = 1;
+  SETTINGS_DESTINATION_GENERAL = 2;
+  SETTINGS_DESTINATION_BATTERY_OPTIMIZATION = 3;
+}
+
+message BeginOpenSettingsRequest {
+  ActivityRequestRef ref = 1;
+  optional SettingsDestination destination = 2;
+}
+
+message OpenSettingsRequest {
+  oneof action {
+    BeginOpenSettingsRequest begin = 1;
+    QueryActivityRequest query = 2;
+  }
+}
+
+// SettingsActivityStatus proves both the attempted launch and the later
+// Activity resume that completes the broker request. A completed response must
+// have requested=true, launched=true, and resumed_fence strictly newer than
+// launch_fence. launched_destination records an explicit host fallback.
+message SettingsActivityStatus {
+  optional SettingsDestination requested_destination = 1;
+  optional SettingsDestination launched_destination = 2;
+  optional bool requested = 3;
+  optional bool launched = 4;
+  ActivityResumeFence launch_fence = 5;
+  ActivityResumeFence resumed_fence = 6;
+}
+
+message SettingsActivityCompleted {}
+
+message OpenSettingsResponse {
+  ActivityRequestReceipt receipt = 1;
+  SettingsActivityStatus activity = 2;
+  oneof outcome {
+    SettingsActivityCompleted completed = 3;
+    ActivityRequestCancelled cancelled = 4;
+    ActivityRequestExpired expired = 5;
+  }
+}
+
+// Diagnostics export remains below the negotiated 64 KiB request ceiling.
+// content_size_bytes is limited to 4 MiB and each chunk.data to 48 KiB. Chunks
+// are zero-indexed, immutable, replayable, and accepted in any order. The host
+// launches CREATE_DOCUMENT only after all chunk hashes and the aggregate hash
+// match this manifest. file_name is the requested/suggested document basename;
+// a provider may canonicalize or let the user rename it before completion.
+message DiagnosticsExportManifest {
+  optional string file_name = 1;
+  optional string media_type = 2;
+  optional uint64 content_size_bytes = 3;
+  optional string content_sha256 = 4;
+  optional uint32 chunk_count = 5;
+}
+
+message DiagnosticsExportChunk {
+  optional uint32 index = 1;
+  optional bytes data = 2;
+  optional string data_sha256 = 3;
+}
+
+message BeginExportDiagnosticsRequest {
+  ActivityRequestRef ref = 1;
+  DiagnosticsExportManifest manifest = 2;
+  DiagnosticsExportChunk first_chunk = 3;
+}
+
+message AppendDiagnosticsExportChunkRequest {
+  ActivityRequestRef ref = 1;
+  DiagnosticsExportChunk chunk = 2;
+}
+
+message ExportDiagnosticsRequest {
+  oneof action {
+    BeginExportDiagnosticsRequest begin = 1;
+    AppendDiagnosticsExportChunkRequest append_chunk = 2;
+    QueryActivityRequest query = 3;
+  }
+}
+
+message DiagnosticsExportProgress {
+  DiagnosticsExportManifest manifest = 1;
+  optional uint32 chunks_received = 2;
+  optional uint64 bytes_received = 3;
+}
+
+message DiagnosticsExportCompleted {
+  // The actual safe basename reported by the document provider. It may differ
+  // from DiagnosticsExportManifest.file_name.
+  optional string file_name = 1;
+  optional string destination_uri = 2;
+  optional uint64 bytes_written = 3;
+  optional string content_sha256 = 4;
+}
+
+message ExportDiagnosticsResponse {
+  ActivityRequestReceipt receipt = 1;
+  DiagnosticsExportProgress progress = 2;
+  oneof outcome {
+    DiagnosticsExportCompleted completed = 3;
+    ActivityRequestCancelled cancelled = 4;
+    ActivityRequestExpired expired = 5;
+  }
+}
+
+message BeginPickProfileFileRequest {
+  ActivityRequestRef ref = 1;
+}
+
+message PickProfileFileRequest {
+  oneof action {
+    BeginPickProfileFileRequest begin = 1;
+    QueryActivityRequest query = 2;
+  }
+}
+
+message PickedProfileFile {
+  optional string source_name = 1;
+  reserved 2, 3, 4;
+  reserved "content", "content_size_bytes", "content_sha256";
+  // OP211 streams the selected document through OP125 before publishing this
+  // terminal result. Flutter never receives or re-uploads the raw file body.
+  ProfileContentLease content_lease = 5;
+}
+
+message PickProfileFileResponse {
+  ActivityRequestReceipt receipt = 1;
+  oneof outcome {
+    PickedProfileFile completed = 2;
+    ActivityRequestCancelled cancelled = 3;
+    ActivityRequestExpired expired = 4;
+  }
+}

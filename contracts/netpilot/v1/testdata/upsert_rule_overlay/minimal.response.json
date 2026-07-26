@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600012",
+  "execute": {
+    "upsertRuleOverlay": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:33333333333333333333333333333333",
+          "operation": "OPERATION_UPSERT_RULE_OVERLAY",
+          "payloadFingerprint": "sha256:30437dadad5e8403b579c3542457f2a87fd117bc8f752acf7d1923a34f85f990"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "10",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600012"
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-upsert-rule-overlay-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

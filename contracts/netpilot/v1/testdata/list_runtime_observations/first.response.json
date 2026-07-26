@@ -1,0 +1,83 @@
+{
+  "completedUnixMs": "1735689600001",
+  "execute": {
+    "listRuntimeObservations": {
+      "matchedTotal": 2,
+      "nextPageToken": "roc1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "observations": [
+        {
+          "chain": [
+            "Proxy"
+          ],
+          "createdUnixSeconds": "1735689590",
+          "destination": "142.250.72.36:443",
+          "downloadBytes": "2048",
+          "host": "www.google.com",
+          "id": "observation-runtime-first",
+          "observedUnixSeconds": "1735689598",
+          "outbound": "Proxy",
+          "outboundType": "selector",
+          "profileId": "profile-runtime-observations",
+          "provenance": {
+            "producer": {
+              "generation": "1",
+              "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+              "opaqueId": "rm1:44444444444444444444444444444444"
+            },
+            "profileId": "profile-runtime-observations",
+            "tunnelArtifact": {
+              "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "smartRouting": false,
+              "sourceStateVersion": {
+                "generation": "7",
+                "lineage": "s1:33333333333333333333333333333333"
+              }
+            },
+            "tunnelSession": {
+              "ref": {
+                "generation": "5",
+                "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+              },
+              "revision": "9",
+              "updatedUnixMs": "1735689599000"
+            }
+          },
+          "rule": "MATCH",
+          "state": "active",
+          "suspect": false,
+          "uploadBytes": "1024"
+        }
+      ],
+      "owner": {
+        "profileId": "profile-runtime-observations",
+        "tunnelArtifact": {
+          "configSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "smartRouting": false,
+          "sourceStateVersion": {
+            "generation": "7",
+            "lineage": "s1:33333333333333333333333333333333"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "5",
+            "opaqueId": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "revision": "9",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "snapshotId": "ros1_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "snapshotUnixMs": "1735689600000",
+      "sourceRetentionSaturated": false,
+      "sourceTotal": 3,
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:33333333333333333333333333333333"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-observations-first",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

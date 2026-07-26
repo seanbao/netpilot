@@ -1,0 +1,29 @@
+{
+  "completedUnixMs": "1735689600002",
+  "execute": {
+    "listRuntimeChanges": {
+      "changes": [
+        {
+          "action": "create",
+          "createdUnixSeconds": "1735689598",
+          "id": "change_b",
+          "kind": "rule_overlay",
+          "profileId": "profile-runtime-changes",
+          "summary": "rule=DOMAIN"
+        }
+      ],
+      "profileId": "profile-runtime-changes",
+      "snapshotId": "rcs1_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "snapshotUnixMs": "1735689600000",
+      "sourceRetentionSaturated": false,
+      "sourceTotal": 2,
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:33333333333333333333333333333333"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-changes-continuation",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

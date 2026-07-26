@@ -1,0 +1,68 @@
+{
+  "completedUnixMs": "1735689600013",
+  "execute": {
+    "stopTunnel": {
+      "command": {
+        "hostStateVersion": {
+          "generation": "14",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "phase": "HOST_COMMAND_PHASE_SETTLED",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:51111111111111111111111111111111",
+          "operation": "OPERATION_STOP_TUNNEL",
+          "payloadFingerprint": "sha256:7265cae8401cc060dd81279434ff70018439bb061edd172974471cfdc7630446"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "terminalUnixMs": "1735689600013",
+        "tunnelSession": {
+          "ref": {
+            "generation": "5",
+            "opaqueId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "revision": "1",
+          "updatedUnixMs": "1735689600013"
+        },
+        "updatedUnixMs": "1735689600013"
+      },
+      "tunnel": {
+        "lifecycle": {
+          "artifactApply": {
+            "recoveryRequired": false,
+            "state": "TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED"
+          },
+          "hostStateVersion": {
+            "generation": "14",
+            "lineage": "h1:11111111111111111111111111111111"
+          },
+          "session": {
+            "session": {
+              "ref": {
+                "generation": "5",
+                "opaqueId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              },
+              "revision": "1",
+              "updatedUnixMs": "1735689600013"
+            }
+          },
+          "state": "TUNNEL_LIFECYCLE_STATE_STOPPED"
+        },
+        "runtime": {
+          "controlEndpointActive": false,
+          "hostRuntimeActive": false,
+          "ingressActive": false,
+          "nativeOwnerConfirmed": false,
+          "observedUnixMs": "1735689600013",
+          "transition": {
+            "phase": "TUNNEL_TRANSITION_PHASE_IDLE"
+          }
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-stop-tunnel-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

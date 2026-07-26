@@ -1,0 +1,18 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "activateProfile": {
+      "profileId": "profile-saved"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:22222222222222222222222222222222",
+    "operation": "OPERATION_ACTIVATE_PROFILE",
+    "payloadFingerprint": "sha256:70a29acc7139b64bfc7d01a9d53f5b591ace69b97cdd87702e6ca7382cb1d356"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-activate-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

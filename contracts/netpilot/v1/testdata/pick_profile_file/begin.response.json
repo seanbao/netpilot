@@ -1,0 +1,22 @@
+{
+  "completedUnixMs": "1735689600010",
+  "execute": {
+    "pickProfileFile": {
+      "receipt": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689900000",
+          "logicalId": "a1:211:1735689600000:1735689900000:21111111111111111111111111111111",
+          "operation": "OPERATION_PICK_PROFILE_FILE",
+          "payloadFingerprint": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "replayed": false,
+        "state": "ACTIVITY_REQUEST_STATE_PENDING",
+        "updatedUnixMs": "1735689600009"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-pick-profile-file-begin",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

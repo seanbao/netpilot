@@ -1,0 +1,33 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "upsertRuntimePolicy": {
+      "policy": {
+        "bandwidthBytes": "524288",
+        "cacheTtlSeconds": "604800",
+        "candidatePaths": [
+          {
+            "type": "PATH_TYPE_DIRECT"
+          }
+        ],
+        "enabled": true,
+        "logLevel": "RUNTIME_LOG_LEVEL_INFO",
+        "probeExpected": "auto",
+        "probeTimeoutMs": 5000,
+        "strategy": "RUNTIME_STRATEGY_BALANCED",
+        "suspectThreshold": 2
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:22222222222222222222222222222222",
+    "operation": "OPERATION_UPSERT_RUNTIME_POLICY",
+    "payloadFingerprint": "sha256:f9a26124255f37fc0de1d405dd1045cff517fbc5d30d0f82fd1c1718581c39b8"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-upsert-runtime-policy-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

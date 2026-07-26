@@ -1,0 +1,31 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "exportDiagnostics": {
+      "begin": {
+        "firstChunk": {
+          "data": "bmV0cGlsb3Qg",
+          "dataSha256": "sha256:0315ecdbd0f5d6d2c434de65c7413afe808e1f24c7694cd56efcde8fdc0d4d04",
+          "index": 0
+        },
+        "manifest": {
+          "chunkCount": 2,
+          "contentSha256": "sha256:00e4a57bf642ce720dd34c1e1279d501ad264ecbfb3b5441fb10a083c679e140",
+          "contentSizeBytes": "21",
+          "fileName": "netpilot-diagnostics.txt",
+          "mediaType": "text/plain; charset=utf-8"
+        },
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689690000",
+          "logicalId": "a1:210:1735689600000:1735689690000:21011111111111111111111111111111",
+          "operation": "OPERATION_EXPORT_DIAGNOSTICS",
+          "payloadFingerprint": "sha256:b29203f0efc0bb7d7b6a9d3d71b30b6c2649a431ca9ac89d7b80bbefb8a1b99e"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-export-diagnostics-begin",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

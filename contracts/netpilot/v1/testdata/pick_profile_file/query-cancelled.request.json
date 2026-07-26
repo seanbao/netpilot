@@ -1,0 +1,19 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "pickProfileFile": {
+      "query": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689900000",
+          "logicalId": "a1:211:1735689600000:1735689900000:21122222222222222222222222222222",
+          "operation": "OPERATION_PICK_PROFILE_FILE",
+          "payloadFingerprint": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-pick-profile-file-query-cancelled",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

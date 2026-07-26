@@ -1,0 +1,22 @@
+{
+  "completedUnixMs": "1735689600010",
+  "execute": {
+    "ensureNotificationPermission": {
+      "receipt": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689690000",
+          "logicalId": "a1:207:1735689600000:1735689690000:20711111111111111111111111111111",
+          "operation": "OPERATION_ENSURE_NOTIFICATION_PERMISSION",
+          "payloadFingerprint": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "replayed": false,
+        "state": "ACTIVITY_REQUEST_STATE_PENDING",
+        "updatedUnixMs": "1735689600009"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-ensure-notification-permission-begin",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,16 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "getProfileDetail": {
+      "expectedContentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+      "minimumStateVersion": {
+        "generation": "7",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "profileId": "profile-detail"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-get-profile-detail-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

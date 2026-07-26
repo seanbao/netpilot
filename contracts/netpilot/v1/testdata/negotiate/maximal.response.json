@@ -1,0 +1,192 @@
+{
+  "completedUnixMs": "1735689600001",
+  "negotiate": {
+    "coreVersion": "1.0.0",
+    "diagnosticSchemaVersion": 11,
+    "features": [
+      "android_vpn",
+      "request_cancellation",
+      "operation_events"
+    ],
+    "limits": {
+      "defaultDeadlineMs": 5000,
+      "maxInFlightRequests": 8,
+      "maxRequestBytes": 1048576,
+      "maxResponseBytes": 4194304
+    },
+    "operations": [
+      {
+        "enabled": true,
+        "maxRequestBytes": 65536,
+        "maxResponseBytes": 2097152,
+        "mutationRefRequired": true,
+        "operation": "OPERATION_SAVE_PROFILE",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 1048576,
+        "operation": "OPERATION_LIST_PROFILES",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 2097152,
+        "operation": "OPERATION_GET_PROFILE_CONTENT",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 65536,
+        "maxResponseBytes": 4096,
+        "operation": "OPERATION_PUT_PROFILE_CONTENT",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 65536,
+        "maxResponseBytes": 2097152,
+        "operation": "OPERATION_PREPARE_TUNNEL_ARTIFACT",
+        "owner": "OPERATION_OWNER_CORE",
+        "tunnelArtifactHostExecutionCapability": {
+          "capabilityId": "netpilot.android.mihomo",
+          "ingressMode": "TUNNEL_ARTIFACT_INGRESS_MODE_TUN",
+          "ownerRuleResolution": "TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE",
+          "platform": "PLATFORM_ANDROID",
+          "revision": 2,
+          "routeAutoDetectInterface": true,
+          "ruleSetPolicy": "TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE",
+          "tun": {
+            "addresses": [
+              "172.19.0.1/30",
+              "fdfe:dcba:9876::1/126"
+            ],
+            "autoRoute": true,
+            "dnsAddresses": [
+              "172.19.0.2",
+              "fdfe:dcba:9876::2"
+            ],
+            "dnsCaptureMode": "TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK",
+            "mtu": 9000,
+            "stack": "system",
+            "strictRoute": true
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 65536,
+        "maxResponseBytes": 2097152,
+        "operation": "OPERATION_PREVIEW_PROFILE_ARTIFACT",
+        "owner": "OPERATION_OWNER_CORE",
+        "tunnelArtifactHostExecutionCapability": {
+          "capabilityId": "netpilot.android.mihomo",
+          "ingressMode": "TUNNEL_ARTIFACT_INGRESS_MODE_TUN",
+          "ownerRuleResolution": "TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE",
+          "platform": "PLATFORM_ANDROID",
+          "revision": 2,
+          "routeAutoDetectInterface": true,
+          "ruleSetPolicy": "TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE",
+          "tun": {
+            "addresses": [
+              "172.19.0.1/30",
+              "fdfe:dcba:9876::1/126"
+            ],
+            "autoRoute": true,
+            "dnsAddresses": [
+              "172.19.0.2",
+              "fdfe:dcba:9876::2"
+            ],
+            "dnsCaptureMode": "TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK",
+            "mtu": 9000,
+            "stack": "system",
+            "strictRoute": true
+          }
+        }
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 4194304,
+        "operation": "OPERATION_GET_RUNTIME_CONFIG",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 4194304,
+        "operation": "OPERATION_LIST_RUNTIME_OBSERVATIONS",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 4194304,
+        "operation": "OPERATION_LIST_RUNTIME_METRIC_SAMPLES",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": true,
+        "enabled": true,
+        "maxRequestBytes": 4096,
+        "maxResponseBytes": 4194304,
+        "operation": "OPERATION_LIST_RUNTIME_CHANGES",
+        "owner": "OPERATION_OWNER_CORE"
+      },
+      {
+        "cancellable": false,
+        "enabled": true,
+        "maxRequestBytes": 1024,
+        "maxResponseBytes": 1048576,
+        "operation": "OPERATION_GET_TUNNEL_STATUS",
+        "owner": "OPERATION_OWNER_PLATFORM_HOST"
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 65536,
+        "maxResponseBytes": 2097152,
+        "operation": "OPERATION_GET_HOST_SNAPSHOT",
+        "owner": "OPERATION_OWNER_PLATFORM_HOST"
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 1024,
+        "maxResponseBytes": 4096,
+        "operation": "OPERATION_LOAD_UI_PREFERENCES",
+        "owner": "OPERATION_OWNER_PLATFORM_HOST"
+      },
+      {
+        "enabled": true,
+        "maxRequestBytes": 1024,
+        "maxResponseBytes": 4096,
+        "operation": "OPERATION_GET_NOTIFICATION_PERMISSION_STATUS",
+        "owner": "OPERATION_OWNER_PLATFORM_HOST"
+      },
+      {
+        "enabled": false,
+        "maxRequestBytes": 1024,
+        "maxResponseBytes": 4096,
+        "operation": "OPERATION_RECOVER_TUNNEL_SESSION",
+        "owner": "OPERATION_OWNER_PLATFORM_HOST"
+      }
+    ],
+    "platform": "PLATFORM_ANDROID",
+    "platformVersion": "Android 15",
+    "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6",
+    "selectedProtocolVersion": 1
+  },
+  "protocolVersion": 1,
+  "requestId": "req-negotiate-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6",
+  "traceContext": {
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-a2fb4a1d1a96d312-01",
+    "tracestate": "netpilot=android"
+  }
+}

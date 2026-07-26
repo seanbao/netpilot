@@ -1,0 +1,63 @@
+{
+  "completedUnixMs": "1735689600060",
+  "execute": {
+    "probePaths": {
+      "cacheUpdated": false,
+      "expected": "204",
+      "maxPaths": 1,
+      "pathCount": 1,
+      "pathCountTotal": 1,
+      "pathSource": "PATH_PROBE_SOURCE_REQUEST",
+      "pathsTruncated": false,
+      "profileId": "profile-home",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_MANUAL_PROBE",
+          "opaqueId": "mp1:cccccccccccccccccccccccccccccccc"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "recordSamples": true,
+      "reloadRequested": false,
+      "results": [
+        {
+          "delayMs": "34",
+          "elapsedMs": "36",
+          "expected": "204",
+          "ok": true,
+          "path": {
+            "type": "PATH_TYPE_DIRECT"
+          },
+          "statusCode": 204,
+          "tag": "DIRECT"
+        }
+      ],
+      "sampleCount": 1,
+      "sampleError": "",
+      "sampleMode": "PATH_PROBE_SAMPLE_MODE_MANUAL",
+      "samplesRecorded": true,
+      "timeoutMs": 5000,
+      "url": "https://cp.cloudflare.com/generate_204"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-probe-paths-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,26 @@
+{
+  "completedUnixMs": "1735689600005",
+  "execute": {
+    "deleteProfile": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:44444444444444444444444444444444",
+          "operation": "OPERATION_DELETE_PROFILE",
+          "payloadFingerprint": "sha256:0a7218d23a1c9a86ad617739c74c2e000051eae0f7c29c989d673db2692cd2c7"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "9",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600005"
+      },
+      "profileId": "profile-saved"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-delete-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

@@ -1,0 +1,15 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "listProfiles": {
+      "minimumStateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "pageSize": 1
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-profiles-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

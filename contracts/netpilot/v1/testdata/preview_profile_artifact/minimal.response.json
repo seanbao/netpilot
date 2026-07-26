@@ -1,0 +1,62 @@
+{
+  "completedUnixMs": "1735689600008",
+  "execute": {
+    "previewProfileArtifact": {
+      "configHash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "configYaml": "{}",
+      "contentDescriptor": {
+        "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+        "contentSizeBytes": "22"
+      },
+      "executionSummary": {
+        "mihomo": {
+          "configAutoRouteEnabled": false,
+          "configRouteAutoDetectInterfaceEnabled": false,
+          "configStrictRouteEnabled": false,
+          "configTunEnabled": false,
+          "dnsHijackEnabled": true,
+          "hostAutoRouteEnabled": true,
+          "hostStrictRouteEnabled": true,
+          "proxyCount": 0,
+          "proxyGroupCount": 0,
+          "routeRuleCount": 0,
+          "tunExecutionMode": "TUNNEL_ARTIFACT_TUN_EXECUTION_MODE_HOST_EXTERNAL_FD",
+          "tunMtu": 9000,
+          "tunStack": "system"
+        }
+      },
+      "hostExecutionCapability": {
+        "capabilityId": "netpilot.android.mihomo",
+        "ingressMode": "TUNNEL_ARTIFACT_INGRESS_MODE_TUN",
+        "ownerRuleResolution": "TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE",
+        "platform": "PLATFORM_ANDROID",
+        "revision": 2,
+        "routeAutoDetectInterface": true,
+        "ruleSetPolicy": "TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE",
+        "tun": {
+          "addresses": [
+            "172.19.0.1/30",
+            "fdfe:dcba:9876::1/126"
+          ],
+          "autoRoute": true,
+          "dnsAddresses": [
+            "172.19.0.2",
+            "fdfe:dcba:9876::2"
+          ],
+          "dnsCaptureMode": "TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK",
+          "mtu": 9000,
+          "stack": "system",
+          "strictRoute": true
+        }
+      },
+      "sourceStateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "target": "TUNNEL_ARTIFACT_TARGET_MIHOMO"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-preview-profile-artifact-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

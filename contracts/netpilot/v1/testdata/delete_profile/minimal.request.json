@@ -1,0 +1,35 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "deleteProfile": {
+      "owner": {
+        "catalogActiveProfileId": "profile-saved",
+        "catalogStateVersion": {
+          "generation": "8",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "summary": {
+          "active": true,
+          "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+          "contentSizeBytes": "22",
+          "engine": "mihomo",
+          "id": "profile-saved",
+          "importedUnixSeconds": "1735689600",
+          "sourceName": "renamed.yaml",
+          "updatedUnixSeconds": "1735689600"
+        }
+      },
+      "profileId": "profile-saved"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:44444444444444444444444444444444",
+    "operation": "OPERATION_DELETE_PROFILE",
+    "payloadFingerprint": "sha256:0a7218d23a1c9a86ad617739c74c2e000051eae0f7c29c989d673db2692cd2c7"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-delete-profile-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

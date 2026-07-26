@@ -1,0 +1,40 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "reportUiHeartbeat": {
+      "busy": false,
+      "busyPhase": "idle",
+      "clientUnixMs": "1735689600000",
+      "eventLoopLagMs": "3",
+      "exportDiagnosticsInProgress": false,
+      "frameCount": "30",
+      "frameFrozenCount": "0",
+      "frameLastSlowUnixMs": "0",
+      "frameMaxBuildMs": "8",
+      "frameMaxRasterMs": "7",
+      "frameMaxTotalMs": "15",
+      "frameSlowCount": "0",
+      "inputLastPointerCancelUnixMs": "0",
+      "inputLastPointerDownUnixMs": "1735689599900",
+      "inputLastPointerKind": "UI_POINTER_EVENT_KIND_UP",
+      "inputLastPointerUnixMs": "1735689599950",
+      "inputLastPointerUpUnixMs": "1735689599950",
+      "inputPointerCancelCount": "0",
+      "inputPointerDownCount": "1",
+      "inputPointerUpCount": "1",
+      "lifecycle": "UI_LIFECYCLE_STATE_RESUMED",
+      "maxEventLoopLagMs": "3",
+      "reason": "timer",
+      "runtimeRefreshInProgress": false,
+      "sequence": "1",
+      "sessionId": "ui-session-1",
+      "skippedCount": "0",
+      "startupSelfTestInProgress": false,
+      "tabIndex": 0,
+      "tunnelState": "TUNNEL_LIFECYCLE_STATE_RUNNING"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-ui-heartbeat-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

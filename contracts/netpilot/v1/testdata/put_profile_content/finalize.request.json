@@ -1,0 +1,21 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "putProfileContent": {
+      "finalize": {
+        "lease": {
+          "createdUnixMs": "1735689600000",
+          "descriptor": {
+            "contentSha256": "sha256:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+            "contentSizeBytes": "1048576"
+          },
+          "expiresUnixMs": "1735689900000",
+          "opaqueToken": "pcl1:1735689600000:1735689900000:12511111111111111111111111111111"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-put-profile-content-finalize",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

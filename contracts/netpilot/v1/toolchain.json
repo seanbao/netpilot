@@ -1,0 +1,44 @@
+{
+  "buf": {
+    "purpose": "lint and future breaking-change checks",
+    "version": "1.47.2"
+  },
+  "descriptor_generator": {
+    "command": "protoc",
+    "linux_x86_64_archive_sha256": "3a0e900f9556fbcac4c3a913a00d07680f0fdf6b990a341462d822247b265562",
+    "release_url": "https://github.com/protocolbuffers/protobuf/releases/download/v3.20.1/protoc-3.20.1-linux-x86_64.zip",
+    "version": "libprotoc 3.20.1"
+  },
+  "language_generators": {
+    "dart": {
+      "archive_sha256": "cb2c7ec4ca331a8b1b3042200d1fe329f989450c8d380b45565b21ae3f7f5ce9",
+      "formatter_dart_sdk_version": "3.12.2",
+      "generator": "protoc-gen-dart",
+      "package": "protoc_plugin",
+      "runtime_archive_sha256": "fbb0c37d435641d0b84813c1dad41e6fa61ddc880a320bce16b3063ecec35aa6",
+      "runtime_package": "protobuf",
+      "runtime_version": "4.0.0",
+      "support_packages": [
+        {
+          "archive_sha256": "b6dc7065e46c974bc7c5f143080a6764ec7a4be6da1285ececdc37be96de53be",
+          "package": "fixnum",
+          "version": "1.1.1"
+        }
+      ],
+      "version": "22.1.0"
+    },
+    "go": {
+      "generator": "protoc-gen-go",
+      "module": "google.golang.org/protobuf",
+      "version": "v1.36.11"
+    },
+    "java_lite": {
+      "generator": "protoc built-in java generator with lite option",
+      "generator_version": "libprotoc 3.20.1",
+      "runtime_coordinate": "com.google.protobuf:protobuf-javalite:4.35.1",
+      "runtime_jar_sha256": "45d3769189888e491ab7d58125f2014c2a86fb8104c7aa3878c723943fce7a14",
+      "tradeoff": "Java lite avoids the full descriptor/reflection runtime in the Android APK; schema.pb remains the language-neutral descriptor authority"
+    }
+  },
+  "protocol_version": 1
+}

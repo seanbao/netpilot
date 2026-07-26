@@ -1,0 +1,36 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "negotiate": {
+    "clientName": "netpilot-flutter",
+    "clientVersion": "1.0.0",
+    "platform": "PLATFORM_ANDROID",
+    "requestedOperations": [
+      "OPERATION_SAVE_PROFILE",
+      "OPERATION_LIST_PROFILES",
+      "OPERATION_GET_PROFILE_CONTENT",
+      "OPERATION_PUT_PROFILE_CONTENT",
+      "OPERATION_PREPARE_TUNNEL_ARTIFACT",
+      "OPERATION_PREVIEW_PROFILE_ARTIFACT",
+      "OPERATION_GET_RUNTIME_CONFIG",
+      "OPERATION_LIST_RUNTIME_OBSERVATIONS",
+      "OPERATION_LIST_RUNTIME_METRIC_SAMPLES",
+      "OPERATION_LIST_RUNTIME_CHANGES",
+      "OPERATION_GET_TUNNEL_STATUS",
+      "OPERATION_GET_HOST_SNAPSHOT",
+      "OPERATION_LOAD_UI_PREFERENCES",
+      "OPERATION_GET_NOTIFICATION_PERMISSION_STATUS",
+      "OPERATION_RECOVER_TUNNEL_SESSION"
+    ],
+    "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6",
+    "supportedProtocolVersions": [
+      1
+    ]
+  },
+  "protocolVersion": 1,
+  "requestId": "req-negotiate-maximal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6",
+  "traceContext": {
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    "tracestate": "netpilot=android"
+  }
+}

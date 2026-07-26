@@ -1,0 +1,58 @@
+{
+  "completedUnixMs": "1735689600011",
+  "execute": {
+    "applyTunnelPreferences": {
+      "command": {
+        "hostStateVersion": {
+          "generation": "12",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "phase": "HOST_COMMAND_PHASE_SETTLED",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:31111111111111111111111111111111",
+          "operation": "OPERATION_APPLY_TUNNEL_PREFERENCES",
+          "payloadFingerprint": "sha256:d4516b085b2e00da2f4772d7ba4ba7afa3fcd0145531436072ff02f02e46cc1a"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "terminalUnixMs": "1735689600011",
+        "updatedUnixMs": "1735689600011"
+      },
+      "preferences": {
+        "generation": "9",
+        "languageTag": "zh-CN",
+        "smartRouting": false
+      },
+      "tunnel": {
+        "lifecycle": {
+          "artifactApply": {
+            "recoveryRequired": false,
+            "state": "TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED"
+          },
+          "hostStateVersion": {
+            "generation": "12",
+            "lineage": "h1:11111111111111111111111111111111"
+          },
+          "session": {
+            "absent": true
+          },
+          "state": "TUNNEL_LIFECYCLE_STATE_STOPPED"
+        },
+        "runtime": {
+          "controlEndpointActive": false,
+          "hostRuntimeActive": false,
+          "ingressActive": false,
+          "nativeOwnerConfirmed": false,
+          "observedUnixMs": "1735689600011",
+          "transition": {
+            "phase": "TUNNEL_TRANSITION_PHASE_IDLE"
+          }
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-apply-tunnel-preferences-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

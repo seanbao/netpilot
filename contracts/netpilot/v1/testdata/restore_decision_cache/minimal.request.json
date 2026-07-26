@@ -1,0 +1,19 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "restoreDecisionCache": {
+      "profileId": "profile-home",
+      "runtimeChangeId": "change-clear-example"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:66666666666666666666666666666666",
+    "operation": "OPERATION_RESTORE_DECISION_CACHE",
+    "payloadFingerprint": "sha256:5b8b5459f89912ae3ce5f2bdf9a36015ceae577701460ac2782ab33d716101b6"
+  },
+  "protocolVersion": 1,
+  "requestId": "req-restore-decision-cache-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

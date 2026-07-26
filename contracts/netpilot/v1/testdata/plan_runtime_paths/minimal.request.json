@@ -1,0 +1,28 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "planRuntimePaths": {
+      "context": {
+        "expectedStateVersion": {
+          "generation": "9",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "networkContext": {
+          "androidNetworkGeneration": "7",
+          "dnsEpoch": "3",
+          "ipv4Available": true,
+          "ipv6Available": true,
+          "metered": false,
+          "revision": "3",
+          "routeEpoch": "3",
+          "transport": "RUNTIME_NETWORK_TRANSPORT_WIFI"
+        },
+        "profileId": "profile-home"
+      },
+      "host": "example.com"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-plan-runtime-paths-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

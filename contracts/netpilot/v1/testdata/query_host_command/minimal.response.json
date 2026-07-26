@@ -1,0 +1,34 @@
+{
+  "completedUnixMs": "1735689600015",
+  "execute": {
+    "queryHostCommand": {
+      "command": {
+        "hostStateVersion": {
+          "generation": "13",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "phase": "HOST_COMMAND_PHASE_WAITING_EXTERNAL",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:41111111111111111111111111111111",
+          "operation": "OPERATION_START_TUNNEL",
+          "payloadFingerprint": "sha256:97bf28f92a0172a20deacf41830c2e89c77cc0ed32a122db80b7aaa7a51e168a"
+        },
+        "state": "MUTATION_STATE_RUNNING",
+        "tunnelSession": {
+          "ref": {
+            "generation": "1",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "1",
+          "updatedUnixMs": "1735689600012"
+        },
+        "updatedUnixMs": "1735689600012"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-query-host-command-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

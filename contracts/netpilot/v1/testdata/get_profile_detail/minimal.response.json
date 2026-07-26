@@ -1,0 +1,47 @@
+{
+  "completedUnixMs": "1735689600005",
+  "execute": {
+    "getProfileDetail": {
+      "profile": {
+        "configHash": "source-sha256",
+        "contentSha256": "sha256:26bf6b226900b7b282d274c5c4970d7c5bde292529454a928ee50341cb33c276",
+        "contentSizeBytes": "22",
+        "engine": "mihomo",
+        "id": "profile-detail",
+        "nodes": [
+          {
+            "displayName": "node-a",
+            "endpointHash": "endpoint-sha256",
+            "type": "ss"
+          }
+        ],
+        "proxyGroups": [
+          {
+            "name": "Proxy",
+            "type": "select"
+          }
+        ],
+        "rules": [
+          {
+            "kind": "MATCH",
+            "policy": "Proxy",
+            "raw": "MATCH,Proxy",
+            "target": ""
+          }
+        ],
+        "sourceName": "detail.yaml",
+        "warnings": [
+          "fixture warning"
+        ]
+      },
+      "stateVersion": {
+        "generation": "8",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "updatedUnixSeconds": "1735689550"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-get-profile-detail-minimal",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

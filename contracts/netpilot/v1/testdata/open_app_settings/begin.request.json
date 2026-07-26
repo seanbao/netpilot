@@ -1,0 +1,20 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "openAppSettings": {
+      "begin": {
+        "destination": "SETTINGS_DESTINATION_BATTERY_OPTIMIZATION",
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1735689720000",
+          "logicalId": "a1:208:1735689600000:1735689720000:20811111111111111111111111111111",
+          "operation": "OPERATION_OPEN_APP_SETTINGS",
+          "payloadFingerprint": "sha256:5547219034f761a9042f8a3c7ca6f665ab1224a2263b9bef3bef9315bf5a397a"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-open-app-settings-begin",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}

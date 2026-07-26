@@ -1,0 +1,18 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "listRuntimeChanges": {
+      "start": {
+        "minimumStateVersion": {
+          "generation": "7",
+          "lineage": "s1:33333333333333333333333333333333"
+        },
+        "pageSize": 1,
+        "profileId": "profile-runtime-changes"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-list-runtime-changes-first",
+  "schemaFingerprint": "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+}
