@@ -1,0 +1,74 @@
+# NetPilot repository hygiene
+
+# Local build and test output
+/bin/
+/build/
+/tmp/
+/output/
+/log/
+/.playwright-cli/
+/*.test
+*.out
+*.prof
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+coverage/
+coverage*.txt
+coverage*.html
+
+# Private local inputs and legacy private-fixture location
+/.private/
+/.base/
+*.local.yaml
+*.local.yml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Flutter and Dart
+/ui/flutter/.dart_tool/
+/ui/flutter/.flutter-plugins
+/ui/flutter/.flutter-plugins-dependencies
+/ui/flutter/.packages
+/ui/flutter/build/
+/ui/flutter/coverage/
+
+# Android and Gradle
+/ui/flutter/android/.gradle/
+/ui/flutter/android/.kotlin/
+/ui/flutter/android/app/build/
+/ui/flutter/android/local.properties
+/ui/flutter/android/key.properties
+/ui/flutter/android/app/libs/netpilot-*.aar
+/ui/flutter/android/app/libs/netpilot-*-sources.jar
+/ui/flutter/android/app/libs/netpilot-sources.jar
+*.apk
+*.aab
+*.aar
+*.hprof
+
+# Signing material and credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Editors and operating systems
+/.github/modernize/
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
