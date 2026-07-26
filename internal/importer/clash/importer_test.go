@@ -1,0 +1,464 @@
+package clash
+
+import (
+	"encoding/json"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func TestParseRejectsInvalidDocuments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "empty", content: ""},
+		{name: "only comments", content: "# no document\n"},
+		{name: "malformed yaml", content: "proxies: ["},
+		{name: "sequence root", content: "- proxy"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if cfg, err := Parse([]byte(tt.content)); err == nil {
+				t.Fatalf("Parse() = %#v, nil error; want rejection", cfg)
+			}
+		})
+	}
+}
+
+func TestParseExtractsOnlyWellTypedSections(t *testing.T) {
+	t.Parallel()
+
+	content := []byte(`
+proxies:
+  - name: valid-node
+    type: ss
+  - ignored-scalar
+proxy-groups:
+  - name: valid-group
+    type: select
+  - 42
+rule-providers:
+  valid-provider:
+    type: http
+  ignored-provider: invalid
+rules:
+  - DOMAIN,example.invalid,DIRECT
+  - 17
+`)
+
+	cfg, err := Parse(content)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if got, want := len(cfg.Proxies), 1; got != want {
+		t.Fatalf("len(Proxies) = %d, want %d", got, want)
+	}
+	if got, want := len(cfg.ProxyGroups), 1; got != want {
+		t.Fatalf("len(ProxyGroups) = %d, want %d", got, want)
+	}
+	if got, want := len(cfg.RuleProviders), 1; got != want {
+		t.Fatalf("len(RuleProviders) = %d, want %d", got, want)
+	}
+	if got, want := len(cfg.Rules), 2; got != want {
+		t.Fatalf("len(Rules) = %d, want %d", got, want)
+	}
+	if cfg.Raw["proxies"] == nil {
+		t.Fatal("Raw does not retain the parsed document")
+	}
+}
+
+func TestImportProfileBuildsStableSanitizedModel(t *testing.T) {
+	t.Parallel()
+
+	content := []byte(`
+proxies:
+  - name: node password=do-not-display
+    type: ss
+    server: proxy.example.invalid
+    port: 8388
+    password: execution-secret
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies: [node password=do-not-display, DIRECT]
+rules:
+  - DOMAIN-SUFFIX, example.invalid , SELECT
+`)
+
+	first, cfg, err := ImportProfile("fixture.yaml", content)
+	if err != nil {
+		t.Fatalf("ImportProfile() error = %v", err)
+	}
+	second, _, err := ImportProfile("fixture.yaml", content)
+	if err != nil {
+		t.Fatalf("second ImportProfile() error = %v", err)
+	}
+
+	wantHash := shortHash(content)
+	if first.ID != "profile_"+wantHash || first.ConfigHash != wantHash {
+		t.Fatalf("profile identity = (%q, %q), want deterministic hash %q", first.ID, first.ConfigHash, wantHash)
+	}
+	if first.ID != second.ID || first.ConfigHash != second.ConfigHash {
+		t.Fatalf("re-import changed stable identity: first=%#v second=%#v", first, second)
+	}
+	if first.SourceName != "fixture.yaml" || first.SourceType != "mihomo_yaml" || first.Engine != "mihomo" {
+		t.Fatalf("profile source metadata = %#v", first)
+	}
+	if first.ImportedAt <= 0 {
+		t.Fatalf("ImportedAt = %d, want positive Unix timestamp", first.ImportedAt)
+	}
+	if len(first.Warnings) != 0 {
+		t.Fatalf("Warnings = %#v, want none", first.Warnings)
+	}
+	if got, want := len(first.Nodes), 1; got != want {
+		t.Fatalf("len(Nodes) = %d, want %d", got, want)
+	}
+	node := first.Nodes[0]
+	if strings.Contains(node.DisplayName, "do-not-display") || node.DisplayName != "node password=<redacted>" {
+		t.Fatalf("DisplayName = %q, want redacted display value", node.DisplayName)
+	}
+	if node.Source != "fixture.yaml" || node.Engine != "mihomo" || node.Type != "ss" {
+		t.Fatalf("node metadata = %#v", node)
+	}
+	if node.EndpointHash == "" || strings.Contains(node.EndpointHash, "proxy.example.invalid") {
+		t.Fatalf("EndpointHash = %q, want opaque non-empty hash", node.EndpointHash)
+	}
+	if !reflect.DeepEqual(node.Attributes, map[string]string{"type": "ss"}) {
+		t.Fatalf("Attributes = %#v", node.Attributes)
+	}
+	if got, want := first.ProxyGroups, []struct {
+		name string
+	}{{name: "SELECT"}}; len(got) != len(want) || got[0].Name != want[0].name || got[0].Type != "select" {
+		t.Fatalf("ProxyGroups = %#v", got)
+	}
+	if got, want := first.Rules, 1; len(got) != want {
+		t.Fatalf("len(Rules) = %d, want %d", len(got), want)
+	}
+	if rule := first.Rules[0]; rule.Kind != "DOMAIN-SUFFIX" || rule.Target != "example.invalid" || rule.Policy != "SELECT" {
+		t.Fatalf("rule = %#v, want parsed kind/target/policy", rule)
+	}
+	if got := cfg.Proxies[0]["password"]; got != "execution-secret" {
+		t.Fatalf("executable config password = %#v, want source value retained", got)
+	}
+}
+
+func TestImportProfileReportsMissingCoreSections(t *testing.T) {
+	t.Parallel()
+
+	profile, _, err := ImportProfile("empty.yaml", []byte("{}\n"))
+	if err != nil {
+		t.Fatalf("ImportProfile() error = %v", err)
+	}
+	want := []string{"no proxies found", "no proxy-groups found", "no rules found"}
+	if !reflect.DeepEqual(profile.Warnings, want) {
+		t.Fatalf("Warnings = %#v, want %#v", profile.Warnings, want)
+	}
+	if profile.Nodes == nil {
+		t.Fatal("Nodes = nil, want an initialized empty collection")
+	}
+}
+
+func TestImportProfileWarnsWithoutLeakingOwnerRulePayload(t *testing.T) {
+	t.Parallel()
+
+	content := []byte(`
+proxies:
+  - name: direct
+    type: direct
+proxy-groups:
+  - name: select
+    type: select
+    proxies: [direct]
+rules:
+  - AND,((DOMAIN,example.com),(PROCESS-NAME,private.browser)),select
+`)
+	profile, cfg, err := ImportProfile("owner-rule.yaml", content)
+	if err != nil {
+		t.Fatalf("ImportProfile() error = %v", err)
+	}
+	if got, want := profile.Warnings, []string{ownerRuleCapabilityWarning}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Warnings = %#v, want %#v", got, want)
+	}
+	if strings.Contains(strings.Join(profile.Warnings, "\n"), "private.browser") {
+		t.Fatalf("owner-rule warning leaked the rule payload: %#v", profile.Warnings)
+	}
+	requirements := OwnerRuleRequirements(cfg)
+	if got, want := len(requirements), 1; got != want {
+		t.Fatalf("owner-rule requirements = %#v, want %d item", requirements, want)
+	}
+	if requirements[0].Kind != "PROCESS-NAME" ||
+		requirements[0].Location != "rules[0].and[1]" ||
+		requirements[0].Unverified {
+		t.Fatalf("owner-rule requirement = %#v", requirements[0])
+	}
+}
+
+func TestImportProfileWarnsForUnauditableClassicalProviderWithoutClaimingContents(t *testing.T) {
+	t.Parallel()
+
+	content := []byte(`
+proxies:
+  - name: direct
+    type: direct
+proxy-groups:
+  - name: select
+    type: select
+    proxies: [direct]
+rules:
+  - RULE-SET,private-provider,select
+rule-providers:
+  private-provider:
+    type: http
+    behavior: classical
+    url: https://private.example.invalid/rules.yaml
+`)
+	profile, _, err := ImportProfile("classical-provider.yaml", content)
+	if err != nil {
+		t.Fatalf("ImportProfile() error = %v", err)
+	}
+	if got, want := profile.Warnings, []string{ownerRuleCapabilityWarning}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Warnings = %#v, want %#v", got, want)
+	}
+	joined := strings.Join(profile.Warnings, "\n")
+	for _, secret := range []string{"private-provider", "private.example.invalid"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("owner-rule warning leaked %q: %#v", secret, profile.Warnings)
+		}
+	}
+}
+
+func TestOwnerRuleRequirementsFollowOnlyReachableSubRulesAndProviders(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte(`
+rules:
+  - SUB-RULE,(NETWORK,TCP),used
+  - RULE-SET,remote-used,DIRECT
+  - RULE-SET,inline-used,DIRECT
+sub-rules:
+  used:
+    - OR,((DOMAIN,example.com),(UID,1000)),DIRECT
+  unused:
+    - PROCESS-PATH,/private/unused,DIRECT
+rule-providers:
+  remote-used:
+    type: http
+    behavior: classical
+    url: https://example.invalid/rules.yaml
+  inline-used:
+    type: inline
+    behavior: classical
+    payload:
+      - PROCESS-NAME-WILDCARD,private.*
+  remote-unused:
+    type: file
+    behavior: classical
+    path: private.yaml
+`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	requirements := OwnerRuleRequirements(cfg)
+	if got, want := len(requirements), 3; got != want {
+		t.Fatalf("owner-rule requirements = %#v, want %d items", requirements, want)
+	}
+	kinds := make([]string, 0, len(requirements))
+	for _, requirement := range requirements {
+		kinds = append(kinds, requirement.Kind)
+		if strings.Contains(requirement.Location, "unused") {
+			t.Fatalf("unreachable rule became a requirement: %#v", requirement)
+		}
+	}
+	sort.Strings(kinds)
+	if want := []string{"CLASSICAL-RULE-SET", "PROCESS-NAME-WILDCARD", "UID"}; !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("owner-rule kinds = %#v, want %#v", kinds, want)
+	}
+}
+
+func TestOwnerRuleRequirementsIncludeSubRuleCondition(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte(`
+rules:
+  - SUB-RULE,(AND,((NETWORK,TCP),(PROCESS-NAME,private.browser))),used
+sub-rules:
+  used:
+    - MATCH,DIRECT
+`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	requirements := OwnerRuleRequirements(cfg)
+	if got, want := len(requirements), 1; got != want {
+		t.Fatalf("owner-rule requirements = %#v, want %d item", requirements, want)
+	}
+	if requirement := requirements[0]; requirement.Kind != "PROCESS-NAME" ||
+		requirement.Location != "rules[0].condition.and[1]" ||
+		requirement.Unverified {
+		t.Fatalf("owner-rule requirement = %#v", requirement)
+	}
+}
+
+func TestOwnerRuleRequirementsFollowInlineProviderChainsToFixedPoint(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte(`
+rules:
+  - RULE-SET,inline-a,DIRECT
+rule-providers:
+  inline-a:
+    type: inline
+    behavior: classical
+    payload:
+      - AND,((DOMAIN,example.com),(RULE-SET,inline-b))
+      - AND,((NETWORK,TCP),(RULE-SET,inline-b))
+  inline-b:
+    type: inline
+    behavior: classical
+    payload:
+      - AND,((PROCESS-NAME,private.browser),(RULE-SET,inline-a))
+`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	requirements := OwnerRuleRequirements(cfg)
+	if got, want := len(requirements), 1; got != want {
+		t.Fatalf("owner-rule requirements = %#v, want %d item", requirements, want)
+	}
+	if requirement := requirements[0]; requirement.Kind != "PROCESS-NAME" ||
+		requirement.Location != "rule-providers[referenced].payload[0].and[0]" ||
+		requirement.Unverified {
+		t.Fatalf("owner-rule requirement = %#v", requirement)
+	}
+}
+
+func TestOwnerRuleScannerFailsSafeForMalformedAndDuplicateReferences(t *testing.T) {
+	t.Parallel()
+
+	if got := OwnerRuleRequirements(nil); got != nil {
+		t.Fatalf("OwnerRuleRequirements(nil) = %#v, want nil", got)
+	}
+
+	cfg := &Config{
+		Rules: []any{
+			"",
+			"AND,DIRECT",
+			"SUB-RULE,broken",
+			"RULE-SET,missing,DIRECT",
+			"RULE-SET,domain-only,DIRECT",
+			"RULE-SET,remote,DIRECT",
+			"RULE-SET,remote,DIRECT",
+		},
+		RuleProviders: map[string]map[string]any{
+			"domain-only": {
+				"type":     "http",
+				"behavior": "domain",
+			},
+			"remote": {
+				"type":     "file",
+				"behavior": "classical",
+			},
+		},
+		Raw: map[string]any{},
+	}
+	requirements := OwnerRuleRequirements(cfg)
+	if got, want := len(requirements), 1; got != want {
+		t.Fatalf("owner-rule requirements = %#v, want %d item", requirements, want)
+	}
+	if requirement := requirements[0]; requirement.Kind != "CLASSICAL-RULE-SET" ||
+		requirement.Location != "rule-providers[referenced]" ||
+		!requirement.Unverified {
+		t.Fatalf("owner-rule requirement = %#v", requirement)
+	}
+
+	if got := directLogicChildren(""); got != nil {
+		t.Fatalf("directLogicChildren(empty) = %#v, want nil", got)
+	}
+	if got := directLogicChildren(")"); len(got) != 0 {
+		t.Fatalf("directLogicChildren(unbalanced close) = %#v, want empty", got)
+	}
+	if got := matchingClose("not-open", 0); got != -1 {
+		t.Fatalf("matchingClose(invalid open) = %d, want -1", got)
+	}
+	if got := matchingClose("(", 0); got != -1 {
+		t.Fatalf("matchingClose(unclosed) = %d, want -1", got)
+	}
+
+	scanner := ownerRuleScanner{deduplicated: make(map[string]struct{})}
+	requirement := OwnerRuleRequirement{
+		Kind:       "CLASSICAL-RULE-SET",
+		Location:   "rule-providers[referenced]",
+		Unverified: true,
+	}
+	scanner.add(requirement)
+	scanner.add(requirement)
+	if got, want := len(scanner.requirements), 1; got != want {
+		t.Fatalf("deduplicated requirements = %#v, want %d item", scanner.requirements, want)
+	}
+}
+
+func TestDebugRedactedJSONDoesNotMutateOrLeakSource(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{Raw: map[string]any{
+		"password": "top-secret",
+		"proxies": []any{map[string]any{
+			"name":     "safe-name",
+			"password": "nested-secret",
+			"url":      "https://token.example.invalid",
+		}},
+	}}
+
+	debug := DebugRedactedJSON(cfg)
+	if !json.Valid([]byte(debug)) {
+		t.Fatalf("DebugRedactedJSON() returned invalid JSON: %q", debug)
+	}
+	for _, secret := range []string{"top-secret", "nested-secret", "token.example.invalid"} {
+		if strings.Contains(debug, secret) {
+			t.Fatalf("debug JSON leaked %q: %s", secret, debug)
+		}
+	}
+	if got := cfg.Raw["password"]; got != "top-secret" {
+		t.Fatalf("DebugRedactedJSON mutated source password to %#v", got)
+	}
+	if got := DebugRedactedJSON(nil); got != "{}" {
+		t.Fatalf("DebugRedactedJSON(nil) = %q, want {}", got)
+	}
+}
+
+func FuzzImportProfile(f *testing.F) {
+	seeds := []string{
+		"{}\n",
+		"proxies: []\nproxy-groups: []\nrules: []\n",
+		"proxies:\n  - name: node\n    type: ss\n    server: 127.0.0.1\n    port: 8388\n",
+		"proxies: [",
+	}
+	for _, seed := range seeds {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, content string) {
+		profile, cfg, err := ImportProfile("fuzz.yaml", []byte(content))
+		if err != nil {
+			return
+		}
+		if profile == nil || cfg == nil || cfg.Raw == nil {
+			t.Fatalf("successful import returned nil state: profile=%#v cfg=%#v", profile, cfg)
+		}
+		if len(profile.ConfigHash) != 16 || profile.ID != "profile_"+profile.ConfigHash {
+			t.Fatalf("invalid stable identity: ID=%q ConfigHash=%q", profile.ID, profile.ConfigHash)
+		}
+		if len(profile.Nodes) != len(cfg.Proxies) {
+			t.Fatalf("node count = %d, parsed proxies = %d", len(profile.Nodes), len(cfg.Proxies))
+		}
+		if debug := DebugRedactedJSON(cfg); !json.Valid([]byte(debug)) {
+			t.Fatalf("debug JSON is invalid: %q", debug)
+		}
+	})
+}

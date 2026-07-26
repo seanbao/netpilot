@@ -1,0 +1,248 @@
+mixed-port: 7890
+socks-port: 7891
+redir-port: 7892
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+tcp-concurrent: true
+unified-delay: true
+
+dns:
+  enable: true
+  ipv6: false
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  respect-rules: true
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  proxy-server-nameserver:
+    - https://dns.google/dns-query
+    - https://cloudflare-dns.com/dns-query
+
+proxies:
+  - name: tokyo-reality
+    type: vless
+    server: tokyo.example.invalid
+    port: 6443
+    uuid: 00000000-0000-4000-8000-000000000001
+    encryption: none
+    network: tcp
+    udp: true
+    flow: xtls-rprx-vision
+    tls: true
+    servername: aws.amazon.com
+    client-fingerprint: chrome
+    packet-encoding: xudp
+    reality-opts:
+      public-key: jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0
+      short-id: 0123456789abcdef
+  - name: tokyo-anytls
+    type: anytls
+    server: tokyo.example.invalid
+    port: 6444
+    password: fake-anytls-password
+    client-fingerprint: chrome
+    udp: true
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 0
+    sni: tls.example.invalid
+    alpn:
+      - h2
+      - http/1.1
+    skip-cert-verify: true
+  - name: tokyo-hysteria2
+    type: hysteria2
+    server: tokyo.example.invalid
+    port: 2054
+    password: fake-hysteria2-password
+    up: 200 Mbps
+    down: 200 Mbps
+    obfs: salamander
+    obfs-password: fake-obfs-password
+    sni: tls.example.invalid
+    skip-cert-verify: true
+    alpn:
+      - h3
+  - name: 香港 VPS
+    type: vless
+    server: hk.example.invalid
+    port: 2053
+    uuid: 00000000-0000-4000-8000-000000000002
+    encryption: none
+    network: tcp
+    udp: true
+    flow: xtls-rprx-vision
+    tls: true
+    servername: aws.amazon.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0
+      short-id: 0123456789abcdef
+  - name: 香港 VPS AnyTLS
+    type: anytls
+    server: hk.example.invalid
+    port: 2055
+    password: fake-anytls-password
+    client-fingerprint: chrome
+    udp: true
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 0
+    sni: tls.example.invalid
+    alpn:
+      - h2
+      - http/1.1
+    skip-cert-verify: true
+  - name: 香港 VPS Hysteria2
+    type: hysteria2
+    server: hk.example.invalid
+    port: 2054
+    password: fake-hysteria2-password
+    up: 200 Mbps
+    down: 200 Mbps
+    obfs: salamander
+    obfs-password: fake-obfs-password
+    sni: node-hk.example.invalid
+    skip-cert-verify: false
+    alpn:
+      - h3
+
+proxy-groups:
+  - name: Auto
+    type: url-test
+    proxies:
+      - 香港 VPS AnyTLS
+      - tokyo-anytls
+    url: https://cp.cloudflare.com/generate_204
+    interval: 300
+    tolerance: 30
+    lazy: true
+  - name: OpenAI
+    type: select
+    proxies:
+      - tokyo-reality
+      - tokyo-anytls
+  - name: Proxy
+    type: select
+    proxies:
+      - Auto
+      - 香港 VPS
+      - 香港 VPS Hysteria2
+      - 香港 VPS AnyTLS
+      - tokyo-reality
+      - tokyo-anytls
+      - tokyo-hysteria2
+  - name: Final
+    type: select
+    proxies:
+      - Proxy
+      - DIRECT
+
+rule-providers:
+  cn-domain:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs
+    path: ./ruleset/meta-cn-domain.mrs
+    interval: 86400
+    proxy: Proxy
+  cn-ip:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs
+    path: ./ruleset/meta-cn-ip.mrs
+    interval: 86400
+    proxy: Proxy
+  private-ip:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs
+    path: ./ruleset/meta-private-ip.mrs
+    interval: 86400
+    proxy: Proxy
+  geolocation-not-cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs
+    path: ./ruleset/meta-geolocation-not-cn.mrs
+    interval: 86400
+    proxy: Proxy
+  ls-direct:
+    type: http
+    behavior: domain
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt
+    path: ./ruleset/loyalsoldier-direct.yaml
+    interval: 86400
+    proxy: Proxy
+  ls-apple:
+    type: http
+    behavior: domain
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt
+    path: ./ruleset/loyalsoldier-apple.yaml
+    interval: 86400
+    proxy: Proxy
+  ls-icloud:
+    type: http
+    behavior: domain
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt
+    path: ./ruleset/loyalsoldier-icloud.yaml
+    interval: 86400
+    proxy: Proxy
+  ls-private:
+    type: http
+    behavior: domain
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/private.txt
+    path: ./ruleset/loyalsoldier-private.yaml
+    interval: 86400
+    proxy: Proxy
+  ls-lancidr:
+    type: http
+    behavior: ipcidr
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/lancidr.txt
+    path: ./ruleset/loyalsoldier-lancidr.yaml
+    interval: 86400
+    proxy: Proxy
+  ls-cncidr:
+    type: http
+    behavior: ipcidr
+    url: https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt
+    path: ./ruleset/loyalsoldier-cncidr.yaml
+    interval: 86400
+    proxy: Proxy
+
+rules:
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - RULE-SET,ls-private,DIRECT
+  - RULE-SET,ls-lancidr,DIRECT,no-resolve
+  - RULE-SET,private-ip,DIRECT,no-resolve
+  - RULE-SET,ls-apple,DIRECT
+  - RULE-SET,ls-icloud,DIRECT
+  - RULE-SET,ls-direct,DIRECT
+  - RULE-SET,cn-domain,DIRECT
+  - GEOSITE,openai,OpenAI
+  - DOMAIN-SUFFIX,chatgpt.com,OpenAI
+  - DOMAIN-SUFFIX,openai.com,OpenAI
+  - DOMAIN-SUFFIX,gov.cn,DIRECT
+  - DOMAIN-SUFFIX,edu.cn,DIRECT
+  - DOMAIN-SUFFIX,alipay.com,DIRECT
+  - DOMAIN-SUFFIX,taobao.com,DIRECT
+  - DOMAIN-SUFFIX,bilibili.com,DIRECT
+  - GEOSITE,cn,DIRECT
+  - RULE-SET,geolocation-not-cn,Proxy
+  - RULE-SET,ls-cncidr,DIRECT,no-resolve
+  - RULE-SET,cn-ip,DIRECT,no-resolve
+  - GEOIP,CN,DIRECT
+  - MATCH,Final
