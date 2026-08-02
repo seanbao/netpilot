@@ -1,0 +1,795 @@
+// Package mihomo exposes the narrow mobile runtime boundary used by the
+// Android VpnService. Imported profiles stay in native Mihomo YAML; Android
+// owns the original TUN descriptor and this package owns only a duplicate.
+//
+// When the system TUN stack is selected, the hosting application UID must stay
+// inside the VPN. sing-tun's kernel TCP forwarder sends its internal return
+// traffic through the TUN before translating it back to the original flow.
+// Android must protect the real outbound sockets individually; excluding the
+// entire hosting package breaks that return path.
+package mihomo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub"
+	"github.com/metacubex/mihomo/hub/executor"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+)
+
+// Platform is implemented by the Android VpnService boundary.
+//
+// ProtectSocket must synchronously call VpnService.protect for the supplied
+// outbound socket. Returning false fails the outbound connection closed. This
+// callback is the loop-prevention boundary; the VpnService must not replace it
+// by excluding NetPilot's whole UID from the VPN.
+type Platform interface {
+	ProtectSocket(fd int32) bool
+}
+
+type runtimeState struct {
+	mu sync.RWMutex
+
+	initialized  bool
+	configLoaded bool
+	homeDir      string
+	tempDir      string
+	platform     Platform
+	tun          io.Closer
+	controller   controllerIdentity
+	routeConfig  string
+}
+
+var (
+	operations     sync.Mutex
+	socketHookOnce sync.Once
+	state          runtimeState
+
+	// Keep the native FD ownership decision explicit at this seam. Mihomo
+	// v1.19.28 owns FileDescriptor once sing_tun.New is entered for NetPilot's
+	// prevalidated, non-auto-route options, including its post-allocation error
+	// cleanup. A dependency upgrade must re-audit this adapter contract.
+	newTunListener = func(options LC.Tun) (tunListenerStartResult, error) {
+		listener, err := sing_tun.New(options, tunnel.Tunnel)
+		return tunListenerStartResult{
+			listener:                       listener,
+			descriptorOwnershipTransferred: true,
+		}, err
+	}
+	applyRouteAndEngine = hub.ApplyConfig
+	applyEngineOnly     = func(cfg *config.Config) error {
+		return executor.ApplyConfig(cfg, true)
+	}
+	applySystemDNSUpdate   = applySystemDNS
+	parseResetConfig       = func() (*config.Config, error) { return config.Parse(nil) }
+	awaitControllerReady   = waitControllerReady
+	awaitControllerStopped = waitControllerStopped
+)
+
+const (
+	controllerTransitionTimeout    = 5 * time.Second
+	controllerProbeInterval        = 20 * time.Millisecond
+	controllerRequestTimeout       = 250 * time.Millisecond
+	connectionObservationRetention = 5 * time.Second
+)
+
+type controllerIdentity struct {
+	address string
+	secret  string
+}
+
+type tunListenerStartResult struct {
+	listener                       io.Closer
+	descriptorOwnershipTransferred bool
+}
+
+// Init initializes Mihomo's filesystem paths and Android socket-protection
+// callback. Repeating Init with the same paths is idempotent and refreshes the
+// Platform callback. Changing either path requires Shutdown first.
+func Init(homeDir string, tempDir string, platform Platform) error {
+	operations.Lock()
+	defer operations.Unlock()
+
+	homeDir = filepath.Clean(strings.TrimSpace(homeDir))
+	tempDir = filepath.Clean(strings.TrimSpace(tempDir))
+	if homeDir == "." || homeDir == "" {
+		return errors.New("mihomo home directory is empty")
+	}
+	if tempDir == "." || tempDir == "" {
+		return errors.New("mihomo temporary directory is empty")
+	}
+	if platform == nil {
+		return errors.New("mihomo platform is nil")
+	}
+
+	state.mu.RLock()
+	alreadyInitialized := state.initialized
+	currentHomeDir := state.homeDir
+	currentTempDir := state.tempDir
+	state.mu.RUnlock()
+	if alreadyInitialized {
+		if currentHomeDir != homeDir || currentTempDir != tempDir {
+			return errors.New("mihomo is already initialized with different paths; call Shutdown first")
+		}
+		state.mu.Lock()
+		state.platform = platform
+		state.mu.Unlock()
+		tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
+		return nil
+	}
+	clearInstalledRoutePlanSnapshot()
+
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		return fmt.Errorf("create mihomo home directory: %w", err)
+	}
+	if err := os.MkdirAll(tempDir, 0o700); err != nil {
+		return fmt.Errorf("create mihomo temporary directory: %w", err)
+	}
+	C.SetHomeDir(homeDir)
+	C.SetConfig(filepath.Join(homeDir, "config.yaml"))
+	if err := config.Init(homeDir); err != nil {
+		return fmt.Errorf("initialize mihomo configuration directory: %w", err)
+	}
+
+	state.mu.Lock()
+	state.initialized = true
+	state.configLoaded = false
+	state.homeDir = homeDir
+	state.tempDir = tempDir
+	state.platform = platform
+	state.controller = controllerIdentity{}
+	state.routeConfig = ""
+	state.mu.Unlock()
+	tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
+	// Mihomo reads DefaultSocketHook from arbitrary dial goroutines without its
+	// own synchronization. Install one stable function for the process lifetime;
+	// the lock-protected Platform value below is the only mutable part.
+	socketHookOnce.Do(func() {
+		dialer.DefaultSocketHook = protectSocket
+	})
+	return nil
+}
+
+// ValidateConfig parses native Mihomo YAML without applying it.
+func ValidateConfig(yaml string) error {
+	operations.Lock()
+	defer operations.Unlock()
+
+	if err := requireInitialized(); err != nil {
+		return err
+	}
+	_, err := embeddedConfig(yaml)
+	return err
+}
+
+// LoadConfig parses and applies native Mihomo YAML. The profile's embedded TUN
+// is disabled because Android VpnService remains its sole owner. The
+// Core-injected loopback controller and its secret are preserved for NetPilot's
+// delay probes. All DNS, proxy, group and rule semantics are parsed and applied
+// by Mihomo itself.
+func LoadConfig(yaml string) error {
+	operations.Lock()
+	defer operations.Unlock()
+	return applyConfig(yaml, false)
+}
+
+// ReloadConfig atomically applies a replacement native Mihomo configuration to
+// an initialized runtime. It preserves the independently owned Android TUN.
+func ReloadConfig(yaml string) error {
+	operations.Lock()
+	defer operations.Unlock()
+	return applyConfig(yaml, true)
+}
+
+func applyConfig(yaml string, requireExisting bool) error {
+	state.mu.RLock()
+	initialized := state.initialized
+	configLoaded := state.configLoaded
+	state.mu.RUnlock()
+	if !initialized {
+		return errors.New("mihomo is not initialized")
+	}
+	if requireExisting && !configLoaded {
+		return errors.New("mihomo configuration is not loaded")
+	}
+
+	cfg, err := embeddedConfig(yaml)
+	if err != nil {
+		return err
+	}
+	controller := controllerIdentity{
+		address: cfg.Controller.ExternalController,
+		secret:  cfg.Controller.Secret,
+	}
+	routeConfig, err := routeConfigFingerprint(cfg)
+	if err != nil {
+		return err
+	}
+
+	state.mu.RLock()
+	previousRouteConfig := state.routeConfig
+	state.mu.RUnlock()
+	var postPublishErr error
+	if requireExisting && previousRouteConfig == routeConfig {
+		// hub.ApplyConfig always restarts the controller asynchronously. Keep an
+		// unchanged Host-owned controller alive and apply only the engine state.
+		if err := applyEngineOnly(cfg); err != nil {
+			wrappedErr := fmt.Errorf("apply Mihomo engine configuration: %w", err)
+			if !executor.IsPostPublishError(err) {
+				return wrappedErr
+			}
+			postPublishErr = wrappedErr
+		}
+		clearInstalledRoutePlanSnapshot()
+	} else {
+		if err := applyRouteAndEngine(cfg); err != nil {
+			wrappedErr := fmt.Errorf("apply Mihomo route configuration: %w", err)
+			if !executor.IsPostPublishError(err) {
+				return wrappedErr
+			}
+			postPublishErr = wrappedErr
+		}
+		clearInstalledRoutePlanSnapshot()
+		// Provider preparation and engine publication have succeeded, and hub.ApplyConfig has now
+		// requested the controller replacement. Publish that attempted route before readiness
+		// polling so Shutdown can still stop a controller whose asynchronous bind later fails.
+		// A provider/engine rejection above deliberately leaves the previous route identity intact.
+		state.mu.Lock()
+		state.controller = controller
+		state.routeConfig = routeConfig
+		state.mu.Unlock()
+		if err := awaitControllerReady(controller, controllerTransitionTimeout); err != nil {
+			return errors.Join(postPublishErr, err)
+		}
+	}
+	state.mu.Lock()
+	state.configLoaded = true
+	state.controller = controller
+	state.routeConfig = routeConfig
+	state.mu.Unlock()
+	return postPublishErr
+}
+
+func embeddedConfig(yaml string) (*config.Config, error) {
+	if strings.TrimSpace(yaml) == "" {
+		return nil, errors.New("mihomo configuration is empty")
+	}
+	cfg, err := config.Parse([]byte(yaml))
+	if err != nil {
+		return nil, err
+	}
+	if err := validateEmbeddedController(cfg); err != nil {
+		return nil, err
+	}
+
+	// Android creates and routes the TUN. Loading or reloading YAML must never
+	// create a competing device or steal the borrowed descriptor lifecycle.
+	cfg.General.Tun.Enable = false
+	cfg.General.Tun.AutoRoute = false
+	cfg.General.Tun.AutoDetectInterface = false
+	cfg.General.Tun.FileDescriptor = 0
+
+	// The controller is Host-owned configuration. Core rejects user-supplied or
+	// non-loopback listeners before OP109 and injects the exact loopback address
+	// consumed by Android's MihomoDelayProbeClient, so preserve it here.
+	return cfg, nil
+}
+
+func validateEmbeddedController(cfg *config.Config) error {
+	controller := strings.TrimSpace(cfg.Controller.ExternalController)
+	if controller == "" {
+		return errors.New("Host-owned Mihomo external controller is required")
+	}
+	if cfg.Controller.ExternalControllerTLS != "" ||
+		cfg.Controller.ExternalControllerUnix != "" ||
+		cfg.Controller.ExternalControllerPipe != "" {
+		return errors.New("embedded Mihomo supports only the Host-owned TCP controller")
+	}
+	host, port, err := net.SplitHostPort(controller)
+	if err != nil {
+		return fmt.Errorf("parse Host-owned Mihomo external controller: %w", err)
+	}
+	parsedPort, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || parsedPort == 0 {
+		return errors.New("Host-owned Mihomo external controller port must be positive")
+	}
+	parsedHost := net.ParseIP(strings.Trim(host, "[]"))
+	if !strings.EqualFold(host, "localhost") && (parsedHost == nil || !parsedHost.IsLoopback()) {
+		return errors.New("Host-owned Mihomo external controller must be loopback-only")
+	}
+	return nil
+}
+
+// StartTun starts Mihomo on a duplicate of fd. The supplied fd is borrowed:
+// ownership stays with Kotlin's AndroidVpnTunDevice. Mihomo closes only its
+// duplicate during StopTun, Shutdown or a failed start.
+func StartTun(fd int32, stack string, gateway string, dnsHijack string, mtu int32) error {
+	operations.Lock()
+	defer operations.Unlock()
+
+	state.mu.RLock()
+	initialized := state.initialized
+	configLoaded := state.configLoaded
+	active := state.tun != nil
+	state.mu.RUnlock()
+	if !initialized {
+		return errors.New("mihomo is not initialized")
+	}
+	if !configLoaded {
+		return errors.New("mihomo configuration is not loaded")
+	}
+	if active {
+		return errors.New("mihomo TUN is already active")
+	}
+	if fd < 0 {
+		return errors.New("invalid borrowed TUN file descriptor")
+	}
+
+	options, err := tunOptions(stack, gateway, dnsHijack, mtu)
+	if err != nil {
+		return err
+	}
+	ownedFD, err := duplicateTunFileDescriptor(fd)
+	if err != nil {
+		return fmt.Errorf("duplicate borrowed TUN file descriptor: %w", err)
+	}
+	options.FileDescriptor = ownedFD
+	result, err := newTunListener(options)
+	if !result.descriptorOwnershipTransferred {
+		closeErr := closeFileDescriptor(ownedFD)
+		if err != nil {
+			if closeErr != nil {
+				return errors.Join(err, fmt.Errorf("close untransferred TUN descriptor: %w", closeErr))
+			}
+			return err
+		}
+		if result.listener != nil {
+			_ = result.listener.Close()
+		}
+		if closeErr != nil {
+			return fmt.Errorf("listener did not take TUN descriptor ownership; close duplicate: %w", closeErr)
+		}
+		return errors.New("listener did not take TUN descriptor ownership")
+	}
+	if err != nil {
+		return err
+	}
+	if result.listener == nil {
+		return errors.New("Mihomo TUN listener is nil after successful start")
+	}
+
+	// sing-tun wraps FileDescriptor in an os.File and owns it after New returns.
+	state.mu.Lock()
+	state.tun = result.listener
+	state.mu.Unlock()
+	return nil
+}
+
+func tunOptions(stack string, gateway string, dnsHijackTargets string, mtu int32) (LC.Tun, error) {
+	var prefix4 []netip.Prefix
+	var prefix6 []netip.Prefix
+	for _, raw := range strings.Split(gateway, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return LC.Tun{}, fmt.Errorf("parse TUN gateway %q: %w", raw, err)
+		}
+		if prefix.Addr().Is4In6() {
+			return LC.Tun{}, fmt.Errorf("TUN gateway %q uses an IPv4-mapped IPv6 address", raw)
+		}
+		if prefix.Addr().IsUnspecified() || prefix.Addr().IsMulticast() {
+			return LC.Tun{}, fmt.Errorf("TUN gateway %q is not a unicast interface address", raw)
+		}
+		if prefix.Addr().Is4() {
+			prefix4 = append(prefix4, prefix)
+		} else {
+			prefix6 = append(prefix6, prefix)
+		}
+	}
+	if len(prefix4) == 0 && len(prefix6) == 0 {
+		return LC.Tun{}, errors.New("at least one TUN gateway prefix is required")
+	}
+
+	var dnsHijack []string
+	seenDNS := make(map[netip.Addr]struct{})
+	for _, raw := range strings.Split(dnsHijackTargets, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		address, err := netip.ParseAddr(raw)
+		if err != nil {
+			return LC.Tun{}, fmt.Errorf("parse TUN DNS address %q: %w", raw, err)
+		}
+		address = address.Unmap()
+		if address.IsMulticast() {
+			return LC.Tun{}, fmt.Errorf("TUN DNS hijack address %q is multicast", raw)
+		}
+		if _, duplicate := seenDNS[address]; duplicate {
+			continue
+		}
+		seenDNS[address] = struct{}{}
+		dnsHijack = append(dnsHijack, netip.AddrPortFrom(address, 53).String())
+	}
+	if len(dnsHijack) == 0 {
+		return LC.Tun{}, errors.New("at least one TUN DNS address is required")
+	}
+
+	tunStack, ok := C.StackTypeMapping[strings.ToLower(strings.TrimSpace(stack))]
+	if !ok {
+		return LC.Tun{}, fmt.Errorf("unsupported TUN stack %q", stack)
+	}
+	if mtu < 576 || mtu > 65535 {
+		return LC.Tun{}, fmt.Errorf("TUN MTU %d is outside the supported range 576..65535", mtu)
+	}
+	if len(prefix6) > 0 && mtu < 1280 {
+		return LC.Tun{}, fmt.Errorf("TUN MTU %d is below the IPv6 minimum 1280", mtu)
+	}
+	return LC.Tun{
+		Enable:              true,
+		Device:              sing_tun.InterfaceName,
+		Stack:               tunStack,
+		DNSHijack:           dnsHijack,
+		AutoRoute:           false,
+		AutoDetectInterface: false,
+		Inet4Address:        prefix4,
+		Inet6Address:        prefix6,
+		MTU:                 uint32(mtu),
+	}, nil
+}
+
+// StopTun is idempotent. It closes Mihomo's duplicate descriptor and active
+// connections but never closes the original Android ParcelFileDescriptor.
+func StopTun() {
+	operations.Lock()
+	defer operations.Unlock()
+	stopTunLocked()
+}
+
+func stopTunLocked() {
+	clearInstalledRoutePlanSnapshot()
+	state.mu.Lock()
+	listener := state.tun
+	state.tun = nil
+	state.mu.Unlock()
+	if listener != nil {
+		_ = listener.Close()
+	}
+	closeAllConnections()
+}
+
+// Shutdown is idempotent. It releases Mihomo runtime resources and clears the
+// Platform callback. The process-stable socket hook remains installed and
+// fails closed until Init supplies a new Platform. Init must be called again
+// before loading or starting.
+func Shutdown() error {
+	operations.Lock()
+	defer operations.Unlock()
+
+	state.mu.RLock()
+	initialized := state.initialized
+	configLoaded := state.configLoaded
+	controller := state.controller
+	activeTun := state.tun != nil
+	state.mu.RUnlock()
+	if !initialized && !configLoaded && controller.address == "" && !activeTun {
+		tunnel.ClearRouteResolutionSelector()
+		clearInstalledRoutePlanSnapshot()
+		return nil
+	}
+
+	stopTunLocked()
+	var shutdownErr error
+	if !configLoaded && controller.address == "" {
+		// Init without LoadConfig has not installed engine resources. Avoid an
+		// unnecessary asynchronous route reset that could overtake the next Init.
+	} else if cfg, err := parseResetConfig(); err == nil {
+		cfg.General.Tun.Enable = false
+		cfg.Controller.ExternalController = ""
+		cfg.Controller.ExternalControllerTLS = ""
+		cfg.Controller.ExternalControllerUnix = ""
+		cfg.Controller.ExternalControllerPipe = ""
+		if err := applyRouteAndEngine(cfg); err != nil {
+			shutdownErr = fmt.Errorf("reset mihomo runtime: %w", err)
+		}
+		if err := awaitControllerStopped(controller, controllerTransitionTimeout); err != nil {
+			shutdownErr = errors.Join(shutdownErr, err)
+		}
+	} else {
+		shutdownErr = fmt.Errorf("reset mihomo configuration: %w", err)
+	}
+	closeAllConnections()
+	statistic.DefaultManager.ResetRecentlyClosed()
+	state.mu.Lock()
+	state.initialized = false
+	state.configLoaded = false
+	state.homeDir = ""
+	state.tempDir = ""
+	state.platform = nil
+	state.controller = controllerIdentity{}
+	state.routeConfig = ""
+	state.mu.Unlock()
+	tunnel.ClearRouteResolutionSelector()
+	runtime.GC()
+	debug.FreeOSMemory()
+	return shutdownErr
+}
+
+// UpdateSystemDNS replaces Mihomo's CMFA system resolver with the DNS servers
+// observed on Android's current underlying network. An empty value clears the
+// resolver. The comma-separated boundary keeps the gomobile API narrow.
+func UpdateSystemDNS(servers string) error {
+	operations.Lock()
+	defer operations.Unlock()
+
+	addresses, err := systemDNSAddresses(servers)
+	if err != nil {
+		return err
+	}
+	// Clearing the Android DNS publication is an idempotent teardown operation.
+	// A failed LoadConfig may already have shut Mihomo down before the network
+	// monitor releases its listener; still clear the process-wide CMFA resolver
+	// instead of turning that valid cleanup ordering into a noisy failure.
+	if len(addresses) == 0 {
+		err := applySystemDNSUpdate(nil)
+		if err == nil {
+			clearInstalledRoutePlanSnapshot()
+		}
+		return err
+	}
+	if err := requireInitialized(); err != nil {
+		return err
+	}
+	err = applySystemDNSUpdate(addresses)
+	if err == nil {
+		clearInstalledRoutePlanSnapshot()
+	}
+	return err
+}
+
+func systemDNSAddresses(servers string) ([]string, error) {
+	if strings.TrimSpace(servers) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(servers, ",")
+	addresses := make([]string, 0, len(parts))
+	seen := make(map[netip.Addr]struct{}, len(parts))
+	for _, raw := range parts {
+		raw = strings.TrimSpace(raw)
+		address, err := netip.ParseAddr(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse Android system DNS address %q: %w", raw, err)
+		}
+		address = address.Unmap()
+		if address.IsUnspecified() {
+			return nil, fmt.Errorf("Android system DNS address %q is unspecified", raw)
+		}
+		if _, duplicate := seen[address]; duplicate {
+			continue
+		}
+		seen[address] = struct{}{}
+		// Mihomo's Android CMFA resolver consumes nameserver endpoints rather
+		// than bare IP addresses. Parse only netip.Addr values at this boundary
+		// so callers cannot supply a port, then add the DNS port exactly once.
+		addresses = append(addresses, netip.AddrPortFrom(address, 53).String())
+	}
+	return addresses, nil
+}
+
+func routeConfigFingerprint(cfg *config.Config) (string, error) {
+	payload, err := json.Marshal(struct {
+		Address        string   `json:"address"`
+		TLSAddress     string   `json:"tls_address"`
+		UnixAddress    string   `json:"unix_address"`
+		PipeAddress    string   `json:"pipe_address"`
+		RoutingMark    int      `json:"routing_mark"`
+		Secret         string   `json:"secret"`
+		ExternalUI     string   `json:"external_ui"`
+		DohServer      string   `json:"doh_server"`
+		AllowedOrigins []string `json:"allowed_origins"`
+		AllowPrivate   bool     `json:"allow_private"`
+		Certificate    string   `json:"certificate"`
+		PrivateKey     string   `json:"private_key"`
+		ClientAuthType string   `json:"client_auth_type"`
+		ClientAuthCert string   `json:"client_auth_cert"`
+		EchKey         string   `json:"ech_key"`
+	}{
+		Address:        cfg.Controller.ExternalController,
+		TLSAddress:     cfg.Controller.ExternalControllerTLS,
+		UnixAddress:    cfg.Controller.ExternalControllerUnix,
+		PipeAddress:    cfg.Controller.ExternalControllerPipe,
+		RoutingMark:    cfg.Controller.ExternalControllerRoutingMark,
+		Secret:         cfg.Controller.Secret,
+		ExternalUI:     cfg.Controller.ExternalUI,
+		DohServer:      cfg.Controller.ExternalDohServer,
+		AllowedOrigins: cfg.Controller.Cors.AllowOrigins,
+		AllowPrivate:   cfg.Controller.Cors.AllowPrivateNetwork,
+		Certificate:    cfg.TLS.Certificate,
+		PrivateKey:     cfg.TLS.PrivateKey,
+		ClientAuthType: cfg.TLS.ClientAuthType,
+		ClientAuthCert: cfg.TLS.ClientAuthCert,
+		EchKey:         cfg.TLS.EchKey,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode Mihomo controller configuration: %w", err)
+	}
+	return string(payload), nil
+}
+
+func waitControllerReady(controller controllerIdentity, timeout time.Duration) error {
+	if strings.TrimSpace(controller.address) == "" {
+		return nil
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		lastErr = probeController(controller)
+		if lastErr == nil {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("Mihomo external controller %q did not become ready: %w", controller.address, lastErr)
+		}
+		time.Sleep(controllerProbeInterval)
+	}
+}
+
+func probeController(controller controllerIdentity) error {
+	dialer := &net.Dialer{Timeout: controllerRequestTimeout}
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DialContext:       dialer.DialContext,
+			DisableKeepAlives: true,
+		},
+		Timeout: controllerRequestTimeout,
+	}
+	request, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"http://"+controller.address+"/version",
+		nil,
+	)
+	if err != nil {
+		return err
+	}
+	if controller.secret != "" {
+		request.Header.Set("Authorization", "Bearer "+controller.secret)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected readiness status %s", response.Status)
+	}
+	return nil
+}
+
+func waitControllerStopped(controller controllerIdentity, timeout time.Duration) error {
+	if strings.TrimSpace(controller.address) == "" {
+		return nil
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		connection, err := net.DialTimeout("tcp", controller.address, controllerRequestTimeout)
+		if err != nil {
+			return nil
+		}
+		_ = connection.Close()
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("Mihomo external controller %q did not stop", controller.address)
+		}
+		time.Sleep(controllerProbeInterval)
+	}
+}
+
+func closeAllConnections() {
+	statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
+		_ = tracker.Close()
+		return true
+	})
+}
+
+func protectSocket(_ string, _ string, conn syscall.RawConn) error {
+	state.mu.RLock()
+	initialized := state.initialized
+	platform := state.platform
+	state.mu.RUnlock()
+	if !initialized || platform == nil {
+		// DefaultSocketHook is process-stable, so a connection accepted just before
+		// Shutdown may reach the hook after the runtime owner has been retired. That
+		// is a cancellation boundary, not a missing live owner: fail the late dial
+		// closed without reporting a teardown fault.
+		return context.Canceled
+	}
+	var protected bool
+	if err := conn.Control(func(fd uintptr) {
+		protected = platform.ProtectSocket(int32(fd))
+	}); err != nil {
+		return err
+	}
+	if !protected {
+		return errors.New("VpnService.protect rejected socket")
+	}
+	return nil
+}
+
+func requireInitialized() error {
+	state.mu.RLock()
+	initialized := state.initialized
+	state.mu.RUnlock()
+	if !initialized {
+		return errors.New("mihomo is not initialized")
+	}
+	return nil
+}
+
+// ConnectionsJSON returns Mihomo's current connection snapshot, including
+// metadata, selected chains, matched rule and per-connection byte counts.
+func ConnectionsJSON() (string, error) {
+	if err := requireInitialized(); err != nil {
+		return "", err
+	}
+	_ = statistic.DefaultManager.Memory()
+	payload, err := json.Marshal(
+		statistic.DefaultManager.SnapshotWithRecentlyClosed(connectionObservationRetention),
+	)
+	return string(payload), err
+}
+
+// TrafficJSON returns the current one-second rates and lifetime byte totals.
+func TrafficJSON() (string, error) {
+	if err := requireInitialized(); err != nil {
+		return "", err
+	}
+	upload, download := statistic.DefaultManager.Now()
+	uploadTotal, downloadTotal := statistic.DefaultManager.Total()
+	payload, err := json.Marshal(map[string]int64{
+		"upload":        upload,
+		"download":      download,
+		"uploadTotal":   uploadTotal,
+		"downloadTotal": downloadTotal,
+	})
+	return string(payload), err
+}
+
+// AvailablePort reserves an ephemeral loopback TCP port long enough to return
+// its number. Callers must still handle the normal close-to-bind race.
+func AvailablePort() (int32, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		return 0, err
+	}
+	return int32(port), nil
+}

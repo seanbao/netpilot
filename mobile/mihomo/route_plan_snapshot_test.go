@@ -1,0 +1,477 @@
+package mihomo
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
+)
+
+func TestInstallRoutePlanSnapshotIsAtomicMonotonicAndIdempotent(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	first := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	firstPayload := mobileRoutePlanSnapshotPayload(t, first)
+
+	receipt, err := installRoutePlanSnapshot(firstPayload)
+	if err != nil || receipt.Disposition != RoutePlanSnapshotInstalled {
+		t.Fatalf("first receipt=%#v err=%v", receipt, err)
+	}
+	replayed, err := installRoutePlanSnapshot(firstPayload)
+	if err != nil || replayed.Disposition != RoutePlanSnapshotIdempotent {
+		t.Fatalf("replay receipt=%#v err=%v", replayed, err)
+	}
+
+	second := mobileRoutePlanSnapshot(t, "profile-a", 2, "context-b")
+	secondPayload := mobileRoutePlanSnapshotPayload(t, second)
+	if receipt, err = installRoutePlanSnapshot(secondPayload); err != nil ||
+		receipt.Disposition != RoutePlanSnapshotInstalled || receipt.Generation != 2 {
+		t.Fatalf("second receipt=%#v err=%v", receipt, err)
+	}
+	if _, err := installRoutePlanSnapshot(firstPayload); !errors.Is(err, ErrRoutePlanSnapshotStale) {
+		t.Fatalf("stale error = %v", err)
+	}
+	conflict := mobileRoutePlanSnapshot(t, "profile-a", 2, "context-c")
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, conflict)); !errors.Is(err, ErrRoutePlanSnapshotConflict) {
+		t.Fatalf("same-generation conflict error = %v", err)
+	}
+	installed := installedRoutePlanSnapshot.Load()
+	if installed == nil || installed.snapshot.Generation != 2 ||
+		installed.snapshot.ContentSHA256 != second.ContentSHA256 {
+		t.Fatalf("failed install replaced current snapshot: %#v", installed)
+	}
+}
+
+func TestInstallRoutePlanSnapshotRejectsOwnerChangeUntilStructuralClear(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	first := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, first)); err != nil {
+		t.Fatal(err)
+	}
+	other := mobileRoutePlanSnapshot(t, "profile-b", 2, "context-b")
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, other)); !errors.Is(err, ErrRoutePlanSnapshotOwner) {
+		t.Fatalf("owner mismatch error = %v", err)
+	}
+	clearInstalledRoutePlanSnapshot()
+	if receipt, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, other)); err != nil ||
+		receipt.Disposition != RoutePlanSnapshotInstalled {
+		t.Fatalf("post-clear receipt=%#v err=%v", receipt, err)
+	}
+}
+
+func TestInstallRoutePlanSnapshotOrdersNetworkRevisionBeforeCoreGeneration(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	first := mobileRoutePlanSnapshotWithNetwork(t, "profile-a", 7, "context-a", 11, 3)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, first)); err != nil {
+		t.Fatal(err)
+	}
+	newNetwork := mobileRoutePlanSnapshotWithNetwork(t, "profile-a", 7, "context-b", 11, 4)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, newNetwork)); err != nil {
+		t.Fatalf("new network revision was rejected: %v", err)
+	}
+	oldNetworkHigherCore := mobileRoutePlanSnapshotWithNetwork(t, "profile-a", 8, "context-old", 11, 3)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, oldNetworkHigherCore)); !errors.Is(err, ErrRoutePlanSnapshotStale) {
+		t.Fatalf("old network with newer Core generation error = %v", err)
+	}
+}
+
+func TestInstallRoutePlanSnapshotRejectsNonCanonicalPayloadAndRetainsCurrent(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	snapshot := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	payload := mobileRoutePlanSnapshotPayload(t, snapshot)
+	if _, err := installRoutePlanSnapshot(payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installRoutePlanSnapshot(" " + payload); err == nil {
+		t.Fatal("non-canonical payload was accepted")
+	}
+	installed := installedRoutePlanSnapshot.Load()
+	if installed == nil || installed.snapshot.ContentSHA256 != snapshot.ContentSHA256 {
+		t.Fatalf("invalid install replaced current snapshot: %#v", installed)
+	}
+}
+
+func TestConcurrentRoutePlanSnapshotInstallConvergesToHighestGeneration(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	const count = 16
+	payloads := make([]string, count)
+	for generation := 1; generation <= count; generation++ {
+		payloads[generation-1] = mobileRoutePlanSnapshotPayload(
+			t,
+			mobileRoutePlanSnapshot(t, "profile-a", uint64(generation), "context-a"),
+		)
+	}
+	var workers sync.WaitGroup
+	workers.Add(count)
+	errorsSeen := make(chan error, count)
+	for generation := 1; generation <= count; generation++ {
+		generation := generation
+		go func() {
+			defer workers.Done()
+			_, err := installRoutePlanSnapshot(payloads[generation-1])
+			if err != nil && !errors.Is(err, ErrRoutePlanSnapshotStale) {
+				errorsSeen <- err
+			}
+		}()
+	}
+	workers.Wait()
+	close(errorsSeen)
+	for err := range errorsSeen {
+		t.Errorf("unexpected install error: %v", err)
+	}
+	installed := installedRoutePlanSnapshot.Load()
+	if installed == nil || installed.snapshot.Generation != count {
+		t.Fatalf("highest generation did not win: %#v", installed)
+	}
+}
+
+func TestRoutePlanSnapshotStatusJSONIsBoundedAndRedacted(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	snapshot := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, snapshot)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := RoutePlanSnapshotStatusJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status RoutePlanSnapshotStatus
+	if err := json.Unmarshal([]byte(payload), &status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.Installed || status.Generation != 1 || status.ContentSHA256 != snapshot.ContentSHA256 ||
+		status.PlanCount != 1 || status.NetworkContextID != "context-a" {
+		t.Fatalf("status = %#v", status)
+	}
+	if len(payload) > 2_048 {
+		t.Fatalf("status payload is unbounded: %d", len(payload))
+	}
+}
+
+func TestExportedSnapshotInstallDoesNotReloadOrChangeEngineState(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	resetRuntimeStateForTest()
+	t.Cleanup(func() {
+		clearInstalledRoutePlanSnapshot()
+		resetRuntimeStateForTest()
+	})
+	state.mu.Lock()
+	state.initialized = true
+	state.configLoaded = true
+	state.mu.Unlock()
+	snapshot := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	payload := mobileRoutePlanSnapshotPayload(t, snapshot)
+
+	receiptJSON, err := InstallRoutePlanSnapshotJSON(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt RoutePlanSnapshotInstallReceipt
+	if err := json.Unmarshal([]byte(receiptJSON), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Disposition != RoutePlanSnapshotInstalled || receipt.Generation != 1 {
+		t.Fatalf("receipt = %#v", receipt)
+	}
+	state.mu.RLock()
+	initialized, loaded, tun := state.initialized, state.configLoaded, state.tun
+	state.mu.RUnlock()
+	if !initialized || !loaded || tun != nil {
+		t.Fatalf("snapshot install changed engine lifecycle: initialized=%v loaded=%v tun=%#v", initialized, loaded, tun)
+	}
+}
+
+func TestInstalledSnapshotSelectorObservesThenEnforcesFallbackOnly(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	resolution := tunnel.RouteResolution{
+		Kind:            tunnel.RouteResolutionProfileFallback,
+		OriginalAdapter: "AUTO",
+		RuleFingerprint: "sha256:" + strings.Repeat("f", 64),
+	}
+	observe := mobileSelectorSnapshot(t, 1, routing.RouteEnforcementObserve)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, observe)); err != nil {
+		t.Fatal(err)
+	}
+	selected := selectInstalledRoutePlan(resolution)
+	if selected.Adapter != "DIRECT" || selected.Enforce || selected.SecondaryAdapter != "" ||
+		!strings.HasPrefix(selected.PlanIdentitySHA256, "sha256:") {
+		t.Fatalf("observe selection = %#v", selected)
+	}
+
+	enforce := mobileSelectorSnapshot(t, 2, routing.RouteEnforcementEnforce)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, enforce)); err != nil {
+		t.Fatal(err)
+	}
+	selected = selectInstalledRoutePlan(resolution)
+	if selected.Adapter != "DIRECT" || !selected.Enforce || selected.SnapshotGeneration != 2 ||
+		selected.SecondaryAdapter != "AUTO" || selected.HedgeDelayMS == 0 ||
+		!reflect.DeepEqual(selected.FallbackAdapters, []string{"NODE"}) {
+		t.Fatalf("enforce selection = %#v", selected)
+	}
+	resolution.Kind = tunnel.RouteResolutionEngineMode
+	if selected = selectInstalledRoutePlan(resolution); selected.Adapter != "" || selected.Enforce {
+		t.Fatalf("engine mode escaped fixed boundary: %#v", selected)
+	}
+}
+
+func TestConfigApplyTunStopAndNetworkChangeInvalidateInstalledSnapshot(t *testing.T) {
+	originalApplyRouteAndEngine := applyRouteAndEngine
+	originalAwaitControllerReady := awaitControllerReady
+	originalApplySystemDNS := applySystemDNSUpdate
+	t.Cleanup(func() {
+		applyRouteAndEngine = originalApplyRouteAndEngine
+		awaitControllerReady = originalAwaitControllerReady
+		applySystemDNSUpdate = originalApplySystemDNS
+		clearInstalledRoutePlanSnapshot()
+		resetRuntimeStateForTest()
+	})
+	applyRouteAndEngine = func(*config.Config) error { return nil }
+	awaitControllerReady = func(controllerIdentity, time.Duration) error { return nil }
+	applySystemDNSUpdate = func([]string) error { return nil }
+	resetRuntimeStateForTest()
+	setInitializedRuntimeStateForTest()
+	snapshot := mobileRoutePlanSnapshot(t, "profile-a", 1, "context-a")
+	payload := mobileRoutePlanSnapshotPayload(t, snapshot)
+	install := func() {
+		if _, err := installRoutePlanSnapshot(payload); err != nil {
+			t.Fatal(err)
+		}
+		if installedRoutePlanSnapshot.Load() == nil {
+			t.Fatal("snapshot install was lost")
+		}
+	}
+
+	install()
+	if err := LoadConfig(testConfigWithController("127.0.0.1:19090", "info")); err != nil {
+		t.Fatal(err)
+	}
+	if installedRoutePlanSnapshot.Load() != nil {
+		t.Fatal("config apply retained a stale snapshot")
+	}
+
+	install()
+	if err := UpdateSystemDNS("1.1.1.1"); err != nil {
+		t.Fatal(err)
+	}
+	if installedRoutePlanSnapshot.Load() != nil {
+		t.Fatal("network DNS change retained a stale snapshot")
+	}
+
+	install()
+	StopTun()
+	if installedRoutePlanSnapshot.Load() != nil {
+		t.Fatal("TUN stop retained a stale snapshot")
+	}
+}
+
+func mobileRoutePlanSnapshot(
+	t *testing.T,
+	profileID string,
+	generation uint64,
+	contextID string,
+) routing.RoutePlanSnapshot {
+	return mobileRoutePlanSnapshotWithNetwork(t, profileID, generation, contextID, 0, 1)
+}
+
+func mobileRoutePlanSnapshotWithNetwork(
+	t *testing.T,
+	profileID string,
+	generation uint64,
+	contextID string,
+	androidNetworkGeneration uint64,
+	networkGeneration uint64,
+) routing.RoutePlanSnapshot {
+	t.Helper()
+	profileHash := fmt.Sprintf("sha256:%064x", len(profileID)+100)
+	profile := &model.Profile{
+		ID:            profileID,
+		ContentSHA256: profileHash,
+		ProxyGroups:   []model.ProxyGroup{{Name: "AUTO"}},
+	}
+	graph, err := routing.BuildPathGraph(profile, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
+		Graph: graph,
+		RuntimePolicy: model.RuntimePolicy{
+			ProfileID:      profileID,
+			Enabled:        true,
+			CandidatePaths: []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "AUTO"}},
+			Strategy:       "balanced",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policySHA256, err := routing.CanonicalPolicySHA256(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := routing.NetworkContext{
+		AndroidNetworkGeneration: androidNetworkGeneration,
+		Generation:               networkGeneration,
+		IPv4Available:            true,
+		OpaqueID:                 contextID,
+		PolicySHA256:             policySHA256,
+		ProfileContentSHA256:     profileHash,
+		Transport:                routing.NetworkTransportWiFi,
+	}
+	constraint, err := routing.ResolveRuleConstraint(routing.RuleConstraintResolutionInput{
+		Graph:  graph,
+		Policy: policy,
+		Evidence: routing.RuleResolutionEvidence{
+			Kind:                   routing.RuleResolutionProfileFallback,
+			OriginalPath:           policy.PreferenceOrder[0],
+			MatchedRuleFingerprint: fmt.Sprintf("sha256:%064x", generation),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := routing.BuildCandidateScope(graph, policy, constraint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := routing.PrepareRankContext(graph, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := routing.Rank(routing.RankInput{
+		Flow:           routing.FlowContext{MatchKey: routing.RouteMatchKey{Kind: "MATCH"}},
+		Health:         routing.PathHealthSnapshot{ContextID: contextID},
+		Network:        network,
+		NowUnixMS:      time.Now().UnixMilli(),
+		PlanGeneration: generation,
+		Prepared:       prepared,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := routing.BuildRoutePlanSnapshot(routing.RoutePlanSnapshotBuildInput{
+		Graph:        graph,
+		Policy:       policy,
+		Network:      network,
+		Generation:   generation,
+		DefaultEntry: routing.RoutePlanSnapshotEntry{Constraint: constraint, Scope: scope, Plan: plan},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func mobileRoutePlanSnapshotPayload(t *testing.T, snapshot routing.RoutePlanSnapshot) string {
+	t.Helper()
+	payload, err := routing.CanonicalRoutePlanSnapshotBytes(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payload)
+}
+
+func mobileSelectorSnapshot(
+	t *testing.T,
+	generation uint64,
+	enforcement routing.RouteEnforcementMode,
+) routing.RoutePlanSnapshot {
+	t.Helper()
+	profileHash := "sha256:" + strings.Repeat("e", 64)
+	profile := &model.Profile{
+		ID: "profile-selector", ContentSHA256: profileHash,
+		ProxyGroups: []model.ProxyGroup{{Name: "AUTO"}},
+		Nodes:       []model.Node{{DisplayName: "NODE"}},
+	}
+	graph, err := routing.BuildPathGraph(profile, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
+		AdaptiveScope:   routing.AdaptiveScopeFallbackOnly,
+		EnforcementMode: enforcement,
+		Graph:           graph,
+		RuntimePolicy: model.RuntimePolicy{
+			ProfileID: profile.ID, Enabled: true,
+			CandidatePaths: []model.PathRef{
+				{Type: "direct"},
+				{Type: "proxy_group", Name: "AUTO"},
+				{Type: "node", Name: "NODE"},
+			},
+			Strategy: "balanced",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policySHA, err := routing.CanonicalPolicySHA256(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := routing.NetworkContext{
+		Generation: 1, IPv4Available: true, OpaqueID: "network:selector",
+		PolicySHA256: policySHA, ProfileContentSHA256: profileHash,
+		Transport: routing.NetworkTransportWiFi,
+	}
+	var original routing.BoundPathRef
+	for _, path := range policy.PreferenceOrder {
+		if path.Type == routing.PathTypeProxyGroup && path.Name == "AUTO" {
+			original = path
+		}
+	}
+	constraint, err := routing.ResolveRuleConstraint(routing.RuleConstraintResolutionInput{
+		Graph: graph, Policy: policy,
+		Evidence: routing.RuleResolutionEvidence{
+			Kind:                   routing.RuleResolutionProfileFallback,
+			OriginalPath:           original,
+			MatchedRuleFingerprint: "sha256:" + strings.Repeat("d", 64),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := routing.BuildCandidateScope(graph, policy, constraint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := routing.PrepareRankContext(graph, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := routing.Rank(routing.RankInput{
+		Flow:           routing.FlowContext{MatchKey: routing.RouteMatchKey{Kind: "MATCH"}},
+		Health:         routing.PathHealthSnapshot{ContextID: network.OpaqueID},
+		Network:        network,
+		NowUnixMS:      time.Now().UnixMilli(),
+		PlanGeneration: generation,
+		Prepared:       prepared,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := routing.BuildRoutePlanSnapshot(routing.RoutePlanSnapshotBuildInput{
+		Graph: graph, Policy: policy, Network: network, Generation: generation,
+		DefaultEntry: routing.RoutePlanSnapshotEntry{Constraint: constraint, Scope: scope, Plan: plan},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+var _ func(string) (string, error) = InstallRoutePlanSnapshotJSON
+var _ func() (string, error) = RoutePlanSnapshotStatusJSON
