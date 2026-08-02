@@ -1,0 +1,520 @@
+package appservice
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seanbao/netpilot/internal/model"
+)
+
+func TestSQLiteCoreRecoveryReconstructsCheckpointMutationJournal(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := newFileStore(dataDir)
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	service := newServiceWithStore(store)
+	requestA := mutationRequestForTest(
+		t,
+		mutationTestNow,
+		91_001,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-recovery-a"},
+	)
+	requestC := mutationRequestForTest(
+		t,
+		mutationTestNow.Add(time.Second),
+		91_002,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-recovery-c"},
+	)
+	for _, request := range []CoreMutationExecuteRequest{requestA, requestC} {
+		outcome := executeMutationForTest(t, service, request, mutationTestNow.Add(2*time.Second))
+		if outcome.State != MutationStateRejectedTerminal {
+			t.Fatalf("seed mutation %q = %#v", request.LogicalID, outcome)
+		}
+	}
+	store.mu.Lock()
+	wantA := cloneStoredMutationRecord(store.state.MutationJournal[requestA.LogicalID])
+	wantC := cloneStoredMutationRecord(store.state.MutationJournal[requestC.LogicalID])
+	checkpointVersion := store.version
+	store.mu.Unlock()
+
+	// A business write captures both terminal receipts as the exact recovery
+	// predecessor. All following changes are journal-only and must not move it.
+	saveStateForTest(t, store, "recovery-checkpoint")
+
+	rewriteJournalForRecoveryTest(t, store, func(state *stateFile) {
+		record := state.MutationJournal[requestA.LogicalID]
+		record.Error = "changed after checkpoint"
+		state.MutationJournal[requestA.LogicalID] = record
+	})
+	rewriteJournalForRecoveryTest(t, store, func(state *stateFile) {
+		delete(state.MutationJournal, requestA.LogicalID)
+	})
+	rewriteJournalForRecoveryTest(t, store, func(state *stateFile) {
+		record := state.MutationJournal[requestC.LogicalID]
+		record.Error = "also changed after checkpoint"
+		state.MutationJournal[requestC.LogicalID] = record
+	})
+	requestB := mutationRequestForTest(
+		t,
+		mutationTestNow.Add(3*time.Second),
+		91_003,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-recovery-b"},
+	)
+	if outcome := executeMutationForTest(
+		t,
+		service,
+		requestB,
+		mutationTestNow.Add(4*time.Second),
+	); outcome.State != MutationStateRejectedTerminal {
+		t.Fatalf("post-checkpoint mutation = %#v", outcome)
+	}
+
+	recovery, err := store.coreState.LoadRecovery()
+	if err != nil {
+		t.Fatalf("load recovery checkpoint: %v", err)
+	}
+	if recovery.checkpoint.version != checkpointVersion ||
+		recovery.state.LastProfileID != "" {
+		t.Fatalf(
+			"recovery checkpoint = version %#v state %q, want %#v",
+			recovery.checkpoint.version,
+			recovery.state.LastProfileID,
+			checkpointVersion,
+		)
+	}
+	if got := recovery.state.MutationJournal[requestA.LogicalID]; !reflect.DeepEqual(got, wantA) {
+		t.Fatalf("deleted receipt at checkpoint = %#v, want %#v", got, wantA)
+	}
+	if got := recovery.state.MutationJournal[requestC.LogicalID]; !reflect.DeepEqual(got, wantC) {
+		t.Fatalf("updated receipt at checkpoint = %#v, want %#v", got, wantC)
+	}
+	if _, exists := recovery.state.MutationJournal[requestB.LogicalID]; exists {
+		t.Fatal("post-checkpoint receipt leaked into recovery journal")
+	}
+	if _, err := service.QueryCoreMutation(
+		context.Background(),
+		CoreMutationQueryRequest{LogicalID: requestB.LogicalID},
+	); err != nil {
+		t.Fatalf("current post-checkpoint receipt disappeared: %v", err)
+	}
+}
+
+func rewriteJournalForRecoveryTest(
+	t *testing.T,
+	store *stateStore,
+	rewrite func(*stateFile),
+) {
+	t.Helper()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	candidate := cloneStateFile(store.state)
+	rewrite(&candidate)
+	if err := saveMutationJournalCandidateLocked(store, candidate); err != nil {
+		t.Fatalf("rewrite mutation journal: %v", err)
+	}
+}
+
+func TestSQLiteCoreCommitRejectsJournalGenerationDrift(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	loaded, err := store.coreState.Load()
+	if err != nil {
+		t.Fatalf("load Core state: %v", err)
+	}
+	after := cloneStateFile(loaded.state)
+	after.MutationDedupeFloorUnixMS = 1
+	target := loaded.version
+	target.Generation++
+	err = store.coreState.Commit(
+		loaded.state.RuntimeHistoryRef,
+		loaded.state,
+		after,
+		loaded.version,
+		target,
+	)
+	if err == nil || !strings.Contains(err.Error(), "generation does not match") {
+		t.Fatalf("journal generation drift error = %v", err)
+	}
+	current, err := store.coreState.Load()
+	if err != nil || current.version != loaded.version || current.state.MutationDedupeFloorUnixMS != 0 {
+		t.Fatalf("rejected journal drift changed Core state: %#v error %v", current, err)
+	}
+}
+
+func TestSQLiteCoreCommitRejectsBusinessPredecessorDrift(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	loaded, err := store.coreState.Load()
+	if err != nil {
+		t.Fatalf("load Core state: %v", err)
+	}
+	external := cloneStateFile(loaded.state)
+	external.LastProfileID = "external-writer"
+	externalPayload, err := encodeCoreBusinessState(external)
+	if err != nil {
+		t.Fatalf("encode external Core projection: %v", err)
+	}
+	if _, err := store.coreState.history.db.Exec(
+		"UPDATE core_business_state SET payload = ? WHERE singleton = 1",
+		externalPayload,
+	); err != nil {
+		t.Fatalf("install external Core projection: %v", err)
+	}
+	after := cloneStateFile(loaded.state)
+	after.LastProfileID = "intended-writer"
+	target := loaded.version
+	target.Generation++
+	err = store.coreState.Commit(
+		loaded.state.RuntimeHistoryRef,
+		loaded.state,
+		after,
+		loaded.version,
+		target,
+	)
+	if err == nil || !strings.Contains(err.Error(), "business predecessor differs") {
+		t.Fatalf("business predecessor drift error = %v", err)
+	}
+	metadata, err := readCoreStateMetadata(store.coreState.history.db)
+	if err != nil || metadata.version != loaded.version {
+		t.Fatalf("rejected business drift advanced metadata: %#v error %v", metadata, err)
+	}
+}
+
+func TestSQLiteCoreCommitRejectsChangedReceiptPredecessor(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	service := newServiceWithStore(store)
+	request := mutationRequestForTest(
+		t,
+		mutationTestNow,
+		91_101,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-predecessor"},
+	)
+	if outcome := executeMutationForTest(t, service, request, mutationTestNow); outcome.State != MutationStateRejectedTerminal {
+		t.Fatalf("seed rejected receipt = %#v", outcome)
+	}
+	loaded, err := store.coreState.Load()
+	if err != nil {
+		t.Fatalf("load Core state: %v", err)
+	}
+	if _, err := store.coreState.history.db.Exec(
+		"UPDATE core_mutation_journal SET error_message = ? WHERE logical_id = ?",
+		"external receipt change",
+		request.LogicalID,
+	); err != nil {
+		t.Fatalf("install external receipt change: %v", err)
+	}
+	after := cloneStateFile(loaded.state)
+	record := after.MutationJournal[request.LogicalID]
+	record.Error = "intended receipt change"
+	after.MutationJournal[request.LogicalID] = record
+	after.MutationJournalGeneration++
+	target := loaded.version
+	target.Generation++
+	err = store.coreState.Commit(
+		loaded.state.RuntimeHistoryRef,
+		loaded.state,
+		after,
+		loaded.version,
+		target,
+	)
+	if err == nil || !strings.Contains(err.Error(), "predecessor differs") {
+		t.Fatalf("receipt predecessor drift error = %v", err)
+	}
+	metadata, err := readCoreStateMetadata(store.coreState.history.db)
+	if err != nil || metadata.version != loaded.version {
+		t.Fatalf("rejected receipt drift advanced metadata: %#v error %v", metadata, err)
+	}
+}
+
+func TestSQLiteCoreLoadRejectsReceiptPayloadDigestMismatch(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	service := newServiceWithStore(store)
+	request := mutationRequestForTest(
+		t,
+		mutationTestNow,
+		91_201,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-digest"},
+	)
+	if outcome := executeMutationForTest(t, service, request, mutationTestNow); outcome.State != MutationStateRejectedTerminal {
+		t.Fatalf("seed rejected receipt = %#v", outcome)
+	}
+	if _, err := store.coreState.history.db.Exec(
+		"UPDATE core_mutation_journal SET payload = ? WHERE logical_id = ?",
+		[]byte(`{"profile_id":"changed-digest"}`),
+		request.LogicalID,
+	); err != nil {
+		t.Fatalf("corrupt receipt payload: %v", err)
+	}
+	if _, err := store.coreState.Load(); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
+		t.Fatalf("receipt payload corruption error = %v", err)
+	}
+}
+
+func TestSQLiteCoreReopenNormalizesInterruptedRunningReceipt(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := newFileStore(dataDir)
+	if err != nil {
+		t.Fatalf("new file store: %v", err)
+	}
+	service := newServiceWithStore(store)
+	request := mutationRequestForTest(
+		t,
+		mutationTestNow,
+		91_301,
+		CoreMutationDeleteProfile,
+		model.ProfileIDRequest{ProfileID: "missing-running"},
+	)
+	if outcome := executeMutationForTest(t, service, request, mutationTestNow); outcome.State != MutationStateRejectedTerminal {
+		t.Fatalf("seed rejected receipt = %#v", outcome)
+	}
+	beforeVersion := store.version
+	beforeJournalGeneration := store.state.MutationJournalGeneration
+	if _, err := store.coreState.history.db.Exec(`
+UPDATE core_mutation_journal
+SET state = ?, terminal_lineage = '', terminal_generation = 0,
+    completed_unix_ms = 0, error_code = '', error_message = '',
+    result = X'', result_sha256 = ''
+WHERE logical_id = ?`, MutationStateRunning, request.LogicalID); err != nil {
+		t.Fatalf("install interrupted running receipt: %v", err)
+	}
+	if err := service.Close(); err != nil {
+		t.Fatalf("close seeded store: %v", err)
+	}
+
+	reopened, err := newFileStore(dataDir)
+	if err != nil {
+		t.Fatalf("reopen Core state: %v", err)
+	}
+	t.Cleanup(func() { _ = newServiceWithStore(reopened).Close() })
+	record := reopened.state.MutationJournal[request.LogicalID]
+	if record.State != MutationStateReserved ||
+		reopened.version.Generation != beforeVersion.Generation+1 ||
+		reopened.state.MutationJournalGeneration != beforeJournalGeneration+1 {
+		t.Fatalf(
+			"normalized Core receipt = state %q version %#v journal generation %d",
+			record.State,
+			reopened.version,
+			reopened.state.MutationJournalGeneration,
+		)
+	}
+	persisted, err := reopened.coreState.Load()
+	if err != nil {
+		t.Fatalf("load normalized Core state: %v", err)
+	}
+	if persisted.rewriteBaseline != nil ||
+		persisted.state.MutationJournal[request.LogicalID].State != MutationStateReserved ||
+		persisted.version != reopened.version {
+		t.Fatalf("persisted normalized Core state = %#v", persisted)
+	}
+}
+
+func TestCoreStateValidationRejectsInvalidStorageBoundaries(t *testing.T) {
+	reference := mustRuntimeHistoryReferenceForTest(t)
+	version := model.StateVersion{Lineage: statePersistenceTestLineage, Generation: 2}
+	state := emptyState()
+	state.RuntimeHistoryRef = reference
+	for _, mode := range []coreProfileContentValidation{
+		coreProfileContentPersisted,
+		coreProfileContentHydrated,
+		coreProfileContentReferencesOnly,
+	} {
+		candidate := cloneStateFile(state)
+		if err := validateCoreStateCandidate(&candidate, version, mode, false); err != nil {
+			t.Fatalf("valid Core candidate mode %d: %v", mode, err)
+		}
+	}
+	normalized := cloneStateFile(state)
+	if err := validateCoreStateCandidate(&normalized, version, coreProfileContentReferencesOnly, true); err != nil {
+		t.Fatalf("valid normalized Core candidate: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*stateFile, *model.StateVersion)
+		mode   coreProfileContentValidation
+		want   string
+	}{
+		{
+			name: "version",
+			mutate: func(_ *stateFile, version *model.StateVersion) {
+				*version = model.StateVersion{}
+			},
+			mode: coreProfileContentPersisted,
+			want: "state version",
+		},
+		{
+			name: "reference",
+			mutate: func(state *stateFile, _ *model.StateVersion) {
+				state.RuntimeHistoryRef = runtimeHistoryReference{}
+			},
+			mode: coreProfileContentPersisted,
+			want: "runtime history",
+		},
+		{
+			name: "journal generation",
+			mutate: func(state *stateFile, _ *model.StateVersion) {
+				state.MutationJournalGeneration = 0
+			},
+			mode: coreProfileContentPersisted,
+			want: "journal generation",
+		},
+		{
+			name: "dedupe floor",
+			mutate: func(state *stateFile, _ *model.StateVersion) {
+				state.MutationDedupeFloorUnixMS = -1
+			},
+			mode: coreProfileContentPersisted,
+			want: "dedupe floor",
+		},
+		{
+			name:   "content mode",
+			mutate: func(_ *stateFile, _ *model.StateVersion) {},
+			mode:   coreProfileContentValidation(255),
+			want:   "unsupported profile content",
+		},
+	} {
+		t.Run("candidate "+tc.name, func(t *testing.T) {
+			candidate := cloneStateFile(state)
+			candidateVersion := version
+			tc.mutate(&candidate, &candidateVersion)
+			if err := validateCoreStateCandidate(&candidate, candidateVersion, tc.mode, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("candidate error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	if err := validateSQLiteVersion("fixture", model.StateVersion{}); err == nil || !strings.Contains(err.Error(), "fixture version") {
+		t.Fatalf("zero SQLite version error = %v", err)
+	}
+	tooLarge := version
+	tooLarge.Generation = maxSQLiteIntegerGeneration + 1
+	if err := validateSQLiteVersion("fixture", tooLarge); err == nil || !strings.Contains(err.Error(), "integer range") {
+		t.Fatalf("oversized SQLite version error = %v", err)
+	}
+
+	validMetadata := coreStateDatabaseMetadata{
+		stateSchema:               coreStateSQLiteStorageSchema,
+		reference:                 reference,
+		version:                   version,
+		mutationJournalGeneration: 1,
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*coreStateDatabaseMetadata)
+		want   string
+	}{
+		{"schema", func(value *coreStateDatabaseMetadata) { value.stateSchema++ }, "unsupported storage schema"},
+		{"reference", func(value *coreStateDatabaseMetadata) { value.reference = runtimeHistoryReference{} }, "runtime history"},
+		{"version", func(value *coreStateDatabaseMetadata) { value.version = model.StateVersion{} }, "metadata version"},
+		{"journal", func(value *coreStateDatabaseMetadata) { value.mutationJournalGeneration = 0 }, "journal boundary"},
+		{"dedupe", func(value *coreStateDatabaseMetadata) { value.mutationDedupeFloorUnixMS = -1 }, "journal boundary"},
+	} {
+		t.Run("metadata "+tc.name, func(t *testing.T) {
+			candidate := validMetadata
+			tc.mutate(&candidate)
+			if err := validateCoreStateMetadata(candidate); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("metadata error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	validRecovery := coreStateRecoveryMetadata{
+		version:                   model.StateVersion{Lineage: version.Lineage, Generation: 1},
+		mutationJournalGeneration: 1,
+		businessPayload:           []byte(`{}`),
+	}
+	if err := validateCoreStateRecoveryMetadata(validRecovery, validMetadata); err != nil {
+		t.Fatalf("valid recovery metadata: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*coreStateRecoveryMetadata)
+		want   string
+	}{
+		{"version", func(value *coreStateRecoveryMetadata) { value.version = model.StateVersion{} }, "recovery version"},
+		{"journal", func(value *coreStateRecoveryMetadata) { value.mutationJournalGeneration = 0 }, "journal boundary"},
+		{"dedupe", func(value *coreStateRecoveryMetadata) { value.mutationDedupeFloorUnixMS = -1 }, "journal boundary"},
+		{"lineage", func(value *coreStateRecoveryMetadata) { value.version.Lineage = "s1:11111111111111111111111111111111" }, "earlier generation"},
+		{"generation", func(value *coreStateRecoveryMetadata) { value.version.Generation = version.Generation }, "earlier generation"},
+		{"payload", func(value *coreStateRecoveryMetadata) { value.businessPayload = nil }, "business projection size"},
+	} {
+		t.Run("recovery "+tc.name, func(t *testing.T) {
+			candidate := validRecovery
+			tc.mutate(&candidate)
+			if err := validateCoreStateRecoveryMetadata(candidate, validMetadata); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("recovery error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCoreStateStorageHelperContracts(t *testing.T) {
+	cause := errors.New("commit cause")
+	transactionErr := &coreStateTransactionError{operation: "fixture", err: cause}
+	if !strings.Contains(transactionErr.Error(), "fixture transaction may be installed") ||
+		!errors.Is(transactionErr, cause) ||
+		!coreStateTransactionMayHaveCommitted(transactionErr) {
+		t.Fatalf("transaction error contract = %v", transactionErr)
+	}
+	if got, want := coreStatePayloadSHA256([]byte("payload")), sha256Hex([]byte("payload")); got != want {
+		t.Fatalf("Core payload digest = %q, want %q", got, want)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("nil runtime-history store did not panic")
+		}
+	}()
+	_ = newSQLiteCoreStateStore(nil)
+}
+
+func TestSQLiteCoreInitializeRejectsNilOrOrphanedAndDuplicateState(t *testing.T) {
+	history, err := newSQLiteRuntimeHistoryStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new runtime-history store: %v", err)
+	}
+	t.Cleanup(func() { _ = history.Close() })
+	core := newSQLiteCoreStateStore(history)
+	version := model.StateVersion{Lineage: statePersistenceTestLineage, Generation: 1}
+	if err := core.Initialize(nil, version); err == nil || !strings.Contains(err.Error(), "state is nil") {
+		t.Fatalf("nil initialize error = %v", err)
+	}
+	state := emptyState()
+	state.RuntimeHistoryRef = mustRuntimeHistoryReferenceForTest(t)
+	if _, err := history.db.Exec(
+		"INSERT INTO core_business_state(singleton, payload) VALUES (1, X'7b7d')",
+	); err != nil {
+		t.Fatalf("seed orphaned Core row: %v", err)
+	}
+	if err := core.Initialize(&state, version); err == nil || !strings.Contains(err.Error(), "rows without metadata") {
+		t.Fatalf("orphaned initialize error = %v", err)
+	}
+	if _, err := history.db.Exec("DELETE FROM core_business_state"); err != nil {
+		t.Fatalf("clear orphaned Core row: %v", err)
+	}
+	if err := core.Initialize(&state, version); err != nil {
+		t.Fatalf("initialize Core state: %v", err)
+	}
+	if err := core.Initialize(&state, version); err == nil || !strings.Contains(err.Error(), "already initialized") {
+		t.Fatalf("duplicate initialize error = %v", err)
+	}
+}
