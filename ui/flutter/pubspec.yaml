@@ -1,0 +1,25 @@
+name: netpilot
+description: Preview Android app for explainable local network path selection and diagnostics.
+publish_to: "none"
+version: 0.1.1+2
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  crypto: 3.0.7
+  fixnum: 1.1.1
+  flutter:
+    sdk: flutter
+  protobuf: 4.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  protoc_plugin: 22.1.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/legal/
