@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NetPilot 预览版</string>
+    <string name="quick_settings_tile_label">NetPilot</string>
+    <string name="quick_settings_tile_state_off">已关闭</string>
+    <string name="quick_settings_tile_state_on">已开启</string>
+    <string name="quick_settings_tile_state_starting">正在开启</string>
+    <string name="quick_settings_tile_state_stopping">正在关闭</string>
+    <string name="quick_settings_tile_state_working">正在处理</string>
+    <string name="quick_settings_tile_state_needs_attention">需要处理</string>
+    <string name="quick_settings_tile_content_description">NetPilot，%1$s</string>
+    <string name="quick_settings_tile_busy_message">NetPilot 正在切换状态，请稍候。</string>
+    <string name="quick_settings_tile_vpn_permission_message">请打开 NetPilot 授予 VPN 权限。</string>
+    <string name="quick_settings_tile_notification_permission_message">请打开 NetPilot 允许显示 VPN 通知。</string>
+    <string name="quick_settings_tile_profile_message">请先打开 NetPilot 并选择一个已保存的配置。</string>
+    <string name="quick_settings_tile_attention_message">请打开 NetPilot 查看并处理当前问题。</string>
+</resources>
