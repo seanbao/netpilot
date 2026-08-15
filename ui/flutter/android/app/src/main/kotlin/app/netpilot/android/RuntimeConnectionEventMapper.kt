@@ -1,0 +1,217 @@
+package app.netpilot.android
+
+import app.netpilot.contract.v1.MetricSample
+import app.netpilot.contract.v1.RuntimeObservation
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import kotlin.math.max
+
+internal data class RuntimeConnectionSnapshot(
+    val id: String,
+    val state: String,
+    val closed: Boolean,
+    val host: String,
+    val destination: String,
+    val rule: String,
+    val outbound: String,
+    val outboundType: String,
+    val chain: List<String>,
+    val upload: Long,
+    val download: Long,
+    val createdAt: Long,
+    val closedAt: Long,
+    val destinationPort: Int = 0,
+    val routeResolutionKind: String = "",
+    val routeResolutionMode: String = "",
+    val routeOriginalAdapter: String = "",
+    val routeRuleFingerprint: String = "",
+    val routePlanRecommendedAdapter: String = "",
+    val routePlanSecondaryAdapter: String = "",
+    val routePlanWinnerAdapter: String = "",
+    val routePlanFailedAdapters: List<String> = emptyList(),
+    val routePlanGeneration: Long = 0L,
+    val routePlanApplied: Boolean = false,
+    val routePlanHedged: Boolean = false,
+)
+
+internal data class RuntimeMetricSampleMapping(
+    val samples: List<MetricSample>,
+    val successfulSamplesSkipped: Int,
+)
+
+internal fun runtimeRoutePlanSecondaryTag(routePlan: RuntimeRoutePlanEvidence): String? =
+    routePlan.secondary?.let(::runtimePathTag)
+
+internal object RuntimeConnectionEventMapper {
+    fun isSuspect(snapshot: RuntimeConnectionSnapshot): Boolean =
+        snapshot.closed &&
+            snapshot.host.isNotBlank() &&
+            snapshot.upload > 0 &&
+            snapshot.download == 0L
+
+    fun observation(
+        profileID: String,
+        snapshot: RuntimeConnectionSnapshot,
+        suspect: Boolean,
+        logLevel: String,
+        nowMs: Long,
+    ): RuntimeObservation? {
+        if (!shouldRecordRuntimeObservation(logLevel, snapshot.closed, suspect)) return null
+
+        return lifecycleObservation(profileID, snapshot, suspect, nowMs)
+    }
+
+    /**
+     * Maps the complete connection lifecycle for the process-local realtime view.
+     * Durable history and learning policy are applied separately by Core when the
+     * lifecycle reaches `closed`.
+     */
+    fun lifecycleObservation(
+        profileID: String,
+        snapshot: RuntimeConnectionSnapshot,
+        suspect: Boolean,
+        nowMs: Long,
+    ): RuntimeObservation {
+        val observedAt = nowMs.coerceAtLeast(1L) / 1_000L
+        val id = stableEvidenceID(
+            "connection",
+            profileID,
+            snapshot.id,
+            snapshot.createdAt.toString(),
+        )
+        return RuntimeObservation.newBuilder()
+            .setProfileId(profileID)
+            .setId(id)
+            .setState(snapshot.state)
+            .setHost(snapshot.host)
+            .setDestination(snapshot.destination)
+            .setRule(snapshot.rule)
+            .setOutbound(snapshot.outbound)
+            .setOutboundType(snapshot.outboundType)
+            .addAllChain(snapshot.chain)
+            .setUploadBytes(snapshot.upload.coerceAtLeast(0L))
+            .setDownloadBytes(snapshot.download.coerceAtLeast(0L))
+            .setCreatedUnixSeconds(snapshot.createdAt.coerceAtLeast(0L) / 1_000L)
+            .setObservedUnixSeconds(observedAt.coerceAtLeast(1L))
+            .setSuspect(suspect)
+            .setReason(if (suspect) CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC else "")
+            .apply {
+                if (snapshot.closed) {
+                    setClosedUnixSeconds(max(snapshot.closedAt, nowMs).coerceAtLeast(0L) / 1_000L)
+                }
+            }
+            .build()
+    }
+
+    fun metricSamples(
+        profileID: String,
+        snapshot: RuntimeConnectionSnapshot,
+        pathLookup: Map<String, AndroidRuntimePath>,
+        matchKey: RuntimeMatchKey,
+        confirmedSuspect: Boolean,
+        logLevel: String,
+    ): RuntimeMetricSampleMapping {
+        if (snapshot.host.isBlank()) {
+            return RuntimeMetricSampleMapping(emptyList(), successfulSamplesSkipped = 0)
+        }
+        val failedRoutePlanAdapters = snapshot.routePlanFailedAdapters
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .distinct()
+        if (
+            !shouldRecordRuntimeMetricSample(
+                logLevel,
+                snapshot.upload,
+                snapshot.download,
+                confirmedSuspect,
+            ) && failedRoutePlanAdapters.isEmpty()
+        ) {
+            val skipped = if (snapshot.download > 0 && !isVerboseRuntimeLogLevel(logLevel)) 1 else 0
+            return RuntimeMetricSampleMapping(emptyList(), successfulSamplesSkipped = skipped)
+        }
+        val durationMS = max(1L, max(snapshot.closedAt - snapshot.createdAt, 1L))
+        val transferBytes = Math.addExact(
+            snapshot.upload.coerceAtLeast(0L),
+            snapshot.download.coerceAtLeast(0L),
+        )
+        val throughput = runCatching { Math.multiplyExact(transferBytes, 1_000L) / durationMS }
+            .getOrDefault(Long.MAX_VALUE)
+        val success = snapshot.download > 0
+        val winnerTag = snapshot.routePlanWinnerAdapter.trim().ifBlank {
+            snapshot.outbound.trim()
+        }
+        val winnerTags = linkedSetOf<String>()
+        winnerTag.takeIf(String::isNotBlank)?.let(winnerTags::add)
+        if (snapshot.routePlanGeneration <= 0L) {
+            snapshot.chain.map(String::trim).filter(String::isNotBlank).forEach(winnerTags::add)
+        }
+        val failedTags = failedRoutePlanAdapters.filterNot { failed ->
+            sameRuntimeAdapter(failed, winnerTag)
+        }
+        val recordedAt = max(snapshot.closedAt, snapshot.createdAt).coerceAtLeast(1_000L) / 1_000L
+        val sampleSpecs = buildList {
+            failedTags.forEach { tag ->
+                add(RouteMetricSampleSpec(tag, success = false, PRECONNECT_CANDIDATE_FAILED))
+            }
+            winnerTags.forEach { tag ->
+                add(
+                    RouteMetricSampleSpec(
+                        tag,
+                        success,
+                        if (success) "" else CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC,
+                    ),
+                )
+            }
+        }
+        return RuntimeMetricSampleMapping(
+            samples = sampleSpecs.map { spec ->
+                val tag = spec.tag
+                val path = runtimePathForTag(tag, snapshot.outboundType, pathLookup)
+                MetricSample.newBuilder()
+                    .setId(
+                        stableEvidenceID(
+                            "metric",
+                            profileID,
+                            snapshot.id,
+                            snapshot.closedAt.toString(),
+                            matchKey.kind,
+                            matchKey.value,
+                            path.type,
+                            path.name,
+                            spec.success.toString(),
+                        ),
+                    )
+                    .setProfileId(profileID)
+                    .setMatchKind(matchKey.kind)
+                    .setMatchValue(matchKey.value)
+                    .setPath(path.toProto())
+                    .setSuccess(spec.success)
+                    .setThroughputBps(if (spec.success) throughput else 0L)
+                    .setTransferBytes(if (spec.success) transferBytes else 0L)
+                    .setFailureReason(spec.failureReason)
+                    .setRecordedUnixSeconds(recordedAt.coerceAtLeast(1L))
+                    .build()
+            },
+            successfulSamplesSkipped = 0,
+        )
+    }
+}
+
+private data class RouteMetricSampleSpec(
+    val tag: String,
+    val success: Boolean,
+    val failureReason: String,
+)
+
+internal fun stableEvidenceID(prefix: String, vararg parts: String): String {
+    require(prefix.matches(Regex("[a-z][a-z0-9-]{0,31}")))
+    val digest = MessageDigest.getInstance("SHA-256")
+    parts.forEach { part ->
+        digest.update(part.toByteArray(StandardCharsets.UTF_8))
+        digest.update(0.toByte())
+    }
+    return "$prefix-${digest.digest().toLowercaseHex()}"
+}
+
+internal const val CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC = "closed without downstream traffic"
+internal const val PRECONNECT_CANDIDATE_FAILED = "pre-connect candidate failed before winner"

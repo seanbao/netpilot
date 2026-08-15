@@ -1,0 +1,242 @@
+package app.netpilot.android
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RuntimeConnectionEventMapperTest {
+    @Test
+    fun suspectClosedConnectionAlwaysRecordsObservation() {
+        val snapshot = snapshot(
+            upload = 517,
+            download = 0,
+            closedAt = 4_000,
+        )
+
+        val observation = RuntimeConnectionEventMapper.observation(
+            profileID = "profile-1",
+            snapshot = snapshot,
+            suspect = RuntimeConnectionEventMapper.isSuspect(snapshot),
+            logLevel = "error",
+            nowMs = 5_000,
+        )!!
+
+        assertTrue(observation.suspect)
+        assertEquals(CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC, observation.reason)
+        assertEquals(5L, observation.closedUnixSeconds)
+        assertEquals("example.com", observation.host)
+        assertEquals("Proxy", observation.outbound)
+    }
+
+    @Test
+    fun unconfirmedSuspectDoesNotWriteMetricSampleAtDefaultLogLevel() {
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot(upload = 100, download = 0),
+            pathLookup = emptyMap(),
+            matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+            confirmedSuspect = false,
+            logLevel = "error",
+        )
+
+        assertEquals(0, mapping.samples.size)
+        assertEquals(0, mapping.successfulSamplesSkipped)
+    }
+
+    @Test
+    fun confirmedSuspectWritesFailureSamplesForOutboundAndChainWithoutDuplicates() {
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot(
+                outbound = "Proxy",
+                outboundType = "selector",
+                chain = listOf("Proxy", "node-a"),
+                upload = 100,
+                download = 0,
+                createdAt = 1_000,
+                closedAt = 2_000,
+            ),
+            pathLookup = mapOf(
+                "Proxy" to AndroidRuntimePath("proxy_group", "Proxy"),
+                "node-a" to AndroidRuntimePath("node", "node-a"),
+            ),
+            matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+            confirmedSuspect = true,
+            logLevel = "error",
+        )
+
+        assertEquals(2, mapping.samples.size)
+        assertEquals("Proxy", mapping.samples[0].path.name)
+        assertEquals("node-a", mapping.samples[1].path.name)
+        assertFalse(mapping.samples[0].success)
+        assertEquals(0L, mapping.samples[0].throughputBps)
+        assertEquals(CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC, mapping.samples[0].failureReason)
+        assertTrue(mapping.samples.all { it.id.startsWith("metric-") })
+    }
+
+    @Test
+    fun successfulConnectionIsSkippedAtDefaultLogLevelAndCounted() {
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot(upload = 1_000, download = 9_000),
+            pathLookup = emptyMap(),
+            matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+            confirmedSuspect = false,
+            logLevel = "error",
+        )
+
+        assertEquals(0, mapping.samples.size)
+        assertEquals(1, mapping.successfulSamplesSkipped)
+        assertNull(
+            RuntimeConnectionEventMapper.observation(
+                profileID = "profile-1",
+                snapshot = snapshot(upload = 1_000, download = 9_000),
+                suspect = false,
+                logLevel = "error",
+                nowMs = 5_000,
+            ),
+        )
+
+        val live = RuntimeConnectionEventMapper.lifecycleObservation(
+            profileID = "profile-1",
+            snapshot = snapshot(
+                state = "active",
+                closed = false,
+                closedAt = 0,
+                upload = 1_000,
+                download = 9_000,
+            ),
+            suspect = false,
+            nowMs = 5_000,
+        )
+        assertEquals("active", live.state)
+        assertEquals(0L, live.closedUnixSeconds)
+        assertEquals("example.com", live.host)
+    }
+
+    @Test
+    fun `pre-connect failure and secondary winner produce disjoint scoped samples`() {
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot(
+                outbound = "DIRECT",
+                outboundType = "direct",
+                chain = listOf("DIRECT"),
+                upload = 1_000,
+                download = 9_000,
+                routePlanWinnerAdapter = "DIRECT",
+                routePlanFailedAdapters = listOf("Proxy"),
+                routePlanGeneration = 7L,
+                routePlanHedged = true,
+            ),
+            pathLookup = mapOf(
+                "DIRECT" to AndroidRuntimePath("direct"),
+                "Proxy" to AndroidRuntimePath("proxy_group", "Proxy"),
+            ),
+            matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+            confirmedSuspect = false,
+            logLevel = "error",
+        )
+
+        assertEquals(2, mapping.samples.size)
+        val failed = mapping.samples[0]
+        val winner = mapping.samples[1]
+        assertEquals("Proxy", failed.path.name)
+        assertFalse(failed.success)
+        assertEquals(0L, failed.transferBytes)
+        assertEquals(PRECONNECT_CANDIDATE_FAILED, failed.failureReason)
+        assertEquals(app.netpilot.contract.v1.PathType.PATH_TYPE_DIRECT, winner.path.type)
+        assertTrue(winner.success)
+        assertEquals(10_000L, winner.transferBytes)
+    }
+
+    @Test
+    fun infoLogLevelRecordsSuccessfulMetricAndClosedObservation() {
+        val snapshot = snapshot(
+            chain = emptyList(),
+            upload = 1_000,
+            download = 9_000,
+            createdAt = 1_000,
+            closedAt = 2_000,
+        )
+
+        val observation = RuntimeConnectionEventMapper.observation(
+            profileID = "profile-1",
+            snapshot = snapshot,
+            suspect = false,
+            logLevel = "info",
+            nowMs = 5_000,
+        )
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot,
+            pathLookup = emptyMap(),
+            matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+            confirmedSuspect = false,
+            logLevel = "info",
+        )
+
+        assertEquals("closed", observation!!.state)
+        assertEquals(1, mapping.samples.size)
+        assertTrue(mapping.samples.single().success)
+        assertEquals(10_000L, mapping.samples.single().throughputBps)
+        assertEquals("", mapping.samples.single().failureReason)
+        assertEquals(0, mapping.successfulSamplesSkipped)
+    }
+
+    @Test
+    fun blankHostDoesNotWriteMetricSamples() {
+        val mapping = RuntimeConnectionEventMapper.metricSamples(
+            profileID = "profile-1",
+            snapshot = snapshot(host = "", upload = 1, download = 0),
+            pathLookup = emptyMap(),
+            matchKey = RuntimeMatchKey("DOMAIN", ""),
+            confirmedSuspect = true,
+            logLevel = "debug",
+        )
+
+        assertEquals(0, mapping.samples.size)
+        assertEquals(0, mapping.successfulSamplesSkipped)
+    }
+
+    private fun snapshot(
+        id: String = "conn-1",
+        state: String = "closed",
+        closed: Boolean = true,
+        host: String = "example.com",
+        destination: String = "93.184.216.34:443",
+        rule: String = "domain_suffix=.example.com",
+        outbound: String = "Proxy",
+        outboundType: String = "selector",
+        chain: List<String> = listOf("node-a"),
+        upload: Long = 100,
+        download: Long = 0,
+        createdAt: Long = 1_000,
+        closedAt: Long = 2_000,
+        routePlanWinnerAdapter: String = "",
+        routePlanFailedAdapters: List<String> = emptyList(),
+        routePlanGeneration: Long = 0L,
+        routePlanHedged: Boolean = false,
+    ): RuntimeConnectionSnapshot {
+        return RuntimeConnectionSnapshot(
+            id = id,
+            state = state,
+            closed = closed,
+            host = host,
+            destination = destination,
+            rule = rule,
+            outbound = outbound,
+            outboundType = outboundType,
+            chain = chain,
+            upload = upload,
+            download = download,
+            createdAt = createdAt,
+            closedAt = closedAt,
+            routePlanWinnerAdapter = routePlanWinnerAdapter,
+            routePlanFailedAdapters = routePlanFailedAdapters,
+            routePlanGeneration = routePlanGeneration,
+            routePlanHedged = routePlanHedged,
+        )
+    }
+}

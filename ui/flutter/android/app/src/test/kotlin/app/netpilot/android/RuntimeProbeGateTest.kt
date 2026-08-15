@@ -1,0 +1,153 @@
+package app.netpilot.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RuntimeProbeGateTest {
+    @Test
+    fun `suspicion is thresholded and isolated by network context`() {
+        val gate = RuntimeProbeGate()
+        val policy = policy(suspectThreshold = 2)
+        val matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com")
+
+        assertFalse(gate.shouldProbeSuspiciousHost("", policy, matchKey, "context-a"))
+        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy(enabled = false), matchKey, "context-a"))
+        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
+        assertTrue(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
+        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-b"))
+
+        gate.clearSuspect(matchKey, "context-a")
+        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
+    }
+
+    @Test
+    fun `background and device idle environments reject active probes`() {
+        val gate = RuntimeProbeGate()
+
+        assertNull(gate.tryStartProbe("example.com", environment(interactive = false)))
+        assertNull(gate.tryStartProbe("example.com", environment(deviceIdle = true)))
+        assertEquals(0, gate.pendingCount())
+    }
+
+    @Test
+    fun `metered or cellular contexts cap pending probes at two and unmetered at four`() {
+        val meteredGate = RuntimeProbeGate(maxPendingProbes = 4)
+        val metered = environment(
+            transport = RuntimeProbeTransport.Cellular,
+            metered = true,
+        )
+        val meteredStarts = (1..2).map { index ->
+            meteredGate.tryStartProbe("metered-$index", metered)!!
+        }
+        assertNull(meteredGate.tryStartProbe("metered-3", metered))
+        meteredStarts.forEach { meteredGate.finishProbe(it, success = true) }
+
+        val wifiGate = RuntimeProbeGate(maxPendingProbes = 4)
+        val wifi = environment()
+        val wifiStarts = (1..4).map { index -> wifiGate.tryStartProbe("wifi-$index", wifi)!! }
+        assertNull(wifiGate.tryStartProbe("wifi-5", wifi))
+        wifiStarts.forEach { wifiGate.finishProbe(it, success = true) }
+    }
+
+    @Test
+    fun `failure cooldown backs off exponentially and success resets it`() {
+        var now = 1_000L
+        val gate = RuntimeProbeGate(nowMs = { now }, cooldownMs = 60_000L)
+        val environment = environment()
+        val first = gate.tryStartProbe("example.com", environment)!!
+        gate.finishProbe(first, success = false)
+
+        now += 60_000L
+        assertNull(gate.tryStartProbe("example.com", environment))
+        now += 60_000L
+        val retry = gate.tryStartProbe("example.com", environment)!!
+        gate.finishProbe(retry, success = true)
+
+        now += 59_999L
+        assertNull(gate.tryStartProbe("example.com", environment))
+        now += 1L
+        assertNotNull(gate.tryStartProbe("example.com", environment))
+    }
+
+    @Test
+    fun `rejected and stale tokens cannot clear a newer pending probe`() {
+        var now = 10_000L
+        val gate = RuntimeProbeGate(nowMs = { now }, cooldownMs = 60_000L)
+        val environment = environment()
+        val oldStart = gate.tryStartProbe("example.com", environment)!!
+        gate.rejectProbe(oldStart)
+        val replacement = gate.tryStartProbe("example.com", environment)!!
+
+        gate.rejectProbe(oldStart)
+        assertEquals(1, gate.pendingCount())
+        gate.finishProbe(replacement, success = true)
+        assertEquals(0, gate.pendingCount())
+    }
+
+    @Test
+    fun `same match coalesces within one context but not across contexts`() {
+        val gate = RuntimeProbeGate(maxPendingProbes = 4)
+        val key = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com").cacheKey()
+        val first = gate.tryStartProbe(key, environment(contextID = "context-a"))
+        assertNotNull(first)
+        assertNull(gate.tryStartProbe(key, environment(contextID = "context-a")))
+        assertNotNull(gate.tryStartProbe(key, environment(contextID = "context-b")))
+    }
+
+    @Test
+    fun `context and match churn remain hard bounded`() {
+        val gate = RuntimeProbeGate(
+            cooldownMs = 0L,
+            maxPendingProbes = 4,
+            maxCooldownEntries = 32,
+            maxSuspectEntries = 64,
+            suspectRetentionMs = 600_000L,
+        )
+        val policy = policy(suspectThreshold = 2)
+        repeat(10_000) { index ->
+            val host = "host-$index.example.com"
+            val contextID = "context-${index % 100}"
+            val start = gate.tryStartProbe(host, environment(contextID = contextID))!!
+            gate.finishProbe(start, success = index % 2 == 0)
+            gate.shouldProbeSuspiciousHost(
+                host,
+                policy,
+                RuntimeMatchKey("DOMAIN", host),
+                contextID,
+            )
+        }
+
+        assertTrue(gate.trackedCooldownCount() <= 32)
+        assertTrue(gate.trackedSuspectCount() <= 64)
+        assertEquals(0, gate.pendingCount())
+    }
+
+    private fun environment(
+        contextID: String = "context-a",
+        transport: RuntimeProbeTransport = RuntimeProbeTransport.Wifi,
+        metered: Boolean = false,
+        interactive: Boolean = true,
+        deviceIdle: Boolean = false,
+    ) = RuntimeProbeEnvironment(
+        contextID = contextID,
+        transport = transport,
+        metered = metered,
+        interactive = interactive,
+        deviceIdle = deviceIdle,
+    )
+
+    private fun policy(
+        enabled: Boolean = true,
+        suspectThreshold: Int = 2,
+    ) = RuntimeProbePolicy(
+        enabled = enabled,
+        logLevel = "error",
+        suspectThreshold = suspectThreshold,
+        probeTimeoutMS = 5_000,
+        probeExpected = "auto",
+    )
+}

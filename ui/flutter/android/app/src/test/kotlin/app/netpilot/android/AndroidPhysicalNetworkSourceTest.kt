@@ -1,0 +1,310 @@
+package app.netpilot.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidPhysicalNetworkSourceTest {
+    @Test
+    fun apiPlannerUsesBestMatchingOnlyOnApi31AndDedicatedHandlerFromApi26() {
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_24_25_ACTIVE_REQUEST,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(24),
+        )
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_24_25_ACTIVE_REQUEST,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(25),
+        )
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_26_30_ACTIVE_REQUEST_WITH_HANDLER,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(26),
+        )
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_26_30_ACTIVE_REQUEST_WITH_HANDLER,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(30),
+        )
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_31_PLUS_BEST_MATCHING_WITH_HANDLER,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(31),
+        )
+        assertEquals(
+            AndroidPhysicalNetworkRegistrationMode.API_31_PLUS_BEST_MATCHING_WITH_HANDLER,
+            AndroidPhysicalNetworkRegistrationPlanner.mode(35),
+        )
+        assertFalse(
+            AndroidPhysicalNetworkRegistrationMode.API_24_25_ACTIVE_REQUEST
+                .frameworkCallbackUsesDedicatedHandler,
+        )
+        assertTrue(
+            AndroidPhysicalNetworkRegistrationMode.API_26_30_ACTIVE_REQUEST_WITH_HANDLER
+                .frameworkCallbackUsesDedicatedHandler,
+        )
+        assertTrue(
+            AndroidPhysicalNetworkRegistrationMode.API_31_PLUS_BEST_MATCHING_WITH_HANDLER
+                .frameworkCallbackUsesDedicatedHandler,
+        )
+
+        val failure = runCatching {
+            AndroidPhysicalNetworkRegistrationPlanner.mode(23)
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+    }
+
+    @Test
+    fun sameHandleCapabilitiesAndLinkPropertiesProduceNormalizedReadySnapshot() {
+        val reducer = reducer()
+
+        val available = reducer.onAvailable("wifi", 101L)
+        assertInvalidated(
+            available,
+            AndroidPhysicalNetworkInvalidationReason.AWAITING_CAPABILITIES,
+        )
+        val capabilities = reducer.onCapabilitiesChanged(101L, usable())
+        assertInvalidated(
+            capabilities,
+            AndroidPhysicalNetworkInvalidationReason.AWAITING_LINK_PROPERTIES,
+        )
+        val update = reducer.onLinkPropertiesChanged(
+            101L,
+            link(dnsServers = listOf(" 192.0.2.53 ", "", "192.0.2.53", "2001:db8::53")),
+        )
+
+        assertTrue(update is AndroidPhysicalNetworkReady)
+        val ready = update as AndroidPhysicalNetworkReady
+        assertEquals(7L, ready.ownerGeneration)
+        assertEquals("wifi", ready.network)
+        assertEquals(101L, ready.networkHandle)
+        assertEquals("wlan0", ready.interfaceName)
+        assertEquals(11, ready.interfaceIndex)
+        assertFalse(ready.expensive)
+        assertFalse(ready.constrained)
+        assertEquals(listOf("192.0.2.53", "2001:db8::53"), ready.dnsServers)
+        assertEquals(AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK, ready.evidence)
+        assertSame(ready, reducer.snapshot())
+    }
+
+    @Test
+    fun metadataFromDifferentHandleCannotBeCombined() {
+        val reducer = reducer()
+        reducer.onAvailable("wifi", 101L)
+        reducer.onCapabilitiesChanged(101L, usable())
+
+        assertNull(
+            reducer.onLinkPropertiesChanged(
+                202L,
+                link(dnsServers = listOf("2001:db8::53")),
+            ),
+        )
+        assertInvalidated(
+            reducer.snapshot(),
+            AndroidPhysicalNetworkInvalidationReason.AWAITING_LINK_PROPERTIES,
+        )
+
+        val ready = reducer.onLinkPropertiesChanged(
+            101L,
+            link(dnsServers = listOf("192.0.2.53")),
+        )
+        assertTrue(ready is AndroidPhysicalNetworkReady)
+        assertEquals(101L, (ready as AndroidPhysicalNetworkReady).networkHandle)
+    }
+
+    @Test
+    fun newBestNetworkImmediatelyInvalidatesOldReadyNetwork() {
+        val reducer = reducer()
+        val wifiReady = makeReady(reducer, "wifi", 101L)
+
+        val replacement = reducer.onAvailable("cellular", 202L)
+
+        assertTrue(replacement is AndroidPhysicalNetworkInvalidated)
+        replacement as AndroidPhysicalNetworkInvalidated
+        assertEquals(
+            AndroidPhysicalNetworkInvalidationReason.REPLACED_AWAITING_METADATA,
+            replacement.reason,
+        )
+        assertEquals(101L, replacement.previousNetworkHandle)
+        assertEquals(202L, replacement.candidateNetworkHandle)
+        assertTrue(replacement.revision > wifiReady.revision)
+        assertSame(replacement, reducer.snapshot())
+    }
+
+    @Test
+    fun duplicateAvailableForSameHandlePreservesExistingReadyRouteAndRevision() {
+        val reducer = reducer()
+        val ready = makeReady(reducer, "wifi", 101L)
+
+        assertNull(reducer.onAvailable("duplicate-network-object", 101L))
+
+        assertSame(ready, reducer.snapshot())
+        assertEquals("wifi", (reducer.snapshot() as AndroidPhysicalNetworkReady).network)
+    }
+
+    @Test
+    fun byteIdenticalMetadataAndBlockedCallbacksDoNotMintRevisionOrRepublish() {
+        val reducer = reducer()
+        val ready = makeReady(reducer, "wifi", 101L)
+
+        assertNull(reducer.onCapabilitiesChanged(101L, usable()))
+        assertNull(
+            reducer.onLinkPropertiesChanged(
+                101L,
+                link(listOf("192.0.2.53")),
+            ),
+        )
+        assertNull(reducer.onBlockedStatusChanged(101L, false))
+
+        assertSame(ready, reducer.snapshot())
+        assertEquals(ready.revision, reducer.snapshot().revision)
+    }
+
+    @Test
+    fun staleLostDoesNotInvalidateNewNetworkButCurrentLostDoes() {
+        val reducer = reducer()
+        makeReady(reducer, "wifi", 101L)
+        val cellularReady = makeReady(reducer, "cellular", 202L)
+
+        assertNull(reducer.onLost(101L))
+        assertSame(cellularReady, reducer.snapshot())
+
+        val lost = reducer.onLost(202L)
+        assertTrue(lost is AndroidPhysicalNetworkInvalidated)
+        lost as AndroidPhysicalNetworkInvalidated
+        assertEquals(AndroidPhysicalNetworkInvalidationReason.LOST, lost.reason)
+        assertEquals(202L, lost.previousNetworkHandle)
+        assertNull(lost.candidateNetworkHandle)
+        assertTrue(lost.revision > cellularReady.revision)
+    }
+
+    @Test
+    fun unvalidatedAndSuspendedCapabilitiesInvalidateUntilCapabilitiesRecover() {
+        val reducer = reducer()
+        reducer.onAvailable("wifi", 101L)
+        reducer.onLinkPropertiesChanged(101L, link(listOf("192.0.2.53")))
+
+        val unvalidated = reducer.onCapabilitiesChanged(
+            101L,
+            usable(validated = false),
+        )
+        assertInvalidated(
+            unvalidated,
+            AndroidPhysicalNetworkInvalidationReason.UNVALIDATED,
+        )
+
+        val suspended = reducer.onCapabilitiesChanged(
+            101L,
+            usable(notSuspended = false),
+        )
+        assertInvalidated(
+            suspended,
+            AndroidPhysicalNetworkInvalidationReason.SUSPENDED,
+        )
+
+        val recovered = reducer.onCapabilitiesChanged(101L, usable())
+        assertTrue(recovered is AndroidPhysicalNetworkReady)
+        assertEquals(listOf("192.0.2.53"), (recovered as AndroidPhysicalNetworkReady).dnsServers)
+        assertTrue(recovered.revision > (suspended as AndroidPhysicalNetworkInvalidated).revision)
+    }
+
+    @Test
+    fun emptyDnsInvalidatesAndLaterLinkPropertiesRestoreReadinessAtNewRevision() {
+        val reducer = reducer(
+            evidence = AndroidPhysicalNetworkEvidence.ACTIVE_REQUEST_CALLBACK,
+        )
+        reducer.onAvailable("wifi", 101L)
+        reducer.onCapabilitiesChanged(101L, usable())
+
+        val missingDns = reducer.onLinkPropertiesChanged(101L, link(emptyList()))
+        assertInvalidated(
+            missingDns,
+            AndroidPhysicalNetworkInvalidationReason.DNS_MISSING,
+        )
+
+        val recovered = reducer.onLinkPropertiesChanged(
+            101L,
+            link(listOf("192.0.2.53")),
+        )
+        assertTrue(recovered is AndroidPhysicalNetworkReady)
+        recovered as AndroidPhysicalNetworkReady
+        assertEquals(AndroidPhysicalNetworkEvidence.ACTIVE_REQUEST_CALLBACK, recovered.evidence)
+        assertTrue(
+            recovered.revision >
+                (missingDns as AndroidPhysicalNetworkInvalidated).revision,
+        )
+    }
+
+    @Test
+    fun stopInvalidatesCurrentRouteAndRejectsEveryLateCallback() {
+        val reducer = reducer()
+        val ready = makeReady(reducer, "wifi", 101L)
+
+        val stopped = reducer.stop()
+
+        assertTrue(stopped is AndroidPhysicalNetworkInvalidated)
+        stopped as AndroidPhysicalNetworkInvalidated
+        assertEquals(AndroidPhysicalNetworkInvalidationReason.STOPPED, stopped.reason)
+        assertTrue(stopped.revision > ready.revision)
+        assertNull(reducer.onAvailable("cellular", 202L))
+        assertNull(reducer.onCapabilitiesChanged(101L, usable()))
+        assertNull(reducer.onLinkPropertiesChanged(101L, link(listOf("192.0.2.54"))))
+        assertNull(reducer.onLost(101L))
+        assertSame(stopped, reducer.snapshot())
+    }
+
+    private fun reducer(
+        evidence: AndroidPhysicalNetworkEvidence =
+            AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+    ) = AndroidPhysicalNetworkReducer<String>(
+        ownerGeneration = 7L,
+        callbackEvidence = evidence,
+    )
+
+    private fun makeReady(
+        reducer: AndroidPhysicalNetworkReducer<String>,
+        network: String,
+        handle: Long,
+    ): AndroidPhysicalNetworkReady<String> {
+        reducer.onAvailable(network, handle)
+        reducer.onCapabilitiesChanged(handle, usable())
+        val update = reducer.onLinkPropertiesChanged(
+            handle,
+            link(listOf(if (handle == 101L) "192.0.2.53" else "2001:db8::53")),
+        )
+        assertTrue(update is AndroidPhysicalNetworkReady)
+        @Suppress("UNCHECKED_CAST")
+        return update as AndroidPhysicalNetworkReady<String>
+    }
+
+    private fun assertInvalidated(
+        update: AndroidPhysicalNetworkUpdate<String>?,
+        reason: AndroidPhysicalNetworkInvalidationReason,
+    ) {
+        assertTrue(update is AndroidPhysicalNetworkInvalidated)
+        assertEquals(reason, (update as AndroidPhysicalNetworkInvalidated).reason)
+    }
+
+    private fun usable(
+        hasInternet: Boolean = true,
+        isVpn: Boolean = false,
+        validated: Boolean = true,
+        notSuspended: Boolean? = true,
+        notMetered: Boolean = true,
+        notCongested: Boolean? = true,
+    ) = AndroidPhysicalNetworkCapabilities(
+        hasInternet = hasInternet,
+        isVpn = isVpn,
+        validated = validated,
+        notSuspended = notSuspended,
+        notMetered = notMetered,
+        notCongested = notCongested,
+    )
+
+    private fun link(
+        dnsServers: List<String>,
+    ) = AndroidPhysicalNetworkLinkProperties(
+        interfaceName = "wlan0",
+        interfaceIndex = 11,
+        dnsServers = dnsServers,
+    )
+}
