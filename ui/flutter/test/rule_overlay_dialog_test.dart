@@ -1,0 +1,228 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/rules/path_order_editor.dart';
+import 'package:netpilot/rules/rule_overlay_dialog.dart';
+
+void main() {
+  testWidgets('PathOrderEditor reorders removes and adds paths',
+      (tester) async {
+    final paths = _paths();
+    var selected = [paths[0], paths[1]];
+
+    await tester.pumpWidget(
+      _wrap(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return PathOrderEditor(
+              paths: paths,
+              selectedPaths: selected,
+              enabled: true,
+              onChanged: (next) => setState(() => selected = next),
+            );
+          },
+        ),
+      ),
+    );
+
+    expect(find.text('1. DIRECT'), findsOneWidget);
+    expect(find.text('2. Proxy'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('下移 DIRECT'));
+    await tester.pump();
+
+    expect(selected.map((path) => path.label), ['Proxy', 'DIRECT']);
+    expect(find.text('1. Proxy'), findsOneWidget);
+    expect(find.text('2. DIRECT'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('移除路径 DIRECT'));
+    await tester.pump();
+
+    expect(selected.map((path) => path.label), ['Proxy']);
+    expect(find.text('1. Proxy'), findsOneWidget);
+    expect(find.text('2. DIRECT'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Auto'));
+    await tester.pump();
+
+    expect(selected.map((path) => path.label), ['Proxy', 'Auto']);
+    expect(find.text('2. Auto'), findsOneWidget);
+  });
+
+  test('path filter is bounded case-insensitive and stable for large catalogs',
+      () {
+    final paths = List.generate(
+      1000,
+      (index) => PathRefView(
+          type: 'node', name: 'Node-${index.toString().padLeft(4, '0')}'),
+    );
+    final filtered = filterAvailablePaths(paths, 'node-09', limit: 32);
+    expect(filtered, hasLength(32));
+    expect(filtered.first.name, 'Node-0900');
+    expect(filtered.last.name, 'Node-0931');
+    expect(() => filtered.add(paths.first), throwsUnsupportedError);
+  });
+
+  testWidgets('PathOrderEditor searches a bounded advanced path list',
+      (tester) async {
+    final paths = List.generate(
+      20,
+      (index) => PathRefView(type: 'node', name: 'Node-$index'),
+    );
+    await tester.pumpWidget(
+      _wrap(
+        PathOrderEditor(
+          paths: paths,
+          selectedPaths: const [],
+          enabled: true,
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    expect(find.bySemanticsIdentifier(pathOrderSearchSemanticsIdentifier),
+        findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Node-17');
+    await tester.pump();
+    expect(find.widgetWithText(FilterChip, 'Node-17'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Node-1'), findsNothing);
+  });
+
+  testWidgets('RuleOverlayDialog validates and returns candidate rule',
+      (tester) async {
+    final paths = _paths();
+    RuleOverlayDraft? result;
+
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) {
+            return FilledButton(
+              onPressed: () async {
+                result = await showDialog<RuleOverlayDraft>(
+                  context: context,
+                  builder: (_) => RuleOverlayDialog(
+                    title: '确认生成规则',
+                    draft: RuleOverlayDraft(
+                      kind: 'DOMAIN',
+                      value: '',
+                      strategy: 'manual_order',
+                      candidatePaths: const [],
+                    ),
+                    availablePaths: paths,
+                  ),
+                );
+              },
+              child: const Text('打开'),
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
+    await tester.pump();
+
+    expect(find.text('请填写匹配值。'), findsOneWidget);
+    expect(result, isNull);
+
+    await tester.enterText(find.byType(TextField), 'example.com');
+    await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNotNull);
+    expect(result!.kind, 'DOMAIN');
+    expect(result!.value, 'example.com');
+    expect(result!.strategy, 'manual_order');
+    expect(result!.candidatePaths.map((path) => path.label), [
+      'DIRECT',
+      'Proxy',
+      'Auto',
+    ]);
+    expect(result!.fixedPath, isNull);
+  });
+
+  testWidgets('RuleOverlayDialog preserves fixed rule identity on save',
+      (tester) async {
+    final paths = _paths();
+    RuleOverlayDraft? result;
+
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) {
+            return FilledButton(
+              onPressed: () async {
+                result = await showDialog<RuleOverlayDraft>(
+                  context: context,
+                  builder: (_) => RuleOverlayDialog(
+                    title: '编辑规则',
+                    submitLabel: '保存规则',
+                    draft: RuleOverlayDraft(
+                      id: 'rule-1',
+                      enabled: false,
+                      kind: 'DOMAIN-SUFFIX',
+                      value: 'example.com',
+                      strategy: 'unknown',
+                      cacheTtlSeconds: 42,
+                      candidatePaths: const [],
+                      fixedPath: paths[1],
+                    ),
+                    availablePaths: paths,
+                  ),
+                );
+              },
+              child: const Text('打开'),
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('固定路径'), findsWidgets);
+    expect(find.text('保存规则'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '保存规则'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNotNull);
+    expect(result!.id, 'rule-1');
+    expect(result!.enabled, isFalse);
+    expect(result!.kind, 'DOMAIN-SUFFIX');
+    expect(result!.value, 'example.com');
+    expect(result!.strategy, 'balanced');
+    expect(result!.cacheTtlSeconds, 604800);
+    expect(result!.candidatePaths, isEmpty);
+    expect(result!.fixedPath!.label, 'Proxy');
+  });
+}
+
+Widget _wrap(Widget child) {
+  return AppStringsScope(
+    language: AppLanguage.zh,
+    onLanguageChanged: (_) {},
+    child: MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 900,
+          height: 1200,
+          child: SingleChildScrollView(child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+List<PathRefView> _paths() {
+  return [
+    PathRefView(type: 'direct', name: ''),
+    PathRefView(type: 'selector', name: 'Proxy'),
+    PathRefView(type: 'selector', name: 'Auto'),
+  ];
+}
