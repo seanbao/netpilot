@@ -1,0 +1,133 @@
+import '../bridge/models.dart';
+import '../profile/profile_workspace_state.dart';
+import 'runtime_session_scope.dart';
+import 'tunnel_lifecycle.dart';
+
+class PathProbeRequestPlan {
+  const PathProbeRequestPlan({
+    required this.url,
+    required this.timeoutMs,
+    required this.expected,
+    required this.recordSamples,
+    this.maxPaths,
+    this.runKey,
+  });
+
+  final String url;
+  final int timeoutMs;
+  final String expected;
+  final bool recordSamples;
+  final int? maxPaths;
+  final String? runKey;
+}
+
+class PathProbeApplyUpdate {
+  const PathProbeApplyUpdate({
+    required this.profileId,
+    required this.startStateVersion,
+    required this.loadedRuntimeConfig,
+    required this.result,
+    required this.expectedOwner,
+    this.accepted = true,
+  });
+
+  const PathProbeApplyUpdate.discard()
+      : profileId = '',
+        startStateVersion = null,
+        loadedRuntimeConfig = null,
+        result = null,
+        expectedOwner = null,
+        accepted = false;
+
+  final String profileId;
+  final CoreStateVersionView? startStateVersion;
+  final RuntimeConfigView? loadedRuntimeConfig;
+  final PathProbeResultView? result;
+  final RuntimeEvidenceOwner? expectedOwner;
+  final bool accepted;
+
+  ProfileWorkspaceSnapshot applyTo(
+    ProfileWorkspaceSnapshot current, {
+    required RuntimeEvidenceOwner? currentOwner,
+  }) {
+    final start = startStateVersion;
+    final loaded = loadedRuntimeConfig;
+    final probeResult = result;
+    final owner = expectedOwner;
+    final currentRuntimeConfig = current.runtimeConfig;
+    final currentRuntimeProfileId = currentRuntimeConfig?.profileId ?? '';
+    if (!accepted ||
+        start == null ||
+        loaded == null ||
+        probeResult == null ||
+        owner == null ||
+        currentOwner != owner ||
+        !runtimeEvidenceProvenanceMatchesOwner(
+          probeResult.provenance,
+          owner,
+        ) ||
+        current.profile?.id != profileId ||
+        currentRuntimeConfig == null ||
+        (currentRuntimeProfileId.isNotEmpty &&
+            currentRuntimeProfileId != profileId) ||
+        (currentRuntimeConfig.stateVersion != start &&
+            currentRuntimeConfig.stateVersion != loaded.stateVersion)) {
+      return current.clearPathProbe();
+    }
+    return current.applyPathProbeResult(
+      pathProbeResult: probeResult,
+      runtimeConfig: loaded,
+    );
+  }
+}
+
+const PathProbeApplyUpdate discardPathProbeUpdate =
+    PathProbeApplyUpdate.discard();
+
+PathProbeRequestPlan manualPathProbeRequestPlan({
+  required RuntimeConfigView? runtimeConfig,
+  required String probeUrl,
+  required int startedAtMicros,
+}) {
+  final policy = runtimeConfig?.runtimePolicy;
+  return PathProbeRequestPlan(
+    url: probeUrl.trim(),
+    timeoutMs: policy?.probeTimeoutMs ?? defaultProbeTimeoutMs,
+    expected: policy?.probeExpected ?? 'auto',
+    recordSamples: true,
+    runKey: manualSelfTestRunKey(startedAtMicros),
+  );
+}
+
+PathProbeRequestPlan startupSelfTestProbeRequestPlan({
+  required RuntimeConfigView? runtimeConfig,
+  required String probeUrl,
+  required int maxPaths,
+}) {
+  final policy = runtimeConfig?.runtimePolicy;
+  return PathProbeRequestPlan(
+    url: probeUrl.trim(),
+    timeoutMs: startupSelfTestTimeoutMs(
+      policy?.probeTimeoutMs ?? defaultProbeTimeoutMs,
+    ),
+    expected: policy?.probeExpected ?? 'auto',
+    recordSamples: false,
+    maxPaths: maxPaths,
+  );
+}
+
+PathProbeApplyUpdate pathProbeApplyUpdate({
+  required String profileId,
+  required CoreStateVersionView startStateVersion,
+  required PathProbeResultView result,
+  required RuntimeConfigView runtimeConfig,
+  required RuntimeEvidenceOwner expectedOwner,
+}) {
+  return PathProbeApplyUpdate(
+    profileId: profileId,
+    startStateVersion: startStateVersion,
+    loadedRuntimeConfig: runtimeConfig,
+    result: result,
+    expectedOwner: expectedOwner,
+  );
+}

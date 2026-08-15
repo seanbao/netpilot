@@ -1,0 +1,643 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/diagnostics/diagnostics_page.dart';
+import 'package:netpilot/diagnostics/diagnostic_findings.dart';
+import 'package:netpilot/profile/profile_hydration_state.dart';
+
+import 'support/tunnel_status_fixtures.dart';
+
+void main() {
+  test('diagnostic overview prioritizes two alerts and collapses the rest', () {
+    const findings = [
+      DiagnosticFinding(
+        key: 'ok',
+        severity: DiagnosticSeverity.ok,
+        title: 'ok',
+        detail: 'ok',
+      ),
+      DiagnosticFinding(
+        key: 'warning-1',
+        severity: DiagnosticSeverity.warning,
+        title: 'warning 1',
+        detail: 'warning 1',
+      ),
+      DiagnosticFinding(
+        key: 'error',
+        severity: DiagnosticSeverity.error,
+        title: 'error',
+        detail: 'error',
+      ),
+      DiagnosticFinding(
+        key: 'warning-2',
+        severity: DiagnosticSeverity.warning,
+        title: 'warning 2',
+        detail: 'warning 2',
+      ),
+    ];
+
+    final presentation = diagnosticsOverviewPresentation(findings);
+
+    expect(presentation.primary.map((item) => item.key), [
+      'error',
+      'warning-1',
+    ]);
+    expect(presentation.details.map((item) => item.key), [
+      'warning-2',
+      'ok',
+    ]);
+  });
+
+  testWidgets('DiagnosticsPage renders setup actions without runtime config',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    var picked = false;
+    var openedConfig = false;
+
+    await tester.pumpWidget(
+      _wrap(
+        DiagnosticsPage(
+          profile: null,
+          runtimeConfig: null,
+          busy: false,
+          smartRouting: true,
+          compileWarningCount: 0,
+          tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
+          hostDiagnostics: null,
+          notificationPermission: null,
+          probeUrlController: controller,
+          result: null,
+          runtimeRefreshedAt: null,
+          runtimeRefreshInProgress: false,
+          exportDiagnosticsInProgress: false,
+          onPickFile: () => picked = true,
+          onOpenConfig: () => openedConfig = true,
+          onProbe: () {},
+          onRefreshRuntimeData: () {},
+          onClearRuntimeDiagnostics: () {},
+          onReviewAndAddRule: (_) {},
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+          onStartTunnel: () {},
+          onStopTunnel: () {},
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('先导入一个配置'), findsOneWidget);
+    expect(find.textContaining('选择 Clash/mihomo YAML'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择 YAML 文件'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '打开配置'));
+    await tester.pump();
+
+    expect(picked, isTrue);
+    expect(openedConfig, isTrue);
+  });
+
+  testWidgets(
+      'DiagnosticsPage keeps saved-profile hydration distinct from setup',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _wrap(
+        DiagnosticsPage(
+          profile: null,
+          runtimeConfig: null,
+          profileHydration:
+              const ProfileHydrationState.noActiveProfile(attempt: 1),
+          hasSavedProfiles: true,
+          busy: false,
+          smartRouting: true,
+          compileWarningCount: 0,
+          tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
+          hostDiagnostics: null,
+          notificationPermission: null,
+          probeUrlController: controller,
+          result: null,
+          runtimeRefreshedAt: null,
+          runtimeRefreshInProgress: false,
+          exportDiagnosticsInProgress: false,
+          onPickFile: () {},
+          onOpenConfig: () {},
+          onProbe: () {},
+          onRefreshRuntimeData: () {},
+          onClearRuntimeDiagnostics: () {},
+          onReviewAndAddRule: (_) {},
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+          onStartTunnel: () {},
+          onStopTunnel: () {},
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('先导入一个配置'), findsNothing);
+    expect(find.text('请选择一个已保存配置'), findsOneWidget);
+  });
+
+  testWidgets('DiagnosticsOverviewCard summarizes findings and exports',
+      (tester) async {
+    _useLargeViewport(tester);
+    var exported = false;
+
+    await tester.pumpWidget(
+      _wrap(
+        DiagnosticsOverviewCard(
+          profile: _profile(),
+          runtimeConfig: _runtimeConfig(),
+          smartRouting: true,
+          compileWarningCount: 1,
+          tunnelStatus: _tunnelStatus(
+            TunnelLifecycleStateView.running,
+            tunActive: true,
+            commandServerActive: true,
+          ),
+          hostDiagnostics: null,
+          notificationPermission: NotificationPermissionView(
+            granted: true,
+            required: true,
+            requested: true,
+          ),
+          pathProbeResult: _pathProbeResult(),
+          exportingDiagnostics: false,
+          onExportDiagnostics: () => exported = true,
+        ),
+      ),
+    );
+
+    expect(find.text('诊断总览'), findsOneWidget);
+    expect(find.text('问题'), findsWidgets);
+    expect(find.text('提醒'), findsWidgets);
+    expect(find.text('正常'), findsWidgets);
+    expect(
+      find.bySemanticsIdentifier(diagnosticsExportSemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(
+        diagnosticsOverviewDetailsSemanticsIdentifier,
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('查看其余'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '导出日志'));
+    await tester.pump();
+
+    expect(exported, isTrue);
+  });
+
+  testWidgets('DiagnosticsPage wires path and runtime observation actions',
+      (tester) async {
+    _usePhoneViewport(tester);
+    final controller =
+        TextEditingController(text: 'https://cp.cloudflare.com/generate_204');
+    addTearDown(controller.dispose);
+    var probed = false;
+    var refreshed = false;
+    var cleared = false;
+    RuleOverlayDraft? addedRule;
+
+    await tester.pumpWidget(
+      _wrap(
+        DiagnosticsPage(
+          profile: _profile(),
+          runtimeConfig: _runtimeConfig(
+            observations: [
+              _observation(
+                host: 'blocked.example.com',
+                outbound: 'Proxy',
+                suspect: true,
+                reason: 'closed without downstream traffic',
+                observedAt: 300,
+              ),
+            ],
+            metricSamples: [
+              _metricSample(
+                matchValue: 'blocked.example.com',
+                path: _path(type: 'proxy_group', name: 'Proxy'),
+                success: false,
+                failureReason: 'timeout',
+                recordedAt: 350,
+              ),
+            ],
+          ),
+          busy: false,
+          smartRouting: true,
+          compileWarningCount: 0,
+          tunnelStatus: _tunnelStatus(
+            TunnelLifecycleStateView.running,
+            tunActive: true,
+            commandServerActive: true,
+          ),
+          hostDiagnostics: null,
+          notificationPermission: NotificationPermissionView(
+            granted: true,
+            required: true,
+            requested: true,
+          ),
+          probeUrlController: controller,
+          result: _pathProbeResult(),
+          runtimeRefreshedAt: DateTime.fromMillisecondsSinceEpoch(
+            1700000000000,
+          ),
+          runtimeRefreshInProgress: false,
+          exportDiagnosticsInProgress: false,
+          onPickFile: () {},
+          onOpenConfig: () {},
+          onProbe: () => probed = true,
+          onRefreshRuntimeData: () => refreshed = true,
+          onClearRuntimeDiagnostics: () => cleared = true,
+          onReviewAndAddRule: (draft) => addedRule = draft,
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+          onStartTunnel: () {},
+          onStopTunnel: () {},
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('实时连接', skipOffstage: false), findsWidgets);
+    expect(
+      find.text(
+        'blocked.example.com · 可疑1 · 失败1',
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    final overview = find.bySemanticsIdentifier(
+      diagnosticsOverviewSemanticsIdentifier,
+      skipOffstage: false,
+    );
+    final connection = find.bySemanticsIdentifier(
+      diagnosticsCurrentConnectionSemanticsIdentifier,
+      skipOffstage: false,
+    );
+    expect(overview, findsOneWidget);
+    expect(connection, findsOneWidget);
+    expect(
+      tester.getTopLeft(overview).dy,
+      lessThan(tester.getTopLeft(connection).dy),
+    );
+    expect(
+      find.bySemanticsIdentifier(diagnosticsExportSemanticsIdentifier),
+      findsOneWidget,
+    );
+    final diagnosticsScroll =
+        find.bySemanticsIdentifier(diagnosticsPageScrollSemanticsIdentifier);
+    expect(diagnosticsScroll, findsOneWidget);
+    final diagnosticsScrollable = find.descendant(
+      of: diagnosticsScroll,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    expect(diagnosticsScrollable, findsOneWidget);
+    final refreshRuntime = find.byTooltip('刷新连接', skipOffstage: false);
+    await tester.scrollUntilVisible(
+      refreshRuntime,
+      300,
+      scrollable: diagnosticsScrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(refreshRuntime.hitTestable(), findsOneWidget);
+    await tester.tap(refreshRuntime);
+    await tester.tap(find.byTooltip('清除诊断数据'));
+    await tester.pump();
+    final probePath = find.widgetWithText(
+      FilledButton,
+      '探测路径',
+      skipOffstage: false,
+    );
+    await tester.scrollUntilVisible(
+      probePath,
+      300,
+      scrollable: diagnosticsScrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('路径诊断'), findsOneWidget);
+    await tester.tap(probePath);
+
+    expect(probed, isTrue);
+    expect(refreshed, isTrue);
+    expect(cleared, isTrue);
+
+    final createRuleButton = find.widgetWithText(
+      OutlinedButton,
+      '生成规则',
+      skipOffstage: false,
+    );
+    await tester.scrollUntilVisible(
+      createRuleButton,
+      -300,
+      scrollable: diagnosticsScrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(createRuleButton.hitTestable(), findsWidgets);
+    await tester.tap(createRuleButton.last);
+    await tester.pump();
+
+    expect(addedRule, isNotNull);
+    expect(addedRule!.kind, 'DOMAIN');
+    expect(addedRule!.value, 'blocked.example.com');
+    expect(addedRule!.candidatePaths.map((path) => path.label), [
+      'DIRECT',
+      'Proxy',
+    ]);
+  });
+
+  testWidgets('DiagnosticsPage hides observations from a different owner',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _wrap(
+        DiagnosticsPage(
+          profile: _profile(),
+          runtimeConfig: _runtimeConfig(
+            observations: [
+              _observation(
+                host: 'previous-session.example',
+                suspect: true,
+                reason: 'closed without downstream traffic',
+                observedAt: 1784250405,
+                provenance: _runtimeProvenance(
+                  session: TunnelSessionCursorView(
+                    opaqueId:
+                        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                    generation: 2,
+                    revision: 3,
+                    updatedAt: 1784265419000,
+                  ),
+                ),
+              ),
+              _observation(
+                host: 'current-session.example',
+                observedAt: 1784265425,
+              ),
+            ],
+          ),
+          busy: false,
+          smartRouting: false,
+          compileWarningCount: 0,
+          tunnelStatus: _tunnelStatus(
+            TunnelLifecycleStateView.running,
+            tunActive: true,
+            commandServerActive: true,
+          ),
+          hostDiagnostics: null,
+          notificationPermission: null,
+          probeUrlController: controller,
+          result: null,
+          runtimeRefreshedAt: null,
+          runtimeRefreshInProgress: false,
+          exportDiagnosticsInProgress: false,
+          onPickFile: () {},
+          onOpenConfig: () {},
+          onProbe: () {},
+          onRefreshRuntimeData: () {},
+          onClearRuntimeDiagnostics: () {},
+          onReviewAndAddRule: (_) {},
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+          onStartTunnel: () {},
+          onStopTunnel: () {},
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.textContaining('current-session.example'), findsWidgets);
+    expect(find.textContaining('previous-session.example'), findsNothing);
+  });
+}
+
+void _useLargeViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1000, 2200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void _usePhoneViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(692, 763);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Widget _wrap(Widget child) {
+  return AppStringsScope(
+    language: AppLanguage.zh,
+    onLanguageChanged: (_) {},
+    child: MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 1000,
+          height: 2200,
+          child: child,
+        ),
+      ),
+    ),
+  );
+}
+
+ProfileView _profile() {
+  return ProfileView.fromJson({
+    'id': 'profile_123',
+    'source_name': 'home.yaml',
+    'engine': 'mihomo',
+  });
+}
+
+TunnelStatusView _tunnelStatus(
+  TunnelLifecycleStateView state, {
+  bool tunActive = false,
+  bool commandServerActive = false,
+  TunnelSessionCursorView? session,
+}) {
+  final currentSession = session ?? _currentSession();
+  final active = state == TunnelLifecycleStateView.running ||
+      state == TunnelLifecycleStateView.stopping;
+  return tunnelStatusFixture(
+    state: state,
+    profileId: active ? 'profile_123' : null,
+    ingressActive: tunActive,
+    controlEndpointActive: commandServerActive,
+    session: active ? currentSession : session,
+    artifactApply: active
+        ? _appliedArtifact()
+        : const TunnelArtifactApplyView.notRequired(),
+  );
+}
+
+RuntimeConfigView _runtimeConfig({
+  List<RuntimeObservationView> observations = const [],
+  List<MetricSampleView> metricSamples = const [],
+}) {
+  final paths = [
+    _path(type: 'direct', name: ''),
+    _path(type: 'proxy_group', name: 'Proxy'),
+  ];
+  return RuntimeConfigView(
+    profileId: 'profile_123',
+    stateVersion: CoreStateVersionView(
+      lineage: 's1:11111111111111111111111111111111',
+      generation: 1,
+    ),
+    runtimePolicy: RuntimePolicyView(
+      enabled: true,
+      candidatePaths: paths,
+      strategy: 'balanced',
+      logLevel: 'error',
+      cacheTtlSeconds: 604800,
+      suspectThreshold: 2,
+      probeTimeoutMs: 5000,
+      probeExpected: 'auto',
+      bandwidthBytes: 512 * 1024,
+    ),
+    availablePaths: paths,
+    ruleOverlays: const [],
+    decisionCache: const [],
+    observations: observations,
+    observationTotal: observations.length,
+    metricSamples: metricSamples,
+    metricSampleTotal: metricSamples.length,
+  );
+}
+
+RuntimeObservationView _observation({
+  required String host,
+  String outbound = 'DIRECT',
+  bool suspect = false,
+  String reason = '',
+  int observedAt = 0,
+  RuntimeEvidenceProvenanceView? provenance,
+}) {
+  return RuntimeObservationView(
+    state: 'closed',
+    host: host,
+    destination: '203.0.113.$observedAt:443',
+    rule: '',
+    outbound: outbound,
+    outboundType: outbound == 'DIRECT' ? 'direct' : 'proxy_group',
+    chain: [outbound],
+    uploadBytes: suspect ? 512 : 2048,
+    downloadBytes: suspect ? 0 : 4096,
+    createdAt: observedAt - 1,
+    observedAt: observedAt,
+    closedAt: observedAt,
+    suspect: suspect,
+    reason: reason,
+    provenance: provenance ?? _runtimeProvenance(),
+  );
+}
+
+MetricSampleView _metricSample({
+  required String matchValue,
+  required PathRefView path,
+  required bool success,
+  String failureReason = '',
+  int recordedAt = 0,
+  RuntimeEvidenceProvenanceView? provenance,
+}) {
+  return MetricSampleView(
+    matchKind: 'DOMAIN',
+    matchValue: matchValue,
+    path: path,
+    success: success,
+    latencyMs: success ? 50 : 0,
+    throughputBps: success ? 4096 : 0,
+    transferBytes: success ? 8192 : 0,
+    failureReason: failureReason,
+    recordedAt: recordedAt,
+    provenance: provenance ?? _runtimeProvenance(),
+  );
+}
+
+TunnelSessionCursorView _currentSession() => TunnelSessionCursorView(
+      opaqueId:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      generation: 2,
+      revision: 3,
+      updatedAt: 1784265419000,
+    );
+
+TunnelArtifactIdentityView _currentArtifact() => TunnelArtifactIdentityView(
+      configSha256:
+          'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+      sourceStateVersion: CoreStateVersionView(
+        lineage: 's1:11111111111111111111111111111111',
+        generation: 1,
+      ),
+      smartRouting: true,
+    );
+
+TunnelArtifactApplyView _appliedArtifact() {
+  final artifact = _currentArtifact();
+  return TunnelArtifactApplyView.checked(
+    state: TunnelArtifactApplyStateView.applied,
+    targetCoreStateVersion: artifact.sourceStateVersion,
+    appliedCoreStateVersion: artifact.sourceStateVersion,
+    desiredArtifact: artifact,
+    appliedArtifact: artifact,
+  );
+}
+
+RuntimeEvidenceProvenanceView _runtimeProvenance({
+  TunnelSessionCursorView? session,
+}) =>
+    RuntimeEvidenceProvenanceView(
+      profileId: 'profile_123',
+      tunnelSession: session ?? _currentSession(),
+      tunnelArtifact: _currentArtifact(),
+      producerOpaqueId: 'rm1:11111111111111111111111111111111',
+      producerGeneration: 1,
+      producerKind: 'connection_monitor',
+    );
+
+PathProbeResultView _pathProbeResult() {
+  return PathProbeResultView.fromJson({
+    'url': 'https://blocked.example.com',
+    'expected': '200-599',
+    'results': [
+      {
+        'path': {'type': 'direct'},
+        'tag': 'direct',
+        'ok': false,
+        'error': 'timeout',
+      },
+      {
+        'path': {'type': 'proxy_group', 'name': 'Proxy'},
+        'tag': 'Proxy',
+        'ok': true,
+        'delay_ms': 200,
+      },
+    ],
+  });
+}
+
+PathRefView _path({required String type, required String name}) {
+  return PathRefView(type: type, name: name);
+}

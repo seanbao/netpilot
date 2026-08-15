@@ -1,0 +1,761 @@
+import '../app_strings.dart';
+import '../bridge/models.dart';
+import 'path_probe_coverage.dart';
+import 'runtime_session_scope.dart';
+import 'status_classifier.dart';
+import 'system_diagnostics.dart';
+
+const diagnosticFlutterFrozenFrameThresholdMs = 700;
+
+enum DiagnosticSeverity { error, warning, ok, info }
+
+class DiagnosticFinding {
+  const DiagnosticFinding({
+    required this.key,
+    required this.severity,
+    required this.title,
+    required this.detail,
+    this.action = '',
+  });
+
+  final String key;
+  final DiagnosticSeverity severity;
+  final String title;
+  final String detail;
+  final String action;
+}
+
+String diagnosticState(
+  TunnelStatusView status,
+  PathProbeResultView? pathProbeResult,
+) {
+  final lifecycle = status.lifecycle;
+  final runtime = status.runtime;
+  final message = lifecycle.message;
+  switch (lifecycle.state) {
+    case TunnelLifecycleStateView.stopped:
+      return 'stopped';
+    case TunnelLifecycleStateView.awaitingAuthorization:
+      return 'waiting_system_vpn_confirmation';
+    case TunnelLifecycleStateView.starting:
+      return 'starting';
+    case TunnelLifecycleStateView.running:
+      if (runtime.ingressActive == false) {
+        return 'running_without_tun';
+      }
+      if (runtime.controlEndpointActive == false) {
+        return 'running_without_core';
+      }
+      if (!runtimeReadinessEvidenceComplete(
+        hostRuntimeActive: runtime.hostRuntimeActive,
+        tunIngressReady: runtime.ingressActive,
+        coreControlReady: runtime.controlEndpointActive,
+        monitorRunning: runtime.monitor?.connectionState ==
+            RuntimeMonitorConnectionStateView.connected,
+      )) {
+        return 'running_data_plane_unverified';
+      }
+      final pathProbeResults =
+          pathProbeResult?.results ?? const <PathProbeItemView>[];
+      if (pathProbeResults.isNotEmpty) {
+        final coverage = PathProbeCoverage.fromResult(pathProbeResult!);
+        final ok = coverage.okCount;
+        if (ok == 0) {
+          return 'path_probe_all_failed';
+        }
+        if (coverage.incomplete) {
+          return 'path_probe_partial_failure';
+        }
+        if (ok == pathProbeResults.length) {
+          // Mihomo's controller delay endpoint proves candidate outbound paths only. It does not
+          // traverse Android's app UID -> VpnService route -> TUN -> virtual DNS boundary, so it
+          // must never upgrade the whole device data plane to "ready".
+          return 'running_data_plane_unverified';
+        }
+        return 'path_probe_partial_failure';
+      }
+      return 'running_data_plane_unverified';
+    case TunnelLifecycleStateView.stopping:
+      return 'stopping';
+    case TunnelLifecycleStateView.failed:
+      if (message.startsWith(
+        'Android did not deliver VpnService start within',
+      )) {
+        return 'start_request_not_delivered';
+      }
+      if (message.startsWith('VPN startup did not finish within')) {
+        return 'vpn_core_start_timeout';
+      }
+      if (message == 'vpn permission denied') {
+        return 'vpn_permission_denied';
+      }
+      return 'error';
+  }
+}
+
+List<DiagnosticFinding> diagnosticFindings({
+  required AppStrings t,
+  required ProfileView? profile,
+  required RuntimeConfigView? runtimeConfig,
+  required bool? smartRouting,
+  required int compileWarningCount,
+  required TunnelStatusView tunnelStatus,
+  required HostDiagnosticsView? hostDiagnostics,
+  required NotificationPermissionView? notificationPermission,
+  required PathProbeResultView? pathProbeResult,
+  int nowSeconds = 0,
+}) {
+  final findings = <DiagnosticFinding>[];
+  final lifecycle = tunnelStatus.lifecycle;
+  final runtime = tunnelStatus.runtime;
+  final state = diagnosticState(tunnelStatus, pathProbeResult);
+  final action = t.diagnosticNextAction(
+    state,
+    message: lifecycle.message,
+  );
+
+  if (profile == null) {
+    findings.add(DiagnosticFinding(
+      key: 'profile_missing',
+      severity: DiagnosticSeverity.error,
+      title: t.diagnosticConfigCheck,
+      detail: t.profileRequired,
+      action: t.importConfigFirst,
+    ));
+  } else if ((runtimeConfig?.availablePaths.length ?? 0) == 0) {
+    findings.add(DiagnosticFinding(
+      key: 'paths_missing',
+      severity: DiagnosticSeverity.error,
+      title: t.diagnosticConfigCheck,
+      detail: t.diagnosticConfigNoPaths,
+      action: t.importConfigFirst,
+    ));
+  } else if (compileWarningCount > 0) {
+    findings.add(DiagnosticFinding(
+      key: 'compile_warnings',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticConfigCheck,
+      detail: t.diagnosticConfigWarnings(compileWarningCount),
+      action: t.diagnosticExportAction,
+    ));
+  } else {
+    findings.add(DiagnosticFinding(
+      key: 'config_ok',
+      severity: DiagnosticSeverity.ok,
+      title: t.diagnosticConfigCheck,
+      detail: t.diagnosticConfigOk,
+    ));
+  }
+
+  final notificationDenied = notificationPermission != null &&
+      notificationPermission.required &&
+      !notificationPermission.granted;
+  if (notificationDenied) {
+    findings.add(DiagnosticFinding(
+      key: 'notification_denied',
+      severity: DiagnosticSeverity.warning,
+      title: t.notificationPermissionTitle,
+      detail: t.diagnosticNotificationDenied,
+      action: t.openSystemSettings,
+    ));
+  }
+
+  final monitorConnected = runtime.monitor?.connectionState ==
+      RuntimeMonitorConnectionStateView.connected;
+  if (lifecycle.state == TunnelLifecycleStateView.running &&
+      runtime.hostRuntimeActive == true &&
+      runtime.ingressActive == true &&
+      runtime.controlEndpointActive == true &&
+      monitorConnected) {
+    findings.add(DiagnosticFinding(
+      key: 'runtime_running',
+      severity: DiagnosticSeverity.ok,
+      title: t.diagnosticStatusCheck,
+      detail: t.diagnosticStatusRunningOk,
+    ));
+  } else {
+    final severity = switch (lifecycle.state) {
+      TunnelLifecycleStateView.stopped ||
+      TunnelLifecycleStateView.stopping =>
+        DiagnosticSeverity.info,
+      TunnelLifecycleStateView.awaitingAuthorization ||
+      TunnelLifecycleStateView.starting =>
+        DiagnosticSeverity.warning,
+      TunnelLifecycleStateView.running ||
+      TunnelLifecycleStateView.failed =>
+        DiagnosticSeverity.error,
+    };
+    findings.add(DiagnosticFinding(
+      key: 'runtime_$state',
+      severity: severity,
+      title: t.diagnosticStatusCheck,
+      detail: t.diagnosticStatusProblem(
+        t.statusLabel(_statusLabelKey(lifecycle.state)),
+      ),
+      action: action,
+    ));
+  }
+
+  final artifactApply = lifecycle.artifactApply;
+  switch (artifactApply.state) {
+    case TunnelArtifactApplyStateView.pending:
+      findings.add(DiagnosticFinding(
+        key: 'runtime_apply_pending',
+        severity: DiagnosticSeverity.warning,
+        title: t.runtimeApplyStatusTitle,
+        detail: t.runtimeApplyPendingDetail(
+          artifactApply.failure?.message ?? '',
+        ),
+        action: t.diagnosticExportAction,
+      ));
+      break;
+    case TunnelArtifactApplyStateView.failed:
+      findings.add(DiagnosticFinding(
+        key: 'runtime_apply_failed',
+        severity: DiagnosticSeverity.error,
+        title: t.runtimeApplyStatusTitle,
+        detail: t.runtimeApplyFailed(artifactApply.failure?.message ?? ''),
+        action: t.diagnosticExportAction,
+      ));
+      break;
+    case TunnelArtifactApplyStateView.notRequired:
+    case TunnelArtifactApplyStateView.applied:
+      break;
+  }
+
+  final android = hostDiagnostics?.android;
+  final mainLooper = android?.mainLooper;
+  final stallCount = mainLooper?.stallCount ?? 0;
+  final lastStallLagMs = mainLooper?.lastStallLagMs ?? 0;
+  if (mainLooper != null && (stallCount > 0 || lastStallLagMs >= 5000)) {
+    final effectiveStallCount = stallCount <= 0 ? 1 : stallCount;
+    final stallLag =
+        lastStallLagMs > 0 ? lastStallLagMs : mainLooper.maxLagMs ?? 0;
+    final teardownStall = watchdogStackLooksLikeWindowTeardown(
+      mainLooper.lastStallStack ?? '',
+    );
+    findings.add(DiagnosticFinding(
+      key: teardownStall
+          ? 'android_main_thread_teardown_stall'
+          : 'android_main_thread_stalled',
+      severity:
+          teardownStall ? DiagnosticSeverity.info : DiagnosticSeverity.warning,
+      title: t.androidRuntime,
+      detail: teardownStall
+          ? t.diagnosticAndroidMainThreadTeardownStall(
+              effectiveStallCount,
+              stallLag,
+            )
+          : t.diagnosticAndroidMainThreadStalled(
+              effectiveStallCount,
+              stallLag,
+            ),
+      action: t.diagnosticExportAction,
+    ));
+  } else if ((mainLooper?.pendingLagMs ?? 0) >= 5000) {
+    findings.add(DiagnosticFinding(
+      key: 'android_main_thread_pending',
+      severity: DiagnosticSeverity.warning,
+      title: t.androidRuntime,
+      detail: t.diagnosticAndroidMainThreadPending(mainLooper!.pendingLagMs!),
+      action: t.diagnosticExportAction,
+    ));
+  }
+
+  final platformCollectionIssues = hostDiagnostics?.collectionIssues
+          .where((issue) => issue.section == HostDiagnosticSectionView.platform)
+          .toList(growable: false) ??
+      const <HostDiagnosticCollectionIssueView>[];
+  if (platformCollectionIssues.isNotEmpty) {
+    findings.add(DiagnosticFinding(
+      key: 'android_runtime_diagnostics_partial',
+      severity: DiagnosticSeverity.warning,
+      title: t.androidRuntime,
+      detail: t.diagnosticAndroidRuntimeDiagnosticsPartial(
+        platformCollectionIssues.length,
+        platformCollectionIssues.map((issue) => issue.message).join('; '),
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+
+  final processExit = mostRelevantAndroidProcessExit(
+    android?.recentApplicationExits ?? const [],
+  );
+  final processExitIsVendorStop = processExit != null &&
+      processExitLooksLikeVendorStop(
+        reason: processExit.reason,
+        description: processExit.description,
+      );
+  if (processExit != null) {
+    findings.add(DiagnosticFinding(
+      key: 'android_process_exit_${processExit.reason}',
+      severity: androidProcessExitSeverity(
+        reason: processExit.reason,
+        description: processExit.description,
+      ),
+      title: t.androidRuntime,
+      detail: t.diagnosticAndroidProcessExit(
+        processExit.reason,
+        processExit.description,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+
+  _addUiDiagnosticFindings(
+    findings: findings,
+    t: t,
+    ui: hostDiagnostics?.ui,
+    android: android,
+    processExitIsVendorStop: processExitIsVendorStop,
+  );
+
+  final monitor = runtime.monitor;
+  if ((monitor?.reportFailures ?? 0) > 0) {
+    findings.add(DiagnosticFinding(
+      key: 'runtime_monitor_report_failures',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticRuntimeCheck,
+      detail: t.diagnosticRuntimeMonitorReportFailures(
+        monitor!.reportFailures,
+        monitor.lastError,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+  if ((monitor?.droppedEventBatches ?? 0) > 0) {
+    findings.add(DiagnosticFinding(
+      key: 'runtime_monitor_dropped_event_batches',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticRuntimeCheck,
+      detail: t.diagnosticRuntimeMonitorDroppedEvents(
+        monitor!.droppedEventBatches,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+  final config = runtimeConfig;
+  if (config != null) {
+    if (smartRouting == false) {
+      findings.add(DiagnosticFinding(
+        key: 'dynamic_rules_disabled',
+        severity: DiagnosticSeverity.info,
+        title: t.smartRouting,
+        detail: t.diagnosticOverrideDisabled,
+      ));
+    }
+    if (!config.runtimePolicy.enabled) {
+      findings.add(DiagnosticFinding(
+        key: 'automatic_learning_disabled',
+        severity: DiagnosticSeverity.info,
+        title: t.netpilotOverride,
+        detail: t.diagnosticLearningDisabled,
+      ));
+    }
+    if (smartRouting == true &&
+        config.runtimePolicy.enabled &&
+        config.runtimePolicy.candidatePaths.isEmpty) {
+      findings.add(DiagnosticFinding(
+        key: 'candidate_paths_missing',
+        severity: DiagnosticSeverity.warning,
+        title: t.pathList,
+        detail: t.diagnosticConfigCandidateMissing,
+      ));
+    }
+  }
+
+  final probe = pathProbeResult;
+  if (probe == null || probe.results.isEmpty) {
+    final running = lifecycle.state == TunnelLifecycleStateView.running;
+    findings.add(DiagnosticFinding(
+      key: 'path_probe_not_run',
+      severity: running ? DiagnosticSeverity.info : DiagnosticSeverity.warning,
+      title: t.diagnosticPathCheck,
+      detail: t.diagnosticPathNotRun,
+      action: running ? t.probePaths : t.connect,
+    ));
+  } else {
+    final coverage = PathProbeCoverage.fromResult(probe);
+    final okCount = coverage.okCount;
+    final coverageIncomplete = coverage.incomplete;
+    if (okCount == 0) {
+      findings.add(DiagnosticFinding(
+        key: 'path_probe_all_failed',
+        severity: DiagnosticSeverity.error,
+        title: t.diagnosticPathCheck,
+        detail: t.diagnosticPathAllFailed(probe.results.length),
+        action: t.diagnosticExportAction,
+      ));
+    } else if (okCount < probe.results.length) {
+      findings.add(DiagnosticFinding(
+        key: 'path_probe_partial_failure',
+        severity: DiagnosticSeverity.warning,
+        title: t.diagnosticPathCheck,
+        detail: t.diagnosticPathPartial(okCount, probe.results.length),
+      ));
+    } else if (!coverageIncomplete) {
+      findings.add(DiagnosticFinding(
+        key: 'path_probe_ok',
+        severity: DiagnosticSeverity.ok,
+        title: t.diagnosticPathCheck,
+        detail: t.diagnosticPathOk(okCount, probe.results.length),
+      ));
+    }
+    if (coverageIncomplete) {
+      findings.add(DiagnosticFinding(
+        key: 'path_probe_truncated',
+        severity: DiagnosticSeverity.warning,
+        title: t.diagnosticPathCheck,
+        detail: t.diagnosticPathTruncated(
+          okCount,
+          coverage.returnedCount,
+          coverage.totalCount,
+        ),
+      ));
+    }
+  }
+
+  if (config != null) {
+    final sessionScope = scopeRuntimeEvidenceToCurrentTunnelSession(
+      config: config,
+      tunnelStatus: tunnelStatus,
+    );
+    final currentSessionConfig = sessionScope.config;
+    final latestRuntimeAt = latestRuntimeDataAtSeconds(currentSessionConfig);
+    final currentSeconds = nowSeconds > 0
+        ? nowSeconds
+        : DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (latestRuntimeAt > 0) {
+      final latestRuntimeAgeSeconds = currentSeconds - latestRuntimeAt;
+      if (latestRuntimeAgeSeconds > 3600) {
+        findings.add(DiagnosticFinding(
+          key: 'runtime_data_stale',
+          severity: DiagnosticSeverity.warning,
+          title: t.diagnosticRuntimeCheck,
+          detail: t.diagnosticRuntimeDataStale(latestRuntimeAgeSeconds),
+          action: t.clearRuntimeDiagnostics,
+        ));
+      }
+    }
+    final suspectCount = currentSessionConfig.suspectObservations.length;
+    final activeCount = currentSessionConfig.activeObservations.length;
+    final failedSamples = currentSessionConfig.metricSamples
+        .where((sample) => !sample.success || sample.failureReason.isNotEmpty)
+        .length;
+    if (suspectCount > 0) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_suspect',
+        severity: DiagnosticSeverity.error,
+        title: t.diagnosticRuntimeCheck,
+        detail: t.diagnosticRuntimeSuspect(suspectCount),
+        action: t.diagnosticFilterSuspectAction,
+      ));
+    } else if (failedSamples > 0) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_failed_samples',
+        severity: DiagnosticSeverity.warning,
+        title: t.diagnosticRuntimeCheck,
+        detail: t.diagnosticRuntimeFailedSamples(failedSamples),
+      ));
+    } else if (activeCount > 0) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_active',
+        severity: DiagnosticSeverity.info,
+        title: t.diagnosticRuntimeCheck,
+        detail: t.diagnosticRuntimeActive(activeCount),
+      ));
+    }
+    if (!sessionScope.canConcludeHealthy) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_evidence_incomplete',
+        severity: DiagnosticSeverity.warning,
+        title: t.diagnosticRuntimeCheck,
+        detail: _runtimeEvidenceInsufficientDetail(
+          t,
+          hasCurrentTunnelOwner: sessionScope.hasCurrentTunnelOwner,
+          hasUnscopedRecords: sessionScope.hasUnscopedRecords,
+          observationCoverage: sessionScope.observationCoverage,
+          metricSampleCoverage: sessionScope.metricSampleCoverage,
+        ),
+      ));
+    } else if (suspectCount == 0 && failedSamples == 0 && activeCount == 0) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_ok',
+        severity: DiagnosticSeverity.ok,
+        title: t.diagnosticRuntimeCheck,
+        detail: t.diagnosticRuntimeOk,
+      ));
+    }
+  }
+
+  return findings;
+}
+
+String _runtimeEvidenceInsufficientDetail(
+  AppStrings t, {
+  required bool hasCurrentTunnelOwner,
+  required bool hasUnscopedRecords,
+  required RuntimeObservationCoverageView observationCoverage,
+  required RuntimeMetricSampleCoverageView metricSampleCoverage,
+}) {
+  if (t.isZh) {
+    if (!hasCurrentTunnelOwner) {
+      return '当前状态没有可核对的精确隧道 owner、会话游标和已应用产物；运行时记录保持未归属，不能据此判定本次 VPN 数据面正常。';
+    }
+    if (!observationCoverage.isExactOwnerSnapshot ||
+        !observationCoverage.exactOwnerRetainedWindowComplete) {
+      return '当前会话的运行时连接尚未完成精确 owner 快照分页，现有记录只是有界窗口，不能据此判定本次 VPN 数据面正常。';
+    }
+    if (!observationCoverage.retentionSaturationKnown) {
+      return '运行时连接的保留范围未知，不能确认当前结果覆盖了完整保留窗口，暂不能据此判定本次 VPN 数据面正常。';
+    }
+    if (observationCoverage.retentionSaturated) {
+      return '运行时连接保留窗口已达到容量上限；当前分页虽已读完保留数据，但更早记录可能已淘汰，不能据此判定完整会话正常。';
+    }
+    if (!metricSampleCoverage.isExactOwnerSnapshot ||
+        !metricSampleCoverage.exactOwnerRetainedWindowComplete) {
+      return '当前会话的指标样本尚未完成精确 owner 快照分页，现有记录只是有界窗口，不能据此判定本次 VPN 数据面正常。';
+    }
+    if (!metricSampleCoverage.retentionSaturationKnown) {
+      return '指标样本的保留范围未知，不能确认当前结果覆盖了完整保留窗口，暂不能据此判定本次 VPN 数据面正常。';
+    }
+    if (metricSampleCoverage.retentionSaturated) {
+      return '指标样本保留窗口已达到容量上限；当前分页虽已读完保留数据，但更早样本可能已淘汰，不能据此判定完整会话正常。';
+    }
+    if (hasUnscopedRecords) {
+      return '现有运行时记录的 typed provenance 与当前隧道 owner、会话游标或已应用产物不完全一致；这些记录保持未归属，不能据此判定本次 VPN 数据面正常。';
+    }
+    return '没有 provenance 与当前隧道 owner、会话游标和已应用产物完全一致的运行时记录，不能据此判定本次 VPN 数据面正常。';
+  }
+  if (!hasCurrentTunnelOwner) {
+    return 'The current state has no exact tunnel owner, session cursor, and applied artifact to compare; runtime records remain unscoped and cannot prove this VPN data plane healthy.';
+  }
+  if (!observationCoverage.isExactOwnerSnapshot ||
+      !observationCoverage.exactOwnerRetainedWindowComplete) {
+    return 'Exact-owner runtime-observation pagination is incomplete; the bounded window cannot prove this VPN data plane healthy.';
+  }
+  if (!observationCoverage.retentionSaturationKnown) {
+    return 'Runtime-observation retention coverage is unknown, so the retained window cannot prove this VPN data plane healthy.';
+  }
+  if (observationCoverage.retentionSaturated) {
+    return 'The retained observation window is saturated. Its snapshot was drained, but older records may already be evicted, so it cannot prove full-session health.';
+  }
+  if (!metricSampleCoverage.isExactOwnerSnapshot ||
+      !metricSampleCoverage.exactOwnerRetainedWindowComplete) {
+    return 'Exact-owner runtime metric-sample pagination is incomplete; the bounded window cannot prove this VPN data plane healthy.';
+  }
+  if (!metricSampleCoverage.retentionSaturationKnown) {
+    return 'Runtime metric-sample retention coverage is unknown, so the retained window cannot prove this VPN data plane healthy.';
+  }
+  if (metricSampleCoverage.retentionSaturated) {
+    return 'The retained metric-sample window is saturated. Its snapshot was drained, but older records may already be evicted, so it cannot prove full-session health.';
+  }
+  if (hasUnscopedRecords) {
+    return 'Existing runtime record provenance does not exactly match the current tunnel owner, session cursor, and applied artifact; those records remain unscoped and cannot prove this VPN data plane healthy.';
+  }
+  return 'No runtime record provenance exactly matches the current tunnel owner, session cursor, and applied artifact, so this VPN data plane cannot be classified as healthy.';
+}
+
+void _addUiDiagnosticFindings({
+  required List<DiagnosticFinding> findings,
+  required AppStrings t,
+  required UiHostDiagnosticsView? ui,
+  required AndroidHostDiagnosticsView? android,
+  required bool processExitIsVendorStop,
+}) {
+  final currentSession = ui?.currentSession;
+  if ((currentSession?.heartbeatCount ?? 0) <= 0) {
+    return;
+  }
+  final previousSession = ui?.previousSession;
+  final previousFrames = ui?.previousFrames;
+  final previousInput = ui?.previousInput;
+  final previousNativeInput = android?.previousNativeInput;
+  final previousSessionInterrupted =
+      (previousSession?.sessionId?.isNotEmpty ?? false) &&
+          previousSession?.cleanShutdown == false &&
+          previousSession?.tunnelState == TunnelLifecycleStateView.running;
+  if (previousSessionInterrupted) {
+    final previousSessionHasUiStallSignal =
+        (previousSession?.maxForegroundGapMs ?? 0) >= 10000 ||
+            (previousSession?.maxEventLoopLagMs ?? 0) >= 5000 ||
+            (previousFrames?.frozenFrameCount ?? 0) > 0 ||
+            (previousFrames?.maxTotalMs ?? 0) >=
+                diagnosticFlutterFrozenFrameThresholdMs;
+    final previousSessionHasSilentForegroundGap =
+        (previousSession?.sinceLastForegroundMs ?? 0) >= 10000;
+    findings.add(DiagnosticFinding(
+      key: 'flutter_previous_session_interrupted',
+      severity: processExitIsVendorStop &&
+              !previousSessionHasUiStallSignal &&
+              !previousSessionHasSilentForegroundGap
+          ? DiagnosticSeverity.info
+          : DiagnosticSeverity.warning,
+      title: t.diagnosticPreviousUiSession,
+      detail: t.diagnosticUiPreviousSessionUnclean(
+        previousSession?.restartGapMs ?? 0,
+        previousSession?.sinceLastForegroundMs ?? 0,
+        previousSession?.tunnelState?.wireName ?? '',
+      ),
+      action: t.diagnosticExportAction,
+    ));
+    if ((previousInput?.pointerDownCount ?? 0) > 0 ||
+        (previousInput?.pointerUpCount ?? 0) > 0) {
+      findings.add(DiagnosticFinding(
+        key: 'flutter_previous_session_input_events',
+        severity: DiagnosticSeverity.info,
+        title: t.diagnosticPreviousUiSession,
+        detail: t.diagnosticUiPreviousInputEvents(
+          previousInput?.pointerDownCount ?? 0,
+          previousInput?.pointerUpCount ?? 0,
+          previousInput?.lastPointerAgeMs ?? 0,
+          previousInput?.lastPointerKind?.name ?? '',
+        ),
+        action: t.diagnosticExportAction,
+      ));
+    }
+    if ((previousNativeInput?.pointerDownCount ?? 0) > 0 ||
+        (previousNativeInput?.pointerUpCount ?? 0) > 0) {
+      findings.add(DiagnosticFinding(
+        key: 'android_previous_session_input_events',
+        severity: DiagnosticSeverity.info,
+        title: t.diagnosticPreviousUiSession,
+        detail: t.diagnosticAndroidPreviousInputEvents(
+          previousNativeInput?.pointerDownCount ?? 0,
+          previousNativeInput?.pointerUpCount ?? 0,
+          previousNativeInput?.lastPointerAgeMs ?? 0,
+          previousNativeInput?.lastPointerKind?.name ?? '',
+        ),
+        action: t.diagnosticExportAction,
+      ));
+    }
+  } else if ((previousSession?.maxForegroundGapMs ?? 0) >= 10000 ||
+      (previousSession?.maxEventLoopLagMs ?? 0) >= 5000) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_previous_session_stalled',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticPreviousUiSession,
+      detail: t.diagnosticUiPreviousSessionInterrupted(
+        previousSession?.restartGapMs ?? 0,
+        previousSession?.maxForegroundGapMs ?? 0,
+        previousSession?.maxEventLoopLagMs ?? 0,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+  if ((previousFrames?.frozenFrameCount ?? 0) > 0 ||
+      (previousFrames?.maxTotalMs ?? 0) >=
+          diagnosticFlutterFrozenFrameThresholdMs) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_previous_session_long_frames',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticPreviousUiSession,
+      detail: t.diagnosticUiPreviousFrameJank(
+        previousFrames?.slowFrameCount ?? 0,
+        previousFrames?.frozenFrameCount ?? 0,
+        previousFrames?.maxTotalMs ?? 0,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+  final uiGap = currentSession?.maxForegroundGapMs ?? 0;
+  final uiLag = currentSession?.maxEventLoopLagMs ?? 0;
+  if (uiGap >= 10000 || uiLag >= 5000) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_ui_heartbeat_stalled',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiHeartbeatStalled(uiGap, uiLag),
+      action: t.diagnosticExportAction,
+    ));
+  } else {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_ui_heartbeat_ok',
+      severity: DiagnosticSeverity.ok,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiHeartbeatOk,
+    ));
+  }
+  final watchdog = ui?.watchdog;
+  if ((watchdog?.stallCount ?? 0) > 0 ||
+      (watchdog?.lastStallAgeMs ?? 0) >= 8000) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_heartbeat_watchdog_stalled',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiHeartbeatWatchdogStalled(
+        watchdog?.stallCount ?? 0,
+        watchdog?.lastStallAgeMs ?? 0,
+        watchdog?.lastStallTunnelState?.wireName ?? '',
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+  final frames = ui?.currentFrames;
+  if ((frames?.frozenFrameCount ?? 0) > 0 ||
+      (frames?.maxTotalMs ?? 0) >= diagnosticFlutterFrozenFrameThresholdMs) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_ui_long_frames',
+      severity: DiagnosticSeverity.warning,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiFrameJank(
+        frames?.slowFrameCount ?? 0,
+        frames?.frozenFrameCount ?? 0,
+        frames?.maxTotalMs ?? 0,
+      ),
+      action: t.diagnosticExportAction,
+    ));
+  }
+}
+
+String _statusLabelKey(TunnelLifecycleStateView state) => switch (state) {
+      TunnelLifecycleStateView.awaitingAuthorization => 'waiting_permission',
+      TunnelLifecycleStateView.failed => 'error',
+      _ => state.wireName,
+    };
+
+AndroidApplicationExitInfoView? mostRelevantAndroidProcessExit(
+  List<AndroidApplicationExitInfoView> exits,
+) {
+  for (final exit in exits) {
+    if (processExitLooksRelevant(
+      reason: exit.reason,
+      description: exit.description,
+    )) {
+      return exit;
+    }
+  }
+  return null;
+}
+
+DiagnosticSeverity androidProcessExitSeverity({
+  required String reason,
+  required String description,
+}) {
+  if (processExitLooksLikeFailure(reason)) {
+    return DiagnosticSeverity.error;
+  }
+  if (processExitLooksLikeVendorStop(
+    reason: reason,
+    description: description,
+  )) {
+    return DiagnosticSeverity.info;
+  }
+  return DiagnosticSeverity.warning;
+}
+
+int latestRuntimeDataAtSeconds(RuntimeConfigView config) {
+  var latest = 0;
+  for (final observation in config.observations) {
+    if (observation.lastEventAt > latest) {
+      latest = observation.lastEventAt;
+    }
+  }
+  for (final sample in config.metricSamples) {
+    if (sample.recordedAt > latest) {
+      latest = sample.recordedAt;
+    }
+  }
+  return latest;
+}
