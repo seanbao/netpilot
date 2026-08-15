@@ -1,0 +1,833 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/home/simple_home_page.dart';
+import 'package:netpilot/profile/profile_hydration_state.dart';
+
+void main() {
+  testWidgets(
+      'simple home exposes one profile entry and opens policies on demand', (
+    tester,
+  ) async {
+    BuiltInPolicyResolutionView? selected;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary, _summaryB],
+          runtimeConfig: _runtime,
+          policyCatalog: _fullCatalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: NotificationPermissionView(
+            granted: true,
+            required: true,
+            requested: true,
+          ),
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (value) => selected = value,
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    expect(
+      find.bySemanticsIdentifier(simpleHomeCurrentProfileSemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    expect(find.text('通知权限已就绪'), findsNothing);
+    expect(find.text('智能均衡'), findsNothing);
+    expect(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('低延迟'), findsOneWidget);
+    expect(find.text('稳定优先'), findsOneWidget);
+    await tester.tap(find.text('稳定优先'));
+    await tester.pumpAndSettle();
+    expect(selected?.ref.id, 'stable-v1');
+    expect(
+      find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+      'simple home uses a concise profile name and opens canonical details', (
+    tester,
+  ) async {
+    var openedProfiles = false;
+    final technicalProfile = ProfileView(
+      id: _profile.id,
+      sourceName: 'netpilot-l4b-api29.yaml.txt',
+      configHash: _profile.configHash,
+      engine: _profile.engine,
+      nodes: _profile.nodes,
+      proxyGroups: _profile.proxyGroups,
+      rules: _profile.rules,
+      warnings: _profile.warnings,
+      contentSizeBytes: _profile.contentSizeBytes,
+      contentSha256: _profile.contentSha256,
+    );
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: technicalProfile,
+          profiles: [_summary],
+          runtimeConfig: _runtime,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: null,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () => openedProfiles = true,
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    final profileCard =
+        find.bySemanticsIdentifier(simpleHomeCurrentProfileSemanticsIdentifier);
+    expect(
+      find.descendant(
+        of: profileCard,
+        matching: find.text('netpilot-l4b-api29'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('netpilot-l4b-api29.yaml.txt'), findsNothing);
+    expect(
+      find.descendant(
+        of: profileCard,
+        matching: find.text('当前使用 · 0 节点 · 0 静态规则'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(profileCard);
+    expect(openedProfiles, isTrue);
+  });
+
+  testWidgets(
+      'simple home renders Core catalog and selects an applicable policy', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    BuiltInPolicyResolutionView? selected;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _runtime,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: NotificationPermissionView(
+            granted: true,
+            required: true,
+            requested: true,
+          ),
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (value) => selected = value,
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    final status =
+        find.bySemanticsIdentifier(simpleHomeStatusSemanticsIdentifier);
+    expect(status, findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('netpilot.home.health'),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: status,
+        matching: find.text('配置已就绪，连接后检查网络状态'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('当前策略：智能均衡'), findsOneWidget);
+    expect(find.text('自动选路：连接后自动选择合适路径'), findsOneWidget);
+    expect(find.textContaining('方案代次'), findsNothing);
+    expect(find.text('智能均衡'), findsNothing);
+    expect(find.text('稳定优先'), findsNothing);
+    expect(find.textContaining('TTL'), findsNothing);
+    await tester.tap(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('稳定优先'), findsOneWidget);
+    expect(find.text('需在高级模式选择路径'), findsOneWidget);
+    await tester.tap(find.text('稳定优先'));
+    await tester.pumpAndSettle();
+    expect(selected?.ref.id, 'stable-v1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('simple home identifies custom policy and opens its details', (
+    tester,
+  ) async {
+    var opened = false;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _customRuntime,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: null,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+          onOpenPolicy: () => opened = true,
+        ),
+      ),
+    );
+
+    expect(
+      find.bySemanticsIdentifier(simpleHomeCurrentPolicySemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(find.text('当前策略：自定义策略'), findsOneWidget);
+    expect(find.text('高级策略参数已经单独调整'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+
+    await tester.tap(find.text('查看策略'));
+    expect(opened, isTrue);
+  });
+
+  testWidgets('simple home keeps recovery detail inside the merged status hero',
+      (tester) async {
+    var openedDiagnostics = false;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _runtime,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.failed('synthetic failure'),
+          notificationPermission: null,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () => openedDiagnostics = true,
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    final status =
+        find.bySemanticsIdentifier(simpleHomeStatusSemanticsIdentifier);
+    expect(
+      find.descendant(
+        of: status,
+        matching: find.text('连接出现问题；可重试或进入高级诊断'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: status, matching: find.text('诊断')),
+      findsOneWidget,
+    );
+    await tester.tap(find.descendant(of: status, matching: find.text('诊断')));
+    expect(openedDiagnostics, isTrue);
+  });
+
+  testWidgets('simple home shows an authoritative ordinary route summary', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: _app(
+          SimpleHomePage(
+            profile: _profile,
+            profiles: [_summary],
+            runtimeConfig: _runtime,
+            policyCatalog: _catalog,
+            policyCatalogLoading: false,
+            policyCatalogError: '',
+            tunnelStatus: _runningStatus(),
+            notificationPermission: null,
+            busy: false,
+            stopInProgress: false,
+            failureResolutionInProgress: false,
+            onImport: () {},
+            onSelectProfile: (_) {},
+            onSelectPolicy: (_) {},
+            onOpenProfiles: () {},
+            onOpenDiagnostics: () {},
+            onStart: () {},
+            onStop: () {},
+            onOpenSystemSettings: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.bySemanticsIdentifier(simpleHomeRouteSummarySemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(find.text('新连接首选：AUTO · 备用：直连'), findsOneWidget);
+    expect(find.text('选择原因：综合当前速度与可用性'), findsOneWidget);
+    expect(find.textContaining('方案代次'), findsNothing);
+    expect(find.textContaining('网络上下文'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('simple home exposes sync action when policy truth is missing', (
+    tester,
+  ) async {
+    var refreshed = false;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _runtimeWithoutRoutingPolicy,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: null,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+          onRefreshPolicy: () => refreshed = true,
+        ),
+      ),
+    );
+
+    expect(find.text('当前策略：当前策略待同步'), findsOneWidget);
+    expect(find.text('暂时无法确认当前策略，重新同步后再选择'), findsOneWidget);
+    await tester.tap(find.text('重新同步'));
+    expect(refreshed, isTrue);
+  });
+
+  testWidgets('simple home remains usable at 2x text scale', (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: _app(
+          SimpleHomePage(
+            profile: null,
+            profiles: const [],
+            runtimeConfig: null,
+            policyCatalog: null,
+            policyCatalogLoading: false,
+            policyCatalogError: '',
+            tunnelStatus: TunnelStatusView.stopped(),
+            notificationPermission: null,
+            busy: false,
+            stopInProgress: false,
+            failureResolutionInProgress: false,
+            onImport: () {},
+            onSelectProfile: (_) {},
+            onSelectPolicy: (_) {},
+            onOpenProfiles: () {},
+            onOpenDiagnostics: () {},
+            onStart: () {},
+            onStop: () {},
+            onOpenSystemSettings: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('选择 YAML 文件'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(
+        simpleHomePickProfileFileSemanticsIdentifier,
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('配置可以由企业网络管理员提供'), findsOneWidget);
+    expect(find.text('打开高级工作区'), findsNothing);
+    expect(find.text('控制'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'unknown profile authority never masquerades as an empty first-run catalog',
+      (tester) async {
+    var retried = false;
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: null,
+          profiles: const [],
+          runtimeConfig: null,
+          policyCatalog: null,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: null,
+          busy: true,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          profileHydration: ProfileHydrationState.failed(
+            attempt: 1,
+            failure: ProfileHydrationFailure(
+              phase: ProfileHydrationPhase.catalog,
+              cause: StateError('platform bootstrap unavailable'),
+              stackTrace: StackTrace.empty,
+            ),
+          ),
+          onRetryProfileHydration: () => retried = true,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('暂时无法读取已保存配置'), findsOneWidget);
+    expect(find.textContaining('不会把它当作未导入'), findsOneWidget);
+    expect(find.text('选择 YAML 文件'), findsNothing);
+    expect(
+      find.bySemanticsIdentifier(simpleHomePickProfileFileSemanticsIdentifier),
+      findsNothing,
+    );
+    await tester.tap(find.text('重试恢复'));
+    expect(retried, isTrue);
+  });
+
+  testWidgets('simple home keeps the primary action above collapsed extras', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _runtime,
+          policyCatalog: _fullCatalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: TunnelStatusView.stopped(),
+          notificationPermission: null,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('智能均衡'), findsNothing);
+    expect(find.text('低延迟'), findsNothing);
+    expect(find.text('稳定优先'), findsNothing);
+    expect(find.text('大流量'), findsNothing);
+    expect(
+      tester
+          .getRect(
+            find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier),
+          )
+          .bottom,
+      lessThanOrEqualTo(800),
+    );
+
+    await tester.tap(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('低延迟'), findsOneWidget);
+    expect(find.text('稳定优先'), findsOneWidget);
+    expect(find.text('大流量'), findsNothing);
+    expect(find.text('更多策略（3）'), findsOneWidget);
+    await tester.ensureVisible(find.text('更多策略（3）'));
+    await tester.tap(find.text('更多策略（3）'));
+    await tester.pumpAndSettle();
+    expect(find.text('大流量'), findsOneWidget);
+    expect(find.text('收起更多策略'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+Widget _app(Widget child) => AppStringsScope(
+      language: AppLanguage.zh,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(home: Scaffold(body: child)),
+    );
+
+const _profileHash =
+    'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const _policyHash =
+    'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+final _profile = ProfileView(
+  id: 'profile-a',
+  sourceName: 'home.yaml',
+  configHash: 'config',
+  engine: 'mihomo',
+  nodes: const [],
+  proxyGroups: const [],
+  rules: const [],
+  warnings: const [],
+  contentSizeBytes: 10,
+  contentSha256: _profileHash,
+);
+
+final _summary = ProfileSummaryView(
+  id: 'profile-a',
+  sourceName: 'home.yaml',
+  engine: 'mihomo',
+  configHash: 'config',
+  importedAt: 1,
+  updatedAt: 1,
+  contentSizeBytes: 10,
+  contentSha256: _profileHash,
+  nodeCount: 0,
+  proxyGroupCount: 0,
+  ruleCount: 0,
+  warningCount: 0,
+  active: true,
+);
+
+final _summaryB = ProfileSummaryView(
+  id: 'profile-b',
+  sourceName: 'backup.yaml',
+  engine: 'mihomo',
+  configHash: 'config-b',
+  importedAt: 1,
+  updatedAt: 1,
+  contentSizeBytes: 10,
+  contentSha256:
+      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+  nodeCount: 0,
+  proxyGroupCount: 0,
+  ruleCount: 0,
+  warningCount: 0,
+  active: false,
+);
+
+final _policy = RuntimePolicyView(
+  enabled: true,
+  candidatePaths: [PathRefView(type: 'direct', name: '')],
+  strategy: 'balanced',
+  logLevel: 'error',
+  cacheTtlSeconds: 604800,
+  suspectThreshold: 2,
+  probeTimeoutMs: 5000,
+  probeExpected: 'auto',
+  bandwidthBytes: 524288,
+);
+
+RoutingPolicyBundleView _bundle(String id, String strategy) =>
+    RoutingPolicyBundleView(
+      profileId: 'profile-a',
+      mode: RoutingPolicyModeView.builtIn,
+      builtIn: BuiltInPolicyRefView(id: id, version: 1),
+      runtimePolicy: _policy.copyWith(strategy: strategy),
+      dynamicRulesEnabled: true,
+      policySha256: _policyHash,
+      resolvedProfileContentSha256: _profileHash,
+      compatibility: RoutingPolicyCompatibilityView.applicable,
+      issues: const [],
+      migrationState: RoutingPolicyMigrationStateView.adopted,
+    );
+
+final _runtime = RuntimeConfigView(
+  profileId: 'profile-a',
+  stateVersion: CoreStateVersionView(
+    lineage: 's1:11111111111111111111111111111111',
+    generation: 7,
+  ),
+  runtimePolicy: _policy,
+  routingPolicy: _bundle('smart-balanced-v1', 'balanced'),
+  adaptiveRoutingPolicy: AdaptiveRoutingPolicySummaryView(
+    schemaVersion: 1,
+    canonicalPolicySha256:
+        'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    adaptiveScope: AdaptiveRoutingScopeView.fallbackOnly,
+    enforcementMode: AdaptiveRoutingEnforcementModeView.enforce,
+    optimizationEnabled: true,
+    allowedPathCount: 1,
+    directAllowed: true,
+    proxyAllowed: false,
+    connectionFallbackEnabled: false,
+    maxParallelAttempts: 1,
+  ),
+  adaptiveRoutingMigration: AdaptiveRoutingMigrationPreviewView(
+    state: AdaptiveRoutingMigrationStateView.notRequired,
+    sourceModelVersion: 2,
+    targetModelVersion: 2,
+    currentCanonicalPolicySha256:
+        'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    targetCanonicalPolicySha256:
+        'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    behaviorEquivalent: true,
+  ),
+  availablePaths: [PathRefView(type: 'direct', name: '')],
+  ruleOverlays: const [],
+  decisionCache: const [],
+  observations: const [],
+  observationTotal: 0,
+  metricSamples: const [],
+  metricSampleTotal: 0,
+);
+
+final _customPolicy = _policy.copyWith(strategy: 'manual_order');
+
+final _customRuntime = _runtime.copyWith(
+  runtimePolicy: _customPolicy,
+  routingPolicy: RoutingPolicyBundleView(
+    profileId: 'profile-a',
+    mode: RoutingPolicyModeView.custom,
+    runtimePolicy: _customPolicy,
+    dynamicRulesEnabled: true,
+    policySha256:
+        'sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+    resolvedProfileContentSha256: _profileHash,
+    compatibility: RoutingPolicyCompatibilityView.applicable,
+    issues: const [],
+    migrationState: RoutingPolicyMigrationStateView.adopted,
+  ),
+);
+
+final _runtimeWithoutRoutingPolicy = RuntimeConfigView.fromJson({
+  'profile_id': 'profile-a',
+  'state_version': const {
+    'lineage': 's1:11111111111111111111111111111111',
+    'generation': 7,
+  },
+  'runtime_policy': const {
+    'enabled': true,
+    'strategy': 'balanced',
+    'candidate_paths': [
+      {'type': 'direct'},
+    ],
+  },
+  'available_paths': const [
+    {'type': 'direct'},
+  ],
+});
+
+TunnelStatusView _runningStatus() => TunnelStatusView(
+      lifecycle: const TunnelLifecycleView(
+        state: TunnelLifecycleStateView.running,
+        session: TunnelSessionIdentityView.absent(),
+        artifactApply: TunnelArtifactApplyView.notRequired(),
+      ),
+      runtime: TunnelRuntimeView(
+        transition: const TunnelTransitionView(
+          phase: TunnelTransitionPhaseView.idle,
+        ),
+        monitor: RuntimeMonitorStatusView(
+          connectionState: RuntimeMonitorConnectionStateView.connected,
+          adaptiveRoutePlanRefreshState:
+              AdaptiveRoutePlanRefreshStateView.ready,
+          adaptiveRoutePlan: AdaptiveRoutePlanStatusView(
+            installed: true,
+            profileId: 'profile-a',
+            profileContentSha256: _profileHash,
+            canonicalPolicySha256:
+                'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+            networkContextId: 'network:opaque',
+            generation: 9,
+            planCount: 1,
+            droppedPlanCount: 0,
+            primary: const AdaptiveRoutePathView(
+              type: 'proxy_group',
+              name: 'AUTO',
+            ),
+            secondary: const AdaptiveRoutePathView(type: 'direct', name: ''),
+            confidenceBps: 8000,
+            validUntilUnixMs: DateTime.now().millisecondsSinceEpoch + 60 * 1000,
+            hedgeDelayMs: 350,
+            eligibleCandidateCount: 2,
+            constraintClass: AdaptiveRouteConstraintClassView.fallback,
+            constraintSource: AdaptiveRouteConstraintSourceView.profileFallback,
+            enforcementMode: AdaptiveRouteEnforcementModeView.enforce,
+            reason: AdaptiveRoutePlanReasonView.highestWeightedScore,
+          ),
+        ),
+      ),
+    );
+
+final _catalog = BuiltInPolicyCatalogView(
+  profileId: 'profile-a',
+  profileContentSha256: _profileHash,
+  stateVersion: CoreStateVersionView(
+    lineage: 's1:11111111111111111111111111111111',
+    generation: 7,
+  ),
+  catalogSha256:
+      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+  policies: [
+    BuiltInPolicyResolutionView(
+      ref: const BuiltInPolicyRefView(id: 'smart-balanced-v1', version: 1),
+      displayNameKey: 'policy.smart_balanced.name',
+      descriptionKey: 'policy.smart_balanced.description',
+      iconKey: 'sparkles',
+      displayOrder: 1,
+      compatibility: RoutingPolicyCompatibilityView.applicable,
+      resolved: _bundle('smart-balanced-v1', 'balanced'),
+      issues: const [],
+      requiresProxyPathSelection: false,
+    ),
+    BuiltInPolicyResolutionView(
+      ref: const BuiltInPolicyRefView(id: 'stable-v1', version: 1),
+      displayNameKey: 'policy.stable.name',
+      descriptionKey: 'policy.stable.description',
+      iconKey: 'stable',
+      displayOrder: 2,
+      compatibility: RoutingPolicyCompatibilityView.applicable,
+      resolved: _bundle('stable-v1', 'sticky'),
+      issues: const [],
+      requiresProxyPathSelection: false,
+    ),
+    BuiltInPolicyResolutionView(
+      ref: const BuiltInPolicyRefView(id: 'proxy-first-v1', version: 1),
+      displayNameKey: 'policy.proxy_first.name',
+      descriptionKey: 'policy.proxy_first.description',
+      iconKey: 'proxy_first',
+      displayOrder: 3,
+      compatibility: RoutingPolicyCompatibilityView.needsPathSelection,
+      issues: const [
+        RoutingPolicyIssueView(
+          code: 'routing_policy.proxy_path_required',
+          messageKey: 'policy.issue.proxy_path_required',
+          field: 'selected_proxy_path',
+        ),
+      ],
+      requiresProxyPathSelection: true,
+    ),
+  ],
+);
+
+BuiltInPolicyResolutionView _applicablePolicy(
+  String id,
+  String strategy,
+  int displayOrder,
+) =>
+    BuiltInPolicyResolutionView(
+      ref: BuiltInPolicyRefView(id: id, version: 1),
+      displayNameKey: 'policy.$id.name',
+      descriptionKey: 'policy.$id.description',
+      iconKey: id,
+      displayOrder: displayOrder,
+      compatibility: RoutingPolicyCompatibilityView.applicable,
+      resolved: _bundle(id, strategy),
+      issues: const [],
+      requiresProxyPathSelection: false,
+    );
+
+final _fullCatalog = BuiltInPolicyCatalogView(
+  profileId: 'profile-a',
+  profileContentSha256: _profileHash,
+  stateVersion: CoreStateVersionView(
+    lineage: 's1:11111111111111111111111111111111',
+    generation: 7,
+  ),
+  catalogSha256:
+      'sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+  policies: [
+    _applicablePolicy('smart-balanced-v1', 'balanced', 1),
+    _applicablePolicy('low-latency-v1', 'latency_first', 2),
+    _applicablePolicy('stable-v1', 'sticky', 3),
+    _applicablePolicy('large-transfer-v1', 'bandwidth_first', 4),
+    _applicablePolicy('direct-first-v1', 'manual_order', 5),
+    _applicablePolicy('proxy-first-v1', 'manual_order', 6),
+  ],
+);

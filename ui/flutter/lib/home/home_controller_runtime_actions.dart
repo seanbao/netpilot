@@ -1,0 +1,696 @@
+part of 'home_controller.dart';
+
+extension HomeRuntimeActions on HomeController {
+  void _wireRuntimeCoordinators() {
+    final importedRulesToggle = ImportedRulesToggleCoordinator(
+      applyImportedRules: _bridge.applyImportedRules,
+      loadTunnelStatus: _bridge.tunnelStatus,
+    );
+    _importedRulesToggleAction = ImportedRulesToggleActionCoordinator(
+      toggle: importedRulesToggle,
+    );
+    final runtimeMutation = RuntimeMutationCoordinator(
+      current: () => _workspace,
+      hydrateRuntimeConfig: (profileId) =>
+          _bridge.runtimeConfig(profileId, preview: false),
+      recovery: _runtimeMutationRecovery,
+    );
+    _runtimeMutationAction = RuntimeMutationActionCoordinator(
+      runOperation: (action) => runOperation(action),
+    );
+    _runtimeRuleCommand = RuntimeRuleCommandCoordinator(
+      currentProfile: () => _workspace.profile,
+      runtimeMutation: runtimeMutation,
+      upsertRuntimePolicy: (profileId, policy, {resumeHandle}) =>
+          _bridge.upsertRuntimePolicy(
+        profileId,
+        policy,
+        routingPolicyOwner: _workspace.runtimeConfig?.routingPolicy,
+        resumeHandle: resumeHandle,
+      ),
+      upsertRuleOverlay: _bridge.upsertRuleOverlay,
+      deleteRuleOverlay: _bridge.deleteRuleOverlay,
+      clearDecisionCache: _bridge.clearDecisionCache,
+      restoreDecisionCache: _bridge.restoreDecisionCache,
+      clearRuntimeDiagnostics: _bridge.clearRuntimeDiagnostics,
+    );
+    final diagnosticExport = DiagnosticExportCoordinator(
+      sendHeartbeat: (reason) => _uiSession.sendHeartbeat(reason: reason),
+      loadTunnelStatus: _bridge.tunnelStatus,
+      loadHostDiagnostics: _bridge.hostDiagnostics,
+      loadUiPreferences: _bridge.loadUiPreferences,
+      loadNotificationPermission: _bridge.notificationPermissionStatus,
+      loadRuntimeConfig: _bridge.runtimeConfig,
+      loadProfileDetail: _bridge.getProfileDetail,
+      loadRuntimeObservationSnapshot: _bridge.runtimeObservationSnapshot,
+      loadRuntimeMetricSampleSnapshot: _bridge.runtimeMetricSampleSnapshot,
+      loadRuntimeChangeSnapshot: _bridge.runtimeChangeSnapshot,
+      exportDiagnostics: _bridge.exportDiagnostics,
+    );
+    _diagnosticExportAction = DiagnosticExportActionCoordinator(
+      exportDiagnostics: diagnosticExport.export,
+    );
+    _runtimeRefreshAction = RuntimeRefreshActionCoordinator(
+      refresh: _runtimeRefresh,
+      loadRuntimeConfig: (profileId, {required preview}) =>
+          _bridge.runtimeConfig(profileId, preview: preview),
+      loadRuntimeObservationSnapshot: _bridge.runtimeObservationSnapshot,
+      loadRuntimeMetricSampleSnapshot: _bridge.runtimeMetricSampleSnapshot,
+      loadRuntimeChangeSnapshot: _bridge.runtimeChangeSnapshot,
+      currentEvidenceOwner: () {
+        final profile = _workspace.profile;
+        if (profile == null) {
+          return null;
+        }
+        return currentRuntimeEvidenceOwner(
+          profileId: profile.id,
+          tunnelStatus: _tunnelStatus,
+        );
+      },
+    );
+  }
+
+  Future<void> setSmartRouting(bool value) {
+    if (!_guardTunnelAuthorityMutation()) {
+      return Future<void>.value();
+    }
+    return _importedRulesToggleAction.setSmartRouting(
+      requestedValue: value,
+      currentValue: () => _smartRouting,
+      currentOperation: () => _operation,
+      isActive: () => isActive,
+      applyUpdate: (update) =>
+          _commit(() => _applyImportedRulesToggleUpdate(update)),
+      scheduleNoticeDismiss: _scheduleNoticeDismiss,
+    );
+  }
+
+  Future<void> acknowledgeQuickSettingsHint() async {
+    if (_quickSettingsHintAcknowledged) return;
+    await runOperation(() async {
+      final preferences = await _bridge.acknowledgeQuickSettingsHint();
+      if (!preferences.quickSettingsHintAcknowledged) {
+        throw StateError(
+          'Host did not retain the Quick Settings acknowledgement',
+        );
+      }
+      if (isActive) {
+        _commit(() {
+          _quickSettingsHintAcknowledged = true;
+        });
+      }
+    }, busyPhase: 'acknowledge_quick_settings_hint');
+  }
+
+  Future<void> setSmartRoutingFromAdvanced(
+    bool value, {
+    required HomeCustomPolicyConfirmation confirmCreateCustomPolicy,
+  }) async {
+    if (_smartRouting == value) {
+      return;
+    }
+    final owner = _routingPolicyEditOwner();
+    if (owner != null &&
+        !await _confirmAdvancedPolicyEdit(
+          owner,
+          confirmCreateCustomPolicy: confirmCreateCustomPolicy,
+        )) {
+      return;
+    }
+    if (owner == null || _routingPolicyEditOwnerMatches(owner)) {
+      await setSmartRouting(value);
+      if (owner != null && _smartRouting == value) {
+        await runOperation(() async {
+          if (!_routingPolicyProfileOwnerMatches(owner)) return;
+          final runtime = await _bridge.runtimeConfig(
+            owner.profileId,
+            preview: false,
+          );
+          final routing = runtime.routingPolicy;
+          if (!isActive || !_routingPolicyProfileOwnerMatches(owner)) return;
+          if (routing == null ||
+              !routing.authoritative ||
+              routing.resolvedProfileContentSha256 !=
+                  owner.profileContentSha256 ||
+              routing.dynamicRulesEnabled != value ||
+              owner.mode == RoutingPolicyModeView.builtIn &&
+                  routing.mode != RoutingPolicyModeView.custom) {
+            throw StateError(
+              'advanced dynamic-rules commit did not hydrate its exact routing policy',
+            );
+          }
+          _commit(() {
+            _workspace = _workspace.updateRuntimeConfig(runtime);
+          });
+        }, busyPhase: 'hydrate_advanced_routing_policy');
+      }
+    }
+  }
+
+  Future<void> updateRuntimePolicy(RuntimePolicyView policy) {
+    return _runtimeRuleAction.updatePolicy(
+      policy: policy,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> updateRuntimePolicyFromAdvanced(
+    RuntimePolicyView policy, {
+    required HomeCustomPolicyConfirmation confirmCreateCustomPolicy,
+  }) async {
+    final currentPolicy = _workspace.runtimeConfig?.runtimePolicy;
+    if (currentPolicy != null && runtimePoliciesEqual(currentPolicy, policy)) {
+      return;
+    }
+    final owner = _routingPolicyEditOwner();
+    if (owner != null &&
+        !await _confirmAdvancedPolicyEdit(
+          owner,
+          confirmCreateCustomPolicy: confirmCreateCustomPolicy,
+        )) {
+      return;
+    }
+    if (owner == null || _routingPolicyEditOwnerMatches(owner)) {
+      await updateRuntimePolicy(policy);
+    }
+  }
+
+  _RoutingPolicyEditOwner? _routingPolicyEditOwner() {
+    final profile = _workspace.profile;
+    final policy = _workspace.runtimeConfig?.routingPolicy;
+    if (profile == null || policy == null || !policy.authoritative) {
+      return null;
+    }
+    return (
+      profileId: profile.id,
+      profileContentSha256: profile.contentSha256,
+      policySha256: policy.policySha256,
+      mode: policy.mode,
+    );
+  }
+
+  bool _routingPolicyEditOwnerMatches(_RoutingPolicyEditOwner owner) {
+    final current = _routingPolicyEditOwner();
+    return current != null &&
+        current.profileId == owner.profileId &&
+        current.profileContentSha256 == owner.profileContentSha256 &&
+        current.policySha256 == owner.policySha256 &&
+        current.mode == owner.mode;
+  }
+
+  bool _routingPolicyProfileOwnerMatches(_RoutingPolicyEditOwner owner) {
+    final profile = _workspace.profile;
+    return profile != null &&
+        profile.id == owner.profileId &&
+        profile.contentSha256 == owner.profileContentSha256;
+  }
+
+  Future<bool> _confirmAdvancedPolicyEdit(
+    _RoutingPolicyEditOwner owner, {
+    required HomeCustomPolicyConfirmation confirmCreateCustomPolicy,
+  }) async {
+    if (owner.mode != RoutingPolicyModeView.builtIn) {
+      return _routingPolicyEditOwnerMatches(owner);
+    }
+    if (!await confirmCreateCustomPolicy()) {
+      return false;
+    }
+    return isActive && _routingPolicyEditOwnerMatches(owner);
+  }
+
+  Future<void> refreshBuiltInPolicyCatalog() async {
+    final profile = _workspace.profile;
+    if (profile == null) {
+      _commit(() {
+        _builtInPolicyCatalog = null;
+        _policyCatalogLoading = false;
+        _policyCatalogError = '';
+      });
+      return;
+    }
+    final ownerID = profile.id;
+    final ownerHash = profile.contentSha256;
+    _commit(() {
+      _policyCatalogLoading = true;
+      _policyCatalogError = '';
+    });
+    try {
+      final catalog = await _bridge.listBuiltInPolicies(
+        ownerID,
+        expectedProfileContentSha256: ownerHash,
+        minimumStateVersion: _workspace.runtimeConfig?.stateVersion,
+      );
+      if (!isActive ||
+          _workspace.profile?.id != ownerID ||
+          _workspace.profile?.contentSha256 != ownerHash) {
+        return;
+      }
+      _commit(() {
+        _builtInPolicyCatalog = catalog;
+        _policyCatalogLoading = false;
+        _policyCatalogError = '';
+      });
+    } catch (error) {
+      if (!isActive || _workspace.profile?.id != ownerID) {
+        return;
+      }
+      _commit(() {
+        _policyCatalogLoading = false;
+        _policyCatalogError = error.toString();
+      });
+    }
+  }
+
+  Future<void> selectBuiltInPolicy(
+    BuiltInPolicyResolutionView selection, {
+    PathRefView? selectedProxyPath,
+  }) {
+    final profile = _workspace.profile;
+    if (profile == null) {
+      return Future<void>.value();
+    }
+    final ownerID = profile.id;
+    final ownerHash = profile.contentSha256;
+    return runOperation(() async {
+      var bundle = _workspace.runtimeConfig?.routingPolicy;
+      if (!_routingPolicyBundleMatchesProfile(
+        bundle,
+        profileId: ownerID,
+        profileContentSha256: ownerHash,
+      )) {
+        final refreshed = await _bridge.runtimeConfig(
+          ownerID,
+          preview: false,
+        );
+        if (!isActive ||
+            _workspace.profile?.id != ownerID ||
+            _workspace.profile?.contentSha256 != ownerHash) {
+          return;
+        }
+        bundle = refreshed.routingPolicy;
+        if (refreshed.profileId != ownerID ||
+            !_routingPolicyBundleMatchesProfile(
+              bundle,
+              profileId: ownerID,
+              profileContentSha256: ownerHash,
+            )) {
+          throw StateError('current routing policy is unavailable');
+        }
+        _commit(() {
+          _workspace = _workspace.updateRuntimeConfig(refreshed);
+        });
+      }
+      final ownerPolicyHash = bundle!.policySha256;
+      final commit = await _bridge.selectBuiltInPolicy(
+        ownerID,
+        selection.ref,
+        expectedProfileContentSha256: ownerHash,
+        expectedCurrentPolicySha256: ownerPolicyHash,
+        selectedProxyPath: selectedProxyPath,
+      );
+      _recordRuntimeCommit(commit, ownsOperation: true);
+      final runtime = await _bridge.runtimeConfig(ownerID, preview: false);
+      if (!isActive ||
+          _workspace.profile?.id != ownerID ||
+          _workspace.profile?.contentSha256 != ownerHash) {
+        return;
+      }
+      final routing = runtime.routingPolicy;
+      if (runtime.profileId != ownerID ||
+          !runtime.stateVersion.covers(commit.stateVersion) ||
+          !_routingPolicyBundleMatchesProfile(
+            routing,
+            profileId: ownerID,
+            profileContentSha256: ownerHash,
+          ) ||
+          routing!.mode != RoutingPolicyModeView.builtIn ||
+          routing.builtIn?.id != selection.ref.id ||
+          routing.builtIn?.version != selection.ref.version ||
+          routing.compatibility != RoutingPolicyCompatibilityView.applicable) {
+        throw StateError('selected built-in policy could not be confirmed');
+      }
+      _commit(() {
+        _workspace = _workspace.updateRuntimeConfig(runtime);
+      });
+      await refreshBuiltInPolicyCatalog();
+    }, busyPhase: 'select_builtin_policy');
+  }
+
+  Future<void> migrateAdaptiveRoutingPolicy({
+    required HomeAdaptiveRoutingMigrationConfirmation confirmPreview,
+  }) async {
+    final config = _workspace.runtimeConfig;
+    final preview = config?.adaptiveRoutingMigration;
+    final owner = _routingPolicyEditOwner();
+    if (config == null ||
+        preview == null ||
+        owner == null ||
+        preview.state != AdaptiveRoutingMigrationStateView.previewRequired ||
+        !preview.behaviorEquivalent ||
+        preview.targetBuiltIn == null) {
+      return;
+    }
+    if (!await confirmPreview(preview) ||
+        !isActive ||
+        !_routingPolicyEditOwnerMatches(owner)) {
+      return;
+    }
+    var catalog = _builtInPolicyCatalog;
+    final target = preview.targetBuiltIn!;
+    BuiltInPolicyResolutionView? selection = catalog?.policies
+        .where(
+          (policy) =>
+              policy.ref.id == target.id &&
+              policy.ref.version == target.version,
+        )
+        .firstOrNull;
+    if (selection == null) {
+      await refreshBuiltInPolicyCatalog();
+      if (!isActive || !_routingPolicyEditOwnerMatches(owner)) return;
+      catalog = _builtInPolicyCatalog;
+      selection = catalog?.policies
+          .where(
+            (policy) =>
+                policy.ref.id == target.id &&
+                policy.ref.version == target.version,
+          )
+          .firstOrNull;
+    }
+    if (selection == null) {
+      throw StateError('adaptive routing migration target is unavailable');
+    }
+    final currentPreview = _workspace.runtimeConfig?.adaptiveRoutingMigration;
+    if (currentPreview == null ||
+        currentPreview.state !=
+            AdaptiveRoutingMigrationStateView.previewRequired ||
+        currentPreview.sourceModelVersion != preview.sourceModelVersion ||
+        currentPreview.targetModelVersion != preview.targetModelVersion ||
+        currentPreview.currentCanonicalPolicySha256 !=
+            preview.currentCanonicalPolicySha256 ||
+        currentPreview.targetCanonicalPolicySha256 !=
+            preview.targetCanonicalPolicySha256) {
+      return;
+    }
+    await selectBuiltInPolicy(
+      selection,
+      selectedProxyPath: preview.selectedProxyPath,
+    );
+  }
+
+  bool _routingPolicyBundleMatchesProfile(
+    RoutingPolicyBundleView? bundle, {
+    required String profileId,
+    required String profileContentSha256,
+  }) =>
+      bundle != null &&
+      bundle.authoritative &&
+      bundle.profileId == profileId &&
+      bundle.resolvedProfileContentSha256 == profileContentSha256;
+
+  Future<void> addRuleOverlay(RuleOverlayDraft draft) {
+    return _runtimeRuleAction.addRuleOverlay(
+      draft: draft,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> reviewAndEditRuleOverlay(
+    RuleOverlayView rule, {
+    required HomeRuleEditor editRule,
+  }) {
+    return _runtimeRuleAction.reviewAndEditRuleOverlay(
+      rule: rule,
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      isActive: () => isActive,
+      editRule: editRule,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> reviewAndAddRuleOverlay(
+    RuleOverlayDraft draft, {
+    required HomeRuleDraftEditor editRule,
+  }) {
+    return _runtimeRuleAction.reviewAndAddRuleOverlay(
+      draft: draft,
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      isActive: () => isActive,
+      editRule: editRule,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> deleteRuleOverlay(
+    RuleOverlayView rule, {
+    required Future<bool> Function() confirmDelete,
+  }) {
+    return _runtimeRuleAction.deleteRuleOverlay(
+      rule: rule,
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      isActive: () => isActive,
+      confirmDelete: confirmDelete,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> clearDecisionCache({
+    required Future<bool> Function() confirmClear,
+  }) {
+    return _runtimeRuleAction.clearDecisionCache(
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      isActive: () => isActive,
+      confirmClear: confirmClear,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> clearDecisionCacheEntry(DecisionCacheView cache) {
+    return _runtimeRuleAction.clearDecisionCacheEntry(
+      cache: cache,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> restoreDecisionCache(RuntimeChangeView change) {
+    return _runtimeRuleAction.restoreDecisionCache(
+      change: change,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> clearRuntimeDiagnostics({
+    required Future<bool> Function() confirmClear,
+  }) {
+    return _runtimeRuleAction.clearRuntimeDiagnostics(
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      isActive: () => isActive,
+      confirmClear: confirmClear,
+      commands: _runtimeRuleCommand,
+      saveMutation: _saveRuntimeConfigChange,
+    );
+  }
+
+  Future<void> _saveRuntimeConfigChange(
+    RuntimeConfigMutationAction action,
+  ) {
+    if (!_guardTunnelAuthorityMutation()) {
+      return Future<void>.value();
+    }
+    return _runtimeMutationAction.save(
+      action: action,
+      isActive: () => isActive,
+      currentWorkspace: () => _workspace,
+      currentOperation: () => _operation,
+      applyCommit: _recordRuntimeCommit,
+      applyUpdate: (update) => _commit(() {
+        _workspace = update.workspace;
+        _applyRuntimeMutationUiUpdate(update.uiUpdate);
+      }),
+      scheduleNoticeDismiss: _scheduleNoticeDismiss,
+    );
+  }
+
+  Future<void> exportDiagnostics({
+    required DiagnosticExportEvidenceLevel evidenceLevel,
+  }) {
+    final workspaceSnapshot = _workspace;
+    final profileSnapshot = workspaceSnapshot.profile;
+    final pathProbeResultSnapshot = workspaceSnapshot.pathProbeResult;
+    final smartRoutingSnapshot = _smartRouting;
+    final editorSnapshot = _profileEditor;
+    final compiledPreview = workspaceSnapshot.compiledPreview;
+    final compiledPreviewCandidate = compiledPreview.hasPreview
+        ? DiagnosticFlutterCompiledPreviewCandidateV1(
+            preview: compiledPreview,
+            editorCanPreview: editorSnapshot.canPreview,
+            editorContentSha256: editorSnapshot.contentSha256,
+            editorSourceName: _currentSourceName(),
+            editorProfileId: editorSnapshot.profileId.isEmpty
+                ? null
+                : editorSnapshot.profileId,
+            editorBaseContentSha256: editorSnapshot.baseContentSha256.isEmpty
+                ? null
+                : editorSnapshot.baseContentSha256,
+            smartRouting: smartRoutingSnapshot,
+          )
+        : null;
+    final startupSelfTestStateSnapshot = _startupSelfTestSnapshot;
+    final startupSelfTestCandidate =
+        DiagnosticFlutterStartupSelfTestCandidateV1(
+      outcome: startupSelfTestStateSnapshot.outcome,
+      error: startupSelfTestStateSnapshot.error,
+      attemptCount: startupSelfTestStateSnapshot.attemptCount,
+      owner: startupSelfTestStateSnapshot.owner,
+    );
+
+    return _diagnosticExportAction.export(
+      isExportInProgress: () => _exportDiagnosticsInProgress,
+      cancelNoticeDismiss: _operationCoordinator.cancelNoticeDismiss,
+      currentOperation: () => _operation,
+      currentProfile: () => profileSnapshot,
+      currentPathProbeResult: () => pathProbeResultSnapshot,
+      currentCompiledPreview: () => compiledPreviewCandidate,
+      currentStartupSelfTest: () => startupSelfTestCandidate,
+      evidenceLevel: evidenceLevel,
+      buildReport: (capture) {
+        return buildDiagnosticReport(
+          DiagnosticReportInput(
+            renderContext: capture.reportRenderContext,
+            status: capture.tunnelStatus,
+            hostDiagnostics: capture.hostDiagnostics,
+            profile: capture.profileSnapshot,
+            runtimeConfig: capture.runtimeConfigSnapshot,
+            pathProbeResult: capture.pathProbeResultSnapshot,
+            smartRouting: capture.hostPreferencesSnapshot?.smartRouting,
+            compiledWarnings:
+                capture.compiledPreviewSnapshot?.warnings ?? const [],
+            compiledRuntimeRules:
+                capture.compiledPreviewSnapshot?.runtimeRules ?? const [],
+            compiledConfigHash:
+                capture.compiledPreviewSnapshot?.configHash ?? '',
+            notificationPermission:
+                capture.notificationPermissionSnapshot?.toView(),
+            startupSelfTestOutcome: capture.startupSelfTestSnapshot?.outcome,
+            startupSelfTestError: capture.startupSelfTestSnapshot?.error ?? '',
+            startupSelfTestAttemptCount:
+                capture.startupSelfTestSnapshot?.attemptCount ?? 0,
+          ),
+        );
+      },
+      maxObservations: _runtimeExportObservationLimit,
+      maxMetricSamples: _runtimeExportMetricSampleLimit,
+      isActive: () => isActive,
+      applyStart: (update) => _commit(() {
+        _exportDiagnosticsInProgress = update.exportInProgress;
+        _operation = update.operation;
+      }),
+      applyResult: (update) => _commit(() {
+        // Diagnostic export owns a bounded multi-authority capture, not a live
+        // workspace refresh. Publishing it here could overwrite a newer
+        // same-profile tunnel session after the OP214 Host bracket completed.
+        _exportDiagnosticsInProgress = update.uiUpdate.exportInProgress;
+        _operation = update.uiUpdate.operation;
+      }),
+      applyFinished: (update) => _commit(() {
+        _exportDiagnosticsInProgress = update.exportInProgress;
+        _operation = update.operation;
+      }),
+      scheduleNoticeDismiss: _scheduleNoticeDismiss,
+      notifyExportEnd: () =>
+          unawaited(_uiSession.sendHeartbeat(reason: 'export_end')),
+    );
+  }
+
+  Future<void> openAppSettings() => _openPlatformSettings(
+        PlatformSettingsAction.appSettings,
+        _bridge.openAppSettings,
+      );
+
+  Future<void> openBatteryOptimizationSettings() => _openPlatformSettings(
+        PlatformSettingsAction.batteryOptimization,
+        _bridge.openBatteryOptimizationSettings,
+      );
+
+  Future<void> _openPlatformSettings(
+    PlatformSettingsAction action,
+    Future<void> Function() openSettings,
+  ) {
+    return _platformSettingsAction.open(
+      action: action,
+      openSettings: openSettings,
+      currentOperation: () => _operation,
+      isActive: () => isActive,
+      applyUpdate: (update) => _commit(() => _operation = update.operation),
+      scheduleNoticeDismiss: _scheduleNoticeDismiss,
+    );
+  }
+
+  Future<void> refreshRuntimeData({bool force = false, bool full = false}) {
+    final effectiveFull = full || _tabIndex == _homeDiagnosticsTabIndex;
+    return _runtimeRefreshAction.refresh(
+      force: force,
+      full: effectiveFull,
+      currentProfile: () => _workspace.profile,
+      lifecycleState: () => _lifecycleState,
+      tabIndex: () => _tabIndex,
+      tunnelState: () => _tunnelStatus.lifecycle.state,
+      isActive: () => isActive,
+      currentWorkspace: () => _workspace,
+      currentOperation: () => _operation,
+      applyWorkspace: (workspace, refreshedAt) => _commit(() {
+        _workspace = workspace;
+        _runtimeConfigRefreshedAt = refreshedAt;
+      }),
+      applyOperation: (operation) => _commit(() => _operation = operation),
+      notifyUi: _notify,
+    );
+  }
+
+  void _applyRuntimeMutationUiUpdate(RuntimeMutationUiUpdate update) {
+    final tunnelAction = update.tunnelAction;
+    if (tunnelAction != null) {
+      _applyTunnelActionState(tunnelAction);
+    }
+    final notice = update.notice;
+    if (notice != null) {
+      final next = _operation.showNotice(notice);
+      if (notice.kind == UiMessageKind.runtimeApplyCommitted) {
+        _claimRuntimeApplyOperation(next);
+      } else {
+        _operation = next;
+      }
+    }
+  }
+
+  void _applyImportedRulesToggleUpdate(ImportedRulesToggleUiUpdate update) {
+    if (_workspace.compiledPreview.hasPreview &&
+        _workspace.compiledPreview.smartRouting != update.smartRouting) {
+      _workspace = _workspace.clearCompiledPreview();
+    }
+    _smartRouting = update.smartRouting;
+    _operation = update.operation;
+    final runtimeMutation = update.runtimeMutation;
+    if (runtimeMutation != null) {
+      _applyRuntimeMutationUiUpdate(runtimeMutation);
+    }
+  }
+
+  void _scheduleNoticeDismiss() {
+    _operationCoordinator.scheduleNoticeDismiss(
+      onDismissed: (operation) => _commit(() => _operation = operation),
+    );
+  }
+}
