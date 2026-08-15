@@ -1,0 +1,185 @@
+package app.netpilot.android
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.MotionEvent
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class MainActivity : FlutterActivity() {
+    private val composition by lazy { AndroidMainActivityComposition.create(this) }
+    private val firstFlutterUi = CountDownLatch(1)
+    private var vpnPermissionGeneration: Long? = null
+    private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Only an in-memory generation exists before the framework callback chain. A restored
+        // result can be buffered during super.onCreate, but process/Store bootstrap cannot begin
+        // until frameworkCreated is called after super returns.
+        val framework = AndroidFrameworkActivityVpnPermissionLauncher(this)
+        val generation = composition.vpnPermissionLifecycle.created(
+            launcher = framework,
+            permissionObserver = AndroidActivityVpnPermissionGrantObserver(
+                framework::observeGrant,
+            ),
+        )
+        vpnPermissionGeneration = generation
+        try {
+            // Attach before FlutterActivity may configure the engine and accept the first binary
+            // exchange. The session is not resumed yet, so an early Activity launch fails closed
+            // with a complete broker receipt instead of creating an orphan pending request.
+            activityRequestLifecycle = AndroidNetpilotActivityRequestProcessRuntime.attachActivity(this)
+            super.onCreate(savedInstanceState)
+            composition.vpnPermissionLifecycle.frameworkCreated(generation)
+        } catch (failure: Throwable) {
+            activityRequestLifecycle?.detach()
+            activityRequestLifecycle = null
+            composition.vpnPermissionLifecycle.destroyed(generation)
+            vpnPermissionGeneration = null
+            composition.abortCreate()
+            throw failure
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityRequestLifecycle?.onResume()
+        val generation = vpnPermissionGeneration ?: return
+        // The lifecycle worker first proves that an exact durable request is awaiting a callback.
+        // Only that branch may hand one VpnService.prepare observation back to this main thread.
+        composition.vpnPermissionLifecycle.resumed(generation)
+    }
+
+    override fun onPause() {
+        // Close the synchronous launch gate before the Android framework pauses this Activity.
+        activityRequestLifecycle?.onPause()
+        vpnPermissionGeneration?.let(composition.vpnPermissionLifecycle::paused)
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        composition.recordMotionAction(event.actionMasked)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        composition.configureControlV1(
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        firstFlutterUi.countDown()
+    }
+
+    /** Connected-test readiness boundary; it never blocks the Android or Flutter main thread. */
+    internal fun awaitFirstFlutterUi(timeoutMs: Long): Boolean =
+        firstFlutterUi.await(timeoutMs, TimeUnit.MILLISECONDS)
+
+    override fun onDestroy() {
+        composition.beginDestroy()
+        activityRequestLifecycle?.detach()
+        activityRequestLifecycle = null
+        vpnPermissionGeneration?.let(composition.vpnPermissionLifecycle::destroyed)
+        vpnPermissionGeneration = null
+        // Preserve already-enqueued detach behind any in-flight bootstrap; reject later work.
+        composition.close()
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            activityRequestLifecycle?.onRequestPermissionsResult(
+                requestCode,
+                grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Android framework; FlutterActivity still supports this callback.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AndroidHostVpnPermissionPolicy.manages(requestCode)) {
+            captureDurableVpnPermissionResult(
+                requestCode = requestCode,
+                granted = resultCode == Activity.RESULT_OK,
+            )
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == AndroidActivityRequestFrameworkLauncher.DIAGNOSTICS_EXPORT_REQUEST_CODE) {
+            val destination = data?.data
+            when (
+                val callback = activityRequestLifecycle?.onDiagnosticsExportActivityResult(
+                    requestCode = requestCode,
+                    successful = resultCode == Activity.RESULT_OK,
+                    destinationURI = destination?.toString(),
+                )
+            ) {
+                is AndroidDiagnosticsExportWriteClaimResult.Claimed -> {
+                    if (destination != null) {
+                        AndroidNetpilotActivityRequestProcessRuntime.submitDiagnosticsExportWrite(
+                            context = applicationContext,
+                            destination = destination,
+                            claim = callback.claim,
+                        )
+                    }
+                }
+                is AndroidDiagnosticsExportWriteClaimResult.Rejected,
+                is AndroidDiagnosticsExportWriteClaimResult.Terminalized,
+                null,
+                -> Unit
+            }
+            return
+        }
+        if (requestCode == AndroidActivityRequestFrameworkLauncher.PROFILE_FILE_REQUEST_CODE) {
+            val source = data?.data
+            when (
+                val callback = activityRequestLifecycle?.onProfileFileActivityResult(
+                    requestCode = requestCode,
+                    successful = resultCode == Activity.RESULT_OK,
+                    sourceURI = source?.toString(),
+                )
+            ) {
+                is AndroidProfileFileReadClaimResult.Claimed -> {
+                    if (source != null) {
+                        AndroidNetpilotActivityRequestProcessRuntime.submitProfileFileRead(
+                            context = applicationContext,
+                            source = source,
+                            claim = callback.claim,
+                        )
+                    }
+                }
+                is AndroidProfileFileReadClaimResult.Rejected,
+                is AndroidProfileFileReadClaimResult.Terminalized,
+                null,
+                -> Unit
+            }
+            return
+        }
+    }
+
+    private fun captureDurableVpnPermissionResult(
+        requestCode: Int,
+        granted: Boolean,
+    ) {
+        val generation = vpnPermissionGeneration
+        val admission = if (generation == null) {
+            AndroidPlatformActivityVpnPermissionCallbackAdmission.RejectedStaleLifecycle
+        } else {
+            composition.vpnPermissionLifecycle.captureCallback(generation, requestCode, granted)
+        }
+        composition.frameworkEvents.present(admission)
+    }
+}
