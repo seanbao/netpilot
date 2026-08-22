@@ -41,6 +41,9 @@ DIAGNOSTICS_PAGE_RELATIVE = Path(
 RUNTIME_OBSERVATIONS_PANEL_RELATIVE = Path(
     "ui/flutter/lib/diagnostics/runtime_observations_panel.dart"
 )
+RUNTIME_OBSERVATION_MODEL_RELATIVE = Path(
+    "ui/flutter/lib/diagnostics/runtime_observation_panel_model.dart"
+)
 APP_STRINGS_RELATIVE = Path("ui/flutter/lib/app_strings.dart")
 DIAGNOSTIC_EXPORT_RELATIVE = Path(
     "ui/flutter/lib/diagnostics/diagnostic_export.dart"
@@ -582,6 +585,89 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             completed.stderr,
         )
 
+    def test_rejects_disconnected_observation_titles_and_resolved_route_details(self) -> None:
+        mutations = (
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "final title = observation.host.isNotEmpty\n        ? observation.host",
+                "final title = observation.host.isNotEmpty\n        ? observation.destination",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "label: ([title, ...details]).join('\\n')",
+                "label: ([...details, title]).join('\\n')",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "subtitle: Text(details.join(' · '))",
+                "subtitle: Text(observation.outbound)",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "final resolvedPathHops = runtimeResolvedPathHops(observation);",
+                "final resolvedPathHops = observation.chain;",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "if (resolvedPathHops.isNotEmpty)",
+                "if (observation.chain.isNotEmpty)",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "${t.connectionChain}: ${resolvedPathHops.join(' → ')}",
+                "${t.connectionChain}: ${observation.chain.join(' → ')}",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATION_MODEL_RELATIVE,
+                "final reversedChain = observation.chain.reversed",
+                "final reversedChain = observation.chain",
+                "resolved route direction and duplicate boundary",
+            ),
+            (
+                RUNTIME_OBSERVATION_MODEL_RELATIVE,
+                "hops.last.toLowerCase() == normalized.toLowerCase()",
+                "hops.last.toLowerCase() != normalized.toLowerCase()",
+                "resolved route direction and duplicate boundary",
+            ),
+            (
+                RUNTIME_OBSERVATION_MODEL_RELATIVE,
+                "reversedChain.first.toLowerCase() !=",
+                "reversedChain.first.toLowerCase() ==",
+                "resolved route direction and duplicate boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "final host = observation.host.trim();",
+                "final host = observation.chain.join(' → ');",
+                "result-derived atomic host semantics",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "final filterResultsHostLabel =\n"
+                "        _runtimeObservationHostsSemanticsLabel(observations);",
+                "final filterResultsHostLabel = _filterText;",
+                "result-derived atomic host semantics",
+            ),
+        )
+        for relative, original, replacement, expected in mutations:
+            with self.subTest(relative=relative, original=original):
+                _, repo = self._copied_repo()
+                path = repo / relative
+                source = path.read_text(encoding="utf-8")
+                self.assertIn(original, source)
+                path.write_text(source.replace(original, replacement, 1), encoding="utf-8")
+
+                completed = self._run(repo)
+
+                self.assertEqual(2, completed.returncode)
+                self.assertIn(expected, completed.stderr)
+
     def _copied_repo(self) -> tuple[tempfile.TemporaryDirectory[str], Path]:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -599,6 +685,7 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             FIXTURE_DOCUMENTS_RELATIVE,
             DIAGNOSTICS_PAGE_RELATIVE,
             RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+            RUNTIME_OBSERVATION_MODEL_RELATIVE,
             APP_STRINGS_RELATIVE,
             DIAGNOSTIC_EXPORT_RELATIVE,
             DEBUG_MANIFEST_RELATIVE,
@@ -1814,12 +1901,191 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                     completed.stderr,
                 )
 
+    def test_diagnostics_refresh_clickable_waits_bind_exact_scroll_owner(self) -> None:
+        source = (ROOT / TEST_RELATIVE).read_text(encoding="utf-8")
+        refresh = source.split(
+            "private fun refreshDiagnosticsAndRequireDomains(", 1
+        )[1].split("private fun setDiagnosticsRuntimeFilterDomain(", 1)[0]
+        waits = refresh.split("awaitFlutterIdentifierClickable(")[1:]
+
+        self.assertEqual(2, len(waits))
+        for index, wait in enumerate(waits):
+            with self.subTest(wait=index):
+                arguments = wait.split("\n        )", 1)[0]
+                self.assertIn(
+                    "scrollSemanticsID = DIAGNOSTICS_SCROLL_ID", arguments
+                )
+
+    def _assert_rejects_journey_method_mutation(
+        self,
+        signature: str,
+        next_signature: str,
+        original: str,
+        replacement: str,
+        expected_error: str,
+    ) -> None:
+        _, repo = self._copied_repo()
+        test = repo / TEST_RELATIVE
+        source = test.read_text(encoding="utf-8")
+        prefix, remainder = source.split(signature, 1)
+        method, suffix = remainder.split(next_signature, 1)
+        self.assertIn(original, method)
+        test.write_text(
+            prefix + signature + method.replace(original, replacement, 1)
+            + next_signature + suffix,
+            encoding="utf-8",
+        )
+
+        completed = self._run(repo)
+
+        self.assertEqual(2, completed.returncode, completed.stdout)
+        self.assertIn(expected_error, completed.stderr)
+
+    def test_rejects_clickable_wait_identity_and_error_guard_mutations(self) -> None:
+        mutations = (
+            ("expectedPackage = requiredRootPackage", "expectedPackage = null"),
+            ("if (terminalErrorSemanticsID != null)", "if (false)"),
+            ("if (terminalErrors.size > 1)", "if (false)"),
+            (
+                "terminalErrors.singleOrNull()?.let { terminalError ->",
+                "terminalErrors.firstOrNull()?.let { terminalError ->",
+            ),
+            ("if (matches.size > 1)", "if (false)"),
+            ("val match = matches.singleOrNull()", "val match = matches.firstOrNull()"),
+            ("if (actions.size > 1)", "if (false)"),
+            ("if (actions.size == 1) return", "if (actions.isNotEmpty()) return"),
+        )
+        for original, replacement in mutations:
+            with self.subTest(original=original):
+                self._assert_rejects_journey_method_mutation(
+                    "private fun awaitFlutterIdentifierClickable(",
+                    "private fun awaitFlutterSubtreeText(",
+                    original,
+                    replacement,
+                    "exact scroll owner clickable wait",
+                )
+
+    def test_rejects_each_diagnostics_refresh_wait_scroll_binding_mutation(self) -> None:
+        source = (ROOT / TEST_RELATIVE).read_text(encoding="utf-8")
+        signature = "private fun refreshDiagnosticsAndRequireDomains("
+        next_signature = "private fun setDiagnosticsRuntimeFilterDomain("
+        refresh = source.split(signature, 1)[1].split(next_signature, 1)[0]
+        waits = refresh.split("awaitFlutterIdentifierClickable(")[1:]
+        self.assertEqual(2, len(waits))
+        for index, wait in enumerate(waits):
+            original = "awaitFlutterIdentifierClickable(" + wait.split(
+                "\n        )", 1
+            )[0] + "\n        )"
+            for replacement in (
+                "scrollSemanticsID = CONFIG_SCROLL_ID",
+                "scrollSemanticsID = null",
+                "unusedScrollSemanticsID = DIAGNOSTICS_SCROLL_ID",
+            ):
+                with self.subTest(wait=index, replacement=replacement):
+                    self._assert_rejects_journey_method_mutation(
+                        signature,
+                    next_signature,
+                    original,
+                    original.replace(
+                        "scrollSemanticsID = DIAGNOSTICS_SCROLL_ID", replacement
+                    ),
+                        "runtime diagnostics clickable wait must bind its exact scroll owner",
+                    )
+
+    def test_rejects_clickable_wait_scroll_scope_and_budget_mutations(self) -> None:
+        mutations = (
+            (
+                "require(scrollSemanticsID == null || scrollSemanticsID == DIAGNOSTICS_SCROLL_ID)",
+                "require(true)",
+            ),
+            (
+                "AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id",
+                "AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS",
+            ),
+            (
+                "if (scrollSemanticsID != null) {\n                        match.performAction(",
+                "if (true) {\n                        match.performAction(",
+            ),
+            (
+                "} else if (\n                    scrollSemanticsID != null &&",
+                "}\n                if (scrollSemanticsID != null &&",
+            ),
+            (
+                "scrollAttempts < MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS",
+                "scrollAttempts <= MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS",
+            ),
+            (
+                "lastScrollState = scrollExactDiagnosticsPage(",
+                "lastScrollState = scrollUnauditedPage(",
+            ),
+            ("attempt = scrollAttempts", "attempt = 0"),
+            (
+                "initialDirection = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD",
+                "initialDirection = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD",
+            ),
+            ("scrollAttempts += 1", "scrollAttempts += 0"),
+            (
+                "lastScrollState = scrollExactDiagnosticsPage(",
+                "scrollOne(root, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)\n"
+                "                    lastScrollState = scrollExactDiagnosticsPage(",
+            ),
+            (
+                "val deadline = SystemClock.elapsedRealtime() + FLUTTER_CONTROL_TIMEOUT_MS",
+                "val deadline = SystemClock.elapsedRealtime() + FLUTTER_CONTROL_TIMEOUT_MS * 2",
+            ),
+        )
+        for original, replacement in mutations:
+            with self.subTest(original=original):
+                self._assert_rejects_journey_method_mutation(
+                    "private fun awaitFlutterIdentifierClickable(",
+                    "private fun awaitFlutterSubtreeText(",
+                    original,
+                    replacement,
+                    "exact scroll owner clickable wait",
+                )
+
+    def test_rejects_exact_diagnostics_scroll_owner_fallback_mutations(self) -> None:
+        mutations = (
+            (
+                "findNodesByViewID(root, DIAGNOSTICS_SCROLL_ID)",
+                "findNodesByViewID(root, CONFIG_SCROLL_ID)",
+            ),
+            ("if (scrollNodes.size > 1)", "if (false)"),
+            (
+                "val scrollOwner = scrollNodes.singleOrNull()",
+                "val scrollOwner = scrollNodes.firstOrNull()",
+            ),
+            ('?: return "exact diagnostics scroll owner missing"', "?: root"),
+            (
+                "val actionOwner = allNodes(scrollOwner)",
+                "val actionOwner = allNodes(root)",
+            ),
+            (
+                "val actionOwner = allNodes(scrollOwner)",
+                "scrollOne(root, direction)\n"
+                "        val actionOwner = allNodes(scrollOwner)",
+            ),
+        )
+        for original, replacement in mutations:
+            with self.subTest(original=original):
+                self._assert_rejects_journey_method_mutation(
+                    "private fun scrollExactDiagnosticsPage(",
+                    "private fun throwIfFlutterTerminalOperationError(",
+                    original,
+                    replacement,
+                    (
+                        "runtime diagnostics atomic result acceptance"
+                        if "scrollOne(" in replacement
+                        else "runtime diagnostics exact bounded viewport scroll acceptance"
+                    ),
+                )
+
     def test_rejects_diagnostics_scroll_mutations(self) -> None:
         source_mutations = (
             (
                 "scrollSemanticsID = DIAGNOSTICS_SCROLL_ID",
                 "scrollSemanticsID = CONFIG_SCROLL_ID",
-                "must use its exact scroll owner only to reveal the panel",
+                "must use its exact scroll owner to reveal the panel",
             ),
             (
                 '"runtime connection refresh after explicit refresh"',
@@ -2010,6 +2276,17 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         )
         for original, replacement, expected_error in source_mutations:
             with self.subTest(original=original):
+                if original == (
+                    "initialDirection = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD"
+                ):
+                    self._assert_rejects_journey_method_mutation(
+                        "private fun setDiagnosticsRuntimeFilterText(",
+                        "private fun awaitDiagnosticsFilteredDomainResult(",
+                        original,
+                        replacement,
+                        expected_error,
+                    )
+                    continue
                 _, repo = self._copied_repo()
                 test = repo / TEST_RELATIVE
                 source = test.read_text(encoding="utf-8")

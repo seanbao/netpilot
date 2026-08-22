@@ -48,6 +48,7 @@ type RoutePlanSnapshotStatus struct {
 	ProfileID                string                         `json:"profile_id"`
 	ProfileContentSHA256     string                         `json:"profile_content_sha256"`
 	SourcePlanCount          uint32                         `json:"source_plan_count"`
+	ValidUntilUnixMS         int64                          `json:"valid_until_unix_ms"`
 }
 
 type RoutePlanSnapshotPathStatus struct {
@@ -123,6 +124,7 @@ func RoutePlanSnapshotStatusJSON() (string, error) {
 		ProfileID:                snapshot.ProfileIdentity.ID,
 		ProfileContentSHA256:     snapshot.ProfileIdentity.ContentSHA256,
 		SourcePlanCount:          snapshot.SourcePlanCount,
+		ValidUntilUnixMS:         routePlanSnapshotValidUntil(snapshot),
 	}
 	payload, err := json.Marshal(status)
 	if err != nil {
@@ -163,12 +165,19 @@ func ClearRoutePlanSnapshot() {
 }
 
 func installRoutePlanSnapshot(encoded string) (RoutePlanSnapshotInstallReceipt, error) {
+	return installRoutePlanSnapshotAt(encoded, time.Now().UnixMilli())
+}
+
+func installRoutePlanSnapshotAt(encoded string, nowUnixMS int64) (RoutePlanSnapshotInstallReceipt, error) {
 	snapshot, err := routing.ParseCanonicalRoutePlanSnapshot([]byte(encoded))
 	if err != nil {
 		return RoutePlanSnapshotInstallReceipt{}, fmt.Errorf("parse RoutePlanSnapshot: %w", err)
 	}
 	routePlanSnapshotInstallMu.Lock()
 	defer routePlanSnapshotInstallMu.Unlock()
+	if nowUnixMS <= 0 || routePlanSnapshotValidUntil(snapshot) <= nowUnixMS {
+		return RoutePlanSnapshotInstallReceipt{}, ErrRoutePlanSnapshotStale
+	}
 	current := installedRoutePlanSnapshot.Load()
 	if current != nil {
 		installed := current.snapshot
@@ -177,10 +186,15 @@ func installRoutePlanSnapshot(encoded string) (RoutePlanSnapshotInstallReceipt, 
 		case order < 0:
 			return RoutePlanSnapshotInstallReceipt{}, ErrRoutePlanSnapshotStale
 		case order == 0:
-			if snapshot.ContentSHA256 != installed.ContentSHA256 {
+			if snapshot.ContentSHA256 == installed.ContentSHA256 {
+				return routePlanSnapshotReceipt(snapshot, RoutePlanSnapshotIdempotent), nil
+			}
+			// Time may expire evidence without changing Core's committed state.
+			// Permit only an expired snapshot's renewal under the exact authority;
+			// a still-live same-generation mutation remains a conflict.
+			if routePlanSnapshotValidUntil(installed) > nowUnixMS || !sameRoutePlanSnapshotAuthority(snapshot, installed) {
 				return RoutePlanSnapshotInstallReceipt{}, ErrRoutePlanSnapshotConflict
 			}
-			return routePlanSnapshotReceipt(snapshot, RoutePlanSnapshotIdempotent), nil
 		case snapshot.ProfileIdentity != installed.ProfileIdentity ||
 			snapshot.GraphGeneration != installed.GraphGeneration ||
 			snapshot.GraphSHA256 != installed.GraphSHA256:
@@ -201,6 +215,22 @@ func installRoutePlanSnapshot(encoded string) (RoutePlanSnapshotInstallReceipt, 
 		snapshot:             snapshot,
 	})
 	return routePlanSnapshotReceipt(snapshot, RoutePlanSnapshotInstalled), nil
+}
+
+func routePlanSnapshotValidUntil(snapshot routing.RoutePlanSnapshot) int64 {
+	deadline := snapshot.DefaultEntry.Plan.ValidUntilUnixMS
+	for _, entry := range snapshot.Entries {
+		deadline = min(deadline, entry.Plan.ValidUntilUnixMS)
+	}
+	return deadline
+}
+
+func sameRoutePlanSnapshotAuthority(left routing.RoutePlanSnapshot, right routing.RoutePlanSnapshot) bool {
+	return left.ProfileIdentity == right.ProfileIdentity &&
+		left.GraphGeneration == right.GraphGeneration && left.GraphSHA256 == right.GraphSHA256 &&
+		left.PolicySHA256 == right.PolicySHA256 && left.NetworkContextID == right.NetworkContextID &&
+		left.AndroidNetworkGeneration == right.AndroidNetworkGeneration &&
+		left.NetworkGeneration == right.NetworkGeneration && left.Generation == right.Generation
 }
 
 func selectInstalledRoutePlan(resolution tunnel.RouteResolution) tunnel.RouteResolutionSelection {

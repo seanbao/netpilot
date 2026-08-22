@@ -19,6 +19,7 @@ enum UiMessageKind {
   startupSettlementTimeout,
   sampleProfileLoaded,
   profileSwitchBlocked,
+  ruleReviewExpired,
   bridgeError,
   rawText,
 }
@@ -75,6 +76,8 @@ class UiMessage {
         return t.sampleProfileLoaded;
       case UiMessageKind.profileSwitchBlocked:
         return t.profileSwitchBlocked;
+      case UiMessageKind.ruleReviewExpired:
+        return t.ruleReviewExpired;
       case UiMessageKind.bridgeError:
         return t.errorMessage(detail);
       case UiMessageKind.rawText:

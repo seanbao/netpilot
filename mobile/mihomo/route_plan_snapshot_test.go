@@ -297,6 +297,19 @@ func mobileRoutePlanSnapshotWithNetwork(
 	networkGeneration uint64,
 ) routing.RoutePlanSnapshot {
 	t.Helper()
+	return mobileRoutePlanSnapshotWithNetworkAt(t, profileID, generation, contextID, androidNetworkGeneration, networkGeneration, time.Now().UnixMilli())
+}
+
+func mobileRoutePlanSnapshotWithNetworkAt(
+	t *testing.T,
+	profileID string,
+	generation uint64,
+	contextID string,
+	androidNetworkGeneration uint64,
+	networkGeneration uint64,
+	nowUnixMS int64,
+) routing.RoutePlanSnapshot {
+	t.Helper()
 	profileHash := fmt.Sprintf("sha256:%064x", len(profileID)+100)
 	profile := &model.Profile{
 		ID:            profileID,
@@ -356,7 +369,7 @@ func mobileRoutePlanSnapshotWithNetwork(
 		Flow:           routing.FlowContext{MatchKey: routing.RouteMatchKey{Kind: "MATCH"}},
 		Health:         routing.PathHealthSnapshot{ContextID: contextID},
 		Network:        network,
-		NowUnixMS:      time.Now().UnixMilli(),
+		NowUnixMS:      nowUnixMS,
 		PlanGeneration: generation,
 		Prepared:       prepared,
 	})
@@ -475,3 +488,41 @@ func mobileSelectorSnapshot(
 
 var _ func(string) (string, error) = InstallRoutePlanSnapshotJSON
 var _ func() (string, error) = RoutePlanSnapshotStatusJSON
+
+func TestRoutePlanSnapshotRenewsOnlyExpiredIdenticalAuthority(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	build := func(now int64, context string) routing.RoutePlanSnapshot {
+		return mobileRoutePlanSnapshotWithNetworkAt(t, "profile-renew", 7, context, 11, 3, now)
+	}
+	first := build(10_000, "context-renew")
+	payload := mobileRoutePlanSnapshotPayload(t, first)
+	if _, err := installRoutePlanSnapshotAt(payload, 10_000); err != nil {
+		t.Fatal(err)
+	}
+	expires := first.DefaultEntry.Plan.ValidUntilUnixMS
+	fresh := build(expires, "context-renew")
+	freshPayload := mobileRoutePlanSnapshotPayload(t, fresh)
+	if _, err := installRoutePlanSnapshotAt(freshPayload, expires-1); !errors.Is(err, ErrRoutePlanSnapshotConflict) {
+		t.Fatalf("unexpired same-generation mutation accepted: %v", err)
+	}
+	changedContext := mobileRoutePlanSnapshotPayload(t, build(expires, "context-other"))
+	if _, err := installRoutePlanSnapshotAt(changedContext, expires); !errors.Is(err, ErrRoutePlanSnapshotConflict) {
+		t.Fatalf("renewal crossed the network context fence: %v", err)
+	}
+	if _, err := installRoutePlanSnapshotAt(payload, expires); !errors.Is(err, ErrRoutePlanSnapshotStale) {
+		t.Fatalf("expired payload replay remained idempotent: %v", err)
+	}
+	if receipt, err := installRoutePlanSnapshotAt(freshPayload, expires); err != nil || receipt.Disposition != RoutePlanSnapshotInstalled {
+		t.Fatalf("expired same-authority snapshot did not renew: %#v %v", receipt, err)
+	}
+	if receipt, err := installRoutePlanSnapshotAt(freshPayload, expires+1); err != nil || receipt.Disposition != RoutePlanSnapshotIdempotent {
+		t.Fatalf("live renewal replay is not idempotent: %#v %v", receipt, err)
+	}
+	if _, err := installRoutePlanSnapshotAt(payload, expires+1); !errors.Is(err, ErrRoutePlanSnapshotStale) {
+		t.Fatalf("delayed expired payload replaced renewal: %v", err)
+	}
+	if got := installedRoutePlanSnapshot.Load(); got.snapshot.ContentSHA256 != fresh.ContentSHA256 {
+		t.Fatal("rejected callback changed the installed renewal")
+	}
+}

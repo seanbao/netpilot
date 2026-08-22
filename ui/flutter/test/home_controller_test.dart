@@ -107,6 +107,108 @@ void main() {
     expect(controller.state.operation.error, isNull);
   });
 
+  test('policy confirmation cannot target a replacement Profile', () async {
+    MockBridge.reset();
+    final client = _AuthoritativeRoutingPolicyClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final first =
+        await bridge.saveProfile(sampleConfig, sourceName: 'first.yaml');
+    await bridge.saveProfile(
+      sampleConfig.replaceFirst('demo-vmess-1', 'second-vmess'),
+      sourceName: 'second.yaml',
+    );
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final approval = Completer<bool>();
+    final review = controller.reviewAndSelectBuiltInPolicy(
+      _builtInPolicySelection('stable-v1'),
+      confirmSelection: () => approval.future,
+    );
+    await controller.selectProfile(
+      controller.state.workspace.profiles.singleWhere(
+        (profile) => profile.id == first.profileId,
+      ),
+    );
+    final replacementPolicy = controller.state.runtimeConfig!.routingPolicy!;
+
+    approval.complete(true);
+    await review;
+
+    expect(client.selectedProfileIds, isEmpty);
+    expect(controller.state.workspace.profile?.id, first.profileId);
+    expect(controller.state.runtimeConfig?.routingPolicy?.policySha256,
+        replacementPolicy.policySha256);
+  });
+
+  test('policy confirmation cannot overwrite a newer policy', () async {
+    MockBridge.reset();
+    final client = _AuthoritativeRoutingPolicyClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    await bridge.saveProfile(sampleConfig, sourceName: 'policy-owner.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final approval = Completer<bool>();
+    final review = controller.reviewAndSelectBuiltInPolicy(
+      _builtInPolicySelection('stable-v1'),
+      confirmSelection: () => approval.future,
+    );
+    await controller.selectBuiltInPolicy(
+      _builtInPolicySelection('low-latency-v1'),
+    );
+
+    approval.complete(true);
+    await review;
+
+    expect(client.selectedProfileIds, hasLength(1));
+    expect(controller.state.runtimeConfig?.routingPolicy?.builtIn?.id,
+        'low-latency-v1');
+  });
+
+  for (final outcome in ['accept', 'cancel', 'dispose']) {
+    test('policy confirmation $outcome preserves the reviewed owner', () async {
+      MockBridge.reset();
+      final client = _AuthoritativeRoutingPolicyClient();
+      final bridge = testNetPilotBridge(controlV1Client: client);
+      await bridge.saveProfile(sampleConfig, sourceName: 'review-policy.yaml');
+      final controller = HomeController(bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.start();
+      final approval = Completer<bool>();
+      final review = controller.reviewAndSelectBuiltInPolicy(
+        _builtInPolicySelection('stable-v1'),
+        confirmSelection: () => approval.future,
+      );
+      expect(client.selectedProfileIds, isEmpty);
+      if (outcome == 'dispose') controller.dispose();
+
+      approval.complete(outcome != 'cancel');
+      await review;
+
+      expect(client.selectedProfileIds, hasLength(outcome == 'accept' ? 1 : 0));
+      if (outcome == 'accept') {
+        expect(controller.state.runtimeConfig?.routingPolicy?.builtIn?.id,
+            'stable-v1');
+      }
+    });
+  }
+
+  test('policy confirmation waits for a current Profile and policy owner',
+      () async {
+    final controller = createController();
+    addTearDown(controller.dispose);
+    var confirmations = 0;
+    await controller.reviewAndSelectBuiltInPolicy(
+      _builtInPolicySelection('stable-v1'),
+      confirmSelection: () async {
+        confirmations += 1;
+        return true;
+      },
+    );
+    expect(confirmations, 0);
+  });
+
   test('adaptive routing v1 migration previews, rolls back, then applies v2',
       () async {
     MockBridge.reset();
@@ -1856,6 +1958,46 @@ void main() {
     expect(controller.state.profileEditor.status, ProfileEditorStatus.newDraft);
   });
 
+  test('failed profile hydration preserves Host Stop and later Profile retry',
+      () async {
+    MockBridge.reset();
+    final client = _FailOnceProfileContentClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved = await bridge.saveProfile(
+      sampleConfig,
+      sourceName: 'running-hydration-failure.yaml',
+    );
+    await bridge.startTunnel(profileId: saved.profileId, smartRouting: true);
+    client.failNextContentRead = true;
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+
+    await controller.start();
+
+    expect(controller.state.workspace.profile, isNull);
+    expect(controller.state.profileHydration.status,
+        ProfileHydrationStatus.failed);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.running);
+
+    await controller.runTunnelSecondaryAction(
+        confirmRecovery: () async => false);
+    await controller.syncTunnelStatus();
+
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopped);
+    expect(controller.state.workspace.profile, isNull);
+    expect(controller.state.workspace.profiles.single.id, saved.profileId);
+
+    await controller.retryProfileHydration();
+
+    expect(controller.state.workspace.profile?.id, saved.profileId);
+    expect(
+        controller.state.profileHydration.status, ProfileHydrationStatus.ready);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopped);
+  });
+
   test('failed active-profile hydration keeps catalog visible and retries',
       () async {
     MockBridge.reset();
@@ -3061,6 +3203,7 @@ class _AuthoritativeRoutingPolicyClient extends MockNetPilotControlV1Client {
 
   final Map<String, String> _profileHashes = {};
   final Map<String, RoutingPolicyBundleView> _routingPolicies = {};
+  final List<String> selectedProfileIds = [];
   int _policyHashSequence = 16;
 
   @override
@@ -3141,6 +3284,7 @@ class _AuthoritativeRoutingPolicyClient extends MockNetPilotControlV1Client {
         selectedProxyPath != null) {
       throw StateError('synthetic built-in policy owner is stale');
     }
+    selectedProfileIds.add(profileId);
     final strategy = switch (ref.id) {
       'smart-balanced-v1' => 'balanced',
       'low-latency-v1' => 'latency_first',

@@ -57,6 +57,7 @@ class HomePagePresenter {
         policyCatalog: state.builtInPolicyCatalog,
         policyCatalogLoading: state.policyCatalogLoading,
         policyCatalogError: state.policyCatalogError,
+        onRefreshPolicyCatalog: controller.refreshBuiltInPolicyCatalog,
         tunnelStatus: state.tunnelStatus,
         notificationPermission: state.notificationPermission,
         smartRouting: state.smartRouting,
@@ -66,11 +67,10 @@ class HomePagePresenter {
         failureResolutionInProgress: state.tunnelFailureResolutionInProgress,
         onImport: () => pickFile(HomeRoute.home),
         onSelectProfile: controller.selectProfile,
-        onSelectPolicy: (policy) async {
-          if (await dialogs.confirmBuiltInPolicySelection(policy)) {
-            await controller.selectBuiltInPolicy(policy);
-          }
-        },
+        onSelectPolicy: (policy) => controller.reviewAndSelectBuiltInPolicy(
+          policy,
+          confirmSelection: () => dialogs.confirmBuiltInPolicySelection(policy),
+        ),
         onOpenProfiles: () =>
             controller.selectRoute(HomeRoute.advancedProfiles),
         onOpenDiagnostics: () =>
@@ -196,6 +196,10 @@ class HomePagePresenter {
             confirmPreview: dialogs.confirmAdaptiveRoutingMigration,
           ),
           onAddRule: controller.addRuleOverlay,
+          onReviewAndAddRule: (draft) => controller.reviewAndAddRuleOverlay(
+            draft,
+            editRule: dialogs.createRuleOverlay,
+          ),
           onEditRule: controller.addRuleOverlay,
           onReviewRule: (rule) => controller.reviewAndEditRuleOverlay(
             rule,

@@ -44,6 +44,10 @@ Mihomo
 负责用户意图、编辑草稿、页面导航、渐进式呈现和操作级 owner。它可以显示 Core/Host 真相，但不能
 定义策略参数、重新排名路径或保存第二份 Tunnel 状态。
 
+弹窗属于异步交互边界。新建、编辑和观察建议的规则草稿均在打开前捕获 Profile/Core 版本，提交前由
+同一个 coordinator 重验。配置读取未完成时，首页仍根据 Host 权威显示断开、取消或恢复；安全退出
+不依赖 Profile 可用。
+
 ### Go Core
 
 负责 Profile、版本化内置策略、自定义策略、RuleOverlay、PathHealth、CanonicalPolicySpec、

@@ -103,6 +103,11 @@ func inverseNormalizedFeature(value uint64, minimum uint64, maximum uint64, obse
 	if !observed || value == 0 {
 		return 5_000
 	}
+	// Equal known latencies tie for best among the observed candidates. Do not
+	// invert the forward feature's zero-span maximum into the worst score.
+	if maximum <= minimum {
+		return PolicyWeightScale
+	}
 	return PolicyWeightScale - normalizedFeature(value, minimum, maximum, true)
 }
 

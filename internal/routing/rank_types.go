@@ -85,6 +85,9 @@ type PathHealthSnapshot struct {
 	ContextID        string       `json:"context_id"`
 	ObservedAtUnixMS int64        `json:"observed_at_unix_ms"`
 	Paths            []PathHealth `json:"paths"`
+	// ValidUntilUnixMS is the next evidence transition, which may precede the
+	// freshest sample's TTL when the aggregate contains differently aged inputs.
+	ValidUntilUnixMS int64 `json:"valid_until_unix_ms,omitempty"`
 }
 
 type RoutePlanReasonCode string

@@ -15,6 +15,7 @@ func runtimePathHealthSnapshot(
 	nowUnixMS int64,
 ) (routing.PathHealthSnapshot, error) {
 	attempts := make([]routing.FlowAttempt, 0, len(samples))
+	evidenceDeadline := int64(0)
 	paths := make(map[string]routing.BoundPathRef, len(spec.AllowedPaths))
 	for _, path := range spec.AllowedPaths {
 		paths[pathKey(model.PathRef{Type: string(path.Type), Name: path.Name})] = path
@@ -29,8 +30,17 @@ func runtimePathHealthSnapshot(
 			continue
 		}
 		terminalUnixMS := sample.RecordedAt * 1_000
-		if terminalUnixMS > nowUnixMS {
+		// RoutePlan TTL also bounds the age of the evidence authorizing it.
+		if terminalUnixMS > nowUnixMS || nowUnixMS-terminalUnixMS >= int64(spec.PlanTTLSeconds)*1_000 {
 			continue
+		}
+		ttlMS := int64(spec.PlanTTLSeconds) * 1_000
+		deadline := int64(math.MaxInt64)
+		if terminalUnixMS <= math.MaxInt64-ttlMS {
+			deadline = terminalUnixMS + ttlMS
+		}
+		if evidenceDeadline == 0 || deadline < evidenceDeadline {
+			evidenceDeadline = deadline
 		}
 		match := routing.RouteMatchKey{
 			Kind:  strings.ToUpper(strings.TrimSpace(sample.MatchKind)),
@@ -72,7 +82,7 @@ func runtimePathHealthSnapshot(
 	}
 	circuitOpenForMS := int64(spec.HedgeDelayMS) * 100
 	circuitOpenForMS = min(max(circuitOpenForMS, int64(30_000)), int64(5*60_000))
-	return routing.ReducePathHealth(routing.ReducePathHealthInput{
+	health, err := routing.ReducePathHealth(routing.ReducePathHealthInput{
 		Attempts:         attempts,
 		CircuitOpenForMS: circuitOpenForMS,
 		ContextID:        network.OpaqueID,
@@ -81,6 +91,8 @@ func runtimePathHealthSnapshot(
 		NowUnixMS:        nowUnixMS,
 		Paths:            spec.AllowedPaths,
 	})
+	health.ValidUntilUnixMS = evidenceDeadline
+	return health, err
 }
 
 func runtimeFlowAttemptSource(sample model.MetricSample) routing.FlowAttemptSource {

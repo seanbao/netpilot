@@ -45,7 +45,7 @@
 | 候选路径规则 | 已实现 | 只在规则允许的候选集合内排序 |
 | NetPilot 选路总开关 | 已实现 | 关闭时不投影显式规则，并清除可执行 RoutePlanSnapshot；后续连接只按 YAML 选路 |
 | 静态规则优先边界 | 已实现 | 具体导入规则默认继续执行；自适应默认只处理兜底/未知流量 |
-| PathHealth/RoutePlan | 已实现 | 本地样本生成轻量 RoutePlanSnapshot，供后续新连接使用 |
+| PathHealth/RoutePlan | 已实现 | 有时效的本地样本生成轻量 RoutePlanSnapshot；旧失败冷却不因刷新续期，过期证据不继续决定路径 |
 | 有界 TCP fallback | 已实现 | 业务字节发送前最多有限并行/串行尝试；发送后不换路重放 |
 | UDP fallback | 受限 | 单 association，不复制流量；不承诺 TCP 同等级切换体验 |
 | DecisionCache | 诊断 | 用于有限诊断和解释，不进入当前可执行规则栈 |

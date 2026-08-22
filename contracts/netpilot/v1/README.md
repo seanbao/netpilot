@@ -70,6 +70,24 @@ receive a typed schema and production implementation.
 The host must validate these semantic invariants before dispatch. Protobuf
 wire decoding alone is not sufficient validation.
 
+## Reserved Host control execution
+
+An Android Host with the complete durable platform-state provider advertises
+`reserved_host_control_v1` in negotiation features. This adds two fixed execution
+permits beyond the ordinary `limits.max_in_flight_requests`: one exclusively for
+`STOP_TUNNEL`, and one shared by `GET_HOST_SNAPSHOT` and `QUERY_HOST_COMMAND`.
+Stop and authority reads have separate bounded Host lanes, admission, execution,
+deadline, and reply accounting. A stalled ordinary provider or snapshot read
+must not consume the Stop permit. Transport cancellation still does not mean a
+durable Stop was accepted or that VPN resources were released.
+
+Flutter uses these permits only when the feature and all three enabled operation
+capabilities are present. Each reserved client lane permits one execution and
+one queued caller; overflow is retryable and sends no envelope. Without the
+feature, the client preserves the original negotiated FIFO execution limit.
+The mutation reference, exact session/Host version, durable receipt, and terminal
+resource readback requirements are unchanged.
+
 ## Mutation payload fingerprint
 
 `MutationRef.payload_fingerprint` is `sha256:` followed by the lowercase

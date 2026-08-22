@@ -2950,11 +2950,18 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         description: String = "Flutter identifier $semanticsID",
         terminalErrorSemanticsID: String? = null,
         requiredRootPackage: String? = null,
+        scrollSemanticsID: String? = null,
     ) {
+        require(scrollSemanticsID == null || scrollSemanticsID == DIAGNOSTICS_SCROLL_ID)
         val deadline = SystemClock.elapsedRealtime() + FLUTTER_CONTROL_TIMEOUT_MS
+        var lastRoot = "none"
+        var lastControl = "identifier=missing"
+        var lastScrollState = "not attempted"
+        var scrollAttempts = 0
         while (SystemClock.elapsedRealtime() < deadline) {
             val root = uiAutomation.rootInActiveWindow
             if (root != null) {
+                lastRoot = describeRoot(root)
                 requireExpectedRootPackage(
                     root = root,
                     expectedPackage = requiredRootPackage,
@@ -2984,7 +2991,14 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 }
                 val match = matches.singleOrNull()
                 if (match != null) {
+                    if (scrollSemanticsID != null) {
+                        match.performAction(
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id,
+                        )
+                    }
                     val actions = clickableSelfOrDescendants(match)
+                    lastControl =
+                        "enabled=${match.isEnabled} clickableActions=${actions.size}"
                     if (actions.size > 1) {
                         throw AssertionError(
                             "$description identifier $semanticsID exposed ambiguous clickable " +
@@ -2992,12 +3006,28 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                         )
                     }
                     if (actions.size == 1) return
+                } else if (
+                    scrollSemanticsID != null &&
+                    scrollAttempts < MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS
+                ) {
+                    // A retained diagnostics offset can expose the large panel
+                    // while leaving its refresh header above the viewport.
+                    lastControl = "identifier=missing"
+                    lastScrollState = scrollExactDiagnosticsPage(
+                        uiAutomation = uiAutomation,
+                        root = root,
+                        attempt = scrollAttempts,
+                        description = description,
+                        initialDirection = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,
+                    )
+                    scrollAttempts += 1
                 }
             }
             SystemClock.sleep(POLL_INTERVAL_MS)
         }
         throw AssertionError(
-            "$description identifier $semanticsID did not become uniquely clickable",
+            "$description identifier $semanticsID did not become uniquely clickable; " +
+                "lastRoot=$lastRoot lastControl=$lastControl lastScrollState=$lastScrollState",
         )
     }
 
@@ -4082,6 +4112,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             description = "runtime connection refresh before explicit refresh",
             terminalErrorSemanticsID = OPERATION_ERROR_ID,
             requiredRootPackage = TARGET_PACKAGE,
+            scrollSemanticsID = DIAGNOSTICS_SCROLL_ID,
         )
         clickFlutterIdentifier(
             uiAutomation = uiAutomation,
@@ -4096,6 +4127,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             description = "runtime connection refresh after explicit refresh",
             terminalErrorSemanticsID = OPERATION_ERROR_ID,
             requiredRootPackage = TARGET_PACKAGE,
+            scrollSemanticsID = DIAGNOSTICS_SCROLL_ID,
         )
         awaitFlutterSubtreeText(
             uiAutomation = uiAutomation,

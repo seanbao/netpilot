@@ -91,12 +91,14 @@ typedef HomeProfileSaveImpactReviewer = Future<ProfileSaveReviewDecision?>
 );
 typedef HomeRuleEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayView rule,
-  List<PathRefView> availablePaths,
-);
+  List<PathRefView> availablePaths, {
+  required bool Function() isCurrent,
+});
 typedef HomeRuleDraftEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayDraft draft,
-  List<PathRefView> availablePaths,
-);
+  List<PathRefView> availablePaths, {
+  required bool Function() isCurrent,
+});
 typedef HomeCustomPolicyConfirmation = Future<bool> Function();
 typedef HomeAdaptiveRoutingMigrationConfirmation = Future<bool> Function(
   AdaptiveRoutingMigrationPreviewView preview,

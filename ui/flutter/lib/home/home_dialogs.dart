@@ -238,23 +238,43 @@ class HomeDialogs {
 
   Future<RuleOverlayDraft?> editRuleOverlay(
     RuleOverlayView rule,
-    List<PathRefView> availablePaths,
-  ) {
+    List<PathRefView> availablePaths, {
+    required bool Function() isCurrent,
+  }) {
     return showRuleOverlayEditDialog(
       context: context,
       rule: rule,
       availablePaths: availablePaths,
+      isCurrent: isCurrent,
+    );
+  }
+
+  Future<RuleOverlayDraft?> createRuleOverlay(
+    RuleOverlayDraft draft,
+    List<PathRefView> availablePaths, {
+    required bool Function() isCurrent,
+  }) {
+    final t = context.t;
+    return showRuleOverlayDraftDialog(
+      context: context,
+      title: t.newRule,
+      submitLabel: t.addRule,
+      draft: draft,
+      availablePaths: availablePaths,
+      isCurrent: isCurrent,
     );
   }
 
   Future<RuleOverlayDraft?> reviewRuleOverlay(
     RuleOverlayDraft draft,
-    List<PathRefView> availablePaths,
-  ) {
+    List<PathRefView> availablePaths, {
+    required bool Function() isCurrent,
+  }) {
     return showRuleOverlayDraftDialog(
       context: context,
       draft: draft,
       availablePaths: availablePaths,
+      isCurrent: isCurrent,
     );
   }
 

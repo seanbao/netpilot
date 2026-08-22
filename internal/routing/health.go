@@ -143,8 +143,7 @@ func ReducePathHealth(input ReducePathHealthInput) (PathHealthSnapshot, error) {
 			if !exists {
 				health = PathHealth{Path: path, ContextID: input.ContextID, State: PathHealthUnknown}
 			} else if health.CircuitOpenUntilUnixMS > 0 && health.CircuitOpenUntilUnixMS <= input.NowUnixMS {
-				health.State = PathHealthWarming
-				health.CircuitOpenUntilUnixMS = 0
+				health = warmingPathHealth(path, input.ContextID, health.LastObservedUnixMS)
 			}
 			result.Paths = append(result.Paths, health)
 			continue
@@ -165,6 +164,7 @@ func ValidatePathHealthSnapshot(
 	}
 	if snapshot.ContextID != contextID || !validOpaqueContextID(contextID) ||
 		snapshot.ObservedAtUnixMS < 0 || snapshot.ObservedAtUnixMS > nowUnixMS ||
+		snapshot.ValidUntilUnixMS < 0 || snapshot.ValidUntilUnixMS > 0 && snapshot.ValidUntilUnixMS <= nowUnixMS ||
 		len(snapshot.Paths) > MaxPolicyPaths || snapshot.Paths == nil {
 		return ErrHealthContextFence
 	}
@@ -205,6 +205,15 @@ func reduceOnePathHealth(
 	attempts []FlowAttempt,
 	previous PathHealth,
 ) PathHealth {
+	// Rebuilding retained history must preserve the original circuit timeline.
+	lastEvent := attempts[len(attempts)-1].TerminalUnixMS
+	attempts, reset := currentHealthEpisode(input, attempts)
+	if len(attempts) == 0 {
+		return warmingPathHealth(path, input.ContextID, lastEvent)
+	}
+	if reset {
+		previous = PathHealth{}
+	}
 	successes := 0
 	failures := 0
 	consecutiveFailures := 0
@@ -245,7 +254,7 @@ func reduceOnePathHealth(
 	circuitOpenUntil := int64(0)
 	if consecutiveFailures >= int(input.FailureThreshold) {
 		state = PathHealthUnhealthy
-		circuitOpenUntil = saturatedAddInt64(input.NowUnixMS, input.CircuitOpenForMS)
+		circuitOpenUntil = saturatedAddInt64(lastObserved, input.CircuitOpenForMS)
 	} else if evidence < 3 {
 		state = PathHealthWarming
 	} else if availability >= input.MinimumHealthBPS {
@@ -267,6 +276,35 @@ func reduceOnePathHealth(
 		State:                     state,
 		ThroughputEWMABPS:         min(throughput, uint64(MaxHealthThroughputBPS)),
 	}
+}
+
+// currentHealthEpisode excludes observations belonging to an elapsed circuit.
+// Event-time deadlines prevent a query from postponing recovery indefinitely.
+func currentHealthEpisode(input ReducePathHealthInput, attempts []FlowAttempt) ([]FlowAttempt, bool) {
+	start, failures := 0, 0
+	deadline := int64(0)
+	for index, attempt := range attempts {
+		if deadline > 0 && attempt.TerminalUnixMS >= deadline {
+			start, failures, deadline = index, 0, 0
+		}
+		switch attempt.Outcome {
+		case FlowOutcomeConnected:
+			failures, deadline = 0, 0
+		case FlowOutcomePreConnectFailure, FlowOutcomeTimeout:
+			failures++
+			if failures >= int(input.FailureThreshold) {
+				deadline = saturatedAddInt64(attempt.TerminalUnixMS, input.CircuitOpenForMS)
+			}
+		}
+	}
+	if deadline > 0 && deadline <= input.NowUnixMS {
+		return nil, true
+	}
+	return attempts[start:], start > 0
+}
+
+func warmingPathHealth(path BoundPathRef, contextID string, lastObserved int64) PathHealth {
+	return PathHealth{Path: path, ContextID: contextID, State: PathHealthWarming, LastObservedUnixMS: lastObserved}
 }
 
 func validateFlowAttempt(

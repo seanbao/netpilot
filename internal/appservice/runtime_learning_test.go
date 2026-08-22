@@ -38,7 +38,7 @@ func TestMetricSamplesBuildLatencyFirstCache(t *testing.T) {
 	if config.RuntimePolicy.Strategy != "latency_first" {
 		t.Fatalf("strategy = %q, want latency_first", config.RuntimePolicy.Strategy)
 	}
-	config, err = reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
+	evidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
 		ProfileID: profile.ID,
 		Samples: []model.MetricSample{
 			{ID: "test-metric-runtime-learning-42", MatchKind: "DOMAIN",
@@ -46,7 +46,7 @@ func TestMetricSamplesBuildLatencyFirstCache(t *testing.T) {
 				Path:       model.PathRef{Type: "direct"},
 				Success:    true,
 				LatencyMS:  120,
-				RecordedAt: 100,
+				RecordedAt: 198,
 			},
 			{ID: "test-metric-runtime-learning-50", MatchKind: "DOMAIN",
 				MatchValue: "latency.example",
@@ -56,10 +56,11 @@ func TestMetricSamplesBuildLatencyFirstCache(t *testing.T) {
 				RecordedAt: 200,
 			},
 		},
-	})
+	}, time.Unix(201, 0))
 	if err != nil {
 		t.Fatalf("report metric samples: %v", err)
 	}
+	config = evidence.RuntimeConfig
 	if len(config.DecisionCache) != 1 {
 		t.Fatalf("decision cache count = %d, want 1", len(config.DecisionCache))
 	}

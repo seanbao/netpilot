@@ -40,6 +40,7 @@ internal class RuntimeConnectionMonitor(
     private val routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? =
         AndroidRoutingNetworkContextAuthority::snapshot,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = ROUTE_PLAN_DEADLINES,
     private val logWarning: (String) -> Unit = { message -> NetpilotLog.w(TAG, message) },
     private val logError: (String, Throwable) -> Unit = { message, error ->
         NetpilotLog.e(TAG, message, error)
@@ -117,6 +118,15 @@ internal class RuntimeConnectionMonitor(
     private var installedRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
     private var installedRouteSnapshotExpectation: AndroidRoutePlanSnapshotExpectation? = null
     private var disabledRouteSnapshotCleared = false
+    private val routePlanExpiry = AndroidRoutePlanSnapshotExpiry(
+        deadlines = routePlanDeadlines,
+        nowMs = nowMs,
+        onWake = ::refreshExpiredRoutePlanSnapshot,
+        onUnavailable = {
+            routePlanRefreshState.set(AndroidRoutePlanRefreshState.Failed)
+            recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "RoutePlanSnapshot expiry deadline unavailable")
+        },
+    )
 
     override val active: Boolean
         get() = synchronized(lifecycleLock) {
@@ -320,6 +330,7 @@ internal class RuntimeConnectionMonitor(
     }
 
     private fun shutdownWorkers(): AndroidRuntimeMonitorTelemetryStopResult? {
+        routePlanExpiry.close()
         eventBuffer.stop()
         val lease = synchronized(lifecycleLock) { telemetryLease }
         val result = lease?.let { telemetryOwner.stop(it, telemetryStopTimeoutMs) }
@@ -841,7 +852,10 @@ internal class RuntimeConnectionMonitor(
             installedRouteSnapshotExpectation.takeIf { installedRouteSnapshotKey == key }
         }
         if (priorExpectation != null) {
-            val stillInstalled = runCatching { installer.status().matches(priorExpectation) }
+            val stillInstalled = runCatching {
+                val status = installer.status()
+                status.matches(priorExpectation) && status.validUntilUnixMS > nowMs()
+            }
                 .getOrDefault(false)
             if (stillInstalled) return true
             synchronized(routeSnapshotLock) {
@@ -937,6 +951,10 @@ internal class RuntimeConnectionMonitor(
                 return false
             }
             installer.install(built.canonicalPayload, built.expectation)
+            val installedStatus = installer.status()
+            require(installedStatus.matches(built.expectation) && installedStatus.validUntilUnixMS > nowMs()) {
+                "RoutePlanSnapshot expired or changed before publication"
+            }
             if (!isTelemetryClaimCurrent(claim)) return false
             synchronized(routeSnapshotLock) {
                 if (pendingRouteSnapshotKey == key) {
@@ -946,7 +964,10 @@ internal class RuntimeConnectionMonitor(
                     installed = true
                 }
             }
-            if (installed) routePlanRefreshState.set(AndroidRoutePlanRefreshState.Ready)
+            if (installed) {
+                routePlanRefreshState.set(AndroidRoutePlanRefreshState.Ready)
+                routePlanExpiry.arm(built.expectation, installedStatus.validUntilUnixMS)
+            }
         } catch (error: Throwable) {
             routePlanRefreshState.set(error.toRoutePlanRefreshState())
             throw error
@@ -954,6 +975,37 @@ internal class RuntimeConnectionMonitor(
             clearPendingRouteSnapshot(key)
         }
         return installed
+    }
+
+    /** The deadline callback only admits work; Core and JNI run in the telemetry lane. */
+    private fun refreshExpiredRoutePlanSnapshot(wake: AndroidRoutePlanSnapshotExpiry.Wake) {
+        if (!active || !routePlanExpiry.isCurrent(wake)) return
+        val lease = currentTelemetryLease() ?: return
+        val admission = telemetryOwner.admit(
+            lease = lease,
+            kind = AndroidRuntimeMonitorTelemetryKind.Event,
+            coalesceKey = ROUTE_SNAPSHOT_INSTALL_COALESCE_KEY,
+            onTerminal = { terminal ->
+                handleTelemetryTerminal(terminal)
+                if (active) routePlanExpiry.retry(wake)
+            },
+            action = { claim ->
+                if (!isTelemetryClaimCurrent(claim) || !routePlanExpiry.isCurrent(wake)) {
+                    false
+                } else {
+                    try {
+                        val snapshot = runtimeConfigData(force = true)
+                        snapshot != null && scheduleRoutePlanSnapshotInstall(snapshot, claim)
+                    } catch (error: Throwable) {
+                        routePlanRefreshState.set(error.toRoutePlanRefreshState())
+                        throw error
+                    }
+                }
+            },
+        )
+        if (admission !is AndroidRuntimeMonitorTelemetryAdmission.Accepted) {
+            routePlanExpiry.retry(wake)
+        }
     }
 
     private fun clearPendingRouteSnapshot(key: RoutePlanSnapshotInstallKey) {
@@ -971,6 +1023,7 @@ internal class RuntimeConnectionMonitor(
         artifactOwner?.artifact?.smartRouting == true
 
     private fun ensureRoutePlanSnapshotDisabled(): Boolean {
+        routePlanExpiry.cancel()
         val installer = routePlanSnapshotInstaller ?: return false
         synchronized(routeSnapshotLock) {
             if (disabledRouteSnapshotCleared) return true
@@ -1410,6 +1463,9 @@ internal class RuntimeConnectionMonitor(
     }
 
     private companion object {
+        val ROUTE_PLAN_DEADLINES by lazy {
+            AndroidRuntimeMonitorTelemetryBoundedDeadlinePort("NetpilotRoutePlanExpiry", capacity = 2)
+        }
         const val TAG = "NetpilotRuntime"
         const val CONNECTION_STOP_TIMEOUT_MS = 5_000L
         const val TELEMETRY_STOP_TIMEOUT_MS = 5_000L

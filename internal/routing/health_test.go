@@ -62,7 +62,7 @@ func TestReducePathHealthOpensCircuitAndHalfOpensAfterBoundedDeadline(t *testing
 	}
 	health := failed.Paths[0]
 	if health.State != PathHealthUnhealthy || health.ConsecutiveFailures != 2 ||
-		health.CircuitOpenUntilUnixMS != 40_000 {
+		health.CircuitOpenUntilUnixMS != 39_000 {
 		t.Fatalf("open circuit health = %#v", health)
 	}
 
@@ -72,17 +72,17 @@ func TestReducePathHealthOpensCircuitAndHalfOpensAfterBoundedDeadline(t *testing
 		Previous: &failed,
 	})
 	if err != nil || retained.Paths[0].State != PathHealthUnhealthy ||
-		retained.Paths[0].CircuitOpenUntilUnixMS != 40_000 {
+		retained.Paths[0].CircuitOpenUntilUnixMS != 39_000 {
 		t.Fatalf("retained circuit = %#v err=%v", retained, err)
 	}
 
 	halfOpen, err := ReducePathHealth(ReducePathHealthInput{
-		ContextID: "context:circuit", Paths: []BoundPathRef{path}, NowUnixMS: 40_000,
+		ContextID: "context:circuit", Paths: []BoundPathRef{path}, NowUnixMS: 39_000,
 		FailureThreshold: 2, MinimumHealthBPS: 6_000, CircuitOpenForMS: 30_000,
 		Previous: &retained,
 	})
 	if err != nil || halfOpen.Paths[0].State != PathHealthWarming ||
-		halfOpen.Paths[0].CircuitOpenUntilUnixMS != 0 {
+		halfOpen.Paths[0].CircuitOpenUntilUnixMS != 0 || halfOpen.Paths[0].EvidenceCount != 0 {
 		t.Fatalf("half-open health = %#v err=%v", halfOpen, err)
 	}
 }

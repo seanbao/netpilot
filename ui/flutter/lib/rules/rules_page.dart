@@ -28,6 +28,7 @@ class RulesPage extends StatelessWidget {
     this.onSmartRoutingChanged,
     this.onReviewRoutingMigration,
     required this.onAddRule,
+    required this.onReviewAndAddRule,
     required this.onEditRule,
     required this.onReviewRule,
     required this.onDeleteRule,
@@ -63,6 +64,7 @@ class RulesPage extends StatelessWidget {
   final ValueChanged<bool>? onSmartRoutingChanged;
   final VoidCallback? onReviewRoutingMigration;
   final ValueChanged<RuleOverlayDraft> onAddRule;
+  final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
   final ValueChanged<RuleOverlayDraft> onEditRule;
   final ValueChanged<RuleOverlayView> onReviewRule;
   final ValueChanged<RuleOverlayView> onDeleteRule;
@@ -129,6 +131,7 @@ class RulesPage extends StatelessWidget {
               onSmartRoutingChanged: onSmartRoutingChanged,
               onReviewRoutingMigration: onReviewRoutingMigration,
               onAddRule: onAddRule,
+              onReviewAndAddRule: onReviewAndAddRule,
               onEditRule: onEditRule,
               onReviewRule: onReviewRule,
               onDeleteRule: onDeleteRule,

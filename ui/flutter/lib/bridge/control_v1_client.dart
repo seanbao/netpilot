@@ -3775,7 +3775,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     HostCommandReceiptView? minimumReceipt,
     void Function()? onEnvelopeSent,
   }) async {
-    final response = await negotiated.executionGate.run(() {
+    final response = await negotiated.executionGateFor(operation).run(() {
       final request = _envelope(
         deadlineMs: _deadlineMs(negotiated),
         execute: execute,
@@ -4450,7 +4450,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
           _transportReplaySafeReadOperations.contains(operation) ? 2 : 1;
       for (var attempt = 0; attempt < maximumAttempts; attempt += 1) {
         try {
-          return await negotiated.executionGate.run(() {
+          return await negotiated.executionGateFor(operation).run(() {
             // Queue time never consumes a Host deadline. A replay also receives
             // a fresh request identity and deadline after reacquiring the gate.
             final request = _envelope(
@@ -4817,6 +4817,18 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         'negotiated artifact Host execution capability is unavailable',
       );
     }
+    final reservedHostControl =
+        negotiation.features.contains('reserved_host_control_v1');
+    if (reservedHostControl &&
+        const [
+          common.Operation.OPERATION_STOP_TUNNEL,
+          common.Operation.OPERATION_GET_HOST_SNAPSHOT,
+          common.Operation.OPERATION_QUERY_HOST_COMMAND,
+        ].any((operation) => !(capabilities[operation]?.enabled ?? false))) {
+      throw const NetPilotControlV1Exception(
+        'reserved Host control omitted an enabled Stop or authority read capability',
+      );
+    }
     return _NegotiatedControlV1(
       maxResponseBytes: limits.maxResponseBytes,
       defaultDeadline: Duration(milliseconds: limits.defaultDeadlineMs),
@@ -4825,6 +4837,12 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
           .tunnelArtifactHostExecutionCapability
           .clone(),
       executionGate: _ControlV1ExecutionGate(limits.maxInFlightRequests),
+      stopExecutionGate: reservedHostControl
+          ? _ControlV1ExecutionGate(1, maximumQueued: 1)
+          : null,
+      hostReadExecutionGate: reservedHostControl
+          ? _ControlV1ExecutionGate(1, maximumQueued: 1)
+          : null,
     );
   }
 
@@ -6019,6 +6037,8 @@ class _NegotiatedControlV1 {
     required this.capabilities,
     required this.tunnelArtifactHostExecutionCapability,
     required this.executionGate,
+    required this.stopExecutionGate,
+    required this.hostReadExecutionGate,
   });
 
   final int maxResponseBytes;
@@ -6027,6 +6047,20 @@ class _NegotiatedControlV1 {
   final common.TunnelArtifactHostExecutionCapability
       tunnelArtifactHostExecutionCapability;
   final _ControlV1ExecutionGate executionGate;
+  final _ControlV1ExecutionGate? stopExecutionGate;
+  final _ControlV1ExecutionGate? hostReadExecutionGate;
+
+  // The optional feature adds exactly one Stop and one shared authority-read permit beyond
+  // the ordinary negotiated limit. Legacy Hosts continue to receive the original FIFO budget.
+  _ControlV1ExecutionGate executionGateFor(common.Operation operation) =>
+      switch (operation) {
+        common.Operation.OPERATION_STOP_TUNNEL =>
+          stopExecutionGate ?? executionGate,
+        common.Operation.OPERATION_GET_HOST_SNAPSHOT ||
+        common.Operation.OPERATION_QUERY_HOST_COMMAND =>
+          hostReadExecutionGate ?? executionGate,
+        _ => executionGate,
+      };
 }
 
 /// FIFO execution permits derived from the Host's negotiated transport limit.
@@ -6034,9 +6068,13 @@ class _NegotiatedControlV1 {
 /// The request envelope and its absolute deadline are created only after a
 /// permit is acquired, so local queue time cannot consume the Host budget.
 class _ControlV1ExecutionGate {
-  _ControlV1ExecutionGate(this._maximumInFlight) : assert(_maximumInFlight > 0);
+  _ControlV1ExecutionGate(this._maximumInFlight, {int? maximumQueued})
+      : _maximumQueued = maximumQueued,
+        assert(_maximumInFlight > 0),
+        assert(maximumQueued == null || maximumQueued >= 0);
 
   final int _maximumInFlight;
+  final int? _maximumQueued;
   final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
   int _inFlight = 0;
 
@@ -6053,6 +6091,12 @@ class _ControlV1ExecutionGate {
     if (_inFlight < _maximumInFlight) {
       _inFlight += 1;
       return Future<void>.value();
+    }
+    if (_maximumQueued != null && _waiters.length >= _maximumQueued) {
+      return Future<void>.error(const NetPilotControlV1Exception(
+        'reserved Host control queue is full',
+        retryable: true,
+      ));
     }
     final waiter = Completer<void>();
     _waiters.addLast(waiter);

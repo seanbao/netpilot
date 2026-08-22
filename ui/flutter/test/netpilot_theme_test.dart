@@ -91,6 +91,22 @@ void main() {
     expect(launchBackground, contains('@drawable/ic_launcher'));
     expect(androidColors, contains('#FFF7F8F1'));
   });
+
+  test('Android API 24 navigation fallback matches the readable brand palette',
+      () {
+    final androidColors = File(
+      'android/app/src/main/res/values/colors.xml',
+    ).readAsStringSync();
+    final color = RegExp(
+      r'<color name="netpilot_brand_deep">#([0-9A-Fa-f]{8})</color>',
+    ).firstMatch(androidColors);
+    expect(color, isNotNull);
+    final fallback = Color(int.parse(color!.group(1)!, radix: 16));
+    expect(fallback, NetPilotTheme.brandDeep);
+    expect(_contrast(fallback, Colors.white), greaterThanOrEqualTo(4.5));
+    expect(_contrast(NetPilotTheme.canvas, Colors.black),
+        greaterThanOrEqualTo(4.5));
+  });
 }
 
 double _contrast(Color first, Color second) {

@@ -10,6 +10,7 @@ Future<RuleOverlayDraft?> showRuleOverlayDraftDialog({
   required BuildContext context,
   required RuleOverlayDraft draft,
   required List<PathRefView> availablePaths,
+  bool Function()? isCurrent,
   String? title,
   String? submitLabel,
 }) {
@@ -20,6 +21,7 @@ Future<RuleOverlayDraft?> showRuleOverlayDraftDialog({
       title: title ?? t.reviewRuleFromObservation,
       draft: draft,
       availablePaths: availablePaths,
+      isCurrent: isCurrent,
       submitLabel: submitLabel,
     ),
   );
@@ -29,6 +31,7 @@ Future<RuleOverlayDraft?> showRuleOverlayEditDialog({
   required BuildContext context,
   required RuleOverlayView rule,
   required List<PathRefView> availablePaths,
+  bool Function()? isCurrent,
 }) {
   final t = context.t;
   return showRuleOverlayDraftDialog(
@@ -36,6 +39,7 @@ Future<RuleOverlayDraft?> showRuleOverlayEditDialog({
     title: t.editRule,
     draft: rule.toDraft(),
     availablePaths: availablePaths,
+    isCurrent: isCurrent,
     submitLabel: t.editRule,
   );
 }
@@ -64,12 +68,16 @@ class RuleOverlayDialog extends StatefulWidget {
     required this.draft,
     required this.availablePaths,
     this.submitLabel,
+    this.isCurrent,
   });
 
   final String title;
   final RuleOverlayDraft draft;
   final List<PathRefView> availablePaths;
   final String? submitLabel;
+
+  /// Read-only validation supplied by the interaction owner.
+  final bool Function()? isCurrent;
 
   @override
   State<RuleOverlayDialog> createState() => _RuleOverlayDialogState();
@@ -84,6 +92,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
   late final TextEditingController _valueController;
   late final List<String> _pathKeys;
   String? _validationErrorKey;
+  bool _reviewExpired = false;
 
   @override
   void initState() {
@@ -164,7 +173,24 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
             }),
           );
     return AlertDialog(
-      title: Text(widget.title),
+      scrollable: true,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.title),
+          if (_reviewExpired) ...[
+            const SizedBox(height: 12),
+            DefaultTextStyle.merge(
+              style: Theme.of(context).textTheme.bodyMedium,
+              child: StatusBanner(
+                message: t.ruleReviewExpiredInEditor,
+                isError: true,
+              ),
+            ),
+          ],
+        ],
+      ),
       content: SingleChildScrollView(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -223,6 +249,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
               const SizedBox(height: 8),
               if (_pathMode == ruleOverlayCandidatePathMode) ...[
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _strategy,
                   decoration: InputDecoration(
                     labelText: t.ruleStrategy,
@@ -239,6 +266,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<int>(
+                  isExpanded: true,
                   initialValue: _cacheTtlSeconds,
                   decoration: InputDecoration(
                     labelText: t.cacheTtl,
@@ -314,6 +342,10 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
   }
 
   void _submit() {
+    if (widget.isCurrent?.call() == false) {
+      setState(() => _reviewExpired = true);
+      return;
+    }
     final result = buildRuleOverlayDraft(
       id: widget.draft.id,
       enabled: widget.draft.enabled,

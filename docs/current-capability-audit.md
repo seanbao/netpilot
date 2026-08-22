@@ -30,7 +30,7 @@ NetPilot 已经具备从配置导入、策略选择、Android VPN 执行、运�
 | 长期稳定性 | 不全面 | 缺少正式候选上的长期资源、电量、热状态和异常恢复矩阵 |
 | Release | 阻塞 | 正式签名、升级、可重复构建和发布制品流程未闭合 |
 | 合规 | 部分完成，发布仍阻塞 | GPL-3.0-only、已知 notices、SOURCE 和 Preview 隐私说明已建立；版权归属、完整 SBOM、正式隐私政策和商店声明未闭合 |
-| Git provenance | 可用，工作树非 clean | branch、commit 和 diff 可读取；最终候选仍必须以 canonical source manifest 绑定全部未提交内容和工件 |
+| Git provenance | 可用 | branch、commit 和 diff 可读取；每轮重新记录工作树状态，最终候选必须以 canonical source manifest 绑定全部未提交内容和工件 |
 
 ## 3. 能力审计
 

@@ -36,10 +36,25 @@ private val AndroidControlV1PathProbeExecutionLane = AndroidBoundedReplaceableEx
     queueCapacity = 2,
 )
 
+// Host control must remain reachable while Core/provider work is blocked. These process-owned
+// lanes each have one running/queued admission per coordinator and bounded retirement, just like
+// the ordinary provider lane. Keeping Stop separate also fences a stalled runtime snapshot read.
+private val AndroidControlV1StopExecutionLane = AndroidBoundedReplaceableExecutionLane(
+    threadName = "netpilot-control-v1-stop",
+    queueCapacity = 1,
+)
+
+private val AndroidControlV1HostReadExecutionLane = AndroidBoundedReplaceableExecutionLane(
+    threadName = "netpilot-control-v1-host-read",
+    queueCapacity = 1,
+)
+
 private enum class AndroidControlV1DispatchLane {
     Fast,
     Provider,
     PathProbe,
+    Stop,
+    HostRead,
 }
 
 /**
@@ -71,6 +86,8 @@ internal class AndroidControlV1HostCoordinator(
     // Keep one total-admission slot available for negotiation/cancellation and
     // malformed-request handling even when every serial provider slot is busy.
     private val providerAdmissionPermits = Semaphore((maxAdmittedRequests - 1).coerceAtLeast(0))
+    private val stopAdmissionPermits = Semaphore(1)
+    private val hostReadAdmissionPermits = Semaphore(1)
     private val pending = mutableMapOf<Long, PendingRequest>()
     private val loadedDispatcher = AtomicReference(dispatcher)
     private val dispatcherLoadLock = Any()
@@ -80,10 +97,10 @@ internal class AndroidControlV1HostCoordinator(
     )
     private val deadlineLane = AndroidBoundedDeadlineLane(
         name = "netpilot-control-v1-deadline",
-        capacity = maxAdmittedRequests,
+        capacity = maxAdmittedRequests + RESERVED_HOST_CONTROL_CAPACITY,
     )
     private val replyOwner = AndroidControlV1ReplyOwner(
-        capacity = maxAdmittedRequests,
+        capacity = maxAdmittedRequests + RESERVED_HOST_CONTROL_CAPACITY,
         startGraceMs = replyStartGraceMs,
         runningTimeoutMs = replyRunningTimeoutMs,
     )
@@ -175,6 +192,8 @@ internal class AndroidControlV1HostCoordinator(
                     AndroidControlV1DispatchLane.Fast -> fastLane.remove(task)
                     AndroidControlV1DispatchLane.Provider,
                     AndroidControlV1DispatchLane.PathProbe,
+                    AndroidControlV1DispatchLane.Stop,
+                    AndroidControlV1DispatchLane.HostRead,
                     -> executionLane(dispatchLane)?.remove(task)
                 }
                 task.cancelBeforeRun()
@@ -189,6 +208,8 @@ internal class AndroidControlV1HostCoordinator(
                 AndroidControlV1DispatchLane.Fast -> fastLane.execute(task)
                 AndroidControlV1DispatchLane.Provider,
                 AndroidControlV1DispatchLane.PathProbe,
+                AndroidControlV1DispatchLane.Stop,
+                AndroidControlV1DispatchLane.HostRead,
                 -> requireNotNull(executionLane(dispatchLane)).execute(task)
             }
             AdmissionResult(AndroidControlV1Admission.ACCEPTED)
@@ -254,6 +275,10 @@ internal class AndroidControlV1HostCoordinator(
                     AndroidControlV1Dispatcher.MAX_DEADLINE_AHEAD_MS
                 when {
                     invalidDeadline -> AndroidControlV1DispatchLane.Fast
+                    request.execute.operationCase.hostControlExecutionClass() ==
+                        AndroidControlV1ExecutionClass.Stop -> AndroidControlV1DispatchLane.Stop
+                    request.execute.operationCase.hostControlExecutionClass() ==
+                        AndroidControlV1ExecutionClass.HostRead -> AndroidControlV1DispatchLane.HostRead
                     request.execute.operationCase ==
                         app.netpilot.contract.v1.ExecuteRequest.OperationCase.PROBE_PATHS ->
                         AndroidControlV1DispatchLane.PathProbe
@@ -271,6 +296,8 @@ internal class AndroidControlV1HostCoordinator(
         AndroidControlV1DispatchLane.Fast -> null
         AndroidControlV1DispatchLane.Provider -> AndroidControlV1ProviderExecutionLane
         AndroidControlV1DispatchLane.PathProbe -> AndroidControlV1PathProbeExecutionLane
+        AndroidControlV1DispatchLane.Stop -> AndroidControlV1StopExecutionLane
+        AndroidControlV1DispatchLane.HostRead -> AndroidControlV1HostReadExecutionLane
     }
 
     private fun effectiveDeadlineDelayMs(requestBytes: ByteArray?): Long {
@@ -315,6 +342,8 @@ internal class AndroidControlV1HostCoordinator(
     }
 
     private fun tryAcquireAdmission(lane: AndroidControlV1DispatchLane): Boolean {
+        if (lane == AndroidControlV1DispatchLane.Stop) return stopAdmissionPermits.tryAcquire()
+        if (lane == AndroidControlV1DispatchLane.HostRead) return hostReadAdmissionPermits.tryAcquire()
         val provider = lane != AndroidControlV1DispatchLane.Fast
         if (provider && !providerAdmissionPermits.tryAcquire()) {
             return false
@@ -329,6 +358,14 @@ internal class AndroidControlV1HostCoordinator(
     }
 
     private fun releaseAdmission(lane: AndroidControlV1DispatchLane) {
+        if (lane == AndroidControlV1DispatchLane.Stop) {
+            stopAdmissionPermits.release()
+            return
+        }
+        if (lane == AndroidControlV1DispatchLane.HostRead) {
+            hostReadAdmissionPermits.release()
+            return
+        }
         admissionPermits.release()
         if (lane != AndroidControlV1DispatchLane.Fast) {
             providerAdmissionPermits.release()
@@ -665,6 +702,7 @@ internal class AndroidControlV1HostCoordinator(
     private companion object {
         const val FAST_QUEUE_CAPACITY = 8
         const val MAX_ADMITTED_REQUESTS = 11
+        const val RESERVED_HOST_CONTROL_CAPACITY = 2
         const val REPLY_START_GRACE_MS = 500L
         const val REPLY_RUNNING_TIMEOUT_MS = 2_000L
         private const val DEADLINE_CANCELLATION_TIMEOUT_MS = 100L

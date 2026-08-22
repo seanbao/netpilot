@@ -27,6 +27,7 @@ void main() {
           onPickFile: () => picked = true,
           onOpenConfig: () => openedConfig = true,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (_) {},
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -75,6 +76,7 @@ void main() {
           onPickFile: () {},
           onOpenConfig: () {},
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (_) {},
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -121,7 +123,8 @@ void main() {
           onPickFile: () {},
           onOpenConfig: () {},
           onPolicyChanged: (next) => policy = next,
-          onAddRule: (draft) => addedRule = draft,
+          onReviewAndAddRule: (draft) => addedRule = draft,
+          onAddRule: (_) => fail("new rules must request an owned review"),
           onEditRule: (_) {},
           onReviewRule: (_) {},
           onDeleteRule: (_) {},
@@ -149,9 +152,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '清除学习记录'));
     await tester.tap(find.text('新建规则'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'example.com');
-    await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
-    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
 
     expect(policy, isNotNull);
     expect(policy!.enabled, isFalse);
@@ -159,7 +160,7 @@ void main() {
     expect(cleared, isTrue);
     expect(addedRule, isNotNull);
     expect(addedRule!.kind, 'DOMAIN-SUFFIX');
-    expect(addedRule!.value, 'example.com');
+    expect(addedRule!.value, isEmpty);
   });
 
   testWidgets('RulesPage opens diagnostics when VPN is running',
@@ -188,6 +189,7 @@ void main() {
           onPickFile: () {},
           onOpenConfig: () {},
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (_) {},
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},

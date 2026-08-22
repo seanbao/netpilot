@@ -112,6 +112,7 @@ private class FakeRoutePlanSnapshotNative(
 
 private fun statusJSON(expectation: AndroidRoutePlanSnapshotExpectation): String = """{
   "installed":true,
+              "valid_until_unix_ms":4102444800000,
   "android_network_generation":${expectation.androidNetworkGeneration},
   "network_generation":${expectation.networkGeneration},
   "generation":${expectation.generation},

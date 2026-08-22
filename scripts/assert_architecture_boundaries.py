@@ -11849,8 +11849,12 @@ def check_runtime_rule_interaction_owner_boundary(
             (),
         ),
         "ui/flutter/lib/rules/runtime_config_panel.dart": (
-            ("import 'path_order_editor.dart';",),
-            ("import 'rule_overlay_dialog.dart';",),
+            ("widget.onReviewAndAddRule(",),
+            ("rule_overlay_dialog.dart", "showRuleOverlayDraftDialog"),
+        ),
+        "ui/flutter/lib/rules/rules_page.dart": (
+            ("onReviewAndAddRule: onReviewAndAddRule",),
+            ("rule_overlay_dialog.dart", "showRuleOverlayDraftDialog"),
         ),
         "ui/flutter/lib/rules/runtime_policy_panel.dart": (
             ("import 'path_order_editor.dart';",),

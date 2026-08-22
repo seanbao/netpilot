@@ -193,6 +193,18 @@ internal class AndroidControlV1ResponseEncoder(
     }
 }
 
+/** Exact reserved operations shared by transport admission and dispatcher execution budgets. */
+internal enum class AndroidControlV1ExecutionClass { Ordinary, Stop, HostRead }
+
+internal fun ExecuteRequest.OperationCase.hostControlExecutionClass(): AndroidControlV1ExecutionClass =
+    when (this) {
+        ExecuteRequest.OperationCase.STOP_TUNNEL -> AndroidControlV1ExecutionClass.Stop
+        ExecuteRequest.OperationCase.GET_HOST_SNAPSHOT,
+        ExecuteRequest.OperationCase.QUERY_HOST_COMMAND,
+        -> AndroidControlV1ExecutionClass.HostRead
+        else -> AndroidControlV1ExecutionClass.Ordinary
+    }
+
 internal class AndroidControlV1Dispatcher(
     private val providers: AndroidControlV1ReadProviders,
     private val hostInfo: AndroidControlV1HostInfo,
@@ -203,6 +215,8 @@ internal class AndroidControlV1Dispatcher(
     private val responseEncoder: AndroidControlV1ResponseEncoder = AndroidControlV1ResponseEncoder(),
 ) {
     private val inFlightCount = AtomicInteger(0)
+    private val stopInFlightCount = AtomicInteger(0)
+    private val hostReadInFlightCount = AtomicInteger(0)
     private val negotiated = AtomicBoolean(false)
 
     fun exchange(requestBytes: ByteArray?): ByteArray {
@@ -281,9 +295,20 @@ internal class AndroidControlV1Dispatcher(
         }
 
         val consumesExecutionBudget = request.requestCase == RequestEnvelope.RequestCase.EXECUTE
+        val executionClass = request.execute.operationCase.hostControlExecutionClass()
+        val executionCounter = when (executionClass) {
+            AndroidControlV1ExecutionClass.Ordinary -> inFlightCount
+            AndroidControlV1ExecutionClass.Stop -> stopInFlightCount
+            AndroidControlV1ExecutionClass.HostRead -> hostReadInFlightCount
+        }
+        val executionLimit = if (executionClass == AndroidControlV1ExecutionClass.Ordinary) {
+            MAX_IN_FLIGHT_REQUESTS
+        } else {
+            1
+        }
         if (consumesExecutionBudget) {
-            if (inFlightCount.incrementAndGet() > MAX_IN_FLIGHT_REQUESTS) {
-                inFlightCount.decrementAndGet()
+            if (executionCounter.incrementAndGet() > executionLimit) {
+                executionCounter.decrementAndGet()
                 requestLedger.complete(requestID)
                 return observeFailure(
                     observableOperation,
@@ -324,7 +349,7 @@ internal class AndroidControlV1Dispatcher(
         } finally {
             requestLedger.complete(requestID)
             if (consumesExecutionBudget) {
-                inFlightCount.decrementAndGet()
+                executionCounter.decrementAndGet()
             }
         }
     }
@@ -493,6 +518,7 @@ internal class AndroidControlV1Dispatcher(
         }
         if (providers.platformStateEnabled) {
             response.addFeatures("durable_platform_state")
+            response.addFeatures("reserved_host_control_v1")
         }
         operations.forEach { response.addOperations(capability(it)) }
         negotiated.set(true)

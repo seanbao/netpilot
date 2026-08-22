@@ -14236,7 +14236,9 @@ class RuntimeRuleActionCoordinator {
                 "controller.reviewAndAddRuleOverlay(); "
                 "controller.reviewAndEditRuleOverlay();",
             "ui/flutter/lib/rules/runtime_config_panel.dart":
-                "import 'path_order_editor.dart';",
+                "widget.onReviewAndAddRule(draft);",
+            "ui/flutter/lib/rules/rules_page.dart":
+                "onReviewAndAddRule: onReviewAndAddRule,",
             "ui/flutter/lib/rules/runtime_policy_panel.dart":
                 "import 'path_order_editor.dart';",
         }
@@ -14282,7 +14284,7 @@ class RuntimeRuleActionCoordinator {
             ),
             (
                 "ui/flutter/lib/rules/runtime_config_panel.dart",
-                "import 'path_order_editor.dart';",
+                "widget.onReviewAndAddRule(draft);",
                 "import 'rule_overlay_dialog.dart';",
             ),
         )

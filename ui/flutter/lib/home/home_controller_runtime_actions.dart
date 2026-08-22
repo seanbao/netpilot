@@ -262,6 +262,29 @@ extension HomeRuntimeActions on HomeController {
     }
   }
 
+  Future<void> reviewAndSelectBuiltInPolicy(
+    BuiltInPolicyResolutionView selection, {
+    required Future<bool> Function() confirmSelection,
+  }) async {
+    final owner = _routingPolicyEditOwner();
+    if (!isActive || owner == null) return;
+    final resolved = selection.resolved;
+    if (resolved != null &&
+        !_routingPolicyBundleMatchesProfile(
+          resolved,
+          profileId: owner.profileId,
+          profileContentSha256: owner.profileContentSha256,
+        )) {
+      return;
+    }
+    if (!await confirmSelection() ||
+        !isActive ||
+        !_routingPolicyEditOwnerMatches(owner)) {
+      return;
+    }
+    await selectBuiltInPolicy(selection);
+  }
+
   Future<void> selectBuiltInPolicy(
     BuiltInPolicyResolutionView selection, {
     PathRefView? selectedProxyPath,
@@ -426,6 +449,7 @@ extension HomeRuntimeActions on HomeController {
       currentRuntimeConfig: () => _workspace.runtimeConfig,
       isActive: () => isActive,
       editRule: editRule,
+      onExpired: _showRuleReviewExpired,
       commands: _runtimeRuleCommand,
       saveMutation: _saveRuntimeConfigChange,
     );
@@ -441,9 +465,16 @@ extension HomeRuntimeActions on HomeController {
       currentRuntimeConfig: () => _workspace.runtimeConfig,
       isActive: () => isActive,
       editRule: editRule,
+      onExpired: _showRuleReviewExpired,
       commands: _runtimeRuleCommand,
       saveMutation: _saveRuntimeConfigChange,
     );
+  }
+
+  void _showRuleReviewExpired() {
+    _commit(() => _operation = _operation.showNotice(
+          const UiMessage(UiMessageKind.ruleReviewExpired),
+        ));
   }
 
   Future<void> deleteRuleOverlay(

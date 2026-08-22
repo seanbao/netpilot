@@ -6,7 +6,425 @@ import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
+import 'support/tunnel_status_fixtures.dart';
+
 void main() {
+  for (final language in AppLanguage.values) {
+    for (final hydration in [
+      const ProfileHydrationState.catalogLoading(attempt: 1),
+      ProfileHydrationState.failed(
+        attempt: 1,
+        failure: ProfileHydrationFailure(
+          phase: ProfileHydrationPhase.content,
+          cause: StateError('profile content unavailable'),
+          stackTrace: StackTrace.empty,
+        ),
+      ),
+      const ProfileHydrationState.noActiveProfile(attempt: 1),
+    ]) {
+      final t = AppStrings(language);
+      final cases = [
+        (
+          name: 'running',
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.running),
+          label: t.disconnect,
+        ),
+        (
+          name: 'starting',
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.starting),
+          label: t.cancelConnection,
+        ),
+        (
+          name: 'awaiting authorization',
+          status: tunnelStatusFixture(
+            state: TunnelLifecycleStateView.awaitingAuthorization,
+          ),
+          label: t.cancelConnection,
+        ),
+        (
+          name: 'retained recovery owner',
+          status: tunnelStatusFixture(
+            state: TunnelLifecycleStateView.failed,
+            session: TunnelSessionCursorView(
+              opaqueId: 'retained-session',
+              generation: 1,
+              revision: 2,
+              updatedAt: 1,
+            ),
+            artifactApply: artifactApplyFixture(
+              state: TunnelArtifactApplyStateView.failed,
+              recoveryRequired: true,
+            ),
+          ),
+          label: t.recheckStatus,
+        ),
+        (
+          name: 'corrupt recovery owner',
+          status: tunnelStatusFixture(
+            state: TunnelLifecycleStateView.failed,
+            corruptSnapshot: CorruptTunnelSnapshotView(
+              sha256: List.filled(64, 'c').join(),
+              sizeBytes: 128,
+            ),
+          ),
+          label: t.recoverTunnelSession,
+        ),
+      ];
+      for (final scenario in cases) {
+        testWidgets(
+            'profile unavailable keeps ${scenario.name} escape action '
+            '${hydration.status.name} ${language.name}', (tester) async {
+          var stopCount = 0;
+          var startCount = 0;
+          await tester.pumpWidget(
+            _app(
+              _homeWithoutProfile(
+                hydration: hydration,
+                status: scenario.status,
+                onStop: () => stopCount += 1,
+                onStart: () => startCount += 1,
+              ),
+              language: language,
+            ),
+          );
+
+          final escape =
+              find.bySemanticsIdentifier(simpleHomeStopSemanticsIdentifier);
+          expect(escape, findsOneWidget);
+          expect(
+            find.descendant(of: escape, matching: find.text(scenario.label)),
+            findsOneWidget,
+          );
+          expect(
+            find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier),
+            findsNothing,
+          );
+          await tester.ensureVisible(escape);
+          await tester.tap(escape);
+          expect(stopCount, 1);
+          expect(startCount, 0);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets('profile unavailable disables duplicate Stop until Host settles',
+      (tester) async {
+    var stopCount = 0;
+    const hydration = ProfileHydrationState.catalogLoading(attempt: 1);
+    for (final status in [
+      tunnelStatusFixture(state: TunnelLifecycleStateView.running),
+      tunnelStatusFixture(state: TunnelLifecycleStateView.stopping),
+    ]) {
+      await tester.pumpWidget(
+        _app(
+          _homeWithoutProfile(
+            hydration: hydration,
+            status: status,
+            stopInProgress: true,
+            onStop: () => stopCount += 1,
+          ),
+        ),
+      );
+      final escape =
+          find.bySemanticsIdentifier(simpleHomeStopSemanticsIdentifier);
+      expect(escape, findsOneWidget);
+      final button = find.descendant(
+        of: escape,
+        matching: find.byType(OutlinedButton),
+      );
+      expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    }
+    await tester.pumpWidget(
+      _app(
+        _homeWithoutProfile(
+          hydration: hydration,
+          status: TunnelStatusView.stopped(),
+          onStop: () => stopCount += 1,
+        ),
+      ),
+    );
+    expect(
+      find.bySemanticsIdentifier(simpleHomeStopSemanticsIdentifier),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier),
+      findsNothing,
+    );
+    expect(stopCount, 0);
+  });
+
+  testWidgets(
+      'profile recovery keeps Stop reachable on compact 2x text screens',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final language in AppLanguage.values) {
+      var stopCount = 0;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(2),
+              ),
+              child: _homeWithoutProfile(
+                hydration: ProfileHydrationState.failed(
+                  attempt: 1,
+                  failure: ProfileHydrationFailure(
+                    phase: ProfileHydrationPhase.content,
+                    cause: StateError('profile content unavailable'),
+                    stackTrace: StackTrace.empty,
+                  ),
+                ),
+                status: tunnelStatusFixture(
+                  state: TunnelLifecycleStateView.running,
+                ),
+                onStop: () => stopCount += 1,
+              ),
+            ),
+          ),
+          language: language,
+        ),
+      );
+      final escape = find.widgetWithText(
+        OutlinedButton,
+        AppStrings(language).disconnect,
+      );
+      await tester.scrollUntilVisible(
+        escape,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(tester.element(escape), alignment: 0.5);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsIdentifier(simpleHomeStopSemanticsIdentifier),
+          findsOneWidget);
+      await tester.tap(escape);
+      expect(stopCount, 1);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('open policy picker follows completed catalog loading',
+      (tester) async {
+    BuiltInPolicyCatalogView? catalog;
+    var loading = true;
+    late StateSetter update;
+    await tester.pumpWidget(
+      _app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            update = setState;
+            return _homeWithPolicyCatalog(catalog: catalog, loading: loading);
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    update(() {
+      catalog = _catalog;
+      loading = false;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final sheet =
+        find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier);
+    expect(
+      find.descendant(of: sheet, matching: find.text('稳定优先')),
+      findsOneWidget,
+    );
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'open policy picker recovers from read failure ${language.name}',
+        (tester) async {
+      final t = AppStrings(language);
+      BuiltInPolicyCatalogView? catalog;
+      var loading = true;
+      var error = '';
+      var busy = false;
+      var retryCount = 0;
+      BuiltInPolicyResolutionView? selected;
+      late StateSetter update;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return _homeWithPolicyCatalog(
+                catalog: catalog,
+                loading: loading,
+                error: error,
+                busy: busy,
+                onSelect: (value) => selected = value,
+                onRefresh: () {
+                  retryCount += 1;
+                  update(() {
+                    loading = true;
+                    error = '';
+                  });
+                },
+              );
+            },
+          ),
+          language: language,
+        ),
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+      );
+      await tester.pump();
+
+      update(() {
+        loading = false;
+        error = 'catalog read failed';
+        busy = true;
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(t.strategyUnavailable), findsOneWidget);
+      expect(find.text(t.strategyCatalogRetryHint), findsOneWidget);
+      final retry = find.widgetWithText(OutlinedButton, t.retry);
+      expect(tester.widget<OutlinedButton>(retry).onPressed, isNull);
+
+      update(() => busy = false);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+      expect(retryCount, 1);
+      expect(find.text(t.strategyLoading), findsOneWidget);
+      expect(find.text(t.strategyUnavailable), findsNothing);
+      expect(selected, isNull);
+
+      update(() {
+        catalog = _catalog;
+        loading = false;
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('simple-policy-stable-v1')));
+      await tester.pumpAndSettle();
+      expect(selected, same(_catalog.policies[1]));
+      expect(retryCount, 1);
+      expect(
+        find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('open policy picker blocks stale choices during refresh and busy',
+      (tester) async {
+    var loading = false;
+    var busy = false;
+    var selectedCount = 0;
+    late StateSetter update;
+    await tester.pumpWidget(
+      _app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            update = setState;
+            return _homeWithPolicyCatalog(
+              catalog: _catalog,
+              loading: loading,
+              busy: busy,
+              onSelect: (_) => selectedCount += 1,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+    final policy = find.byKey(const ValueKey('simple-policy-stable-v1'));
+    expect(policy, findsOneWidget);
+
+    update(() => loading = true);
+    await tester.pump();
+    await tester.pump();
+    expect(policy, findsNothing);
+    expect(find.text('正在加载策略'), findsOneWidget);
+
+    update(() {
+      loading = false;
+      busy = true;
+    });
+    await tester.pumpAndSettle();
+    final tile = find.descendant(of: policy, matching: find.byType(ListTile));
+    expect(tester.widget<ListTile>(tile).onTap, isNull);
+    await tester.tap(policy);
+    expect(selectedCount, 0);
+
+    await tester.tap(find.byTooltip('关闭策略选择'));
+    await tester.pumpAndSettle();
+    update(() => busy = false);
+    await tester.pumpAndSettle();
+    expect(selectedCount, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final change in ['profile', 'content']) {
+    testWidgets('open policy picker invalidates changed $change owner',
+        (tester) async {
+      var profile = _profile;
+      var selectedCount = 0;
+      late StateSetter update;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return _homeWithPolicyCatalog(
+                profile: profile,
+                catalog: _catalog,
+                onSelect: (_) => selectedCount += 1,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('simple-policy-stable-v1')),
+          findsOneWidget);
+
+      update(() {
+        profile = ProfileView.fromJson({
+          'id': change == 'profile' ? 'profile-b' : _profile.id,
+          'source_name': 'updated.yaml',
+          'content_sha256': change == 'content' ? _policyHash : _profileHash,
+        });
+      });
+      await tester.pumpAndSettle();
+
+      expect(
+          find.byKey(const ValueKey('simple-policy-stable-v1')), findsNothing);
+      expect(find.text('配置已变化，请关闭此窗口后重新选择策略。'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭策略选择'));
+      await tester.pumpAndSettle();
+      expect(selectedCount, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       'simple home exposes one profile entry and opens policies on demand', (
     tester,
@@ -650,10 +1068,73 @@ void main() {
   });
 }
 
-Widget _app(Widget child) => AppStringsScope(
-      language: AppLanguage.zh,
+Widget _app(Widget child, {AppLanguage language = AppLanguage.zh}) =>
+    AppStringsScope(
+      language: language,
       onLanguageChanged: (_) {},
       child: MaterialApp(home: Scaffold(body: child)),
+    );
+
+Widget _homeWithoutProfile({
+  required ProfileHydrationState hydration,
+  required TunnelStatusView status,
+  required VoidCallback onStop,
+  VoidCallback? onStart,
+  bool stopInProgress = false,
+}) =>
+    SimpleHomePage(
+      profile: null,
+      profiles: const [],
+      runtimeConfig: null,
+      policyCatalog: null,
+      policyCatalogLoading: false,
+      policyCatalogError: '',
+      tunnelStatus: status,
+      notificationPermission: null,
+      profileHydration: hydration,
+      busy: true,
+      stopInProgress: stopInProgress,
+      failureResolutionInProgress: false,
+      onImport: () {},
+      onSelectProfile: (_) {},
+      onSelectPolicy: (_) {},
+      onOpenProfiles: () {},
+      onOpenDiagnostics: () {},
+      onStart: onStart ?? () {},
+      onStop: onStop,
+      onOpenSystemSettings: () {},
+    );
+
+Widget _homeWithPolicyCatalog({
+  required BuiltInPolicyCatalogView? catalog,
+  ProfileView? profile,
+  bool loading = false,
+  String error = '',
+  bool busy = false,
+  ValueChanged<BuiltInPolicyResolutionView>? onSelect,
+  VoidCallback? onRefresh,
+}) =>
+    SimpleHomePage(
+      profile: profile ?? _profile,
+      profiles: [_summary],
+      runtimeConfig: _runtime,
+      policyCatalog: catalog,
+      policyCatalogLoading: loading,
+      policyCatalogError: error,
+      onRefreshPolicyCatalog: onRefresh,
+      tunnelStatus: TunnelStatusView.stopped(),
+      notificationPermission: null,
+      busy: busy,
+      stopInProgress: false,
+      failureResolutionInProgress: false,
+      onImport: () {},
+      onSelectProfile: (_) {},
+      onSelectPolicy: onSelect ?? (_) {},
+      onOpenProfiles: () {},
+      onOpenDiagnostics: () {},
+      onStart: () {},
+      onStop: () {},
+      onOpenSystemSettings: () {},
     );
 
 const _profileHash =

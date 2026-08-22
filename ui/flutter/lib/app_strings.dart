@@ -335,6 +335,12 @@ class AppStrings {
   String get strategyLoadingBody =>
       isZh ? '正在读取本机保存的当前策略' : 'Reading the current saved policy';
   String get strategyUnavailable => isZh ? '策略暂时不可用' : 'Strategies unavailable';
+  String get strategyCatalogRetryHint => isZh
+      ? '暂时无法读取可选策略，请重试。当前策略保持不变。'
+      : 'Available policies could not be read. Retry to load them; your current policy is unchanged.';
+  String get strategySelectionProfileChanged => isZh
+      ? '配置已变化，请关闭此窗口后重新选择策略。'
+      : 'The profile changed. Close this window and choose a policy again.';
   String get strategySyncRequired =>
       isZh ? '当前策略待同步' : 'Current policy needs sync';
   String get strategySyncRequiredBody => isZh
@@ -1185,6 +1191,12 @@ class AppStrings {
   String get createRuleFromObservation => isZh ? '生成规则' : 'Create rule';
   String get reviewRuleFromObservation =>
       isZh ? '确认生成规则' : 'Review generated rule';
+  String get ruleReviewExpiredInEditor => isZh
+      ? '配置或运行状态已更新，这条规则尚未保存。输入仅留在此弹窗，关闭后不会自动保存或恢复。可复制内容后取消，再重新打开编辑。'
+      : 'The profile or runtime state changed. This rule is not saved. Your input stays only in this dialog; closing it will not save or restore it. You can copy the text, cancel, and reopen the editor.';
+  String get ruleReviewExpired => isZh
+      ? '配置或运行状态已更新，这条规则未保存。请重新打开规则编辑。'
+      : 'The profile or runtime state changed. This rule was not saved. Reopen the rule editor.';
   String get ruleValueRequired =>
       isZh ? '请填写这条规则的匹配内容。' : 'Enter this rule’s match value.';
   String get rulePathRequired => isZh

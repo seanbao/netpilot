@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/rules/runtime_config_panel.dart';
+import 'package:netpilot/home/home_dialogs.dart';
 
 import 'support/tunnel_status_fixtures.dart';
 
@@ -23,6 +24,13 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -71,6 +79,13 @@ void main() {
           ),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -108,6 +123,13 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -154,6 +176,13 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.failed),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -196,6 +225,16 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) async {
+            final result = await HomeDialogs(
+              tester.element(find.byType(RuntimeConfigPanel)),
+            ).createRuleOverlay(
+              draft,
+              _runtimeConfig().availablePaths,
+              isCurrent: () => true,
+            );
+            if (result != null) added = result;
+          },
           onAddRule: (draft) => added = draft,
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -247,6 +286,16 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) async {
+            final result = await HomeDialogs(
+              tester.element(find.byType(RuntimeConfigPanel)),
+            ).createRuleOverlay(
+              draft,
+              _runtimeConfig().availablePaths,
+              isCurrent: () => true,
+            );
+            if (result != null) added = result;
+          },
           onAddRule: (draft) => added = draft,
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -287,6 +336,16 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) async {
+            final result = await HomeDialogs(
+              tester.element(find.byType(RuntimeConfigPanel)),
+            ).createRuleOverlay(
+              draft,
+              _runtimeConfig().availablePaths,
+              isCurrent: () => true,
+            );
+            if (result != null) added = result;
+          },
           onAddRule: (draft) => added = draft,
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -337,6 +396,13 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (_) {},
           onReviewRule: (_) {},
@@ -414,6 +480,13 @@ void main() {
           tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
           hostDiagnostics: null,
           onPolicyChanged: (_) {},
+          onReviewAndAddRule: (draft) => HomeDialogs(
+            tester.element(find.byType(RuntimeConfigPanel)),
+          ).createRuleOverlay(
+            draft,
+            _runtimeConfig().availablePaths,
+            isCurrent: () => true,
+          ),
           onAddRule: (_) {},
           onEditRule: (draft) => edited = draft,
           onReviewRule: (_) {},

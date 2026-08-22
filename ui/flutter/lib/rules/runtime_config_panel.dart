@@ -9,7 +9,6 @@ import '../diagnostics/runtime_overview.dart';
 import '../diagnostics/status_classifier.dart';
 import '../widgets/tunnel_presentation.dart';
 import '../home/adaptive_routing_status_card.dart';
-import 'rule_overlay_dialog.dart';
 import 'runtime_policy_panel.dart';
 import 'runtime_rule_widgets.dart';
 
@@ -33,6 +32,7 @@ class RuntimeConfigPanel extends StatefulWidget {
     this.onSmartRoutingChanged,
     this.onReviewRoutingMigration,
     required this.onAddRule,
+    required this.onReviewAndAddRule,
     required this.onEditRule,
     required this.onReviewRule,
     required this.onDeleteRule,
@@ -61,6 +61,7 @@ class RuntimeConfigPanel extends StatefulWidget {
   final ValueChanged<bool>? onSmartRoutingChanged;
   final VoidCallback? onReviewRoutingMigration;
   final ValueChanged<RuleOverlayDraft> onAddRule;
+  final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
   final ValueChanged<RuleOverlayDraft> onEditRule;
   final ValueChanged<RuleOverlayView> onReviewRule;
   final ValueChanged<RuleOverlayView> onDeleteRule;
@@ -350,22 +351,15 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
     );
   }
 
-  Future<void> _createRule() async {
-    final t = context.t;
-    final draft = await showRuleOverlayDraftDialog(
-      context: context,
-      title: t.newRule,
-      submitLabel: t.addRule,
-      availablePaths: widget.config.availablePaths,
-      draft: RuleOverlayDraft(
+  void _createRule() {
+    widget.onReviewAndAddRule(
+      RuleOverlayDraft(
         kind: 'DOMAIN-SUFFIX',
         value: '',
         strategy: 'balanced',
         candidatePaths: widget.config.availablePaths,
       ),
     );
-    if (!mounted || draft == null) return;
-    widget.onAddRule(draft);
   }
 }
 

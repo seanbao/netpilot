@@ -53,7 +53,9 @@ The UI distinguishes desired policy, applied state, and actual connection result
 ### Update paths without interrupting the VPN
 
 Path-health and ranking changes publish a lightweight RoutePlanSnapshot. They do not rebuild the
-TUN or fully reload Mihomo for every sample.
+TUN or fully reload Mihomo for every sample. Health evidence influences routing only within the
+current policy TTL. Failure cooldowns end relative to the actual failure time; refreshing does not
+extend them. Expired evidence needs new observation, and selection stays within authorized paths.
 
 Turning off “Allow NetPilot routing” clears the installed RoutePlanSnapshot, so subsequent
 connections follow imported YAML only. Advanced policy details show how YAML, explicit rules,
@@ -133,7 +135,11 @@ configuration.
 - current policy;
 - a plain-language RoutePlan summary;
 - one health conclusion;
-- one primary action: Connect, Cancel connection, Disconnect, or Recover.
+- one primary action: Connect, Cancel connection, Disconnect, or Recover; an existing connection can
+  still be stopped, cancelled, or recovered while profile loading is incomplete or has failed.
+
+The strategy picker updates while open and offers an in-place retry if loading fails. Confirming a
+strategy remains bound to the profile and policy that the user reviewed.
 
 ### Advanced workspace
 
@@ -141,6 +147,10 @@ configuration.
 - **Policy and paths**: built-in/custom policy, candidates, path health, and RoutePlan;
 - **Rules**: imported rules, fixed/candidate overlays, sources, and changes;
 - **Diagnostics**: runtime resources, connections, probes, filtering, export, and cleanup.
+
+Rule creation and editing remain bound to the profile and state that the user reviewed. If that
+state changes before submission, the editor explains why saving was blocked and keeps the input in
+the open dialog. Closing the dialog discards that unsaved input; it does not create a saved draft.
 
 ### Settings
 

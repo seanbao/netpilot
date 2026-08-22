@@ -68,6 +68,7 @@ internal data class AndroidRoutePlanSnapshotStatus(
     val planCount: Int = 0,
     val droppedPlanCount: Int = 0,
     val sourcePlanCount: Int = 0,
+    val validUntilUnixMS: Long = 0L,
 )
 
 internal data class AndroidRoutePlanStatusPath(
@@ -173,6 +174,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             planCount = value.getInt("plan_count"),
             droppedPlanCount = value.getInt("dropped_plan_count"),
             sourcePlanCount = value.getInt("source_plan_count"),
+            validUntilUnixMS = value.getLong("valid_until_unix_ms"),
         )
         require(status.androidNetworkGeneration >= 0L)
         require(status.networkGeneration > 0L && status.generation > 0L)
@@ -186,6 +188,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
         require(status.droppedPlanCount in 0..ROUTE_SNAPSHOT_MAX_SOURCE_PLANS - status.planCount)
         require(status.sourcePlanCount in status.planCount..ROUTE_SNAPSHOT_MAX_SOURCE_PLANS)
         require(status.defaultPlan != null)
+        require(status.validUntilUnixMS in 1L..status.defaultPlan.validUntilUnixMS)
         return status
     }
 
@@ -256,6 +259,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             "profile_id",
             "profile_content_sha256",
             "source_plan_count",
+            "valid_until_unix_ms",
         )
         val DEFAULT_PLAN_KEYS_WITH_OPTIONAL_SECONDARY = setOf(
             "confidence_bps",

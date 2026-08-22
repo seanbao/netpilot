@@ -53,7 +53,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __) async {
+      editRule: (_, __, {required isCurrent}) async {
         harness.events.add('edit');
         return _draft(id: 'rule-1');
       },
@@ -73,7 +73,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (rule, availablePaths) async {
+      editRule: (rule, availablePaths, {required isCurrent}) async {
         harness.events.add(
           'edit:${rule.id}:${availablePaths.map((path) => path.label).join('|')}',
         );
@@ -100,7 +100,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => active,
-      editRule: (_, __) async {
+      editRule: (_, __, {required isCurrent}) async {
         harness.events.add('edit');
         active = false;
         return _draft(id: 'edited-rule');
@@ -120,7 +120,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __) async {
+      editRule: (_, __, {required isCurrent}) async {
         harness.events.add('edit');
         harness.runtimeConfig = _runtimeConfig(generation: 9);
         return _draft(id: 'edited-rule');
@@ -141,7 +141,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (draft, availablePaths) async {
+      editRule: (draft, availablePaths, {required isCurrent}) async {
         harness.events.add(
           'review:${draft.kind}:${availablePaths.map((path) => path.label).join('|')}',
         );
@@ -167,7 +167,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __) async {
+      editRule: (_, __, {required isCurrent}) async {
         harness.events.add('review');
         harness
           ..profile = _profile('profile-b')

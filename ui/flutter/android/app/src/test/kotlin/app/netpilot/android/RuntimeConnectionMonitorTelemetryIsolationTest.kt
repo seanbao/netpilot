@@ -12,6 +12,7 @@ import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -79,6 +80,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
 
             override fun status(): String = """{
               "installed":true,
+              "valid_until_unix_ms":4102444800000,
               "android_network_generation":0,
               "network_generation":1,
               "generation":1,
@@ -240,6 +242,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 val value = installed.get() ?: return """{"installed":false}"""
                 return """{
                   "installed":true,
+              "valid_until_unix_ms":4102444800000,
                   "android_network_generation":${value.androidNetworkGeneration},
                   "network_generation":${value.networkGeneration},
                   "generation":${value.generation},
@@ -661,6 +664,99 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         fixture.monitor.stop()
     }
 
+    @Test
+    fun `quiet snapshot expiry retries failed refresh and fences stopped or replaced callbacks`() {
+        val now = AtomicLong(1L)
+        val deadlines = TestRoutePlanSnapshotDeadlines()
+        val builds = AtomicInteger(0)
+        val installs = AtomicInteger(0)
+        val activeHash = AtomicReference("sha256:${"a".repeat(64)}")
+        val validUntil = AtomicLong(100L)
+        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+            override fun install(payload: String): String {
+                activeHash.set(payload)
+                installs.incrementAndGet()
+                return """{"content_sha256":"$payload","disposition":"installed","generation":1,"plan_count":1}"""
+            }
+            override fun status(): String = """{
+                "installed":true,"valid_until_unix_ms":${validUntil.get()},
+                "android_network_generation":0,"network_generation":1,"generation":1,
+                "content_sha256":"${activeHash.get()}",
+                "default_plan":{"confidence_bps":0,"constraint_class":"fallback","constraint_source":"profile_fallback","eligible_candidate_count":1,"enforcement_mode":"enforce","hedge_delay_ms":0,"primary":{"name":"","type":"direct"},"reason_code":"only_eligible_path","valid_until_unix_ms":4102444800000},
+                "profile_id":"profile-telemetry-isolation","profile_content_sha256":"sha256:${"d".repeat(64)}",
+                "graph_sha256":"sha256:${"b".repeat(64)}","policy_sha256":"sha256:${"c".repeat(64)}",
+                "network_context_id":"unobserved:test","plan_count":1,"dropped_plan_count":0,"source_plan_count":1
+            }"""
+            override fun clear() = Unit
+        }
+        val core = AndroidRuntimeRoutePlanSnapshotPort { snapshot ->
+            val build = builds.incrementAndGet()
+            if (build == 2) error("transient expiry refresh failure")
+            val hash = "sha256:${if (build == 1) "a".repeat(64) else "e".repeat(64)}"
+            validUntil.set(now.get() + 99L)
+            AndroidCoreRoutePlanSnapshot(
+                canonicalPayload = hash,
+                expectation = AndroidRoutePlanSnapshotExpectation(
+                    androidNetworkGeneration = 0L, networkGeneration = 1L,
+                    generation = snapshot.stateVersion.generation, contentSHA256 = hash,
+                    profileID = snapshot.profileID, graphSHA256 = "sha256:${"b".repeat(64)}",
+                    policySHA256 = "sha256:${"c".repeat(64)}", networkContextID = "unobserved:test",
+                    planCount = 1, droppedPlanCount = 0,
+                ),
+                sourceStateVersion = snapshot.stateVersion,
+                planningNetworkContext = null,
+            )
+        }
+        val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
+        val fixture = fixture(
+            telemetry = telemetry, connectProbe = { error("probe must not run") },
+            routePlanSnapshotCore = core,
+            routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+            routePlanDeadlines = deadlines, nowMs = now::get,
+        )
+        fixture.monitor.start()
+        awaitCondition { builds.get() == 1 && telemetry.snapshot().activeTasks.isEmpty() }
+        val oldDeadline = deadlines.latest
+        assertEquals(99L, oldDeadline.delayMs)
+        val busyStarted = CountDownLatch(1)
+        val releaseBusy = CountDownLatch(1)
+        telemetry.admit(
+            lease = requireNotNull(telemetry.snapshot().currentLease),
+            kind = AndroidRuntimeMonitorTelemetryKind.Event,
+            coalesceKey = "route-plan-snapshot-install",
+            onTerminal = {},
+            action = { busyStarted.countDown(); releaseBusy.await(); true },
+        )
+        assertTrue(busyStarted.await(5L, TimeUnit.SECONDS))
+        try {
+            now.set(100L)
+            oldDeadline.action()
+            assertEquals(1, builds.get())
+            assertEquals(1_000L, deadlines.latest.delayMs)
+            assertEquals(1, deadlines.pendingCount)
+        } finally {
+            releaseBusy.countDown()
+        }
+        awaitCondition { telemetry.snapshot().activeTasks.isEmpty() }
+        now.set(1_100L)
+        deadlines.latest.action()
+        awaitCondition { builds.get() == 2 && telemetry.snapshot().activeTasks.isEmpty() }
+        assertEquals(AndroidRoutePlanRefreshState.Failed, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+        assertEquals(2_000L, deadlines.latest.delayMs)
+        now.set(3_100L)
+        deadlines.latest.action()
+        awaitCondition { builds.get() == 3 && telemetry.snapshot().activeTasks.isEmpty() }
+        assertEquals(2, installs.get())
+        assertEquals(AndroidRoutePlanRefreshState.Ready, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+        oldDeadline.action()
+        assertEquals(3, builds.get())
+        val stopDeadline = deadlines.latest
+        fixture.monitor.stop()
+        stopDeadline.action()
+        assertEquals(3, builds.get())
+        assertEquals(0, deadlines.pendingCount)
+    }
+
     private fun fixture(
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
         smartRouting: Boolean = true,
@@ -676,6 +772,8 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         routePlanSnapshotCore: AndroidRuntimeRoutePlanSnapshotPort? = null,
         routePlanSnapshotInstaller: AndroidMihomoRoutePlanSnapshotInstaller? = null,
         runtimePathPlanner: AndroidRuntimePathPlanningPort? = null,
+        routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = TestRoutePlanSnapshotDeadlines(),
+        nowMs: () -> Long = System::currentTimeMillis,
     ): Fixture {
         val client = TelemetryIsolationCommandClient()
         val connectionFailures = Collections.synchronizedList(mutableListOf<String>())
@@ -806,6 +904,8 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             routePlanSnapshotCore = routePlanSnapshotCore,
             routePlanSnapshotInstaller = routePlanSnapshotInstaller,
             routePlanNetworkContextProvider = { null },
+            routePlanDeadlines = routePlanDeadlines,
+            nowMs = nowMs,
             logWarning = {},
             logError = { _, _ -> },
         )

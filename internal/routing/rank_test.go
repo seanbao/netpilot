@@ -446,3 +446,46 @@ func findBoundPath(t testing.TB, paths []BoundPathRef, pathType PathType, name s
 	t.Fatalf("path %s:%s not found", pathType, name)
 	return BoundPathRef{}
 }
+
+func TestLatencyRankingDoesNotPenalizeEqualObservedLatencies(t *testing.T) {
+	graph, spec := rankFixture(t, "latency_first", 800)
+	network := rankNetwork(t, graph, spec)
+	for _, observed := range []map[string]PathHealth{
+		{"proxy_group:AUTO": healthyPath(10_000, 20, 20, 0)},
+		{"proxy_group:AUTO": healthyPath(10_000, 20, 20, 0), "node:standalone": healthyPath(10_000, 20, 20, 0)},
+	} {
+		plan, err := Rank(rankInput(graph, spec, network, rankHealth(network.OpaqueID, spec.AllowedPaths, observed)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Primary.Name != "AUTO" {
+			t.Fatalf("equal observed latency lost to unknown candidate: %#v", plan)
+		}
+	}
+}
+
+func TestRankExpiresEvidenceWithoutWideningHardConstraints(t *testing.T) {
+	graph, spec := rankFixture(t, "latency_first", 801)
+	network := rankNetwork(t, graph, spec)
+	health := rankHealth(network.OpaqueID, spec.AllowedPaths, map[string]PathHealth{
+		"direct:":          healthyPath(0, 10, 10, 0),
+		"proxy_group:AUTO": healthyPath(10_000, 1, 1, 0),
+	})
+	health.Paths[0].State = PathHealthUnhealthy
+	input := rankInput(graph, spec, network, health)
+	input.NowUnixMS = 999_000 + int64(spec.PlanTTLSeconds)*1_000
+	direct := findBoundPath(t, spec.AllowedPaths, PathTypeDirect, "")
+	input.Flow.ForbiddenPaths = []BoundPathRef{direct}
+	plan, err := Rank(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.ConfidenceBPS != 0 {
+		t.Fatalf("stale evidence confidence retained: %#v", plan)
+	}
+	for _, path := range plan.OrderedCandidates {
+		if path.Type == PathTypeDirect {
+			t.Fatalf("health expiry widened forbidden scope: %#v", plan)
+		}
+	}
+}

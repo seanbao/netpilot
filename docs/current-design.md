@@ -47,7 +47,9 @@ AAR 直接编译。该目录只保留 Go module、协议实现、运行资源、
 
 内置与自定义策略最终进入同一 canonical compiler。DecisionCache 只保留兼容/诊断语义，不进入
 可执行规则栈。固定和候选 overlay 由 Mihomo 编译器投影到规则匹配层，选路结果由轻量 Snapshot
-单独发布。
+单独发布。健康样本按当前 canonical policy 的 PlanTTLSeconds 限时；失败冷却以真实失败时间为基准，
+从保留历史重建时不会重新续期。冷却结束后旧失败 episode 退出本轮健康统计，过期证据回到未知，
+授权约束仍先于排名。RoutePlan 截止时间不晚于任一参与健康统计的样本到期点或候选冷却转换点。
 
 ## 3. control.v1 与移动边界
 
@@ -74,6 +76,12 @@ Flutter 启动读取使用 control.v1 OP219 `GET_HOST_SNAPSHOT` 一次取得一�
 UI preferences、Tunnel status 或 Host-command 列表拼接启动状态。SQLite 平台状态迁移保持精确
 cardinality：没有 preferences 时不会凭空生成 routing-policy handoff。
 
+完整 durable Host 协商 `reserved_host_control_v1` 后，Flutter 和 Android 为 Stop 与精确权威读回
+分别保留一个执行槽。Android 的普通 provider、Stop、Host snapshot/command query 使用分开的有界
+队列和准入预算；快照读取阻塞不会消耗 Stop 槽。Flutter 的每条保留通道最多再排队一个调用，超量以
+可重试错误返回。旧 Host 未声明该特征时保持原协商并发上限，不能向旧实现超发请求。该机制只保证
+请求可进入 Host；完成仍以持久化回执和资源终态为准。
+
 Start/Stop/Reload/Recover 都绑定精确 command、session、artifact 和 owner。迟到 callback、旧 worker、
 旧页面请求或跨 lineage 状态不能覆盖新权威。发生不确定 native apply 时保持 fail-closed，并通过有界
 读回或新进程恢复结算。
@@ -95,6 +103,12 @@ rule seam 读取 RoutePlanSnapshot：
 - UDP 不复制 association。
 
 路径健康变化只替换不可变 Snapshot，不重建 TUN、不完整 Reload Mihomo。
+
+没有新连接时，Runtime Monitor 仍按快照中最早到期的计划安排一次可取消唤醒，并在已有 telemetry
+执行通道中重新规划；停止和替换快照会使旧回调失效。重建失败保持明确降级并按退避间隔维护，
+数据面拒绝过期计划，继续遵守导入 YAML。时间流逝不伪造 Core 状态写入：同代快照只有在旧计划已
+到期、所有新计划仍有效且 Profile/graph/policy/network/source 身份完全一致时可以续期。仍有效的
+同代不同内容保持冲突，旧快照回放失败关闭。
 
 运行 artifact 的 `smart_routing` 是数据面总开关。关闭时 Runtime Monitor 会清除已安装的
 RoutePlanSnapshot，并拒绝后续快照重建；运行观察仍可用于诊断，但后续连接只执行当前加载的 YAML。
@@ -120,14 +134,24 @@ StateVersion 冲突执行最多 3 次“读取更高版本后重做纯规划”�
 
 - Profile import/preview/save 的 single-flight、catalog owner 和不同名称副本语义；
 - hydration、rename、delete、restore 的 editor owner；
-- policy/rule mutation 的 optimistic state、回执读回和 workspace owner；
-- Start permission、status polling、timeout 和 Stop escape action；
+- policy/rule mutation 的 optimistic state、回执读回和 workspace owner；新建规则也通过
+  RuntimeRuleActionCoordinator 在弹窗前捕获、提交前重验 Profile 与 StateVersion，避免草稿跨配置写入。
+  同一只读校验传入编辑器：提交前失效就显示明确提示、保持输入和取消入口，关闭不等于保存草稿。
+  最终返回后仍重验，拒绝写入时产生用户通知，避免诊断 telemetry 推进版本后静默丢稿；
+- Start permission、status polling、timeout 和 Stop escape action；首页的断开/取消/恢复由
+  TunnelActionState 决定，不依赖 Profile hydration 成功，配置恢复失败仍有安全退出入口；
 - diagnostics refresh/export 的 exact operation owner 和有界数据窗口。
 - 单一品牌主题、共享视觉 token、语义状态色、至少 48 dp 触控目标以及紧凑/放大字体布局；
 - Android 启动窗口不再提供 night override，Launcher 与 Quick Settings 使用同一“分流路径 + 三个节点”
   品牌语义，避免启动阶段闪现另一主题或继续显示 Flutter 脚手架图标；
+  系统导航栏的基础资源采用品牌深橄榄色承载白色图标；API 27 及以上通过版本化主题使用浅色底与
+  深色图标，兼顾最低 API 的资源兼容性和图标对比度；
 - 设置内容渐进展开；语言只在设置内修改，生产入口不暴露测试示例 Profile。
 - 首页策略摘要只保留策略结论和实际介入范围；完整选路状态与依据进入详情，不在首屏重复展示。
+- 策略弹层的状态来自 HomeController；父级 catalog/loading/error 更新会重绘已打开的弹层，失败
+  可直接重试。弹层不读取 bridge、不持有第二份 catalog，刷新或失败期间不可选择残留旧结果。
+- 策略确认由 HomeController 捕获并重验配置内容和当前策略 owner；确认期间切换配置或更改策略，
+  不会把旧确认应用到新的配置或覆盖新的策略。
 - 规则创建和编辑使用聚焦对话框，手机宽度下匹配类型和值上下排列；候选路径顺序只显示一个操作入口，
   已加入的路径不会再次出现在“添加其他路径”中。
 - 首页“为什么是这个状态”基于同一 Profile、RuntimeConfig 和 Tunnel Authority 快照，展示结论、判断

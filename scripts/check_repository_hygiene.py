@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import sys
+import xml.etree.ElementTree as ET
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -72,8 +73,65 @@ def _read(repository: Path, relative: str) -> str:
     return (repository / relative).read_text(encoding="utf-8")
 
 
+def check_android_navigation_theme(repository: Path) -> list[Violation]:
+    """Resolve the launch/normal resource styles on both sides of API 27."""
+    relative = "ui/flutter/android/app/src/main/res"
+    resource_root = repository / relative
+    try:
+        default = ET.parse(resource_root / "values/styles.xml").getroot()
+        modern = ET.parse(resource_root / "values-v27/styles.xml").getroot()
+        colors = {
+            item.attrib["name"]: (item.text or "").strip().upper()
+            for item in ET.parse(resource_root / "values/colors.xml").getroot()
+        }
+    except (OSError, ET.ParseError, KeyError) as error:
+        return [Violation(relative, f"Android navigation theme resources are invalid: {error}")]
+
+    violations: list[Violation] = []
+    if default.findall(".//item[@name='android:windowLightNavigationBar']"):
+        violations.append(Violation(relative, "API 27 navigation icon attribute leaked into the API 24 theme"))
+    for color, expected in (("netpilot_canvas", "#FFF7F8F1"), ("netpilot_brand_deep", "#FF4B5D3B")):
+        if colors.get(color) != expected:
+            violations.append(Violation(relative, f"Android navigation brand color drifted: {color}"))
+
+    default_styles = {style.attrib["name"]: style for style in default.findall("style")}
+    modern_styles = {**default_styles, **{style.attrib["name"]: style for style in modern.findall("style")}}
+
+    def resolve(styles: dict[str, ET.Element], name: str, seen: frozenset[str] = frozenset()) -> dict[str, str]:
+        if name in seen or name not in styles:
+            raise ValueError(f"missing or cyclic style parent: {name}")
+        style = styles[name]
+        parent = style.get("parent", "")
+        items = {} if parent.startswith("@android:style/") else resolve(
+            styles, parent.removeprefix("@style/"), seen | {name}
+        )
+        items.update({item.attrib["name"]: (item.text or "").strip() for item in style.findall("item")})
+        return items
+
+    for api, styles in ((24, default_styles), (26, default_styles), (27, modern_styles)):
+        for name, background in (("LaunchTheme", "@drawable/launch_background"), ("NormalTheme", "@color/netpilot_canvas")):
+            try:
+                items = resolve(styles, name)
+            except (KeyError, ValueError) as error:
+                violations.append(Violation(relative, f"Android API {api} {name}: {error}"))
+                continue
+            expected = {
+                "android:windowBackground": background,
+                "android:statusBarColor": "@color/netpilot_canvas",
+                "android:windowLightStatusBar": "true",
+                "android:navigationBarColor": "@color/netpilot_canvas" if api >= 27 else "@color/netpilot_brand_deep",
+            }
+            if api >= 27:
+                expected["android:windowLightNavigationBar"] = "true"
+            for item, value in expected.items():
+                if items.get(item) != value:
+                    violations.append(Violation(relative, f"Android API {api} {name} must retain {item}={value}"))
+    return violations
+
+
 def check(repository: Path = REPOSITORY) -> list[Violation]:
     violations: list[Violation] = []
+    violations.extend(check_android_navigation_theme(repository))
 
     actual_docs = {
         path.relative_to(repository / "docs").as_posix()

@@ -127,6 +127,20 @@ func Rank(input RankInput) (RoutePlan, error) {
 	if input.NowUnixMS > math.MaxInt64-deltaMS {
 		return RoutePlan{}, fmt.Errorf("%w: valid-until overflows", ErrInvalidRankInput)
 	}
+	validUntil := input.NowUnixMS + deltaMS
+	if input.Health.ValidUntilUnixMS > 0 {
+		validUntil = min(validUntil, input.Health.ValidUntilUnixMS)
+	}
+	// Refresh when evidence or an open circuit that changed the candidate set
+	// expires; the next ranking still applies every authorization constraint.
+	for _, health := range validated.healthByPath {
+		if health.EvidenceCount > 0 {
+			validUntil = min(validUntil, saturatedAddInt64(health.LastObservedUnixMS, deltaMS))
+		}
+		if health.CircuitOpenUntilUnixMS > input.NowUnixMS {
+			validUntil = min(validUntil, health.CircuitOpenUntilUnixMS)
+		}
+	}
 	confidence := uint16(0)
 	if candidates[0].evidence {
 		confidence = candidates[0].availability
@@ -146,7 +160,7 @@ func Rank(input RankInput) (RoutePlan, error) {
 		ReasonCode:             reason,
 		SchemaVersion:          RoutePlanSchemaVersion,
 		Secondary:              secondary,
-		ValidUntilUnixMS:       input.NowUnixMS + deltaMS,
+		ValidUntilUnixMS:       validUntil,
 	}
 	if err := validateRoutePlanShape(plan); err != nil {
 		return RoutePlan{}, err
@@ -212,7 +226,8 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		return rankValidation{}, fmt.Errorf("%w: NetworkContext differs from Profile or policy", ErrRankFence)
 	}
 	if input.Health.ContextID != input.Network.OpaqueID || input.Health.ObservedAtUnixMS < 0 ||
-		input.Health.ObservedAtUnixMS > input.NowUnixMS || len(input.Health.Paths) > MaxPolicyPaths {
+		input.Health.ObservedAtUnixMS > input.NowUnixMS || len(input.Health.Paths) > MaxPolicyPaths ||
+		input.Health.ValidUntilUnixMS < 0 || input.Health.ValidUntilUnixMS > 0 && input.Health.ValidUntilUnixMS <= input.NowUnixMS {
 		return rankValidation{}, fmt.Errorf("%w: PathHealthSnapshot context is invalid", ErrRankFence)
 	}
 	healthByPath := make(map[pathIdentity]PathHealth, len(input.Health.Paths))
@@ -223,6 +238,10 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		key := pathIdentityOf(health.Path)
 		if _, duplicate := healthByPath[key]; duplicate {
 			return rankValidation{}, fmt.Errorf("%w: duplicate PathHealth", ErrInvalidRankInput)
+		}
+		// Retained diagnostic history is not indefinitely current evidence.
+		if health.EvidenceCount > 0 && input.NowUnixMS-health.LastObservedUnixMS >= int64(prepared.policy.PlanTTLSeconds)*1_000 {
+			health = PathHealth{Path: health.Path, ContextID: health.ContextID, State: PathHealthUnknown}
 		}
 		healthByPath[key] = health
 	}

@@ -72,6 +72,7 @@ class SimpleHomePage extends StatelessWidget {
     this.onRefreshPolicy,
     this.onOpenPolicy,
     this.onReviewRoutingMigration,
+    this.onRefreshPolicyCatalog,
   });
 
   final ProfileView? profile;
@@ -103,6 +104,7 @@ class SimpleHomePage extends StatelessWidget {
   final VoidCallback? onRefreshPolicy;
   final VoidCallback? onOpenPolicy;
   final VoidCallback? onReviewRoutingMigration;
+  final VoidCallback? onRefreshPolicyCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -262,8 +264,6 @@ class SimpleHomePage extends StatelessWidget {
             hasSavedProfiles: profiles.isNotEmpty,
             onRetry: onRetryProfileHydration,
           ),
-          const SizedBox(height: NetPilotSpacing.xs),
-          statusExplanationButton(),
         ] else if (profile == null) ...[
           Semantics(
             identifier: simpleHomeOnboardingSemanticsIdentifier,
@@ -286,24 +286,37 @@ class SimpleHomePage extends StatelessWidget {
               label: Text(t.chooseProfileFile),
             ),
           ),
-          const SizedBox(height: NetPilotSpacing.xs),
-          statusExplanationButton(),
         ] else ...[
           Semantics(
             identifier: simpleHomeCurrentPolicySemanticsIdentifier,
             container: true,
-            child: _CurrentPolicyCard(
-              config: runtimeConfig,
-              smartRouting: smartRouting,
+            child: _PolicyCatalogLauncher(
+              profileId: profile!.id,
+              profileContentSha256: profile!.contentSha256,
+              catalog: policyCatalog,
+              loading: policyCatalogLoading,
+              error: policyCatalogError,
+              selectedPolicyID: _selectedBuiltInPolicyID(runtimeConfig),
               busy: busy,
-              refreshing: runtimeRefreshInProgress,
-              onRefresh: onRefreshPolicy,
-              onOpenPolicy: onOpenPolicy,
-              tunnelStatus: tunnelStatus,
-              onReviewMigration: onReviewRoutingMigration,
-              onChoosePolicy: () => _showPolicyCatalogSheet(context),
+              onSelect: onSelectPolicy,
+              onRefresh: onRefreshPolicyCatalog,
+              builder: (onOpen) => _CurrentPolicyCard(
+                config: runtimeConfig,
+                smartRouting: smartRouting,
+                busy: busy,
+                refreshing: runtimeRefreshInProgress,
+                onRefresh: onRefreshPolicy,
+                onOpenPolicy: onOpenPolicy,
+                tunnelStatus: tunnelStatus,
+                onReviewMigration: onReviewRoutingMigration,
+                onChoosePolicy: onOpen,
+              ),
             ),
           ),
+        ],
+        // Host session ownership survives unavailable Profile content. Keep
+        // Stop, Cancel and recovery reachable while the Core view hydrates.
+        if (action.hasSecondaryAction || profile != null) ...[
           const SizedBox(height: NetPilotSpacing.md),
           if (action.hasSecondaryAction)
             Semantics(
@@ -326,20 +339,20 @@ class SimpleHomePage extends StatelessWidget {
                 label: Text(startTunnelLabel(t, action)),
               ),
             ),
-          const SizedBox(height: NetPilotSpacing.xs),
-          statusExplanationButton(),
-          if (showQuickSettingsHint) ...[
-            const SizedBox(height: NetPilotSpacing.md),
-            Semantics(
-              identifier: simpleHomeQuickSettingsHintSemanticsIdentifier,
-              container: true,
-              child: _QuickSettingsHintCard(
-                busy: busy,
-                onOpenGuide: onOpenQuickSettingsGuide,
-                onAcknowledge: onAcknowledgeQuickSettingsHint,
-              ),
+        ],
+        const SizedBox(height: NetPilotSpacing.xs),
+        statusExplanationButton(),
+        if (profile != null && showQuickSettingsHint) ...[
+          const SizedBox(height: NetPilotSpacing.md),
+          Semantics(
+            identifier: simpleHomeQuickSettingsHintSemanticsIdentifier,
+            container: true,
+            child: _QuickSettingsHintCard(
+              busy: busy,
+              onOpenGuide: onOpenQuickSettingsGuide,
+              onAcknowledge: onAcknowledgeQuickSettingsHint,
             ),
-          ],
+          ),
         ],
         if (notificationPermission?.required == true &&
             notificationPermission?.granted == false) ...[
@@ -357,74 +370,6 @@ class SimpleHomePage extends StatelessWidget {
         ],
       ],
     );
-  }
-
-  Future<void> _showPolicyCatalogSheet(BuildContext context) async {
-    final t = context.t;
-    final routingPolicy = runtimeConfig?.routingPolicy;
-    final selectedPolicyID = routingPolicy?.authoritative == true &&
-            routingPolicy?.mode == RoutingPolicyModeView.builtIn
-        ? routingPolicy?.builtIn?.id
-        : null;
-    final selected = await showModalBottomSheet<BuiltInPolicyResolutionView>(
-      context: context,
-      barrierLabel: t.closeStrategy,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => Semantics(
-        identifier: simpleHomePolicySheetSemanticsIdentifier,
-        container: true,
-        child: SafeArea(
-          top: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          t.chooseStrategy,
-                          style: Theme.of(sheetContext).textTheme.headlineSmall,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: t.closeStrategy,
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  Text(t.chooseStrategyHint),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    identifier: simpleHomePolicySemanticsIdentifier,
-                    container: true,
-                    child: _PolicyCatalog(
-                      catalog: policyCatalog,
-                      loading: policyCatalogLoading,
-                      error: policyCatalogError,
-                      selectedPolicyID: selectedPolicyID,
-                      busy: busy,
-                      onSelect: (policy) =>
-                          Navigator.of(sheetContext).pop(policy),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (selected != null && context.mounted) {
-      onSelectPolicy(selected);
-    }
   }
 
   Color _statusHeroColor(
@@ -888,6 +833,157 @@ class _CurrentRoutePlanCard extends StatelessWidget {
   }
 }
 
+String? _selectedBuiltInPolicyID(RuntimeConfigView? config) {
+  final policy = config?.routingPolicy;
+  return policy?.authoritative == true &&
+          policy?.mode == RoutingPolicyModeView.builtIn
+      ? policy?.builtIn?.id
+      : null;
+}
+
+class _PolicyCatalogLauncher extends StatefulWidget {
+  const _PolicyCatalogLauncher({
+    required this.profileId,
+    required this.profileContentSha256,
+    required this.catalog,
+    required this.loading,
+    required this.error,
+    required this.selectedPolicyID,
+    required this.busy,
+    required this.onSelect,
+    required this.onRefresh,
+    required this.builder,
+  });
+
+  final String profileId;
+  final String profileContentSha256;
+  final BuiltInPolicyCatalogView? catalog;
+  final bool loading;
+  final String error;
+  final String? selectedPolicyID;
+  final bool busy;
+  final ValueChanged<BuiltInPolicyResolutionView> onSelect;
+  final VoidCallback? onRefresh;
+  final Widget Function(VoidCallback onOpen) builder;
+
+  @override
+  State<_PolicyCatalogLauncher> createState() => _PolicyCatalogLauncherState();
+}
+
+class _PolicyCatalogPresentationChanges extends ChangeNotifier {
+  void refresh() => notifyListeners();
+}
+
+class _PolicyCatalogLauncherState extends State<_PolicyCatalogLauncher> {
+  // A modal route is outside the home subtree. This only invalidates its
+  // presentation; every value is still read from the controller-supplied widget.
+  final _presentationChanges = _PolicyCatalogPresentationChanges();
+  bool _refreshScheduled = false;
+
+  @override
+  void didUpdateWidget(covariant _PolicyCatalogLauncher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.catalog, widget.catalog) &&
+        oldWidget.profileId == widget.profileId &&
+        oldWidget.profileContentSha256 == widget.profileContentSha256 &&
+        oldWidget.loading == widget.loading &&
+        oldWidget.error == widget.error &&
+        oldWidget.selectedPolicyID == widget.selectedPolicyID &&
+        oldWidget.busy == widget.busy &&
+        oldWidget.onRefresh == widget.onRefresh) {
+      return;
+    }
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (mounted) _presentationChanges.refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _presentationChanges.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_open);
+
+  Future<void> _open() async {
+    final t = context.t;
+    final origin = (widget.profileId, widget.profileContentSha256);
+    bool hasOrigin() =>
+        mounted && origin == (widget.profileId, widget.profileContentSha256);
+    final selected = await showModalBottomSheet<BuiltInPolicyResolutionView>(
+      context: context,
+      barrierLabel: t.closeStrategy,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: _presentationChanges,
+        builder: (sheetContext, _) => Semantics(
+          identifier: simpleHomePolicySheetSemanticsIdentifier,
+          container: true,
+          child: SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            t.chooseStrategy,
+                            style:
+                                Theme.of(sheetContext).textTheme.headlineSmall,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: t.closeStrategy,
+                          onPressed: () => Navigator.of(sheetContext).pop(),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    Text(t.chooseStrategyHint),
+                    const SizedBox(height: 12),
+                    Semantics(
+                      identifier: simpleHomePolicySemanticsIdentifier,
+                      container: true,
+                      child: !hasOrigin()
+                          ? Text(t.strategySelectionProfileChanged)
+                          : _PolicyCatalog(
+                              catalog: widget.catalog,
+                              loading: widget.loading,
+                              error: widget.error,
+                              selectedPolicyID: widget.selectedPolicyID,
+                              busy: widget.busy,
+                              onRefresh: widget.onRefresh,
+                              onSelect: (policy) =>
+                                  Navigator.of(sheetContext).pop(policy),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (selected != null && hasOrigin()) {
+      widget.onSelect(selected);
+    }
+  }
+}
+
 class _PolicyCatalog extends StatefulWidget {
   const _PolicyCatalog({
     required this.catalog,
@@ -896,6 +992,7 @@ class _PolicyCatalog extends StatefulWidget {
     required this.selectedPolicyID,
     required this.busy,
     required this.onSelect,
+    required this.onRefresh,
   });
 
   final BuiltInPolicyCatalogView? catalog;
@@ -904,6 +1001,7 @@ class _PolicyCatalog extends StatefulWidget {
   final String? selectedPolicyID;
   final bool busy;
   final ValueChanged<BuiltInPolicyResolutionView> onSelect;
+  final VoidCallback? onRefresh;
 
   @override
   State<_PolicyCatalog> createState() => _PolicyCatalogState();
@@ -928,22 +1026,39 @@ class _PolicyCatalogState extends State<_PolicyCatalog> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    if (widget.loading && widget.catalog == null) {
-      return const Center(
-          child: Padding(
-        padding: EdgeInsets.all(20),
-        child: CircularProgressIndicator(),
-      ));
+    if (widget.loading) {
+      return Padding(
+        padding: const EdgeInsets.all(NetPilotSpacing.lg),
+        child: Column(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: NetPilotSpacing.md),
+            Text(t.strategyLoading),
+          ],
+        ),
+      );
     }
     final catalog = widget.catalog;
-    if (catalog == null) {
+    if (catalog == null || widget.error.isNotEmpty) {
       return Card(
-        child: ListTile(
-          leading: const Icon(Icons.sync_problem),
-          title: Text(t.strategyUnavailable),
-          subtitle: widget.error.isEmpty
-              ? null
-              : Text(t.bridgeError(widget.error), maxLines: 2),
+        child: Padding(
+          padding: const EdgeInsets.all(NetPilotSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.sync_problem),
+              const SizedBox(height: NetPilotSpacing.sm),
+              Text(t.strategyUnavailable),
+              Text(t.strategyCatalogRetryHint),
+              if (widget.error.isNotEmpty) Text(t.bridgeError(widget.error)),
+              const SizedBox(height: NetPilotSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: widget.busy ? null : widget.onRefresh,
+                icon: const Icon(Icons.refresh),
+                label: Text(t.retry),
+              ),
+            ],
+          ),
         ),
       );
     }

@@ -1,0 +1,156 @@
+package appservice
+
+import (
+	"testing"
+
+	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
+)
+
+func TestRuntimeHealthRebuildDoesNotRenewFailedCircuit(t *testing.T) {
+	direct := model.PathRef{Type: "direct"}
+	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
+	config := runtimePlanConfig(model.RuntimePolicy{
+		Enabled: true, CandidatePaths: []model.PathRef{direct, proxy}, Strategy: "latency_first",
+		SuspectThreshold: 2, CacheTTLSeconds: 60,
+	}, nil, []model.PathRef{direct, proxy})
+	request := model.RuntimePathPlanRequest{RuntimeConfig: config, Host: "health.example", NowUnixMS: 10_000}
+	seed, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, at := range []int64{8, 9} {
+		config.MetricSamples = append(config.MetricSamples, model.MetricSample{
+			ID: []string{"failure-a", "failure-b"}[index], MatchKind: "DOMAIN", MatchValue: "health.example",
+			Path: direct, RecordedAt: at, NetworkContextID: seed.RoutePlan.NetworkContextID,
+			RoutePlanGeneration: seed.RoutePlan.Generation,
+		})
+	}
+	for _, now := range []int64{10_000, 20_000, 38_999} {
+		request.NowUnixMS = now
+		plan, err := PlanRuntimePath(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.RoutePlan.Primary.Name != "AUTO" || plan.RoutePlan.ValidUntilUnixMS != 39_000 {
+			t.Fatalf("at %d: failed path selected: %#v", now, plan.RoutePlan)
+		}
+	}
+	request.NowUnixMS = 39_000
+	plan, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.RoutePlan.Primary.Type != routing.PathTypeDirect || plan.RoutePlan.ConfidenceBPS != 0 {
+		t.Fatalf("replayed old failures renewed the cooldown: %#v", plan.RoutePlan)
+	}
+	// A successful observation after the old circuit closes starts fresh recovery evidence.
+	config.MetricSamples = append(config.MetricSamples, model.MetricSample{
+		ID: "recovered", MatchKind: "DOMAIN", MatchValue: "health.example", Path: direct,
+		Success: true, LatencyMS: 20, RecordedAt: 40, NetworkContextID: seed.RoutePlan.NetworkContextID,
+		RoutePlanGeneration: seed.RoutePlan.Generation,
+	})
+	request.NowUnixMS = 41_000
+	recovered, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.RoutePlan.Primary.Type != routing.PathTypeDirect || recovered.RoutePlan.ConfidenceBPS != routing.PolicyWeightScale {
+		t.Fatalf("old failures contaminated recovery: %#v", recovered.RoutePlan)
+	}
+	for index, at := range []int64{41, 42} {
+		config.MetricSamples = append(config.MetricSamples, model.MetricSample{
+			ID: []string{"new-failure-a", "new-failure-b"}[index], MatchKind: "DOMAIN", MatchValue: "health.example",
+			Path: direct, RecordedAt: at, NetworkContextID: seed.RoutePlan.NetworkContextID,
+			RoutePlanGeneration: seed.RoutePlan.Generation,
+		})
+	}
+	request.NowUnixMS = 43_000
+	reopened, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retained older samples may conservatively request an earlier refresh.
+	if reopened.RoutePlan.Primary.Name != "AUTO" || reopened.RoutePlan.ValidUntilUnixMS > 72_000 {
+		t.Fatalf("new failures did not reopen an event-time circuit: %#v", reopened.RoutePlan)
+	}
+}
+
+func TestRuntimeHealthEvidenceExpiresForPlannerAndSnapshot(t *testing.T) {
+	direct := model.PathRef{Type: "direct"}
+	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
+	config := runtimePlanConfig(model.RuntimePolicy{
+		Enabled: true, CandidatePaths: []model.PathRef{direct, proxy}, Strategy: "latency_first", CacheTTLSeconds: 60,
+	}, nil, []model.PathRef{direct, proxy})
+	request := model.RuntimePathPlanRequest{RuntimeConfig: config, Host: "health.example", NowUnixMS: 10_000}
+	seed, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.MetricSamples = []model.MetricSample{{
+		ID: "known-fast", MatchKind: "DOMAIN", MatchValue: "health.example", Path: proxy,
+		Success: true, LatencyMS: 20, RecordedAt: 9, NetworkContextID: seed.RoutePlan.NetworkContextID,
+		RoutePlanGeneration: seed.RoutePlan.Generation,
+	}}
+	for _, now := range []int64{10_000, 68_999, 69_000} {
+		request.NowUnixMS = now
+		plan, err := PlanRuntimePath(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := BuildRuntimeRoutePlanSnapshot(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range []routing.RoutePlan{*plan.RoutePlan, snapshot.Snapshot.DefaultEntry.Plan} {
+			if now < 69_000 {
+				if got.Primary.Name != "AUTO" || got.ConfidenceBPS != routing.PolicyWeightScale || got.ValidUntilUnixMS != 69_000 {
+					t.Fatalf("at %d: known latency or evidence deadline lost: %#v", now, got)
+				}
+			} else if got.Primary.Type != routing.PathTypeDirect || got.ConfidenceBPS != 0 {
+				t.Fatalf("expired success remained authoritative: %#v", got)
+			}
+		}
+	}
+	// Expiring evidence changes health only; it cannot introduce a forbidden candidate.
+	config.RuntimePolicy.CandidatePaths = []model.PathRef{proxy}
+	constrained, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if constrained.RoutePlan.Primary.Name != "AUTO" || len(constrained.RoutePlan.OrderedCandidates) != 1 {
+		t.Fatalf("evidence expiry widened the authorized scope: %#v", constrained.RoutePlan)
+	}
+}
+
+func TestRuntimePlanExpiresAtOldestContributingEvidence(t *testing.T) {
+	direct := model.PathRef{Type: "direct"}
+	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
+	config := runtimePlanConfig(model.RuntimePolicy{
+		Enabled: true, CandidatePaths: []model.PathRef{direct, proxy}, Strategy: "latency_first", CacheTTLSeconds: 60,
+	}, nil, []model.PathRef{direct, proxy})
+	request := model.RuntimePathPlanRequest{RuntimeConfig: config, Host: "health.example", NowUnixMS: 100_000}
+	seed, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.MetricSamples = []model.MetricSample{
+		{ID: "old-failure", MatchKind: "DOMAIN", MatchValue: "health.example", Path: direct, RecordedAt: 50, NetworkContextID: seed.RoutePlan.NetworkContextID, RoutePlanGeneration: seed.RoutePlan.Generation},
+		{ID: "new-success", MatchKind: "DOMAIN", MatchValue: "health.example", Path: direct, Success: true, LatencyMS: 20, RecordedAt: 99, NetworkContextID: seed.RoutePlan.NetworkContextID, RoutePlanGeneration: seed.RoutePlan.Generation},
+	}
+	before, err := BuildRuntimeRoutePlanSnapshot(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan := before.Snapshot.DefaultEntry.Plan; plan.Primary.Name != "AUTO" || plan.ValidUntilUnixMS != 110_000 {
+		t.Fatalf("aggregate outlived its oldest contributing evidence: %#v", plan)
+	}
+	request.NowUnixMS = 110_000
+	after, err := BuildRuntimeRoutePlanSnapshot(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan := after.Snapshot.DefaultEntry.Plan; plan.Primary.Type != routing.PathTypeDirect || plan.ConfidenceBPS != routing.PolicyWeightScale || plan.ValidUntilUnixMS != 159_000 {
+		t.Fatalf("old evidence did not leave the refreshed aggregate: %#v", plan)
+	}
+}

@@ -11,12 +11,14 @@ typedef RuntimeRuleMutationSaver = Future<void> Function(
 typedef RuntimeRuleConfirmation = Future<bool> Function();
 typedef RuntimeRuleEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayView rule,
-  List<PathRefView> availablePaths,
-);
+  List<PathRefView> availablePaths, {
+  required bool Function() isCurrent,
+});
 typedef RuntimeRuleDraftEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayDraft draft,
-  List<PathRefView> availablePaths,
-);
+  List<PathRefView> availablePaths, {
+  required bool Function() isCurrent,
+});
 
 /// Exact runtime snapshot authorized by one asynchronous user interaction.
 ///
@@ -92,6 +94,7 @@ class RuntimeRuleActionCoordinator {
     required RuntimeRuleConfigProvider currentRuntimeConfig,
     required RuntimeRuleActiveChecker isActive,
     required RuntimeRuleEditor editRule,
+    void Function()? onExpired,
     required RuntimeRuleCommandCoordinator commands,
     required RuntimeRuleMutationSaver saveMutation,
   }) async {
@@ -106,13 +109,24 @@ class RuntimeRuleActionCoordinator {
     if (owner == null) {
       return;
     }
-    final edited = await editRule(rule, runtimeConfig.availablePaths);
-    if (edited == null ||
-        !isActive() ||
-        !owner.matches(
+    bool isCurrent() =>
+        isActive() &&
+        owner.matches(
           profile: currentProfile(),
           runtimeConfig: currentRuntimeConfig(),
-        )) {
+        );
+    final edited = await editRule(
+      rule,
+      runtimeConfig.availablePaths,
+      isCurrent: isCurrent,
+    );
+    if (edited == null || !isActive()) {
+      return;
+    }
+    // The dialog checks before closing. Keep the exact owner fence here too:
+    // a change between that check and this continuation must not be silent.
+    if (!isCurrent()) {
+      onExpired?.call();
       return;
     }
     await addRuleOverlay(
@@ -128,6 +142,7 @@ class RuntimeRuleActionCoordinator {
     required RuntimeRuleConfigProvider currentRuntimeConfig,
     required RuntimeRuleActiveChecker isActive,
     required RuntimeRuleDraftEditor editRule,
+    void Function()? onExpired,
     required RuntimeRuleCommandCoordinator commands,
     required RuntimeRuleMutationSaver saveMutation,
   }) async {
@@ -142,13 +157,24 @@ class RuntimeRuleActionCoordinator {
     if (owner == null) {
       return;
     }
-    final edited = await editRule(draft, runtimeConfig.availablePaths);
-    if (edited == null ||
-        !isActive() ||
-        !owner.matches(
+    bool isCurrent() =>
+        isActive() &&
+        owner.matches(
           profile: currentProfile(),
           runtimeConfig: currentRuntimeConfig(),
-        )) {
+        );
+    final edited = await editRule(
+      draft,
+      runtimeConfig.availablePaths,
+      isCurrent: isCurrent,
+    );
+    if (edited == null || !isActive()) {
+      return;
+    }
+    // The dialog checks before closing. Keep the exact owner fence here too:
+    // a change between that check and this continuation must not be silent.
+    if (!isCurrent()) {
+      onExpired?.call();
       return;
     }
     await addRuleOverlay(

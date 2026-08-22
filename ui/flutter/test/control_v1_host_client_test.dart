@@ -15,6 +15,153 @@ import 'package:netpilot/bridge/models.dart';
 import 'support/control_v1_test_support.dart';
 
 void main() {
+  test(
+      'reserved Host control rejects a feature without enabled recovery capabilities',
+      () async {
+    final host = _HostControlV1Fake(reservedHostControl: true);
+    var sequence = 0;
+    Future<Uint8List> exchange(Uint8List bytes, Duration timeout) async {
+      final response = control.ResponseEnvelope.fromBuffer(
+          await host.exchange(bytes, timeout));
+      if (response.hasNegotiate()) {
+        response.negotiate.operations.removeWhere((capability) =>
+            capability.operation == common.Operation.OPERATION_STOP_TUNNEL);
+      }
+      return Uint8List.fromList(response.writeToBuffer());
+    }
+
+    final client = testControlV1Client(
+        exchange: exchange,
+        nowMs: () => _now,
+        requestId: () => 'missing-reserved-stop-${++sequence}');
+    await expectLater(
+        client.loadUiPreferences(), throwsA(isA<NetPilotControlV1Exception>()));
+    expect(host.requests, hasLength(1));
+  });
+
+  test(
+      'reserved authority read queue is bounded before creating another envelope',
+      () async {
+    final host = _HostControlV1Fake(reservedHostControl: true);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    var queries = 0;
+    var sequence = 0;
+    Future<Uint8List> exchange(Uint8List bytes, Duration timeout) async {
+      final request = control.RequestEnvelope.fromBuffer(bytes);
+      if (request.hasExecute() &&
+          request.execute.whichOperation() ==
+              control.ExecuteRequest_Operation.queryHostCommand) {
+        queries += 1;
+        if (queries == 1) {
+          entered.complete();
+          await release.future;
+        }
+      }
+      return host.exchange(bytes, timeout);
+    }
+
+    final client = testControlV1Client(
+        exchange: exchange,
+        nowMs: () => _now,
+        requestId: () => 'bounded-host-read-${++sequence}');
+    final seed = await client.updateUiPreferences(
+        languageTag: 'en-US',
+        expectedGeneration: 7,
+        expectedHostStateVersion: _hostVersion(10));
+    final first = client.queryHostCommand(seed.command.handle);
+    await entered.future;
+    final queued = client.queryHostCommand(seed.command.handle);
+    try {
+      await Future<void>.delayed(Duration.zero);
+      await expectLater(
+          client.queryHostCommand(seed.command.handle),
+          throwsA(isA<NetPilotControlV1Exception>().having(
+              (error) => error.message, 'message', contains('queue is full'))));
+      expect(queries, 1);
+    } finally {
+      release.complete();
+      await Future.wait([first, queued]);
+    }
+    expect(queries, 2);
+    expect(
+        (await client.queryHostCommand(seed.command.handle)).handle.logicalId,
+        seed.command.handle.logicalId);
+  });
+
+  for (final reserved in [true, false]) {
+    test(
+        'Host control reservations preserve reachability and legacy limits ($reserved)',
+        () async {
+      final host = _HostControlV1Fake(reservedHostControl: reserved);
+      final ordinaryEntered = Completer<void>();
+      final queryEntered = Completer<void>();
+      final releaseOrdinary = Completer<void>();
+      final releaseQuery = Completer<void>();
+      var ordinaryCount = 0;
+      var stopEntered = false;
+      var block = false;
+      var sequence = 0;
+      Future<Uint8List> exchange(Uint8List bytes, Duration timeout) async {
+        final request = control.RequestEnvelope.fromBuffer(bytes);
+        if (block && request.hasExecute()) {
+          switch (request.execute.whichOperation()) {
+            case control.ExecuteRequest_Operation.updateUiPreferences:
+              ordinaryCount += 1;
+              if (ordinaryCount == 2) ordinaryEntered.complete();
+              await releaseOrdinary.future;
+            case control.ExecuteRequest_Operation.queryHostCommand:
+              queryEntered.complete();
+              await releaseQuery.future;
+            case control.ExecuteRequest_Operation.stopTunnel:
+              stopEntered = true;
+            default:
+              break;
+          }
+        }
+        return host.exchange(bytes, timeout);
+      }
+
+      final client = testControlV1Client(
+          exchange: exchange,
+          nowMs: () => _now,
+          requestId: () => 'reserved-$reserved-${++sequence}');
+      Future<UpdateUiPreferencesCommit> update() => client.updateUiPreferences(
+          languageTag: 'en-US',
+          expectedGeneration: 7,
+          expectedHostStateVersion: _hostVersion(10));
+      final seed = await update();
+      block = true;
+      final first = update();
+      final second = update();
+      await ordinaryEntered.future;
+      final query = client.queryHostCommand(seed.command.handle);
+      final stop = client.stopTunnel(
+          expectedTunnel: _cursor,
+          reason: TunnelStopReasonView.user,
+          expectedHostStateVersion: _hostVersion(10));
+      try {
+        if (reserved) {
+          await queryEntered.future.timeout(const Duration(seconds: 1));
+          final stopped = await stop.timeout(const Duration(seconds: 1));
+          expect(stopped.command.targetTunnel, _cursor);
+          expect(stopEntered, isTrue);
+          expect(releaseOrdinary.isCompleted, isFalse);
+          expect(releaseQuery.isCompleted, isFalse);
+        } else {
+          await Future<void>.delayed(Duration.zero);
+          expect(queryEntered.isCompleted, isFalse);
+          expect(stopEntered, isFalse);
+        }
+      } finally {
+        releaseOrdinary.complete();
+        releaseQuery.complete();
+        await Future.wait<Object?>([first, second, stop, query]);
+      }
+      expect((await query).handle.logicalId, seed.command.handle.logicalId);
+    });
+  }
+
   test('five Host mutations carry exact fences and canonical durable refs',
       () async {
     final host = _HostControlV1Fake();
@@ -542,6 +689,7 @@ NetPilotControlV1Client _client(_HostControlV1Fake host) {
 
 final class _HostControlV1Fake {
   _HostControlV1Fake({
+    this.reservedHostControl = false,
     this.hostCapabilitiesEnabled = true,
     this.dropFirstMutationResponse = false,
     this.regressHostVersion = false,
@@ -555,6 +703,7 @@ final class _HostControlV1Fake {
   });
 
   final bool hostCapabilitiesEnabled;
+  final bool reservedHostControl;
   final bool dropFirstMutationResponse;
   final bool regressHostVersion;
   final bool splitTunnelWitness;
@@ -702,7 +851,11 @@ final class _HostControlV1Fake {
       platformVersion: 'android-test',
       coreVersion: 'core-test',
       diagnosticSchemaVersion: 11,
-      features: const ['binary_exchange', 'structured_errors'],
+      features: [
+        'binary_exchange',
+        'structured_errors',
+        if (reservedHostControl) 'reserved_host_control_v1'
+      ],
       limits: common.TransportLimits(
         maxRequestBytes: 64 * 1024,
         maxResponseBytes: 2 * 1024 * 1024,

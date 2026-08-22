@@ -42,6 +42,9 @@ DIAGNOSTICS_PAGE_RELATIVE = Path(
 RUNTIME_OBSERVATIONS_PANEL_RELATIVE = Path(
     "ui/flutter/lib/diagnostics/runtime_observations_panel.dart"
 )
+RUNTIME_OBSERVATION_MODEL_RELATIVE = Path(
+    "ui/flutter/lib/diagnostics/runtime_observation_panel_model.dart"
+)
 APP_STRINGS_RELATIVE = Path("ui/flutter/lib/app_strings.dart")
 DIAGNOSTIC_EXPORT_RELATIVE = Path(
     "ui/flutter/lib/diagnostics/diagnostic_export.dart"
@@ -179,6 +182,7 @@ def validate(repo_root: Path) -> list[str]:
     runtime_observations_panel_path = (
         repo_root / RUNTIME_OBSERVATIONS_PANEL_RELATIVE
     )
+    runtime_observation_model_path = repo_root / RUNTIME_OBSERVATION_MODEL_RELATIVE
     app_strings_path = repo_root / APP_STRINGS_RELATIVE
     diagnostic_export_path = repo_root / DIAGNOSTIC_EXPORT_RELATIVE
     debug_manifest_path = repo_root / DEBUG_MANIFEST_RELATIVE
@@ -197,6 +201,7 @@ def validate(repo_root: Path) -> list[str]:
         fixture_documents_path,
         diagnostics_page_path,
         runtime_observations_panel_path,
+        runtime_observation_model_path,
         app_strings_path,
         diagnostic_export_path,
         debug_manifest_path,
@@ -218,6 +223,9 @@ def validate(repo_root: Path) -> list[str]:
     fixture_documents = fixture_documents_path.read_text(encoding="utf-8")
     diagnostics_page = diagnostics_page_path.read_text(encoding="utf-8")
     runtime_observations_panel = runtime_observations_panel_path.read_text(
+        encoding="utf-8"
+    )
+    runtime_observation_model = runtime_observation_model_path.read_text(
         encoding="utf-8"
     )
     app_strings = app_strings_path.read_text(encoding="utf-8")
@@ -295,7 +303,12 @@ def validate(repo_root: Path) -> list[str]:
     runtime_observation_tile = method_body(
         runtime_observations_panel,
         "class _RuntimeObservationTile extends StatelessWidget",
-        "bool _hasExplanationAction(",
+        "String _runtimeObservationElementIdentity(",
+    )
+    require(
+        runtime_observations_panel,
+        "import 'runtime_observation_panel_model.dart';",
+        "RuntimeObservation resolved route model connection",
     )
     for token in (
         "identifier: _runtimeObservationSemanticsIdentifier(observation)",
@@ -305,14 +318,20 @@ def validate(repo_root: Path) -> list[str]:
         "label: ([title, ...details]).join('\\n')",
         "child: ListTile(",
         "title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)",
-        "observation.host.isNotEmpty",
+        "subtitle: Text(details.join(' · '))",
+        "final title = observation.host.isNotEmpty\n"
+        "        ? observation.host\n"
+        "        : observation.destination.isNotEmpty\n"
+        "            ? observation.destination\n"
+        "            : t.destination;",
         "${t.runtimeHost}: ${observation.host}",
         "observation.rule.isNotEmpty",
         "${t.matchedRule}: ${observation.rule}",
         "observation.outboundType.isNotEmpty",
         "${t.outboundType}: ${observation.outboundType}",
-        "observation.chain.isNotEmpty",
-        "${t.connectionChain}: ${observation.chain.join(' → ')}",
+        "final resolvedPathHops = runtimeResolvedPathHops(observation);",
+        "if (resolvedPathHops.isNotEmpty)",
+        "${t.connectionChain}: ${resolvedPathHops.join(' → ')}",
         "if (ruleDraft != null)",
         "alignment: Alignment.centerRight",
     ):
@@ -320,6 +339,34 @@ def validate(repo_root: Path) -> list[str]:
             runtime_observation_tile,
             token,
             "RuntimeObservation exact Android accessibility title boundary",
+        )
+    # The journey extracts exact hosts from the shared title/details Semantics; it does not
+    # derive a host from Mihomo's raw chain. Keep the UI's group-to-node route projection
+    # connected to the same details rather than requiring the obsolete raw node-to-group text.
+    resolved_path_hops = method_body(
+        runtime_observation_model,
+        "List<String> runtimeResolvedPathHops(",
+        "List<String> runtimeActualRouteEvidence(",
+    )
+    for token in (
+        "final normalized = value.trim();",
+        "if (normalized.isEmpty) return;",
+        "hops.last.toLowerCase() == normalized.toLowerCase()",
+        "hops.add(normalized);",
+        "final reversedChain = observation.chain.reversed",
+        ".map((item) => item.trim())",
+        ".where((item) => item.isNotEmpty)",
+        "if (reversedChain.isEmpty ||",
+        "reversedChain.first.toLowerCase() !=",
+        "observation.outbound.trim().toLowerCase()",
+        "append(observation.outbound);",
+        "reversedChain.forEach(append);",
+        "return List<String>.unmodifiable(hops);",
+    ):
+        require(
+            resolved_path_hops,
+            token,
+            "RuntimeObservation resolved route direction and duplicate boundary",
         )
     for token in (
         "key: ValueKey<String>(",
@@ -352,6 +399,12 @@ def validate(repo_root: Path) -> list[str]:
         runtime_observations_panel,
         "String _runtimeObservationHostsSemanticsLabel(",
         "String _runtimeObservationSemanticsIdentifier(",
+    )
+    require(
+        runtime_observations_panel,
+        "final filterResultsHostLabel =\n"
+        "        _runtimeObservationHostsSemanticsLabel(observations);",
+        "RuntimeObservation result-derived atomic host semantics",
     )
     for token in (
         "final host = observation.host.trim();",
@@ -2049,6 +2102,25 @@ def validate(repo_root: Path) -> list[str]:
         raise ValueError(
             "runtime diagnostics gate must prove refresh clickable before and after refresh"
         )
+    diagnostics_clickable_waits = re.findall(
+        r"\bawaitFlutterIdentifierClickable\((.*?)\n        \)",
+        diagnostics_refresh,
+        re.DOTALL,
+    )
+    if len(diagnostics_clickable_waits) != 2:
+        raise ValueError("could not isolate both runtime diagnostics clickable waits")
+    for wait in diagnostics_clickable_waits:
+        for name, value in (
+            ("semanticsID", "REFRESH_RUNTIME_CONNECTIONS_ID"),
+            ("scrollSemanticsID", "DIAGNOSTICS_SCROLL_ID"),
+            ("terminalErrorSemanticsID", "OPERATION_ERROR_ID"),
+            ("requiredRootPackage", "TARGET_PACKAGE"),
+        ):
+            if len(re.findall(rf"\b{name}\s*=\s*{value}\s*,", wait)) != 1:
+                raise ValueError(
+                    "runtime diagnostics clickable wait must bind its exact scroll "
+                    f"owner and fail-closed identity: {name} = {value}"
+                )
     if diagnostics_refresh.count(
         "terminalErrorSemanticsID = OPERATION_ERROR_ID"
     ) != 4:
@@ -2057,10 +2129,10 @@ def validate(repo_root: Path) -> list[str]:
         )
     if diagnostics_refresh.count(
         "scrollSemanticsID = DIAGNOSTICS_SCROLL_ID"
-    ) != 2:
+    ) != 4:
         raise ValueError(
-            "runtime diagnostics gate must use its exact scroll owner only to reveal the "
-            "panel and verify full Core coverage"
+            "runtime diagnostics gate must use its exact scroll owner to reveal the "
+            "panel, find refresh before and after clicking, and verify full Core coverage"
         )
     if diagnostics_refresh.count("requiredRootPackage = TARGET_PACKAGE") != 6:
         raise ValueError(
@@ -2339,6 +2411,8 @@ def validate(repo_root: Path) -> list[str]:
         "attempt in 0 until MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS",
         "findNodesByViewID(root, DIAGNOSTICS_SCROLL_ID)",
         "scrollNodes.size > 1",
+        "val scrollOwner = scrollNodes.singleOrNull()",
+        '?: return "exact diagnostics scroll owner missing"',
         "MAX_DIAGNOSTICS_FILTER_PRIMARY_SCROLL_ATTEMPTS",
         "initialDirection: Int = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD",
         "initialDirection == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD",
@@ -2376,6 +2450,7 @@ def validate(repo_root: Path) -> list[str]:
         "runtime diagnostics exact bounded viewport scroll acceptance",
     )
     for forbidden in (
+        "allNodes(root)",
         "input swipe",
         "executeUiAutomationShellCommand(",
     ):
@@ -2429,6 +2504,75 @@ def validate(repo_root: Path) -> list[str]:
             expected_root_package,
             token,
             "runtime diagnostics foreign foreground fail-fast acceptance",
+        )
+
+    clickable_wait = method_body(
+        test,
+        "private fun awaitFlutterIdentifierClickable(",
+        "private fun awaitFlutterSubtreeText(",
+    )
+    for token in (
+        "scrollSemanticsID: String? = null",
+        "require(scrollSemanticsID == null || scrollSemanticsID == DIAGNOSTICS_SCROLL_ID)",
+        "var scrollAttempts = 0",
+        "while (SystemClock.elapsedRealtime() < deadline)",
+        "requireExpectedRootPackage(",
+        "expectedPackage = requiredRootPackage",
+        "if (terminalErrorSemanticsID != null)",
+        "val terminalErrors = findNodesByViewID(root, terminalErrorSemanticsID)",
+        "if (terminalErrors.size > 1)",
+        "terminalErrors.singleOrNull()?.let { terminalError ->",
+        "subtreeText(terminalError).take(500)",
+        "val matches = findNodesByViewID(root, semanticsID)",
+        "if (matches.size > 1)",
+        "val match = matches.singleOrNull()",
+        "if (scrollSemanticsID != null) {\n                        match.performAction(",
+        "AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id",
+        "val actions = clickableSelfOrDescendants(match)",
+        "if (actions.size > 1)",
+        "if (actions.size == 1) return",
+        "} else if (\n                    scrollSemanticsID != null &&",
+        "scrollAttempts < MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS",
+        "lastScrollState = scrollExactDiagnosticsPage(",
+        "attempt = scrollAttempts",
+        "initialDirection = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD",
+        "scrollAttempts += 1",
+        "SystemClock.sleep(POLL_INTERVAL_MS)",
+    ):
+        require(clickable_wait, token, "exact scroll owner clickable wait")
+    if re.search(
+        r"^        val deadline = SystemClock.elapsedRealtime\(\) "
+        r"\+ FLUTTER_CONTROL_TIMEOUT_MS$",
+        clickable_wait,
+        re.MULTILINE,
+    ) is None:
+        raise ValueError(
+            "exact scroll owner clickable wait must retain its existing bounded deadline"
+        )
+    for forbidden in (
+        "scrollOne(",
+        "allNodes(root)",
+        "host.",
+        "executeUiAutomationShellCommand(",
+    ):
+        forbid(clickable_wait, forbidden, "exact scroll owner clickable wait")
+    clickable_guard_order = [
+        clickable_wait.index("requireExpectedRootPackage("),
+        clickable_wait.index("if (terminalErrorSemanticsID != null)"),
+        clickable_wait.index("val matches = findNodesByViewID(root, semanticsID)"),
+        clickable_wait.index("if (matches.size > 1)"),
+        clickable_wait.index("val match = matches.singleOrNull()"),
+        clickable_wait.index("if (actions.size > 1)"),
+        clickable_wait.index("if (actions.size == 1) return"),
+        clickable_wait.index("scrollSemanticsID != null &&"),
+        clickable_wait.index("scrollAttempts < MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS"),
+        clickable_wait.index("lastScrollState = scrollExactDiagnosticsPage("),
+        clickable_wait.index("scrollAttempts += 1"),
+    ]
+    if clickable_guard_order != sorted(clickable_guard_order):
+        raise ValueError(
+            "exact scroll owner clickable wait must verify identity and terminal errors "
+            "before acting, and bound scrolling to its exact diagnostics owner"
         )
 
     subtree_text_wait = method_body(

@@ -6,6 +6,58 @@ import 'package:netpilot/rules/path_order_editor.dart';
 import 'package:netpilot/rules/rule_overlay_dialog.dart';
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets('expired rule stays usable at 360x640 and 2x: ${language.name}',
+        (tester) async {
+      final t = AppStrings(language);
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(AppStringsScope(
+        language: language,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+          home: Scaffold(body: Builder(builder: (context) {
+            return TextButton(
+              onPressed: () => showRuleOverlayDraftDialog(
+                context: context,
+                draft: RuleOverlayDraft(
+                  kind: 'DOMAIN',
+                  value: 'unsaved.example.com',
+                  strategy: 'balanced',
+                  candidatePaths: _paths(),
+                ),
+                availablePaths: _paths(),
+                isCurrent: () => false,
+              ),
+              child: const Text('Open'),
+            );
+          })),
+        ),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, t.addRule));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text(t.ruleReviewExpiredInEditor), findsOneWidget);
+      expect(find.widgetWithText(TextButton, t.cancel).hitTestable(),
+          findsOneWidget);
+      final field = find.byType(TextField).first;
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'copy.example.com');
+      expect(find.text('copy.example.com'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, t.cancel));
+      await tester.pumpAndSettle();
+      expect(find.byType(RuleOverlayDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('PathOrderEditor reorders removes and adds paths',
       (tester) async {
     final paths = _paths();

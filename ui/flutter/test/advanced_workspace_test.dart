@@ -9,6 +9,39 @@ import 'package:netpilot/widgets/tunnel_presentation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  for (final state in [
+    TunnelLifecycleStateView.running,
+    TunnelLifecycleStateView.starting,
+    TunnelLifecycleStateView.awaitingAuthorization,
+  ]) {
+    testWidgets('advanced workspace keeps ${state.name} escape without Profile',
+        (tester) async {
+      var stopCount = 0;
+      await tester.pumpWidget(
+        _app(
+          AdvancedWorkspace(
+            route: HomeRoute.advancedProfiles,
+            profile: null,
+            tunnelStatus: tunnelStatusFixture(state: state),
+            busy: true,
+            stopInProgress: false,
+            failureResolutionInProgress: false,
+            onSectionSelected: (_) {},
+            onStartTunnel: () => fail('Start requires a hydrated Profile'),
+            onRunSecondaryTunnelAction: () => stopCount += 1,
+            child: const SizedBox(),
+          ),
+        ),
+      );
+      final escape = find.bySemanticsIdentifier(tunnelStopSemanticsIdentifier);
+      expect(escape, findsOneWidget);
+      await tester.tap(escape);
+      expect(stopCount, 1);
+      expect(find.bySemanticsIdentifier(tunnelStartSemanticsIdentifier),
+          findsNothing);
+    });
+  }
+
   testWidgets('advanced workspace exposes four sections and one current child',
       (tester) async {
     var selectedSection = -1;
