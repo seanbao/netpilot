@@ -37,7 +37,7 @@ void main() {
       find.bySemanticsIdentifier(adaptiveRoutingMigrationSemanticsIdentifier),
       findsOneWidget,
     );
-    expect(find.text('连接后自动选择合适路径'), findsOneWidget);
+    expect(find.text('连接后生成选路方案'), findsOneWidget);
     await tester.ensureVisible(find.text('查看升级'));
     await tester.tap(find.text('查看升级'));
     expect(reviews, 1);
@@ -78,10 +78,30 @@ void main() {
     expect(find.text('统一策略模型'), findsOneWidget);
     expect(find.textContaining('主路径：AUTO'), findsOneWidget);
     expect(find.textContaining('备用路径：直连'), findsOneWidget);
-    expect(find.textContaining('方案代次：9'), findsOneWidget);
-    expect(find.textContaining('网络上下文：network:opaque'), findsOneWidget);
+    expect(find.textContaining('方案版本：9'), findsOneWidget);
+    expect(find.textContaining('network:opaque'), findsNothing);
     expect(find.textContaining('模型状态：统一模型 v2 已应用'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('disabled master switch explains YAML-only execution',
+      (tester) async {
+    await tester.pumpWidget(
+      _app(
+        AdaptiveRoutingStatusCard(
+          runtimeConfig: _runtimeConfig(migrationRequired: false),
+          tunnelStatus: _runningStatus(),
+          smartRouting: false,
+          busy: false,
+        ),
+      ),
+    );
+
+    expect(find.text('已关闭，仅执行导入 YAML'), findsOneWidget);
+    expect(
+      find.textContaining('NetPilot 规则和自动选路方案不参与实际选路'),
+      findsOneWidget,
+    );
   });
 }
 

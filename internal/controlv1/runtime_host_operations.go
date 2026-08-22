@@ -565,6 +565,7 @@ func modelRuntimeObservation(observation *contractv1.RuntimeObservation) model.R
 		ID:            id,
 		ProfileID:     observation.GetProfileId(),
 		State:         observation.GetState(),
+		Network:       observation.GetNetwork(),
 		Host:          observation.GetHost(),
 		Destination:   observation.GetDestination(),
 		Rule:          observation.GetRule(),

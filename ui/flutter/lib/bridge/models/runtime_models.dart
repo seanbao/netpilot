@@ -42,6 +42,131 @@ final class RoutingPolicyIssueView {
   final PathRefView? path;
 }
 
+final RegExp _routingPolicySHA256Pattern = RegExp(r'^sha256:[0-9a-f]{64}$');
+
+final class RoutingPolicyImpactView {
+  RoutingPolicyImpactView({
+    required this.oldProfileContentSha256,
+    required this.newProfileContentSha256,
+    required this.oldPolicySha256,
+    required this.newPolicySha256,
+    required this.compatibility,
+    required List<RoutingPolicyIssueView> issues,
+    required this.requiresUserDecision,
+  }) : issues = List<RoutingPolicyIssueView>.unmodifiable(issues) {
+    if (!_routingPolicySHA256Pattern.hasMatch(oldProfileContentSha256) ||
+        !_routingPolicySHA256Pattern.hasMatch(newProfileContentSha256) ||
+        !_routingPolicySHA256Pattern.hasMatch(oldPolicySha256) ||
+        (newPolicySha256.isNotEmpty &&
+            !_routingPolicySHA256Pattern.hasMatch(newPolicySha256)) ||
+        this.issues.length > 16 ||
+        compatibility == RoutingPolicyCompatibilityView.applicable &&
+            this.issues.isNotEmpty ||
+        !requiresUserDecision && newPolicySha256.isEmpty) {
+      throw const FormatException('routing-policy impact is inconsistent');
+    }
+  }
+
+  final String oldProfileContentSha256;
+  final String newProfileContentSha256;
+  final String oldPolicySha256;
+  final String newPolicySha256;
+  final RoutingPolicyCompatibilityView compatibility;
+  final List<RoutingPolicyIssueView> issues;
+  final bool requiresUserDecision;
+
+  bool get policyBytesChanged => oldPolicySha256 != newPolicySha256;
+}
+
+enum RoutingPolicyReconcileDecisionKind {
+  acceptBuiltInResolution,
+  acknowledgeCustomNeedsAttention,
+}
+
+final class RoutingPolicyReconcileDecisionView {
+  RoutingPolicyReconcileDecisionView.acceptBuiltInResolution({
+    required this.expectedCurrentPolicySha256,
+    required this.expectedProfileContentSha256,
+    required BuiltInPolicyRefView ref,
+    this.selectedProxyPath,
+  })  : kind = RoutingPolicyReconcileDecisionKind.acceptBuiltInResolution,
+        builtInRef = ref,
+        acknowledgeCustomNeedsAttention = false {
+    _validate();
+  }
+
+  RoutingPolicyReconcileDecisionView.acknowledgeCustomNeedsAttention({
+    required this.expectedCurrentPolicySha256,
+  })  : kind =
+            RoutingPolicyReconcileDecisionKind.acknowledgeCustomNeedsAttention,
+        expectedProfileContentSha256 = '',
+        builtInRef = null,
+        selectedProxyPath = null,
+        acknowledgeCustomNeedsAttention = true {
+    _validate();
+  }
+
+  final RoutingPolicyReconcileDecisionKind kind;
+  final String expectedCurrentPolicySha256;
+  final String expectedProfileContentSha256;
+  final BuiltInPolicyRefView? builtInRef;
+  final PathRefView? selectedProxyPath;
+  final bool acknowledgeCustomNeedsAttention;
+
+  void _validate() {
+    if (!_routingPolicySHA256Pattern.hasMatch(expectedCurrentPolicySha256) ||
+        (kind == RoutingPolicyReconcileDecisionKind.acceptBuiltInResolution &&
+            (builtInRef == null ||
+                !_routingPolicySHA256Pattern
+                    .hasMatch(expectedProfileContentSha256) ||
+                acknowledgeCustomNeedsAttention)) ||
+        (kind ==
+                RoutingPolicyReconcileDecisionKind
+                    .acknowledgeCustomNeedsAttention &&
+            (builtInRef != null ||
+                selectedProxyPath != null ||
+                expectedProfileContentSha256.isNotEmpty ||
+                !acknowledgeCustomNeedsAttention))) {
+      throw const FormatException(
+        'routing-policy reconcile decision is inconsistent',
+      );
+    }
+  }
+
+  List<Object?> get identity => <Object?>[
+        kind.name,
+        expectedCurrentPolicySha256,
+        expectedProfileContentSha256,
+        builtInRef?.id,
+        builtInRef?.version,
+        selectedProxyPath?.type,
+        selectedProxyPath?.name,
+        acknowledgeCustomNeedsAttention,
+      ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoutingPolicyReconcileDecisionView &&
+      kind == other.kind &&
+      expectedCurrentPolicySha256 == other.expectedCurrentPolicySha256 &&
+      expectedProfileContentSha256 == other.expectedProfileContentSha256 &&
+      builtInRef?.id == other.builtInRef?.id &&
+      builtInRef?.version == other.builtInRef?.version &&
+      selectedProxyPath == other.selectedProxyPath &&
+      acknowledgeCustomNeedsAttention == other.acknowledgeCustomNeedsAttention;
+
+  @override
+  int get hashCode => Object.hash(
+        kind,
+        expectedCurrentPolicySha256,
+        expectedProfileContentSha256,
+        builtInRef?.id,
+        builtInRef?.version,
+        selectedProxyPath,
+        acknowledgeCustomNeedsAttention,
+      );
+}
+
 final class RoutingPolicyBundleView {
   RoutingPolicyBundleView({
     required this.profileId,
@@ -1319,6 +1444,7 @@ class RuntimeObservationView {
     this.id = '',
     this.profileId = '',
     required this.state,
+    this.network = '',
     required this.host,
     required this.destination,
     required this.rule,
@@ -1338,6 +1464,7 @@ class RuntimeObservationView {
   final String id;
   final String profileId;
   final String state;
+  final String network;
   final String host;
   final String destination;
   final String rule;
@@ -1366,6 +1493,7 @@ class RuntimeObservationView {
       id: json['id'] as String? ?? '',
       profileId: json['profile_id'] as String? ?? '',
       state: json['state'] as String? ?? 'closed',
+      network: json['network'] as String? ?? '',
       host: json['host'] as String? ?? '',
       destination: json['destination'] as String? ?? '',
       rule: json['rule'] as String? ?? '',

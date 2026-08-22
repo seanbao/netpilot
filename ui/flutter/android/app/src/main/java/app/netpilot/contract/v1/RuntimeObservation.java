@@ -22,6 +22,7 @@ public  final class RuntimeObservation extends
     outboundType_ = "";
     chain_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
     reason_ = "";
+    network_ = "";
   }
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
@@ -768,6 +769,78 @@ public  final class RuntimeObservation extends
    * <code>.netpilot.v1.RuntimeEvidenceProvenance provenance = 17;</code>
    */
   private void clearProvenance() {  provenance_ = null;
+    
+  }
+
+  public static final int NETWORK_FIELD_NUMBER = 18;
+  private java.lang.String network_;
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @return The network.
+   */
+  @java.lang.Override
+  public java.lang.String getNetwork() {
+    return network_;
+  }
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @return The bytes for network.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getNetworkBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(network_);
+  }
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @param value The network to set.
+   */
+  private void setNetwork(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    network_ = value;
+  }
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   */
+  private void clearNetwork() {
+    
+    network_ = getDefaultInstance().getNetwork();
+  }
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @param value The bytes for network to set.
+   */
+  private void setNetworkBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    network_ = value.toStringUtf8();
     
   }
 
@@ -1650,6 +1723,80 @@ public  final class RuntimeObservation extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Transport reported by the connection monitor. Current producers emit
+     * "tcp" or "udp"; empty means the producer did not record the transport.
+     * </pre>
+     *
+     * <code>string network = 18;</code>
+     * @return The network.
+     */
+    @java.lang.Override
+    public java.lang.String getNetwork() {
+      return instance.getNetwork();
+    }
+    /**
+     * <pre>
+     * Transport reported by the connection monitor. Current producers emit
+     * "tcp" or "udp"; empty means the producer did not record the transport.
+     * </pre>
+     *
+     * <code>string network = 18;</code>
+     * @return The bytes for network.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getNetworkBytes() {
+      return instance.getNetworkBytes();
+    }
+    /**
+     * <pre>
+     * Transport reported by the connection monitor. Current producers emit
+     * "tcp" or "udp"; empty means the producer did not record the transport.
+     * </pre>
+     *
+     * <code>string network = 18;</code>
+     * @param value The network to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNetwork(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setNetwork(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Transport reported by the connection monitor. Current producers emit
+     * "tcp" or "udp"; empty means the producer did not record the transport.
+     * </pre>
+     *
+     * <code>string network = 18;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNetwork() {
+      copyOnWrite();
+      instance.clearNetwork();
+      return this;
+    }
+    /**
+     * <pre>
+     * Transport reported by the connection monitor. Current producers emit
+     * "tcp" or "udp"; empty means the producer did not record the transport.
+     * </pre>
+     *
+     * <code>string network = 18;</code>
+     * @param value The bytes for network to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNetworkBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setNetworkBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeObservation)
   }
   @java.lang.Override
@@ -1683,11 +1830,13 @@ public  final class RuntimeObservation extends
             "suspect_",
             "reason_",
             "provenance_",
+            "network_",
           };
           java.lang.String info =
-              "\u0000\u0011\u0000\u0000\u0001\u0011\u0011\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0012\u0000\u0000\u0001\u0012\u0012\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0002" +
-              "\u000b\u0002\f\u0002\r\u0002\u000e\u0002\u000f\u0007\u0010\u0208\u0011\t";
+              "\u000b\u0002\f\u0002\r\u0002\u000e\u0002\u000f\u0007\u0010\u0208\u0011\t\u0012\u0208" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

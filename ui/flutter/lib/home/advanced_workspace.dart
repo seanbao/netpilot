@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_route.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
@@ -44,7 +45,12 @@ class AdvancedWorkspace extends StatelessWidget {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: const EdgeInsets.fromLTRB(
+            NetPilotSpacing.md,
+            NetPilotSpacing.xs,
+            NetPilotSpacing.md,
+            NetPilotSpacing.xxs,
+          ),
           child: _AdvancedConnectionBar(
             profile: profile,
             tunnelStatus: tunnelStatus,
@@ -56,9 +62,9 @@ class AdvancedWorkspace extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: NetPilotSpacing.md),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NetPilotRadii.card),
             child: _AdvancedSectionNavigation(
               selectedIndex: route.advancedSectionIndex,
               labels: [
@@ -71,7 +77,7 @@ class AdvancedWorkspace extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: NetPilotSpacing.xxs),
         Expanded(
           child: KeyedSubtree(
             key: ValueKey<HomeRoute>(route),
@@ -162,7 +168,11 @@ class _AdvancedSectionNavigationState
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return DecoratedBox(
-      decoration: BoxDecoration(color: colors.surfaceContainer),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(NetPilotRadii.card),
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final textScale = MediaQuery.textScalerOf(context).scale(1);
@@ -235,10 +245,10 @@ class _AdvancedSectionNavigationState
         onTap: () => widget.onSelected(index),
         child: ExcludeSemantics(
           child: Material(
-            color: selected ? colors.secondaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            color: selected ? colors.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(NetPilotRadii.control),
             child: InkWell(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(NetPilotRadii.control),
               onTap: () => widget.onSelected(index),
               child: compact
                   ? Padding(
@@ -365,12 +375,20 @@ class _AdvancedConnectionBar extends StatelessWidget {
           button: true,
           child: stacked
               ? OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize:
+                        const Size(64, NetPilotLayout.minimumTouchTarget),
+                  ),
                   onPressed: action.canRunSecondaryAction
                       ? onRunSecondaryTunnelAction
                       : null,
                   child: Text(label, textAlign: TextAlign.center),
                 )
               : OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize:
+                        const Size(64, NetPilotLayout.minimumTouchTarget),
+                  ),
                   onPressed: action.canRunSecondaryAction
                       ? onRunSecondaryTunnelAction
                       : null,
@@ -385,10 +403,18 @@ class _AdvancedConnectionBar extends StatelessWidget {
         button: true,
         child: stacked
             ? FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize:
+                      const Size(64, NetPilotLayout.minimumTouchTarget),
+                ),
                 onPressed: action.canStart ? onStartTunnel : null,
                 child: Text(label, textAlign: TextAlign.center),
               )
             : FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize:
+                      const Size(64, NetPilotLayout.minimumTouchTarget),
+                ),
                 onPressed: action.canStart ? onStartTunnel : null,
                 icon: Icon(startTunnelIcon(action)),
                 label: Text(label),
@@ -407,7 +433,10 @@ class _AdvancedConnectionBar extends StatelessWidget {
             final textScale = MediaQuery.textScalerOf(context).scale(1);
             final stacked = constraints.maxWidth < 280 || textScale > 1.3;
             return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(
+                horizontal: NetPilotSpacing.md,
+                vertical: NetPilotSpacing.xs,
+              ),
               child: stacked
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../diagnostics/diagnostic_findings.dart';
 import '../diagnostics/runtime_overview.dart';
 import '../diagnostics/status_classifier.dart';
-import '../widgets/presentation.dart';
 import '../widgets/tunnel_presentation.dart';
 import '../home/adaptive_routing_status_card.dart';
-import 'path_order_editor.dart';
-import 'rule_overlay_editor.dart';
+import 'rule_overlay_dialog.dart';
 import 'runtime_policy_panel.dart';
 import 'runtime_rule_widgets.dart';
 
@@ -81,23 +80,6 @@ class RuntimeConfigPanel extends StatefulWidget {
 }
 
 class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
-  final _ruleValueController = TextEditingController();
-  String _ruleKind = 'DOMAIN-SUFFIX';
-  String _ruleStrategy = 'balanced';
-  int _ruleCacheTtlSeconds = 604800;
-  String _rulePathMode = 'candidate';
-  String? _ruleFixedPathKey;
-  String? _ruleValidationErrorKey;
-  bool _rulePathKeysInitialized = false;
-  final List<String> _rulePathKeys = [];
-  bool _ruleEditorOpen = false;
-
-  @override
-  void dispose() {
-    _ruleValueController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = context.t;
@@ -110,7 +92,11 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
       stopInProgress: widget.stopInProgress,
       failureResolutionInProgress: widget.failureResolutionInProgress,
     );
-    final diagnosticStateKey = diagnosticState(widget.tunnelStatus, null);
+    final diagnosticStateKey = diagnosticState(
+      widget.tunnelStatus,
+      null,
+      runtimeConfig: widget.config,
+    );
     final showRuntimeAttention =
         runtimeStatusNeedsAttention(diagnosticStateKey);
     final hasLearningData = config.decisionCache.isNotEmpty ||
@@ -118,23 +104,10 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
         config.observationTotal > 0 ||
         config.metricSamples.isNotEmpty ||
         config.metricSampleTotal > 0;
-    final availableKeys = config.availablePaths.map((path) => path.key).toSet();
-    if (!_rulePathKeysInitialized && config.availablePaths.isNotEmpty) {
-      _rulePathKeys.addAll(config.availablePaths.map((path) => path.key));
-      _rulePathKeysInitialized = true;
-    } else {
-      _rulePathKeys.removeWhere((key) => !availableKeys.contains(key));
-    }
-    if (_ruleFixedPathKey == null ||
-        !availableKeys.contains(_ruleFixedPathKey)) {
-      _ruleFixedPathKey = config.availablePaths.isEmpty
-          ? null
-          : config.availablePaths.first.key;
-    }
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -232,6 +205,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                   TunnelDiagnosticsMetrics(
                     status: widget.tunnelStatus,
                     hostDiagnostics: widget.hostDiagnostics,
+                    profileName: widget.profile?.sourceName ?? '',
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -258,6 +232,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                 runtimeConfig: config,
                 tunnelStatus: widget.tunnelStatus,
                 busy: widget.busy,
+                smartRouting: widget.smartRouting,
                 advanced: true,
                 onReviewMigration: widget.onReviewRoutingMigration,
               ),
@@ -302,229 +277,27 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                 Semantics(
                   identifier: runtimeRuleEditorSemanticsIdentifier,
                   button: true,
-                  expanded: _ruleEditorOpen,
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: const Icon(Icons.add_road_outlined),
-                      title: Text(t.newRule),
-                      subtitle: Text(t.newRuleBody),
-                      trailing: Icon(
-                        _ruleEditorOpen ? Icons.expand_less : Icons.expand_more,
-                      ),
-                      onTap: widget.busy
-                          ? null
-                          : () => setState(
-                                () => _ruleEditorOpen = !_ruleEditorOpen,
-                              ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.busy ? null : _createRule,
+                      icon: const Icon(Icons.add_road_outlined),
+                      label: Text(t.newRule),
                     ),
                   ),
                 ),
-                if (_ruleEditorOpen) const SizedBox(height: 12),
               ],
-              if (widget.section != RuntimeConfigSection.rules ||
-                  _ruleEditorOpen) ...[
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 150,
-                      child: DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        initialValue: _ruleKind,
-                        decoration: InputDecoration(
-                          labelText: t.match,
-                          border: const OutlineInputBorder(),
-                        ),
-                        items: [
-                          DropdownMenuItem(
-                            value: 'DOMAIN-SUFFIX',
-                            child: Text(t.matchKindLabel('DOMAIN-SUFFIX')),
-                          ),
-                          DropdownMenuItem(
-                            value: 'DOMAIN',
-                            child: Text(t.matchKindLabel('DOMAIN')),
-                          ),
-                          DropdownMenuItem(
-                            value: 'DOMAIN-KEYWORD',
-                            child: Text(t.matchKindLabel('DOMAIN-KEYWORD')),
-                          ),
-                          DropdownMenuItem(
-                            value: 'IP-CIDR',
-                            child: Text(t.matchKindLabel('IP-CIDR')),
-                          ),
-                          DropdownMenuItem(
-                            value: 'IP-CIDR6',
-                            child: Text(t.matchKindLabel('IP-CIDR6')),
-                          ),
-                          DropdownMenuItem(
-                            value: 'MATCH',
-                            child: Text(t.matchKindLabel('MATCH')),
-                          ),
-                        ],
-                        onChanged: widget.busy
-                            ? null
-                            : (value) => setState(() {
-                                  _ruleKind = value!;
-                                  _ruleValidationErrorKey = null;
-                                }),
-                      ),
+              if (widget.section == RuntimeConfigSection.combined) ...[
+                Semantics(
+                  identifier: runtimeRuleEditorSemanticsIdentifier,
+                  button: true,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.busy ? null : _createRule,
+                      icon: const Icon(Icons.add_road_outlined),
+                      label: Text(t.newRule),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _ruleValueController,
-                        enabled: !widget.busy && _ruleKind != 'MATCH',
-                        decoration: InputDecoration(
-                          labelText: t.value,
-                          border: const OutlineInputBorder(),
-                        ),
-                        onChanged: (_) => setState(() {
-                          _ruleValidationErrorKey = null;
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    t.rulePathMode,
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(
-                        value: 'candidate',
-                        icon: const Icon(Icons.route_outlined),
-                        label: Text(t.candidatePathMode),
-                      ),
-                      ButtonSegment(
-                        value: 'fixed',
-                        icon: const Icon(Icons.push_pin_outlined),
-                        label: Text(t.fixedPathMode),
-                      ),
-                    ],
-                    selected: {_rulePathMode},
-                    onSelectionChanged: widget.busy
-                        ? null
-                        : (selected) => setState(() {
-                              _rulePathMode = selected.first;
-                              _ruleValidationErrorKey = null;
-                            }),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (_rulePathMode == 'candidate') ...[
-                  DropdownButtonFormField<String>(
-                    initialValue: _ruleStrategy,
-                    decoration: InputDecoration(
-                      labelText: t.ruleStrategy,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'balanced',
-                        child: Text(t.strategy('balanced')),
-                      ),
-                      DropdownMenuItem(
-                        value: 'latency_first',
-                        child: Text(t.strategy('latency_first')),
-                      ),
-                      DropdownMenuItem(
-                        value: 'bandwidth_first',
-                        child: Text(t.strategy('bandwidth_first')),
-                      ),
-                      DropdownMenuItem(
-                        value: 'manual_order',
-                        child: Text(t.strategy('manual_order')),
-                      ),
-                      DropdownMenuItem(
-                        value: 'sticky',
-                        child: Text(t.strategy('sticky')),
-                      ),
-                    ],
-                    onChanged: widget.busy
-                        ? null
-                        : (value) => setState(() => _ruleStrategy = value!),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<int>(
-                    initialValue:
-                        ruleCacheTtlOptions.contains(_ruleCacheTtlSeconds)
-                            ? _ruleCacheTtlSeconds
-                            : 604800,
-                    decoration: InputDecoration(
-                      labelText: t.cacheTtl,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final seconds in ruleCacheTtlOptions)
-                        DropdownMenuItem(
-                          value: seconds,
-                          child: Text(t.cacheTtlLabel(seconds)),
-                        ),
-                    ],
-                    onChanged: widget.busy
-                        ? null
-                        : (value) => setState(() {
-                              if (value != null) {
-                                _ruleCacheTtlSeconds = value;
-                              }
-                            }),
-                  ),
-                  const SizedBox(height: 8),
-                  PathOrderEditor(
-                    paths: config.availablePaths,
-                    selectedPaths:
-                        pathRefsForKeys(_rulePathKeys, config.availablePaths),
-                    enabled: !widget.busy,
-                    onChanged: (paths) => setState(() {
-                      _rulePathKeys
-                        ..clear()
-                        ..addAll(paths.map((path) => path.key));
-                      _ruleValidationErrorKey = null;
-                    }),
-                  ),
-                ] else
-                  DropdownButtonFormField<String>(
-                    initialValue: _ruleFixedPathKey,
-                    decoration: InputDecoration(
-                      labelText: t.fixedPath,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final path in config.availablePaths)
-                        DropdownMenuItem(
-                          value: path.key,
-                          child: Text(path.label),
-                        ),
-                    ],
-                    onChanged: widget.busy
-                        ? null
-                        : (value) => setState(() {
-                              _ruleFixedPathKey = value;
-                              _ruleValidationErrorKey = null;
-                            }),
-                  ),
-                const SizedBox(height: 8),
-                if (_ruleValidationErrorKey != null) ...[
-                  StatusBanner(
-                    message: _ruleValidationMessage(context),
-                    isError: true,
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                    onPressed: widget.busy ? null : _submitRule,
-                    icon: const Icon(Icons.add_road_outlined),
-                    label: Text(t.addRule),
                   ),
                 ),
               ],
@@ -577,41 +350,22 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
     );
   }
 
-  void _submitRule() {
-    final result = buildRuleOverlayDraft(
-      kind: _ruleKind,
-      value: _ruleValueController.text,
-      pathMode: _rulePathMode,
-      strategy: _ruleStrategy,
-      cacheTtlSeconds: _ruleCacheTtlSeconds,
-      candidatePathKeys: _rulePathKeys,
-      fixedPathKey: _ruleFixedPathKey,
-      availablePaths: widget.config.availablePaths,
-    );
-    final draft = result.draft;
-    if (draft == null) {
-      setState(() {
-        _ruleValidationErrorKey = result.error?.validationKey ?? 'value';
-      });
-      return;
-    }
-    widget.onAddRule(draft);
-    _ruleValueController.clear();
-    setState(() {
-      _ruleValidationErrorKey = null;
-      if (widget.section == RuntimeConfigSection.rules) {
-        _ruleEditorOpen = false;
-      }
-    });
-  }
-
-  String _ruleValidationMessage(BuildContext context) {
+  Future<void> _createRule() async {
     final t = context.t;
-    return switch (_ruleValidationErrorKey) {
-      'paths' => t.rulePathRequired,
-      'fixed_path' => t.fixedPathRequired,
-      _ => t.ruleValueRequired,
-    };
+    final draft = await showRuleOverlayDraftDialog(
+      context: context,
+      title: t.newRule,
+      submitLabel: t.addRule,
+      availablePaths: widget.config.availablePaths,
+      draft: RuleOverlayDraft(
+        kind: 'DOMAIN-SUFFIX',
+        value: '',
+        strategy: 'balanced',
+        candidatePaths: widget.config.availablePaths,
+      ),
+    );
+    if (!mounted || draft == null) return;
+    widget.onAddRule(draft);
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
@@ -47,7 +48,10 @@ void main() {
     );
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
     expect(find.text('通知权限已就绪'), findsNothing);
-    expect(find.text('智能均衡'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('simple-policy-smart-balanced-v1')),
+      findsNothing,
+    );
     expect(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
       findsOneWidget,
@@ -62,7 +66,7 @@ void main() {
       find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier),
       findsOneWidget,
     );
-    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('智能均衡'), findsNWidgets(2));
     expect(find.text('低延迟'), findsOneWidget);
     expect(find.text('稳定优先'), findsOneWidget);
     await tester.tap(find.text('稳定优先'));
@@ -148,6 +152,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     BuiltInPolicyResolutionView? selected;
+    var started = false;
     await tester.pumpWidget(
       _app(
         SimpleHomePage(
@@ -171,7 +176,7 @@ void main() {
           onSelectPolicy: (value) => selected = value,
           onOpenProfiles: () {},
           onOpenDiagnostics: () {},
-          onStart: () {},
+          onStart: () => started = true,
           onStop: () {},
           onOpenSystemSettings: () {},
         ),
@@ -192,23 +197,102 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('当前策略：智能均衡'), findsOneWidget);
-    expect(find.text('自动选路：连接后自动选择合适路径'), findsOneWidget);
-    expect(find.textContaining('方案代次'), findsNothing);
-    expect(find.text('智能均衡'), findsNothing);
+    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('自动选路：连接后生成选路方案'), findsNothing);
+    expect(
+      find.text(
+        '介入范围：具体 YAML 规则保持原出口；仅最后 MATCH 兜底或未匹配的新连接可自动选路',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('方案版本'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('simple-policy-smart-balanced-v1')),
+      findsNothing,
+    );
     expect(find.text('稳定优先'), findsNothing);
     expect(find.textContaining('TTL'), findsNothing);
+    expect(
+      find.bySemanticsIdentifier(
+          simpleHomeStatusExplanationSemanticsIdentifier),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(
+          simpleHomeStatusExplanationSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsIdentifier(currentStatusExplanationSemanticsIdentifier),
+      findsOneWidget,
+    );
+    expect(find.text('当前状态说明'), findsOneWidget);
+    expect(find.textContaining('已准备 · 配置已就绪'), findsOneWidget);
+    expect(find.textContaining('Android 当前确认 VPN 已停止'), findsOneWidget);
+    expect(
+      find.text('具体 YAML 规则保持原出口；仅最后 MATCH 兜底或未匹配的新连接可自动选路'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('均只影响新连接'), findsOneWidget);
+    expect(find.textContaining('再用实际访问验证'), findsOneWidget);
+    final primaryStatusAction = find.bySemanticsIdentifier(
+      currentStatusExplanationPrimaryActionSemanticsIdentifier,
+    );
+    await tester.ensureVisible(primaryStatusAction);
+    await tester.tap(primaryStatusAction);
+    await tester.pumpAndSettle();
+    expect(started, isTrue);
+    expect(
+      find.bySemanticsIdentifier(currentStatusExplanationSemanticsIdentifier),
+      findsNothing,
+    );
     await tester.tap(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
     await tester.pumpAndSettle();
-    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('智能均衡'), findsNWidgets(2));
     expect(find.text('稳定优先'), findsOneWidget);
     expect(find.text('需在高级模式选择路径'), findsOneWidget);
     await tester.tap(find.text('稳定优先'));
     await tester.pumpAndSettle();
     expect(selected?.ref.id, 'stable-v1');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('simple home makes YAML-only mode explicit', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        SimpleHomePage(
+          profile: _profile,
+          profiles: [_summary],
+          runtimeConfig: _runtime,
+          policyCatalog: _catalog,
+          policyCatalogLoading: false,
+          policyCatalogError: '',
+          tunnelStatus: _runningStatus(),
+          notificationPermission: null,
+          smartRouting: false,
+          busy: false,
+          stopInProgress: false,
+          failureResolutionInProgress: false,
+          onImport: () {},
+          onSelectProfile: (_) {},
+          onSelectPolicy: (_) {},
+          onOpenProfiles: () {},
+          onOpenDiagnostics: () {},
+          onStart: () {},
+          onStop: () {},
+          onOpenSystemSettings: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('自动选路：已关闭，仅执行导入 YAML'), findsNothing);
+    expect(find.text('介入范围：关闭，仅执行导入 YAML'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(simpleHomeRouteSummarySemanticsIdentifier),
+      findsNothing,
+    );
   });
 
   testWidgets('simple home identifies custom policy and opens its details', (
@@ -246,7 +330,7 @@ void main() {
       find.bySemanticsIdentifier(simpleHomeCurrentPolicySemanticsIdentifier),
       findsOneWidget,
     );
-    expect(find.text('当前策略：自定义策略'), findsOneWidget);
+    expect(find.text('自定义策略'), findsOneWidget);
     expect(find.text('高级策略参数已经单独调整'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle), findsNothing);
 
@@ -303,6 +387,7 @@ void main() {
   testWidgets('simple home shows an authoritative ordinary route summary', (
     tester,
   ) async {
+    var openedPolicy = false;
     tester.view.physicalSize = const Size(393, 873);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -331,6 +416,7 @@ void main() {
             onStart: () {},
             onStop: () {},
             onOpenSystemSettings: () {},
+            onOpenPolicy: () => openedPolicy = true,
           ),
         ),
       ),
@@ -342,8 +428,25 @@ void main() {
     );
     expect(find.text('新连接首选：AUTO · 备用：直连'), findsOneWidget);
     expect(find.text('选择原因：综合当前速度与可用性'), findsOneWidget);
-    expect(find.textContaining('方案代次'), findsNothing);
-    expect(find.textContaining('网络上下文'), findsNothing);
+    final policyCard = find.descendant(
+      of: find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+      matching: find.byType(Card),
+    );
+    final routeCard = find.descendant(
+      of: find.bySemanticsIdentifier(simpleHomeRouteSummarySemanticsIdentifier),
+      matching: find.byType(Card),
+    );
+    expect(policyCard, findsOneWidget);
+    expect(routeCard, findsOneWidget);
+    expect(
+        policyCard.evaluate().single, isNot(same(routeCard.evaluate().single)));
+    final routeSummary =
+        find.bySemanticsIdentifier(simpleHomeRouteSummarySemanticsIdentifier);
+    await tester.ensureVisible(routeSummary);
+    await tester.tap(routeSummary);
+    expect(openedPolicy, isTrue);
+    expect(find.textContaining('方案版本'), findsNothing);
+    expect(find.textContaining('适用网络标识'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -378,7 +481,7 @@ void main() {
       ),
     );
 
-    expect(find.text('当前策略：当前策略待同步'), findsOneWidget);
+    expect(find.text('当前策略待同步'), findsOneWidget);
     expect(find.text('暂时无法确认当前策略，重新同步后再选择'), findsOneWidget);
     await tester.tap(find.text('重新同步'));
     expect(refreshed, isTrue);
@@ -513,7 +616,10 @@ void main() {
       ),
     );
 
-    expect(find.text('智能均衡'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('simple-policy-smart-balanced-v1')),
+      findsNothing,
+    );
     expect(find.text('低延迟'), findsNothing);
     expect(find.text('稳定优先'), findsNothing);
     expect(find.text('大流量'), findsNothing);
@@ -530,7 +636,7 @@ void main() {
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
     await tester.pumpAndSettle();
-    expect(find.text('智能均衡'), findsOneWidget);
+    expect(find.text('智能均衡'), findsNWidgets(2));
     expect(find.text('低延迟'), findsOneWidget);
     expect(find.text('稳定优先'), findsOneWidget);
     expect(find.text('大流量'), findsNothing);

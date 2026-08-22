@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NetPilot 预览版</string>
+    <string name="app_name">NetPilot</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">已关闭</string>
     <string name="quick_settings_tile_state_on">已开启</string>

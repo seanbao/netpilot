@@ -18,6 +18,22 @@ extension HomeProfileActions on HomeController {
         expectedProfileContentSha256: expectedProfileContentSha256,
         resumeHandle: resumeHandle,
       ),
+      saveProfileWithRoutingPolicyReconcile: (
+        content, {
+        required sourceName,
+        required profileId,
+        required expectedProfileContentSha256,
+        required routingPolicyReconcile,
+        resumeHandle,
+      }) =>
+          _bridge.saveProfileWithRoutingPolicyReconcile(
+        content,
+        sourceName: sourceName,
+        profileId: profileId,
+        expectedProfileContentSha256: expectedProfileContentSha256,
+        routingPolicyReconcile: routingPolicyReconcile,
+        resumeHandle: resumeHandle,
+      ),
       saveStagedProfile: (
         contentLease, {
         required sourceName,
@@ -291,6 +307,7 @@ extension HomeProfileActions on HomeController {
 
   Future<ProfileSavedWorkflowResult?> _saveCurrentProfileWorkflow({
     required ProfileSaveEditorOwner editorOwner,
+    RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
   }) async {
     if (!_guardProfileMutation()) {
       return null;
@@ -307,6 +324,7 @@ extension HomeProfileActions on HomeController {
       content: editorOwner.content,
       sourceName: editorOwner.sourceName,
       nextTabIndex: editorOwner.nextTabIndex,
+      routingPolicyReconcile: routingPolicyReconcile,
     );
     if (!isActive) {
       return null;
@@ -343,7 +361,9 @@ extension HomeProfileActions on HomeController {
     await _recoverInvalidatedProfileHydration();
   }
 
-  Future<void> saveProfileChanges() async {
+  Future<void> saveProfileChanges({
+    HomeProfileSaveImpactReviewer? reviewImpact,
+  }) async {
     if (!_profileEditor.canSaveBoundProfile ||
         !_guardProfileMutation() ||
         !ensureProfileText()) {
@@ -370,8 +390,19 @@ extension HomeProfileActions on HomeController {
       if (preview == null || !_isCurrentProfileCompileSnapshot(snapshot)) {
         return;
       }
+      final review = reviewImpact == null
+          ? const ProfileSaveReviewDecision()
+          : await reviewImpact(
+              preview,
+              _workspace.runtimeConfig?.routingPolicy,
+              _tunnelStatus,
+            );
+      if (review == null || !_isCurrentProfileCompileSnapshot(snapshot)) {
+        return;
+      }
       await _saveCurrentProfileWorkflow(
         editorOwner: saveEditorOwner,
+        routingPolicyReconcile: review.routingPolicyReconcile,
       );
     }, busyPhase: 'save_profile_changes');
     await _recoverInvalidatedProfileHydration();

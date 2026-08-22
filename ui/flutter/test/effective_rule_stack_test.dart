@@ -17,11 +17,12 @@ void main() {
       smartRouting: true,
     );
 
-    expect(stack.layers.map((layer) => layer.order), [1, 2, 3, 4]);
+    expect(stack.layers.map((layer) => layer.order), [1, 2, 3, 4, 5]);
     expect(stack.layers.map((layer) => layer.key), [
       EffectiveLayerKey.fixedRuleOverlays,
       EffectiveLayerKey.candidateRuleOverlays,
       EffectiveLayerKey.importedStaticRules,
+      EffectiveLayerKey.runtimeRoutePlan,
       EffectiveLayerKey.engineDefaults,
     ]);
     expect(stack.layers.map((layer) => layer.status), [
@@ -29,12 +30,14 @@ void main() {
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
+      EffectiveLayerStatus.enabled,
     ]);
-    expect(stack.layers.map((layer) => layer.recordCount), [1, 1, 0, 0]);
+    expect(stack.layers.map((layer) => layer.recordCount), [1, 1, 0, 1, 0]);
     expect(stack.layers.map((layer) => layer.rollback), [
       RuleExplanationRollback.editRule,
       RuleExplanationRollback.editRule,
       RuleExplanationRollback.addRule,
+      RuleExplanationRollback.none,
       RuleExplanationRollback.none,
     ]);
   });
@@ -66,6 +69,7 @@ void main() {
     ]);
     expect(byOuterToggle.layers.skip(2).map((layer) => layer.status), [
       EffectiveLayerStatus.enabled,
+      EffectiveLayerStatus.disabled,
       EffectiveLayerStatus.enabled,
     ]);
   });
@@ -75,6 +79,8 @@ void main() {
         'fixed_rule_overlays');
     expect(effectiveLayerKey(EffectiveLayerKey.candidateRuleOverlays),
         'candidate_rule_overlays');
+    expect(effectiveLayerKey(EffectiveLayerKey.runtimeRoutePlan),
+        'runtime_route_plan');
     expect(effectiveLayerStatusKey(EffectiveLayerStatus.empty), 'empty');
   });
 }

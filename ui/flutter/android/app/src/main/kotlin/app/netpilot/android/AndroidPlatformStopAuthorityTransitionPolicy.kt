@@ -227,6 +227,11 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
         val waiter = current.host.lifecycleOwnership.reservedStop
             ?: return AndroidPlatformStateAuthorityTransition.Replay(current)
         val transitionNow = takeoverTime(current, nowUnixMs)
+        val plannedStoppedCursor = AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(
+            waiter.command.ref,
+            waiter.cleanupTargetAtReservation,
+            transitionNow,
+        )
         val candidate = AndroidHostDurableAggregatePolicy.planStop(
             aggregate = current.host,
             stop = AndroidHostLifecycleIntent(
@@ -234,7 +239,7 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
                 canonicalPayload = waiter.command.canonicalPayload,
                 expectedTunnel = waiter.command.targetSession,
             ),
-            stoppedCursor = null,
+            stoppedCursor = plannedStoppedCursor,
             cancellationEvidence = AndroidHostDurableStopCancellationEvidence(
                 proofID = AndroidPlatformHostCommandIdentityPolicy
                     .stopTakeoverCancellationProofID(waiter.command.ref),

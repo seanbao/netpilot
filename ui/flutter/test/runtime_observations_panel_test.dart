@@ -6,6 +6,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/runtime_observations_panel.dart';
 import 'package:netpilot/diagnostics/runtime_session_scope.dart';
+import 'package:netpilot/diagnostics/runtime_traffic_summary.dart';
 
 void main() {
   test('runtime evidence coverage keeps exact retained proof localized', () {
@@ -23,7 +24,7 @@ void main() {
         exactObservations: true,
         exactMetricSamples: true,
       ),
-      '当前会话精确命中 4 条连接、15 条样本；已排尽当前 owner 的 Core 保留快照。',
+      '当前连接已完整读取：4 条连接记录、15 条测试样本。',
     );
     expect(
       en.runtimeEvidenceLoadedCoverage(
@@ -36,8 +37,7 @@ void main() {
         exactObservations: true,
         exactMetricSamples: true,
       ),
-      'Exact current-session matches: 4 connections and 15 samples. '
-      'The retained Core snapshots for this owner were fully drained.',
+      'Current connection fully loaded: 4 connection records and 15 test samples.',
     );
     expect(
       zh.runtimeEvidenceLoadedCoverage(
@@ -50,8 +50,8 @@ void main() {
         exactObservations: true,
         exactMetricSamples: false,
       ),
-      '当前会话命中 4 条连接、15 条样本；本次查询从 Core 返回 4/87 条连接、'
-      '15/20 条样本。筛选只作用于本次已返回的有界数据。',
+      '当前连接匹配 4 条连接记录、15 条测试样本；本次只读取了 4/87 条连接记录和'
+      '15/20 条样本，筛选结果不代表未读取的数据。',
     );
     expect(
       en.runtimeEvidenceLoadedCoverage(
@@ -64,9 +64,9 @@ void main() {
         exactObservations: false,
         exactMetricSamples: true,
       ),
-      'Current-session matches: 4 connections and 15 samples. This query '
-      'returned 4/87 connections and 15/20 samples from Core. Filters apply '
-      'only to the returned bounded data.',
+      'Current connection matches 4 connection records and 15 test samples. '
+      'This request loaded 4/87 connection records and 15/20 samples; filters '
+      'do not represent unloaded data.',
     );
   });
 
@@ -132,6 +132,7 @@ void main() {
       sourceMetricSampleTotalCount: 0,
       excludedObservationCount: 0,
       excludedMetricSampleCount: 0,
+      sourceTrafficSummary: RuntimeTrafficSummary.empty,
     );
 
     await tester.pumpWidget(
@@ -154,7 +155,7 @@ void main() {
 
     expect(
       find.text(
-        '当前会话精确命中 0 条连接、0 条样本；已排尽当前 owner 的 Core 保留快照。',
+        '当前连接已完整读取：0 条连接记录、0 条测试样本。',
       ),
       findsOneWidget,
     );
@@ -199,6 +200,57 @@ void main() {
     await tester.tap(find.byTooltip('清除诊断数据'));
     expect(refreshCount, 1);
     expect(clearCount, 1);
+  });
+
+  testWidgets(
+      'RuntimeObservationsPanel explains active and closed upload-only traffic differently',
+      (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        RuntimeObservationsPanel(
+          config: _runtimeConfig(
+            observations: [
+              _observation(
+                host: 'pending.example',
+                state: 'active',
+                network: 'tcp',
+                uploadBytes: 128,
+                downloadBytes: 0,
+              ),
+              _observation(
+                host: 'failed.example',
+                network: 'tcp',
+                uploadBytes: 256,
+                downloadBytes: 0,
+                suspect: true,
+              ),
+              _observation(
+                host: 'raced.example',
+                network: 'udp',
+                uploadBytes: 64,
+                downloadBytes: 0,
+              ),
+            ],
+          ),
+          smartRouting: true,
+          pathProbeResult: null,
+          refreshedAt: null,
+          refreshInProgress: false,
+          onRefresh: () {},
+          onClear: () {},
+          onReviewAndAddRule: (_) {},
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+        ),
+      ),
+    );
+
+    expect(find.textContaining('上行 128 B · 下行 0 B'), findsOneWidget);
+    expect(find.textContaining('传输协议: TCP'), findsNWidgets(2));
+    expect(find.textContaining('传输协议: UDP'), findsOneWidget);
+    expect(find.textContaining('连接仍在进行，暂未收到下行，不能据此判定失败。'), findsOneWidget);
+    expect(find.textContaining('已列为待核对线索'), findsOneWidget);
+    expect(find.textContaining('UDP 允许单向报文'), findsOneWidget);
   });
 
   testWidgets(
@@ -481,6 +533,7 @@ void main() {
       sourceMetricSampleTotalCount: 12,
       excludedObservationCount: 39,
       excludedMetricSampleCount: 12,
+      sourceTrafficSummary: RuntimeTrafficSummary.empty,
     );
 
     await tester.pumpWidget(
@@ -503,8 +556,8 @@ void main() {
 
     expect(
       find.text(
-        '当前会话命中 1 条连接、0 条样本；本次查询从 Core 返回 40/75 条连接、'
-        '12/12 条样本。筛选只作用于本次已返回的有界数据。',
+        '当前连接匹配 1 条连接记录、0 条测试样本；本次只读取了 40/75 条连接记录和'
+        '12/12 条样本，筛选结果不代表未读取的数据。',
       ),
       findsOneWidget,
     );
@@ -513,6 +566,71 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('当前显示 1/1 条匹配连接，0/0 条匹配样本。'), findsOneWidget);
+  });
+
+  testWidgets(
+      'RuntimeObservationsPanel explains bounded upload-only history without a current owner',
+      (tester) async {
+    final source = [
+      _observation(
+        host: 'pending.example',
+        state: 'active',
+        network: 'tcp',
+        uploadBytes: 128,
+        downloadBytes: 0,
+      ),
+      _observation(
+        host: 'closed.example',
+        network: 'tcp',
+        uploadBytes: 256,
+        downloadBytes: 0,
+        suspect: true,
+      ),
+      _observation(host: 'ok.example', network: 'udp'),
+    ];
+    final scopedConfig = _runtimeConfig();
+    final scope = RuntimeSessionScope(
+      config: scopedConfig,
+      scope: 'profile_history_unscoped',
+      scopeReason: 'unavailable_current_applied_artifact',
+      hasCurrentTunnelOwner: false,
+      hasExactSessionReference: false,
+      sourceObservationReturnedCount: source.length,
+      sourceObservationTotalCount: 705,
+      sourceMetricSampleReturnedCount: 0,
+      sourceMetricSampleTotalCount: 5,
+      excludedObservationCount: source.length,
+      excludedMetricSampleCount: 0,
+      sourceTrafficSummary: summarizeRuntimeTraffic(source),
+    );
+
+    await tester.pumpWidget(
+      _wrap(
+        RuntimeObservationsPanel(
+          config: scopedConfig,
+          evidenceScope: scope,
+          smartRouting: true,
+          pathProbeResult: null,
+          refreshedAt: null,
+          refreshInProgress: false,
+          onRefresh: () {},
+          onClear: () {},
+          onReviewAndAddRule: (_) {},
+          onReviewAndEditRule: (_) {},
+          onClearCacheEntry: (_) {},
+        ),
+      ),
+    );
+
+    expect(
+      find.text(
+        '已返回 3/705 条连接。传输协议：TCP 2 条、UDP 1 条、未记录 0 条。'
+        '流量形态：仅上行 2 条（进行中 1、已关闭 1），仅下行 0 条、双向 1 条、无流量 0 条。'
+        '进行中仅上行不能判定失败；已关闭记录也必须结合协议和明确失败证据判断。',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('暂无运行观察。启动 VPN 后会记录连接结果。'), findsOneWidget);
   });
 
   testWidgets('RuntimeObservationsPanel filters domains and creates rules',
@@ -567,10 +685,10 @@ void main() {
       ),
     );
 
-    expect(find.text('问题域名'), findsOneWidget);
-    expect(find.text('blocked.example.com · 可疑1 · 失败1'), findsOneWidget);
+    expect(find.text('需关注目标'), findsOneWidget);
+    expect(find.text('blocked.example.com · 待核对1 · 失败1'), findsOneWidget);
 
-    final problemDomain = find.text('blocked.example.com · 可疑1 · 失败1');
+    final problemDomain = find.text('blocked.example.com · 待核对1 · 失败1');
     await tester.ensureVisible(problemDomain);
     await tester.pumpAndSettle();
     await tester.tap(problemDomain);
@@ -578,14 +696,16 @@ void main() {
 
     expect(find.text('访问问题摘要'), findsOneWidget);
     expect(find.text('目标：blocked.example.com'), findsOneWidget);
-    expect(find.text('路径来源: 应用 NetPilot 动态规则'), findsOneWidget);
+    expect(find.textContaining('规则层级是配置预估'), findsOneWidget);
+    expect(find.text('路径来源: 允许 NetPilot 参与选路'), findsOneWidget);
     expect(find.text('待处理: 生成规则'), findsOneWidget);
     expect(find.textContaining('路径学习记录曾选择 Proxy'), findsOneWidget);
-    expect(find.textContaining('动态规则总开关已关闭'), findsOneWidget);
+    expect(find.textContaining('NetPilot 选路已关闭'), findsOneWidget);
+    expect(find.textContaining('实际连接证据：'), findsOneWidget);
     expect(find.text('筛选结果：1 条观察，1 条样本'), findsOneWidget);
-    expect(find.text('可疑连接'), findsWidgets);
+    expect(find.text('需核对记录'), findsWidgets);
     expect(find.text('最近样本'), findsWidgets);
-    expect(find.textContaining('timeout'), findsWidgets);
+    expect(find.textContaining('连接或探测超时'), findsWidgets);
 
     final createRuleButton = find.widgetWithText(OutlinedButton, '生成规则');
     await tester.ensureVisible(createRuleButton.first);
@@ -864,27 +984,32 @@ RuntimeConfigView _runtimeConfig({
 RuntimeObservationView _observation({
   String id = '',
   required String host,
+  String state = 'closed',
+  String network = '',
   String outbound = 'DIRECT',
   String rule = '',
   List<String>? chain,
   bool suspect = false,
   String reason = '',
   int observedAt = 0,
+  int? uploadBytes,
+  int? downloadBytes,
 }) {
   return RuntimeObservationView(
     id: id,
-    state: 'closed',
+    state: state,
+    network: network,
     host: host,
     destination: '203.0.113.$observedAt:443',
     rule: rule,
     outbound: outbound,
     outboundType: outbound == 'DIRECT' ? 'direct' : 'proxy_group',
     chain: chain ?? [outbound],
-    uploadBytes: suspect ? 512 : 2048,
-    downloadBytes: suspect ? 0 : 4096,
+    uploadBytes: uploadBytes ?? (suspect ? 512 : 2048),
+    downloadBytes: downloadBytes ?? (suspect ? 0 : 4096),
     createdAt: observedAt - 1,
     observedAt: observedAt,
-    closedAt: observedAt,
+    closedAt: state == 'closed' ? observedAt : 0,
     suspect: suspect,
     reason: reason,
   );

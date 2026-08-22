@@ -732,11 +732,12 @@ final class _MockControlV1Host {
       case control.ExecuteRequest_Operation.previewProfileArtifact:
         final value = request.previewProfileArtifact;
         final expectedCapability = _negotiatedTunnelArtifactCapability;
+        final hasAuthoritativePolicy = value.expectedPolicySha256.isNotEmpty;
         if (profileContentLease == null ||
             expectedCapability == null ||
             !value.hasContentDescriptor() ||
             !value.hasMinimumStateVersion() ||
-            !value.hasSmartRouting() ||
+            value.hasSmartRouting() == hasAuthoritativePolicy ||
             !value.hasHostExecutionCapability() ||
             !equalTunnelArtifactHostExecutionCapabilities(
               expectedCapability,
@@ -759,6 +760,8 @@ final class _MockControlV1Host {
             generation: value.minimumStateVersion.generation.toInt(),
           ),
           smartRouting: value.smartRouting,
+          expectedPolicySha256:
+              hasAuthoritativePolicy ? value.expectedPolicySha256 : null,
           baseProfileId: value.hasBaseProfileId() ? value.baseProfileId : null,
           expectedBaseProfileContentSha256:
               value.hasExpectedBaseProfileContentSha256()
@@ -2565,6 +2568,7 @@ reads.RuntimeObservation _runtimeObservationProto(
       id: value.id.isEmpty ? 'mock-observation-$fallbackIndex' : value.id,
       profileId: value.profileId.isEmpty ? fallbackProfileId : value.profileId,
       state: value.state,
+      network: value.network,
       host: value.host,
       destination: value.destination,
       rule: value.rule,
@@ -2700,6 +2704,47 @@ reads.PreviewProfileArtifactResponse _profileArtifactPreviewProto(
   );
   if (preview.baseProfileId case final baseProfileId?) {
     response.baseProfileId = baseProfileId;
+  }
+  if (preview.routingPolicyImpact case final impact?) {
+    response
+      ..routingPolicyEvidence = reads.RoutingPolicyEvidence(
+        policySha256: impact.oldPolicySha256,
+        mode: reads.RoutingPolicyMode.ROUTING_POLICY_MODE_CUSTOM,
+        dynamicRulesEnabled: true,
+        profileContentSha256: impact.oldProfileContentSha256,
+      )
+      ..routingPolicyImpact = reads.RoutingPolicyImpact(
+        oldProfileContentSha256: impact.oldProfileContentSha256,
+        newProfileContentSha256: impact.newProfileContentSha256,
+        oldPolicySha256: impact.oldPolicySha256,
+        newPolicySha256: impact.newPolicySha256,
+        compatibility: switch (impact.compatibility) {
+          RoutingPolicyCompatibilityView.applicable => reads
+              .RoutingPolicyCompatibility
+              .ROUTING_POLICY_COMPATIBILITY_APPLICABLE,
+          RoutingPolicyCompatibilityView.needsPathSelection => reads
+              .RoutingPolicyCompatibility
+              .ROUTING_POLICY_COMPATIBILITY_NEEDS_PATH_SELECTION,
+          RoutingPolicyCompatibilityView.profileChanged => reads
+              .RoutingPolicyCompatibility
+              .ROUTING_POLICY_COMPATIBILITY_PROFILE_CHANGED,
+          RoutingPolicyCompatibilityView.templateUnavailable => reads
+              .RoutingPolicyCompatibility
+              .ROUTING_POLICY_COMPATIBILITY_TEMPLATE_UNAVAILABLE,
+          RoutingPolicyCompatibilityView.migrationRequired => reads
+              .RoutingPolicyCompatibility
+              .ROUTING_POLICY_COMPATIBILITY_MIGRATION_REQUIRED,
+        },
+        issues: impact.issues.map(
+          (issue) => reads.RoutingPolicyIssue(
+            code: issue.code,
+            messageKey: issue.messageKey,
+            field_3: issue.field,
+            path: issue.path == null ? null : _pathProto(issue.path!),
+          ),
+        ),
+        requiresUserDecision: impact.requiresUserDecision,
+      );
   }
   return response;
 }
@@ -4754,6 +4799,17 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
         expectedBaseProfileContentSha256: expectedBaseProfileContentSha256,
       ),
     );
+    final routingPolicyImpact = expectedPolicySha256 == null
+        ? null
+        : RoutingPolicyImpactView(
+            oldProfileContentSha256: expectedBaseProfileContentSha256!,
+            newProfileContentSha256: contentLease.descriptor.contentSha256,
+            oldPolicySha256: expectedPolicySha256,
+            newPolicySha256: expectedPolicySha256,
+            compatibility: RoutingPolicyCompatibilityView.applicable,
+            issues: const [],
+            requiresUserDecision: false,
+          );
     return ProfileArtifactPreviewView(
       contentDescriptor: contentLease.descriptor,
       baseProfileId: baseProfileId,
@@ -4763,6 +4819,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       ),
       validUntilUnixSeconds: 0,
       result: result,
+      routingPolicyImpact: routingPolicyImpact,
     );
   }
 

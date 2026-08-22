@@ -71,6 +71,7 @@ func TestExecutorReportsObservationEvidenceWithPartialInvalidAndLifecycleIdempot
 		Id:                  "observation-typed-1",
 		ProfileId:           profileID,
 		State:               "active",
+		Network:             "TCP",
 		Host:                "observation.example",
 		Destination:         "192.0.2.10:443",
 		UploadBytes:         10,
@@ -103,7 +104,8 @@ func TestExecutorReportsObservationEvidenceWithPartialInvalidAndLifecycleIdempot
 	if first.GetEvidenceBatchId() != request.GetEvidenceBatchId() || first.GetAcceptedCount() != 1 ||
 		first.GetDuplicateCount() != 1 || first.GetIgnoredCount() != 2 || first.GetRuntimeConfig().GetObservationTotal() != 1 ||
 		!proto.Equal(first.GetProvenance(), request.GetProvenance()) ||
-		!proto.Equal(first.GetRuntimeConfig().GetObservations()[0].GetProvenance(), request.GetProvenance()) {
+		!proto.Equal(first.GetRuntimeConfig().GetObservations()[0].GetProvenance(), request.GetProvenance()) ||
+		first.GetRuntimeConfig().GetObservations()[0].GetNetwork() != "tcp" {
 		t.Fatalf("first typed observation report = %#v", first)
 	}
 	second := executeEnvelopeForTest(t, executor, envelope).GetExecute().GetReportRuntimeObservations()

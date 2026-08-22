@@ -49,7 +49,7 @@ void main() {
         TunnelLifecycleStateView.running,
         hasProfile: true,
       ),
-      '连接已保护',
+      '连接运行中',
     );
     expect(
       tunnelOutcomeLabel(
@@ -214,7 +214,8 @@ void main() {
     );
 
     expect(find.textContaining('运行中的 VPN 应用失败'), findsOneWidget);
-    expect(find.textContaining('compile rejected'), findsOneWidget);
+    expect(find.textContaining('NetPilot 未将其视为成功'), findsOneWidget);
+    expect(find.textContaining('compile rejected'), findsNothing);
     expect(find.byIcon(Icons.error_outline), findsOneWidget);
   });
 
@@ -245,9 +246,10 @@ void main() {
 
     expect(find.textContaining('失败'), findsWidgets);
     expect(
-      find.textContaining('native cleanup retained its exact owner'),
+      find.textContaining('NetPilot 未将其视为成功'),
       findsWidgets,
     );
+    expect(find.textContaining('native cleanup retained'), findsNothing);
     expect(find.byIcon(Icons.error_outline), findsWidgets);
   });
 
@@ -256,6 +258,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         TunnelDiagnosticsMetrics(
+          profileName: '日常配置',
           status: tunnelStatusFixture(
             state: TunnelLifecycleStateView.running,
             profileId: 'profile_1234567890abcdef',
@@ -284,17 +287,18 @@ void main() {
     );
 
     expect(find.text('配置'), findsOneWidget);
-    expect(find.text('profile_12...'), findsOneWidget);
-    expect(find.text('Clash API'), findsOneWidget);
+    expect(find.text('日常配置'), findsOneWidget);
+    expect(find.textContaining('profile_12'), findsNothing);
+    expect(find.text('本机代理控制接口'), findsOneWidget);
     expect(find.text('39100'), findsOneWidget);
-    expect(find.text('服务'), findsOneWidget);
+    expect(find.text('Android VPN 服务'), findsOneWidget);
     expect(find.text('活跃'), findsWidgets);
-    expect(find.text('TUN'), findsOneWidget);
+    expect(find.text('系统 VPN 接口'), findsOneWidget);
     expect(find.text('未活跃'), findsWidgets);
     expect(find.text('Android 环境'), findsOneWidget);
     expect(find.text('Android 16 / SDK 36'), findsOneWidget);
     expect(find.text('电池优化'), findsOneWidget);
-    expect(find.text('可能限制后台'), findsOneWidget);
+    expect(find.text('后台运行可能被系统限制'), findsOneWidget);
   });
 
   testWidgets('TunnelAttentionPanel renders pending help and actions',
@@ -370,7 +374,7 @@ void main() {
     );
 
     expect(find.text('运行状态需要处理'), findsOneWidget);
-    expect(find.textContaining('状态为运行中，但 TUN 未建立'), findsOneWidget);
+    expect(find.textContaining('系统 VPN 接口尚未建立'), findsOneWidget);
     expect(find.text('打开电池优化'), findsOneWidget);
 
     await tester.tap(find.text('打开电池优化'));

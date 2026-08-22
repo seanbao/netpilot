@@ -443,6 +443,36 @@ class AndroidCommandServerCoordinatorTest {
 
 class AndroidMihomoEngineRuntimeHandleTest {
     @Test
+    fun `native Start reports the exact last entered bounded stage`() {
+        val stages = mutableListOf<AndroidMihomoNativeStartStage>()
+        val runtime = AndroidMihomoEngineRuntimeHandle(
+            platformOwner = Any(),
+            attachPlatform = {},
+            detachPlatform = {},
+            validateConfig = {},
+            loadConfig = {},
+            reloadConfig = {},
+            openTun = { 42 },
+            startTun = {},
+            releaseTunAfterFailedStart = {},
+            reportStartStage = stages::add,
+        )
+
+        runtime.start("yaml")
+
+        assertEquals(
+            listOf(
+                AndroidMihomoNativeStartStage.ValidatingConfig,
+                AndroidMihomoNativeStartStage.EstablishingTun,
+                AndroidMihomoNativeStartStage.ApplyingConfig,
+                AndroidMihomoNativeStartStage.StartingTun,
+                AndroidMihomoNativeStartStage.Completed,
+            ),
+            stages,
+        )
+    }
+
+    @Test
     fun `native start establishes exact Android route before applying Mihomo config`() {
         val events = mutableListOf<String>()
         val owner = Any()
@@ -471,6 +501,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
     @Test
     fun `legacy JSON artifact is rejected before load TUN or running state`() {
         val events = mutableListOf<String>()
+        val stages = mutableListOf<AndroidMihomoNativeStartStage>()
         val runtime = runtime(
             owner = Any(),
             events = events,
@@ -478,6 +509,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
                 events += "validate:$config"
                 throw IllegalArgumentException("Mihomo requires YAML")
             },
+            reportStartStage = stages::add,
         )
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -487,6 +519,13 @@ class AndroidMihomoEngineRuntimeHandleTest {
         assertEquals(
             listOf("validate:{\"inbounds\":[]}"),
             events,
+        )
+        assertEquals(
+            listOf(
+                AndroidMihomoNativeStartStage.ValidatingConfig,
+                AndroidMihomoNativeStartStage.Failed,
+            ),
+            stages,
         )
         assertFalse(events.any { it == "open-tun" || it.startsWith("load:") || it.startsWith("start-tun:") })
     }
@@ -680,6 +719,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
         startTun: (Int) -> Unit = { events += "start-tun:$it" },
         stopTun: () -> Unit = { events += "stop-tun" },
         shutdown: () -> Unit = { events += "shutdown" },
+        reportStartStage: (AndroidMihomoNativeStartStage) -> Unit = {},
     ) = AndroidMihomoEngineRuntimeHandle(
         platformOwner = owner,
         attachPlatform = { assertSame(owner, it); events += "attach" },
@@ -692,6 +732,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
         releaseTunAfterFailedStart = { events += "release-failed-tun" },
         stopTun = stopTun,
         shutdown = shutdown,
+        reportStartStage = reportStartStage,
     )
 }
 

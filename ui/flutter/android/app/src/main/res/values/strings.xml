@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NetPilot Preview</string>
+    <string name="app_name">NetPilot</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">Off</string>
     <string name="quick_settings_tile_state_on">On</string>

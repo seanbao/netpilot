@@ -82,15 +82,14 @@ void main() {
     final zhAction = zh.diagnosticNextAction('running_data_plane_unverified');
     final enAction = en.diagnosticNextAction('running_data_plane_unverified');
 
-    expect(zhAction, contains('真实设备数据面验证尚不完整'));
-    expect(zhAction, contains('候选路径探测只验证 Mihomo 出站'));
-    expect(zhAction, contains('请用浏览器真实访问'));
+    expect(zhAction, contains('没有观察到属于本次 VPN 的双向连接'));
+    expect(zhAction, contains('候选路径探测只检查单条出口'));
+    expect(zhAction, contains('实际访问目标后刷新连接记录'));
     expect(zhAction, isNot(contains('VPN 运行状态正常')));
     expect(enAction,
-        contains('Real device data-plane verification is incomplete'));
-    expect(
-        enAction, contains('Candidate path probes validate Mihomo outbound'));
-    expect(enAction, contains('Use a browser'));
+        contains('No bidirectional connection belonging to this VPN'));
+    expect(enAction, contains('Candidate path probes check one outbound only'));
+    expect(enAction, contains('Access the target'));
     expect(enAction, isNot(contains('VPN appears healthy')));
   });
 

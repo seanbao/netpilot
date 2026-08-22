@@ -18,6 +18,7 @@ EXPECTED_DOCS = frozenset(
         "current-design.md",
         "document-authority.md",
         "product-capabilities.md",
+        "product-experience-quality-goal.md",
         "product-feedback-debugging.md",
         "product-v2-prd.md",
         "roadmap.md",
@@ -320,12 +321,60 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
 
     strings = _read(repository, "ui/flutter/lib/app_strings.dart")
     shell = _read(repository, "ui/flutter/lib/home/home_shell.dart")
+    app = _read(repository, "ui/flutter/lib/app/netpilot_app.dart")
+    theme = _read(repository, "ui/flutter/lib/app/netpilot_theme.dart")
+    main = _read(repository, "ui/flutter/lib/main.dart")
+    presenter = _read(repository, "ui/flutter/lib/home/home_page_presenter.dart")
     if "测试覆盖仍不全面" not in strings or "previewStageNotice" not in strings:
         violations.append(Violation("ui/flutter/lib/app_strings.dart", "in-app Preview warning is missing"))
     if "homePreviewBadgeSemanticsIdentifier" not in shell or "previewLabel" not in shell:
         violations.append(Violation("ui/flutter/lib/home/home_shell.dart", "visible Preview badge is missing"))
     if "openSourceLicenses" not in strings or "GPL-3.0-only" not in strings:
         violations.append(Violation("ui/flutter/lib/app_strings.dart", "in-app license disclosure is missing"))
+    for required in (
+        "theme: NetPilotTheme.data()",
+        "themeMode: ThemeMode.light",
+    ):
+        if required not in app:
+            violations.append(
+                Violation(
+                    "ui/flutter/lib/app/netpilot_app.dart",
+                    f"single product theme contract is missing: {required}",
+                )
+            )
+    if "darkTheme:" in app or "ThemeMode.system" in app or "ThemeMode.dark" in app:
+        violations.append(
+            Violation(
+                "ui/flutter/lib/app/netpilot_app.dart",
+                "day/night or system theme switching is outside the product contract",
+            )
+        )
+    for required in (
+        "abstract final class NetPilotTheme",
+        "static const Color brand",
+        "static const double minimumTouchTarget = 48",
+    ):
+        if required not in theme:
+            violations.append(
+                Violation(
+                    "ui/flutter/lib/app/netpilot_theme.dart",
+                    f"single-theme design token is missing: {required}",
+                )
+            )
+    if "enableDevelopmentSampleProfile: true" in main:
+        violations.append(
+            Violation(
+                "ui/flutter/lib/main.dart",
+                "production entry enables the fake development Profile action",
+            )
+        )
+    if "onLoadSample: controller.loadSampleProfile" in presenter:
+        violations.append(
+            Violation(
+                "ui/flutter/lib/home/home_page_presenter.dart",
+                "product Profile workspace exposes the fake sample without test-only gating",
+            )
+        )
     pubspec = _read(repository, "ui/flutter/pubspec.yaml")
     if "assets/legal/" not in pubspec:
         violations.append(Violation("ui/flutter/pubspec.yaml", "Flutter legal assets are not declared"))
@@ -335,9 +384,10 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
         repository,
         "ui/flutter/android/app/src/main/res/values-zh-rCN/strings.xml",
     )
-    if "NetPilot Preview" not in android_strings or "NetPilot 预览版" not in android_strings_zh:
+    launcher_label = '<string name="app_name">NetPilot</string>'
+    if launcher_label not in android_strings or launcher_label not in android_strings_zh:
         violations.append(
-            Violation("ui/flutter/android/app/src/main/res", "launcher label does not expose Preview stage")
+            Violation("ui/flutter/android/app/src/main/res", "launcher label is not the concise product name")
         )
     for verifier in (
         "scripts/assert_android_debug_apk.py",

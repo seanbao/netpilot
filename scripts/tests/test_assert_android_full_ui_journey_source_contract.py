@@ -504,18 +504,18 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                 "runtime diagnostics exact drained Core coverage acceptance",
             ),
             (
-                r"当前会话精确命中\s*(\d+)",
-                r"当前会话命中\s*(\d+)",
+                r"当前连接已完整读取：\s*(\d+)",
+                r"当前连接已读取：\s*(\d+)",
                 "runtime diagnostics localized exact drained Core coverage patterns",
             ),
             (
-                r"保留快照。(?=\r?\n|$)",
-                r"保留快照[。.]?",
+                r"条测试样本。(?=\r?\n|$)",
+                r"条测试样本[。.]?",
                 "runtime diagnostics localized exact drained Core coverage patterns",
             ),
             (
-                r"fully\s+drained\.(?=\r?\n|$)",
-                r"fully\s+drained\.?",
+                r"test\s+samples\.(?=\r?\n|$)",
+                r"test\s+samples\.?",
                 "runtime diagnostics localized exact drained Core coverage patterns",
             ),
         )
@@ -537,8 +537,8 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
 
         string_mutations = (
             (
-                "已排尽当前 owner 的 Core 保留快照。",
-                "当前 owner 快照已加载。",
+                "当前连接已完整读取：$scopedObservations 条连接记录、$scopedSamples 条测试样本。",
+                "当前连接已读取：$scopedObservations 条连接记录、$scopedSamples 条测试样本。",
             ),
             (
                 "final exact = exactObservations && exactMetricSamples;",
@@ -1783,6 +1783,36 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
 
                 self.assertEqual(2, completed.returncode)
                 self.assertIn(expected_error, completed.stderr)
+
+    def test_rejects_confirmed_profile_name_binding_mutations(self) -> None:
+        mutations = (
+            (
+                "defaultProfileNameForImport(fixtureDisplayName)",
+                "fixtureDisplayName",
+            ),
+            (
+                "expectedProfileName,\n                importedSummary.sourceName,",
+                "fixtureDisplayName,\n                importedSummary.sourceName,",
+            ),
+        )
+        for original, replacement in mutations:
+            with self.subTest(original=original):
+                _, repo = self._copied_repo()
+                test = repo / TEST_RELATIVE
+                source = test.read_text(encoding="utf-8")
+                self.assertIn(original, source)
+                test.write_text(
+                    source.replace(original, replacement, 1),
+                    encoding="utf-8",
+                )
+
+                completed = self._run(repo)
+
+                self.assertEqual(2, completed.returncode)
+                self.assertIn(
+                    "confirmed import user-visible Profile name binding",
+                    completed.stderr,
+                )
 
     def test_rejects_diagnostics_scroll_mutations(self) -> None:
         source_mutations = (

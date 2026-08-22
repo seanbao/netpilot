@@ -25,8 +25,30 @@ class RuntimeConnectionEventMapperTest {
         assertTrue(observation.suspect)
         assertEquals(CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC, observation.reason)
         assertEquals(5L, observation.closedUnixSeconds)
+        assertEquals("tcp", observation.network)
         assertEquals("example.com", observation.host)
         assertEquals("Proxy", observation.outbound)
+    }
+
+    @Test
+    fun `closed UDP upload without download is not sufficient failure evidence`() {
+        val snapshot = snapshot(
+            network = "udp",
+            upload = 517,
+            download = 0,
+            closedAt = 4_000,
+        )
+
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(snapshot))
+        val observation = RuntimeConnectionEventMapper.lifecycleObservation(
+            profileID = "profile-1",
+            snapshot = snapshot,
+            suspect = RuntimeConnectionEventMapper.isSuspect(snapshot),
+            nowMs = 5_000,
+        )
+        assertFalse(observation.suspect)
+        assertEquals("udp", observation.network)
+        assertEquals("", observation.reason)
     }
 
     @Test
@@ -218,6 +240,7 @@ class RuntimeConnectionEventMapperTest {
         routePlanFailedAdapters: List<String> = emptyList(),
         routePlanGeneration: Long = 0L,
         routePlanHedged: Boolean = false,
+        network: String = "tcp",
     ): RuntimeConnectionSnapshot {
         return RuntimeConnectionSnapshot(
             id = id,
@@ -237,6 +260,7 @@ class RuntimeConnectionEventMapperTest {
             routePlanFailedAdapters = routePlanFailedAdapters,
             routePlanGeneration = routePlanGeneration,
             routePlanHedged = routePlanHedged,
+            network = network,
         )
     }
 }

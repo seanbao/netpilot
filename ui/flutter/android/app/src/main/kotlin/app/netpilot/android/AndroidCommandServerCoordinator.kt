@@ -9,6 +9,16 @@ internal interface AndroidEngineRuntimeHandle {
     fun close()
 }
 
+/** Last entered cache-safe stage of one embedded Mihomo Start. */
+internal enum class AndroidMihomoNativeStartStage(val wireValue: String) {
+    ValidatingConfig("validating_config"),
+    EstablishingTun("establishing_tun"),
+    ApplyingConfig("applying_config"),
+    StartingTun("starting_tun"),
+    Completed("completed"),
+    Failed("failed"),
+}
+
 /**
  * Thin Android adapter around the process-wide Mihomo wrapper.
  *
@@ -31,6 +41,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val releaseTunAfterFailedStart: () -> Unit,
     private val stopTun: () -> Unit = Mihomo::stopTun,
     private val shutdown: () -> Unit = Mihomo::shutdown,
+    private val reportStartStage: (AndroidMihomoNativeStartStage) -> Unit = {},
 ) : AndroidEngineRuntimeHandle {
     private val lock = Any()
     private var started = false
@@ -44,16 +55,22 @@ internal class AndroidMihomoEngineRuntimeHandle(
             var platformAttachAttempted = false
             var nativeApplyAttempted = false
             try {
+                reportStage(AndroidMihomoNativeStartStage.ValidatingConfig)
                 validateConfig(config)
+                reportStage(AndroidMihomoNativeStartStage.EstablishingTun)
                 val fd = openTun()
                 tunOpened = true
                 platformAttachAttempted = true
                 attachPlatform(platformOwner)
                 nativeApplyAttempted = true
+                reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
                 loadConfig(config)
+                reportStage(AndroidMihomoNativeStartStage.StartingTun)
                 startTun(fd)
                 started = true
+                reportStage(AndroidMihomoNativeStartStage.Completed)
             } catch (failure: Throwable) {
+                reportStage(AndroidMihomoNativeStartStage.Failed)
                 // A failed native adoption is terminal for this exact handle. Publishing closed
                 // before cleanup makes a concurrent coordinator close a no-op after it acquires
                 // this same operation lane, so stop/shutdown/detach can run at most once.
@@ -73,6 +90,10 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 throw failure
             }
         }
+    }
+
+    private fun reportStage(stage: AndroidMihomoNativeStartStage) {
+        runCatching { reportStartStage(stage) }
     }
 
     override fun reload(config: String) {

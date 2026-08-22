@@ -51,6 +51,15 @@ abstract interface class NetPilotControlV1ClientPort {
     NetPilotMutationHandle? resumeHandle,
   });
 
+  Future<ProfileMutationCommit> saveProfileWithRoutingPolicyReconcile(
+    String content, {
+    required String sourceName,
+    required String profileId,
+    required String expectedProfileContentSha256,
+    required RoutingPolicyReconcileDecisionView routingPolicyReconcile,
+    NetPilotMutationHandle? resumeHandle,
+  });
+
   Future<ProfileMutationCommit> saveStagedProfile(
     ProfileContentLeaseView contentLease, {
     required String sourceName,
@@ -389,6 +398,17 @@ abstract class NetPilotControlV1ClientPortStub
     required String sourceName,
     String? profileId,
     String? expectedProfileContentSha256,
+    NetPilotMutationHandle? resumeHandle,
+  }) =>
+      _unsupportedProfileOperation();
+
+  @override
+  Future<ProfileMutationCommit> saveProfileWithRoutingPolicyReconcile(
+    String content, {
+    required String sourceName,
+    required String profileId,
+    required String expectedProfileContentSha256,
+    required RoutingPolicyReconcileDecisionView routingPolicyReconcile,
     NetPilotMutationHandle? resumeHandle,
   }) =>
       _unsupportedProfileOperation();
@@ -2442,12 +2462,26 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
       );
     }
     final result = controlV1ProfileArtifactPreviewCompileResult(artifact);
+    final policyImpact = artifact.hasRoutingPolicyImpact()
+        ? controlV1RoutingPolicyImpactView(artifact.routingPolicyImpact)
+        : null;
+    if (policyImpact != null &&
+        (policyImpact.oldPolicySha256 != expectedPolicySha256 ||
+            policyImpact.newProfileContentSha256 !=
+                contentLease.descriptor.contentSha256 ||
+            policyImpact.oldProfileContentSha256 !=
+                expectedBaseProfileContentSha256)) {
+      throw const NetPilotControlV1Exception(
+        'profile artifact preview routing-policy impact has stale ownership',
+      );
+    }
     return ProfileArtifactPreviewView(
       contentDescriptor: contentLease.descriptor,
       baseProfileId: baseProfileId,
       sourceStateVersion: source,
       validUntilUnixSeconds: artifact.validUntilUnixSeconds.toInt(),
       result: result,
+      routingPolicyImpact: policyImpact,
     );
   }
 
@@ -2962,6 +2996,40 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     String? profileId,
     String? expectedProfileContentSha256,
     NetPilotMutationHandle? resumeHandle,
+  }) =>
+      _saveProfileContent(
+        content,
+        sourceName: sourceName,
+        profileId: profileId,
+        expectedProfileContentSha256: expectedProfileContentSha256,
+        resumeHandle: resumeHandle,
+      );
+
+  @override
+  Future<ProfileMutationCommit> saveProfileWithRoutingPolicyReconcile(
+    String content, {
+    required String sourceName,
+    required String profileId,
+    required String expectedProfileContentSha256,
+    required RoutingPolicyReconcileDecisionView routingPolicyReconcile,
+    NetPilotMutationHandle? resumeHandle,
+  }) =>
+      _saveProfileContent(
+        content,
+        sourceName: sourceName,
+        profileId: profileId,
+        expectedProfileContentSha256: expectedProfileContentSha256,
+        routingPolicyReconcile: routingPolicyReconcile,
+        resumeHandle: resumeHandle,
+      );
+
+  Future<ProfileMutationCommit> _saveProfileContent(
+    String content, {
+    required String sourceName,
+    required String? profileId,
+    required String? expectedProfileContentSha256,
+    RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
+    NetPilotMutationHandle? resumeHandle,
   }) async {
     _validateProfileContent(sourceName, content);
     _validateProfileSaveFence(
@@ -2971,12 +3039,19 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     if (profileId != null) {
       _validateProfileId(profileId);
     }
+    if ((profileId == null) != (routingPolicyReconcile == null) &&
+        routingPolicyReconcile != null) {
+      throw const NetPilotControlV1Exception(
+        'routing-policy reconcile requires an existing Profile',
+      );
+    }
     if (resumeHandle != null) {
       return _saveProfileDescriptor(
         _profileContentDescriptor(content),
         sourceName: sourceName,
         profileId: profileId,
         expectedProfileContentSha256: expectedProfileContentSha256,
+        routingPolicyReconcile: routingPolicyReconcile,
         resumeHandle: resumeHandle,
       );
     }
@@ -2987,6 +3062,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         sourceName: sourceName,
         profileId: profileId,
         expectedProfileContentSha256: expectedProfileContentSha256,
+        routingPolicyReconcile: routingPolicyReconcile,
         profileContentLease: lease,
       );
     } finally {
@@ -3038,6 +3114,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     required String sourceName,
     required String? profileId,
     required String? expectedProfileContentSha256,
+    RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
     NetPilotMutationHandle? resumeHandle,
     ProfileContentLeaseView? profileContentLease,
   }) async {
@@ -3056,6 +3133,12 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
               ),
             )
           : null,
+      routingPolicyReconcile: routingPolicyReconcile == null
+          ? null
+          : _routingPolicyReconcileDecision(
+              routingPolicyReconcile,
+              contentDescriptor,
+            ),
     );
     if (profileId != null) {
       request
@@ -3083,6 +3166,38 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
       response.saveProfile.mutation,
       expectedProfileId: profileId,
     );
+  }
+
+  reads.RoutingPolicyReconcileDecision _routingPolicyReconcileDecision(
+    RoutingPolicyReconcileDecisionView decision,
+    ProfileContentDescriptorView contentDescriptor,
+  ) {
+    switch (decision.kind) {
+      case RoutingPolicyReconcileDecisionKind.acceptBuiltInResolution:
+        if (decision.expectedProfileContentSha256 !=
+            contentDescriptor.contentSha256) {
+          throw const NetPilotControlV1Exception(
+            'built-in policy reconcile does not cover the saved Profile draft',
+          );
+        }
+        final ref = decision.builtInRef!;
+        return reads.RoutingPolicyReconcileDecision(
+          expectedCurrentPolicySha256: decision.expectedCurrentPolicySha256,
+          acceptBuiltinResolution: reads.SelectBuiltInPolicyCommand(
+            ref: reads.BuiltInPolicyRef(id: ref.id, version: ref.version),
+            selectedProxyPath: decision.selectedProxyPath == null
+                ? null
+                : _runtimePathRef(decision.selectedProxyPath!),
+            expectedProfileContentSha256: decision.expectedProfileContentSha256,
+            expectedCurrentPolicySha256: decision.expectedCurrentPolicySha256,
+          ),
+        );
+      case RoutingPolicyReconcileDecisionKind.acknowledgeCustomNeedsAttention:
+        return reads.RoutingPolicyReconcileDecision(
+          expectedCurrentPolicySha256: decision.expectedCurrentPolicySha256,
+          acknowledgeCustomNeedsAttention: true,
+        );
+    }
   }
 
   @override

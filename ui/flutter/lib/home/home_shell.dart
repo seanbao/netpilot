@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_operation_state.dart';
 import '../app_route.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/tunnel_status_refresh_coordinator.dart';
+import '../help/netpilot_help_center.dart';
 import '../widgets/presentation.dart';
 import 'app_settings_sheet.dart';
 
@@ -12,6 +14,7 @@ const homePrimaryHomeSemanticsIdentifier = 'netpilot.nav.home';
 const homePrimaryAdvancedSemanticsIdentifier = 'netpilot.nav.advanced';
 const homeOperationErrorSemanticsIdentifier = 'netpilot.operation_error';
 const homeSettingsSemanticsIdentifier = 'netpilot.settings.open';
+const homeHelpSemanticsIdentifier = 'netpilot.help.open';
 const homePreviewBadgeSemanticsIdentifier = 'netpilot.release_stage.preview';
 
 class HomeShell extends StatelessWidget {
@@ -43,6 +46,7 @@ class HomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final compactReleaseBadge = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => onPointerDown(),
@@ -58,35 +62,51 @@ class HomeShell extends StatelessWidget {
               Semantics(
                 identifier: homePreviewBadgeSemanticsIdentifier,
                 label: t.previewStageNotice,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    t.previewLabel,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color:
-                              Theme.of(context).colorScheme.onTertiaryContainer,
-                          fontWeight: FontWeight.w700,
-                        ),
+                child: Tooltip(
+                  message: t.previewStageNotice,
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactReleaseBadge ? 5 : 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+                    ),
+                    child: compactReleaseBadge
+                        ? Icon(
+                            Icons.science_outlined,
+                            size: 18,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onPrimaryContainer,
+                          )
+                        : Text(
+                            t.previewLabel,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onPrimaryContainer,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
                   ),
                 ),
               ),
             ],
           ),
           actions: [
-            TextButton.icon(
-              onPressed: () {
-                final next = context.appLanguage == AppLanguage.zh
-                    ? AppLanguage.en
-                    : AppLanguage.zh;
-                context.setAppLanguage(next);
-              },
-              icon: const Icon(Icons.language),
-              label: Text(context.appLanguage == AppLanguage.zh ? 'EN' : '中文'),
+            Semantics(
+              identifier: homeHelpSemanticsIdentifier,
+              button: true,
+              child: IconButton(
+                tooltip: t.helpCenter,
+                onPressed: () => showNetPilotHelpCenter(context),
+                icon: const Icon(Icons.help_outline),
+              ),
             ),
             Semantics(
               identifier: homeSettingsSemanticsIdentifier,
@@ -155,27 +175,36 @@ class HomeShell extends StatelessWidget {
             ],
           ),
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: route.isAdvanced ? 1 : 0,
-          onDestinationSelected: onPrimaryDestinationSelected,
-          destinations: [
-            Semantics(
-              identifier: homePrimaryHomeSemanticsIdentifier,
-              child: NavigationDestination(
-                icon: const Icon(Icons.home_outlined),
-                selectedIcon: const Icon(Icons.home),
-                label: t.home,
+        bottomNavigationBar: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
               ),
             ),
-            Semantics(
-              identifier: homePrimaryAdvancedSemanticsIdentifier,
-              child: NavigationDestination(
-                icon: const Icon(Icons.tune_outlined),
-                selectedIcon: const Icon(Icons.tune),
-                label: t.advanced,
+          ),
+          child: NavigationBar(
+            selectedIndex: route.isAdvanced ? 1 : 0,
+            onDestinationSelected: onPrimaryDestinationSelected,
+            destinations: [
+              Semantics(
+                identifier: homePrimaryHomeSemanticsIdentifier,
+                child: NavigationDestination(
+                  icon: const Icon(Icons.home_outlined),
+                  selectedIcon: const Icon(Icons.home),
+                  label: t.home,
+                ),
               ),
-            ),
-          ],
+              Semantics(
+                identifier: homePrimaryAdvancedSemanticsIdentifier,
+                child: NavigationDestination(
+                  icon: const Icon(Icons.tune_outlined),
+                  selectedIcon: const Icon(Icons.tune),
+                  label: t.advanced,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

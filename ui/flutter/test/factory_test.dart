@@ -140,7 +140,15 @@ Future<TunnelStatusView> _stopAfterAtomicHostProjection(
   TunnelStopReasonView reason = TunnelStopReasonView.user,
 }) async {
   try {
-    return await bridge.stopTunnel(reason: reason);
+    final admitted = await bridge.stopTunnel(reason: reason);
+    if (admitted.lifecycle.state != TunnelLifecycleStateView.stopping) {
+      return admitted;
+    }
+    // Stop returns once Host has durably accepted the escape intent. The mock
+    // settles its native blocker on exact-handle reconciliation, mirroring the
+    // subsequent status-poll/recovery pass in production.
+    await Future<void>.delayed(Duration.zero);
+    return bridge.stopTunnel(reason: reason);
   } on HostControlCommandTimeoutException catch (error) {
     // OP219 captures durable authority before sampling volatile runtime. The
     // mock may therefore return committed Stop vN with a stopping lifecycle,

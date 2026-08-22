@@ -421,10 +421,9 @@ def validate(repo_root: Path) -> list[str]:
     )
     for token in (
         "final exact = exactObservations && exactMetricSamples;",
-        "当前会话精确命中 $scopedObservations 条连接、$scopedSamples 条样本",
-        "已排尽当前 owner 的 Core 保留快照。",
-        "Exact current-session matches: $scopedObservations connections and ",
-        "owner were fully drained.",
+        "当前连接已完整读取：$scopedObservations 条连接记录、$scopedSamples 条测试样本。",
+        "Current connection fully loaded: $scopedObservations connection records and ",
+        "$scopedSamples test samples.",
     ):
         require(
             app_strings,
@@ -1679,6 +1678,48 @@ def validate(repo_root: Path) -> list[str]:
         raise ValueError(
             "instrumented journey must prove both picker Activity results and exact file receipts"
         )
+    for token in (
+        "val expectedProfileName = defaultProfileNameForImport(fixtureDisplayName)",
+        "awaitFlutterSubtreeText(",
+        "semanticsID = IMPORT_PREVIEW_PROFILE_NAME_ID",
+        "text.lineSequence().any { line ->",
+        "line.trim() == expectedProfileName",
+        '"confirmed import must persist the exact Profile name shown to the user"',
+        "expectedProfileName,\n                importedSummary.sourceName,",
+        '"profile_name_sha256" to sha256Hex(expectedProfileName)',
+    ):
+        require(
+            acceptance,
+            token,
+            "confirmed import user-visible Profile name binding",
+        )
+    forbid(
+        acceptance,
+        "assertEquals(fixtureDisplayName, importedSummary.sourceName)",
+        "confirmed import user-visible Profile name binding",
+    )
+    for token in (
+        'const val IMPORT_PREVIEW_PROFILE_NAME_ID =\n'
+        '            "netpilot.import_preview.profile_name"',
+        "const val MAX_PROFILE_SOURCE_SUFFIX_REMOVALS = 2",
+        "val PROFILE_SOURCE_SUFFIXES = listOf(",
+        '".config",',
+        '".yaml",',
+        '".json",',
+        '".conf",',
+        '".yml",',
+        '".txt",',
+        "private fun defaultProfileNameForImport(",
+        "while (removedSuffixes < MAX_PROFILE_SOURCE_SUFFIX_REMOVALS)",
+        "presented.lowercase(Locale.ROOT)",
+        "PROFILE_SOURCE_SUFFIXES.firstOrNull(lower::endsWith)",
+        "presented.dropLast(suffix.length).trimEnd()",
+    ):
+        require(
+            test,
+            token,
+            "confirmed import default Profile name evidence",
+        )
     if acceptance.count("refreshDiagnosticsAndRequireDomains(") != 2:
         raise ValueError("instrumented journey must prove Flutter diagnostics in both sessions")
     if acceptance.count("assertExactSuccessor(") != 6:
@@ -1890,7 +1931,7 @@ def validate(repo_root: Path) -> list[str]:
     for token in (
         "AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS",
         "uiAutomation.windows",
-        'val FLUTTER_CANCEL_START_LABELS = setOf("取消启动", "Cancel start")',
+        'val FLUTTER_CANCEL_START_LABELS = setOf("取消连接", "Cancel connection")',
         "TUNNEL_LIFECYCLE_STATE_AWAITING_AUTHORIZATION",
         "TUNNEL_ARTIFACT_APPLY_STATE_PENDING",
     ):
@@ -2485,11 +2526,11 @@ def validate(repo_root: Path) -> list[str]:
             "exact drained Core coverage must expose exactly two localized patterns"
         )
     for token in (
-        r"当前会话精确命中\s*(\d+)",
-        r"已排尽当前\s*owner\s*的\s*Core\s*保留快照。(?=\r?\n|$)",
-        r"Exact\s+current-session\s+matches:",
-        r"retained\s+Core\s+snapshots",
-        r"fully\s+drained\.(?=\r?\n|$)",
+        r"当前连接已完整读取：\s*(\d+)",
+        r"条连接记录、\s*(\d+)\s*条测试样本。(?=\r?\n|$)",
+        r"Current\s+connection\s+fully\s+loaded:",
+        r"connection\s+records",
+        r"test\s+samples\.(?=\r?\n|$)",
     ):
         require(
             exact_coverage_patterns,

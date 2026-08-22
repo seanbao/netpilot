@@ -17,6 +17,58 @@ import java.util.concurrent.atomic.AtomicReference
 
 class RuntimeConnectionMonitorTelemetryIsolationTest {
     @Test
+    fun `disabled routing artifact clears native snapshot and never builds a replacement`() {
+        val clearCalls = AtomicInteger(0)
+        val buildCalls = AtomicInteger(0)
+        val snapshotReads = AtomicInteger(0)
+        val installed = AtomicReference(true)
+        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+            override fun install(payload: String): String = error("disabled routing must not install")
+
+            override fun status(): String = if (installed.get()) {
+                error("disabled routing must clear before reading native status")
+            } else {
+                """{"installed":false}"""
+            }
+
+            override fun clear() {
+                clearCalls.incrementAndGet()
+                installed.set(false)
+            }
+        }
+        val fixture = fixture(
+            telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {}),
+            smartRouting = false,
+            connectProbe = { error("probe must not run") },
+            runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider {
+                snapshotReads.incrementAndGet()
+                error("disabled routing must not read planning state")
+            },
+            routePlanSnapshotCore = AndroidRuntimeRoutePlanSnapshotPort {
+                buildCalls.incrementAndGet()
+                error("disabled routing must not build")
+            },
+            routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+        )
+
+        fixture.monitor.start()
+
+        awaitCondition { clearCalls.get() == 1 }
+        assertEquals(0, buildCalls.get())
+        assertEquals(0, snapshotReads.get())
+        assertEquals(false, fixture.monitor.statusSnapshot().adaptiveRoutePlan?.installed)
+        assertTrue(
+            fixture.monitor.requestRoutePlanSnapshotRefresh(
+                AndroidCoreStateVersion("s1:${"8".repeat(32)}", 1L),
+            ),
+        )
+        assertEquals(1, clearCalls.get())
+        assertEquals(0, buildCalls.get())
+        assertEquals(0, snapshotReads.get())
+        fixture.monitor.stop()
+    }
+
+    @Test
     fun `observe snapshot installs after monitor connection without owning VPN failure`() {
         val installed = CountDownLatch(1)
         val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
@@ -286,6 +338,112 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
     }
 
     @Test
+    fun `observation commit and planning conflict both refresh stale snapshots`() {
+        val lineage = "s1:${"8".repeat(32)}"
+        val currentGeneration = AtomicInteger(1)
+        val snapshotReads = Collections.synchronizedList(mutableListOf<Long>())
+        val plannedGenerations = Collections.synchronizedList(mutableListOf<Long>())
+        val planningAttempts = AtomicInteger(0)
+        val path = AndroidRuntimePath("proxy_group", "Proxy")
+        fun version(generation: Long) = AndroidCoreStateVersion(lineage, generation)
+        fun snapshot(generation: Long) = AndroidRuntimeSnapshot(
+            profileID = "profile-telemetry-isolation",
+            stateVersion = version(generation),
+            policy = AndroidRuntimePolicySnapshot(
+                enabled = true,
+                candidatePaths = listOf(path),
+                strategy = "balanced",
+                logLevel = "error",
+                cacheTTLSeconds = 60L,
+                suspectThreshold = 2L,
+                probeTimeoutMS = 5_000L,
+                probeExpected = "auto",
+                bandwidthBytes = 0L,
+            ),
+            availablePaths = listOf(path),
+            rules = emptyList(),
+            decisionCaches = emptyList(),
+        )
+        val evidence = object : AndroidRuntimeEvidencePort {
+            override fun reportMetricSamples(
+                profileID: String,
+                samples: List<MetricSample>,
+            ) = metricReceipt(profileID, version(currentGeneration.get().toLong()), samples.size)
+
+            override fun reportRuntimeObservations(
+                profileID: String,
+                observations: List<RuntimeObservation>,
+            ): AndroidRuntimeObservationReportReceipt {
+                currentGeneration.set(2)
+                return observationReceipt(version(2L), observations.size)
+            }
+        }
+        val planner = AndroidRuntimePathPlanningPort { runtime, _ ->
+            val generation = checkNotNull(runtime).stateVersion.generation
+            plannedGenerations += generation
+            if (planningAttempts.getAndIncrement() == 0) {
+                check(generation == 2L) { "first planner attempt received generation $generation" }
+                currentGeneration.set(3)
+                throw AndroidControlV1OperationException(
+                    code = ErrorCode.ERROR_CODE_CONFLICT,
+                    origin = ErrorOrigin.ERROR_ORIGIN_CORE,
+                    message = "runtime planning Core state changed; refresh and retry",
+                    retryable = true,
+                    violations = listOf(
+                        FieldViolation.newBuilder()
+                            .setField("plan_runtime_paths.context.expected_state_version")
+                            .setDescription("injected concurrent telemetry commit")
+                            .build(),
+                    ),
+                )
+            }
+            check(generation == 3L) { "retried planner received stale generation $generation" }
+            RuntimePathPlanDecision(
+                selection = RuntimePathSelection(
+                    paths = listOf(path),
+                    source = RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY,
+                ),
+                matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com"),
+                probePolicy = RuntimeProbePolicy(
+                    enabled = true,
+                    logLevel = "error",
+                    suspectThreshold = 2,
+                    probeTimeoutMS = 5_000,
+                    probeExpected = "auto",
+                ),
+                routePlan = null,
+                networkContext = null,
+            )
+        }
+        val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
+        val fixture = fixture(
+            telemetry = telemetry,
+            runtimeEvidencePort = evidence,
+            runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider {
+                val generation = currentGeneration.get().toLong()
+                snapshotReads += generation
+                snapshot(generation)
+            },
+            runtimePathPlanner = planner,
+            connectProbe = { error("non-suspect connection must not schedule a probe") },
+        )
+
+        fixture.monitor.start()
+        fixture.monitor.writeConnectionSnapshots(
+            listOf(nonSuspectClosure("fresh.example.com", "fresh-observation", 1_000L)),
+        )
+        awaitCondition {
+            fixture.monitor.statusSnapshot().observationReports == 1L &&
+                telemetry.snapshot().activeTasks.isEmpty()
+        }
+
+        assertEquals(listOf(1L, 2L, 3L), snapshotReads)
+        assertEquals(listOf(2L, 3L, 3L), plannedGenerations)
+        assertEquals(0L, fixture.monitor.statusSnapshot().reportFailures)
+        fixture.monitor.stop()
+    }
+
+    @Test
     fun `snapshot build failure degrades telemetry without disconnecting VPN`() {
         val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
             override fun install(payload: String): String = error("install must not run")
@@ -505,6 +663,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
 
     private fun fixture(
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
+        smartRouting: Boolean = true,
         paths: List<AndroidRuntimePath> =
             listOf(AndroidRuntimePath("proxy_group", "Proxy")),
         runtimeEvidencePort: AndroidRuntimeEvidencePort? = null,
@@ -516,6 +675,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         connectProbe: (MihomoConnectProbeRequest) -> List<MihomoConnectProbeResult>,
         routePlanSnapshotCore: AndroidRuntimeRoutePlanSnapshotPort? = null,
         routePlanSnapshotInstaller: AndroidMihomoRoutePlanSnapshotInstaller? = null,
+        runtimePathPlanner: AndroidRuntimePathPlanningPort? = null,
     ): Fixture {
         val client = TelemetryIsolationCommandClient()
         val connectionFailures = Collections.synchronizedList(mutableListOf<String>())
@@ -583,7 +743,10 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         }
         lateinit var handler: RuntimeConnectionSnapshotHandler
         val sessionRef = AndroidTunnelSessionRef("9".repeat(64), 1L)
-        val artifactOwner = exactRuntimeTestOwner(sessionRef)
+        val artifactOwner = exactRuntimeTestOwner(
+            sessionRef = sessionRef,
+            smartRouting = smartRouting,
+        )
         val monitor = RuntimeConnectionMonitor(
             profileID = profileID,
             sessionRef = sessionRef,
@@ -611,7 +774,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             telemetryOwner = telemetry,
             runtimeSnapshotProvider = runtimeSnapshotProvider
                 ?: AndroidRuntimeSnapshotProvider { runtimeSnapshot },
-            runtimePathPlanner = AndroidRuntimePathPlanningPort { _, _ ->
+            runtimePathPlanner = runtimePathPlanner ?: AndroidRuntimePathPlanningPort { _, _ ->
                 val primary = paths.first()
                 val secondary = paths.getOrNull(1)
                 RuntimePathPlanDecision(
@@ -685,6 +848,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         routeResolutionMode = "rule",
         routeOriginalAdapter = "Proxy",
         routeRuleFingerprint = "sha256:${"d".repeat(64)}",
+        network = "tcp",
     )
 
     private fun awaitCondition(

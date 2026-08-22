@@ -989,10 +989,14 @@ void main() {
       final host = _HostClientFake(stopWitnessFactory: witnessFactory);
       final coordinator = HostControlCoordinator(client: host);
       await coordinator.startTunnel('profile-1', smartRouting: false);
+      final admitted = await coordinator.stopTunnel();
 
       await expectLater(
-        coordinator.stopTunnel(),
-        throwsA(isA<HostControlCommandTimeoutException>()),
+        coordinator.stopTunnel(
+          resumeHandle: admitted.command.handle,
+          resumeCommand: admitted.command,
+        ),
+        throwsA(isA<NetPilotControlV1Exception>()),
       );
     }
   });
@@ -1007,7 +1011,11 @@ void main() {
     )..tunnelState = TunnelLifecycleStateView.stopped;
     final coordinator = HostControlCoordinator(client: host);
 
-    final result = await coordinator.stopTunnel();
+    final admitted = await coordinator.stopTunnel();
+    final result = await coordinator.stopTunnel(
+      resumeHandle: admitted.command.handle,
+      resumeCommand: admitted.command,
+    );
 
     expect(result.command.state, common.MutationState.MUTATION_STATE_COMMITTED);
     expect(
@@ -1162,7 +1170,11 @@ void main() {
     );
     final coordinator = HostControlCoordinator(client: host);
 
-    final result = await coordinator.stopTunnel();
+    final admitted = await coordinator.stopTunnel();
+    final result = await coordinator.stopTunnel(
+      resumeHandle: admitted.command.handle,
+      resumeCommand: admitted.command,
+    );
 
     expect(
       result.command.state,

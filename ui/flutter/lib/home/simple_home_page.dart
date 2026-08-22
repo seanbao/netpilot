@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
@@ -8,9 +9,13 @@ import '../profile/profile_name_presentation.dart';
 import '../profile/profile_widgets.dart';
 import '../widgets/tunnel_presentation.dart';
 import 'adaptive_routing_presentation.dart';
+import 'current_status_explanation_sheet.dart';
+import 'home_status_explanation.dart';
 import 'routing_policy_presentation.dart';
 
 const simpleHomeStatusSemanticsIdentifier = 'netpilot.home.status';
+const simpleHomeStatusExplanationSemanticsIdentifier =
+    'netpilot.home.status.explain';
 const simpleHomeCurrentProfileSemanticsIdentifier =
     'netpilot.home.profile.current';
 const simpleHomeOnboardingSemanticsIdentifier = 'netpilot.home.onboarding';
@@ -45,6 +50,7 @@ class SimpleHomePage extends StatelessWidget {
     required this.policyCatalogError,
     required this.tunnelStatus,
     required this.notificationPermission,
+    this.smartRouting = true,
     required this.busy,
     required this.stopInProgress,
     required this.failureResolutionInProgress,
@@ -76,6 +82,7 @@ class SimpleHomePage extends StatelessWidget {
   final String policyCatalogError;
   final TunnelStatusView tunnelStatus;
   final NotificationPermissionView? notificationPermission;
+  final bool smartRouting;
   final bool busy;
   final bool stopInProgress;
   final bool failureResolutionInProgress;
@@ -112,6 +119,9 @@ class SimpleHomePage extends StatelessWidget {
     final healthNeedsAction = profile != null &&
         (healthState == VpnReadinessState.error ||
             healthState == VpnReadinessState.runningUnhealthy);
+    final statusForeground = _statusHeroForeground(context, healthState);
+    final statusSupportingForeground =
+        _statusHeroSupportingForeground(context, healthState);
     final action = TunnelActionState(
       state: state,
       session: tunnelStatus.lifecycle.session,
@@ -120,31 +130,68 @@ class SimpleHomePage extends StatelessWidget {
       stopInProgress: stopInProgress,
       failureResolutionInProgress: failureResolutionInProgress,
     );
+    Widget statusExplanationButton() {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Semantics(
+          identifier: simpleHomeStatusExplanationSemanticsIdentifier,
+          button: true,
+          child: TextButton.icon(
+            onPressed: () => showCurrentStatusExplanation(
+              context,
+              profile: profile,
+              profileAuthorityUnavailable: profileAuthorityUnavailable,
+              runtimeConfig: runtimeConfig,
+              tunnelStatus: tunnelStatus,
+              smartRouting: smartRouting,
+              onImport: onImport,
+              onStart: onStart,
+              onOpenDiagnostics: onOpenDiagnostics,
+            ),
+            icon: const Icon(Icons.info_outline, size: 18),
+            label: Text(t.whyThisStatus),
+          ),
+        ),
+      );
+    }
+
     return ListView(
       key: const ValueKey('simple-home-page'),
       restorationId: simpleHomeScrollSemanticsIdentifier,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      padding: NetPilotLayout.pagePadding,
       children: [
         Semantics(
           identifier: simpleHomeStatusSemanticsIdentifier,
           container: true,
-          child: Card(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: _statusHeroColor(context, healthState),
+              borderRadius: BorderRadius.circular(NetPilotRadii.hero),
+              border: Border.all(
+                color: _statusHeroBorderColor(context, healthState),
+              ),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(NetPilotSpacing.lg),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: running
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: _statusHeroIconColor(context, healthState),
+                      shape: BoxShape.circle,
+                    ),
                     child: Icon(
                       running ? Icons.shield : Icons.shield_outlined,
-                      size: 26,
+                      size: 28,
+                      color: _statusHeroIconForeground(context, healthState),
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: NetPilotSpacing.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -155,38 +202,43 @@ class SimpleHomePage extends StatelessWidget {
                             state,
                             hasProfile: profile != null,
                           ),
-                          style: Theme.of(context).textTheme.titleLarge,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(color: statusForeground),
                         ),
                         if (profileAuthorityUnavailable) ...[
-                          const SizedBox(height: 6),
+                          const SizedBox(height: NetPilotSpacing.xs),
                           Text(
                             profileHydration.status ==
                                     ProfileHydrationStatus.failed
                                 ? t.activeProfileHydrationFailed
                                 : t.profileCatalogLoading,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(color: statusSupportingForeground),
                           ),
                         ] else if (profile != null) ...[
-                          const SizedBox(height: 4),
+                          const SizedBox(height: NetPilotSpacing.xxs),
                           Text(
-                            _healthConclusion(t, healthState),
+                            homeHealthConclusion(t, healthState),
                             style: Theme.of(context)
                                 .textTheme
                                 .bodyMedium
                                 ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                                  color: statusSupportingForeground,
                                 ),
                           ),
-                          if (healthNeedsAction)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: onOpenDiagnostics,
-                                child: Text(t.diagnostics),
-                              ),
-                            ),
                         ],
+                        if (healthNeedsAction)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: onOpenDiagnostics,
+                              child: Text(t.diagnostics),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -196,20 +248,22 @@ class SimpleHomePage extends StatelessWidget {
           ),
         ),
         if (profile != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: NetPilotSpacing.sm),
           _CurrentProfileCard(
             profile: profile!,
             busy: busy,
             onOpenProfiles: onOpenProfiles,
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: NetPilotSpacing.md),
         if (profileAuthorityUnavailable) ...[
           ProfileHydrationCard(
             state: profileHydration,
             hasSavedProfiles: profiles.isNotEmpty,
             onRetry: onRetryProfileHydration,
           ),
+          const SizedBox(height: NetPilotSpacing.xs),
+          statusExplanationButton(),
         ] else if (profile == null) ...[
           Semantics(
             identifier: simpleHomeOnboardingSemanticsIdentifier,
@@ -222,7 +276,7 @@ class SimpleHomePage extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: NetPilotSpacing.sm),
           Semantics(
             identifier: simpleHomePickProfileFileSemanticsIdentifier,
             button: true,
@@ -232,12 +286,15 @@ class SimpleHomePage extends StatelessWidget {
               label: Text(t.chooseProfileFile),
             ),
           ),
+          const SizedBox(height: NetPilotSpacing.xs),
+          statusExplanationButton(),
         ] else ...[
           Semantics(
             identifier: simpleHomeCurrentPolicySemanticsIdentifier,
             container: true,
             child: _CurrentPolicyCard(
               config: runtimeConfig,
+              smartRouting: smartRouting,
               busy: busy,
               refreshing: runtimeRefreshInProgress,
               onRefresh: onRefreshPolicy,
@@ -247,7 +304,7 @@ class SimpleHomePage extends StatelessWidget {
               onChoosePolicy: () => _showPolicyCatalogSheet(context),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: NetPilotSpacing.md),
           if (action.hasSecondaryAction)
             Semantics(
               identifier: simpleHomeStopSemanticsIdentifier,
@@ -269,8 +326,10 @@ class SimpleHomePage extends StatelessWidget {
                 label: Text(startTunnelLabel(t, action)),
               ),
             ),
+          const SizedBox(height: NetPilotSpacing.xs),
+          statusExplanationButton(),
           if (showQuickSettingsHint) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: NetPilotSpacing.md),
             Semantics(
               identifier: simpleHomeQuickSettingsHintSemanticsIdentifier,
               container: true,
@@ -284,7 +343,7 @@ class SimpleHomePage extends StatelessWidget {
         ],
         if (notificationPermission?.required == true &&
             notificationPermission?.granted == false) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: NetPilotSpacing.md),
           Card(
             child: ListTile(
               leading: const Icon(Icons.notifications_off_outlined),
@@ -309,6 +368,7 @@ class SimpleHomePage extends StatelessWidget {
         : null;
     final selected = await showModalBottomSheet<BuiltInPolicyResolutionView>(
       context: context,
+      barrierLabel: t.closeStrategy,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) => Semantics(
@@ -334,7 +394,7 @@ class SimpleHomePage extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        tooltip: t.closeSettings,
+                        tooltip: t.closeStrategy,
                         onPressed: () => Navigator.of(sheetContext).pop(),
                         icon: const Icon(Icons.close),
                       ),
@@ -367,15 +427,90 @@ class SimpleHomePage extends StatelessWidget {
     }
   }
 
-  String _healthConclusion(AppStrings t, VpnReadinessState state) =>
-      switch (state) {
-        VpnReadinessState.profileRequired => t.simpleHealthProfileRequired,
-        VpnReadinessState.ready => t.simpleHealthReady,
-        VpnReadinessState.pending => t.simpleHealthPending,
-        VpnReadinessState.runningHealthy => t.simpleHealthRunning,
-        VpnReadinessState.runningUnhealthy => t.simpleHealthRunningUnhealthy,
-        VpnReadinessState.error => t.simpleHealthError,
-      };
+  Color _statusHeroColor(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (state) {
+      VpnReadinessState.runningHealthy => colors.primaryContainer,
+      VpnReadinessState.runningUnhealthy ||
+      VpnReadinessState.error =>
+        colors.errorContainer,
+      VpnReadinessState.pending => colors.secondaryContainer,
+      VpnReadinessState.profileRequired ||
+      VpnReadinessState.ready =>
+        colors.surfaceContainerLow,
+    };
+  }
+
+  Color _statusHeroBorderColor(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (state) {
+      VpnReadinessState.runningHealthy => colors.primary,
+      VpnReadinessState.runningUnhealthy ||
+      VpnReadinessState.error =>
+        colors.error,
+      _ => colors.outlineVariant,
+    };
+  }
+
+  Color _statusHeroIconColor(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (state) {
+      VpnReadinessState.runningHealthy => colors.onPrimary,
+      VpnReadinessState.runningUnhealthy ||
+      VpnReadinessState.error =>
+        colors.error,
+      VpnReadinessState.pending => colors.secondary,
+      _ => colors.surfaceContainerHighest,
+    };
+  }
+
+  Color _statusHeroIconForeground(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (state) {
+      VpnReadinessState.runningHealthy => colors.primary,
+      VpnReadinessState.runningUnhealthy ||
+      VpnReadinessState.error =>
+        colors.onError,
+      VpnReadinessState.pending => colors.onSecondary,
+      _ => colors.onSurfaceVariant,
+    };
+  }
+
+  Color _statusHeroForeground(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (state) {
+      VpnReadinessState.runningHealthy => colors.onPrimaryContainer,
+      VpnReadinessState.runningUnhealthy ||
+      VpnReadinessState.error =>
+        colors.onErrorContainer,
+      VpnReadinessState.pending => colors.onSecondaryContainer,
+      VpnReadinessState.profileRequired ||
+      VpnReadinessState.ready =>
+        colors.onSurface,
+    };
+  }
+
+  Color _statusHeroSupportingForeground(
+    BuildContext context,
+    VpnReadinessState state,
+  ) {
+    return Theme.of(context).colorScheme.onSurfaceVariant;
+  }
 }
 
 class _CurrentProfileCard extends StatelessWidget {
@@ -496,6 +631,7 @@ class _QuickSettingsHintCard extends StatelessWidget {
 class _CurrentPolicyCard extends StatelessWidget {
   const _CurrentPolicyCard({
     required this.config,
+    required this.smartRouting,
     required this.busy,
     required this.refreshing,
     required this.onRefresh,
@@ -506,6 +642,7 @@ class _CurrentPolicyCard extends StatelessWidget {
   });
 
   final RuntimeConfigView? config;
+  final bool smartRouting;
   final bool busy;
   final bool refreshing;
   final VoidCallback? onRefresh;
@@ -521,7 +658,21 @@ class _CurrentPolicyCard extends StatelessWidget {
     final adaptive = adaptiveRoutingPresentation(
       config: config,
       tunnelStatus: tunnelStatus,
+      dynamicRulesEnabled: smartRouting,
     );
+    final fixedRuleCount = config?.ruleOverlays
+            .where((rule) => rule.enabled && rule.fixedPath != null)
+            .length ??
+        0;
+    final candidateRuleCount = config?.ruleOverlays
+            .where(
+              (rule) =>
+                  rule.enabled &&
+                  rule.fixedPath == null &&
+                  rule.candidatePaths.isNotEmpty,
+            )
+            .length ??
+        0;
     final routeSummary = adaptiveRoutingRouteSummary(t, adaptive);
     final needsSync =
         presentation.kind == RoutingPolicyPresentationKind.loading ||
@@ -537,10 +688,11 @@ class _CurrentPolicyCard extends StatelessWidget {
       RoutingPolicyPresentationKind.unavailable => Icons.sync_problem,
     };
     final description = routingPolicyDescription(t, presentation);
-    final detail = presentation.kind == RoutingPolicyPresentationKind.builtIn &&
-            !presentation.needsAttention
-        ? '${t.builtInStrategy} · $description'
-        : description;
+    final scope = t.routingInterventionHomeSummary(
+      smartRouting,
+      fixedRuleCount,
+      candidateRuleCount,
+    );
     final Widget? action = adaptive.migrationPreviewRequired
         ? TextButton(
             onPressed: busy || adaptive.migration?.behaviorEquivalent != true
@@ -566,7 +718,7 @@ class _CurrentPolicyCard extends StatelessWidget {
                   )
                 : null;
     final canChoose = !busy && !needsSync && !adaptive.migrationPreviewRequired;
-    return Semantics(
+    final policyCard = Semantics(
       identifier: simpleHomePolicyPickerSemanticsIdentifier,
       button: canChoose,
       child: Card(
@@ -575,71 +727,159 @@ class _CurrentPolicyCard extends StatelessWidget {
         child: InkWell(
           onTap: canChoose ? onChoosePolicy : null,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            routingPolicyName(t, presentation),
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            description,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (action != null) ...[
+                      const SizedBox(width: 4),
+                      Flexible(child: action),
+                    ] else if (canChoose)
+                      const Icon(Icons.chevron_right),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer
+                        .withValues(alpha: 0.62),
+                    borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                  ),
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${t.currentStrategy}：${routingPolicyName(t, presentation)}',
-                        style: Theme.of(context).textTheme.titleSmall,
+                      Icon(
+                        Icons.account_tree_outlined,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        detail,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${t.adaptiveRouting}：${adaptiveRoutingConclusionTitle(t, adaptive.conclusion)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (routeSummary != null) ...[
-                        const SizedBox(height: 4),
-                        Semantics(
-                          identifier: simpleHomeRouteSummarySemanticsIdentifier,
-                          container: true,
-                          label:
-                              '${routeSummary.routeLine}，${routeSummary.reasonLine}',
-                          child: ExcludeSemantics(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  routeSummary.routeLine,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                                Text(
-                                  routeSummary.reasonLine,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${t.routingInterventionScope}：$scope',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
-                if (action != null) ...[
-                  const SizedBox(width: 4),
-                  Flexible(child: action),
-                ] else if (canChoose)
-                  const Icon(Icons.chevron_right),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        policyCard,
+        if (routeSummary != null) ...[
+          const SizedBox(height: NetPilotSpacing.sm),
+          _CurrentRoutePlanCard(
+            summary: routeSummary,
+            busy: busy,
+            onOpenPolicy: onOpenPolicy,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _CurrentRoutePlanCard extends StatelessWidget {
+  const _CurrentRoutePlanCard({
+    required this.summary,
+    required this.busy,
+    required this.onOpenPolicy,
+  });
+
+  final AdaptiveRoutingRouteSummary summary;
+  final bool busy;
+  final VoidCallback? onOpenPolicy;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final enabled = !busy && onOpenPolicy != null;
+    return Semantics(
+      identifier: simpleHomeRouteSummarySemanticsIdentifier,
+      container: true,
+      button: enabled,
+      label: '${t.currentRoutePlan}，${summary.routeLine}，${summary.reasonLine}',
+      child: ExcludeSemantics(
+        child: Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: enabled ? onOpenPolicy : null,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.route_outlined,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t.currentRoutePlan,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          summary.routeLine,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        Text(
+                          summary.reasonLine,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (enabled) const Icon(Icons.chevron_right),
+                ],
+              ),
             ),
           ),
         ),
@@ -701,8 +941,9 @@ class _PolicyCatalogState extends State<_PolicyCatalog> {
         child: ListTile(
           leading: const Icon(Icons.sync_problem),
           title: Text(t.strategyUnavailable),
-          subtitle:
-              widget.error.isEmpty ? null : Text(widget.error, maxLines: 2),
+          subtitle: widget.error.isEmpty
+              ? null
+              : Text(t.bridgeError(widget.error), maxLines: 2),
         ),
       );
     }
@@ -722,6 +963,9 @@ class _PolicyCatalogState extends State<_PolicyCatalog> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Card(
               key: ValueKey('simple-policy-${policy.ref.id}'),
+              color: widget.selectedPolicyID == policy.ref.id
+                  ? Theme.of(context).colorScheme.primaryContainer
+                  : null,
               clipBehavior: Clip.antiAlias,
               child: ListTile(
                 enabled: !widget.busy && policy.resolved != null,
@@ -732,6 +976,9 @@ class _PolicyCatalogState extends State<_PolicyCatalog> {
                   widget.selectedPolicyID == policy.ref.id
                       ? Icons.check_circle
                       : Icons.circle_outlined,
+                  color: widget.selectedPolicyID == policy.ref.id
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
                 ),
                 title: Text(t.policyName(policy.ref.id)),
                 subtitle: Text(

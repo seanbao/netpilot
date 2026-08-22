@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 
@@ -12,11 +13,18 @@ class Metric extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(maxWidth: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      constraints: const BoxConstraints(
+        minHeight: NetPilotLayout.minimumTouchTarget,
+        maxWidth: 200,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: NetPilotSpacing.sm,
+        vertical: NetPilotSpacing.xs,
+      ),
       decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -47,13 +55,17 @@ class NodeList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(t.nodeList, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(t.nodeListBody, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
         for (final node in nodes)
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.hub_outlined),
             title: Text(node.displayName),
-            subtitle: Text('${node.type} · ${node.endpointHash}'),
+            subtitle: Text(
+              t.nodeTechnicalSummary(node.type, node.endpointHash),
+            ),
           ),
       ],
     );
@@ -75,12 +87,25 @@ class StatusBanner extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.sm),
       decoration: BoxDecoration(
         color: isError ? colors.errorContainer : colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+        border: Border.all(
+          color: isError ? colors.error : colors.outlineVariant,
+        ),
       ),
-      child: Text(message),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? Icons.error_outline : Icons.info_outline,
+            size: 20,
+          ),
+          const SizedBox(width: NetPilotSpacing.xs),
+          Expanded(child: Text(message)),
+        ],
+      ),
     );
   }
 }
@@ -106,10 +131,11 @@ class WarningList extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         color: colors.tertiaryContainer,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,7 +156,7 @@ class WarningList extends StatelessWidget {
           for (final warning in warnings.take(6))
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(warning),
+              child: Text(context.t.profileWarning(warning)),
             ),
         ],
       ),
@@ -212,7 +238,7 @@ class CompiledExecutionSummaryPanel extends StatelessWidget {
       ),
       Metric(
         label: t.tunStackAndMtu,
-        value: '${summary.tunStack} / ${summary.tunMtu}',
+        value: t.tunStackAndMtuValue(summary.tunStack, summary.tunMtu),
       ),
       Metric(
         label: t.firstMatchRuleTarget,
@@ -224,10 +250,11 @@ class CompiledExecutionSummaryPanel extends StatelessWidget {
     ];
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

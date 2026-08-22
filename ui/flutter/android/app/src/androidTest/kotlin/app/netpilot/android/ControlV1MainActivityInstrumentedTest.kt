@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,7 +16,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ControlV1MainActivityInstrumentedTest {
     @Test
-    fun flutterStartupNegotiatesAndExecutesAllTypedReadsThroughMainActivity() {
+    fun flutterStartupUsesAuthoritativeHostSnapshotAndTypedCoreReads() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val launchIntent = requireNotNull(
@@ -33,7 +34,39 @@ class ControlV1MainActivityInstrumentedTest {
         val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
         var observedActivity: android.app.Activity? = null
         try {
-            context.startActivity(launchIntent)
+            val component = requireNotNull(launchIntent.component) {
+                "launch intent has no explicit component"
+            }.flattenToShortString()
+            val action = requireNotNull(launchIntent.action) {
+                "launch intent has no action"
+            }
+            val command = buildString {
+                append("am start -W")
+                append(" -a ")
+                append(shellSingleQuote(action))
+                for (category in launchIntent.categories.orEmpty()) {
+                    append(" -c ")
+                    append(shellSingleQuote(category))
+                }
+                append(" -f 0x")
+                append(launchIntent.flags.toString(16))
+                append(" -n ")
+                append(shellSingleQuote(component))
+                append("; rc=\$?; echo netpilot_activity_launch_rc=\$rc")
+            }
+            val output = instrumentation.uiAutomation
+                .executeShellCommand(encodedUiAutomationShellCommand(command))
+                .let { descriptor ->
+                    ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+                        .bufferedReader()
+                        .use { it.readText() }
+                }
+            assertTrue(
+                "shell launch did not report success: ${output.take(1_000)}",
+                Regex("(?m)^Status:\\s*ok\\s*$").containsMatchIn(output) &&
+                    Regex("(?m)^netpilot_activity_launch_rc=0\\s*$")
+                        .containsMatchIn(output),
+            )
             val activity = requireNotNull(
                 instrumentation.waitForMonitorWithTimeout(monitor, ACTIVITY_CREATE_TIMEOUT_MS),
             ) { "MainActivity was not created within ${ACTIVITY_CREATE_TIMEOUT_MS}ms" }
@@ -51,16 +84,27 @@ class ControlV1MainActivityInstrumentedTest {
 
             val snapshot = waitForTypedStartupReads()
             assertTrue(
-                "Dart startup did not load typed UI preferences: $snapshot",
-                snapshot.count(Operation.OPERATION_LOAD_UI_PREFERENCES) >= 1L,
+                "Dart startup did not read the authoritative Host snapshot: $snapshot",
+                snapshot.count(Operation.OPERATION_GET_HOST_SNAPSHOT) >= 1L,
             )
             assertTrue(
                 "Dart startup did not read typed notification permission status: $snapshot",
                 snapshot.count(Operation.OPERATION_GET_NOTIFICATION_PERMISSION_STATUS) >= 1L,
             )
-            assertTrue(
-                "Dart startup did not read typed tunnel status: $snapshot",
-                snapshot.count(Operation.OPERATION_GET_TUNNEL_STATUS) >= 1L,
+            assertEquals(
+                "startup restored the retired standalone preferences read: $snapshot",
+                0L,
+                snapshot.count(Operation.OPERATION_LOAD_UI_PREFERENCES),
+            )
+            assertEquals(
+                "startup restored the retired standalone tunnel read: $snapshot",
+                0L,
+                snapshot.count(Operation.OPERATION_GET_TUNNEL_STATUS),
+            )
+            assertEquals(
+                "startup restored optional Host command pagination: $snapshot",
+                0L,
+                snapshot.count(Operation.OPERATION_LIST_HOST_COMMANDS),
             )
             assertTrue(
                 "Dart startup did not scan the durable mutation journal: $snapshot",
@@ -110,9 +154,8 @@ class ControlV1MainActivityInstrumentedTest {
 
     private fun AndroidControlV1UsageSnapshot.hasAllTypedStartupReads(): Boolean =
         hasNegotiated() &&
-            count(Operation.OPERATION_LOAD_UI_PREFERENCES) >= 1L &&
+            count(Operation.OPERATION_GET_HOST_SNAPSHOT) >= 1L &&
             count(Operation.OPERATION_GET_NOTIFICATION_PERMISSION_STATUS) >= 1L &&
-            count(Operation.OPERATION_GET_TUNNEL_STATUS) >= 1L &&
             count(Operation.OPERATION_LIST_MUTATIONS) >= 1L &&
             count(Operation.OPERATION_LIST_PROFILES) >= 1L
 
@@ -123,6 +166,9 @@ class ControlV1MainActivityInstrumentedTest {
 
     private fun AndroidControlV1UsageSnapshot.count(operation: Operation): Long =
         operationCounts[operation] ?: 0L
+
+    private fun shellSingleQuote(value: String): String =
+        "'${value.replace("'", "'\\''")}'"
 
     private companion object {
         const val ACTIVITY_CREATE_TIMEOUT_MS = 45_000L

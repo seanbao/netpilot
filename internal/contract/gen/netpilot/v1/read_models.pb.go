@@ -5713,7 +5713,10 @@ type RuntimeObservation struct {
 	// Query projection populated by Core. ReportRuntimeObservationsRequest items
 	// must leave this unset: the request-level provenance is the sole ingestion
 	// authority and Core installs it on every accepted live/durable item.
-	Provenance    *RuntimeEvidenceProvenance `protobuf:"bytes,17,opt,name=provenance,proto3" json:"provenance,omitempty"`
+	Provenance *RuntimeEvidenceProvenance `protobuf:"bytes,17,opt,name=provenance,proto3" json:"provenance,omitempty"`
+	// Transport reported by the connection monitor. Current producers emit
+	// "tcp" or "udp"; empty means the producer did not record the transport.
+	Network       string `protobuf:"bytes,18,opt,name=network,proto3" json:"network,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5865,6 +5868,13 @@ func (x *RuntimeObservation) GetProvenance() *RuntimeEvidenceProvenance {
 		return x.Provenance
 	}
 	return nil
+}
+
+func (x *RuntimeObservation) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
 }
 
 type MetricSample struct {
@@ -16822,7 +16832,7 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x18last_sample_unix_seconds\x18\x0e \x01(\x03R\x15lastSampleUnixSeconds\x120\n" +
 	"\x14created_unix_seconds\x18\x0f \x01(\x03R\x12createdUnixSeconds\x120\n" +
 	"\x14updated_unix_seconds\x18\x10 \x01(\x03R\x12updatedUnixSeconds\x120\n" +
-	"\x14expires_unix_seconds\x18\x11 \x01(\x03R\x12expiresUnixSeconds\"\xd4\x04\n" +
+	"\x14expires_unix_seconds\x18\x11 \x01(\x03R\x12expiresUnixSeconds\"\xee\x04\n" +
 	"\x12RuntimeObservation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -16844,7 +16854,8 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x06reason\x18\x10 \x01(\tR\x06reason\x12F\n" +
 	"\n" +
 	"provenance\x18\x11 \x01(\v2&.netpilot.v1.RuntimeEvidenceProvenanceR\n" +
-	"provenance\"\xfa\x04\n" +
+	"provenance\x12\x18\n" +
+	"\anetwork\x18\x12 \x01(\tR\anetwork\"\xfa\x04\n" +
 	"\fMetricSample\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x1d\n" +

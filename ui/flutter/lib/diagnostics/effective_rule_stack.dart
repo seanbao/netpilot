@@ -5,6 +5,7 @@ enum EffectiveLayerKey {
   fixedRuleOverlays,
   candidateRuleOverlays,
   importedStaticRules,
+  runtimeRoutePlan,
   engineDefaults,
 }
 
@@ -69,8 +70,17 @@ EffectiveRuleStack effectiveRuleStack({
         recordCount: 0,
         rollback: RuleExplanationRollback.addRule,
       ),
-      const EffectiveLayer(
+      EffectiveLayer(
         order: 4,
+        key: EffectiveLayerKey.runtimeRoutePlan,
+        status: dynamicRulesEnabled
+            ? EffectiveLayerStatus.enabled
+            : EffectiveLayerStatus.disabled,
+        recordCount: dynamicRulesEnabled ? 1 : 0,
+        rollback: RuleExplanationRollback.none,
+      ),
+      const EffectiveLayer(
+        order: 5,
         key: EffectiveLayerKey.engineDefaults,
         status: EffectiveLayerStatus.enabled,
         recordCount: 0,
@@ -85,6 +95,7 @@ String effectiveLayerKey(EffectiveLayerKey key) {
     EffectiveLayerKey.fixedRuleOverlays => 'fixed_rule_overlays',
     EffectiveLayerKey.candidateRuleOverlays => 'candidate_rule_overlays',
     EffectiveLayerKey.importedStaticRules => 'imported_static_rules',
+    EffectiveLayerKey.runtimeRoutePlan => 'runtime_route_plan',
     EffectiveLayerKey.engineDefaults => 'engine_defaults',
   };
 }

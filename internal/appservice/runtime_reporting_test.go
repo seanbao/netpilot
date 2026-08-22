@@ -30,6 +30,7 @@ func TestRuntimeObservationsUpsertConnectionLifecycle(t *testing.T) {
 		{
 			ID:          "conn-1",
 			State:       "new",
+			Network:     "TCP",
 			Host:        "www.google.com",
 			Destination: "142.250.72.4:443",
 			CreatedAt:   100,
@@ -82,6 +83,9 @@ func TestRuntimeObservationsUpsertConnectionLifecycle(t *testing.T) {
 	}
 	if got.Outbound != "Proxy" || got.UploadBytes != 1024 || got.DownloadBytes != 0 {
 		t.Fatalf("merged observation traffic mismatch: %#v", got)
+	}
+	if got.Network != "tcp" {
+		t.Fatalf("merged observation network = %q, want tcp", got.Network)
 	}
 }
 
@@ -274,6 +278,7 @@ func TestRuntimeObservationLifecycleRejectsRegressions(t *testing.T) {
 	active := model.RuntimeObservation{
 		ID:            "monotonic-lifecycle",
 		State:         "active",
+		Network:       "tcp",
 		Host:          "monotonic.example",
 		UploadBytes:   10,
 		DownloadBytes: 20,
@@ -294,6 +299,7 @@ func TestRuntimeObservationLifecycleRejectsRegressions(t *testing.T) {
 		{ID: active.ID, State: "active", Host: active.Host, UploadBytes: 10, DownloadBytes: 19, ObservedAt: 101},
 		{ID: active.ID, State: "new", Host: active.Host, UploadBytes: 10, DownloadBytes: 20, ObservedAt: 101},
 		{ID: active.ID, State: "active", Host: active.Host, UploadBytes: 10, DownloadBytes: 20, CreatedAt: 101, ObservedAt: 101},
+		{ID: active.ID, State: "active", Network: "udp", Host: active.Host, UploadBytes: 10, DownloadBytes: 20, ObservedAt: 101},
 	}
 	for index, regression := range regressions {
 		result, reportErr := reportRuntimeObservationsWithEvidenceForTest(svc, context.Background(), model.ReportRuntimeObservationRequest{
@@ -305,7 +311,7 @@ func TestRuntimeObservationLifecycleRejectsRegressions(t *testing.T) {
 		}
 		got := result.RuntimeConfig.Observations[0]
 		if got.State != "active" || got.ObservedAt != active.ObservedAt ||
-			got.UploadBytes != active.UploadBytes || got.DownloadBytes != active.DownloadBytes {
+			got.Network != active.Network || got.UploadBytes != active.UploadBytes || got.DownloadBytes != active.DownloadBytes {
 			t.Fatalf("regression %d changed active observation: %#v", index, got)
 		}
 	}

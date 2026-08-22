@@ -39,9 +39,10 @@ Publish an immutable source archive or source tag beside each APK/AAB and provid
 from the download page and the App legal screen. The source location must remain available for the
 period required by the applicable GPL distribution method.
 
-The current checkout has unusable Git metadata, so it cannot yet produce a trustworthy release tag
-or commit identity. Formal distribution remains blocked until provenance is restored or replaced by
-an independently verifiable content-addressed source manifest.
+The current checkout has readable Git branch, commit, and diff metadata, but its uncommitted working
+tree means the base commit or a tag alone cannot identify the candidate. Formal distribution remains
+blocked until the exact release is frozen in a reviewed clean revision/tag or an independently
+verifiable content-addressed source manifest binds every source and artifact input.
 
 ## Build entry points
 

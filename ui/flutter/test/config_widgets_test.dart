@@ -7,6 +7,39 @@ import 'package:netpilot/profile/profile_editor_state.dart';
 import 'package:netpilot/profile/profile_import_state.dart';
 
 void main() {
+  testWidgets('ConfigPage omits the development sample from product UI', (
+    tester,
+  ) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _wrap(
+        ConfigPage(
+          profile: null,
+          editorSnapshot: _editor(ProfileEditorStatus.empty),
+          controller: controller,
+          busy: false,
+          profileMutationBlocked: false,
+          compiledHash: null,
+          compiledConfig: null,
+          compiledWarnings: const [],
+          compiledRuntimeRules: const [],
+          onPickFile: () {},
+          onSave: () {},
+          onDiscard: () {},
+          onPreview: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('编辑器为空，选择文件或粘贴 YAML。'), findsOneWidget);
+    await _expandRawYaml(tester);
+    expect(find.text('载入示例'), findsNothing);
+    expect(find.byIcon(Icons.science_outlined), findsNothing);
+  });
+
   testWidgets('ConfigPage protects a new draft and emits draft actions',
       (tester) async {
     _useLargeViewport(tester);
@@ -116,7 +149,7 @@ void main() {
     await tester.pumpWidget(page(ProfileEditorStatus.empty));
 
     expect(
-      find.text('编辑器为空，选择文件、载入示例或粘贴 YAML。'),
+      find.text('编辑器为空，选择文件或粘贴 YAML。'),
       findsOneWidget,
     );
     expect(
@@ -424,27 +457,27 @@ void main() {
     );
 
     expect(find.text('导入提示'), findsOneWidget);
-    expect(find.text('unsupported field'), findsOneWidget);
+    expect(find.text('配置检查提示：unsupported field'), findsOneWidget);
     expect(find.text('节点列表'), findsOneWidget);
     expect(find.text('node-a'), findsOneWidget);
     expect(find.text('静态规则列表'), findsOneWidget);
-    expect(find.text('Proxy -> policy-0'), findsOneWidget);
-    expect(find.text('预览产物哈希: compiled-hash'), findsOneWidget);
+    expect(find.text('匹配内容：Proxy · 出口：policy-0'), findsOneWidget);
+    expect(find.text('预览配置指纹: compiled-hash'), findsOneWidget);
     expect(find.text('预览提示'), findsOneWidget);
-    expect(find.text('compile warning'), findsOneWidget);
-    expect(find.text('已注入运行时规则'), findsOneWidget);
+    expect(find.text('配置检查提示：compile warning'), findsOneWidget);
+    expect(find.text('运行配置中的 NetPilot 规则'), findsOneWidget);
     expect(find.text('完整域名 example.com'), findsOneWidget);
     expect(find.textContaining('固定路径规则'), findsWidgets);
     expect(find.text('路径来源'), findsOneWidget);
-    expect(find.text('来源 ID'), findsOneWidget);
-    expect(find.text('fixed-rule-1'), findsOneWidget);
+    expect(find.text('来源 ID'), findsNothing);
+    expect(find.text('fixed-rule-1'), findsNothing);
     expect(find.text('选择路径'), findsOneWidget);
     expect(find.text('选择原因'), findsOneWidget);
     expect(find.text('待处理'), findsOneWidget);
     expect(find.text('编辑规则'), findsOneWidget);
-    expect(find.text('执行预览'), findsOneWidget);
-    expect(find.text('Host 外部 FD'), findsOneWidget);
-    expect(find.text('Mihomo 配置内置 TUN'), findsOneWidget);
+    expect(find.text('运行方式预览'), findsOneWidget);
+    expect(find.text('Android 创建并交给代理内核'), findsOneWidget);
+    expect(find.text('代理内核是否另建 VPN 接口'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(
         configProfileArtifactPreviewSemanticsIdentifier,
@@ -495,10 +528,10 @@ void main() {
     expect(find.text('导入来源：home.yaml'), findsOneWidget);
     expect(find.text('可以导入，但有 1 项需要确认'), findsOneWidget);
     expect(find.textContaining('启动能力以设备兼容性校验为准'), findsOneWidget);
-    expect(find.text('preview warning'), findsNothing);
+    expect(find.text('配置检查提示：preview warning'), findsNothing);
     await tester.tap(find.text('技术详情（1）'));
     await tester.pumpAndSettle();
-    expect(find.text('preview warning'), findsOneWidget);
+    expect(find.text('配置检查提示：preview warning'), findsOneWidget);
     expect(find.text('0123456789ab'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(
@@ -726,7 +759,7 @@ void main() {
 
     await tester.pumpWidget(
       _wrap(
-        Column(
+        ListView(
           children: [
             StaticRuleList(
               rules: List.generate(7, _rule),
@@ -744,12 +777,34 @@ void main() {
       ),
     );
 
-    expect(find.text('Proxy -> policy-0'), findsOneWidget);
-    expect(find.text('Proxy -> policy-5'), findsOneWidget);
-    expect(find.text('Proxy -> policy-6'), findsNothing);
+    expect(find.text('匹配内容：Proxy · 出口：policy-0'), findsOneWidget);
+    expect(find.text('匹配内容：Proxy · 出口：policy-5'), findsOneWidget);
+    expect(find.text('匹配内容：Proxy · 出口：policy-6'), findsNothing);
     expect(find.text('完整域名 example-0.com'), findsOneWidget);
     expect(find.text('完整域名 example-7.com'), findsOneWidget);
     expect(find.text('完整域名 example-8.com'), findsNothing);
+  });
+
+  testWidgets('StaticRuleList renders MATCH as a fallback outbound',
+      (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        StaticRuleList(
+          rules: [
+            RouteRuleView.fromJson({
+              'raw': 'MATCH,SELECT',
+              'kind': 'MATCH',
+              'target': 'SELECT',
+              'policy': '',
+            }),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('前面规则都未匹配的流量（MATCH 兜底）'), findsOneWidget);
+    expect(find.text('兜底出口：SELECT'), findsOneWidget);
+    expect(find.textContaining('SELECT ->'), findsNothing);
   });
 
   testWidgets('CompiledRuntimeRuleList exposes source actions by stable id',

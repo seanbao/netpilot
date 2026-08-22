@@ -10,7 +10,7 @@ void main() {
     'Dart bindings preserve fingerprint, optional, enum, and oneof semantics',
     () {
       const expectedFingerprint =
-          'sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6';
+          'sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f';
       expect(netPilotSchemaFingerprint, expectedFingerprint);
       expect(netPilotProtocolVersion, 1);
       final save = SaveProfileRequest(

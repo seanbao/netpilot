@@ -1041,8 +1041,10 @@ internal object AndroidPlatformStateSqliteSchema {
         }
         if (
             meta == 1L &&
-			(artifactLifecycleStates != 1L || lifecycleOwnership != 1L || effectManifests != commands ||
-				(enforceRoutingPolicyHandoff && routingPolicyHandoffs != 1L))
+            (artifactLifecycleStates != 1L ||
+                lifecycleOwnership != 1L ||
+                effectManifests != commands ||
+                (enforceRoutingPolicyHandoff && routingPolicyHandoffs != preferences))
         ) {
             schemaFailure("installed platform-state database has an incomplete durable aggregate")
         }

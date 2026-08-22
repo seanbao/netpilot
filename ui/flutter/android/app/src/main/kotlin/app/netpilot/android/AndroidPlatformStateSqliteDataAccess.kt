@@ -111,8 +111,15 @@ internal class AndroidPlatformStateSqliteDataAccess(
         value
     }
 
-    fun readRows(): AndroidPlatformStateRows? {
-        val meta = readMeta() ?: return null
+    fun readRows(): AndroidPlatformStateRows? = readRows(readMeta())
+
+    internal fun readRowsPreV5ForTest(): AndroidPlatformStateRows? {
+        check(db.version in 1..4) { "pre-v5 read requires database version 1 through 4" }
+        return readRows(readMeta(includeEffectHistoryFloor = false))
+    }
+
+    private fun readRows(meta: AndroidPlatformMetaRow?): AndroidPlatformStateRows? {
+        meta ?: return null
         val session = readSession()
         val artifact = session?.desiredArtifactSha256?.let(::readArtifact)
         return AndroidPlatformStateRows(
@@ -126,9 +133,27 @@ internal class AndroidPlatformStateSqliteDataAccess(
         )
     }
 
-    fun insertInitial(rows: AndroidPlatformStateRows) {
-        check(readMeta() == null) { "platform state is already installed" }
-        insertOrThrow("platform_meta", rows.meta.values())
+    fun insertInitial(rows: AndroidPlatformStateRows) = insertInitialRows(
+        rows = rows,
+        includeEffectHistoryFloor = true,
+    )
+
+    /** Portable fixture insertion for canonical pre-v5 schemas that lack the effect floor. */
+    internal fun insertInitialPreV5ForTest(rows: AndroidPlatformStateRows) {
+        check(db.version in 1..4) { "pre-v5 insertion requires database version 1 through 4" }
+        insertInitialRows(rows, includeEffectHistoryFloor = false)
+    }
+
+    private fun insertInitialRows(
+        rows: AndroidPlatformStateRows,
+        includeEffectHistoryFloor: Boolean,
+    ) {
+        val existing = readMeta(includeEffectHistoryFloor)
+        check(existing == null) { "platform state is already installed" }
+        insertOrThrow(
+            "platform_meta",
+            rows.meta.values(includeEffectHistoryFloor = includeEffectHistoryFloor),
+        )
         rows.preferences?.let { insertOrThrow("platform_preferences", it.values()) }
 		rows.preferences?.takeIf {
 			db.version >= AndroidPlatformStateSqliteSchema.DATABASE_VERSION
@@ -352,23 +377,33 @@ internal class AndroidPlatformStateSqliteDataAccess(
         totalBytes = scalarLong("SELECT COALESCE(sum(size_bytes), 0) FROM tunnel_artifacts"),
     )
 
-    private fun readMeta(): AndroidPlatformMetaRow? = single(
-        table = "platform_meta",
-        columns = arrayOf(
+    private fun readMeta(
+        includeEffectHistoryFloor: Boolean = true,
+    ): AndroidPlatformMetaRow? {
+        val columns = mutableListOf(
             "schema_version",
             "host_lineage",
             "host_generation",
             "dedupe_floor_unix_ms",
-            "effect_history_floor_unix_ms",
-        ),
-    ) { cursor ->
-        AndroidPlatformMetaRow(
-            schemaVersion = cursor.requiredInt("schema_version"),
-            hostLineage = cursor.requiredString("host_lineage"),
-            hostGeneration = cursor.requiredLong("host_generation"),
-            dedupeFloorUnixMs = cursor.requiredLong("dedupe_floor_unix_ms"),
-            effectHistoryFloorUnixMs = cursor.requiredLong("effect_history_floor_unix_ms"),
-        )
+        ).apply {
+            if (includeEffectHistoryFloor) add("effect_history_floor_unix_ms")
+        }.toTypedArray()
+        return single(
+            table = "platform_meta",
+            columns = columns,
+        ) { cursor ->
+            AndroidPlatformMetaRow(
+                schemaVersion = cursor.requiredInt("schema_version"),
+                hostLineage = cursor.requiredString("host_lineage"),
+                hostGeneration = cursor.requiredLong("host_generation"),
+                dedupeFloorUnixMs = cursor.requiredLong("dedupe_floor_unix_ms"),
+                effectHistoryFloorUnixMs = if (includeEffectHistoryFloor) {
+                    cursor.requiredLong("effect_history_floor_unix_ms")
+                } else {
+                    0L
+                },
+            )
+        }
     }
 
     private fun readPreferences(): AndroidPlatformPreferencesRow? {
@@ -763,14 +798,19 @@ internal class AndroidPlatformStateSqliteDataAccess(
         else -> corrupt("$field is not a canonical SQLite boolean")
     }
 
-    private fun AndroidPlatformMetaRow.values(includeSingleton: Boolean = true): ContentValues =
+    private fun AndroidPlatformMetaRow.values(
+        includeSingleton: Boolean = true,
+        includeEffectHistoryFloor: Boolean = true,
+    ): ContentValues =
         ContentValues().apply {
             if (includeSingleton) put("singleton", 1)
             put("schema_version", schemaVersion)
             put("host_lineage", hostLineage)
             put("host_generation", hostGeneration)
             put("dedupe_floor_unix_ms", dedupeFloorUnixMs)
-            put("effect_history_floor_unix_ms", effectHistoryFloorUnixMs)
+            if (includeEffectHistoryFloor) {
+                put("effect_history_floor_unix_ms", effectHistoryFloorUnixMs)
+            }
         }
 
     private fun AndroidPlatformPreferencesRow.values(includeSingleton: Boolean = true): ContentValues =

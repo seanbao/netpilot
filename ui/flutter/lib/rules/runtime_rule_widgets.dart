@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/value_formatters.dart';
@@ -54,10 +55,10 @@ class RuleOverlayExplanationTile extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -185,19 +186,16 @@ class DecisionCacheExplanation extends StatelessWidget {
       if (cache.expiresAt > 0)
         Metric(
           label: t.expiresIn,
-          value: formatExpiresIn(
-            cache.expiresAt,
-            expiredLabel: t.expired,
-          ),
+          value: t.relativeExpiry(cache.expiresAt),
         ),
     ];
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -350,10 +348,10 @@ class _RuntimeChangeTile extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -373,7 +371,7 @@ class _RuntimeChangeTile extends StatelessWidget {
                     ),
                     if (change.summary.isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(change.summary),
+                      Text(t.runtimeChangeSummary(change.summary)),
                     ],
                   ],
                 ),
@@ -391,8 +389,6 @@ class _RuntimeChangeTile extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (change.targetId.isNotEmpty)
-                Metric(label: t.sourceId, value: change.targetId),
               if (change.matchKind.isNotEmpty)
                 Metric(
                   label: t.match,

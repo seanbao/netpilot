@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/runtime_overview.dart';
 import '../widgets/presentation.dart';
 import 'path_order_editor.dart';
+import 'routing_intervention_panel.dart';
 import 'rule_overlay_editor.dart';
 import 'runtime_policy_editor.dart';
 
@@ -103,7 +105,12 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
           title: Text(t.netpilotOverride),
           subtitle: Text(t.netpilotOverrideBody),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: NetPilotSpacing.sm),
+        RoutingInterventionPanel(
+          config: config,
+          smartRouting: widget.smartRouting,
+        ),
+        const SizedBox(height: NetPilotSpacing.md),
         Align(
           alignment: Alignment.centerLeft,
           child: Text(
@@ -520,6 +527,7 @@ String _effectiveLayerLabel(AppStrings t, EffectiveLayerKey key) {
     EffectiveLayerKey.fixedRuleOverlays => t.fixedRuleOverlays,
     EffectiveLayerKey.candidateRuleOverlays => t.candidateRuleOverlays,
     EffectiveLayerKey.importedStaticRules => t.staticRules,
+    EffectiveLayerKey.runtimeRoutePlan => t.runtimeRoutePlanLayer,
     EffectiveLayerKey.engineDefaults => t.engineDefaults,
   };
 }
@@ -553,7 +561,7 @@ class _LayerPill extends StatelessWidget {
         border: Border.all(
           color: isEnabled ? colors.secondary : colors.outlineVariant,
         ),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Text(
         '$order. $label · $statusText',

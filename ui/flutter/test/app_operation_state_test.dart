@@ -40,7 +40,10 @@ void main() {
       'The VPN did not finish starting within 135 seconds, so this attempt was stopped. Retry and export diagnostics.',
     );
     expect(UiMessage.text('raw message').text(zh), 'raw message');
-    expect(UiMessage.bridgeError('boom').text(en), 'boom');
+    expect(
+      UiMessage.bridgeError('boom').text(en),
+      'The operation did not finish, and NetPilot did not treat it as successful. Retry; if it still fails, export diagnostics.',
+    );
     expect(
       UiMessage.bridgeError('profile content could not be imported').text(zh),
       '无法使用这份配置：YAML 内容无法解析或不受支持。请检查文件后重试。',

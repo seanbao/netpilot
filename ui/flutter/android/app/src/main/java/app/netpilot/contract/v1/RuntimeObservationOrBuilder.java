@@ -198,4 +198,26 @@ public interface RuntimeObservationOrBuilder extends
    * @return The provenance.
    */
   app.netpilot.contract.v1.RuntimeEvidenceProvenance getProvenance();
+
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @return The network.
+   */
+  java.lang.String getNetwork();
+  /**
+   * <pre>
+   * Transport reported by the connection monitor. Current producers emit
+   * "tcp" or "udp"; empty means the producer did not record the transport.
+   * </pre>
+   *
+   * <code>string network = 18;</code>
+   * @return The bytes for network.
+   */
+  com.google.protobuf.ByteString
+      getNetworkBytes();
 }

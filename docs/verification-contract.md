@@ -10,6 +10,7 @@
 3. 任何 failure、skip、超时、环境中断或身份漂移必须保留原结论。
 4. 候选出口探测不能替代浏览器/App、VPN route、TUN、DNS 或真实业务证明。
 5. “测试很多”不等于“测试全面”；矩阵缺口必须显式列出。
+6. Golden 只能证明冻结的布局与视觉 token；它不能替代语义、交互、放大字体或物理设备证据。
 
 ## 2. 证据等级
 
@@ -32,6 +33,7 @@
 - Python/script tests、架构与仓库卫生门禁；
 - protobuf contract、fixtures 和生成 bindings；
 - Dart format、Flutter analyze 和 Flutter tests；
+- 单一品牌主题、稳定页面 golden、widget semantics、紧凑屏和放大字体合同；
 - Android JVM、AndroidTest 编译和 lint；
 - shell syntax。
 
@@ -59,6 +61,7 @@ APK hash 不同就是不同候选。相同源码产生不同 APK 时，真机证
 - kernel boot ID；
 - 安装前后 APK 字节；
 - 测试开始/结束时间、阶段结果和最终清理状态。
+- 对用户旅程有影响时，记录语言、窗口/方向、字体缩放和系统辅助设置。
 
 ### L4a 最低内容
 
@@ -66,6 +69,14 @@ APK hash 不同就是不同候选。相同源码产生不同 APK 时，真机证
 - Mihomo runtime 和 committed physical route；
 - DNS 与至少一条真实业务流量；
 - Stop→Start、网络丢失/恢复或明确不在验证范围；
+- 另一 VPN App 抢占权限后，NetPilot 在有界时间内退出 `stopping`，无残留 TUN/Service/native owner，
+  再次启动进入正常系统授权流程；
+- 活跃 upload-only 显示为“等待响应”；已关闭 TCP upload-only 只能作为可疑尝试，明确 UDP
+  upload-only 不得仅凭字节方向判为故障；重复尝试应按次数和涉及目标解释，最近关闭连接不得在保留
+  窗口内伪装为活跃；
+- OP117 连接观察若推进 Core StateVersion，随后 OP123 必须使用覆盖该回执的运行快照，不得循环重试
+  已知过期的规划上下文；规划期间的并发版本推进必须在安装 Snapshot/启动探测前有界刷新并重做纯
+  规划，且只允许明确的 typed StateVersion conflict 进入该重试；
 - 最终 Stopped、无遗留 Service/VPN transport。
 
 ### L4b 最低内容
@@ -75,6 +86,7 @@ APK hash 不同就是不同候选。相同源码产生不同 APK 时，真机证
 - 重复配置和命名语义；
 - VPN 确认取消/重试/同意；
 - 首页/高级、连接/断开、真实访问和诊断导出；
+- 设置内语言切换、单一品牌主题、语义状态、紧凑布局和放大字体；
 - 清理只作用于该次运行拥有的 App/Test/文档对象。
 
 ## 6. 私有测试输入

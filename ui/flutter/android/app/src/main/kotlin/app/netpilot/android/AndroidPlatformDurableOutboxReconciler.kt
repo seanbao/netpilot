@@ -448,26 +448,21 @@ internal class AndroidPlatformDurableOutboxReconciler(
                             continue
                         }
                         events += target.event(disposition(prepared.proof.outcome))
-                        val ticket = postCommitTicket(
+                        var ticket = postCommitTicket(
                             committed = current,
                             target = target,
                             proof = prepared.proof,
                             transitionTicket = applied.result.postCommitWork,
                         )
-                        if (ticket != null) {
-                            try {
-                                postCommitScheduler.schedule(ticket)
-                            } catch (failure: RuntimeException) {
-                                events += target.event(
-                                    AndroidPlatformOutboxReconciliationDisposition.PostCommitScheduleFailed,
-                                    failure.message,
-                                )
-                            }
-                        }
+                        // A Reserved Stop is the durable user winner. Promote
+                        // it before releasing a retryable Start/Reload wake;
+                        // otherwise the recovered Ready effect can race back
+                        // into native dispatch before Stop cancels it.
                         try {
                             if (postCommitLifecycleScan()) {
                                 current = repository.snapshotAuthority()
                                 snapshotCount += 1
+                                ticket = ticket?.let { readyTicketAfterLifecycle(current, it) }
                             }
                         } catch (failure: RuntimeException) {
                             events += target.event(
@@ -477,6 +472,16 @@ internal class AndroidPlatformDurableOutboxReconciler(
                             )
                             aborted = true
                             break@targetLoop
+                        }
+                        if (ticket != null) {
+                            try {
+                                postCommitScheduler.schedule(ticket)
+                            } catch (failure: RuntimeException) {
+                                events += target.event(
+                                    AndroidPlatformOutboxReconciliationDisposition.PostCommitScheduleFailed,
+                                    failure.message,
+                                )
+                            }
                         }
                         break
                     }
@@ -966,6 +971,25 @@ internal class AndroidPlatformDurableOutboxReconciler(
             effectID = effect.effectID,
             kind = effect.kind,
         )
+    }
+
+    /** Rebinds a wake only while its exact Ready effect survived lifecycle promotion. */
+    private fun readyTicketAfterLifecycle(
+        authority: AndroidPlatformStateAuthority,
+        ticket: AndroidPlatformStatePostCommitWorkTicket,
+    ): AndroidPlatformStatePostCommitWorkTicket? {
+        val effect = authority.host.effectHistories[ticket.commandRef.logicalID]
+            .orEmpty()
+            .singleOrNull { row -> row.effectID == ticket.effectID }
+            ?: return null
+        if (
+            effect.commandRef != ticket.commandRef ||
+            effect.kind != ticket.kind ||
+            effect.state != AndroidHostCommandEffectState.Ready
+        ) {
+            return null
+        }
+        return ticket.copy(committedHostStateVersion = authority.hostStateVersion)
     }
 
     /**

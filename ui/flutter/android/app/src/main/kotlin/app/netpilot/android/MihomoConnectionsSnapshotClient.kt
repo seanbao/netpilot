@@ -85,6 +85,7 @@ internal class MihomoConnectionSnapshotDiffer(
     private val activeHeartbeatIntervalMs: Long = ACTIVE_HEARTBEAT_INTERVAL_MS,
 ) {
     private var active = emptyMap<String, RuntimeConnectionSnapshot>()
+    private var retainedClosedIDs = emptySet<String>()
     private val lastEmittedAtByID = mutableMapOf<String, Long>()
 
     init {
@@ -95,8 +96,18 @@ internal class MihomoConnectionSnapshotDiffer(
 
     fun accept(json: String): List<RuntimeConnectionSnapshot> {
         val now = nowMs().coerceAtLeast(1L)
-        val current = parseMihomoConnections(json, now).associateBy(RuntimeConnectionSnapshot::id)
-        val events = ArrayList<RuntimeConnectionSnapshot>(current.size + active.size)
+        val parsed = parseMihomoConnections(json, now)
+        val current = parsed
+            .asSequence()
+            .filterNot(RuntimeConnectionSnapshot::closed)
+            .associateBy(RuntimeConnectionSnapshot::id)
+        val retainedClosed = parsed
+            .asSequence()
+            .filter(RuntimeConnectionSnapshot::closed)
+            .associateBy(RuntimeConnectionSnapshot::id)
+        val events = ArrayList<RuntimeConnectionSnapshot>(
+            current.size + retainedClosed.size + active.size,
+        )
         current.toSortedMap().forEach { (id, snapshot) ->
             val previous = active[id]
             val state = if (previous == null) "new" else "active"
@@ -113,13 +124,20 @@ internal class MihomoConnectionSnapshotDiffer(
                 lastEmittedAtByID[id] = now
             }
         }
+        retainedClosed.toSortedMap().forEach { (id, snapshot) ->
+            if (id !in retainedClosedIDs) {
+                events += snapshot.copy(state = "closed", closed = true)
+            }
+            lastEmittedAtByID.remove(id)
+        }
         active.toSortedMap().forEach { (id, previous) ->
-            if (id !in current) {
+            if (id !in current && id !in retainedClosed) {
                 events += previous.copy(state = "closed", closed = true, closedAt = now)
                 lastEmittedAtByID.remove(id)
             }
         }
         active = current
+        retainedClosedIDs = retainedClosed.keys
         return events
     }
 
@@ -159,11 +177,13 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
             // Mihomo orders chains from the concrete inner node to the outer logical group.
             // Runtime policy paths name that logical group, so attribute samples to the last hop.
             val outbound = chain.lastOrNull().orEmpty()
+            val closedAtText = value.optString("closedAt").trim()
+            val closed = closedAtText.isNotEmpty()
             add(
                 RuntimeConnectionSnapshot(
                     id = id,
-                    state = "active",
-                    closed = false,
+                    state = if (closed) "closed" else "active",
+                    closed = closed,
                     host = host,
                     destination = destination,
                     rule = if (rulePayload.isBlank()) ruleType else "$ruleType,$rulePayload",
@@ -177,7 +197,7 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
                     upload = value.optLong("upload", 0L).coerceAtLeast(0L),
                     download = value.optLong("download", 0L).coerceAtLeast(0L),
                     createdAt = parseMihomoStart(value.optString("start"), nowMs),
-                    closedAt = 0L,
+                    closedAt = if (closed) parseMihomoTimestamp(closedAtText, nowMs) else 0L,
                     destinationPort = destinationPort,
                     routeResolutionKind = metadata.optString("routeResolutionKind").trim(),
                     routeResolutionMode = metadata.optString("routeResolutionMode").trim(),
@@ -194,6 +214,7 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
                         .coerceAtLeast(0L),
                     routePlanApplied = metadata.optBoolean("routePlanApplied", false),
                     routePlanHedged = metadata.optBoolean("routePlanHedged", false),
+                    network = metadata.optString("network").trim().lowercase(),
                 ),
             )
         }
@@ -215,7 +236,10 @@ private fun joinMihomoDestination(host: String, port: String): String {
     return if (host.contains(':') && !host.startsWith('[')) "[$host]:$port" else "$host:$port"
 }
 
-private fun parseMihomoStart(value: String, fallbackMs: Long): Long {
+private fun parseMihomoStart(value: String, fallbackMs: Long): Long =
+    parseMihomoTimestamp(value, fallbackMs)
+
+private fun parseMihomoTimestamp(value: String, fallbackMs: Long): Long {
     val normalized = value.trim()
     if (normalized.isBlank()) return fallbackMs
     val compact = normalized.replace(Regex("(\\.\\d{3})\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)"), "\$1")

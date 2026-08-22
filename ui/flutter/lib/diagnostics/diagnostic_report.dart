@@ -7,6 +7,7 @@ import 'domain_filter.dart';
 import 'effective_rule_stack.dart';
 import 'rule_explanation.dart';
 import 'runtime_session_scope.dart';
+import 'runtime_traffic_summary.dart';
 import 'startup_self_test_state.dart';
 import 'system_diagnostics.dart';
 
@@ -59,6 +60,7 @@ class DiagnosticReportInput {
     required this.runtimeConfig,
     required this.pathProbeResult,
     required this.smartRouting,
+    this.smartRoutingAuthority = '',
     required this.compiledWarnings,
     required this.compiledRuntimeRules,
     this.compiledConfigHash = '',
@@ -75,6 +77,7 @@ class DiagnosticReportInput {
   final RuntimeConfigView? runtimeConfig;
   final PathProbeResultView? pathProbeResult;
   final bool? smartRouting;
+  final String smartRoutingAuthority;
   final List<String> compiledWarnings;
   final List<CompiledRuntimeRuleView> compiledRuntimeRules;
   final String compiledConfigHash;
@@ -105,7 +108,11 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
   final profile = input.profile;
   final runtimeConfig = input.runtimeConfig;
   final pathProbeResult = input.pathProbeResult;
-  final state = diagnosticState(status, pathProbeResult);
+  final state = diagnosticState(
+    status,
+    pathProbeResult,
+    runtimeConfig: runtimeConfig,
+  );
   final diagnosticAction = t.diagnosticNextAction(
     state,
     message: lifecycle.message,
@@ -153,6 +160,8 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
     'smart_routing_available=${input.smartRouting != null}',
     if (input.smartRouting case final smartRouting?)
       'smart_routing=$smartRouting',
+    if (input.smartRouting != null && input.smartRoutingAuthority.isNotEmpty)
+      'smart_routing_authority=${diagnosticValue(input.smartRoutingAuthority)}',
     if (input.exportEvidenceLevel.includesConnectionEvidence)
       if (lifecycle.profileId case final profileId?)
         'tunnel_profile_id=${diagnosticValue(profileId)}',
@@ -1209,6 +1218,8 @@ List<String> _runtimeConfigLines(
     tunnelStatus: input.status,
   );
   final config = sessionScope.config;
+  final sourceTraffic = sessionScope.sourceTrafficSummary;
+  final scopedTraffic = summarizeRuntimeTraffic(config.observations);
   final includeConnectionEvidence =
       input.exportEvidenceLevel.includesConnectionEvidence;
   final observationCoverageScope =
@@ -1243,6 +1254,16 @@ List<String> _runtimeConfigLines(
     'runtime_observations_source_returned=${sessionScope.sourceObservationReturnedCount}',
     'runtime_observations_source_total=${sessionScope.sourceObservationTotalCount}',
     'runtime_observations_source_truncated=${sessionScope.sourceObservationsTruncated}',
+    'runtime_observations_source_returned_traffic_classified=${sourceTraffic.total}',
+    'runtime_observations_source_returned_tcp=${sourceTraffic.tcp}',
+    'runtime_observations_source_returned_udp=${sourceTraffic.udp}',
+    'runtime_observations_source_returned_transport_unrecorded=${sourceTraffic.unknownTransport}',
+    'runtime_observations_source_returned_upload_only=${sourceTraffic.uploadOnly}',
+    'runtime_observations_source_returned_active_upload_only=${sourceTraffic.activeUploadOnly}',
+    'runtime_observations_source_returned_closed_upload_only=${sourceTraffic.closedUploadOnly}',
+    'runtime_observations_source_returned_download_only=${sourceTraffic.downloadOnly}',
+    'runtime_observations_source_returned_bidirectional=${sourceTraffic.bidirectional}',
+    'runtime_observations_source_returned_no_traffic=${sourceTraffic.noTraffic}',
     'runtime_observations_coverage_scope=$observationCoverageScope',
     'runtime_observations_drain_complete=${config.observationCoverage.drainComplete}',
     'runtime_observations_source_retention_saturation_known=${sessionScope.sourceObservationRetentionSaturationKnown}',
@@ -1270,6 +1291,12 @@ List<String> _runtimeConfigLines(
     if (input.runtimeObservationExportLimit > 0)
       'runtime_observation_export_limit=${input.runtimeObservationExportLimit}',
     'runtime_suspect_observations=${config.suspectObservations.length}',
+    'runtime_observations_scoped_returned_tcp=${scopedTraffic.tcp}',
+    'runtime_observations_scoped_returned_udp=${scopedTraffic.udp}',
+    'runtime_observations_scoped_returned_transport_unrecorded=${scopedTraffic.unknownTransport}',
+    'runtime_observations_scoped_returned_upload_only=${scopedTraffic.uploadOnly}',
+    'runtime_observations_scoped_returned_active_upload_only=${scopedTraffic.activeUploadOnly}',
+    'runtime_observations_scoped_returned_closed_upload_only=${scopedTraffic.closedUploadOnly}',
     'runtime_metric_samples_source_returned=${sessionScope.sourceMetricSampleReturnedCount}',
     'runtime_metric_samples_source_total=${sessionScope.sourceMetricSampleTotalCount}',
     'runtime_metric_samples_source_truncated=${sessionScope.sourceMetricSamplesTruncated}',
@@ -1497,6 +1524,8 @@ List<String> _runtimeObservationLines(
   final prefix = 'runtime_connection_${index + 1}';
   return [
     '${prefix}_state=${diagnosticValue(observation.state)}',
+    if (observation.network.isNotEmpty)
+      '${prefix}_network=${diagnosticValue(observation.network)}',
     if (observation.host.isNotEmpty)
       '${prefix}_host=${diagnosticValue(observation.host)}',
     if (observation.destination.isNotEmpty)
@@ -1530,6 +1559,8 @@ List<String> _runtimeSuspectLines(
 ) {
   final prefix = 'runtime_suspect_${index + 1}';
   return [
+    if (observation.network.isNotEmpty)
+      '${prefix}_network=${diagnosticValue(observation.network)}',
     if (observation.host.isNotEmpty)
       '${prefix}_host=${diagnosticValue(observation.host)}',
     if (observation.destination.isNotEmpty)

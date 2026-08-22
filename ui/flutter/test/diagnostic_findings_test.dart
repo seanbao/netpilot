@@ -24,6 +24,53 @@ void main() {
     expect(diagnosticState(status, null), 'starting');
   });
 
+  test('distinguishes a stale detached Stop owner from ordinary stopping', () {
+    final findings = diagnosticFindings(
+      t: strings,
+      profile: profile(),
+      runtimeConfig: runtimeConfig(),
+      smartRouting: true,
+      compileWarningCount: 0,
+      tunnelStatus: TunnelStatusView(
+        lifecycle: TunnelLifecycleView(
+          state: TunnelLifecycleStateView.stopping,
+          session: TunnelSessionIdentityView.session(
+            TunnelSessionCursorView(
+              opaqueId:
+                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+              generation: 21,
+              revision: 1,
+              updatedAt: 1000000,
+            ),
+          ),
+          artifactApply: const TunnelArtifactApplyView.notRequired(),
+        ),
+        runtime: const TunnelRuntimeView(
+          transition: TunnelTransitionView(
+            phase: TunnelTransitionPhaseView.idle,
+          ),
+          hostRuntimeActive: false,
+          ingressActive: false,
+          controlEndpointActive: false,
+          nativeOwnerConfirmed: false,
+        ),
+      ),
+      hostDiagnostics: null,
+      notificationPermission: null,
+      pathProbeResult: null,
+      nowSeconds: 1121,
+    );
+
+    final stale = finding(findings, 'runtime_stopping_owner_detached');
+    expect(stale.severity, DiagnosticSeverity.error);
+    expect(stale.detail, contains('没有系统 VPN 接口或本机代理内核'));
+    expect(stale.detail, contains('2.0 分钟'));
+    expect(
+      findings.where((item) => item.key == 'runtime_stopping'),
+      isEmpty,
+    );
+  });
+
   test('reports the dynamic-rule and automatic-learning switches separately',
       () {
     final findings = diagnosticFindings(
@@ -43,10 +90,10 @@ void main() {
 
     final dynamicRules = finding(findings, 'dynamic_rules_disabled');
     final learning = finding(findings, 'automatic_learning_disabled');
-    expect(dynamicRules.title, '应用 NetPilot 动态规则');
-    expect(dynamicRules.detail, contains('NetPilot 规则总开关已关闭'));
-    expect(learning.title, '自动学习与动态选路');
-    expect(learning.detail, contains('新样本不会用于重新排序'));
+    expect(dynamicRules.title, '允许 NetPilot 参与选路');
+    expect(dynamicRules.detail, contains('NetPilot 选路已关闭'));
+    expect(learning.title, '根据网络质量自动排序');
+    expect(learning.detail, contains('新样本不会改变顺序'));
     expect(
       findings.where((item) => item.key == 'candidate_paths_missing'),
       isEmpty,
@@ -137,7 +184,11 @@ void main() {
     );
     expect(
       finding(pending, 'runtime_apply_pending').detail,
-      contains('retrying compile'),
+      contains('NetPilot 未将其视为成功'),
+    );
+    expect(
+      finding(pending, 'runtime_apply_pending').detail,
+      isNot(contains('retrying compile')),
     );
     expect(
       finding(failed, 'runtime_apply_failed').severity,
@@ -342,7 +393,7 @@ void main() {
     final nativeInput =
         finding(findings, 'android_previous_session_input_events');
     expect(nativeInput.severity, DiagnosticSeverity.info);
-    expect(nativeInput.detail, contains('Android 原生窗口记录到触摸输入'));
+    expect(nativeInput.detail, contains('Android 窗口记录到触摸输入'));
   });
 
   test('reports partial Android runtime diagnostics collection', () {
@@ -375,8 +426,8 @@ void main() {
 
     final partial = finding(findings, 'android_runtime_diagnostics_partial');
     expect(partial.severity, DiagnosticSeverity.warning);
-    expect(partial.detail, contains('Android 运行诊断采集有 2 个模块失败'));
-    expect(partial.detail, contains('process_exits:exit query failed'));
+    expect(partial.detail, contains('Android 运行诊断有 2 项未采集完成'));
+    expect(partial.detail, isNot(contains('process_exits:exit query failed')));
   });
 
   test('classifies all failed path probes as an error finding', () {
@@ -450,6 +501,77 @@ void main() {
       diagnosticState(
         runningStatus(monitor: null),
         probe,
+      ),
+      'running_data_plane_unverified',
+    );
+  });
+
+  test('exact current-session bidirectional traffic proves data-plane transfer',
+      () {
+    final session = _session();
+    final artifact = _artifact();
+    final status = runningStatus(
+      tunnelSession: session,
+      artifactApply: _appliedArtifact(artifact),
+    );
+    final exactConfig = runtimeConfig(
+      observations: [
+        observation(
+          host: 'game.example',
+          observedAt: 100,
+          provenance: _runtimeProvenance(
+            session: session,
+            artifact: artifact,
+          ),
+        ),
+      ],
+    );
+
+    expect(
+      diagnosticState(status, null, runtimeConfig: exactConfig),
+      'ready',
+    );
+    expect(
+      diagnosticState(
+        status,
+        passingProbe(),
+        runtimeConfig: exactConfig,
+      ),
+      'ready',
+    );
+  });
+
+  test('traffic from another session cannot prove the current data plane', () {
+    final session = _session();
+    final artifact = _artifact();
+    final status = runningStatus(
+      tunnelSession: session,
+      artifactApply: _appliedArtifact(artifact),
+    );
+    final otherSession = TunnelSessionCursorView(
+      opaqueId:
+          'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+      generation: session.generation,
+      revision: session.revision,
+      updatedAt: session.updatedAt,
+    );
+
+    expect(
+      diagnosticState(
+        status,
+        null,
+        runtimeConfig: runtimeConfig(
+          observations: [
+            observation(
+              host: 'old.example',
+              observedAt: 100,
+              provenance: _runtimeProvenance(
+                session: otherSession,
+                artifact: artifact,
+              ),
+            ),
+          ],
+        ),
       ),
       'running_data_plane_unverified',
     );
@@ -660,8 +782,57 @@ void main() {
     );
     expect(
       finding(findings, 'runtime_evidence_incomplete').detail,
-      contains('精确 owner 快照分页'),
+      contains('连接记录尚未全部读取'),
     );
+  });
+
+  test('suspect closures are a warning aggregated by distinct target', () {
+    final session = _session();
+    final artifact = _artifact();
+    final provenance = _runtimeProvenance(
+      session: session,
+      artifact: artifact,
+    );
+    final findings = diagnosticFindings(
+      t: strings,
+      profile: profile(),
+      runtimeConfig: runtimeConfig(
+        observations: [
+          observation(
+            host: 'same.example',
+            suspect: true,
+            observedAt: 101,
+            provenance: provenance,
+          ),
+          observation(
+            host: 'same.example',
+            suspect: true,
+            observedAt: 102,
+            provenance: provenance,
+          ),
+          observation(
+            host: 'other.example',
+            suspect: true,
+            observedAt: 103,
+            provenance: provenance,
+          ),
+        ],
+      ),
+      smartRouting: true,
+      compileWarningCount: 0,
+      tunnelStatus: runningStatus(
+        tunnelSession: session,
+        artifactApply: _appliedArtifact(artifact),
+      ),
+      hostDiagnostics: null,
+      notificationPermission: null,
+      pathProbeResult: null,
+      nowSeconds: 104,
+    );
+
+    final suspect = finding(findings, 'runtime_suspect');
+    expect(suspect.severity, DiagnosticSeverity.warning);
+    expect(suspect.detail, contains('3 次 TCP 连接在收到下行前关闭，涉及 2 个目标'));
   });
 
   test('runtime findings use only the exact current owner predicate', () {
@@ -755,7 +926,7 @@ void main() {
     );
     expect(
       finding(findings, 'runtime_evidence_incomplete').detail,
-      contains('不能据此判定本次 VPN 数据面正常'),
+      contains('不能据此判定网络正常'),
     );
   });
 }
@@ -823,10 +994,12 @@ RuntimeObservationView observation({
   required String host,
   bool suspect = false,
   required int observedAt,
+  String network = 'tcp',
   RuntimeEvidenceProvenanceView? provenance,
 }) {
   return RuntimeObservationView(
     state: 'closed',
+    network: network,
     host: host,
     destination: '$host:443',
     rule: '',

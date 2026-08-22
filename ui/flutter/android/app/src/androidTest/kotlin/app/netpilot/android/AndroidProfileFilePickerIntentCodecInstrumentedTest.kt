@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import android.content.Intent
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayInputStream
@@ -13,8 +14,10 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidProfileFilePickerIntentCodecInstrumentedTest {
     @Test
-    fun openDocumentUsesWildcardPrimaryTypeAndExplicitYamlProviderTypes() {
+    fun openDocumentUsesSdkAppropriateYamlProviderFilter() {
         val intent = AndroidProfileFilePickerIntentCodec.create()
+        val expectedMimeTypes =
+            AndroidProfileFilePickerIntentCodec.mimeTypesForSdk(Build.VERSION.SDK_INT)
 
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
         assertEquals("*/*", intent.type)
@@ -23,21 +26,13 @@ class AndroidProfileFilePickerIntentCodecInstrumentedTest {
             Intent.FLAG_GRANT_READ_URI_PERMISSION,
             intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION,
         )
-        assertEquals(setOf(Intent.EXTRA_MIME_TYPES), intent.extras?.keySet())
         assertEquals(
-            listOf(
-                "text/plain",
-                "text/yaml",
-                "text/x-yaml",
-                "text/yml",
-                "text/x-yml",
-                "application/yaml",
-                "application/x-yaml",
-                "application/yml",
-                "application/x-yml",
-                "application/octet-stream",
-            ),
-            intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList(),
+            if (expectedMimeTypes.isEmpty()) emptySet() else setOf(Intent.EXTRA_MIME_TYPES),
+            intent.extras?.keySet().orEmpty(),
+        )
+        assertEquals(
+            expectedMimeTypes,
+            intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList().orEmpty(),
         )
     }
 

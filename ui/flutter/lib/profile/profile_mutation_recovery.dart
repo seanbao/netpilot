@@ -32,6 +32,7 @@ class ProfileMutationIntent {
     String? profileId,
     String? expectedProfileContentSha256,
     required int? nextTabIndex,
+    RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
   }) {
     return ProfileMutationIntent._save(
       contentIdentity: <Object?>['inline', content],
@@ -39,6 +40,7 @@ class ProfileMutationIntent {
       profileId: profileId,
       expectedProfileContentSha256: expectedProfileContentSha256,
       nextTabIndex: nextTabIndex,
+      routingPolicyReconcile: routingPolicyReconcile,
     );
   }
 
@@ -59,6 +61,7 @@ class ProfileMutationIntent {
       profileId: profileId,
       expectedProfileContentSha256: expectedProfileContentSha256,
       nextTabIndex: nextTabIndex,
+      routingPolicyReconcile: null,
     );
   }
 
@@ -68,6 +71,7 @@ class ProfileMutationIntent {
     String? profileId,
     String? expectedProfileContentSha256,
     required int? nextTabIndex,
+    required RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
   }) {
     final normalizedProfileId = profileId?.trim() ?? '';
     final digest = sha256.convert(
@@ -79,6 +83,7 @@ class ProfileMutationIntent {
             contentIdentity,
             expectedProfileContentSha256,
             nextTabIndex,
+            routingPolicyReconcile?.identity,
           ],
         ),
       ),

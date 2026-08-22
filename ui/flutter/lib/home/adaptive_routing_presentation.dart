@@ -2,6 +2,7 @@ import '../app_strings.dart';
 import '../bridge/models.dart';
 
 enum AdaptiveRoutingConclusion {
+  disabled,
   unavailable,
   inactive,
   learning,
@@ -16,6 +17,7 @@ String adaptiveRoutingConclusionTitle(
   AdaptiveRoutingConclusion conclusion,
 ) =>
     switch (conclusion) {
+      AdaptiveRoutingConclusion.disabled => t.adaptiveRoutingDisabled,
       AdaptiveRoutingConclusion.unavailable => t.adaptiveRoutingUnavailable,
       AdaptiveRoutingConclusion.inactive => t.adaptiveRoutingInactive,
       AdaptiveRoutingConclusion.learning => t.adaptiveRoutingLearning,
@@ -32,6 +34,7 @@ String adaptiveRoutingConclusionBody(
   AdaptiveRoutingConclusion conclusion,
 ) =>
     switch (conclusion) {
+      AdaptiveRoutingConclusion.disabled => t.adaptiveRoutingDisabledBody,
       AdaptiveRoutingConclusion.unavailable => t.adaptiveRoutingUnavailableBody,
       AdaptiveRoutingConclusion.inactive => t.adaptiveRoutingInactiveBody,
       AdaptiveRoutingConclusion.learning => t.adaptiveRoutingLearningBody,
@@ -135,6 +138,7 @@ String _ordinaryRouteReason(
 AdaptiveRoutingPresentation adaptiveRoutingPresentation({
   required RuntimeConfigView? config,
   required TunnelStatusView tunnelStatus,
+  bool dynamicRulesEnabled = true,
   int? nowUnixMs,
 }) {
   final policy = config?.adaptiveRoutingPolicy;
@@ -142,6 +146,16 @@ AdaptiveRoutingPresentation adaptiveRoutingPresentation({
   final monitor = tunnelStatus.runtime.monitor;
   final routePlan = monitor?.adaptiveRoutePlan;
   final outcome = monitor?.adaptiveRoutePlanOutcome;
+  if (!dynamicRulesEnabled) {
+    return AdaptiveRoutingPresentation(
+      conclusion: AdaptiveRoutingConclusion.disabled,
+      policy: policy,
+      migration: migration,
+      routePlan: routePlan,
+      lastOutcome: outcome,
+      desiredMatchesInstalled: false,
+    );
+  }
   if (policy == null) {
     return AdaptiveRoutingPresentation(
       conclusion: AdaptiveRoutingConclusion.unavailable,

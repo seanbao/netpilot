@@ -256,6 +256,23 @@ RoutingPolicyIssueView _routingPolicyIssueView(pb.RoutingPolicyIssue value) {
   );
 }
 
+RoutingPolicyImpactView controlV1RoutingPolicyImpactView(
+  pb.RoutingPolicyImpact value,
+) {
+  if (value.issues.length > 16) {
+    throw const FormatException('routing-policy impact has too many issues');
+  }
+  return RoutingPolicyImpactView(
+    oldProfileContentSha256: value.oldProfileContentSha256,
+    newProfileContentSha256: value.newProfileContentSha256,
+    oldPolicySha256: value.oldPolicySha256,
+    newPolicySha256: value.newPolicySha256,
+    compatibility: _routingPolicyCompatibilityView(value.compatibility),
+    issues: value.issues.map(_routingPolicyIssueView).toList(),
+    requiresUserDecision: value.requiresUserDecision,
+  );
+}
+
 RoutingPolicyBundleView _routingPolicyBundleView(
   pb.RoutingPolicyBundle value,
   String expectedProfileId,
@@ -722,6 +739,7 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
     id: value.id,
     profileId: value.profileId,
     state: value.state,
+    network: value.network,
     host: value.host,
     destination: value.destination,
     rule: value.rule,

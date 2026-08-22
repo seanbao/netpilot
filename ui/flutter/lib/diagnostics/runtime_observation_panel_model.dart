@@ -199,6 +199,7 @@ bool runtimeObservationMatchesQuery(
     observation.host,
     observation.destination,
     observation.state,
+    observation.network,
     observation.rule,
     observation.outbound,
     observation.outboundType,
@@ -226,4 +227,41 @@ bool runtimeMetricSampleMatchesQuery(
     sample.failureReason,
   ].join(' ').toLowerCase();
   return terms.any(haystack.contains);
+}
+
+/// Mihomo reports chains from the concrete inner node to the outer logical
+/// group. Users reason in the opposite direction: selected group, nested
+/// groups, then concrete node. [outbound] is commonly the outermost chain item,
+/// so it must not be prepended a second time.
+List<String> runtimeResolvedPathHops(RuntimeObservationView observation) {
+  final hops = <String>[];
+  void append(String value) {
+    final normalized = value.trim();
+    if (normalized.isEmpty) return;
+    if (hops.isNotEmpty &&
+        hops.last.toLowerCase() == normalized.toLowerCase()) {
+      return;
+    }
+    hops.add(normalized);
+  }
+
+  final reversedChain = observation.chain.reversed
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toList(growable: false);
+  if (reversedChain.isEmpty ||
+      reversedChain.first.toLowerCase() !=
+          observation.outbound.trim().toLowerCase()) {
+    append(observation.outbound);
+  }
+  reversedChain.forEach(append);
+  return List<String>.unmodifiable(hops);
+}
+
+List<String> runtimeActualRouteEvidence(RuntimeObservationView observation) {
+  final parts = <String>[];
+  final rule = observation.rule.trim();
+  if (rule.isNotEmpty) parts.add(rule);
+  parts.addAll(runtimeResolvedPathHops(observation));
+  return List<String>.unmodifiable(parts);
 }

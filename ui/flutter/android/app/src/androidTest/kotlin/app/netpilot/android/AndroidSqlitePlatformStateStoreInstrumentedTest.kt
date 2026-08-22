@@ -21,6 +21,18 @@ class AndroidSqlitePlatformStateStoreInstrumentedTest {
     private val databaseName = "platform-state-test-${UUID.randomUUID()}.db"
     private var store: AndroidSqlitePlatformStateStore? = null
 
+    @Test
+    fun currentSchemaAllowsAbsentPreferencesWithoutFabricatingRoutingPolicyHandoff() {
+        val opened = openStore()
+        val initial = stoppedAuthority(HOST_LINEAGE).copy(preferences = null)
+
+        assertEquals(
+            AndroidPlatformStateInstallResult.Installed(initial),
+            opened.installIfAbsent(AndroidPlatformStateAuthorityInstall(initial)),
+        )
+        assertEquals(initial, opened.load())
+    }
+
     @After
     fun cleanDatabase() {
         store?.close()

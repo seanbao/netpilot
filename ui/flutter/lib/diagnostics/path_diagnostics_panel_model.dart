@@ -48,6 +48,7 @@ class PathDiagnosticsPanelModel {
 
 PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
   required ProfileView? profile,
+  RuntimeConfigView? runtimeConfig,
   required bool busy,
   bool stopInProgress = false,
   bool failureResolutionInProgress = false,
@@ -63,7 +64,11 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
     stopInProgress: stopInProgress,
     failureResolutionInProgress: failureResolutionInProgress,
   );
-  final diagnosticStateKey = diagnosticState(tunnelStatus, result);
+  final diagnosticStateKey = diagnosticState(
+    tunnelStatus,
+    result,
+    runtimeConfig: runtimeConfig,
+  );
   final showRuntimeAttention = runtimeStatusNeedsAttention(diagnosticStateKey);
   final showTunnelDetails =
       action.isPending || action.isError || showRuntimeAttention;

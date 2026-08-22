@@ -18,6 +18,16 @@ typedef ProfileSaveProfile = Future<ProfileMutationCommit> Function(
   NetPilotMutationHandle? resumeHandle,
 });
 
+typedef ProfileSaveProfileWithRoutingPolicyReconcile
+    = Future<ProfileMutationCommit> Function(
+  String content, {
+  required String sourceName,
+  required String profileId,
+  required String expectedProfileContentSha256,
+  required RoutingPolicyReconcileDecisionView routingPolicyReconcile,
+  NetPilotMutationHandle? resumeHandle,
+});
+
 typedef ProfileSaveStagedProfile = Future<ProfileMutationCommit> Function(
   ProfileContentLeaseView contentLease, {
   required String sourceName,
@@ -62,6 +72,8 @@ class ProfileWorkflowCoordinator {
   ProfileWorkflowCoordinator({
     required ProfileWorkspaceProvider current,
     required ProfileSaveProfile saveProfile,
+    ProfileSaveProfileWithRoutingPolicyReconcile?
+        saveProfileWithRoutingPolicyReconcile,
     ProfileSaveStagedProfile? saveStagedProfile,
     required ProfileDetailLoader loadProfileDetail,
     required ProfileContentLoader loadProfileContent,
@@ -70,6 +82,8 @@ class ProfileWorkflowCoordinator {
     required ProfileMutationRecoveryCoordinator mutationRecovery,
   })  : _current = current,
         _saveProfile = saveProfile,
+        _saveProfileWithRoutingPolicyReconcile =
+            saveProfileWithRoutingPolicyReconcile,
         _saveStagedProfile = saveStagedProfile,
         _listProfiles = listProfiles,
         _hydrationLoader = ProfileHydrationSnapshotLoader(
@@ -82,6 +96,8 @@ class ProfileWorkflowCoordinator {
 
   final ProfileWorkspaceProvider _current;
   final ProfileSaveProfile _saveProfile;
+  final ProfileSaveProfileWithRoutingPolicyReconcile?
+      _saveProfileWithRoutingPolicyReconcile;
   final ProfileSaveStagedProfile? _saveStagedProfile;
   final ProfileListLoader _listProfiles;
   final ProfileHydrationSnapshotLoader _hydrationLoader;
@@ -94,6 +110,7 @@ class ProfileWorkflowCoordinator {
     required String content,
     required String sourceName,
     required int? nextTabIndex,
+    RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
   }) async {
     final editorProfileId = _current().editorBinding?.profileId;
     return _saveInlineProfileContent(
@@ -103,6 +120,7 @@ class ProfileWorkflowCoordinator {
       profileId: editorProfileId,
       expectedProfileContentSha256:
           _expectedProfileContentSha256(editorProfileId),
+      routingPolicyReconcile: routingPolicyReconcile,
     );
   }
 
@@ -117,6 +135,7 @@ class ProfileWorkflowCoordinator {
       nextTabIndex: nextTabIndex,
       profileId: null,
       expectedProfileContentSha256: null,
+      routingPolicyReconcile: null,
     );
   }
 
@@ -126,25 +145,50 @@ class ProfileWorkflowCoordinator {
     required int? nextTabIndex,
     required String? profileId,
     required String? expectedProfileContentSha256,
+    required RoutingPolicyReconcileDecisionView? routingPolicyReconcile,
   }) {
+    if (routingPolicyReconcile != null &&
+        (profileId == null || expectedProfileContentSha256 == null)) {
+      throw StateError(
+        'routing-policy reconcile requires an exact bound Profile save',
+      );
+    }
     final intent = ProfileMutationIntent.save(
       content: content,
       sourceName: sourceName,
       profileId: profileId,
       expectedProfileContentSha256: expectedProfileContentSha256,
       nextTabIndex: nextTabIndex,
+      routingPolicyReconcile: routingPolicyReconcile,
     );
     return _saveProfileSource(
       intent: intent,
       nextTabIndex: nextTabIndex,
       hydrateEditorContent: false,
-      executeMutation: (resumeHandle) => _saveProfile(
-        content,
-        sourceName: sourceName,
-        profileId: profileId,
-        expectedProfileContentSha256: expectedProfileContentSha256,
-        resumeHandle: resumeHandle,
-      ),
+      executeMutation: (resumeHandle) {
+        final reconcile = routingPolicyReconcile;
+        if (reconcile == null) {
+          return _saveProfile(
+            content,
+            sourceName: sourceName,
+            profileId: profileId,
+            expectedProfileContentSha256: expectedProfileContentSha256,
+            resumeHandle: resumeHandle,
+          );
+        }
+        final saveWithReconcile = _saveProfileWithRoutingPolicyReconcile;
+        if (saveWithReconcile == null) {
+          throw StateError('routing-policy reconcile save is not configured');
+        }
+        return saveWithReconcile(
+          content,
+          sourceName: sourceName,
+          profileId: profileId!,
+          expectedProfileContentSha256: expectedProfileContentSha256!,
+          routingPolicyReconcile: reconcile,
+          resumeHandle: resumeHandle,
+        );
+      },
     );
   }
 

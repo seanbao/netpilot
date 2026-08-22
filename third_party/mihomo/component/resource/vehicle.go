@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	// Cold-start provider downloads are concurrent, but proxy-bound rule sets on
-	// mobile networks regularly need more than 20 seconds to complete their first
-	// TLS path. Keep the timeout below NetPilot's bounded Host-command budget while
-	// avoiding an otherwise unrecoverable first-run failure on a merely slow path.
-	DefaultHttpTimeout = time.Second * 45
+	// Cold-start downloads within each provider class are concurrent, while proxy
+	// providers and rule providers initialize in two ordered phases. Keep each
+	// phase at 30 seconds so even a cache-empty two-phase start has ample margin
+	// before NetPilot's 120-second native claim/process-replacement boundary.
+	DefaultHttpTimeout = time.Second * 30
 
 	fileMode os.FileMode = 0o666
 	dirMode  os.FileMode = 0o755

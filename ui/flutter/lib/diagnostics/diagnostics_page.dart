@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../control/control_widgets.dart';
@@ -161,7 +162,7 @@ class DiagnosticsPage extends StatelessWidget {
       child: ListView(
         key: diagnosticsPageScrollKey,
         restorationId: diagnosticsPageScrollSemanticsIdentifier,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(NetPilotSpacing.md),
         children: [
           if (config == null) ...[
             if (!hasSavedProfiles &&
@@ -222,6 +223,8 @@ class DiagnosticsPage extends StatelessWidget {
             ],
             const SizedBox(height: 12),
             _CurrentConnectionCard(
+              profile: profile,
+              runtimeConfig: config,
               tunnelStatus: tunnelStatus,
               hostDiagnostics: hostDiagnostics,
               pathProbeResult: result,
@@ -243,6 +246,7 @@ class DiagnosticsPage extends StatelessWidget {
             const SizedBox(height: 12),
             PathDiagnosticsPanel(
               profile: profile,
+              runtimeConfig: config,
               busy: busy,
               stopInProgress: tunnelStopInProgress,
               failureResolutionInProgress: tunnelFailureResolutionInProgress,
@@ -269,11 +273,15 @@ class DiagnosticsPage extends StatelessWidget {
 
 class _CurrentConnectionCard extends StatelessWidget {
   const _CurrentConnectionCard({
+    required this.profile,
+    required this.runtimeConfig,
     required this.tunnelStatus,
     required this.hostDiagnostics,
     required this.pathProbeResult,
   });
 
+  final ProfileView? profile;
+  final RuntimeConfigView runtimeConfig;
   final TunnelStatusView tunnelStatus;
   final HostDiagnosticsView? hostDiagnostics;
   final PathProbeResultView? pathProbeResult;
@@ -286,7 +294,7 @@ class _CurrentConnectionCard extends StatelessWidget {
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -297,7 +305,11 @@ class _CurrentConnectionCard extends StatelessWidget {
               const SizedBox(height: 8),
               TunnelStatusPanel(
                 status: tunnelStatus,
-                healthState: diagnosticState(tunnelStatus, pathProbeResult),
+                healthState: diagnosticState(
+                  tunnelStatus,
+                  pathProbeResult,
+                  runtimeConfig: runtimeConfig,
+                ),
               ),
               if (tunnelStatus.runtime.hasEvidence ||
                   hostDiagnostics?.hasDiagnostics == true) ...[
@@ -305,6 +317,7 @@ class _CurrentConnectionCard extends StatelessWidget {
                 TunnelDiagnosticsMetrics(
                   status: tunnelStatus,
                   hostDiagnostics: hostDiagnostics,
+                  profileName: profile?.sourceName ?? '',
                 ),
               ],
             ],
@@ -344,6 +357,7 @@ class DiagnosticsOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final colors = Theme.of(context).colorScheme;
     final findings = diagnosticFindings(
       t: t,
       profile: profile,
@@ -367,7 +381,7 @@ class DiagnosticsOverviewCard extends StatelessWidget {
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -377,8 +391,13 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                     errors.isNotEmpty
                         ? Icons.error_outline
                         : warnings.isNotEmpty
-                            ? Icons.warning_amber_outlined
+                            ? Icons.notifications_none_outlined
                             : Icons.health_and_safety_outlined,
+                    color: errors.isNotEmpty
+                        ? colors.error
+                        : warnings.isNotEmpty
+                            ? colors.secondary
+                            : colors.primary,
                   ),
                   const SizedBox(width: 8),
                   Expanded(

@@ -143,10 +143,12 @@ void main() {
     expect(find.text('NetPilot 规则'), findsWidgets);
 
     await tester.tap(
-      find.widgetWithText(SwitchListTile, '自动学习与动态选路'),
+      find.widgetWithText(SwitchListTile, '根据网络质量自动排序'),
     );
     await tester.tap(find.widgetWithText(FilledButton, '连接'));
     await tester.tap(find.widgetWithText(OutlinedButton, '清除学习记录'));
+    await tester.tap(find.text('新建规则'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'example.com');
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pump();

@@ -52,7 +52,8 @@ RuleConstraint、RoutePlan、持久化、校验和确定性编译。它不请求
 ### Android Host
 
 负责 VPN 权限、前台服务、`VpnService`、TUN、底层网络、通知、Quick Settings、SQLite 平台状态、
-durable command/effect 和进程恢复。它消费 Core 结果，不复制 Core 的选路逻辑。
+durable command/effect 和进程恢复。它通过 control.v1 OP219 `GET_HOST_SNAPSHOT` 提供一致的平台只读
+快照；它消费 Core 结果，不复制 Core 的选路逻辑。
 
 ### Mihomo
 
@@ -94,10 +95,15 @@ Flutter Start intent
 Host 只接受与当前 Profile、policy hash、StateVersion 和 capability 一致的 artifact。未知或迟到结果
 不得覆盖新 owner。
 
+Android 通过 `VpnService.onRevoke()` 处理系统或另一 VPN App 抢占：先关闭新 ingress、持久化 recovery
+Stop，再清理当前 Service/TUN/Core owner。若清理结果在有界期限内仍不确定，Host 必须先确认独立的
+JobScheduler A/B 恢复接力，再替换已 poisoned 的 Linux 进程；新进程用新的 native proof epoch 从
+Detached 检查点结算原 Stop。没有已确认的后继接力时禁止直接结束进程。
+
 ### 自适应选路
 
 ```text
-imported rule match
+compiled rule match (explicit NetPilot overlays, then imported YAML)
   -> RuleConstraint
   -> CandidateScope
   -> canonical Rank
@@ -111,6 +117,8 @@ imported rule match
 - fixed rule 缺少可解析路径时失败关闭，不退回全局智能选择。
 - PathHealth 和学习结果只更新 RoutePlanSnapshot，不编译成 DecisionCache YAML 规则。
 - TCP fallback 仅在发送业务字节前发生；UDP 保持单 association。
+- Host 以当前 artifact 的 `smart_routing` 为最终执行门；关闭时清除 RoutePlanSnapshot，禁止旧快照或
+  后续 telemetry 重新介入数据面。
 
 ## 4. 状态所有权
 
@@ -122,6 +130,9 @@ imported rule match
 | VPN permission、command/effect、TUN | Android Host | Flutter、diagnostics、Mihomo adapter |
 | 连接执行和数据面 observation | Mihomo/Host bridge | Core telemetry、diagnostics |
 
+诊断中的选路总开关按 `Core routing policy -> legacy Host preference -> frozen UI snapshot` 解析，并显式
+记录 authority；active artifact 的开关另以 desired/applied artifact 字段报告，两者不能互相冒充。
+
 跨 Authority 的操作不是全局原子事务。每层使用版本、fingerprint、lease 和有界重读明确表达已提交、
 待应用、未知或失败。
 
@@ -132,6 +143,18 @@ imported rule match
 - `mobile/mihomo` 只暴露数据面需要的配置、TUN、socket route、RoutePlan 和 observation API。
 - 高频 telemetry 与用户 mutation 分开，不伪装成同一事务。
 - artifact preparation 是无副作用读取；实际 apply 属于 Android Host。
+
+短连接快照携带 Core 记录的明确 `closedAt` 和 Mihomo `network`，Android 不再把保留窗口中的已关闭
+连接临时解释为活跃。活跃连接“有上行、无下行”只表示尚未观察到响应；已关闭的 TCP 仅上行可作为
+可疑线索，明确的 UDP 仅上行仍可能是合法单向报文或竞速尝试，不能仅凭字节方向判为路径失败。
+`RuntimeObservation.network` 将这项采集证据从 Android 经 Core 原样带到 Flutter；诊断同时保留本次
+有界返回窗口中 scoped 与未归属历史的 TCP/UDP/未记录协议及流量形态聚合计数，不能把它扩张为完整
+历史，也不能用历史记录冒充当前会话结论。
+
+连接观察写入或并发 telemetry 可能推进 Core StateVersion。OP117 回执因此是后续 OP123 规划的最小
+版本栅栏；Android 只有在缓存覆盖该版本时才允许规划。规划遇到 Core 明确返回的 StateVersion 冲突时，
+必须在任何 Snapshot 安装或探测副作用前有界刷新整个目标集合；不能用同一过期请求制造无效重试和
+错误风暴。
 
 ## 6. 数据与安全边界
 
@@ -167,6 +190,6 @@ scripts/                      build, evidence and hygiene gates
 - IPv6、Private DNS、QUIC 和复杂 provider 行为仍需扩大验证；
 - 订阅更新与桌面产品未实现；
 - 正式签名、可重复构建、升级和合规未闭合；
-- `.git` provenance 当前不可用。
+- 当前工作树可能包含未提交改动；最终候选必须用 canonical source manifest 绑定 source 与工件。
 
 具体代码入口见[当前实现](current-design.md)，发布缺口见[当前能力审计](current-capability-audit.md)。

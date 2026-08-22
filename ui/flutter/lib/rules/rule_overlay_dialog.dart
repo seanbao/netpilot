@@ -125,6 +125,44 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final stacked = MediaQuery.sizeOf(context).width < 600 || textScale > 1.2;
+    final kindField = SizedBox(
+      width: stacked ? double.infinity : 160,
+      child: DropdownButtonFormField<String>(
+        isExpanded: true,
+        initialValue: _kind,
+        decoration: InputDecoration(
+          labelText: t.match,
+          border: const OutlineInputBorder(),
+        ),
+        items: [
+          for (final kind in _matchKinds)
+            DropdownMenuItem(
+              value: kind,
+              child: Text(t.matchKindLabel(kind)),
+            ),
+        ],
+        onChanged: (value) => setState(() {
+          _kind = value!;
+          _validationErrorKey = null;
+        }),
+      ),
+    );
+    final valueField = _kind == 'MATCH'
+        ? Text(t.matchAllTrafficHint)
+        : TextField(
+            controller: _valueController,
+            decoration: InputDecoration(
+              labelText: t.ruleMatchValueLabel(_kind),
+              helperText: t.ruleMatchValueHint(_kind),
+              helperMaxLines: 2,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {
+              _validationErrorKey = null;
+            }),
+          );
     return AlertDialog(
       title: Text(widget.title),
       content: SingleChildScrollView(
@@ -133,46 +171,24 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  SizedBox(
-                    width: 160,
-                    child: DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: _kind,
-                      decoration: InputDecoration(
-                        labelText: t.match,
-                        border: const OutlineInputBorder(),
-                      ),
-                      items: [
-                        for (final kind in _matchKinds)
-                          DropdownMenuItem(
-                            value: kind,
-                            child: Text(t.matchKindLabel(kind)),
-                          ),
-                      ],
-                      onChanged: (value) => setState(() {
-                        _kind = value!;
-                        _validationErrorKey = null;
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _valueController,
-                      enabled: _kind != 'MATCH',
-                      decoration: InputDecoration(
-                        labelText: t.value,
-                        border: const OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => setState(() {
-                        _validationErrorKey = null;
-                      }),
-                    ),
-                  ),
-                ],
-              ),
+              if (stacked)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    kindField,
+                    const SizedBox(height: 12),
+                    valueField,
+                  ],
+                )
+              else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    kindField,
+                    const SizedBox(width: 8),
+                    Expanded(child: valueField),
+                  ],
+                ),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,

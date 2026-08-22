@@ -181,6 +181,42 @@ void main() {
     ]);
   });
 
+  test('actual route reverses Mihomo chain and removes repeated outbound', () {
+    final connection = observation(
+      host: 'android.chat.openai.com',
+      rule: 'DomainSuffix,openai.com',
+      outbound: 'OpenAI',
+      chain: const ['tokyo-reality', 'OpenAI'],
+      suspect: true,
+      observedAt: 300,
+    );
+
+    expect(runtimeResolvedPathHops(connection), [
+      'OpenAI',
+      'tokyo-reality',
+    ]);
+    expect(runtimeActualRouteEvidence(connection), [
+      'DomainSuffix,openai.com',
+      'OpenAI',
+      'tokyo-reality',
+    ]);
+  });
+
+  test('actual route preserves nested groups in user direction', () {
+    final connection = observation(
+      host: 'nested.example.com',
+      outbound: 'OUTER',
+      chain: const ['node-hk', 'INNER', 'OUTER'],
+      observedAt: 200,
+    );
+
+    expect(runtimeResolvedPathHops(connection), [
+      'OUTER',
+      'INNER',
+      'node-hk',
+    ]);
+  });
+
   test('limits visible observations and problem domains deterministically', () {
     final model = buildRuntimeObservationPanelModel(
       config: runtimeConfig(
@@ -248,6 +284,8 @@ RuntimeObservationView observation({
   required String host,
   String state = 'closed',
   String outbound = 'DIRECT',
+  String rule = '',
+  List<String>? chain,
   bool suspect = false,
   String reason = '',
   int observedAt = 0,
@@ -256,10 +294,10 @@ RuntimeObservationView observation({
     state: state,
     host: host,
     destination: '203.0.113.$observedAt:443',
-    rule: '',
+    rule: rule,
     outbound: outbound,
     outboundType: outbound == 'DIRECT' ? 'direct' : 'selector',
-    chain: [outbound],
+    chain: chain ?? [outbound],
     uploadBytes: suspect ? 512 : 1024,
     downloadBytes: suspect ? 0 : 2048,
     createdAt: observedAt > 0 ? observedAt - 1 : 0,

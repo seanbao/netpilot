@@ -1865,6 +1865,40 @@ def check_host_authority_snapshot_boundary(repository: Path) -> list[Violation]:
                             + marker,
                         )
                     )
+
+        stop_start = source.find("Future<HostControlMutationResult> stopTunnel(")
+        stop_resume = source.find(
+            "Future<HostControlMutationResult> _resumeStopTunnelUnlocked(",
+            max(stop_start, 0),
+        )
+        if stop_start >= 0:
+            stop_admission = (
+                source[stop_start:stop_resume]
+                if stop_start < stop_resume
+                else ""
+            )
+            for marker in (
+                "StopTunnel durable admission",
+                "requireCommittedTerminal: false",
+                "allowUnknownNonterminal: true",
+                "owns terminal reconciliation.",
+            ):
+                if marker not in stop_admission:
+                    violations.append(
+                        Violation(
+                            coordinator,
+                            "Stop must return after durable admission without holding the UI lane: "
+                            + marker,
+                        )
+                    )
+            if "_awaitTerminal(" in stop_admission:
+                violations.append(
+                    Violation(
+                        coordinator,
+                        "fresh Stop admission must not wait for terminal native convergence",
+                    )
+                )
+        if reconciliation is not None:
             for mutation in (
                 "updateUiPreferences(",
                 "applyTunnelPreferences(",
@@ -1913,6 +1947,20 @@ def check_host_authority_snapshot_boundary(repository: Path) -> list[Violation]:
                     "NetPilotBridge startup recovery must not call optional OP217 listHostCommands",
                 )
             )
+        if "Future<TunnelStatusView> stopTunnel(" in source:
+            for marker in (
+                "final startOwnsCurrentEpoch =",
+                "!startOwnsCurrentEpoch",
+                "_rememberPendingStopTunnel(",
+                "Durable Stop ownership supersedes every earlier uncertain Start",
+            ):
+                if marker not in source:
+                    violations.append(
+                        Violation(
+                            bridge,
+                            "Flutter lifecycle escape lane lost durable Stop precedence: " + marker,
+                        )
+                    )
         recovery = _dart_function_body(
             source,
             "Future<void> _recoverHostCommandsUntilStable()",
@@ -2041,6 +2089,19 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                     "Repository Authority transition primitive must share the commit monitor",
                 )
             )
+        if "AndroidPlatformControlStateSnapshot" in source:
+            for marker in (
+                "val reservedStopPending: Boolean",
+                "reservedStopPending = authority.host.lifecycleOwnership.reservedStop != null",
+            ):
+                if marker not in source:
+                    violations.append(
+                        Violation(
+                            state_repository,
+                            "latency-bounded control state lost Reserved Stop presentation: "
+                            + marker,
+                        )
+                    )
 
     if not mutations.exists():
         violations.append(Violation(mutations, "Android Host mutation admission is missing"))
@@ -2613,6 +2674,17 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                         "outbox reconciliation wake must remain after the Authority transition",
                     )
                 )
+            if "postCommitLifecycleScan" in reconcile_body:
+                lifecycle_scan = reconcile_body.find("if (postCommitLifecycleScan())")
+                ready_rebind = reconcile_body.find("readyTicketAfterLifecycle(current, it)")
+                ready_wake = reconcile_body.find("postCommitScheduler.schedule(ticket)")
+                if not 0 <= lifecycle_scan < ready_rebind < ready_wake:
+                    violations.append(
+                        Violation(
+                            durable_outbox_reconciler,
+                            "Reserved Stop lifecycle promotion must run before a recovered Ready wake",
+                        )
+                    )
         if prepare_body is None or "resolver.prepare(" not in prepare_body:
             violations.append(
                 Violation(
@@ -2734,6 +2806,19 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                             "pure outbox resolver lost prepared artifact input: " + marker,
                         )
                     )
+            if "private fun resolveNativeStart(" in resolver_scope:
+                for marker in (
+                    "superseded-process terminal failure belongs to a non-user Start",
+                    "effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel",
+                ):
+                    if marker not in resolver_scope:
+                        violations.append(
+                            Violation(
+                                durable_outbox_adapters,
+                                "user Start superseded-process failure routing is missing: "
+                                + marker,
+                            )
+                        )
             if "repository.commit(" in resolver_code or "repository.snapshotAuthority(" in resolver_code:
                 violations.append(
                     Violation(
@@ -3304,9 +3389,12 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                 )
             )
 
+    process_runtime_source = (
+        process_runtime.read_text(encoding="utf-8") if process_runtime.exists() else ""
+    )
     if not process_runtime.exists() or (
         "coreLineageFailClosedStopper.stage(version, snapshotRef)"
-        not in process_runtime.read_text(encoding="utf-8")
+        not in process_runtime_source
     ):
         violations.append(
             Violation(
@@ -3314,6 +3402,19 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                 "process composition must preserve the decision-cache snapshot capability",
             )
         )
+    if "AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort" in process_runtime_source:
+        for marker in (
+            "request.effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel",
+            "AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied",
+            "terminate it so the UI can retry explicitly",
+        ):
+            if marker not in process_runtime_source:
+                violations.append(
+                    Violation(
+                        process_runtime,
+                        "user Start process-loss terminalization is missing: " + marker,
+                    )
+                )
 
     if not idle_runtime_recovery.exists():
         violations.append(
@@ -10980,7 +11081,7 @@ def check_profile_save_editor_owner_boundary(
 
     save_body = _dart_function_body(
         home_source,
-        "Future<void> saveProfileChanges()",
+        "Future<void> saveProfileChanges({",
     )
     if save_body is None:
         violations.append(
@@ -10997,17 +11098,21 @@ def check_profile_save_editor_owner_boundary(
             "_profileCompileAction.preview(",
             capture + 1,
         )
-        delegate = normalized_save.find(
-            "_saveCurrentProfileWorkflow(",
+        review = normalized_save.find(
+            "await reviewImpact(",
             preview + 1,
         )
-        indexes = (begin, capture, preview, delegate)
+        delegate = normalized_save.find(
+            "_saveCurrentProfileWorkflow(",
+            review + 1,
+        )
+        indexes = (begin, capture, preview, review, delegate)
         if min(indexes) < 0 or tuple(sorted(indexes)) != indexes:
             violations.append(
                 Violation(
                     home_path,
-                    "Home must begin, capture, preview, and then delegate one "
-                    "exact bound profile save",
+                    "Home must begin, capture, preview, review impact, and then "
+                    "delegate one exact bound profile save",
                 )
             )
         for marker in (
@@ -11017,6 +11122,7 @@ def check_profile_save_editor_owner_boundary(
             "profileActionGeneration: _profileActionGeneration",
             "nextTabIndex: null",
             "editorOwner: saveEditorOwner",
+            "routingPolicyReconcile: review.routingPolicyReconcile",
         ):
             if marker not in normalized_save:
                 violations.append(
@@ -11067,6 +11173,7 @@ def check_profile_save_editor_owner_boundary(
             "content: editorOwner.content",
             "sourceName: editorOwner.sourceName",
             "nextTabIndex: editorOwner.nextTabIndex",
+            "routingPolicyReconcile: routingPolicyReconcile",
             "savedProfile: result.profile",
             "savedStateVersion: result.stateVersion",
             "update: result.update",
@@ -14319,8 +14426,21 @@ def check_diagnostic_report_context_boundary(
             "loadUiPreferences: _bridge.loadUiPreferences,",
             "loadNotificationPermission: _bridge.notificationPermissionStatus,",
             "renderContext: capture.reportRenderContext,",
-            "smartRouting: capture.hostPreferencesSnapshot?.smartRouting,",
+            "final smartRouting = diagnosticSmartRoutingAuthority(",
+            "runtimeConfig: capture.runtimeConfigSnapshot,",
+            "hostPreference: capture.hostPreferencesSnapshot?.smartRouting,",
+            "smartRouting: smartRouting.enabled,",
+            "smartRoutingAuthority: smartRouting.source,",
             "capture.notificationPermissionSnapshot?.toView()",
+        ),
+        "ui/flutter/lib/diagnostics/diagnostic_smart_routing_authority.dart": (
+            "routingPolicy?.authoritative == true",
+            "enabled: routingPolicy!.dynamicRulesEnabled!,",
+            "source: 'core_routing_policy',",
+            "if (hostPreference != null)",
+            "source: 'host_preferences',",
+            "enabled: frozenUiValue,",
+            "source: 'frozen_ui_snapshot',",
         ),
         "ui/flutter/lib/home/home_page_presenter.dart": (
             "controller.exportDiagnostics(evidenceLevel: evidenceLevel)",
@@ -14332,7 +14452,9 @@ def check_diagnostic_report_context_boundary(
             "diagnostic report generation time must be positive",
             "required this.renderContext,",
             "final bool? smartRouting;",
+            "final String smartRoutingAuthority;",
             "smart_routing_available=",
+            "smart_routing_authority=",
             "effective_rule_stack_available=",
         ),
         "ui/flutter/lib/diagnostics/diagnostic_findings.dart": (
@@ -17957,7 +18079,9 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
             )
         )
     for marker in (
-        "if (!reportRuntimeObservations(observations, claim)) return false",
+        "val reportedCoreStateVersion = reportRuntimeObservations(observations, claim)",
+        "val initialRuntimeData = runtimeConfigDataCovering(reportedCoreStateVersion)",
+        "val defaultPlan = planRuntimePathRefreshing(",
         "retryPendingConnectionEvents()",
         "flushUnsettledConnectionsOnShutdown()",
     ):
@@ -17968,6 +18092,63 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
                     f"runtime observation retry/settlement invariant is missing: {marker}",
                 )
             )
+    runtime_state_fence = _kotlin_named_function_body(
+        monitor_source,
+        "runtimeConfigDataCovering",
+    )
+    if runtime_state_fence is None or not all(
+        marker in runtime_state_fence
+        for marker in (
+            "cached?.stateVersion?.covers(minimum) == true",
+            "runtimeConfigData(force = true)",
+            "it.stateVersion.covers(minimum)",
+        )
+    ):
+        violations.append(
+            Violation(
+                monitor,
+                "runtime planning must refresh until its snapshot covers the observation receipt",
+            )
+        )
+    planning_refresh = _kotlin_named_function_body(
+        monitor_source,
+        "planRuntimePathRefreshing",
+    )
+    if planning_refresh is None or not all(
+        marker in planning_refresh
+        for marker in (
+            "repeat(MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS)",
+            "failure.isRuntimePlanningStateConflict()",
+            "runtimeConfigData(force = true)",
+            "refreshed.stateVersion.covers(minimum)",
+            "refreshed.stateVersion == snapshot.stateVersion",
+            "snapshot = refreshed",
+        )
+    ):
+        violations.append(
+            Violation(
+                monitor,
+                "runtime planning conflicts must perform a bounded fresh-snapshot retry",
+            )
+        )
+    planning_conflict = _kotlin_named_function_body(
+        monitor_source,
+        "Throwable.isRuntimePlanningStateConflict",
+    )
+    if planning_conflict is None or not all(
+        marker in planning_conflict
+        for marker in (
+            "ErrorCode.ERROR_CODE_CONFLICT",
+            "operation.retryable",
+            'violation.field == "plan_runtime_paths.context.expected_state_version"',
+        )
+    ):
+        violations.append(
+            Violation(
+                monitor,
+                "runtime planning retry must recognize only the typed StateVersion conflict",
+            )
+        )
     probe_host = _kotlin_named_function_body(monitor_source, "probeHost")
     if (
         probe_host is None
@@ -20480,6 +20661,9 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
             "releaseTunAfterFailedStart",
             "if (tunOpened)",
             "runCatching(releaseTunAfterFailedStart).onFailure(failure::addSuppressed)",
+            "enum class AndroidMihomoNativeStartStage",
+            "reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)",
+            "reportStage(AndroidMihomoNativeStartStage.StartingTun)",
         ),
     )
     command_coordinator = android / "AndroidCommandServerCoordinator.kt"
@@ -21422,7 +21606,7 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
         repository / "third_party/mihomo/component/resource/vehicle.go",
         "mobile HTTP provider cold-start timeout",
         (
-            "DefaultHttpTimeout = time.Second * 45",
+            "DefaultHttpTimeout = time.Second * 30",
             "context.WithTimeout(ctx, h.timeout)",
         ),
     )

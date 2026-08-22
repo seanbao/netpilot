@@ -326,6 +326,18 @@ void main() {
       contains('runtime_observations_excluded_outside_session=2'),
     );
     expect(report, contains('runtime_suspect_observations=0'));
+    expect(
+      report,
+      contains('runtime_observations_source_returned_upload_only=1'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_source_returned_closed_upload_only=1'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_scoped_returned_upload_only=0'),
+    );
     expect(report, contains('runtime_connection_export_count=1'));
     expect(
       report,
@@ -503,10 +515,16 @@ void main() {
           observations: [
             observation(
               host: 'www.baidu.com',
+              state: 'active',
+              uploadBytes: 128,
+              downloadBytes: 0,
               observedAt: 1784273400,
             ),
             observation(
               host: 'www.google.com',
+              suspect: true,
+              uploadBytes: 256,
+              downloadBytes: 0,
               observedAt: 1784273450,
             ),
           ],
@@ -535,6 +553,26 @@ void main() {
       ),
     );
     expect(report, contains('runtime_observations_source_returned=2'));
+    expect(
+      report,
+      contains('runtime_observations_source_returned_traffic_classified=2'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_source_returned_upload_only=2'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_source_returned_active_upload_only=1'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_source_returned_closed_upload_only=1'),
+    );
+    expect(
+      report,
+      contains('runtime_observations_scoped_returned_upload_only=0'),
+    );
     expect(
       report,
       contains('runtime_observations_excluded_outside_session=2'),
@@ -758,6 +796,7 @@ void main() {
         ),
         pathProbeResult: pathProbeResult(),
         smartRouting: true,
+        smartRoutingAuthority: 'core_routing_policy',
         compiledWarnings: const [],
         compiledRuntimeRules: [
           CompiledRuntimeRuleView(
@@ -793,6 +832,7 @@ void main() {
     expect(report, isNot(contains(_tunnelSessionOpaqueId)));
     expect(report, contains('tunnel_session_updated_at=1783323347000'));
     expect(report, contains('host_state_version=$_hostStateLineage@17'));
+    expect(report, contains('smart_routing_authority=core_routing_policy'));
     expect(
       report,
       contains('desired_artifact_config_sha256=$_tunnelArtifactSha256'),
@@ -952,7 +992,7 @@ void main() {
     expect(report, contains('runtime_change_1_previous_cache_path=Proxy'));
     expect(report, contains('runtime_change_1_previous_cache_source=runtime'));
     expect(report, contains('runtime_change_1_previous_metric_samples=1'));
-    expect(report, contains('effective_rule_layers=4'));
+    expect(report, contains('effective_rule_layers=5'));
     expect(report, contains('effective_rule_layer_1_key=fixed_rule_overlays'));
     expect(report, contains('effective_rule_layer_1_status=empty'));
     expect(
@@ -961,7 +1001,9 @@ void main() {
     );
     expect(
         report, contains('effective_rule_layer_3_key=imported_static_rules'));
-    expect(report, contains('effective_rule_layer_4_key=engine_defaults'));
+    expect(report, contains('effective_rule_layer_4_key=runtime_route_plan'));
+    expect(report, contains('effective_rule_layer_4_status=enabled'));
+    expect(report, contains('effective_rule_layer_5_key=engine_defaults'));
     expect(
         report, isNot(contains('effective_rule_layer_2_key=decision_cache')));
     expect(report, contains('runtime_host_summary_count=1'));
@@ -1232,12 +1274,22 @@ void main() {
       'runtime_observations_source_returned',
       'runtime_observations_source_total',
       'runtime_observations_source_truncated',
+      'runtime_observations_source_returned_traffic_classified',
+      'runtime_observations_source_returned_upload_only',
+      'runtime_observations_source_returned_active_upload_only',
+      'runtime_observations_source_returned_closed_upload_only',
+      'runtime_observations_source_returned_download_only',
+      'runtime_observations_source_returned_bidirectional',
+      'runtime_observations_source_returned_no_traffic',
       'runtime_observations_coverage_scope',
       'runtime_observations_drain_complete',
       'runtime_observations_returned',
       'runtime_observations_total',
       'runtime_observations_truncated',
       'runtime_suspect_observations',
+      'runtime_observations_scoped_returned_upload_only',
+      'runtime_observations_scoped_returned_active_upload_only',
+      'runtime_observations_scoped_returned_closed_upload_only',
       'runtime_metric_samples_source_returned',
       'runtime_metric_samples_source_total',
       'runtime_metric_samples_source_truncated',
@@ -1728,6 +1780,8 @@ RuntimeObservationView observation({
   bool suspect = false,
   String reason = '',
   int observedAt = 0,
+  int? uploadBytes,
+  int? downloadBytes,
   RuntimeEvidenceProvenanceView? provenance,
 }) {
   return RuntimeObservationView(
@@ -1738,8 +1792,8 @@ RuntimeObservationView observation({
     outbound: outbound,
     outboundType: outbound == 'DIRECT' ? 'direct' : 'selector',
     chain: [outbound],
-    uploadBytes: suspect ? 179 : 1024,
-    downloadBytes: suspect ? 0 : 2048,
+    uploadBytes: uploadBytes ?? (suspect ? 179 : 1024),
+    downloadBytes: downloadBytes ?? (suspect ? 0 : 2048),
     createdAt: observedAt > 0 ? observedAt - 4 : 0,
     observedAt: observedAt,
     closedAt: state == 'closed' ? observedAt : 0,

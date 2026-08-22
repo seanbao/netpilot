@@ -58,6 +58,9 @@ internal class RuntimeConnectionMonitor(
         require((routePlanSnapshotCore == null) == (routePlanSnapshotInstaller == null)) {
             "RoutePlanSnapshot Core and native ports must be installed together"
         }
+        require(routePlanSnapshotCore == null || artifactOwner != null) {
+            "RoutePlanSnapshot execution requires an exact tunnel artifact owner"
+        }
     }
 
     private enum class ConnectionState {
@@ -113,6 +116,7 @@ internal class RuntimeConnectionMonitor(
     private var pendingRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
     private var installedRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
     private var installedRouteSnapshotExpectation: AndroidRoutePlanSnapshotExpectation? = null
+    private var disabledRouteSnapshotCleared = false
 
     override val active: Boolean
         get() = synchronized(lifecycleLock) {
@@ -240,6 +244,9 @@ internal class RuntimeConnectionMonitor(
         if (!active || routePlanSnapshotCore == null || routePlanSnapshotInstaller == null) {
             return false
         }
+        if (!routePlanExecutionEnabled()) {
+            return ensureRoutePlanSnapshotDisabled()
+        }
         val refreshed = runtimeConfigData(force = true) ?: return false
         if (!refreshed.stateVersion.covers(expectedStateVersion)) return false
         return scheduleRoutePlanSnapshotInstall(refreshed)
@@ -336,7 +343,11 @@ internal class RuntimeConnectionMonitor(
         if (accepted) {
             NetpilotLog.d(TAG, "connection monitor connected")
             runCatching {
-                runtimeConfigData(force = true)?.let(::scheduleRoutePlanSnapshotInstall)
+                if (routePlanExecutionEnabled()) {
+                    runtimeConfigData(force = true)?.let(::scheduleRoutePlanSnapshotInstall)
+                } else {
+                    ensureRoutePlanSnapshotDisabled()
+                }
             }.onFailure { failure ->
                 recordTelemetryFailure(
                     AndroidRuntimeMonitorTelemetryKind.Event,
@@ -520,7 +531,8 @@ internal class RuntimeConnectionMonitor(
                 nowMs = observedAtMs,
             )
         }
-        if (!reportRuntimeObservations(observations, claim)) return false
+        val reportedCoreStateVersion = reportRuntimeObservations(observations, claim)
+            ?: return false
         settleReportedConnectionSnapshots(snapshots)
         if (!isTelemetryClaimCurrent(claim)) return false
 
@@ -528,9 +540,38 @@ internal class RuntimeConnectionMonitor(
         if (closedSnapshots.isEmpty()) {
             return true
         }
-        val runtimeData = runtimeConfigData()
+        val initialRuntimeData = runtimeConfigDataCovering(reportedCoreStateVersion)
+        if (initialRuntimeData == null) {
+            recordTelemetryFailure(
+                AndroidRuntimeMonitorTelemetryKind.Event,
+                "runtime planning snapshot did not cover the reported Core state",
+            )
+            return true
+        }
+        var runtimeData: AndroidRuntimeSnapshot = requireNotNull(initialRuntimeData)
         if (!isTelemetryClaimCurrent(claim)) return false
-        runCatching { runtimeData?.let { scheduleRoutePlanSnapshotInstall(it, claim) } }
+        val pathPlans = mutableMapOf<String, RuntimePathPlanningResult>()
+        val defaultPlan = planRuntimePathRefreshing(
+            initial = runtimeData,
+            host = "",
+            minimum = reportedCoreStateVersion,
+            claim = claim,
+        ) ?: return false
+        pathPlans[""] = defaultPlan
+        runtimeData = defaultPlan.snapshot
+        for (host in closedSnapshots.map(RuntimeConnectionSnapshot::host).distinct()) {
+            if (host in pathPlans) continue
+            val planned = planRuntimePathRefreshing(
+                initial = runtimeData,
+                host = host,
+                minimum = reportedCoreStateVersion,
+                claim = claim,
+            ) ?: return false
+            pathPlans[host] = planned
+            runtimeData = planned.snapshot
+        }
+        if (!isTelemetryClaimCurrent(claim)) return false
+        runCatching { scheduleRoutePlanSnapshotInstall(runtimeData, claim) }
             .onFailure { failure ->
                 recordTelemetryFailure(
                     AndroidRuntimeMonitorTelemetryKind.Event,
@@ -538,15 +579,15 @@ internal class RuntimeConnectionMonitor(
                         (failure.message ?: failure.javaClass.simpleName),
                 )
             }
-        val pathLookup = runtimeAvailablePathLookup(runtimeData)
-        val defaultProbePolicy = runtimePathPlanner.plan(runtimeData, "").probePolicy
-        val pathPlans = mutableMapOf<String, RuntimePathPlanDecision>()
+        val pathLookups = mutableMapOf<AndroidCoreStateVersion, Map<String, AndroidRuntimePath>>()
         val samples = mutableListOf<MetricSample>()
-        NetpilotLog.setLevel(defaultProbePolicy.logLevel)
+        NetpilotLog.setLevel(defaultPlan.decision.probePolicy.logLevel)
         for (snapshot in closedSnapshots) {
             val suspect = RuntimeConnectionEventMapper.isSuspect(snapshot)
-            val runtimePlan = pathPlans.getOrPut(snapshot.host) {
-                runtimePathPlanner.plan(runtimeData, snapshot.host)
+            val planned = requireNotNull(pathPlans[snapshot.host])
+            val runtimePlan = planned.decision
+            val pathLookup = pathLookups.getOrPut(planned.snapshot.stateVersion) {
+                runtimeAvailablePathLookup(planned.snapshot)
             }
             val matchKey = runtimePlan.matchKey
             val contextID = runtimePlan.routePlan?.networkContextID.orEmpty()
@@ -682,9 +723,10 @@ internal class RuntimeConnectionMonitor(
     private fun reportRuntimeObservations(
         observations: List<RuntimeObservation>,
         claim: AndroidRuntimeMonitorTelemetryClaim,
-    ): Boolean {
+    ): AndroidCoreStateVersion? {
+        var reportedCoreStateVersion: AndroidCoreStateVersion? = null
         for (batch in observations.chunked(MAX_EVIDENCE_BATCH_SIZE)) {
-            if (!isTelemetryClaimCurrent(claim)) return false
+            if (!isTelemetryClaimCurrent(claim)) return null
             val receipt = runCatching {
                 runtimeEvidencePort.reportRuntimeObservations(
                     connectionEvidenceProvenance(),
@@ -696,13 +738,14 @@ internal class RuntimeConnectionMonitor(
                     lastReportError = error.message ?: error.javaClass.simpleName
                     logError("runtime observation report failed", error)
                 }
-                return false
+                return null
             }
-            if (!isTelemetryClaimCurrent(claim)) return false
+            if (!isTelemetryClaimCurrent(claim)) return null
             observationReportCount.incrementAndGet()
             observationReportedCount.addAndGet(receipt.counts.total.toLong())
+            reportedCoreStateVersion = receipt.stateVersion
         }
-        return true
+        return reportedCoreStateVersion
     }
 
     private fun rememberConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
@@ -784,6 +827,12 @@ internal class RuntimeConnectionMonitor(
         snapshot: AndroidRuntimeSnapshot,
         currentClaim: AndroidRuntimeMonitorTelemetryClaim? = null,
     ): Boolean {
+        if (!routePlanExecutionEnabled()) {
+            if (!active || currentClaim != null && !isTelemetryClaimCurrent(currentClaim)) {
+                return false
+            }
+            return ensureRoutePlanSnapshotDisabled()
+        }
         val core = routePlanSnapshotCore ?: return false
         val installer = routePlanSnapshotInstaller ?: return false
         val plannedNetwork = routePlanNetworkContextProvider()
@@ -911,6 +960,32 @@ internal class RuntimeConnectionMonitor(
         synchronized(routeSnapshotLock) {
             if (pendingRouteSnapshotKey == key) pendingRouteSnapshotKey = null
         }
+    }
+
+    /**
+     * The exact artifact owner is the data-plane authority for NetPilot routing. When its
+     * smart-routing bit is off, observations may still be retained for diagnostics, but no
+     * RoutePlan may replace the outbound selected by the loaded YAML.
+     */
+    private fun routePlanExecutionEnabled(): Boolean =
+        artifactOwner?.artifact?.smartRouting == true
+
+    private fun ensureRoutePlanSnapshotDisabled(): Boolean {
+        val installer = routePlanSnapshotInstaller ?: return false
+        synchronized(routeSnapshotLock) {
+            if (disabledRouteSnapshotCleared) return true
+            installer.clear()
+            check(!installer.status().installed) {
+                "disabled smart routing retained an installed RoutePlanSnapshot"
+            }
+            pendingRouteSnapshotKey = null
+            installedRouteSnapshotKey = null
+            installedRouteSnapshotExpectation = null
+            disabledRouteSnapshotCleared = true
+        }
+        lastRoutePlanOutcome.set(null)
+        routePlanRefreshState.set(AndroidRoutePlanRefreshState.Idle)
+        return true
     }
 
     private fun probeHostSoon(task: ReactiveProbeTask) {
@@ -1224,6 +1299,65 @@ internal class RuntimeConnectionMonitor(
         return runtimeConfigCache.data(force)
     }
 
+    /**
+     * OP117 may advance durable Core state when a closed suspect observation is retained. Planning
+     * against the pre-report five-second cache can therefore only repeat an already stale OP123
+     * request. Treat the observation receipt as a minimum fence and refresh only when needed.
+     */
+    private fun runtimeConfigDataCovering(
+        minimum: AndroidCoreStateVersion,
+    ): AndroidRuntimeSnapshot? {
+        val cached = runtimeConfigData()
+        if (cached?.stateVersion?.covers(minimum) == true) return cached
+        return runtimeConfigData(force = true)
+            ?.takeIf { it.stateVersion.covers(minimum) }
+    }
+
+    private fun planRuntimePathRefreshing(
+        initial: AndroidRuntimeSnapshot,
+        host: String,
+        minimum: AndroidCoreStateVersion,
+        claim: AndroidRuntimeMonitorTelemetryClaim,
+    ): RuntimePathPlanningResult? {
+        var snapshot = initial
+        repeat(MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS) { attempt ->
+            if (!isTelemetryClaimCurrent(claim)) return null
+            try {
+                return RuntimePathPlanningResult(
+                    snapshot = snapshot,
+                    decision = runtimePathPlanner.plan(snapshot, host),
+                )
+            } catch (failure: Throwable) {
+                if (
+                    !failure.isRuntimePlanningStateConflict() ||
+                    attempt + 1 >= MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS
+                ) {
+                    throw failure
+                }
+                val refreshed = runtimeConfigData(force = true)
+                if (
+                    refreshed == null ||
+                    !refreshed.stateVersion.covers(minimum) ||
+                    refreshed.stateVersion == snapshot.stateVersion
+                ) {
+                    throw failure
+                }
+                snapshot = refreshed
+            }
+        }
+        error("runtime planning retry bound was not terminal")
+    }
+
+    private fun Throwable.isRuntimePlanningStateConflict(): Boolean {
+        val operation = this as? AndroidControlV1OperationException ?: return false
+        return operation.code == ErrorCode.ERROR_CODE_CONFLICT &&
+            operation.origin == app.netpilot.contract.v1.ErrorOrigin.ERROR_ORIGIN_CORE &&
+            operation.retryable &&
+            operation.violations.any { violation ->
+                violation.field == "plan_runtime_paths.context.expected_state_version"
+            }
+    }
+
     private enum class ReactiveProbeCompletion {
         Pending,
         Succeeded,
@@ -1245,6 +1379,11 @@ internal class RuntimeConnectionMonitor(
     private data class ReactiveProbeExecution(
         val samples: List<MetricSample>,
         val anySuccess: Boolean,
+    )
+
+    private data class RuntimePathPlanningResult(
+        val snapshot: AndroidRuntimeSnapshot,
+        val decision: RuntimePathPlanDecision,
     )
 
     private data class RoutePlanSnapshotInstallKey(
@@ -1281,6 +1420,7 @@ internal class RuntimeConnectionMonitor(
         const val SHUTDOWN_REPORT_ATTEMPTS = 2
         const val EVENT_DRAIN_COALESCE_KEY = "connection-events"
         const val ROUTE_SNAPSHOT_INSTALL_COALESCE_KEY = "route-plan-snapshot-install"
+        const val MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS = 3
     }
 }
 

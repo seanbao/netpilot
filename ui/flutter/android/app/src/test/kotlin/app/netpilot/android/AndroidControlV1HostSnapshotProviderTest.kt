@@ -236,6 +236,7 @@ class AndroidControlV1HostSnapshotProviderTest {
             corruptTunnelSnapshot = null,
             artifactLifecycle = AndroidTunnelArtifactLifecycle.empty()
                 .toControlArtifactLifecycleSnapshot(),
+            reservedStopPending = false,
         ),
         commands = commands,
         dedupeFloorUnixMs = floor,

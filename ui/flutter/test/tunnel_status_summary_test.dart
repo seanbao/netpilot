@@ -55,6 +55,7 @@ void main() {
   test('builds ordered metrics from status and independent host diagnostics',
       () {
     final metrics = tunnelDiagnosticMetrics(
+      profileName: '日常配置',
       status: status(
         state: TunnelLifecycleStateView.running,
         message: 'native_start_request_timeout',
@@ -105,8 +106,7 @@ void main() {
       TunnelDiagnosticMetricKey.lastError,
     ]);
 
-    expect(valueFor(metrics, TunnelDiagnosticMetricKey.profile).text,
-        'profile_12...');
+    expect(valueFor(metrics, TunnelDiagnosticMetricKey.profile).text, '日常配置');
     expect(valueFor(metrics, TunnelDiagnosticMetricKey.clashApi).text, '39100');
     expect(valueFor(metrics, TunnelDiagnosticMetricKey.elapsed).text, '2s');
     expect(valueFor(metrics, TunnelDiagnosticMetricKey.startRequest).text,
@@ -143,6 +143,22 @@ void main() {
     );
 
     expect(metrics, isEmpty);
+  });
+
+  test('does not expose an internal profile id as a user-facing metric', () {
+    final metrics = tunnelDiagnosticMetrics(
+      status: status(
+        state: TunnelLifecycleStateView.running,
+        profileId: 'profile_1234567890abcdef',
+      ),
+      hostDiagnostics: null,
+    );
+
+    expect(
+      metrics
+          .where((metric) => metric.key == TunnelDiagnosticMetricKey.profile),
+      isEmpty,
+    );
   });
 }
 

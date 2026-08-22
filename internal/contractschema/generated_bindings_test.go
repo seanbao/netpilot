@@ -9,7 +9,7 @@ import (
 )
 
 func TestGoBindingsPreserveFingerprintPresenceEnumAndOneof(t *testing.T) {
-	const expectedFingerprint = "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+	const expectedFingerprint = "sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f"
 	if contractv1.SchemaFingerprint != expectedFingerprint {
 		t.Fatalf("generated schema fingerprint = %q, want %q", contractv1.SchemaFingerprint, expectedFingerprint)
 	}

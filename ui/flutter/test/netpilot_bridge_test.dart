@@ -255,7 +255,13 @@ void main() {
     releaseWitnessDelay.complete();
     await expectLater(
       oldStart,
-      throwsA(isA<HostControlCommandTimeoutException>()),
+      throwsA(
+        isA<NetPilotControlV1Exception>().having(
+          (error) => error.code,
+          'code',
+          common.ErrorCode.ERROR_CODE_CANCELLED,
+        ),
+      ),
     );
 
     typed
@@ -303,12 +309,13 @@ void main() {
       ..stopResponseProjectionPending = true
       ..pendingHostCommandQueriesBeforeTerminal = 2;
 
-    final stop = bridge.stopTunnel();
-    await stopDelayStarted.future;
+    final stopped = await bridge.stopTunnel();
+    expect(stopped.lifecycle.state, TunnelLifecycleStateView.stopped);
     final freshStart = bridge.startTunnel(
       profileId: 'profile-2',
       smartRouting: true,
     );
+    await stopDelayStarted.future;
     await Future<void>.delayed(Duration.zero);
 
     expect(typed.hostMutationCount, 2);
@@ -316,14 +323,16 @@ void main() {
     final pendingStop = typed._pendingHostCommand!;
     expect(
       typed.calls.where((call) => call.startsWith('queryHostCommand:')),
-      ['queryHostCommand:${pendingStop.handle.logicalId}'],
+      everyElement('queryHostCommand:${pendingStop.handle.logicalId}'),
+    );
+    expect(
+      typed.calls.where((call) => call.startsWith('queryHostCommand:')).length,
+      2,
     );
 
     releaseStopDelay.complete();
-    final stopped = await stop;
     final restarted = await freshStart;
 
-    expect(stopped.lifecycle.state, TunnelLifecycleStateView.stopped);
     expect(restarted.lifecycle.state, TunnelLifecycleStateView.running);
     expect(typed.hostMutationCount, 3);
     expect(typed.startResumeHandles, [isNull, isNull]);
@@ -476,15 +485,15 @@ void main() {
       ..stopResponseProjectionPending = true
       ..pendingHostCommandQueriesBeforeTerminal = 2;
 
-    final firstStop = bridge.stopTunnel();
-    await stopDelayStarted.future;
+    final firstStopped = await bridge.stopTunnel();
+    expect(firstStopped.lifecycle.state, TunnelLifecycleStateView.stopped);
     final interveningStart = bridge.startTunnel(
       profileId: 'profile-2',
       smartRouting: true,
     );
+    await stopDelayStarted.future;
     final secondStop = bridge.stopTunnel();
 
-    expect(identical(firstStop, secondStop), isFalse);
     expect(typed.hostMutationCount, 2);
     final startFailure = expectLater(
       interveningStart,
@@ -498,13 +507,10 @@ void main() {
     );
 
     releaseStopDelay.complete();
-    final stopped = await Future.wait([firstStop, secondStop]);
+    final stopped = await secondStop;
     await startFailure;
 
-    expect(
-      stopped.map((status) => status.lifecycle.state),
-      everyElement(TunnelLifecycleStateView.stopped),
-    );
+    expect(stopped.lifecycle.state, TunnelLifecycleStateView.stopped);
     expect(typed.hostMutationCount, 2);
     expect(typed.startResumeHandles, [isNull]);
     expect(typed.stopResumeHandles, [isNull]);
@@ -530,30 +536,21 @@ void main() {
       ..stopResponseProjectionPending = true
       ..hostCommandsRemainPending = true;
 
-    HostControlCommandTimeoutException? timeout;
-    try {
-      await bridge.stopTunnel(reason: TunnelStopReasonView.user);
-      fail('uncertain StopTunnel projection unexpectedly completed');
-    } on HostControlCommandTimeoutException catch (error) {
-      timeout = error;
-    }
-
-    expect(timeout, isNotNull);
-    expect(timeout.handle.operation, common.Operation.OPERATION_STOP_TUNNEL);
+    final admitted = await bridge.stopTunnel(reason: TunnelStopReasonView.user);
+    expect(admitted.lifecycle.state, TunnelLifecycleStateView.stopped);
+    final pendingHandle = typed._pendingHostCommand!.handle;
     expect(typed.hostMutationCount, 2);
     expect(typed.stopResumeHandles, [isNull]);
 
     final queryCountBeforeRecovery = typed.hostQueryCount;
-    await expectLater(
-      bridge.stopTunnel(reason: TunnelStopReasonView.recovery),
-      throwsA(
-        isA<HostControlCommandTimeoutException>().having(
-          (error) => error.handle,
-          'same durable handle',
-          timeout.handle,
-        ),
-      ),
-    );
+    HostControlCommandTimeoutException? timeout;
+    try {
+      await bridge.stopTunnel(reason: TunnelStopReasonView.recovery);
+    } on HostControlCommandTimeoutException catch (error) {
+      timeout = error;
+    }
+    expect(timeout, isNotNull);
+    expect(timeout!.handle, pendingHandle);
     expect(typed.hostMutationCount, 2);
     expect(typed.hostQueryCount, greaterThan(queryCountBeforeRecovery));
 
@@ -571,7 +568,7 @@ void main() {
     expect(
       typed.calls
           .where((call) => call.startsWith('queryHostCommand:'))
-          .every((call) => call.endsWith(timeout!.handle.logicalId)),
+          .every((call) => call.endsWith(pendingHandle.logicalId)),
       isTrue,
     );
 
@@ -616,6 +613,7 @@ void main() {
     expect(typed.stopResumeHandles, [isNull]);
 
     typed.hostCommandsRemainPending = false;
+    await Future<void>.delayed(Duration.zero);
     await expectLater(
       bridge.stopTunnel(),
       throwsA(
@@ -631,7 +629,11 @@ void main() {
 
     expect(typed.hostMutationCount, 2);
     expect(typed.stopResumeHandles, [isNull]);
-    expect(typed.queriedHostCommandHandles, [same(uncertain.handle)]);
+    expect(
+      typed.queriedHostCommandHandles,
+      isEmpty,
+      reason: 'a fresh OP219 UNKNOWN snapshot blocks replay before exact query',
+    );
   });
 
   test('fresh rejected Stop retains terminal receipt until authority recovers',
@@ -722,15 +724,8 @@ void main() {
       ..stopResponseProjectionPending = true
       ..hostCommandsRemainPending = true;
 
-    HostControlCommandTimeoutException? stopTimeout;
-    try {
-      await bridge.stopTunnel(reason: TunnelStopReasonView.startTimeout);
-      fail('uncertain StopTunnel projection unexpectedly completed');
-    } on HostControlCommandTimeoutException catch (error) {
-      stopTimeout = error;
-    }
-
-    expect(stopTimeout, isNotNull);
+    await bridge.stopTunnel(reason: TunnelStopReasonView.startTimeout);
+    final pendingStop = typed._pendingHostCommand!.handle;
     expect(typed.hostMutationCount, 2);
     typed.hostCommandsRemainPending = false;
 
@@ -745,7 +740,7 @@ void main() {
     expect(
       typed.calls
           .where((call) => call.startsWith('queryHostCommand:'))
-          .every((call) => call.endsWith(stopTimeout!.handle.logicalId)),
+          .every((call) => call.endsWith(pendingStop.logicalId)),
       isTrue,
     );
     expect(
@@ -837,13 +832,7 @@ void main() {
       ..stopResponseProjectionPending = true
       ..hostCommandsRemainPending = true;
 
-    HostControlCommandTimeoutException? timeout;
-    try {
-      await original.stopTunnel(reason: TunnelStopReasonView.user);
-      fail('pending StopTunnel unexpectedly settled');
-    } on HostControlCommandTimeoutException catch (error) {
-      timeout = error;
-    }
+    await original.stopTunnel(reason: TunnelStopReasonView.user);
     final pendingStop = typed._pendingHostCommand!;
     typed
       ..recoverableHostCommands.add(pendingStop)
@@ -855,19 +844,18 @@ void main() {
       smartRouting: false,
     );
 
-    expect(timeout, isNotNull);
     expect(restarted.lifecycle.state, TunnelLifecycleStateView.running);
     expect(typed.hostMutationCount, 3);
     expect(typed.stopResumeHandles, [isNull]);
     expect(
       typed.calls.where(
-        (call) => call == 'queryHostCommand:${timeout!.handle.logicalId}',
+        (call) => call == 'queryHostCommand:${pendingStop.handle.logicalId}',
       ),
       isNotEmpty,
     );
     expect(
       typed.calls.where((call) => call.startsWith('queryHostCommand:')).every(
-            (call) => call.endsWith(timeout!.handle.logicalId),
+            (call) => call.endsWith(pendingStop.handle.logicalId),
           ),
       isTrue,
     );

@@ -183,6 +183,9 @@ internal fun AndroidPlatformControlStateSnapshot.tunnelLifecycleState(): TunnelL
     }
     val session = tunnelSession
         ?: return TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED
+    if (reservedStopPending) {
+        return TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPING
+    }
     return when (session.phase) {
         AndroidTunnelSessionPhase.PendingPermission ->
             TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_AWAITING_AUTHORIZATION
@@ -578,4 +581,5 @@ internal fun AndroidPlatformStateAuthority.controlStateSnapshot(): AndroidPlatfo
         tunnelSession = tunnelSession,
         corruptTunnelSnapshot = corruptTunnelSnapshot,
         artifactLifecycle = host.artifactLifecycle.toControlArtifactLifecycleSnapshot(),
+        reservedStopPending = host.lifecycleOwnership.reservedStop != null,
     )

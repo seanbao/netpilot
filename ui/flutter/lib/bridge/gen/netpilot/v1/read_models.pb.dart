@@ -6156,6 +6156,7 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     $core.bool? suspect,
     $core.String? reason,
     RuntimeEvidenceProvenance? provenance,
+    $core.String? network,
   }) {
     final $result = create();
     if (id != null) {
@@ -6209,6 +6210,9 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     if (provenance != null) {
       $result.provenance = provenance;
     }
+    if (network != null) {
+      $result.network = network;
+    }
     return $result;
   }
   RuntimeObservation._() : super();
@@ -6241,6 +6245,7 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     ..aOS(16, _omitFieldNames ? '' : 'reason')
     ..aOM<RuntimeEvidenceProvenance>(17, _omitFieldNames ? '' : 'provenance',
         subBuilder: RuntimeEvidenceProvenance.create)
+    ..aOS(18, _omitFieldNames ? '' : 'network')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -6465,6 +6470,20 @@ class RuntimeObservation extends $pb.GeneratedMessage {
   void clearProvenance() => $_clearField(17);
   @$pb.TagNumber(17)
   RuntimeEvidenceProvenance ensureProvenance() => $_ensure(16);
+
+  /// Transport reported by the connection monitor. Current producers emit
+  /// "tcp" or "udp"; empty means the producer did not record the transport.
+  @$pb.TagNumber(18)
+  $core.String get network => $_getSZ(17);
+  @$pb.TagNumber(18)
+  set network($core.String v) {
+    $_setString(17, v);
+  }
+
+  @$pb.TagNumber(18)
+  $core.bool hasNetwork() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearNetwork() => $_clearField(18);
 }
 
 class MetricSample extends $pb.GeneratedMessage {

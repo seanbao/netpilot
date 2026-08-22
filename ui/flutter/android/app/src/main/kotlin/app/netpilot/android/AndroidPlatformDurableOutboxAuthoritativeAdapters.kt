@@ -543,6 +543,15 @@ internal class AndroidPlatformPolicyOutboxAuthoritativeResolver(
                     )
                 projectRuntimeLost(request, candidate)
             }
+            AndroidHostCommandEffectProofOutcome.FailedTerminal -> {
+                if (
+                    request.effect.kind != AndroidHostCommandEffectKind.StartNativeTunnel ||
+                    request.effect.commandRef.operation != AndroidHostCommandOperation.StartTunnel
+                ) {
+                    fail("superseded-process terminal failure belongs to a non-user Start")
+                }
+                resolveNativeStart(request)
+            }
             AndroidHostCommandEffectProofOutcome.Succeeded -> when (request.effect.kind) {
                 AndroidHostCommandEffectKind.StopNativeTunnel -> resolveNativeStop(request)
                 AndroidHostCommandEffectKind.CleanupSupersededTunnel ->
@@ -945,8 +954,18 @@ internal class AndroidPlatformPolicyOutboxAuthoritativeResolver(
                 else -> emptyList()
             }
         }
+        if (request.reason == AndroidPlatformOutboxObservationReason.SupersededProcessClaim) {
+            return if (
+                request.proof.outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal &&
+                effect.kind == AndroidHostCommandEffectKind.StartNativeTunnel &&
+                effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel
+            ) {
+                listOf(desired())
+            } else {
+                emptyList()
+            }
+        }
         if (
-            request.reason == AndroidPlatformOutboxObservationReason.SupersededProcessClaim ||
             request.proof.outcome == AndroidHostCommandEffectProofOutcome.NotApplied ||
             request.proof.outcome == AndroidHostCommandEffectProofOutcome.RuntimeLost
         ) {

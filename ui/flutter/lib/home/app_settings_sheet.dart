@@ -17,6 +17,7 @@ Future<void> showNetPilotSettingsSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    barrierLabel: context.t.closeSettings,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheetContext) => AppSettingsSheet(
@@ -70,87 +71,79 @@ class AppSettingsSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Card(
-                    margin: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: const Icon(Icons.language),
-                      title: Text(t.languageName),
-                      trailing: TextButton(
-                        onPressed: () {
-                          final next = context.appLanguage == AppLanguage.zh
-                              ? AppLanguage.en
-                              : AppLanguage.zh;
-                          context.setAppLanguage(next);
-                        },
-                        child: Text(t.switchLanguage),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    identifier: appSettingsQuickSettingsSemanticsIdentifier,
-                    container: true,
-                    child: _SettingsSection(
-                      icon: Icons.dashboard_customize_outlined,
-                      title: t.quickSettings,
-                      paragraphs: [
-                        t.quickSettingsSettingsBenefit,
-                        t.quickSettingsSettingsSteps,
-                        t.quickSettingsSettingsBoundary,
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    identifier: appSettingsPrivacySemanticsIdentifier,
-                    container: true,
-                    child: _SettingsSection(
-                      icon: Icons.privacy_tip_outlined,
-                      title: t.privacyAndData,
-                      paragraphs: [
-                        t.privacyLocalStorage,
-                        t.privacyRemoteFlows,
-                        t.privacyRedactionBoundary,
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _SettingsSection(
-                    icon: Icons.fact_check_outlined,
-                    title: t.diagnosticsData,
-                    paragraphs: [t.diagnosticsDataSettingsBody],
-                  ),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    identifier: appSettingsLicensesSemanticsIdentifier,
-                    button: true,
-                    child: Card(
-                      margin: EdgeInsets.zero,
-                      child: ListTile(
-                        leading: const Icon(Icons.gavel_outlined),
-                        title: Text(t.openSourceLicenses),
-                        subtitle: Text(t.openSourceLicensesBody),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => showLicensePage(
-                          context: context,
-                          applicationName: 'NetPilot Preview',
-                          applicationVersion: _versionValue(t),
-                          applicationLegalese: t.licenseNoWarranty,
+                    child: Column(
+                      children: [
+                        const _LanguageSettingsTile(),
+                        const Divider(),
+                        Semantics(
+                          identifier:
+                              appSettingsQuickSettingsSemanticsIdentifier,
+                          container: true,
+                          child: _SettingsDisclosureTile(
+                            icon: Icons.dashboard_customize_outlined,
+                            title: t.quickSettings,
+                            summary: t.quickSettingsSummary,
+                            paragraphs: [
+                              t.quickSettingsSettingsBenefit,
+                              t.quickSettingsSettingsSteps,
+                              t.quickSettingsSettingsBoundary,
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    identifier: appSettingsVersionSemanticsIdentifier,
-                    container: true,
-                    child: _SettingsSection(
-                      icon: Icons.info_outline,
-                      title: t.aboutNetPilot,
-                      paragraphs: [
-                        t.previewStageNotice,
-                        t.productAdvantage,
-                        t.productBoundary,
-                        _versionLabel(t),
+                        const Divider(),
+                        Semantics(
+                          identifier: appSettingsPrivacySemanticsIdentifier,
+                          container: true,
+                          child: _SettingsDisclosureTile(
+                            icon: Icons.privacy_tip_outlined,
+                            title: t.privacyAndData,
+                            summary: t.privacySummary,
+                            paragraphs: [
+                              t.privacyLocalStorage,
+                              t.privacyRemoteFlows,
+                              t.privacyRedactionBoundary,
+                            ],
+                          ),
+                        ),
+                        const Divider(),
+                        _SettingsDisclosureTile(
+                          icon: Icons.fact_check_outlined,
+                          title: t.diagnosticsData,
+                          summary: t.diagnosticsDataSummary,
+                          paragraphs: [t.diagnosticsDataSettingsBody],
+                        ),
+                        const Divider(),
+                        Semantics(
+                          identifier: appSettingsLicensesSemanticsIdentifier,
+                          button: true,
+                          child: ListTile(
+                            leading: const Icon(Icons.gavel_outlined),
+                            title: Text(t.openSourceLicenses),
+                            subtitle: Text(t.openSourceLicensesBody),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => showLicensePage(
+                              context: context,
+                              applicationName: 'NetPilot Preview',
+                              applicationVersion: _versionValue(t),
+                              applicationLegalese: t.licenseNoWarranty,
+                            ),
+                          ),
+                        ),
+                        const Divider(),
+                        Semantics(
+                          identifier: appSettingsVersionSemanticsIdentifier,
+                          container: true,
+                          child: _SettingsDisclosureTile(
+                            icon: Icons.info_outline,
+                            title: t.aboutNetPilot,
+                            summary: _versionLabel(t),
+                            paragraphs: [
+                              t.previewStageNotice,
+                              t.productAdvantage,
+                              t.productBoundary,
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -177,45 +170,98 @@ class AppSettingsSheet extends StatelessWidget {
   }
 }
 
-class _SettingsSection extends StatelessWidget {
-  const _SettingsSection({
+class _SettingsDisclosureTile extends StatelessWidget {
+  const _SettingsDisclosureTile({
     required this.icon,
     required this.title,
+    required this.summary,
     required this.paragraphs,
   });
 
   final IconData icon;
   final String title;
+  final String summary;
   final List<String> paragraphs;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
+    return ExpansionTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: Text(summary),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < paragraphs.length; index += 1) ...[
+          Text(paragraphs[index]),
+          if (index + 1 < paragraphs.length) const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+}
+
+class _LanguageSettingsTile extends StatelessWidget {
+  const _LanguageSettingsTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final current = context.appLanguage;
+    void selectLanguage(Set<AppLanguage> selection) {
+      final next = selection.first;
+      if (next != current) context.setAppLanguage(next);
+    }
+
+    final selector = SegmentedButton<AppLanguage>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(value: AppLanguage.zh, label: Text('中文')),
+        ButtonSegment(value: AppLanguage.en, label: Text('English')),
+      ],
+      selected: {current},
+      onSelectionChanged: selectLanguage,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        final stacked = constraints.maxWidth < 340 || textScale > 1.3;
+        if (!stacked) {
+          return ListTile(
+            leading: const Icon(Icons.language),
+            title: Text(t.languageSetting),
+            trailing: selector,
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.language),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      t.languageSetting,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            for (final paragraph in paragraphs) ...[
-              const SizedBox(height: 10),
-              Text(paragraph),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: selector,
+              ),
             ],
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

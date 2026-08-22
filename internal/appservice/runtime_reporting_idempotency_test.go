@@ -265,12 +265,13 @@ func TestObservationEvidenceDistinguishesLifecycleUpdatesFromDuplicates(t *testi
 			active,
 			{ID: "bad id", State: "active"},
 			{ID: "observation-negative", State: "active", UploadBytes: -1},
+			{ID: "observation-network", State: "active", Network: "quic"},
 		},
 	})
 	if err != nil {
 		t.Fatalf("update observation: %v", err)
 	}
-	if updated.AcceptedCount != 1 || updated.DuplicateCount != 1 || updated.IgnoredCount != 2 || updated.RuntimeConfig.ObservationTotal != 1 {
+	if updated.AcceptedCount != 1 || updated.DuplicateCount != 1 || updated.IgnoredCount != 3 || updated.RuntimeConfig.ObservationTotal != 1 {
 		t.Fatalf("updated observation counts = %#v", updated)
 	}
 	got := updated.RuntimeConfig.Observations[0]

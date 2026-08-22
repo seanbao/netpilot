@@ -14,6 +14,7 @@ class MihomoConnectionsSnapshotClientTest {
               "connections": [{
                 "id": "connection-1",
                 "metadata": {
+                  "network": "udp",
                   "host": "www.example.com",
                   "destinationIP": "203.0.113.7",
                   "destinationPort": "443",
@@ -43,6 +44,7 @@ class MihomoConnectionsSnapshotClientTest {
         ).single()
 
         assertEquals(listOf("node-hk", "AUTO"), snapshot.chain)
+        assertEquals("udp", snapshot.network)
         assertEquals("AUTO", snapshot.outbound)
         assertEquals("proxy", snapshot.outboundType)
         assertEquals(12L, snapshot.upload)
@@ -90,6 +92,27 @@ class MihomoConnectionsSnapshotClientTest {
         assertEquals(7L, closed.upload)
         assertEquals(11L, closed.download)
         assertEquals(2_000L, closed.closedAt)
+    }
+
+    @Test
+    fun `explicit recently closed record is terminal immediately and never closes twice`() {
+        var now = 2_000L
+        val differ = MihomoConnectionSnapshotDiffer(nowMs = { now })
+        val active =
+            """{"connections":[{"id":"gone","metadata":{"host":"example.com"},"upload":7,"download":0,"start":"2026-07-16T09:00:00Z","chains":["DIRECT"]}]}"""
+        val closed =
+            """{"connections":[{"id":"gone","metadata":{"host":"example.com"},"upload":7,"download":0,"start":"2026-07-16T09:00:00Z","closedAt":"2026-07-16T09:00:01.250Z","chains":["DIRECT"]}]}"""
+
+        assertFalse(differ.accept(active).single().closed)
+        val terminal = differ.accept(closed).single()
+        assertTrue(terminal.closed)
+        assertEquals("closed", terminal.state)
+        assertEquals(1_784_192_401_250L, terminal.closedAt)
+
+        now += 1_000L
+        assertTrue(differ.accept(closed).isEmpty())
+        now += 6_000L
+        assertTrue(differ.accept("""{"connections":[]}""").isEmpty())
     }
 
     @Test

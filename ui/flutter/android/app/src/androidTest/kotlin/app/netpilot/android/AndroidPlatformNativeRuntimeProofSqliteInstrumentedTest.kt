@@ -2581,11 +2581,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
         return MigrationFixture(authority, listOf(desired.write))
     }
 
-    /**
-     * Seeds a frozen pre-v5 schema through the current typed DAO without making the source schema
-     * hybrid. The transient column lets the current row codec validate the zero-floor authority;
-     * it is removed before the migration under test observes the database.
-     */
+    /** Seeds a frozen pre-v5 schema without relying on post-API-29 DROP COLUMN support. */
     private fun insertLegacyAuthority(
         db: SQLiteDatabase,
         authority: AndroidPlatformStateAuthority,
@@ -2594,18 +2590,10 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
         check(authority.host.effectHistoryFloorUnixMs == 0L) {
             "pre-v5 authority cannot represent a non-zero effect history floor"
         }
-        db.execSQL(
-            "ALTER TABLE platform_meta ADD COLUMN effect_history_floor_unix_ms " +
-                "INTEGER NOT NULL DEFAULT 0 CHECK (effect_history_floor_unix_ms >= 0)",
+        AndroidPlatformStateAuthoritySqliteDataAccess(db).insertInitialPreV5ForTest(
+            AndroidPlatformStateAuthoritySqlRowCodec.encode(authority),
+            artifactWrites,
         )
-        try {
-            AndroidPlatformStateAuthoritySqliteDataAccess(db).insertInitial(
-                AndroidPlatformStateAuthoritySqlRowCodec.encode(authority),
-                artifactWrites,
-            )
-        } finally {
-            db.execSQL("ALTER TABLE platform_meta DROP COLUMN effect_history_floor_unix_ms")
-        }
     }
 
     /** Inserts the exact open-runtime fixture using only columns present in the frozen v3 DDL. */

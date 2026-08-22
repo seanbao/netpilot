@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../widgets/presentation.dart';
@@ -11,6 +12,7 @@ import 'observation_rule_suggestion.dart';
 import 'rule_explanation.dart';
 import 'runtime_observation_panel_model.dart';
 import 'runtime_session_scope.dart';
+import 'runtime_traffic_summary.dart';
 import 'value_formatters.dart';
 
 const runtimeObservationsPanelSemanticsIdentifier =
@@ -100,7 +102,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -168,6 +170,28 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
                       scope.excludedObservationCount,
                       scope.excludedMetricSampleCount,
                       hasCurrentOwner: scope.hasCurrentTunnelOwner,
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (scope.sourceTrafficSummary.total > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    t.runtimeReturnedTrafficSummary(
+                      classified: scope.sourceTrafficSummary.total,
+                      sourceTotal: scope.sourceObservationTotalCount,
+                      uploadOnly: scope.sourceTrafficSummary.uploadOnly,
+                      activeUploadOnly:
+                          scope.sourceTrafficSummary.activeUploadOnly,
+                      closedUploadOnly:
+                          scope.sourceTrafficSummary.closedUploadOnly,
+                      downloadOnly: scope.sourceTrafficSummary.downloadOnly,
+                      bidirectional: scope.sourceTrafficSummary.bidirectional,
+                      noTraffic: scope.sourceTrafficSummary.noTraffic,
+                      tcp: scope.sourceTrafficSummary.tcp,
+                      udp: scope.sourceTrafficSummary.udp,
+                      unknownTransport:
+                          scope.sourceTrafficSummary.unknownTransport,
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -563,11 +587,11 @@ class _DomainTroubleshootInsightPanel extends StatelessWidget {
     ];
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         color: background,
         border: Border.all(color: severityColor),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -592,6 +616,15 @@ class _DomainTroubleshootInsightPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(_domainInsightReason(t, insight)),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.fact_check_outlined, size: 18),
+              const SizedBox(width: 6),
+              Expanded(child: Text(t.routingExplanationEvidenceBoundary)),
+            ],
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -711,6 +744,8 @@ class _RuntimeObservationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final ruleDraft = draft;
+    final trafficShape = runtimeTrafficShape(observation);
+    final resolvedPathHops = runtimeResolvedPathHops(observation);
     final title = observation.host.isNotEmpty
         ? observation.host
         : observation.destination.isNotEmpty
@@ -718,6 +753,8 @@ class _RuntimeObservationTile extends StatelessWidget {
             : t.destination;
     final details = <String>[
       '${t.connectionState}: ${t.runtimeConnectionState(observation.state)}',
+      '${t.transportProtocol}: '
+          '${t.runtimeTransportProtocol(observation.network)}',
       if (observation.host.isNotEmpty) '${t.runtimeHost}: ${observation.host}',
       if (observation.destination.isNotEmpty)
         '${t.destination}: ${observation.destination}',
@@ -726,10 +763,19 @@ class _RuntimeObservationTile extends StatelessWidget {
         '${t.outbound}: ${observation.outbound}',
       if (observation.outboundType.isNotEmpty)
         '${t.outboundType}: ${observation.outboundType}',
-      if (observation.chain.isNotEmpty)
-        '${t.connectionChain}: ${observation.chain.join(' → ')}',
-      '${t.traffic}: ${formatByteCount(observation.uploadBytes)} / ${formatByteCount(observation.downloadBytes)}',
-      if (observation.reason.isNotEmpty) '${t.reason}: ${observation.reason}',
+      if (resolvedPathHops.isNotEmpty)
+        '${t.connectionChain}: ${resolvedPathHops.join(' → ')}',
+      '${t.traffic}: ${t.uploadTraffic} ${formatByteCount(observation.uploadBytes)} · '
+          '${t.downloadTraffic} ${formatByteCount(observation.downloadBytes)}',
+      if (trafficShape == RuntimeTrafficShape.uploadOnly)
+        '${t.trafficAssessment}: '
+            '${t.runtimeUploadOnlyAssessment(
+          active: observation.active,
+          suspect: observation.suspect,
+          network: observation.network,
+        )}',
+      if (observation.reason.isNotEmpty)
+        '${t.reason}: ${t.runtimeFailureReason(observation.reason)}',
       if (observation.lastEventAt > 0)
         '${t.observedAt}: ${formatUnixTimestampMinute(observation.lastEventAt)}',
     ];
@@ -856,7 +902,7 @@ class _MetricSampleTile extends StatelessWidget {
       if (sample.transferBytes > 0)
         '${t.traffic}: ${formatByteCount(sample.transferBytes)}',
       if (sample.failureReason.isNotEmpty)
-        '${t.reason}: ${sample.failureReason}',
+        '${t.reason}: ${t.runtimeFailureReason(sample.failureReason)}',
       if (sample.recordedAt > 0)
         '${t.observedAt}: ${formatUnixTimestampMinute(sample.recordedAt)}',
     ];
@@ -957,14 +1003,19 @@ List<String> _domainInsightEvidence(
   }
   final latestObservation =
       insight.observations.isEmpty ? null : insight.observations.first;
-  if (latestObservation != null && latestObservation.outbound.isNotEmpty) {
-    out.add(t.domainInsightRecentPath(latestObservation.outbound));
+  if (latestObservation != null &&
+      (latestObservation.rule.isNotEmpty ||
+          latestObservation.outbound.isNotEmpty ||
+          latestObservation.chain.isNotEmpty)) {
+    out.add(t.domainInsightActualRoute(
+      runtimeActualRouteEvidence(latestObservation),
+    ));
   }
   final failedSample = _firstFailedSample(insight.samples);
   if (failedSample != null) {
     out.add(t.domainInsightFailedSample(
       failedSample.path.label,
-      failedSample.failureReason,
+      t.runtimeFailureReason(failedSample.failureReason),
     ));
   }
   if (insight.caches.isNotEmpty) {
@@ -996,6 +1047,9 @@ List<String> _ruleExplanationEvidence(
   final selectedPath = explanation.selectedPath;
   if (selectedPath != null) {
     out.add('${t.selectedPath}: ${selectedPath.label}');
+    if (explanation.layer == RuleExplanationLayer.fixedOverlay) {
+      out.add(t.domainInsightFixedPathBoundary(selectedPath.label));
+    }
   }
   if (explanation.candidatePaths.length > 1) {
     out.add(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
@@ -23,7 +24,7 @@ String tunnelOutcomeLabel(
         hasProfile ? t.homeReady : t.connectionStopped,
       TunnelLifecycleStateView.awaitingAuthorization => t.waitingPermission,
       TunnelLifecycleStateView.starting => t.connecting,
-      TunnelLifecycleStateView.running => t.connectionProtected,
+      TunnelLifecycleStateView.running => t.connectionRunning,
       TunnelLifecycleStateView.stopping => t.disconnecting,
       TunnelLifecycleStateView.failed => t.connectionFailed,
     };
@@ -87,10 +88,13 @@ class TunnelStatusPanel extends StatelessWidget {
     );
     final color = _tunnelStatusColor(colors, summary.tone);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: NetPilotSpacing.sm,
+        vertical: NetPilotSpacing.xs,
+      ),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -170,10 +174,12 @@ class TunnelDiagnosticsMetrics extends StatelessWidget {
     super.key,
     required this.status,
     required this.hostDiagnostics,
+    this.profileName = '',
   });
 
   final TunnelStatusView status;
   final HostDiagnosticsView? hostDiagnostics;
+  final String profileName;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +187,7 @@ class TunnelDiagnosticsMetrics extends StatelessWidget {
     final items = tunnelDiagnosticMetrics(
       status: status,
       hostDiagnostics: hostDiagnostics,
+      profileName: profileName,
     )
         .map(
           (metric) => Metric(
@@ -227,10 +234,10 @@ class TunnelAttentionPanel extends StatelessWidget {
     final isError = model.tone == TunnelAttentionTone.error;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         color: isError ? colors.errorContainer : colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
         border: Border.all(
           color: isError ? colors.error : colors.outlineVariant,
         ),
@@ -343,10 +350,10 @@ class RuntimeAttentionPanel extends StatelessWidget {
     final action = _runtimeAttentionActionText(t, model.action);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         color: _runtimeAttentionColor(colors, model.tone),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
         border: Border.all(
           color: model.isSevere ? colors.error : colors.outlineVariant,
         ),

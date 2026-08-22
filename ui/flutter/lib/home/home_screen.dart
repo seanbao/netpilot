@@ -16,10 +16,12 @@ class HomeScreen extends StatefulWidget {
     super.key,
     this.bridge,
     this.controllerFactory,
+    this.enableDevelopmentSampleProfile = false,
   }) : assert((bridge == null) != (controllerFactory == null));
 
   final NetPilotBridge? bridge;
   final HomeControllerFactory? controllerFactory;
+  final bool enableDevelopmentSampleProfile;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -68,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final page = HomePagePresenter(
           controller: _controller,
           dialogs: HomeDialogs(context),
+          enableDevelopmentSampleProfile: widget.enableDevelopmentSampleProfile,
         ).build(context);
         return PopScope<void>(
           canPop: !state.route.isAdvanced,

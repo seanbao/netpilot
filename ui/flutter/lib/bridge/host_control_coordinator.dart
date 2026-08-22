@@ -505,36 +505,73 @@ final class HostControlCoordinator {
             code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
           );
         }
-        final settled = await _runMutation<HostTunnelCommandCommit>(
-          before: before,
-          resumeHandle: null,
-          requireCommitted: false,
-          invoke: (handle) => _client.stopTunnel(
+        late final HostCommandReceiptView command;
+        try {
+          final commit = await _client.stopTunnel(
             expectedTunnel: cursor,
             reason: reason,
             expectedHostStateVersion: before.hostStateVersion,
-            resumeHandle: handle,
-          ),
-          receipt: (commit) => commit.command,
-          observeInitial: (commit) {
-            _observeMutationProjection(
-              commit.command,
-              tunnel: commit.tunnel,
-            );
-          },
+          );
+          command = commit.command;
+          _observeMutationProjection(
+            commit.command,
+            tunnel: commit.tunnel,
+          );
+        } on NetPilotMutationPendingException catch (pending) {
+          command = await _awaitAccepted(
+            pending.handle,
+            requireCommittedTerminal: false,
+            allowUnknownNonterminal: true,
+          );
+        }
+        _requireHandleOperation(
+          command.handle,
+          common.Operation.OPERATION_STOP_TUNNEL,
         );
-        final stopped = settled.after.tunnel;
-        if (settled.command.state ==
-            common.MutationState.MUTATION_STATE_COMMITTED) {
+        if (command.state == common.MutationState.MUTATION_STATE_UNKNOWN) {
+          throw HostControlCommandTimeoutException(
+            handle: command.handle,
+            receipt: command,
+            message: 'StopTunnel durable admission remains unknown',
+          );
+        }
+        _requireNonUnknownState(command);
+        if (command.targetTunnel != cursor) {
+          throw const NetPilotControlV1Exception(
+            'StopTunnel durable admission changed its exact target session',
+          );
+        }
+        final after = await _readAuthorityForCommand(
+          command.handle,
+          context: 'StopTunnel durable admission',
+          receipt: command,
+        );
+        if (!after.hostStateVersion.covers(command.hostStateVersion)) {
+          throw HostControlCommandTimeoutException(
+            handle: command.handle,
+            receipt: command,
+            message:
+                'StopTunnel authority does not yet cover its durable receipt',
+          );
+        }
+        if (command.state == common.MutationState.MUTATION_STATE_COMMITTED) {
           _requireStoppedWitness(
-            stopped,
+            after.tunnel,
             expectedCursor: cursor,
-            command: settled.command,
+            command: command,
             allowIdempotent: before.tunnel.lifecycle.state ==
                 TunnelLifecycleStateView.stopped,
           );
         }
-        return settled;
+        // A RESERVED/RUNNING Stop is already the durable lifecycle winner. Do
+        // not retain the Flutter mutation lane while an uninterruptible native
+        // Start converges; the caller publishes `stopping` and status polling
+        // owns terminal reconciliation.
+        return HostControlMutationResult(
+          before: before,
+          after: after,
+          command: command,
+        );
       });
 
   Future<HostControlMutationResult> _resumeStopTunnelUnlocked(
@@ -906,6 +943,8 @@ final class HostControlCoordinator {
   Future<HostCommandReceiptView> _awaitAccepted(
     NetPilotMutationHandle handle, {
     HostCommandReceiptView? initial,
+    bool requireCommittedTerminal = true,
+    bool allowUnknownNonterminal = false,
   }) async {
     final deadline = _nowMs() + _commandDeadline.inMilliseconds;
     Object? lastTransientFailure;
@@ -939,8 +978,12 @@ final class HostControlCoordinator {
         }
         _observeCommand(observed);
         previous = observed;
-        _requireNonUnknownState(observed);
-        return observed.isTerminal ? _requireCommitted(observed) : observed;
+        if (!allowUnknownNonterminal) {
+          _requireNonUnknownState(observed);
+        }
+        return observed.isTerminal && requireCommittedTerminal
+            ? _requireCommitted(observed)
+            : observed;
       } on HostControlCommandTimeoutException {
         rethrow;
       } on NetPilotControlV1Exception catch (error) {

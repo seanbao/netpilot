@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import 'adaptive_routing_presentation.dart';
@@ -15,6 +16,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
     required this.runtimeConfig,
     required this.tunnelStatus,
     required this.busy,
+    this.smartRouting = true,
     this.advanced = false,
     this.onReviewMigration,
   });
@@ -22,6 +24,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
   final RuntimeConfigView? runtimeConfig;
   final TunnelStatusView tunnelStatus;
   final bool busy;
+  final bool smartRouting;
   final bool advanced;
   final VoidCallback? onReviewMigration;
 
@@ -31,6 +34,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
     final presentation = adaptiveRoutingPresentation(
       config: runtimeConfig,
       tunnelStatus: tunnelStatus,
+      dynamicRulesEnabled: smartRouting,
     );
     final title = adaptiveRoutingConclusionTitle(t, presentation.conclusion);
     final body = adaptiveRoutingConclusionBody(t, presentation.conclusion);
@@ -78,10 +82,11 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
                           .colorScheme
                           .secondaryContainer
                           .withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius:
+                          BorderRadius.circular(NetPilotRadii.control),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(NetPilotSpacing.md),
                       child: Wrap(
                         spacing: 12,
                         runSpacing: 8,
@@ -144,6 +149,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
 
   IconData _conclusionIcon(AdaptiveRoutingConclusion conclusion) =>
       switch (conclusion) {
+        AdaptiveRoutingConclusion.disabled => Icons.route_outlined,
         AdaptiveRoutingConclusion.unavailable => Icons.sync_problem,
         AdaptiveRoutingConclusion.inactive => Icons.route_outlined,
         AdaptiveRoutingConclusion.learning => Icons.radar,
@@ -162,6 +168,12 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    if (presentation.conclusion == AdaptiveRoutingConclusion.disabled) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Text(t.adaptiveRoutingDisabledBody),
+      );
+    }
     final policy = presentation.policy;
     final plan = presentation.routePlan;
     return Column(
@@ -242,10 +254,6 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
                 value: '${plan.generation}',
               ),
               _DetailChip(
-                label: t.networkContext,
-                value: plan.networkContextId ?? '—',
-              ),
-              _DetailChip(
                 label: t.validUntil,
                 value: _timeLabel(plan.validUntilUnixMs),
               ),
@@ -275,25 +283,28 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
   ) =>
       switch (value) {
         AdaptiveRouteConstraintClassView.fixed =>
-          t.isZh ? '按原配置或固定路径' : 'Profile or fixed path',
+          t.isZh ? '单一路径（原规则或固定规则）' : 'Single path (profile or fixed rule)',
         AdaptiveRouteConstraintClassView.adaptive =>
-          t.isZh ? '已选择规则' : 'Selected rule',
-        AdaptiveRouteConstraintClassView.fallback =>
-          t.isZh ? '最终兜底' : 'Final fallback',
+          t.isZh ? '候选规则允许的路径' : 'Paths allowed by a candidate rule',
+        AdaptiveRouteConstraintClassView.fallback => t.isZh
+            ? '最后 MATCH 兜底或未匹配流量'
+            : 'Final MATCH fallback or unmatched traffic',
         null => '—',
       };
 
   String _reasonLabel(AppStrings t, AdaptiveRoutePlanReasonView? value) =>
       switch (value) {
         AdaptiveRoutePlanReasonView.fixedPath => t.isZh ? '固定路径' : 'Fixed path',
-        AdaptiveRoutePlanReasonView.onlyEligiblePath =>
-          t.isZh ? '唯一可用路径' : 'Only eligible path',
+        AdaptiveRoutePlanReasonView.onlyEligiblePath => t.isZh
+            ? '唯一符合当前选择条件的路径'
+            : 'Only path eligible under current constraints',
         AdaptiveRoutePlanReasonView.highestWeightedScore =>
-          t.isZh ? '综合表现更合适' : 'Best weighted evidence',
+          t.isZh ? '当前证据评分最高' : 'Highest score from current evidence',
         AdaptiveRoutePlanReasonView.preferenceTieBreak =>
-          t.isZh ? '偏好顺序' : 'Preference order',
-        AdaptiveRoutePlanReasonView.previousPlanHysteresis =>
-          t.isZh ? '保持稳定，避免频繁切换' : 'Stability hysteresis',
+          t.isZh ? '评分相同时按偏好顺序选择' : 'Preference order broke a score tie',
+        AdaptiveRoutePlanReasonView.previousPlanHysteresis => t.isZh
+            ? '保留上一方案，避免频繁切换'
+            : 'Kept the previous plan to avoid frequent switching',
         null => '—',
       };
 

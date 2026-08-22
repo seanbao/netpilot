@@ -6,6 +6,7 @@ import 'status_classifier.dart';
 import 'system_diagnostics.dart';
 
 const diagnosticFlutterFrozenFrameThresholdMs = 700;
+const diagnosticDetachedStoppingThresholdSeconds = 120;
 
 enum DiagnosticSeverity { error, warning, ok, info }
 
@@ -27,8 +28,9 @@ class DiagnosticFinding {
 
 String diagnosticState(
   TunnelStatusView status,
-  PathProbeResultView? pathProbeResult,
-) {
+  PathProbeResultView? pathProbeResult, {
+  RuntimeConfigView? runtimeConfig,
+}) {
   final lifecycle = status.lifecycle;
   final runtime = status.runtime;
   final message = lifecycle.message;
@@ -67,14 +69,21 @@ String diagnosticState(
           return 'path_probe_partial_failure';
         }
         if (ok == pathProbeResults.length) {
-          // Mihomo's controller delay endpoint proves candidate outbound paths only. It does not
-          // traverse Android's app UID -> VpnService route -> TUN -> virtual DNS boundary, so it
-          // must never upgrade the whole device data plane to "ready".
-          return 'running_data_plane_unverified';
+          // A candidate probe alone does not cross the full App -> VPN -> TUN
+          // path. Only an exact-owner bidirectional connection can upgrade the
+          // data-plane status.
+          return _hasCurrentTunnelBidirectionalTraffic(
+            status,
+            runtimeConfig,
+          )
+              ? 'ready'
+              : 'running_data_plane_unverified';
         }
         return 'path_probe_partial_failure';
       }
-      return 'running_data_plane_unverified';
+      return _hasCurrentTunnelBidirectionalTraffic(status, runtimeConfig)
+          ? 'ready'
+          : 'running_data_plane_unverified';
     case TunnelLifecycleStateView.stopping:
       return 'stopping';
     case TunnelLifecycleStateView.failed:
@@ -93,6 +102,21 @@ String diagnosticState(
   }
 }
 
+bool _hasCurrentTunnelBidirectionalTraffic(
+  TunnelStatusView status,
+  RuntimeConfigView? runtimeConfig,
+) {
+  if (runtimeConfig == null) return false;
+  final scoped = scopeRuntimeEvidenceToCurrentTunnelSession(
+    config: runtimeConfig,
+    tunnelStatus: status,
+  );
+  return scoped.config.observations.any(
+    (observation) =>
+        observation.uploadBytes > 0 && observation.downloadBytes > 0,
+  );
+}
+
 List<DiagnosticFinding> diagnosticFindings({
   required AppStrings t,
   required ProfileView? profile,
@@ -108,7 +132,11 @@ List<DiagnosticFinding> diagnosticFindings({
   final findings = <DiagnosticFinding>[];
   final lifecycle = tunnelStatus.lifecycle;
   final runtime = tunnelStatus.runtime;
-  final state = diagnosticState(tunnelStatus, pathProbeResult);
+  final state = diagnosticState(
+    tunnelStatus,
+    pathProbeResult,
+    runtimeConfig: runtimeConfig,
+  );
   final action = t.diagnosticNextAction(
     state,
     message: lifecycle.message,
@@ -162,6 +190,17 @@ List<DiagnosticFinding> diagnosticFindings({
 
   final monitorConnected = runtime.monitor?.connectionState ==
       RuntimeMonitorConnectionStateView.connected;
+  final sessionUpdatedAt = lifecycle.sessionCursor?.updatedAt ?? 0;
+  final detachedStoppingAgeSeconds = nowSeconds > 0 && sessionUpdatedAt > 0
+      ? ((nowSeconds * 1000 - sessionUpdatedAt).clamp(0, 1 << 62) ~/ 1000)
+      : 0;
+  final stoppingOwnerDetached = lifecycle.state ==
+          TunnelLifecycleStateView.stopping &&
+      runtime.hostRuntimeActive == false &&
+      runtime.ingressActive == false &&
+      runtime.controlEndpointActive == false &&
+      runtime.nativeOwnerConfirmed == false &&
+      detachedStoppingAgeSeconds >= diagnosticDetachedStoppingThresholdSeconds;
   if (lifecycle.state == TunnelLifecycleStateView.running &&
       runtime.hostRuntimeActive == true &&
       runtime.ingressActive == true &&
@@ -172,6 +211,14 @@ List<DiagnosticFinding> diagnosticFindings({
       severity: DiagnosticSeverity.ok,
       title: t.diagnosticStatusCheck,
       detail: t.diagnosticStatusRunningOk,
+    ));
+  } else if (stoppingOwnerDetached) {
+    findings.add(DiagnosticFinding(
+      key: 'runtime_stopping_owner_detached',
+      severity: DiagnosticSeverity.error,
+      title: t.diagnosticStatusCheck,
+      detail: t.diagnosticStoppingOwnerDetached(detachedStoppingAgeSeconds),
+      action: t.diagnosticStoppingOwnerDetachedAction,
     ));
   } else {
     final severity = switch (lifecycle.state) {
@@ -438,7 +485,20 @@ List<DiagnosticFinding> diagnosticFindings({
         ));
       }
     }
-    final suspectCount = currentSessionConfig.suspectObservations.length;
+    final suspectObservations = currentSessionConfig.suspectObservations;
+    final suspectCount = suspectObservations.length;
+    final suspectTargets = suspectObservations
+        .map((observation) => observation.host.isNotEmpty
+            ? observation.host.toLowerCase()
+            : observation.destination.toLowerCase())
+        .where((target) => target.isNotEmpty)
+        .toSet();
+    final suspectTargetCount =
+        suspectTargets.isEmpty ? suspectCount : suspectTargets.length;
+    final suspectTcpCount = suspectObservations
+        .where((observation) => observation.network.toLowerCase() == 'tcp')
+        .length;
+    final suspectUnrecordedTransportCount = suspectCount - suspectTcpCount;
     final activeCount = currentSessionConfig.activeObservations.length;
     final failedSamples = currentSessionConfig.metricSamples
         .where((sample) => !sample.success || sample.failureReason.isNotEmpty)
@@ -446,9 +506,14 @@ List<DiagnosticFinding> diagnosticFindings({
     if (suspectCount > 0) {
       findings.add(DiagnosticFinding(
         key: 'runtime_suspect',
-        severity: DiagnosticSeverity.error,
+        severity: DiagnosticSeverity.warning,
         title: t.diagnosticRuntimeCheck,
-        detail: t.diagnosticRuntimeSuspect(suspectCount),
+        detail: t.diagnosticRuntimeSuspect(
+          suspectCount,
+          suspectTargetCount,
+          tcpCount: suspectTcpCount,
+          unrecordedTransportCount: suspectUnrecordedTransportCount,
+        ),
         action: t.diagnosticFilterSuspectAction,
       ));
     } else if (failedSamples > 0) {
@@ -501,60 +566,60 @@ String _runtimeEvidenceInsufficientDetail(
 }) {
   if (t.isZh) {
     if (!hasCurrentTunnelOwner) {
-      return '当前状态没有可核对的精确隧道 owner、会话游标和已应用产物；运行时记录保持未归属，不能据此判定本次 VPN 数据面正常。';
+      return '当前没有可确认的 VPN 会话标识，因此无法证明现有记录属于这次连接，也不能据此判定网络正常。';
     }
     if (!observationCoverage.isExactOwnerSnapshot ||
         !observationCoverage.exactOwnerRetainedWindowComplete) {
-      return '当前会话的运行时连接尚未完成精确 owner 快照分页，现有记录只是有界窗口，不能据此判定本次 VPN 数据面正常。';
+      return '本次 VPN 的连接记录尚未全部读取；当前只看到一部分数据，不能据此判定网络正常。';
     }
     if (!observationCoverage.retentionSaturationKnown) {
-      return '运行时连接的保留范围未知，不能确认当前结果覆盖了完整保留窗口，暂不能据此判定本次 VPN 数据面正常。';
+      return '无法确认连接记录是否完整保留；当前结果可能缺少较早记录，不能据此判定网络正常。';
     }
     if (observationCoverage.retentionSaturated) {
-      return '运行时连接保留窗口已达到容量上限；当前分页虽已读完保留数据，但更早记录可能已淘汰，不能据此判定完整会话正常。';
+      return '连接记录空间已满，较早记录可能已被移除；当前数据不能代表整个 VPN 会话。';
     }
     if (!metricSampleCoverage.isExactOwnerSnapshot ||
         !metricSampleCoverage.exactOwnerRetainedWindowComplete) {
-      return '当前会话的指标样本尚未完成精确 owner 快照分页，现有记录只是有界窗口，不能据此判定本次 VPN 数据面正常。';
+      return '本次 VPN 的测试样本尚未全部读取；当前只看到一部分数据，不能据此判定网络正常。';
     }
     if (!metricSampleCoverage.retentionSaturationKnown) {
-      return '指标样本的保留范围未知，不能确认当前结果覆盖了完整保留窗口，暂不能据此判定本次 VPN 数据面正常。';
+      return '无法确认测试样本是否完整保留；当前结果可能缺少较早样本，不能据此判定网络正常。';
     }
     if (metricSampleCoverage.retentionSaturated) {
-      return '指标样本保留窗口已达到容量上限；当前分页虽已读完保留数据，但更早样本可能已淘汰，不能据此判定完整会话正常。';
+      return '测试样本空间已满，较早样本可能已被移除；当前数据不能代表整个 VPN 会话。';
     }
     if (hasUnscopedRecords) {
-      return '现有运行时记录的 typed provenance 与当前隧道 owner、会话游标或已应用产物不完全一致；这些记录保持未归属，不能据此判定本次 VPN 数据面正常。';
+      return '部分运行记录来自另一次或无法确认的 VPN 会话，已排除；剩余证据不足以判定本次网络正常。';
     }
-    return '没有 provenance 与当前隧道 owner、会话游标和已应用产物完全一致的运行时记录，不能据此判定本次 VPN 数据面正常。';
+    return '没有找到能确认属于本次 VPN 会话的运行记录，因此暂不能判定网络正常。';
   }
   if (!hasCurrentTunnelOwner) {
-    return 'The current state has no exact tunnel owner, session cursor, and applied artifact to compare; runtime records remain unscoped and cannot prove this VPN data plane healthy.';
+    return 'No current VPN session identity can be confirmed, so existing records cannot be proven to belong to this connection or show that network access is healthy.';
   }
   if (!observationCoverage.isExactOwnerSnapshot ||
       !observationCoverage.exactOwnerRetainedWindowComplete) {
-    return 'Exact-owner runtime-observation pagination is incomplete; the bounded window cannot prove this VPN data plane healthy.';
+    return 'Connection records for this VPN have not been fully loaded. The partial data cannot prove healthy network access.';
   }
   if (!observationCoverage.retentionSaturationKnown) {
-    return 'Runtime-observation retention coverage is unknown, so the retained window cannot prove this VPN data plane healthy.';
+    return 'Connection-record retention is unknown. Earlier records may be missing, so the current result cannot prove healthy network access.';
   }
   if (observationCoverage.retentionSaturated) {
-    return 'The retained observation window is saturated. Its snapshot was drained, but older records may already be evicted, so it cannot prove full-session health.';
+    return 'Connection-record storage is full and older records may have been removed. Current data does not represent the whole VPN session.';
   }
   if (!metricSampleCoverage.isExactOwnerSnapshot ||
       !metricSampleCoverage.exactOwnerRetainedWindowComplete) {
-    return 'Exact-owner runtime metric-sample pagination is incomplete; the bounded window cannot prove this VPN data plane healthy.';
+    return 'Test samples for this VPN have not been fully loaded. The partial data cannot prove healthy network access.';
   }
   if (!metricSampleCoverage.retentionSaturationKnown) {
-    return 'Runtime metric-sample retention coverage is unknown, so the retained window cannot prove this VPN data plane healthy.';
+    return 'Test-sample retention is unknown. Earlier samples may be missing, so the current result cannot prove healthy network access.';
   }
   if (metricSampleCoverage.retentionSaturated) {
-    return 'The retained metric-sample window is saturated. Its snapshot was drained, but older records may already be evicted, so it cannot prove full-session health.';
+    return 'Test-sample storage is full and older samples may have been removed. Current data does not represent the whole VPN session.';
   }
   if (hasUnscopedRecords) {
-    return 'Existing runtime record provenance does not exactly match the current tunnel owner, session cursor, and applied artifact; those records remain unscoped and cannot prove this VPN data plane healthy.';
+    return 'Some records belong to another or unconfirmed VPN session and were excluded. The remaining evidence is insufficient to classify this connection as healthy.';
   }
-  return 'No runtime record provenance exactly matches the current tunnel owner, session cursor, and applied artifact, so this VPN data plane cannot be classified as healthy.';
+  return 'No runtime records can be confirmed as belonging to this VPN session, so network access cannot yet be classified as healthy.';
 }
 
 void _addUiDiagnosticFindings({

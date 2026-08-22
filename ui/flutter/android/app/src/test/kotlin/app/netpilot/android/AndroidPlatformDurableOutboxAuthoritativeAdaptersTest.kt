@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -177,6 +178,49 @@ class AndroidPlatformDurableOutboxAuthoritativeAdaptersTest {
         assertEquals(AndroidTunnelArtifactLifecyclePhase.Applying, claimed.authority.host.artifactLifecycle.phase)
         assertEquals(AndroidRuntimeApplyOutcome.pending(scenario.desired.descriptor.sourceStateVersion),
             claimed.authority.tunnelSession?.runtimeApply)
+    }
+
+    @Test
+    fun `production user Start process loss terminates stopped instead of replaying forever`() {
+        val scenario = unknownNativeStart()
+        val store = FakeStore(scenario.authority)
+        val scheduled = mutableListOf<AndroidPlatformStatePostCommitWorkTicket>()
+        val runtimeObserver = AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort {
+            AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
+                externalWitnessID = "native-ledger:user-start-process-lost",
+                detail = "native Start did not settle before its process was replaced",
+                expectedOwnerBefore = null,
+                desiredOwner = AndroidTunnelArtifactOwner(
+                    scenario.desired.cursor,
+                    scenario.desired.descriptor,
+                ),
+            )
+        }
+
+        val report = reconciler(
+            store = store,
+            ports = AndroidPlatformOutboxAuthoritativeObservationPorts.failClosed()
+                .withNativeRuntime(runtimeObserver),
+            scheduler = AndroidPlatformOutboxReconciliationPostCommitScheduler(scheduled::add),
+        ).reconcileOnce(NOW + 11)
+
+        val effect = store.current.effect(START_NATIVE_ID)
+        assertEquals(report.events.toString(), AndroidHostCommandEffectState.FailedTerminal, effect.state)
+        assertEquals(AndroidHostCommandEffectProofOutcome.FailedTerminal, effect.lastProof?.outcome)
+        assertEquals(
+            AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied,
+            effect.lastProof?.nativeOwnerObservation,
+        )
+        assertEquals(AndroidHostCommandState.RejectedTerminal, store.current.command().state)
+        assertEquals(AndroidTunnelArtifactLifecyclePhase.Stopped, store.current.host.artifactLifecycle.phase)
+        assertEquals(AndroidTunnelSessionPhase.Stopped, store.current.tunnelSession?.phase)
+        assertEquals(AndroidRuntimeApplyState.Failed, store.current.tunnelSession?.runtimeApply?.state)
+        assertFalse(store.current.tunnelSession?.runtimeApply?.recoveryRequired ?: true)
+        assertTrue(scheduled.isEmpty())
+        assertEquals(
+            listOf(AndroidPlatformOutboxReconciliationDisposition.ResolvedFailedTerminal),
+            report.events.map(AndroidPlatformOutboxReconciliationEvent::disposition),
+        )
     }
 
     @Test

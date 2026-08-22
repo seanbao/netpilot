@@ -213,6 +213,8 @@ void main() {
       ),
     );
 
+    await tester.tap(find.text('新建规则'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'example.com');
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pump();
@@ -262,11 +264,13 @@ void main() {
       ),
     );
 
+    await tester.tap(find.text('新建规则'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pump();
 
     expect(added, isNull);
-    expect(find.text('请填写匹配值。'), findsOneWidget);
+    expect(find.text('请填写这条规则的匹配内容。'), findsOneWidget);
   });
 
   testWidgets('RuntimeConfigPanel builds fixed path rules', (tester) async {
@@ -300,6 +304,8 @@ void main() {
       ),
     );
 
+    await tester.tap(find.text('新建规则'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('固定路径').first);
     await tester.pump();
     await tester.enterText(find.byType(TextField).last, 'example.org');

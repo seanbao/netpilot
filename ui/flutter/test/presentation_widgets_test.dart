@@ -35,9 +35,9 @@ void main() {
     );
 
     expect(find.text('Warnings'), findsOneWidget);
-    expect(find.text('warning-0'), findsOneWidget);
-    expect(find.text('warning-5'), findsOneWidget);
-    expect(find.text('warning-6'), findsNothing);
+    expect(find.text('配置检查提示：warning-0'), findsOneWidget);
+    expect(find.text('配置检查提示：warning-5'), findsOneWidget);
+    expect(find.text('配置检查提示：warning-6'), findsNothing);
   });
 
   testWidgets('NodeList renders imported node summaries', (tester) async {
@@ -57,7 +57,11 @@ void main() {
 
     expect(find.text('节点列表'), findsOneWidget);
     expect(find.text('node-a'), findsOneWidget);
-    expect(find.text('vless · hash-a'), findsOneWidget);
+    expect(
+      find.text('协议：vless · 地址指纹：hash-a'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('不显示真实服务器地址'), findsOneWidget);
   });
 
   testWidgets('ProfileArtifactPreviewPanel truncates large configs', (
@@ -97,17 +101,17 @@ void main() {
       ),
     );
 
-    expect(find.text('执行预览'), findsOneWidget);
-    expect(find.text('TUN 执行模式'), findsOneWidget);
-    expect(find.text('Host 外部 FD'), findsOneWidget);
-    expect(find.text('Mihomo 配置内置 TUN'), findsOneWidget);
-    expect(find.text('Host 自动路由'), findsOneWidget);
-    expect(find.text('Host 严格路由'), findsOneWidget);
-    expect(find.text('Mihomo 自动路由'), findsOneWidget);
-    expect(find.text('Mihomo 严格路由'), findsOneWidget);
-    expect(find.text('Mihomo 自动检测接口'), findsOneWidget);
-    expect(find.text('DNS 劫持'), findsOneWidget);
-    expect(find.text('mixed / 9000'), findsOneWidget);
+    expect(find.text('运行方式预览'), findsOneWidget);
+    expect(find.text('系统 VPN 接口由谁创建'), findsOneWidget);
+    expect(find.text('Android 创建并交给代理内核'), findsOneWidget);
+    expect(find.text('代理内核是否另建 VPN 接口'), findsOneWidget);
+    expect(find.text('Android 自动接管流量'), findsOneWidget);
+    expect(find.text('Android 严格路由'), findsOneWidget);
+    expect(find.text('代理内核是否再次接管路由'), findsOneWidget);
+    expect(find.text('代理内核严格路由'), findsOneWidget);
+    expect(find.text('代理内核自动选择出口网卡'), findsOneWidget);
+    expect(find.text('DNS 请求接管'), findsOneWidget);
+    expect(find.text('混合网络栈 / 9000 字节'), findsOneWidget);
     expect(find.text('DIRECT'), findsOneWidget);
     expect(find.text('5'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);

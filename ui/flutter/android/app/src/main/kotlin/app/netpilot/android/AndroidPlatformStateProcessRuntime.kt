@@ -432,12 +432,30 @@ internal class AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort(
                 externalWitnessID = result.externalWitnessID,
                 nativeRuntimeFence = result.commitFence,
             )
-        is AndroidPlatformNativeRuntimeProofObservation.RuntimeLost ->
-            AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost(
-                externalWitnessID = result.externalWitnessID,
-                detail = result.detail,
-                nativeRuntimeFence = result.commitFence,
-            )
+        is AndroidPlatformNativeRuntimeProofObservation.RuntimeLost -> {
+            if (
+                request.effect.kind == AndroidHostCommandEffectKind.StartNativeTunnel &&
+                request.effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel
+            ) {
+                // A user Start which consumed its entire process boundary is not
+                // safe or useful to replay automatically. The new process and
+                // exact empty-runtime fence prove that its desired owner is no
+                // longer applied; terminate it so the UI can retry explicitly.
+                AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal(
+                    externalWitnessID = result.externalWitnessID,
+                    detail = result.detail,
+                    nativeOwnerObservation =
+                        AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied,
+                    nativeRuntimeFence = result.commitFence,
+                )
+            } else {
+                AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost(
+                    externalWitnessID = result.externalWitnessID,
+                    detail = result.detail,
+                    nativeRuntimeFence = result.commitFence,
+                )
+            }
+        }
         is AndroidPlatformNativeRuntimeProofObservation.Unknown ->
             AndroidPlatformOutboxAuthoritativeObservation.StillUnknown(
                 externalWitnessID = result.externalWitnessID,

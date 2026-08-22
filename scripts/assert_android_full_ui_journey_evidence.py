@@ -107,7 +107,7 @@ BROWSER_CHOOSER_ACTION_LABEL_THEN_JUST_ONCE = "app_label_then_just_once"
 BROWSER_CHOOSER_PERSISTENCE_EXISTING_DEFAULT = "existing_default_unchanged"
 BROWSER_CHOOSER_PERSISTENCE_RESOLVER_UNCHANGED = "resolver_component_unchanged"
 BROWSER_CHOOSER_EVIDENCE_NONE = "none"
-FLUTTER_CANCEL_START_LABELS = frozenset(("取消启动", "Cancel start"))
+FLUTTER_CANCEL_START_LABELS = frozenset(("取消连接", "Cancel connection"))
 OBSERVATION_PROGRESS_NEW_IDENTITY = "new_identity"
 OBSERVATION_PROGRESS_EXISTING_IDENTITY_DOWNLOAD = (
     "existing_identity_download_progress"

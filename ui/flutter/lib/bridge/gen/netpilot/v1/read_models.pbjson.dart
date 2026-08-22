@@ -2745,6 +2745,7 @@ const RuntimeObservation$json = {
       '6': '.netpilot.v1.RuntimeEvidenceProvenance',
       '10': 'provenance'
     },
+    {'1': 'network', '3': 18, '4': 1, '5': 9, '10': 'network'},
   ],
 };
 
@@ -2760,7 +2761,8 @@ final $typed_data.Uint8List runtimeObservationDescriptor = $convert.base64Decode
     '5peF9zZWNvbmRzGA0gASgDUhNvYnNlcnZlZFVuaXhTZWNvbmRzEi4KE2Nsb3NlZF91bml4X3Nl'
     'Y29uZHMYDiABKANSEWNsb3NlZFVuaXhTZWNvbmRzEhgKB3N1c3BlY3QYDyABKAhSB3N1c3BlY3'
     'QSFgoGcmVhc29uGBAgASgJUgZyZWFzb24SRgoKcHJvdmVuYW5jZRgRIAEoCzImLm5ldHBpbG90'
-    'LnYxLlJ1bnRpbWVFdmlkZW5jZVByb3ZlbmFuY2VSCnByb3ZlbmFuY2U=');
+    'LnYxLlJ1bnRpbWVFdmlkZW5jZVByb3ZlbmFuY2VSCnByb3ZlbmFuY2USGAoHbmV0d29yaxgSIA'
+    'EoCVIHbmV0d29yaw==');
 
 @$core.Deprecated('Use metricSampleDescriptor instead')
 const MetricSample$json = {

@@ -49,6 +49,9 @@ RoutePlan 包含主路径、备用路径、选择原因、证据、网络上下�
 路径健康和排序变化通过轻量 RoutePlanSnapshot 发布，不因每次样本重建 TUN，也不完整 Reload
 Mihomo。
 
+关闭“允许 NetPilot 参与选路”后，App 会清除已安装的 RoutePlanSnapshot；后续连接只按导入 YAML
+执行。高级策略页会展示 YAML、显式规则、RoutePlan 和生效时机之间的关系。
+
 ### 失败切换有边界
 
 TCP 只允许在业务数据发送前尝试有限候选；发送后不换路重放。UDP 保持单 association，不复制
@@ -95,12 +98,18 @@ overlay 存在，不需要反复改写整份 YAML。
 | 选路 | CanonicalPolicySpec、RuleConstraint、PathHealth、RoutePlanSnapshot、有界 TCP fallback |
 | Android | `VpnService`、外部 TUN、前台服务、通知 Stop、Quick Settings、持久恢复 |
 | 诊断 | 运行总览、候选探测、近实时连接、问题筛选、规则建议、摘要/完整导出 |
+| 产品体验 | 单一品牌主题、语义状态反馈、设置内语言切换、紧凑屏与放大字体适配 |
 | 隐私 | App 私有存储、敏感输出保护、私有真机 YAML 外置、生产 APK fixture 禁入 |
 | 国际化 | 中文和英文界面 |
 
 完整状态见[产品能力](docs/product-capabilities.md)和[当前能力审计](docs/current-capability-audit.md)。
 
 ## 产品体验
+
+界面始终使用单一 NetPilot 品牌主题，不提供白天/黑夜、跟随系统明暗或手动主题切换。颜色、图标与
+文字共同表达运行状态。品牌视觉以橄榄绿建立层级，青柠色用于健康运行和选中状态，
+其余表面使用暖白与低对比中性色，不使用大面积黑色容器。语言只在设置中切换，避免同一全局设置
+出现多个入口。开发测试可显式注入示例 Profile，但生产入口不会向用户提供虚假的默认配置。
 
 ### 首页
 

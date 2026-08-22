@@ -55,6 +55,10 @@ The UI distinguishes desired policy, applied state, and actual connection result
 Path-health and ranking changes publish a lightweight RoutePlanSnapshot. They do not rebuild the
 TUN or fully reload Mihomo for every sample.
 
+Turning off “Allow NetPilot routing” clears the installed RoutePlanSnapshot, so subsequent
+connections follow imported YAML only. Advanced policy details show how YAML, explicit rules,
+RoutePlan, and apply timing relate.
+
 ### Bounded fallback
 
 TCP may try a bounded set of alternatives only before application bytes are sent. It never switches
@@ -106,6 +110,7 @@ lawful authorization for the profile and target network.
 | Routing | CanonicalPolicySpec, RuleConstraint, PathHealth, RoutePlanSnapshot, and bounded TCP fallback |
 | Android | `VpnService`, external TUN, foreground service, notification Stop, Quick Settings, and recovery |
 | Diagnostics | Runtime overview, probes, near-real-time connections, filtering, suggestions, and exports |
+| Product experience | One brand theme, semantic status feedback, language in Settings, compact-screen and large-text support |
 | Privacy | App-private storage, sensitive-output protection, external private test input, and APK checks |
 | Localization | Chinese and English UI |
 
@@ -113,6 +118,14 @@ See [Product capabilities](docs/product-capabilities.md) and the
 [current capability audit](docs/current-capability-audit.md) for the detailed status.
 
 ## Product experience
+
+The UI always uses one NetPilot brand theme. It does not offer day/night, follow-system, or manual
+theme switching. Olive establishes hierarchy; lime marks healthy runtime state and selection,
+while warm-white and low-contrast neutrals carry ordinary surfaces without large black containers.
+Color, iconography, and text jointly communicate runtime state; language is changed only in
+Settings so one global preference does not have duplicate entry points. Development tests may
+explicitly inject a sample Profile, but the production entry point never presents a fake default
+configuration.
 
 ### Home
 

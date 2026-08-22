@@ -44,7 +44,7 @@ void main() {
     expect(find.text('https://www.google.com'), findsOneWidget);
     expect(find.text('期望状态码: 200-599'), findsOneWidget);
     expect(find.text('已写入样本: 2'), findsOneWidget);
-    expect(find.text('路由已重载'), findsOneWidget);
+    expect(find.text('运行配置已更新，将用于后续新连接'), findsOneWidget);
     expect(find.text('路径来源: 运行策略'), findsOneWidget);
     expect(find.text('DIRECT'), findsOneWidget);
     expect(find.text('Proxy'), findsWidgets);

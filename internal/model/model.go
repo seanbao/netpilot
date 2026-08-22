@@ -423,6 +423,7 @@ type RuntimeObservation struct {
 	ProfileID     string                     `json:"profile_id,omitempty"`
 	Provenance    *RuntimeEvidenceProvenance `json:"provenance,omitempty"`
 	State         string                     `json:"state,omitempty"`
+	Network       string                     `json:"network,omitempty"`
 	Host          string                     `json:"host,omitempty"`
 	Destination   string                     `json:"destination,omitempty"`
 	Rule          string                     `json:"rule,omitempty"`

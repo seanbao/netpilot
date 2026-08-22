@@ -381,6 +381,10 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
     @Test
     fun `native authoritative adapter preserves kind evidence and every narrow disposition`() {
         val start = request(AndroidHostCommandEffectKind.StartNativeTunnel)
+        val restoreStart = request(
+            AndroidHostCommandEffectKind.StartNativeTunnel,
+            operation = AndroidHostCommandOperation.RestoreNativeRuntime,
+        )
         val cleanup = request(AndroidHostCommandEffectKind.CleanupSupersededTunnel)
         val owner = AndroidTunnelArtifactOwner(DESIRED, ARTIFACT)
 
@@ -427,6 +431,15 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
                 desiredOwner = owner,
             ),
         )
+        val recoverableRuntimeLost = map(
+            restoreStart,
+            AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
+                externalWitnessID = "native-proof:restore-runtime-lost",
+                detail = "background restore process disappeared",
+                expectedOwnerBefore = null,
+                desiredOwner = owner,
+            ),
+        )
         val unknown = map(
             start,
             AndroidPlatformNativeRuntimeProofObservation.Unknown(
@@ -441,7 +454,15 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         assertEquals(null, appliedCleanup.desiredArtifact)
         assertTrue(failed is AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal)
         assertTrue(notObserved is AndroidPlatformOutboxAuthoritativeObservation.NotApplied)
-        assertTrue(runtimeLost is AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost)
+        val failedStart = runtimeLost as AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal
+        assertEquals(
+            AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied,
+            failedStart.nativeOwnerObservation,
+        )
+        assertEquals("native process disappeared", failedStart.detail)
+        assertTrue(
+            recoverableRuntimeLost is AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost,
+        )
         assertTrue(unknown is AndroidPlatformOutboxAuthoritativeObservation.StillUnknown)
     }
 
@@ -477,10 +498,13 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
 
     private fun request(
         kind: AndroidHostCommandEffectKind,
+        operation: AndroidHostCommandOperation? = null,
     ): AndroidPlatformOutboxObservationRequest {
         val commandRef = AndroidHostCommandRef(
             logicalID = "m1:${NOW - 10}:${NOW + 10_000}:${"1".repeat(32)}",
-            operation = if (kind == AndroidHostCommandEffectKind.CleanupSupersededTunnel) {
+            operation = operation ?: if (
+                kind == AndroidHostCommandEffectKind.CleanupSupersededTunnel
+            ) {
                 AndroidHostCommandOperation.StopTunnel
             } else {
                 AndroidHostCommandOperation.StartTunnel

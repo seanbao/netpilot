@@ -628,6 +628,7 @@ func normalizeRuntimeObservation(
 	}
 	for _, value := range []string{
 		observation.State,
+		observation.Network,
 		observation.Host,
 		observation.Destination,
 		observation.Rule,
@@ -649,6 +650,12 @@ func normalizeRuntimeObservation(
 	}
 	observation.ProfileID = profileID
 	observation.State = strings.ToLower(observation.State)
+	observation.Network = strings.ToLower(observation.Network)
+	switch observation.Network {
+	case "", "tcp", "udp":
+	default:
+		return model.RuntimeObservation{}, false
+	}
 	if observation.State == "" {
 		observation.State = "closed"
 	}
@@ -684,6 +691,7 @@ func normalizeRuntimeObservation(
 func runtimeObservationRegresses(previous model.RuntimeObservation, next model.RuntimeObservation) bool {
 	return runtimeObservationLifecycleRank(next.State) < runtimeObservationLifecycleRank(previous.State) ||
 		(previous.CreatedAt != 0 && next.CreatedAt != 0 && next.CreatedAt != previous.CreatedAt) ||
+		(previous.Network != "" && next.Network != previous.Network) ||
 		next.ObservedAt < previous.ObservedAt ||
 		(previous.State == "closed" && next.State == "closed" &&
 			previous.ClosedAt != 0 && next.ClosedAt != 0 && next.ClosedAt < previous.ClosedAt) ||
@@ -730,6 +738,9 @@ func mergeRuntimeObservation(previous model.RuntimeObservation, next model.Runti
 	}
 	if next.State == "" {
 		next.State = previous.State
+	}
+	if next.Network == "" {
+		next.Network = previous.Network
 	}
 	if next.Host == "" {
 		next.Host = previous.Host

@@ -331,6 +331,7 @@ class ProfileArtifactPreviewView {
     required this.sourceStateVersion,
     required this.validUntilUnixSeconds,
     required this.result,
+    this.routingPolicyImpact,
   });
 
   final ProfileContentDescriptorView contentDescriptor;
@@ -338,6 +339,7 @@ class ProfileArtifactPreviewView {
   final CoreStateVersionView sourceStateVersion;
   final int validUntilUnixSeconds;
   final CompileResultView result;
+  final RoutingPolicyImpactView? routingPolicyImpact;
 }
 
 class PickedProfileView {

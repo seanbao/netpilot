@@ -98,7 +98,7 @@ def valid_bundles() -> list[tuple[str, list[tuple[str, str]]]]:
         elif stage == "vpn_consent_waiting_flutter_cancel_available":
             values = _awaiting("3", 3) | {
                 "cancel_semantics_id": "netpilot.stop_tunnel",
-                "cancel_label": "取消启动",
+                "cancel_label": "取消连接",
                 "cancel_action_clickable": "true",
                 "framework_vpn_consent_pending": "true",
                 "flutter_cancel_window_active": "false",

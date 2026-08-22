@@ -64,6 +64,33 @@ void main() {
     );
   });
 
+  test('master switch off suppresses an otherwise installed RoutePlan', () {
+    final disabled = adaptiveRoutingPresentation(
+      config: _runtimeConfig(),
+      tunnelStatus: _status(
+        TunnelLifecycleStateView.running,
+        monitor: RuntimeMonitorStatusView(
+          connectionState: RuntimeMonitorConnectionStateView.connected,
+          adaptiveRoutePlanRefreshState:
+              AdaptiveRoutePlanRefreshStateView.ready,
+          adaptiveRoutePlan: _routePlan(),
+        ),
+      ),
+      dynamicRulesEnabled: false,
+      nowUnixMs: 1000,
+    );
+
+    expect(disabled.conclusion, AdaptiveRoutingConclusion.disabled);
+    expect(disabled.desiredMatchesInstalled, isFalse);
+    expect(
+      adaptiveRoutingRouteSummary(
+        const AppStrings(AppLanguage.zh),
+        disabled,
+      ),
+      isNull,
+    );
+  });
+
   test('fallback, no-path, refresh failure and stale owner stay distinct', () {
     final config = _runtimeConfig();
     final fallback = adaptiveRoutingPresentation(
@@ -96,7 +123,7 @@ void main() {
         const AppStrings(AppLanguage.zh),
         fallback,
       )?.reasonLine,
-      '最近一次新连接：直连已接管',
+      '最近一次新连接：已改用 直连',
     );
 
     final noPath = adaptiveRoutingPresentation(

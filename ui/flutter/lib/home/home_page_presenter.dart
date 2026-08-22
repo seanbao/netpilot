@@ -17,10 +17,12 @@ class HomePagePresenter {
   const HomePagePresenter({
     required this.controller,
     required this.dialogs,
+    this.enableDevelopmentSampleProfile = false,
   });
 
   final HomeController controller;
   final HomeDialogs dialogs;
+  final bool enableDevelopmentSampleProfile;
 
   Widget build(BuildContext context) {
     final state = controller.state;
@@ -57,6 +59,7 @@ class HomePagePresenter {
         policyCatalogError: state.policyCatalogError,
         tunnelStatus: state.tunnelStatus,
         notificationPermission: state.notificationPermission,
+        smartRouting: state.smartRouting,
         profileHydration: state.profileHydration,
         busy: interactionsBlocked,
         stopInProgress: state.tunnelStopInProgress,
@@ -122,13 +125,26 @@ class HomePagePresenter {
           ),
           onClearCacheSource: controller.clearDecisionCacheEntry,
           onPickFile: () => pickFile(HomeRoute.advancedProfiles),
-          onLoadSample: controller.loadSampleProfile,
+          onLoadSample: enableDevelopmentSampleProfile
+              ? controller.loadSampleProfile
+              : null,
           onSave: () => state.profileEditor.canImportAsNew
               ? controller.importProfile(
                   confirmPreview: dialogs.confirmProfileImport,
                   tabIndexAfterImport: HomeRoute.advancedProfiles.index,
                 )
-              : controller.saveProfileChanges(),
+              : controller.saveProfileChanges(
+                  reviewImpact: (
+                    preview,
+                    currentPolicy,
+                    tunnelStatus,
+                  ) =>
+                      dialogs.reviewProfileSaveImpact(
+                    preview: preview,
+                    currentPolicy: currentPolicy,
+                    tunnelStatus: tunnelStatus,
+                  ),
+                ),
           onDiscard: controller.discardProfileChanges,
           onPreview: controller.previewProfileArtifact,
           onRetryProfileHydration: controller.retryProfileHydration,

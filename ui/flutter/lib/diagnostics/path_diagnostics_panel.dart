@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../widgets/tunnel_presentation.dart';
@@ -9,6 +10,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
   const PathDiagnosticsPanel({
     super.key,
     required this.profile,
+    this.runtimeConfig,
     required this.busy,
     this.stopInProgress = false,
     this.failureResolutionInProgress = false,
@@ -28,6 +30,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
   });
 
   final ProfileView? profile;
+  final RuntimeConfigView? runtimeConfig;
   final bool busy;
   final bool stopInProgress;
   final bool failureResolutionInProgress;
@@ -50,6 +53,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
     final t = context.t;
     final panel = pathDiagnosticsPanelModel(
       profile: profile,
+      runtimeConfig: runtimeConfig,
       busy: busy,
       stopInProgress: stopInProgress,
       failureResolutionInProgress: failureResolutionInProgress,
@@ -61,7 +65,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -140,6 +144,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 TunnelDiagnosticsMetrics(
                   status: tunnelStatus,
                   hostDiagnostics: hostDiagnostics,
+                  profileName: profile?.sourceName ?? '',
                 ),
               ],
               const SizedBox(height: 8),
@@ -249,10 +254,10 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 const SizedBox(height: 8),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(NetPilotSpacing.sm),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(NetPilotRadii.control),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,

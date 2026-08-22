@@ -53,10 +53,120 @@ class AppStrings {
   bool get isZh => language == AppLanguage.zh;
 
   String get languageName => isZh ? '中文' : 'English';
+  String get languageSetting => isZh ? '语言' : 'Language';
   String get switchLanguage => isZh ? 'Switch to English' : '切换到中文';
   String get settings => isZh ? '设置' : 'Settings';
   String get closeSettings => isZh ? '关闭设置' : 'Close settings';
+  String get closeStrategy => isZh ? '关闭策略选择' : 'Close strategy chooser';
+  String get helpCenter => isZh ? '使用帮助' : 'Help';
+  String get helpCenterSummary => isZh
+      ? '在 App 内了解当前状态、选路边界和高级功能'
+      : 'Understand status, routing boundaries, and advanced features in the app';
+  String get closeHelp => isZh ? '关闭帮助' : 'Close help';
+  String get helpGettingStarted => isZh ? '开始使用' : 'Getting started';
+  String get helpGettingStartedSummary => isZh
+      ? '从导入配置到验证实际访问'
+      : 'From importing a profile to verifying real traffic';
+  String get helpStepImport => isZh
+      ? '选择本地 Clash/mihomo YAML。NetPilot 会先预览内容，确认后才保存，不会改写原文件。'
+      : 'Choose a local Clash/mihomo YAML. NetPilot previews it before saving and never rewrites the source file.';
+  String get helpStepChooseStrategy => isZh
+      ? '在首页选择适合任务的内置策略；不确定时保留“智能均衡”，高级参数通常无需修改。'
+      : 'Choose a built-in strategy on Home. Keep Smart balanced when unsure; advanced parameters usually need no changes.';
+  String get helpStepStart => isZh
+      ? '点击连接，并在 Android 系统弹窗中确认 VPN。等待首页显示最终状态后再判断结果。'
+      : 'Connect and approve the Android VPN dialog. Wait for the final Home status before judging the result.';
+  String get helpStepVerify => isZh
+      ? '打开实际需要访问的网站或 App 验证流量；如果失败，进入“高级 > 诊断”复现、刷新并探测目标。'
+      : 'Open the site or app you actually need. If it fails, use Advanced > Diagnostics to reproduce, refresh, and probe the target.';
+  String get helpUnderstandStatus => isZh ? '看懂当前状态' : 'Understand status';
+  String get helpUnderstandStatusSummary => isZh
+      ? '区分 VPN 资源、配置预估与真实连接证据'
+      : 'Distinguish VPN resources, configuration estimates, and real evidence';
+  String get helpStatusAuthority => isZh
+      ? '首页连接状态来自 Android 实际持有的 VPN 资源；配置、策略和规则来自本机已确认的最新记录。页面不会把未知状态猜成成功。'
+      : 'Home connection status comes from Android VPN resources. Profiles, policies, and rules come from the latest confirmed local records; unknown state is never guessed as success.';
+  String get helpStatusRuntimeBoundary => isZh
+      ? '“连接运行中”只表示 Android VPN 接口和本机代理内核已启动，不保证每个网站、节点或 DNS 请求都能成功。'
+      : '“Connection running” means the Android VPN interface and local proxy engine are ready. It does not guarantee every site, node, or DNS request works.';
+  String get helpStatusEvidenceBoundary => isZh
+      ? '规则层级可以在连接前预估；只有实际连接产生的匹配规则、出口和链路才是运行证据。未知或过期状态会明确标记，不由界面猜测。'
+      : 'Rule layers can be estimated before a connection. Only matched rules, outbounds, and chains from actual connections are runtime evidence. Unknown or stale state is labeled rather than guessed.';
+  String get helpRoutingAndYaml =>
+      isZh ? 'YAML 与 NetPilot 选路' : 'YAML and NetPilot routing';
+  String get helpRoutingAndYamlSummary => isZh
+      ? '了解哪些流量保持原路径，哪些流量允许自动选择'
+      : 'See which traffic keeps its original path and which may adapt';
+  String get helpRoutingYaml => isZh
+      ? '节点、代理组、DNS 和原始静态规则仍由导入配置提供；NetPilot 不修改源文件。'
+      : 'Nodes, proxy groups, DNS, and original static rules still come from the imported profile. NetPilot does not modify the source.';
+  String get helpRoutingRules => isZh
+      ? '你明确创建的固定或候选规则可以排在 YAML 规则之前；未命中的流量继续交给原 YAML。'
+      : 'Explicit fixed or candidate rules you create may run before YAML rules. Unmatched traffic continues through the original YAML.';
+  String get helpRoutingPlan => isZh
+      ? '选路方案只会在候选规则、最后 MATCH 兜底或未匹配流量允许的路径中选择，不能使用 YAML 中不存在的节点。'
+      : 'A routing plan chooses only among paths allowed by candidate rules, the final MATCH fallback, or unmatched traffic. It cannot use nodes absent from YAML.';
+  String get helpRoutingTiming => isZh
+      ? '路径顺序变化通常不会中断 VPN；新增或修改规则时可能重新载入运行配置。两者都只影响之后建立的新连接。'
+      : 'Path-order changes normally do not interrupt the VPN. Adding or editing rules may reload the runtime configuration. Both affect only subsequent connections.';
+  String get helpStrategiesAndRules => isZh ? '策略与规则' : 'Strategies and rules';
+  String get helpStrategiesAndRulesSummary => isZh
+      ? '选择内置策略，并在必要时使用高级规则'
+      : 'Choose a built-in strategy and use advanced rules when needed';
+  String get helpStrategies => isZh
+      ? '策略决定允许路径、优先方向和失败回退方式。TCP 只会在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。首页内置策略适合常见任务；单独编辑高级参数后会进入自定义策略。'
+      : 'A strategy controls allowed paths, preference, and failure fallback. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams. Home presets cover common tasks; editing advanced parameters creates a custom strategy.';
+  String get helpFixedRule => isZh
+      ? '固定规则命中后只允许指定路径，适合必须直连或必须走某个出口的目标。该路径不可用时不会自动越界。'
+      : 'A fixed rule allows only one specified path. Use it when a target must be direct or use a particular outbound; failure does not permit an out-of-scope path.';
+  String get helpCandidateRule => isZh
+      ? '候选规则限定一组允许路径，并可让选路方案在其中排序，适合需要在多个已授权出口之间选择的目标。'
+      : 'A candidate rule limits routing to an allowed set and lets RoutePlan rank within it. Use it to choose among several authorized outbounds.';
+  String get helpExpertParameters => isZh
+      ? '连接日志、失败阈值和探测参数属于专家设置。除非正在定位具体问题，否则保留默认值。'
+      : 'Connection logging, failure thresholds, and probe settings are expert controls. Keep defaults unless diagnosing a specific issue.';
+  String get helpDiagnosticsAndRecovery =>
+      isZh ? '诊断与恢复' : 'Diagnostics and recovery';
+  String get helpDiagnosticsAndRecoverySummary => isZh
+      ? '从复现问题到验证恢复结果'
+      : 'From reproducing a problem to verifying recovery';
+  String get helpDiagnosticsReproduce => isZh
+      ? '保持当前配置和网络环境，重新访问失败目标，让 NetPilot 记录实际连接。'
+      : 'Keep the current profile and network, then access the failing target again so NetPilot can record the connection.';
+  String get helpDiagnosticsRefresh => isZh
+      ? '刷新运行数据，先看错误和警告，再展开连接证据；不要只依据配置预估判断实际出口。'
+      : 'Refresh runtime data, review errors and warnings, then inspect connection evidence. Do not infer the actual outbound from a configuration estimate alone.';
+  String get helpDiagnosticsProbe => isZh
+      ? '对同一个 URL 探测允许的候选路径，比较哪些路径可达；探测结果不能替代真实业务访问。'
+      : 'Probe allowed paths for the same URL to compare reachability. Probe results do not replace real application traffic.';
+  String get helpDiagnosticsExport => isZh
+      ? '仍无法判断时导出诊断。先用摘要；完整证据可能包含敏感上下文，分享前检查接收方。'
+      : 'Export diagnostics if the cause remains unclear. Start with the summary; full evidence may contain sensitive context, so verify the recipient.';
+  String get helpGlossary => isZh ? '术语表' : 'Glossary';
+  String get helpGlossarySummary =>
+      isZh ? '快速理解页面中的技术名词' : 'Quick definitions for technical terms in the UI';
+  String get helpGlossaryProfile => isZh
+      ? '保存在 NetPilot 中的一份已校验配置及其身份；通常来源于一个 YAML 文件。'
+      : 'A validated configuration and identity saved in NetPilot, usually imported from a YAML file.';
+  String get helpGlossaryYaml => isZh
+      ? '包含节点、代理组、DNS 和静态规则的原始配置格式，是运行配置的基础。'
+      : 'The source format containing nodes, proxy groups, DNS, and static rules; it is the base runtime configuration.';
+  String get helpGlossaryMihomo => isZh
+      ? '实际执行代理、DNS 和规则匹配的数据平面内核。'
+      : 'The data-plane engine that executes proxying, DNS, and rule matching.';
+  String get helpGlossaryTun => isZh
+      ? 'Android VPN 接管设备流量所使用的虚拟网络接口。'
+      : 'The virtual network interface used by Android VPN to capture device traffic.';
+  String get helpGlossaryRoutePlan => isZh
+      ? 'NetPilot 为允许范围内的后续新连接发布的轻量主、备用路径方案。'
+      : 'A lightweight primary and backup path plan published by NetPilot for subsequent connections within an allowed scope.';
+  String get helpNewConnection => isZh ? '新连接' : 'New connection';
+  String get helpGlossaryNewConnection => isZh
+      ? '修改生效后重新建立的 TCP、UDP 或应用会话；已经建立的连接通常不会被迁移。'
+      : 'A TCP, UDP, or application session established after a change. Existing connections are normally not migrated.';
   String get quickSettings => isZh ? '快捷设置' : 'Quick Settings';
+  String get quickSettingsSummary =>
+      isZh ? '从系统下拉面板启停连接' : 'Start or stop from the system shade';
   String get quickSettingsHintTitle =>
       isZh ? '以后可从系统下拉启停' : 'Connect from the system shade next time';
   String get quickSettingsHintBody => isZh
@@ -74,6 +184,9 @@ class AppStrings {
       ? '磁贴与 App 共用同一连接状态。这里记录“你已看过说明”，不代表系统已经确认磁贴位置。'
       : 'The tile and app share one connection state. Acknowledging this guide does not mean Android has confirmed where the tile is placed.';
   String get privacyAndData => isZh ? '数据与隐私' : 'Data and privacy';
+  String get privacySummary => isZh
+      ? '了解本地存储、远程访问与导出边界'
+      : 'Review local storage, remote access, and export boundaries';
   String get privacyLocalStorage => isZh
       ? '配置、规则和运行记录默认写入 App 私有存储。'
       : 'Profiles, rules, and runtime records are written to app-private storage by default.';
@@ -81,9 +194,11 @@ class AppStrings {
       ? '实际流量、DNS、配置中的远程规则来源、路径探测和你主动导出的诊断文件，可能访问远程端点或离开设备。'
       : 'Traffic, DNS, remote rule sources in a profile, path probes, and diagnostics you explicitly export may reach remote endpoints or leave the device.';
   String get privacyRedactionBoundary => isZh
-      ? '普通界面和诊断摘要不展示节点密钥、订阅凭据或逐条域名；脱敏不等于匿名化。'
-      : 'Ordinary screens and diagnostic summaries omit node secrets, subscription credentials, and per-record domains. Redaction is not anonymization.';
+      ? '原始 YAML 展开后可能显示节点密钥或订阅凭据；高级诊断页面和完整诊断导出可能显示逐条域名、目标地址与路由证据。摘要导出不含这些逐条连接字段；脱敏不等于匿名化。'
+      : 'Expanded raw YAML may reveal node secrets or subscription credentials. Advanced diagnostics and full exports may show per-record domains, target addresses, and routing evidence. Summary exports omit those connection-level fields. Redaction is not anonymization.';
   String get diagnosticsData => isZh ? '诊断数据' : 'Diagnostic data';
+  String get diagnosticsDataSummary =>
+      isZh ? '导出或清理本机诊断记录' : 'Export or clear local diagnostic records';
   String get diagnosticsDataSettingsBody => isZh
       ? '可在“高级 > 诊断”选择摘要或完整连接证据、导出报告，并清除本机保留的诊断数据。'
       : 'In Advanced > Diagnostics, choose summary or full connection evidence, export a report, or clear retained diagnostics.';
@@ -100,8 +215,8 @@ class AppStrings {
       ? 'NetPilot 目前处于预览发布阶段，测试覆盖仍不全面。请勿用于关键生产网络；升级前请备份配置，并以实际访问结果为准。'
       : 'NetPilot is a preview release with incomplete test coverage. Do not use it on critical production networks; back up profiles before upgrades and verify with real traffic.';
   String get productAdvantage => isZh
-      ? 'NetPilot 保留原配置的静态规则，并在明确边界内为后续新连接提供可解释的本地选路、快速回退和诊断。'
-      : 'NetPilot preserves static profile rules and adds explainable local routing, bounded fallback, and diagnostics for new connections within explicit boundaries.';
+      ? 'NetPilot 保留原配置的静态规则，并在明确边界内为后续新连接提供可解释的本地选路、有限 TCP 建连回退和诊断。'
+      : 'NetPilot preserves static profile rules and adds explainable local routing, bounded TCP connect fallback, and diagnostics for new connections within explicit boundaries.';
   String get productBoundary => isZh
       ? 'NetPilot 不提供节点、订阅市场或代理服务；它管理你已有的有效配置。'
       : 'NetPilot does not provide nodes, a subscription marketplace, or a proxy service. It manages a valid profile you already have.';
@@ -114,10 +229,10 @@ class AppStrings {
   String get home => isZh ? '首页' : 'Home';
   String get advanced => isZh ? '高级' : 'Advanced';
   String get advancedWorkspace => isZh ? '高级工作区' : 'Advanced workspace';
-  String get profiles => isZh ? 'Profile' : 'Profiles';
+  String get profiles => isZh ? '配置' : 'Profiles';
   String get policyAndPaths => isZh ? '策略与路径' : 'Policy & paths';
   String get policy => isZh ? '策略' : 'Policy';
-  String get connectionProtected => isZh ? '连接已保护' : 'Connection protected';
+  String get connectionRunning => isZh ? '连接运行中' : 'Connection running';
   String get connectionStopped => isZh ? '尚未连接' : 'Not connected';
   String get homeReady => isZh ? '已准备' : 'Ready';
   String get connectionFailed => isZh ? '连接需要处理' : 'Connection needs attention';
@@ -138,6 +253,74 @@ class AppStrings {
   String get simpleHealthError => isZh
       ? '连接出现问题；可重试或进入高级诊断'
       : 'Connection problem; retry or open Advanced diagnostics';
+  String get whyThisStatus => isZh ? '为什么是这个状态？' : 'Why this status?';
+  String get currentStatusExplanation =>
+      isZh ? '当前状态说明' : 'Current status explained';
+  String get currentStatusExplanationSummary => isZh
+      ? '结论、判断依据、选路范围和下一步都来自本机刚确认的状态。'
+      : 'The conclusion, evidence, routing scope, and next step come from the current authoritative snapshot.';
+  String get closeStatusExplanation =>
+      isZh ? '关闭状态说明' : 'Close status explanation';
+  String get statusConclusion => isZh ? '当前结论' : 'Conclusion';
+  String get statusEvidence => isZh ? '判断依据' : 'Evidence';
+  String get statusRoutingScope => isZh ? '当前选路范围' : 'Routing scope';
+  String get statusEffectTiming => isZh ? '何时生效' : 'When it applies';
+  String get statusNextStep => isZh ? '下一步' : 'Next step';
+  String get viewStatusGuide => isZh ? '查看状态指南' : 'View status guide';
+  String get viewRuntimeEvidence => isZh ? '查看运行证据' : 'View runtime evidence';
+  String get statusProfileAuthoritySyncing =>
+      isZh ? '正在读取当前配置' : 'Reading the current profile';
+  String get statusEvidenceProfileSync => isZh
+      ? '正在核对本机保存的配置与 Android 当前运行状态；同步完成前不会把“没有配置”当作最终结论。'
+      : 'Checking the saved profile against Android\'s current runtime state. NetPilot does not treat “no profile” as final until synchronization finishes.';
+  String get statusEvidenceProfileRequired => isZh
+      ? '本机当前没有已保存的配置，因此还不能生成或启动 VPN。'
+      : 'There is no saved profile on this device, so the VPN cannot be prepared or started yet.';
+  String get statusEvidenceReady => isZh
+      ? '配置和运行设置已读取完成；Android 当前确认 VPN 已停止。'
+      : 'The profile and runtime settings are loaded, and Android currently confirms that the VPN is stopped.';
+  String get statusEvidencePending => isZh
+      ? 'Android 正在处理 VPN 授权、启动或停止；这只表示操作仍在进行，不代表网络已经可用。'
+      : 'Android is processing VPN authorization, startup, or shutdown. This only means the operation is in progress; it does not prove network access.';
+  String get statusEvidenceRunning => isZh
+      ? 'Android 已确认系统 VPN 接口和本机代理内核均已就绪；这证明 NetPilot 正在接管流量，但不保证每个目标都可访问。'
+      : 'Android confirms that both the system VPN interface and local proxy engine are ready. NetPilot is handling traffic, but individual targets may still be unreachable.';
+  String get statusEvidenceRunningIncomplete => isZh
+      ? 'Android 报告 VPN 正在运行，但系统 VPN 接口或本机代理内核尚未全部确认就绪。'
+      : 'Android reports the VPN as running, but the system VPN interface or local proxy engine is not yet fully confirmed ready.';
+  String get statusEvidenceError => isZh
+      ? 'Android 报告 VPN 启动、运行或停止过程失败；进入诊断可查看原因、系统限制和恢复入口。'
+      : 'Android reports a failure while starting, running, or stopping the VPN. Diagnostics shows the cause, system restrictions, and recovery actions.';
+  String statusEvidenceWithTime(String evidence, String time) => isZh
+      ? '$evidence\n状态更新时间：$time'
+      : '$evidence\nAuthoritative status time: $time';
+  String get statusRoutingUnknown => isZh
+      ? '运行设置尚未确认，暂时不能判断 NetPilot 与 YAML 的当前介入范围。'
+      : 'No confirmed runtime-settings snapshot is available, so the current NetPilot/YAML intervention scope is unknown.';
+  String get statusEffectUnknown => isZh
+      ? '等待运行设置同步后，才能确认本次状态对应的生效边界。'
+      : 'Wait for runtime settings to synchronize before confirming when changes apply.';
+  String get statusNextWaitForProfile => isZh
+      ? '等待当前配置同步完成；如果失败，使用页面上的重试入口。'
+      : 'Wait for the current Profile to synchronize. Use the page retry action if it fails.';
+  String get statusNextImportProfile => isZh
+      ? '选择有效的 Clash/mihomo YAML，检查导入预览后再保存。'
+      : 'Choose a valid Clash/mihomo YAML, review the import preview, then save it.';
+  String get statusNextStart => isZh
+      ? '启动 VPN，并在 Android 系统弹窗中确认；连接后再用实际访问验证。'
+      : 'Start the VPN and approve the Android system dialog, then verify it with real traffic.';
+  String get statusNextPending => isZh
+      ? '等待当前操作完成；如果 Android 正在请求 VPN 授权，请处理系统弹窗。'
+      : 'Wait for the current operation. If Android requests VPN authorization, respond to the system dialog.';
+  String get statusNextVerifyTraffic => isZh
+      ? '打开实际需要访问的网站或 App；页面状态只证明 VPN 资源就绪，实际访问结果才证明目标可达。'
+      : 'Open the site or app you actually need. This status proves VPN resources are ready; real traffic proves the target is reachable.';
+  String get statusNextOpenDiagnostics => isZh
+      ? '进入诊断查看缺失资源、系统限制和最近连接证据，然后重新检查。'
+      : 'Open Diagnostics to inspect missing resources, system restrictions, and recent connection evidence, then recheck.';
+  String get statusNextRecover => isZh
+      ? '先进入诊断确认失败原因；按页面建议重试、恢复会话或调整系统设置。'
+      : 'Open Diagnostics to confirm the cause, then retry, recover the session, or adjust system settings as directed.';
   String get currentStrategy => isZh ? '当前策略' : 'Current strategy';
   String get chooseStrategy => isZh ? '选择策略' : 'Choose a strategy';
   String get chooseStrategyHint => isZh
@@ -150,7 +333,7 @@ class AppStrings {
   String get searchPaths => isZh ? '搜索路径' : 'Search paths';
   String get strategyLoading => isZh ? '正在加载策略' : 'Loading strategies';
   String get strategyLoadingBody =>
-      isZh ? '正在读取 Core 中的当前策略' : 'Reading the current policy from Core';
+      isZh ? '正在读取本机保存的当前策略' : 'Reading the current saved policy';
   String get strategyUnavailable => isZh ? '策略暂时不可用' : 'Strategies unavailable';
   String get strategySyncRequired =>
       isZh ? '当前策略待同步' : 'Current policy needs sync';
@@ -166,7 +349,7 @@ class AppStrings {
       ? '原内置策略版本暂时不可用，请重新选择'
       : 'The selected built-in policy version is unavailable. Choose another policy.';
   String get strategyMigrationRequired => isZh
-      ? '当前策略正在迁移，请重新同步'
+      ? '当前策略版本正在更新，请重新同步'
       : 'The current policy is being migrated. Sync it again.';
   String get strategyNeedsPath =>
       isZh ? '需在高级模式选择路径' : 'Choose a path in Advanced';
@@ -179,41 +362,46 @@ class AppStrings {
       ? '将提交新的策略设置，并为后续新连接更新选路方案；VPN 不会因此中断。'
       : 'This updates routing for new connections without interrupting the VPN.';
   String get adaptiveRouting => isZh ? '自动选路' : 'Adaptive routing';
+  String get adaptiveRoutingDisabled =>
+      isZh ? '已关闭，仅执行导入 YAML' : 'Off; imported YAML only';
+  String get adaptiveRoutingDisabledBody => isZh
+      ? 'NetPilot 规则和自动选路方案不参与实际选路；原始 YAML 文件不会被修改。'
+      : 'NetPilot rules and adaptive routing plans do not affect routing. The imported YAML file is never modified.';
   String get adaptiveRoutingUnavailable =>
-      isZh ? '选路状态待同步' : 'Routing status needs sync';
+      isZh ? '选路信息尚未读取完成' : 'Routing information is not ready';
   String get adaptiveRoutingUnavailableBody => isZh
-      ? '暂时无法确认统一策略模型，重新同步后会继续。'
-      : 'The unified policy model cannot be confirmed yet. Sync to continue.';
+      ? '当前无法确认实际使用的策略；重新同步前不会显示成功。'
+      : 'The active policy cannot be confirmed. NetPilot will not show success until synchronization completes.';
   String get adaptiveRoutingInactive =>
-      isZh ? '连接后自动选择合适路径' : 'Connect to choose a suitable path';
+      isZh ? '连接后生成选路方案' : 'Connect to build a routing plan';
   String get adaptiveRoutingInactiveBody => isZh
-      ? 'NetPilot 会在当前配置范围内为新连接选择最佳已知可用路径。'
-      : 'NetPilot will choose the best known available path within this profile.';
+      ? '具体 YAML 规则保持原出口；只有候选规则、最后 MATCH 兜底或未匹配的新连接允许自动选择。'
+      : 'Specific YAML rules keep their original outbounds. Only candidate rules, the final MATCH fallback, or unmatched new connections may adapt.';
   String get adaptiveRoutingLearning =>
-      isZh ? '正在了解当前网络' : 'Learning this network';
+      isZh ? '正在使用初始选路方案' : 'Using the initial routing plan';
   String get adaptiveRoutingLearningBody => isZh
-      ? '先使用可用路径，并结合真实连接结果持续更新。'
-      : 'Using an available path while learning from real connections.';
+      ? '当前证据不足以比较全部路径；先按候选顺序使用，并在新连接结束后更新判断。'
+      : 'There is not enough evidence to compare every path yet. Candidate order is used first and updated after new connections finish.';
   String get adaptiveRoutingOptimized =>
-      isZh ? '已自动优化' : 'Automatically optimized';
+      isZh ? '当前选路方案已生成' : 'Current routing plan is ready';
   String get adaptiveRoutingOptimizedBody => isZh
-      ? '后续新连接会使用当前最佳已知路径。'
-      : 'New connections will use the current best known path.';
+      ? '已为后续新连接选出首选和备用路径；目标是否可访问仍以实际连接结果为准。'
+      : 'Primary and backup paths are selected for subsequent connections. Actual reachability still depends on real connection results.';
   String get adaptiveRoutingUsingAvailablePath =>
-      isZh ? '当前网络波动，正在使用可用路径' : 'Network changed; using an available path';
+      isZh ? '最近一次连接使用了备用路径' : 'The latest connection used a backup path';
   String get adaptiveRoutingUsingAvailablePathBody => isZh
-      ? '主路径未及时建立时，备用路径已在发送业务数据前接管。'
-      : 'A backup path took over before application data was sent.';
+      ? '首选路径在发送业务数据前未建立，已改用可用备用路径；这不代表所有目标都受影响。'
+      : 'The preferred path was not established before application data, so a backup was used. This does not imply every target is affected.';
   String get adaptiveRoutingNoEligiblePath =>
-      isZh ? '允许的路径暂不可用' : 'Allowed paths are currently unavailable';
+      isZh ? '本次没有符合条件的候选路径' : 'No candidate path is eligible for this update';
   String get adaptiveRoutingNoEligiblePathBody => isZh
-      ? '保留上一份可用方案，并继续检测路径恢复情况。'
-      : 'Keeping the previous usable plan while checking for recovery.';
+      ? '不会安装空方案；若上一方案仍有效则暂时保留，否则不自动改路。请检查候选路径和规则允许范围。'
+      : 'No empty plan is installed. An unexpired previous plan is retained; otherwise routing is not changed automatically. Review candidate paths.';
   String get adaptiveRoutingRetainedPlan =>
-      isZh ? '继续使用上一份可用方案' : 'Keeping the previous usable plan';
+      isZh ? '本次选路方案更新失败' : 'The routing-plan update failed';
   String get adaptiveRoutingRetainedPlanBody => isZh
-      ? '本次选路更新未完成，现有 VPN 连接不受影响。'
-      : 'The latest routing refresh did not finish; the VPN remains available.';
+      ? '继续使用未过期的上一方案，已有连接不变；请在诊断中查看失败原因。'
+      : 'The unexpired previous plan remains in use and existing connections are unchanged. Check Diagnostics for the failure.';
   String get routingModelUpgrade =>
       isZh ? '策略模型可升级' : 'Policy model update available';
   String get routingModelUpgradeBody => isZh
@@ -234,18 +422,19 @@ class AppStrings {
       isZh ? '等待确认 v$source → v$target' : 'Review required v$source → v$target';
   String get adaptiveScope => isZh ? '自适应范围' : 'Adaptive scope';
   String get fallbackOnlyScope =>
-      isZh ? '最终兜底与未知流量' : 'Final fallback and unknown traffic';
+      isZh ? '最后 MATCH 兜底或未匹配流量' : 'Final MATCH fallback or unmatched traffic';
   String get selectedRulesScope =>
-      isZh ? '最终兜底与已选择规则' : 'Final fallback and selected rules';
-  String get routingExecution => isZh ? '执行方式' : 'Enforcement';
-  String get automaticEnforcement => isZh ? '自动应用' : 'Automatic';
-  String get observeOnlyEnforcement => isZh ? '仅观察' : 'Observe only';
+      isZh ? '候选规则及最后 MATCH 兜底' : 'Candidate rules and final MATCH fallback';
+  String get routingExecution => isZh ? '是否实际改路' : 'Routing action';
+  String get automaticEnforcement => isZh ? '按方案选择路径' : 'Apply the plan';
+  String get observeOnlyEnforcement =>
+      isZh ? '只记录，不改路' : 'Observe without rerouting';
   String allowedPathCount(int count) =>
       isZh ? '$count 条允许路径' : '$count allowed paths';
   String get preconnectFallbackEnabled =>
-      isZh ? '连接建立前可快速切换' : 'Fast pre-connect fallback';
+      isZh ? '发送业务数据前可换备用路径' : 'Backup may be used before application data';
   String get fixedSinglePath => isZh ? '固定单一路径' : 'Fixed single path';
-  String get currentRoutePlan => isZh ? '当前选路方案' : 'Current RoutePlan';
+  String get currentRoutePlan => isZh ? '当前选路方案' : 'Current routing plan';
   String get routingDetails => isZh ? '选路详情' : 'Routing details';
   String get routingDetailsBody => isZh
       ? '查看统一策略模型和当前选路方案。'
@@ -253,12 +442,12 @@ class AppStrings {
   String get primaryPath => isZh ? '主路径' : 'Primary path';
   String get secondaryPath => isZh ? '备用路径' : 'Backup path';
   String get noSecondaryPath => isZh ? '未启用' : 'Not enabled';
-  String get routeConfidence => isZh ? '置信度' : 'Confidence';
-  String get routePlanGeneration => isZh ? '方案代次' : 'Plan generation';
-  String get networkContext => isZh ? '网络上下文' : 'Network context';
+  String get routeConfidence => isZh ? '路径证据充分度' : 'Path evidence confidence';
+  String get routePlanGeneration => isZh ? '方案版本' : 'Plan version';
+  String get networkContext => isZh ? '适用网络标识' : 'Network context ID';
   String get validUntil => isZh ? '有效至' : 'Valid until';
-  String get routeConstraint => isZh ? '规则边界' : 'Rule boundary';
-  String get routeReason => isZh ? '选择原因' : 'Selection reason';
+  String get routeConstraint => isZh ? '允许调整的范围' : 'Allowed routing scope';
+  String get routeReason => isZh ? '首选原因' : 'Reason for preference';
   String routeReasonSummary(String reason) =>
       isZh ? '选择原因：$reason' : 'Selection reason: $reason';
   String get directRoute => isZh ? '直连' : 'Direct';
@@ -268,8 +457,9 @@ class AppStrings {
   String retainedRouteSummary(String primary, String? secondary) => isZh
       ? '上一方案首选：$primary${secondary == null ? '' : ' · 备用：$secondary'}'
       : 'Previous plan prefers $primary${secondary == null ? '' : ' · Backup: $secondary'}';
-  String recentFallbackRouteSummary(String winner) =>
-      isZh ? '最近一次新连接：$winner已接管' : 'Latest new connection: $winner took over';
+  String recentFallbackRouteSummary(String winner) => isZh
+      ? '最近一次新连接：已改用 $winner'
+      : 'Latest new connection: switched to $winner';
   String get routeReasonFixed =>
       isZh ? '由固定路径规则指定' : 'Selected by a fixed-path rule';
   String get routeReasonOnlyEligible =>
@@ -292,7 +482,7 @@ class AppStrings {
         'large-transfer-v1' => isZh ? '大流量' : 'Large transfer',
         'direct-first-v1' => isZh ? '直连优先' : 'Direct first',
         'proxy-first-v1' => isZh ? '代理优先' : 'Proxy first',
-        _ => id,
+        _ => isZh ? '未知策略' : 'Unknown policy',
       };
   String policyDescription(String id) => switch (id) {
         'smart-balanced-v1' =>
@@ -391,13 +581,86 @@ class AppStrings {
       : 'Collapsed by default. Expand to view or edit node names, server addresses, and rule text. Review it before screenshots or sharing.';
   String get previewAndImportProfile => isZh ? '预览并导入' : 'Preview and import';
   String get saveProfileChanges => isZh ? '保存修改' : 'Save changes';
+  String get profileSaveImpactTitle => isZh ? '保存前影响确认' : 'Review save impact';
+  String get profileSaveImpactSummary => isZh
+      ? '以下内容来自当前草稿的实际配置检查和策略影响预览；确认前不会保存。'
+      : 'The following results come from an actual configuration check and policy-impact preview of this draft. Nothing is saved until you confirm.';
+  String get profileSaveArtifactImpact => isZh ? '配置检查' : 'Configuration check';
+  String get profileSaveArtifactImpactBody => isZh
+      ? '草稿已按当前 Android 运行条件生成并检查通过；保存时会提交刚刚检查的同一版本。'
+      : 'The draft was generated and validated for the current Android runtime. Saving commits the exact version that was checked.';
+  String get profileSavePolicyImpact => isZh ? '策略结果' : 'Policy outcome';
+  String get profileSavePolicyEvidenceUnavailable => isZh
+      ? '当前配置仍使用兼容模式，暂时无法比较这次修改对统一策略的影响；保存后请重新检查策略。'
+      : 'This profile still uses compatibility mode, so the effect on the unified policy cannot be compared yet. Review the policy after saving.';
+  String get profileSavePolicyUnchanged => isZh
+      ? '当前策略与草稿仍兼容，策略内容无需变化。'
+      : 'The current policy remains compatible with the draft and its policy bytes do not change.';
+  String get profileSavePolicyReResolved => isZh
+      ? '已按新配置重新计算当前策略；确认后会同时保存配置和对应的策略结果。'
+      : 'The current policy was recalculated against the new profile. Confirming saves the profile and its corresponding policy result together.';
+  String get profileSaveCustomNeedsAttention => isZh
+      ? '自定义策略引用的部分路径已变化；确认后可以保存，但策略会标记为“需要检查”，连接前应重新选择候选路径。'
+      : 'Some paths referenced by the custom policy changed. You may save after acknowledgment, but the policy is marked Needs review until candidate paths are corrected.';
+  String get profileSavePolicyIncompatible => isZh
+      ? '当前策略无法对这份草稿形成可保存结果。请先恢复 YAML 中需要的路径，或放弃修改后重新选择策略。'
+      : 'The current policy cannot produce a savable result for this draft. Restore required YAML paths or discard the edit and choose another policy.';
+  String get profileSavePolicyStale => isZh
+      ? '预览完成后策略又发生了变化，不能继续保存。关闭后重新预览以核对最新状态。'
+      : 'The policy changed after this preview, so saving cannot continue. Close and preview again to check the latest state.';
+  String get profileSaveRuntimeImpact => isZh ? '当前 VPN' : 'Current VPN';
+  String get profileSaveRuntimeStopped => isZh
+      ? 'VPN 当前已停止，不需要更新运行中的配置；下次启动将使用新版本。'
+      : 'The VPN is stopped, so no running configuration needs to be updated. The next start uses the new version.';
+  String get profileSaveRuntimeBlocked => isZh
+      ? 'VPN 正在运行、停止或恢复，当前不能安全保存。请先断开，并等待状态稳定后重试。'
+      : 'The VPN is running, stopping, or recovering, so this draft cannot be saved safely. Disconnect it, wait for a stable state, then try again.';
+  String get profileSaveSourceFileImpact => isZh ? '原始文件' : 'Source file';
+  String get profileSaveSourceFileImpactBody => isZh
+      ? '只更新 NetPilot App 私有存储中的配置；不会回写你最初选择的 YAML 文件。'
+      : 'Only the Profile in NetPilot app-private storage is updated. The originally selected YAML file is never rewritten.';
+  String get profileSavePolicyIssues =>
+      isZh ? '需要处理的策略项' : 'Policy items to review';
+  String profileSavePolicyIssue(String code) => isZh
+      ? '策略提示：${routingPolicyIssue(code)}'
+      : 'Policy issue: ${routingPolicyIssue(code)}';
+  String profileSavePolicyIssueWithPath(String code, String path) => isZh
+      ? '策略提示：${routingPolicyIssue(code)}（路径：$path）'
+      : 'Policy issue: ${routingPolicyIssue(code)} (path: $path)';
+  String routingPolicyIssue(String code) => switch (code) {
+        'routing_policy.template_unavailable' => isZh
+            ? '原内置策略版本已不可用，请重新选择策略'
+            : 'The original built-in policy version is unavailable; choose a policy again',
+        'routing_policy.path_unavailable' => isZh
+            ? '策略引用的路径已不在新配置中'
+            : 'A path referenced by the policy is no longer in the new profile',
+        'routing_policy.proxy_path_unavailable' => isZh
+            ? '所选代理路径已不在新配置中'
+            : 'The selected proxy path is no longer in the new profile',
+        'routing_policy.proxy_path_required' =>
+          isZh ? '此策略需要选择一个代理路径' : 'This policy requires a proxy path',
+        _ => isZh
+            ? '存在未分类的策略问题，原始代码可在导出日志中查看'
+            : 'An unclassified policy issue exists; its original code is available in the exported diagnostics',
+      };
+  String get profileSaveTechnicalEvidence =>
+      isZh ? '用于核对的技术标识' : 'Technical identifiers for verification';
+  String get profileSaveTechnicalEvidenceSummary =>
+      isZh ? '查看草稿配置和策略指纹' : 'View draft configuration and policy fingerprints';
+  String get profileSaveOldPolicyHash =>
+      isZh ? '当前策略指纹' : 'Current policy fingerprint';
+  String get profileSaveNewPolicyHash =>
+      isZh ? '草稿策略指纹' : 'Draft policy fingerprint';
+  String get saveAndUpdateStrategy =>
+      isZh ? '保存并更新策略' : 'Save and update policy';
+  String get confirmSaveProfile => isZh ? '确认保存' : 'Save';
   String get profileAlreadySaved => isZh ? '已保存' : 'Saved';
   String get profileSaveUnavailable => isZh ? '保存不可用' : 'Save unavailable';
   String get discardProfileChanges => isZh ? '丢弃修改' : 'Discard changes';
   String get previewProfileConfig => isZh ? '预览配置' : 'Preview configuration';
   String get profileEditorEmpty => isZh
-      ? '编辑器为空，选择文件、载入示例或粘贴 YAML。'
-      : 'The editor is empty. Choose a file, load the sample, or paste YAML.';
+      ? '编辑器为空，选择文件或粘贴 YAML。'
+      : 'The editor is empty. Choose a file or paste YAML.';
   String get profileEditorNewDraft =>
       isZh ? '新配置草稿尚未保存。' : 'This new profile draft has not been saved.';
   String get profileEditorSaved =>
@@ -485,8 +748,8 @@ class AppStrings {
   String get diagnosticExportFullEvidence =>
       isZh ? '完整连接证据' : 'Full connection evidence';
   String get diagnosticExportFullEvidenceBody => isZh
-      ? '包含配置来源标识、域名、目标地址、连接时间、探测站点、规则匹配值、路由路径和 UI 会话标识。自由文本、隧道 opaque token，以及 URL 的路径、查询和片段仍不会导出。分享时可以同时确定接收方和保存时间。'
-      : 'Includes profile source identifiers, domains, target addresses, connection times, probe origins, rule match values, routing paths, and UI session identifiers. Free text, tunnel opaque tokens, and URL paths, queries, and fragments remain excluded. The recipient and retention period can be defined when sharing.';
+      ? '包含配置来源标识、域名、目标地址、连接时间、探测站点、规则匹配值、路由路径和页面会话标识。自由文本、VPN 会话内部标识，以及 URL 的路径、查询和片段仍不会导出。分享前请自行确认接收方和保存期限。'
+      : 'Includes profile source identifiers, domains, target addresses, connection times, probe origins, rule match values, routing paths, and UI session identifiers. Free text, internal VPN session tokens, and URL paths, queries, and fragments remain excluded. Confirm the recipient and retention period before sharing.';
   String get diagnosticsExported =>
       isZh ? '诊断日志已导出' : 'Diagnostics log exported';
   String get diagnosticsExportCancelled =>
@@ -518,10 +781,10 @@ class AppStrings {
   String get stop => isZh ? '停止' : 'Stop';
   String get clearStatus => isZh ? '清除状态' : 'Clear status';
   String get smartRouting =>
-      isZh ? '应用 NetPilot 动态规则' : 'Apply NetPilot dynamic rules';
+      isZh ? '允许 NetPilot 参与选路' : 'Allow NetPilot routing';
   String get smartRoutingBody => isZh
-      ? '这是动态规则总开关。开启后，手工固定/候选规则以及已启用的学习结果和缓存可参与路由；关闭后只使用导入 YAML 的静态规则。'
-      : 'This is the master switch for dynamic rules. When enabled, manual fixed/candidate rules and enabled learning results may participate in routing. When disabled, only imported YAML rules apply.';
+      ? '开启后，NetPilot 只为显式候选规则、最后 MATCH 兜底或未匹配的新连接选择路径；其他 YAML 规则保持原出口。关闭后完全按导入 YAML 执行，原文件始终不会被改写。'
+      : 'When on, NetPilot selects paths only for explicit candidate rules, the final MATCH fallback, or unmatched new connections. Other YAML rules keep their original outbounds. When off, routing follows the imported YAML only; the source file is never rewritten.';
   String get readiness => isZh ? '运行准备' : 'Readiness';
   String get ready => isZh ? '就绪' : 'Ready';
   String get needsAction => isZh ? '待处理' : 'Needs action';
@@ -544,7 +807,7 @@ class AppStrings {
   String get vpnPendingState => isZh ? 'VPN 启动处理中' : 'VPN start pending';
   String get vpnErrorState => isZh ? 'VPN 需要处理' : 'VPN needs attention';
   String get tunnelAuthoritySyncing => isZh
-      ? '正在同步 VPN 权威状态，确认前已暂停启动和配置操作。'
+      ? '正在向 Android 确认 VPN 当前状态；完成前已暂停启动和配置操作。'
       : 'Synchronizing authoritative VPN state. Start and configuration actions are paused until it is confirmed.';
   String get tunnelAuthorityUnavailable => isZh
       ? '无法确认 VPN 当前状态，启动和配置操作保持锁定。请重试状态同步。'
@@ -554,22 +817,23 @@ class AppStrings {
       : 'VPN status could not be synchronized. The page is interactive again. Retry; if the problem repeats, export diagnostics.';
   String get status => isZh ? '状态' : 'Status';
   String get profile => isZh ? '配置' : 'Profile';
-  String get clashApi => isZh ? 'Clash API' : 'Clash API';
+  String get clashApi => isZh ? '本机代理控制接口' : 'Local proxy control API';
   String get elapsed => isZh ? '耗时' : 'Elapsed';
   String get startRequest => isZh ? '启动请求' : 'Start request';
-  String get startLimit => isZh ? '启动阈值' : 'Start limit';
-  String get lastError => isZh ? '最后错误' : 'Last error';
-  String get serviceActive => isZh ? '服务' : 'Service';
-  String get tunActive => isZh ? 'TUN' : 'TUN';
-  String get commandServerActive => isZh ? '核心服务' : 'Core';
-  String get runtimeMonitorActive => isZh ? '运行监控' : 'Monitor';
+  String get startLimit => isZh ? '最长等待时间' : 'Maximum wait';
+  String get lastError => isZh ? '最近失败原因' : 'Latest failure';
+  String get serviceActive => isZh ? 'Android VPN 服务' : 'Android VPN service';
+  String get tunActive => isZh ? '系统 VPN 接口' : 'System VPN interface';
+  String get commandServerActive => isZh ? '本机代理内核' : 'Local proxy engine';
+  String get runtimeMonitorActive => isZh ? '连接记录' : 'Connection monitoring';
   String get androidRuntime => isZh ? 'Android 环境' : 'Android runtime';
   String get device => isZh ? '设备' : 'Device';
-  String get deviceAbis => isZh ? 'ABI' : 'ABI';
+  String get deviceAbis => isZh ? 'CPU 架构' : 'CPU architecture';
   String get batteryOptimization => isZh ? '电池优化' : 'Battery optimization';
-  String get batteryOptimizationIgnored => isZh ? '已忽略优化' : 'Ignored';
+  String get batteryOptimizationIgnored =>
+      isZh ? '不受电池优化限制' : 'Not restricted by battery optimization';
   String get batteryOptimizationMayRestrict =>
-      isZh ? '可能限制后台' : 'May restrict background';
+      isZh ? '后台运行可能被系统限制' : 'Background operation may be restricted';
   String get active => isZh ? '活跃' : 'Active';
   String get inactive => isZh ? '未活跃' : 'Inactive';
   String get enabled => isZh ? '启用' : 'Enabled';
@@ -623,8 +887,8 @@ class AppStrings {
     switch (state) {
       case 'start_request_not_delivered':
         return isZh
-            ? 'Android 服务还没有收到启动请求。请重试；如果反复出现，检查后台限制、电池优化、前台服务权限，并运行 make android-startup-diagnostics。'
-            : 'The Android service has not received the start request. Retry; if it repeats, check background restrictions, battery optimization, foreground-service permission, and run make android-startup-diagnostics.';
+            ? 'Android 服务还没有收到启动请求。请重试；如果反复出现，检查后台运行限制、电池优化和通知权限，再导出诊断日志。'
+            : 'The Android service has not received the start request. Retry; if it repeats, check background restrictions, battery optimization, and notification permission, then export diagnostics.';
       case 'waiting_system_vpn_confirmation':
         return isZh
             ? '请在系统 VPN 弹窗中确认。若没有看到弹窗，回到 NetPilot 或最近任务界面后再确认。'
@@ -639,12 +903,12 @@ class AppStrings {
             : 'The system VPN dialog was cancelled or denied. Start again and confirm the VPN connection in the system dialog.';
       case 'running_without_tun':
         return isZh
-            ? '状态为运行中，但 TUN 未建立。请停止后重试，并导出诊断日志检查 Android VPN 建立过程。'
-            : 'Status is running, but TUN is not active. Stop and retry, then export the diagnostics log to inspect Android VPN establishment.';
+            ? '状态为运行中，但系统 VPN 接口尚未建立。请停止后重试；如果仍失败，请导出诊断日志。'
+            : 'Status is running, but the system VPN interface is not active. Stop and retry; if it still fails, export diagnostics.';
       case 'running_without_core':
         return isZh
-            ? '状态为运行中，但核心服务不可用。请停止后重试；如果仍失败，检查 Mihomo 启动日志。'
-            : 'Status is running, but the core service is unavailable. Stop and retry; if it still fails, inspect Mihomo startup logs.';
+            ? '状态为运行中，但本机代理内核不可用。请停止后重试；如果仍失败，请导出诊断日志。'
+            : 'Status is running, but the local proxy engine is unavailable. Stop and retry; if it still fails, export diagnostics.';
       case 'path_probe_all_failed':
         return isZh
             ? 'VPN 已运行，但所有候选路径探测失败。请在诊断页更换探测 URL，检查候选路径顺序、代理组或直连网络。'
@@ -655,20 +919,20 @@ class AppStrings {
             : 'Some path probes failed, but at least one path is usable. Treat this as path-level detail; only all-path failure needs runtime troubleshooting.';
       case 'running_data_plane_unverified':
         return isZh
-            ? '真实设备数据面验证尚不完整。候选路径探测只验证 Mihomo 出站，不会经过应用 UID、Android VPN 路由、TUN 和虚拟 DNS；请用浏览器真实访问，并确认本次会话的实时连接有有效下行。'
-            : 'Real device data-plane verification is incomplete. Candidate path probes validate Mihomo outbound paths but do not cross the app UID, Android VPN route, TUN, and virtual DNS boundary. Use a browser and confirm useful downstream traffic in this session.';
+            ? '当前还没有观察到属于本次 VPN 的双向连接。候选路径探测只检查单条出口，不代表设备上的 App 流量、系统 VPN 转发和 DNS 都正常；请实际访问目标后刷新连接记录。'
+            : 'No bidirectional connection belonging to this VPN has been observed yet. Candidate path probes check one outbound only; they do not prove app traffic, system VPN forwarding, or DNS. Access the target, then refresh connection records.';
       case 'ready':
         return isZh
-            ? 'VPN 运行状态正常。若某个站点仍不可用，请在诊断页查看运行观察并生成 NetPilot 规则。'
-            : 'VPN appears healthy. If a site is still unavailable, inspect runtime observations in Diagnostics and create a NetPilot rule.';
+            ? '本次 VPN 已记录到至少一条双向连接，说明数据面能够传输；这不代表每个目标都可访问。若特定目标仍不可用，请筛选该目标的连接记录并探测候选路径。'
+            : 'This VPN recorded at least one bidirectional connection, showing that its data plane can carry traffic. This does not mean every target is reachable. If a target still fails, filter its connection records and probe candidate paths.';
       case 'stopped':
         return isZh
             ? 'VPN 当前未运行。导入配置后点击启动 VPN。'
             : 'VPN is not running. Import a profile, then start VPN.';
       case 'error':
         return isZh
-            ? '启动或运行出现错误。请按页面提示处理，必要时导出诊断日志并运行 make android-startup-diagnostics。'
-            : 'Startup or runtime hit an error. Follow the UI hint, then export the diagnostics log and run make android-startup-diagnostics if needed.';
+            ? '启动或运行出现错误。请按页面提示处理；如果仍无法恢复，请导出诊断日志。'
+            : 'Startup or runtime hit an error. Follow the on-screen guidance; export diagnostics if recovery still fails.';
       default:
         return message.isNotEmpty ? statusMessage(message) : '';
     }
@@ -681,7 +945,7 @@ class AppStrings {
       ? 'Android 服务还没有收到启动请求。'
       : 'The Android service has not received the start request yet.';
   String get vpnStartupWatchdog => isZh
-      ? '超过启动阈值后会自动转为错误，避免一直停留在启动中。'
+      ? '超过最长等待时间后会标记为错误，避免一直停留在“正在连接”。'
       : 'After the start limit, NetPilot marks this as an error instead of staying pending.';
   String get startupEvents => isZh ? '启动事件' : 'Startup events';
   String get running => isZh ? '运行中' : 'Running';
@@ -747,12 +1011,90 @@ class AppStrings {
   String get groups => isZh ? '代理组' : 'Groups';
   String get staticRules => isZh ? '静态规则' : 'Static rules';
   String get engine => isZh ? '引擎' : 'Engine';
-  String get configHash => isZh ? '配置哈希' : 'Config hash';
+  String get configHash => isZh ? '配置内容指纹' : 'Profile content fingerprint';
   String get effectiveLayers => isZh ? '生效层级' : 'Effective layers';
   String get effectiveLayersBody => isZh
-      ? '查看手工规则、导入规则与执行默认的生效顺序。'
-      : 'View precedence for manual rules, imported rules, and execution defaults.';
+      ? '查看 NetPilot 规则、导入规则、匹配后的选路方案和默认处理顺序。'
+      : 'View the order of NetPilot rules, imported rules, post-match routing plans, and default handling.';
   String get engineDefaults => isZh ? '执行层默认' : 'Execution defaults';
+  String get runtimeRoutePlanLayer =>
+      isZh ? '规则匹配后的选路方案' : 'Routing plan after rule matching';
+  String get routingInterventionTitle =>
+      isZh ? 'NetPilot 如何介入 YAML' : 'How NetPilot works with YAML';
+  String get viewRoutingGuide =>
+      isZh ? '查看完整选路指南' : 'View the full routing guide';
+  String get routingInterventionScope => isZh ? '介入范围' : 'Intervention scope';
+  String routingInterventionSummary(bool enabled) => enabled
+      ? (isZh
+          ? '具体 YAML 规则保持原出口；显式 NetPilot 规则优先，自动选择只发生在明确允许的路径内。'
+          : 'Specific YAML rules keep their original outbounds. Explicit NetPilot rules take priority, and automatic selection stays within explicitly allowed paths.')
+      : (isZh
+          ? '当前仅执行导入 YAML；NetPilot 规则和自动选路方案均不参与实际选路。'
+          : 'Only imported YAML currently executes; NetPilot rules and RoutePlan do not affect routing.');
+  String get routingInterventionYamlTitle =>
+      isZh ? '导入 YAML 是基础' : 'Imported YAML is the base';
+  String get routingInterventionYamlBody => isZh
+      ? '节点、代理组、DNS 和原规则组成运行配置；Android 负责系统 VPN 接口和本机代理内核，不回写原文件。'
+      : 'Nodes, groups, DNS, and original rules form the runtime configuration. Android owns the system VPN interface and local proxy engine; the source file is never rewritten.';
+  String get routingInterventionRulesTitle =>
+      isZh ? '显式 NetPilot 规则' : 'Explicit NetPilot rules';
+  String routingInterventionRulesBody(
+    bool enabled,
+    int fixedCount,
+    int candidateCount,
+  ) =>
+      enabled
+          ? (isZh
+              ? '$fixedCount 条固定、$candidateCount 条候选规则排在 YAML 规则之前；未命中时继续执行原 YAML。'
+              : '$fixedCount fixed and $candidateCount candidate rules run before YAML rules. Unmatched traffic continues through the original YAML.')
+          : (isZh
+              ? '$fixedCount 条固定、$candidateCount 条候选规则已保存但未参与执行。'
+              : '$fixedCount fixed and $candidateCount candidate rules are saved but not executing.');
+  String get routingInterventionPlanTitle =>
+      isZh ? '运行中的自动选路方案' : 'Active routing plan';
+  String routingInterventionPlanBody(bool enabled, bool learningEnabled) {
+    if (!enabled) {
+      return isZh
+          ? '没有可执行的自动选路方案；本机代理内核保持 YAML 规则命中的原路径。'
+          : 'No executable RoutePlan is installed; Mihomo keeps the path selected by YAML.';
+    }
+    if (learningEnabled) {
+      return isZh
+          ? '根据探测和真实连接结果，只在候选规则、最后 MATCH 兜底或未匹配流量允许的路径中，为后续新连接排序。'
+          : 'Probe and real-connection evidence rank paths only within candidate rules, the final MATCH fallback, or unmatched traffic for subsequent connections.';
+    }
+    return isZh
+        ? '不按网络质量重新排序；后续新连接按你设置的候选顺序选择，固定规则不受影响。'
+        : 'Network quality does not reorder paths. Subsequent connections use your configured candidate order; fixed rules are unchanged.';
+  }
+
+  String get routingInterventionEffectTitle =>
+      isZh ? '何时生效' : 'When changes apply';
+  String routingInterventionEffectBody(bool enabled) => enabled
+      ? (isZh
+          ? '路径健康和顺序变化通常不会中断 VPN；规则条件、固定路径或首选路径变化时可能重新载入运行配置。均只影响新连接。'
+          : 'Path-health and ordering changes normally do not interrupt the VPN. Rule conditions, fixed paths, or preferred paths may reload the runtime configuration. All changes affect only new connections.')
+      : (isZh
+          ? '关闭后会移除运行中的自动选路方案；后续连接只按导入 YAML 选路。'
+          : 'Turning this off clears the installed RoutePlan; subsequent connections follow imported YAML only.');
+  String routingInterventionHomeSummary(
+    bool enabled,
+    int fixedCount,
+    int candidateCount,
+  ) {
+    if (!enabled) {
+      return isZh ? '关闭，仅执行导入 YAML' : 'Off; imported YAML only';
+    }
+    if (fixedCount == 0 && candidateCount == 0) {
+      return isZh
+          ? '具体 YAML 规则保持原出口；仅最后 MATCH 兜底或未匹配的新连接可自动选路'
+          : 'Specific YAML rules keep their outbounds; only the final MATCH fallback or unmatched new connections may adapt';
+    }
+    return isZh
+        ? '$fixedCount 条固定、$candidateCount 条候选规则优先；其余仅最后 MATCH 兜底或未匹配的新连接可自动选路'
+        : '$fixedCount fixed and $candidateCount candidate rules take priority; otherwise only the final MATCH fallback or unmatched new connections may adapt';
+  }
+
   String get netpilotRules => isZh ? 'NetPilot 规则' : 'NetPilot Rules';
   String get newRule => isZh ? '新建规则' : 'New rule';
   String get newRuleBody => isZh
@@ -768,22 +1110,23 @@ class AppStrings {
   String get fixedRuleOverlays => isZh ? '固定路径规则' : 'Fixed path rules';
   String get candidateRuleOverlays => isZh ? '候选路径规则' : 'Candidate path rules';
   String get netpilotOverride =>
-      isZh ? '自动学习与动态选路' : 'Automatic learning and routing';
+      isZh ? '根据网络质量自动排序' : 'Reorder by network quality';
   String get netpilotOverrideBody => isZh
-      ? '开启后，NetPilot 根据探测和真实连接样本更新路径健康，为后续新连接重新排序。关闭后保持原配置路径；手工固定路径规则仍可生效。'
-      : 'When enabled, NetPilot learns path health from probes and real connections and reorders subsequent new connections. When disabled, it keeps the profile path; manual fixed-path rules can still apply.';
+      ? '开启后，根据探测和真实连接样本更新主、备用路径。关闭后按你设置的候选顺序选择，不再按新样本重排；固定规则仍可生效。'
+      : 'When on, probe and real-connection evidence update primary and backup paths. When off, configured candidate order is used without evidence-based reordering; fixed rules may still apply.';
   String get clearCache => isZh ? '清除学习记录' : 'Clear learning records';
   String get clearAllCache => isZh ? '清除全部学习记录' : 'Clear all learning records';
   String get clearAllCacheConfirm => isZh
       ? '清除全部路径学习记录和相关运行样本后，NetPilot 会重新了解当前网络。'
       : 'After clearing path-learning records and related runtime samples, NetPilot will learn this network again.';
   String get cancel => isZh ? '取消' : 'Cancel';
+  String get close => isZh ? '关闭' : 'Close';
   String get clearCacheEntry => isZh ? '清除此学习记录' : 'Clear this learning record';
   String get commonPolicies => isZh ? '常用策略' : 'Common policies';
   String get directThenProxy =>
-      isZh ? '直连优先 · 建连失败用代理' : 'Direct first · proxy on connect failure';
+      isZh ? '直连优先 · TCP 建连失败尝试代理' : 'Direct first · retry TCP via proxy';
   String get proxyThenDirect =>
-      isZh ? '代理优先 · 建连失败用直连' : 'Proxy first · direct on connect failure';
+      isZh ? '代理优先 · TCP 建连失败尝试直连' : 'Proxy first · retry TCP directly';
   String get selectionStrategy => isZh ? '选择策略' : 'Selection strategy';
   String get rulePathMode => isZh ? '路径模式' : 'Path mode';
   String get candidatePathMode => isZh ? '候选路径' : 'Candidate paths';
@@ -791,7 +1134,12 @@ class AppStrings {
   String get fixedPath => isZh ? '固定路径' : 'Fixed path';
   String get candidatePathOrder => isZh ? '候选路径顺序' : 'Candidate path order';
   String get candidatePaths => isZh ? '候选路径' : 'Candidate paths';
-  String get availablePaths => isZh ? '可添加路径' : 'Available paths';
+  String get availablePaths => isZh ? '添加其他路径' : 'Add another path';
+  String get allAvailablePathsSelected => isZh
+      ? '所有可用路径均已加入候选顺序。'
+      : 'All available paths are already in the candidate order.';
+  String pathActions(String path) =>
+      isZh ? '$path 的路径操作' : 'Path actions for $path';
   String get noCandidatePaths =>
       isZh ? '至少选择一条候选路径。' : 'Select at least one candidate path.';
   String get globalPathRequired =>
@@ -800,18 +1148,45 @@ class AppStrings {
   String get moveDown => isZh ? '下移' : 'Move down';
   String get removePath => isZh ? '移除路径' : 'Remove path';
   String get cacheTtl => isZh ? '缓存有效期' : 'Cache TTL';
-  String get suspectThreshold => isZh ? '失败确认次数' : 'Failure threshold';
+  String get suspectThreshold =>
+      isZh ? '路径降级所需失败次数' : 'Failures before lowering path priority';
   String get probeTimeout => isZh ? '探测超时' : 'Probe timeout';
   String get probeExpected => isZh ? '期望状态码' : 'Expected status';
   String get bandwidthBytes => isZh ? '带宽采样门槛' : 'Bandwidth sample threshold';
   String get match => isZh ? '匹配' : 'Match';
-  String get value => isZh ? '值' : 'Value';
+  String get value => isZh ? '匹配内容' : 'Match value';
+  String ruleMatchValueLabel(String kind) => switch (kind) {
+        'DOMAIN-SUFFIX' => isZh ? '域名后缀' : 'Domain suffix',
+        'DOMAIN' => isZh ? '完整域名' : 'Exact domain',
+        'DOMAIN-KEYWORD' => isZh ? '域名关键词' : 'Domain keyword',
+        'IP-CIDR' => isZh ? 'IPv4 网段' : 'IPv4 network',
+        'IP-CIDR6' => isZh ? 'IPv6 网段' : 'IPv6 network',
+        _ => isZh ? '匹配内容' : 'Match value',
+      };
+  String ruleMatchValueHint(String kind) => switch (kind) {
+        'DOMAIN-SUFFIX' => isZh
+            ? '例如 example.com；同时匹配其子域名'
+            : 'Example: example.com; also matches subdomains',
+        'DOMAIN' => isZh
+            ? '例如 api.example.com；只匹配该完整域名'
+            : 'Example: api.example.com; matches only that exact domain',
+        'DOMAIN-KEYWORD' => isZh
+            ? '例如 google；匹配域名中包含的文字'
+            : 'Example: google; matches text contained in a domain',
+        'IP-CIDR' => isZh ? '例如 192.0.2.0/24' : 'Example: 192.0.2.0/24',
+        'IP-CIDR6' => isZh ? '例如 2001:db8::/32' : 'Example: 2001:db8::/32',
+        _ => '',
+      };
+  String get matchAllTrafficHint => isZh
+      ? 'MATCH 不需要填写内容；它会命中未被前序 NetPilot 规则处理的所有连接。'
+      : 'MATCH needs no value. It matches every connection not handled by an earlier NetPilot rule.';
   String get ruleStrategy => isZh ? '规则策略' : 'Rule strategy';
   String get addRule => isZh ? '添加规则' : 'Add rule';
   String get createRuleFromObservation => isZh ? '生成规则' : 'Create rule';
   String get reviewRuleFromObservation =>
       isZh ? '确认生成规则' : 'Review generated rule';
-  String get ruleValueRequired => isZh ? '请填写匹配值。' : 'Enter a match value.';
+  String get ruleValueRequired =>
+      isZh ? '请填写这条规则的匹配内容。' : 'Enter this rule’s match value.';
   String get rulePathRequired => isZh
       ? '请至少为这条规则选择一条候选路径。'
       : 'Select at least one candidate path for this rule.';
@@ -826,7 +1201,7 @@ class AppStrings {
       : 'After deleting $ruleTitle, this NetPilot dynamic rule will no longer participate in path selection.';
   String get decisionCache => isZh ? '路径学习记录' : 'Path learning';
   String get runtimeChangeHistory => isZh ? '最近变更' : 'Recent changes';
-  String get rollbackHint => isZh ? '回退线索' : 'Rollback hint';
+  String get rollbackHint => isZh ? '可恢复操作' : 'Available recovery';
   String get noRuntimeChangeAction =>
       isZh ? '当前无可直接执行的操作' : 'No direct action is available now';
   String get selectedPath => isZh ? '选择路径' : 'Selected path';
@@ -852,8 +1227,8 @@ class AppStrings {
   String get diagnosticOk => isZh ? '正常' : 'OK';
   String get diagnosticStatusCheck => isZh ? '运行状态' : 'Runtime status';
   String get diagnosticStatusRunningOk => isZh
-      ? 'VPN、TUN、Mihomo 控制面和运行监控均已启动；这只证明资源就绪，不代表 DNS 或真实流量已经可用。'
-      : 'VPN, TUN, the Mihomo control plane, and runtime monitoring are running; this proves resource readiness, not working DNS or real traffic.';
+      ? 'Android VPN 接口、本机代理内核和连接记录均已启动；这只证明本机资源就绪，不代表每个 DNS 请求或网站都可访问。'
+      : 'The Android VPN interface, local proxy engine, and connection monitoring are running. This proves local readiness, not that every DNS request or site is reachable.';
   String diagnosticStatusProblem(String status) =>
       isZh ? '当前状态：$status。' : 'Current status: $status.';
   String get diagnosticConfigCheck => isZh ? '配置检查' : 'Profile check';
@@ -873,11 +1248,11 @@ class AppStrings {
       ? '通知权限未授予，可能影响前台服务提示和停止入口。'
       : 'Notification permission is denied, which may affect foreground-service visibility and stop controls.';
   String get diagnosticOverrideDisabled => isZh
-      ? 'NetPilot 规则总开关已关闭，当前按导入 YAML 的静态规则执行。'
-      : 'The NetPilot-rules master switch is off; routing follows the imported YAML rules.';
+      ? 'NetPilot 选路已关闭，当前只按导入 YAML 执行。'
+      : 'NetPilot routing is off; only the imported YAML currently executes.';
   String get diagnosticLearningDisabled => isZh
-      ? '自动学习与动态选路已关闭；NetPilot 保持原配置路径，新样本不会用于重新排序。'
-      : 'Automatic learning and routing are off. NetPilot keeps the profile path and does not use new samples to reorder it.';
+      ? '网络质量自动排序已关闭；NetPilot 按你设置的候选顺序选择，新样本不会改变顺序。'
+      : 'Network-quality reordering is off. NetPilot uses your configured candidate order, and new samples do not change it.';
   String get diagnosticPathCheck => isZh ? '路径探测' : 'Path probe';
   String get diagnosticPathNotRun => isZh
       ? '还没有执行路径探测。遇到无法访问时，先对目标 URL 探测所有候选路径。'
@@ -895,9 +1270,23 @@ class AppStrings {
       ? '已探测 $tested/$total 条候选路径，其中 $ok 条通过；未探测路径的结果未知。'
       : 'Probed $tested/$total candidate paths; $ok tested paths passed. Unprobed path results are unknown.';
   String get diagnosticRuntimeCheck => isZh ? '实时连接' : 'Live connections';
-  String diagnosticRuntimeSuspect(int count) => isZh
-      ? '发现 $count 条可疑连接：有上行但没有有效下行。'
-      : 'Found $count suspect connection(s): upload without useful downstream traffic.';
+  String diagnosticRuntimeSuspect(
+    int count,
+    int targetCount, {
+    required int tcpCount,
+    required int unrecordedTransportCount,
+  }) {
+    final transport = unrecordedTransportCount == 0
+        ? (isZh ? '$tcpCount 次 TCP 连接' : '$tcpCount TCP connection attempt(s)')
+        : (isZh
+            ? '$tcpCount 次 TCP 连接、$unrecordedTransportCount 次未记录传输协议的连接'
+            : '$tcpCount TCP and $unrecordedTransportCount transport-unrecorded connection attempt(s)');
+    return isZh
+        ? '有 $transport在收到下行前关闭，涉及 $targetCount 个目标；这是排查线索，不是已确认的路径故障。'
+        : 'Found $transport across $targetCount target(s) that closed before receiving downstream traffic. '
+            'These are troubleshooting clues, not confirmed path failures.';
+  }
+
   String diagnosticRuntimeDataStale(int ageSeconds) => isZh
       ? '运行数据最近更新在 ${_formatSeconds(ageSeconds)} 前，可能是上一次运行留下的历史记录。'
       : 'Runtime data was last updated ${_formatSeconds(ageSeconds)} ago and may be from an earlier run.';
@@ -909,9 +1298,19 @@ class AppStrings {
   String diagnosticRuntimeActive(int count) => isZh
       ? '$count 条连接仍在传输或等待关闭。'
       : '$count connection(s) are still active or waiting to close.';
-  String diagnosticRuntimeMonitorReportFailures(int count, String error) => isZh
-      ? '运行监控有 $count 次写入失败${error.isEmpty ? '' : '：$error'}。'
-      : 'Runtime monitor had $count report failure(s)${error.isEmpty ? '' : ': $error'}.';
+  String diagnosticStoppingOwnerDetached(int ageSeconds) => isZh
+      ? 'Android 已移除 VPN，NetPilot 也没有系统 VPN 接口或本机代理内核，但“正在断开”已持续 ${_formatSeconds(ageSeconds)}。这是状态恢复未完成，不是 VPN 仍在传输。'
+      : 'Android removed the VPN and NetPilot has no system VPN interface or local proxy engine, but “Disconnecting” has remained for ${_formatSeconds(ageSeconds)}. State recovery did not finish; the VPN is not carrying traffic.';
+  String get diagnosticStoppingOwnerDetachedAction => isZh
+      ? 'NetPilot 会通过持久化恢复任务替换异常进程。若仍看到此状态，请重新打开应用并导出诊断日志。'
+      : 'NetPilot will replace the unhealthy process through its durable recovery job. If this state remains, reopen the app and export diagnostics.';
+  String diagnosticRuntimeMonitorReportFailures(int count, String error) {
+    final detail = error.isEmpty ? '' : statusMessage(error);
+    return isZh
+        ? '连接记录有 $count 次处理失败${detail.isEmpty ? '' : '：$detail'}。VPN 可继续运行，但本次诊断或自动选路证据可能不完整。'
+        : 'Connection monitoring had $count processing failure(s)${detail.isEmpty ? '' : ': $detail'}. The VPN can continue, but diagnostics or routing evidence may be incomplete.';
+  }
+
   String diagnosticRuntimeMonitorDroppedEvents(int count) => isZh
       ? '运行监控丢弃了 $count 批连接事件，说明短时间内连接事件过多，NetPilot 已优先保护 VPN 和页面响应。'
       : 'Runtime monitor dropped $count connection event batch(es), which means connection events were too frequent; NetPilot prioritized VPN and UI responsiveness.';
@@ -919,8 +1318,8 @@ class AppStrings {
       ? 'VPN 正在运行，但暂未记录到经过 NetPilot 的连接。'
       : 'VPN is running, but no NetPilot connection has been recorded yet.';
   String get diagnosticRuntimeOk => isZh
-      ? '没有发现可疑连接或失败样本。'
-      : 'No suspect connections or failed samples found.';
+      ? '没有发现需要核对的 TCP 关闭记录或明确失败样本。'
+      : 'No TCP closures requiring review or explicit failed samples were found.';
   String get diagnosticUiCheck => isZh ? '页面响应' : 'UI responsiveness';
   String get diagnosticPreviousUiSession =>
       isZh ? '上次页面会话' : 'Previous UI session';
@@ -930,48 +1329,48 @@ class AppStrings {
       ? '当前页面会话心跳正常，未记录到明显前台卡顿。'
       : 'Current UI session heartbeat is healthy; no obvious foreground stall recorded.';
   String diagnosticUiHeartbeatStalled(int foregroundGapMs, int lagMs) => isZh
-      ? '记录到页面心跳异常：前台最大停跳 ${_formatMs(foregroundGapMs)}，事件循环最大延迟 ${_formatMs(lagMs)}。'
-      : 'UI heartbeat stall recorded: max foreground gap ${_formatMs(foregroundGapMs)}, max event-loop lag ${_formatMs(lagMs)}.';
+      ? '记录到页面响应异常：前台状态最长中断 ${_formatMs(foregroundGapMs)}，页面事件处理最大延迟 ${_formatMs(lagMs)}。'
+      : 'A UI responsiveness interruption was recorded: foreground state paused for up to ${_formatMs(foregroundGapMs)}, with page event processing delayed by up to ${_formatMs(lagMs)}.';
   String diagnosticUiHeartbeatWatchdogStalled(
     int count,
     int ageMs,
     String tunnelStatus,
   ) =>
       isZh
-          ? 'Android 原生 watchdog 记录到 Flutter 前台心跳停摆 $count 次，最近一次超过 ${_formatMs(ageMs)}，当时 VPN 状态为 ${tunnelStatus.isEmpty ? 'unknown' : tunnelStatus}。这更像 Flutter 事件循环或页面渲染卡死。'
-          : 'The native Android watchdog recorded $count Flutter foreground heartbeat stall(s), latest over ${_formatMs(ageMs)}, with VPN status ${tunnelStatus.isEmpty ? 'unknown' : tunnelStatus}. This points to a Flutter event-loop or rendering freeze.';
+          ? 'Android 无响应监控记录到页面前台心跳停摆 $count 次，最近一次超过 ${_formatMs(ageMs)}，当时 VPN 状态为 ${statusLabel(tunnelStatus)}。这更像页面事件处理或渲染卡死。'
+          : 'Android responsiveness monitoring recorded $count page foreground heartbeat stall(s), latest over ${_formatMs(ageMs)}, with VPN status ${statusLabel(tunnelStatus)}. This points to a page event-processing or rendering freeze.';
   String diagnosticUiFrameJank(
     int slowFrames,
     int frozenFrames,
     int maxTotalMs,
   ) =>
       isZh
-          ? '记录到 Flutter 长帧：慢帧 $slowFrames 次，严重长帧 $frozenFrames 次，单帧最大耗时 ${_formatMs(maxTotalMs)}。这更像页面渲染压力，而不是 VPN 核心线程阻塞。'
-          : 'Flutter long frames recorded: $slowFrames slow frame(s), $frozenFrames severe frame(s), max frame ${_formatMs(maxTotalMs)}. This points to UI rendering pressure rather than VPN core thread blocking.';
+          ? '记录到页面绘制卡顿：慢帧 $slowFrames 次，严重卡顿 $frozenFrames 次，单帧最长 ${_formatMs(maxTotalMs)}。这说明页面绘制有压力，不代表 VPN 转发线程被阻塞。'
+          : 'Page-rendering stalls recorded: $slowFrames slow frame(s), $frozenFrames severe stall(s), longest frame ${_formatMs(maxTotalMs)}. This indicates UI rendering pressure, not necessarily a blocked VPN forwarding thread.';
   String diagnosticUiPreviousFrameJank(
     int slowFrames,
     int frozenFrames,
     int maxTotalMs,
   ) =>
       isZh
-          ? '上一次页面会话记录到 Flutter 长帧：慢帧 $slowFrames 次，严重长帧 $frozenFrames 次，单帧最大耗时 ${_formatMs(maxTotalMs)}。'
-          : 'Previous UI session recorded Flutter long frames: $slowFrames slow frame(s), $frozenFrames severe frame(s), max frame ${_formatMs(maxTotalMs)}.';
+          ? '上一次页面会话记录到绘制卡顿：慢帧 $slowFrames 次，严重卡顿 $frozenFrames 次，单帧最长 ${_formatMs(maxTotalMs)}。'
+          : 'The previous UI session recorded rendering stalls: $slowFrames slow frame(s), $frozenFrames severe stall(s), longest frame ${_formatMs(maxTotalMs)}.';
   String diagnosticUiPreviousSessionInterrupted(
     int restartGapMs,
     int foregroundGapMs,
     int lagMs,
   ) =>
       isZh
-          ? '上一次页面会话可能异常中断：重开间隔 ${_formatMs(restartGapMs)}，前台最大停跳 ${_formatMs(foregroundGapMs)}，事件循环最大延迟 ${_formatMs(lagMs)}。'
-          : 'Previous UI session may have been interrupted: restart gap ${_formatMs(restartGapMs)}, max foreground gap ${_formatMs(foregroundGapMs)}, max event-loop lag ${_formatMs(lagMs)}.';
+          ? '上一次页面会话可能异常中断：重新打开间隔 ${_formatMs(restartGapMs)}，前台状态最长中断 ${_formatMs(foregroundGapMs)}，页面事件处理最大延迟 ${_formatMs(lagMs)}。'
+          : 'The previous UI session may have been interrupted: reopened after ${_formatMs(restartGapMs)}, foreground state paused for up to ${_formatMs(foregroundGapMs)}, and page event processing was delayed by up to ${_formatMs(lagMs)}.';
   String diagnosticUiPreviousSessionUnclean(
     int restartGapMs,
     int sinceLastForegroundMs,
     String tunnelStatus,
   ) =>
       isZh
-          ? '上一次页面会话没有正常退出标记，最后记录 VPN 为 $tunnelStatus；重开间隔 ${_formatMs(restartGapMs)}，距离上次前台心跳 ${_formatMs(sinceLastForegroundMs)}。如果你是页面无响应后手动关闭应用，这条只能作为强关前后时序旁证，不能单独证明卡死根因。'
-          : 'Previous UI session has no clean shutdown marker, and VPN was last recorded as $tunnelStatus; restart gap ${_formatMs(restartGapMs)}, time since last foreground heartbeat ${_formatMs(sinceLastForegroundMs)}. If you manually closed the app after it became unresponsive, this is only timing evidence around the force close and does not prove the freeze cause by itself.';
+          ? '上一次页面会话没有正常退出标记，最后记录 VPN 为 ${statusLabel(tunnelStatus)}；重新打开间隔 ${_formatMs(restartGapMs)}，距离上次前台状态更新 ${_formatMs(sinceLastForegroundMs)}。如果你是页面无响应后手动关闭应用，这条只能说明强关前后的时间关系，不能单独证明卡顿根因。'
+          : 'The previous UI session has no clean shutdown marker, and VPN was last recorded as ${statusLabel(tunnelStatus)}; the app reopened after ${_formatMs(restartGapMs)}, ${_formatMs(sinceLastForegroundMs)} after the last foreground-state update. If you manually closed the unresponsive app, this only establishes timing around the force close and does not prove the cause by itself.';
   String diagnosticUiPreviousInputEvents(
     int downCount,
     int upCount,
@@ -979,8 +1378,8 @@ class AppStrings {
     String kind,
   ) =>
       isZh
-          ? '上一次页面会话记录到触摸输入：按下 $downCount 次，抬起 $upCount 次，最后一次输入类型为 ${kind.isEmpty ? 'unknown' : kind}，距离会话中断约 ${_formatMs(sinceLastInputMs)}。如果你当时点击页面但没有响应，这能区分“触摸已到达 Flutter”还是“系统/窗口层没有分发输入”。'
-          : 'Previous UI session recorded touch input: $downCount down event(s), $upCount up event(s), last input kind ${kind.isEmpty ? 'unknown' : kind}, about ${_formatMs(sinceLastInputMs)} before session interruption. If you tapped while the page did not respond, this helps distinguish whether input reached Flutter or was blocked by the system/window layer.';
+          ? '上一次页面会话记录到触摸输入：按下 $downCount 次，抬起 $upCount 次，最后一次输入为 ${pointerEventKind(kind)}，距离会话中断约 ${_formatMs(sinceLastInputMs)}。如果你当时点击页面但没有响应，这能区分“页面已收到触摸”还是“Android 没有分发输入”。'
+          : 'Previous UI session recorded touch input: $downCount down event(s), $upCount up event(s), last input ${pointerEventKind(kind)}, about ${_formatMs(sinceLastInputMs)} before session interruption. If you tapped while the page did not respond, this helps distinguish whether input reached the page or was blocked by Android.';
   String diagnosticAndroidPreviousInputEvents(
     int downCount,
     int upCount,
@@ -988,19 +1387,28 @@ class AppStrings {
     String kind,
   ) =>
       isZh
-          ? '上一次 Android 原生窗口记录到触摸输入：按下 $downCount 次，抬起 $upCount 次，最后一次输入类型为 ${kind.isEmpty ? 'unknown' : kind}，距离会话中断约 ${_formatMs(sinceLastInputMs)}。如果 Flutter 输入计数没有同步增长，卡顿更可能发生在 Android 收到输入之后、Flutter 处理或渲染之前。'
-          : 'The previous native Android window recorded touch input: $downCount down event(s), $upCount up event(s), last input kind ${kind.isEmpty ? 'unknown' : kind}, about ${_formatMs(sinceLastInputMs)} before session interruption. If Flutter input counters did not also advance, the freeze is more likely after Android received input and before Flutter handled or rendered it.';
+          ? '上一次 Android 窗口记录到触摸输入：按下 $downCount 次，抬起 $upCount 次，最后一次输入为 ${pointerEventKind(kind)}，距离会话中断约 ${_formatMs(sinceLastInputMs)}。如果页面输入计数没有同步增长，卡顿更可能发生在 Android 收到输入之后、页面处理或渲染之前。'
+          : 'The previous Android window recorded touch input: $downCount down event(s), $upCount up event(s), last input ${pointerEventKind(kind)}, about ${_formatMs(sinceLastInputMs)} before session interruption. If page input counters did not also advance, the freeze is more likely after Android received input and before the page handled or rendered it.';
+
+  String pointerEventKind(String value) => switch (value.toLowerCase()) {
+        'down' => isZh ? '按下' : 'down',
+        'up' => isZh ? '抬起' : 'up',
+        'move' => isZh ? '移动' : 'move',
+        'cancel' => isZh ? '取消' : 'cancel',
+        _ => unknown,
+      };
   String diagnosticAndroidMainThreadStalled(int count, int lagMs) => isZh
-      ? 'Android 主线程 watchdog 记录到 $count 次无响应，最近一次持续 ${_formatMs(lagMs)}。这说明卡顿发生在原生 Android 主线程，而不只是 Flutter 页面逻辑。'
-      : 'Android main-thread watchdog recorded $count stall(s), latest duration ${_formatMs(lagMs)}. This means the freeze happened on the native Android main thread, not only in Flutter UI logic.';
+      ? 'Android 主线程无响应监控记录到 $count 次卡顿，最近一次持续 ${_formatMs(lagMs)}。这说明卡顿发生在 Android 主线程，而不只是页面逻辑。'
+      : 'Android main-thread responsiveness monitoring recorded $count stall(s), latest lasting ${_formatMs(lagMs)}. The stall occurred on the Android main thread, not only in page logic.';
   String diagnosticAndroidMainThreadTeardownStall(int count, int lagMs) => isZh
-      ? 'Android 主线程 watchdog 记录到 $count 次无响应，最近一次持续 ${_formatMs(lagMs)}；堆栈位于 Flutter Surface/窗口销毁路径。如果你刚刚手动关闭应用，这更可能是关闭或切后台时的窗口销毁卡顿，不能单独证明 15:35 开始的页面卡死根因。'
-      : 'Android main-thread watchdog recorded $count stall(s), latest duration ${_formatMs(lagMs)}; the stack is in Flutter Surface/window teardown. If you had just manually closed the app, this is more likely a close/background teardown stall and does not by itself prove the original UI freeze cause.';
+      ? 'Android 主线程无响应监控记录到 $count 次卡顿，最近一次持续 ${_formatMs(lagMs)}；发生在页面窗口销毁过程中。如果你刚刚手动关闭应用，这更可能是关闭或切到后台时的卡顿，不能单独证明最初页面无响应的根因。'
+      : 'Android main-thread responsiveness monitoring recorded $count stall(s), latest lasting ${_formatMs(lagMs)}, during page-window teardown. If you had just closed or backgrounded the app, this does not by itself prove what caused the original unresponsive page.';
   String diagnosticAndroidMainThreadPending(int lagMs) => isZh
-      ? 'Android 主线程 watchdog 当前仍在等待响应，已等待 ${_formatMs(lagMs)}。'
-      : 'Android main-thread watchdog is still waiting for an acknowledgement, pending for ${_formatMs(lagMs)}.';
+      ? 'Android 主线程无响应监控仍在等待页面恢复，已等待 ${_formatMs(lagMs)}。'
+      : 'Android main-thread responsiveness monitoring is still waiting for the page to recover after ${_formatMs(lagMs)}.';
   String diagnosticAndroidProcessExit(String reason, String description) {
     final detail = description.trim();
+    final reasonLabel = androidProcessExitReason(reason);
     final isVendorStop = processExitLooksLikeVendorStop(
       reason: reason,
       description: detail,
@@ -1012,23 +1420,54 @@ class AppStrings {
         : '';
     if (isZh) {
       return detail.isEmpty
-          ? 'Android 系统记录到上一次进程退出原因：$reason。'
-          : 'Android 系统记录到上一次进程退出原因：$reason；描述：$detail。$vendorStopNote';
+          ? 'Android 记录到上一次 App 进程退出：$reasonLabel。'
+          : 'Android 记录到上一次 App 进程退出：$reasonLabel。设备还提供了附加描述，原始内容见导出日志。$vendorStopNote';
     }
     return detail.isEmpty
-        ? 'Android recorded previous process exit reason: $reason.'
-        : 'Android recorded previous process exit reason: $reason; description: $detail. $vendorStopNote';
+        ? 'Android recorded the previous app-process exit: $reasonLabel.'
+        : 'Android recorded the previous app-process exit: $reasonLabel. The device also provided a technical description, available in exported diagnostics. $vendorStopNote';
   }
 
-  String diagnosticAndroidRuntimeDiagnosticsPartial(int count, String error) => isZh
-      ? 'Android 运行诊断采集有 $count 个模块失败${error.isEmpty ? '' : '，最近错误：$error'}。当前状态仍可导出，但部分环境或卡顿证据可能缺失。'
-      : 'Android runtime diagnostics had $count module failure(s)${error.isEmpty ? '' : '; latest error: $error'}. The current status can still be exported, but some environment or freeze evidence may be missing.';
+  String androidProcessExitReason(String value) =>
+      switch (value.toLowerCase()) {
+        'exit_self' => isZh ? 'App 自行退出' : 'The app exited itself',
+        'signaled' =>
+          isZh ? '进程收到系统信号' : 'The process received a system signal',
+        'low_memory' => isZh ? '系统内存不足' : 'The system was low on memory',
+        'crash' => isZh ? 'App 崩溃' : 'App crash',
+        'crash_native' => isZh ? '本机代码崩溃' : 'Native-code crash',
+        'anr' => isZh ? 'App 长时间无响应（ANR）' : 'App not responding (ANR)',
+        'initialization_failure' =>
+          isZh ? 'App 初始化失败' : 'App initialization failure',
+        'permission_change' => isZh ? '系统权限变化' : 'System permission changed',
+        'excessive_resource_usage' =>
+          isZh ? '资源占用过高' : 'Excessive resource use',
+        'user_requested' ||
+        'user_stopped' =>
+          isZh ? '用户或系统请求停止' : 'User or system requested a stop',
+        'dependency_died' =>
+          isZh ? '依赖的系统进程退出' : 'A dependent system process exited',
+        'freezer' =>
+          isZh ? '系统冻结后台进程' : 'The system froze the background process',
+        'other' => isZh ? '其他系统原因' : 'Another system reason',
+        _ => unknown,
+      };
+
+  String diagnosticAndroidRuntimeDiagnosticsPartial(int count, String error) {
+    final detail = error.isEmpty
+        ? ''
+        : bridgeError(error).replaceFirst(RegExp(r'[。.]$'), '');
+    return isZh
+        ? 'Android 运行诊断有 $count 项未采集完成${detail.isEmpty ? '' : '：$detail'}。当前状态仍可导出，但部分设备环境或卡顿证据可能缺失。'
+        : 'Android runtime diagnostics did not finish $count item(s)${detail.isEmpty ? '' : ': $detail'}. The current status can still be exported, but some device-environment or freeze evidence may be missing.';
+  }
+
   String get diagnosticFilterSuspectAction =>
-      isZh ? '在实时连接中查看可疑项。' : 'Inspect suspect items in Live connections.';
+      isZh ? '在实时连接中查看这些排查线索。' : 'Review these clues in Live connections.';
   String get diagnosticExportAction => isZh
       ? '导出诊断日志后继续排查。'
       : 'Export the diagnostics log for further troubleshooting.';
-  String get problemDomains => isZh ? '问题域名' : 'Problem domains';
+  String get problemDomains => isZh ? '需关注目标' : 'Targets to review';
   String problemDomainChip(
     String host,
     int suspects,
@@ -1037,7 +1476,7 @@ class AppStrings {
   ) {
     final parts = <String>[];
     if (suspects > 0) {
-      parts.add(isZh ? '可疑$suspects' : 'suspect $suspects');
+      parts.add(isZh ? '待核对$suspects' : 'review $suspects');
     }
     if (failedSamples > 0) {
       parts.add(isZh ? '失败$failedSamples' : 'failed $failedSamples');
@@ -1069,7 +1508,7 @@ class AppStrings {
       ? '已探测 $tested/$total 条候选路径，其中 $ok 条通过；其余路径未探测'
       : 'Probed $tested/$total candidate paths; $ok tested paths passed; remaining paths were not probed';
   String get connectionSelfTestScopeNotice => isZh
-      ? '这里只验证 Mihomo 候选出口；不代表浏览器、Android VPN 路由、TUN 或 DNS 已可用。探测会向填写的远程端点发起请求。'
+      ? '这里只验证单条候选出口；不代表浏览器流量、Android VPN 转发或 DNS 已可用。探测会向填写的远程地址发起请求。'
       : 'This checks Mihomo candidate egress only; it does not prove browser, Android VPN routing, TUN, or DNS availability. A probe sends a request to the entered remote endpoint.';
   String get probePaths => isZh ? '探测路径' : 'Probe paths';
   String get probeUrl => isZh ? '探测 URL' : 'Probe URL';
@@ -1078,9 +1517,11 @@ class AppStrings {
   String get startupSelfTestSamplesNotRecorded => isZh
       ? '启动时的候选出口探测未写入样本；点“探测路径”会写入样本并更新缓存。'
       : 'The startup candidate-egress probe did not record samples; tap Probe paths to record samples and update cache.';
-  String get routingReloaded => isZh ? '路由已重载' : 'Routing reloaded';
+  String get routingReloaded => isZh
+      ? '运行配置已更新，将用于后续新连接'
+      : 'Runtime configuration updated for subsequent connections';
   String get routingReloadNotApplied =>
-      isZh ? '路由未重载' : 'Routing reload not applied';
+      isZh ? '运行配置尚未应用' : 'Runtime configuration not yet applied';
   String get runtimeApplyCommitted => isZh
       ? '运行配置变更已提交，正在确认应用状态'
       : 'Runtime change committed; checking apply status';
@@ -1089,22 +1530,33 @@ class AppStrings {
   String get runtimeApplyPending => isZh
       ? '运行配置变更已提交，等待运行中的 VPN 应用'
       : 'Runtime change committed; waiting for the running VPN to apply it';
-  String runtimeApplyPendingDetail(String error) => error.isEmpty
-      ? runtimeApplyPending
-      : isZh
-          ? '$runtimeApplyPending：$error'
-          : '$runtimeApplyPending: $error';
+  String runtimeApplyPendingDetail(String error) {
+    if (error.isEmpty) return runtimeApplyPending;
+    final detail = statusMessage(error);
+    return isZh
+        ? '$runtimeApplyPending：$detail'
+        : '$runtimeApplyPending: $detail';
+  }
+
   String get runtimeApplyApplied =>
       isZh ? '运行配置变更已应用到运行中的 VPN' : 'Runtime change applied to the running VPN';
   String get runtimeApplyNotRequired => isZh
       ? '运行配置变更已提交；当前 VPN 无需应用'
       : 'Runtime change committed; the current VPN does not require an apply';
-  String runtimeApplyFailed(String detail) => isZh
-      ? '运行配置变更已提交，但运行中的 VPN 应用失败${detail.isEmpty ? '' : '：$detail'}'
-      : 'Runtime change committed, but the running VPN failed to apply it${detail.isEmpty ? '' : ': $detail'}';
-  String runtimeApplyCommittedRefreshFailed(String detail) => isZh
-      ? '运行配置变更已提交，但权威状态刷新失败${detail.isEmpty ? '' : '：$detail'}'
-      : 'Runtime change committed, but authoritative state refresh failed${detail.isEmpty ? '' : ': $detail'}';
+  String runtimeApplyFailed(String detail) {
+    final safeDetail = detail.isEmpty ? '' : statusMessage(detail);
+    return isZh
+        ? '运行配置变更已提交，但运行中的 VPN 应用失败${safeDetail.isEmpty ? '' : '：$safeDetail'}'
+        : 'Runtime change committed, but the running VPN failed to apply it${safeDetail.isEmpty ? '' : ': $safeDetail'}';
+  }
+
+  String runtimeApplyCommittedRefreshFailed(String detail) {
+    final safeDetail = detail.isEmpty ? '' : bridgeError(detail);
+    return isZh
+        ? '运行配置变更已提交，但最新状态刷新失败${safeDetail.isEmpty ? '' : '：$safeDetail'}'
+        : 'Runtime change committed, but the latest status refresh failed${safeDetail.isEmpty ? '' : ': $safeDetail'}';
+  }
+
   String get routingCacheUpdated => isZh ? '路径学习已更新' : 'Route learning updated';
   String get routingCacheUnchanged =>
       isZh ? '路径学习没有产生新的排序' : 'Path learning did not change the order';
@@ -1127,7 +1579,7 @@ class AppStrings {
       ? '连接日志、失败判定和探测采样；通常无需修改。'
       : 'Connection logs, failure classification, and probe sampling. Usually no changes are needed.';
   String get activeConnections => isZh ? '活跃连接' : 'Active connections';
-  String get suspectConnections => isZh ? '可疑连接' : 'Suspect connections';
+  String get suspectConnections => isZh ? '需核对记录' : 'Records to review';
   String get recentSamples => isZh ? '最近样本' : 'Recent samples';
   String get refreshRuntimeData => isZh ? '刷新连接' : 'Refresh connections';
   String get clearRuntimeDiagnostics => isZh ? '清除诊断数据' : 'Clear diagnostics';
@@ -1145,7 +1597,7 @@ class AppStrings {
       ? '域名、CIDR、规则类型、出口或失败原因'
       : 'Domain, CIDR, rule type, outbound, or failure reason';
   String get runtimeFilterAll => isZh ? '全部' : 'All';
-  String get runtimeFilterSuspect => isZh ? '可疑' : 'Suspect';
+  String get runtimeFilterSuspect => isZh ? '待核对' : 'Needs review';
   String get runtimeFilterActive => isZh ? '活跃' : 'Active';
   String get runtimeFilterObservations => isZh ? '连接' : 'Connections';
   String get runtimeFilterSamples => isZh ? '样本' : 'Samples';
@@ -1202,21 +1654,18 @@ class AppStrings {
     final exact = exactObservations && exactMetricSamples;
     if (isZh) {
       return exact
-          ? '当前会话精确命中 $scopedObservations 条连接、$scopedSamples 条样本；'
-              '已排尽当前 owner 的 Core 保留快照。'
-          : '当前会话命中 $scopedObservations 条连接、$scopedSamples 条样本；'
-              '本次查询从 Core 返回 $returnedObservations/$totalObservations 条连接、'
-              '$returnedSamples/$totalSamples 条样本。筛选只作用于本次已返回的有界数据。';
+          ? '当前连接已完整读取：$scopedObservations 条连接记录、$scopedSamples 条测试样本。'
+          : '当前连接匹配 $scopedObservations 条连接记录、$scopedSamples 条测试样本；'
+              '本次只读取了 $returnedObservations/$totalObservations 条连接记录和'
+              '$returnedSamples/$totalSamples 条样本，筛选结果不代表未读取的数据。';
     }
     return exact
-        ? 'Exact current-session matches: $scopedObservations connections and '
-            '$scopedSamples samples. The retained Core snapshots for this '
-            'owner were fully drained.'
-        : 'Current-session matches: $scopedObservations connections and '
-            '$scopedSamples samples. This query returned '
-            '$returnedObservations/$totalObservations connections and '
-            '$returnedSamples/$totalSamples samples from Core. Filters apply '
-            'only to the returned bounded data.';
+        ? 'Current connection fully loaded: $scopedObservations connection records and '
+            '$scopedSamples test samples.'
+        : 'Current connection matches $scopedObservations connection records and '
+            '$scopedSamples test samples. This request loaded '
+            '$returnedObservations/$totalObservations connection records and '
+            '$returnedSamples/$totalSamples samples; filters do not represent unloaded data.';
   }
 
   String runtimeChangeLoadedCoverage(
@@ -1226,15 +1675,15 @@ class AppStrings {
     required bool retentionSaturated,
   }) {
     if (isZh) {
-      final scope = exact ? '已排尽当前 profile 的保留变更' : '当前仅为有界变更窗口';
-      final retention = retentionSaturated ? '；保留池已满，更早变更可能已淘汰' : '';
+      final scope = exact ? '当前配置的保留变更已全部读取' : '当前只显示最近一部分变更';
+      final retention = retentionSaturated ? '；记录空间已满，更早变更可能已被移除' : '';
       return '$scope：$returned/$total$retention。';
     }
     final scope = exact
-        ? 'Fully drained retained profile changes'
-        : 'Bounded change window';
+        ? 'All retained changes for the current profile are loaded'
+        : 'Only a recent subset of changes is shown';
     final retention = retentionSaturated
-        ? '; retention is saturated and older changes may be evicted'
+        ? '; record storage is full and older changes may have been removed'
         : '';
     return '$scope: $returned/$total$retention.';
   }
@@ -1246,14 +1695,14 @@ class AppStrings {
   }) {
     if (!hasCurrentOwner) {
       return isZh
-          ? '当前没有可核对的隧道 owner；已隐藏 $observations 条历史连接和 $samples 条历史样本。'
-          : 'No current tunnel owner is available; $observations historical '
+          ? '当前没有可确认的 VPN 会话；已隐藏 $observations 条历史连接和 $samples 条历史样本，避免误当成本次结果。'
+          : 'No current VPN session can be confirmed; $observations historical '
               'connections and $samples historical samples are hidden.';
     }
     return isZh
         ? '另有 $observations 条连接和 $samples 条样本与当前会话或已应用配置不完全一致，已排除。'
         : '$observations connections and $samples samples did not exactly '
-            'match the current session or applied artifact and were excluded.';
+            'match the current VPN session or applied configuration and were excluded.';
   }
 
   String get domainInsightTitle => isZh ? '访问问题摘要' : 'Access issue summary';
@@ -1285,8 +1734,8 @@ class AppStrings {
       ? '这个域名有连接仍在进行。如果页面卡住，通常说明请求已进入 NetPilot，但尚未收到有效下行或尚未关闭。'
       : 'This domain has active connections. If the page is stuck, the request has entered NetPilot but has not received useful downstream traffic or has not closed yet.';
   String get domainInsightSuspectTraffic => isZh
-      ? '运行观察显示连接有上行但没有下行，通常表示当前出口路径无法完成访问或被对端关闭。'
-      : 'Runtime observations show upload without downstream traffic, which usually means the selected outbound cannot complete the request or the peer closed it.';
+      ? '运行观察显示连接有上行但没有下行，并在随后关闭。这可能是出口未完成访问，也可能是并发竞速、主动取消等未产生响应的尝试；请结合失败样本和路径探测判断。'
+      : 'Runtime observations show upload without downstream traffic before close. The outbound may have failed, but a raced or cancelled attempt can look the same; check failed samples and path probes.';
   String get domainInsightFailedSamples => isZh
       ? '最近样本对这个域名均失败，当前选择的路径大概率不可用。'
       : 'Recent samples for this domain failed, so the selected path is likely unavailable.';
@@ -1300,14 +1749,21 @@ class AppStrings {
       ? '没有看到明确失败。请刷新运行数据、复现访问失败，或对该 URL 执行路径探测。'
       : 'No clear failure is visible. Refresh runtime data, reproduce the failure, or run path diagnostics for this URL.';
   String get domainInsightOverrideDisabled => isZh
-      ? '动态规则总开关已关闭：手工规则、缓存和学习结果都不会改变当前 YAML 路由。'
-      : 'The dynamic-rules master switch is off: manual rules, cache, and learning results do not change the active YAML routing.';
+      ? 'NetPilot 选路已关闭：手工规则和自动选路方案不会改变当前 YAML 路由。'
+      : 'NetPilot routing is off: manual rules and RoutePlan do not change the active YAML routing.';
   String domainInsightProbeEvidence(int ok, int failed) =>
       isZh ? '路径探测：$ok 条成功，$failed 条失败' : 'Path probe: $ok ok, $failed failed';
   String domainInsightActiveEvidence(int count) =>
       isZh ? '活跃连接：$count 条' : 'Active connections: $count';
-  String domainInsightRecentPath(String path) =>
-      isZh ? '最近出口：$path' : 'Latest outbound: $path';
+  String domainInsightActualRoute(Iterable<String> parts) {
+    final route = parts.join(' → ');
+    return isZh ? '实际连接证据：$route' : 'Actual connection evidence: $route';
+  }
+
+  String domainInsightFixedPathBoundary(String path) => isZh
+      ? '固定路径锁定到 YAML 出口 $path；如果它是代理组，组内仍按 YAML 自身策略选择实际节点，NetPilot 不会改选其他出口。'
+      : 'The fixed path is locked to YAML outbound $path. If it is a proxy group, YAML still selects the concrete node inside that group; NetPilot does not switch to another outbound.';
+
   String domainInsightFailedSample(String path, String reason) => isZh
       ? '失败样本：$path${reason.isEmpty ? '' : '，$reason'}'
       : 'Failed sample: $path${reason.isEmpty ? '' : ', $reason'}';
@@ -1320,7 +1776,69 @@ class AppStrings {
       ? '暂无运行观察。启动 VPN 后会记录连接结果。'
       : 'No runtime observations yet. Start the VPN to record connection results.';
   String get traffic => isZh ? '流量' : 'Traffic';
+  String get uploadTraffic => isZh ? '上行' : 'Upload';
+  String get downloadTraffic => isZh ? '下行' : 'Download';
+  String get trafficAssessment => isZh ? '判定' : 'Assessment';
+  String runtimeUploadOnlyAssessment({
+    required bool active,
+    required bool suspect,
+    required String network,
+  }) =>
+      active
+          ? (isZh
+              ? '连接仍在进行，暂未收到下行，不能据此判定失败。'
+              : 'The connection is still active. No download has arrived yet, so this alone does not prove failure.')
+          : network.toLowerCase() == 'udp'
+              ? (isZh
+                  ? 'UDP 连接已关闭且没有下行；UDP 允许单向报文，也可能是并发竞速，不能仅凭字节方向判定失败。'
+                  : 'The UDP connection closed without download. UDP permits one-way datagrams and raced attempts, so byte direction alone does not prove failure.')
+              : suspect
+                  ? (isZh
+                      ? '连接已关闭且关闭前没有下行，已列为待核对线索；这不等同于确定失败，请结合失败原因和路径探测判断。'
+                      : 'The connection closed without download and is listed as a clue to review. This is not proof of failure; check its failure reason and path probe.')
+                  : network.isEmpty
+                      ? (isZh
+                          ? '连接已关闭且没有下行，但本条记录没有传输协议信息；不能据此判断 TCP 失败或 UDP 异常。'
+                          : 'The connection closed without download, but its transport was not recorded. This does not establish either a TCP failure or a UDP fault.')
+                      : (isZh
+                          ? 'TCP 连接已关闭且没有下行，但没有明确失败证据；请结合失败原因和路径探测判断。'
+                          : 'The TCP connection closed without download, but there is no explicit failure evidence. Check its failure reason and path probe.');
+  String runtimeReturnedTrafficSummary({
+    required int classified,
+    required int sourceTotal,
+    required int uploadOnly,
+    required int activeUploadOnly,
+    required int closedUploadOnly,
+    required int downloadOnly,
+    required int bidirectional,
+    required int noTraffic,
+    required int tcp,
+    required int udp,
+    required int unknownTransport,
+  }) =>
+      isZh
+          ? '已返回 $classified/$sourceTotal 条连接。传输协议：TCP $tcp 条、UDP $udp 条、未记录 $unknownTransport 条。'
+              '流量形态：仅上行 $uploadOnly 条（进行中 $activeUploadOnly、已关闭 $closedUploadOnly），'
+              '仅下行 $downloadOnly 条、双向 $bidirectional 条、无流量 $noTraffic 条。'
+              '进行中仅上行不能判定失败；已关闭记录也必须结合协议和明确失败证据判断。'
+          : 'Returned $classified/$sourceTotal connections. Transport: $tcp TCP, $udp UDP, '
+              '$unknownTransport not recorded. Traffic shape: $uploadOnly upload-only '
+              '($activeUploadOnly active, $closedUploadOnly closed), $downloadOnly download-only, '
+              '$bidirectional bidirectional, and $noTraffic with no traffic. Upload-only does not prove failure by itself; '
+              'closed records still require transport and explicit failure evidence.';
   String get connectionState => isZh ? '状态' : 'State';
+  String get transportProtocol => isZh ? '传输协议' : 'Transport';
+  String runtimeTransportProtocol(String network) {
+    switch (network.toLowerCase()) {
+      case 'tcp':
+        return 'TCP';
+      case 'udp':
+        return 'UDP';
+      default:
+        return isZh ? '未记录' : 'Not recorded';
+    }
+  }
+
   String runtimeConnectionState(String state) {
     switch (state) {
       case 'new':
@@ -1330,49 +1848,118 @@ class AppStrings {
       case 'closed':
         return isZh ? '已关闭' : 'Closed';
       default:
-        return state.isEmpty ? (isZh ? '未知' : 'Unknown') : state;
+        return unknown;
     }
   }
 
   String get destination => isZh ? '目标' : 'Destination';
   String get runtimeHost => isZh ? '主机' : 'Host';
   String get matchedRule => isZh ? '匹配规则' : 'Matched rule';
+  String get routingExplanationEvidenceBoundary => isZh
+      ? '规则层级是配置预估；下方“匹配规则、出口、连接链路”来自实际连接时，才属于运行证据。'
+      : 'The rule layer is a configuration estimate. Matched rule, outbound, and connection-chain fields are runtime evidence only when they come from an actual connection.';
   String get outbound => isZh ? '出口' : 'Outbound';
   String get outboundType => isZh ? '出口类型' : 'Outbound type';
   String get connectionChain => isZh ? '连接链路' : 'Connection chain';
   String get reason => isZh ? '原因' : 'Reason';
   String get observedAt => isZh ? '观察时间' : 'Observed';
   String get vpnRequired => isZh ? '启动 VPN 后可用' : 'Available after VPN starts';
-  String get compiledConfigHash => isZh ? '编译配置哈希' : 'Compiled config hash';
-  String get previewArtifactHash => isZh ? '预览产物哈希' : 'Preview artifact hash';
+  String get compiledConfigHash =>
+      isZh ? '当前运行配置指纹' : 'Current runtime configuration fingerprint';
+  String get previewArtifactHash =>
+      isZh ? '预览配置指纹' : 'Preview configuration fingerprint';
   String get lastCompile => isZh ? '最近编译' : 'Last compile';
   String get lastCompileError => isZh ? '最近编译错误' : 'Last compile error';
-  String get executionPreview => isZh ? '执行预览' : 'Execution preview';
-  String get tunExecutionMode => isZh ? 'TUN 执行模式' : 'TUN execution mode';
-  String get hostExternalFdTun => isZh ? 'Host 外部 FD' : 'Host external FD';
+  String get executionPreview => isZh ? '运行方式预览' : 'Runtime behavior preview';
+  String get tunExecutionMode =>
+      isZh ? '系统 VPN 接口由谁创建' : 'System VPN interface owner';
+  String get hostExternalFdTun => isZh
+      ? 'Android 创建并交给代理内核'
+      : 'Created by Android and passed to the proxy engine';
   String get mihomoConfigTun =>
-      isZh ? 'Mihomo 配置内置 TUN' : 'Mihomo config-owned TUN';
-  String get hostAutoRoute => isZh ? 'Host 自动路由' : 'Host auto route';
-  String get hostStrictRoute => isZh ? 'Host 严格路由' : 'Host strict route';
-  String get mihomoAutoRoute => isZh ? 'Mihomo 自动路由' : 'Mihomo auto route';
-  String get mihomoStrictRoute => isZh ? 'Mihomo 严格路由' : 'Mihomo strict route';
-  String get mihomoAutoDetectInterface =>
-      isZh ? 'Mihomo 自动检测接口' : 'Mihomo auto-detect interface';
-  String get tunStackAndMtu => isZh ? 'TUN 栈 / MTU' : 'TUN stack / MTU';
-  String get dnsHijack => isZh ? 'DNS 劫持' : 'DNS hijack';
+      isZh ? '代理内核是否另建 VPN 接口' : 'Proxy engine creates another VPN interface';
+  String get hostAutoRoute =>
+      isZh ? 'Android 自动接管流量' : 'Android captures traffic automatically';
+  String get hostStrictRoute =>
+      isZh ? 'Android 严格路由' : 'Android strict routing';
+  String get mihomoAutoRoute =>
+      isZh ? '代理内核是否再次接管路由' : 'Proxy engine captures routes again';
+  String get mihomoStrictRoute =>
+      isZh ? '代理内核严格路由' : 'Proxy engine strict routing';
+  String get mihomoAutoDetectInterface => isZh
+      ? '代理内核自动选择出口网卡'
+      : 'Proxy engine auto-selects the outbound interface';
+  String get tunStackAndMtu => isZh ? 'VPN 网络栈 / MTU' : 'VPN stack / MTU';
+  String tunStackAndMtuValue(String stack, int mtu) {
+    final stackLabel = switch (stack.toLowerCase()) {
+      'system' => isZh ? '系统网络栈' : 'System stack',
+      'gvisor' => 'gVisor',
+      'mixed' => isZh ? '混合网络栈' : 'Mixed stack',
+      _ => unknown,
+    };
+    return isZh ? '$stackLabel / $mtu 字节' : '$stackLabel / $mtu bytes';
+  }
+
+  String get dnsHijack => isZh ? 'DNS 请求接管' : 'DNS request capture';
   String get firstMatchRuleTarget =>
-      isZh ? '首条 MATCH 路径' : 'First MATCH target';
+      isZh ? 'MATCH 兜底出口' : 'MATCH fallback outbound';
   String get routeRuleCount => isZh ? '路由规则' : 'Route rules';
-  String get previewArtifactConfig =>
-      isZh ? '配置产物预览' : 'Configuration artifact preview';
-  String get runtimeRulesApplied => isZh ? '已注入运行时规则' : 'Applied runtime rules';
+  String get previewArtifactConfig => isZh
+      ? '生成的运行配置（技术预览）'
+      : 'Generated runtime configuration (technical preview)';
+  String get runtimeRulesApplied => isZh
+      ? '运行配置中的 NetPilot 规则'
+      : 'NetPilot rules in the runtime configuration';
   String get importedProfile => isZh ? '已导入配置' : 'Imported profile';
   String get rawProfile => isZh ? '原始配置' : 'Raw profile';
   String get profileWarnings => isZh ? '导入提示' : 'Import warnings';
   String get compileWarnings => isZh ? '编译提示' : 'Compile warnings';
   String get previewWarnings => isZh ? '预览提示' : 'Preview warnings';
+  String profileWarning(String value) {
+    final warning = value.trim();
+    switch (warning) {
+      case 'no proxies found':
+        return isZh
+            ? '未找到代理节点；仅直连配置仍可能可用。'
+            : 'No proxy nodes were found; a direct-only profile may still work.';
+      case 'no proxy-groups found':
+        return isZh
+            ? '未找到代理组；引用代理组的规则将无法使用。'
+            : 'No proxy groups were found; rules that reference a group cannot work.';
+      case 'no rules found':
+        return isZh
+            ? '未找到静态规则；流量将依赖配置的默认处理方式。'
+            : 'No static rules were found; traffic will use the profile\'s default handling.';
+      case 'profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution':
+        return isZh
+            ? '配置包含按进程、应用 UID 或外部经典规则集匹配的规则；启动时必须由 Android 确认连接所属应用，确认失败时不会继续启动。'
+            : 'The profile contains process, app-UID, or referenced classical rules. Android must resolve connection ownership at startup; startup will not continue if that check fails.';
+    }
+    final unsupportedType = RegExp(
+      r'''unsupported type ["']?([^"'\s]+)''',
+    ).firstMatch(warning);
+    if (unsupportedType != null) {
+      final type = unsupportedType.group(1)!;
+      return isZh
+          ? '配置包含当前版本不支持的节点类型“$type”；该节点不会参与运行。'
+          : 'The profile contains unsupported node type “$type”; that node will not be used.';
+    }
+    return isZh ? '配置检查提示：$warning' : 'Configuration check: $warning';
+  }
+
   String get nodeList => isZh ? '节点列表' : 'Node list';
+  String get nodeListBody => isZh
+      ? '地址指纹用于区分同名节点；这里不显示真实服务器地址。'
+      : 'The endpoint fingerprint distinguishes nodes with the same name; the real server address is not shown here.';
+  String nodeTechnicalSummary(String type, String endpointFingerprint) => isZh
+      ? '协议：$type · 地址指纹：$endpointFingerprint'
+      : 'Protocol: $type · Endpoint fingerprint: $endpointFingerprint';
   String get staticRuleList => isZh ? '静态规则列表' : 'Static rule list';
+  String staticRuleMatchSummary(String matchValue, String outbound) => isZh
+      ? '匹配内容：$matchValue · 出口：$outbound'
+      : 'Match value: $matchValue · Outbound: $outbound';
+  String staticRuleFallbackSummary(String outbound) =>
+      isZh ? '兜底出口：$outbound' : 'Fallback outbound: $outbound';
   String get succeeded => isZh ? '成功' : 'Succeeded';
   String get failed => isZh ? '失败' : 'failed';
   String get emptyBridgeResponse =>
@@ -1391,7 +1978,7 @@ class AppStrings {
       case 2592000:
         return isZh ? '30 天' : '30 days';
       default:
-        return isZh ? '${seconds}s' : '${seconds}s';
+        return isZh ? '$seconds 秒' : '${seconds}s';
     }
   }
 
@@ -1401,9 +1988,10 @@ class AppStrings {
 
   String probeTimeoutLabel(int milliseconds) {
     if (milliseconds >= 1000) {
-      return '${milliseconds ~/ 1000}s';
+      final seconds = milliseconds ~/ 1000;
+      return isZh ? '$seconds 秒' : '${seconds}s';
     }
-    return '${milliseconds}ms';
+    return isZh ? '$milliseconds 毫秒' : '${milliseconds}ms';
   }
 
   String probeExpectedLabel(String value) {
@@ -1422,10 +2010,11 @@ class AppStrings {
       case 'info':
         return isZh ? '信息：记录关闭后的连接结果' : 'Info: closed connection results';
       case 'error':
-      default:
         return isZh
-            ? '错误：仅记录可疑或失败连接'
-            : 'Error: suspect or failed connections only';
+            ? '错误：仅记录失败或待核对连接'
+            : 'Error: failed connections or records needing review only';
+      default:
+        return unknown;
     }
   }
 
@@ -1452,9 +2041,11 @@ class AppStrings {
       case 'IP-CIDR6':
         return isZh ? 'IPv6 CIDR' : 'IPv6 CIDR';
       case 'MATCH':
-        return isZh ? '全部流量' : 'All traffic';
+        return isZh
+            ? '前面规则都未匹配的流量（MATCH 兜底）'
+            : 'Traffic unmatched by earlier rules (MATCH fallback)';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1469,8 +2060,9 @@ class AppStrings {
       case 'sticky':
         return isZh ? '缓存优先' : 'Sticky';
       case 'balanced':
-      default:
         return isZh ? '均衡' : 'Balanced';
+      default:
+        return unknown;
     }
   }
 
@@ -1494,9 +2086,130 @@ class AppStrings {
             : 'First candidate before runtime metrics';
       case 'mock cache':
         return isZh ? '模拟缓存' : 'Mock cache';
+      case 'only_eligible_path':
+        return isZh
+            ? '只有一条候选路径符合当前条件'
+            : 'Only one candidate path is currently eligible';
+      case 'fixed_path':
+        return isZh ? '由固定路径规则指定' : 'Selected by a fixed-path rule';
+      case 'highest_weighted_score':
+        return isZh ? '当前综合评分最高' : 'Highest current weighted score';
+      case 'preference_tie_break':
+        return isZh ? '评分相同时按路径偏好选择' : 'Preference order broke a score tie';
+      case 'previous_plan_hysteresis':
+        return isZh ? '保留上一方案，避免频繁切换' : 'Kept the previous plan to avoid churn';
       default:
-        return value;
+        return isZh
+            ? '未分类原因（原始详情见导出日志）'
+            : 'Unclassified reason (see exported diagnostics for the original value)';
     }
+  }
+
+  String runtimeChangeSummary(String value) {
+    final summary = value.trim();
+    RegExpMatch? match;
+
+    match = RegExp(r'^selected_path=(.*?) strategy=(\S+) samples=(\d+)$')
+        .firstMatch(summary);
+    if (match != null) {
+      final path = match.group(1)!;
+      final selectedStrategy = strategy(match.group(2)!);
+      final samples = match.group(3)!;
+      return isZh
+          ? '根据 $samples 条样本选择 $path；策略：$selectedStrategy'
+          : 'Selected $path from $samples samples; strategy: $selectedStrategy';
+    }
+
+    match = RegExp(r'^removed_path=(.*)$').firstMatch(summary);
+    if (match != null) {
+      return isZh
+          ? '移除了 ${match.group(1)!} 的学习结果'
+          : 'Removed the learned result for ${match.group(1)!}';
+    }
+
+    match = RegExp(r'^expired_path=(.*)$').firstMatch(summary);
+    if (match != null) {
+      return isZh
+          ? '${match.group(1)!} 的学习结果已过期'
+          : 'The learned result for ${match.group(1)!} expired';
+    }
+
+    match = RegExp(
+      r'^enabled=(true|false) strategy=(\S+) candidates=(\d+) log_level=(\S+) ttl=(\d+)s$',
+    ).firstMatch(summary);
+    if (match != null) {
+      final enabledLabel = match.group(1) == 'true' ? enabled : disabled;
+      final selectedStrategy = strategy(match.group(2)!);
+      final candidates = match.group(3)!;
+      final logLevel = runtimeLogLevelLabel(match.group(4)!);
+      final ttl = cacheTtlLabel(int.parse(match.group(5)!));
+      return isZh
+          ? '$enabledLabel；$selectedStrategy；$candidates 条候选路径；$logLevel；有效期 $ttl'
+          : '$enabledLabel; $selectedStrategy; $candidates candidate paths; $logLevel; valid for $ttl';
+    }
+
+    match = RegExp(
+      r'^enabled=(true|false) match=(.*?) paths=(\d+) mode=(\S+) strategy=(\S+)$',
+    ).firstMatch(summary);
+    if (match != null) {
+      final enabledLabel = match.group(1) == 'true' ? enabled : disabled;
+      final ruleMatch = match.group(2)!;
+      final paths = match.group(3)!;
+      final mode = match.group(4) == 'fixed_path'
+          ? (isZh ? '固定路径' : 'fixed path')
+          : (isZh ? '候选路径' : 'candidate paths');
+      final selectedStrategy = strategy(match.group(5)!);
+      return isZh
+          ? '$enabledLabel；匹配 $ruleMatch；$paths 条$mode；$selectedStrategy'
+          : '$enabledLabel; matches $ruleMatch; $paths $mode; $selectedStrategy';
+    }
+
+    match = RegExp(r'^removed_caches=(\d+) removed_samples=(\d+)$')
+        .firstMatch(summary);
+    if (match != null) {
+      return isZh
+          ? '清除了 ${match.group(1)!} 条路径学习和 ${match.group(2)!} 条测试样本'
+          : 'Cleared ${match.group(1)!} learned routes and ${match.group(2)!} test samples';
+    }
+
+    match =
+        RegExp(r'^restored_path=(.*?) source_change=.*$').firstMatch(summary);
+    if (match != null) {
+      return isZh
+          ? '恢复了 ${match.group(1)!} 的路径学习'
+          : 'Restored learned routing for ${match.group(1)!}';
+    }
+
+    match = RegExp(
+      r'^removed_observations=(\d+) removed_samples=(\d+) removed_caches=(\d+)$',
+    ).firstMatch(summary);
+    if (match != null) {
+      return isZh
+          ? '清除了 ${match.group(1)!} 条连接记录、${match.group(2)!} 条测试样本和 ${match.group(3)!} 条路径学习'
+          : 'Cleared ${match.group(1)!} connection records, ${match.group(2)!} test samples, and ${match.group(3)!} learned routes';
+    }
+
+    return isZh
+        ? '详细变更可在导出日志中查看'
+        : 'Detailed changes are available in the exported diagnostics';
+  }
+
+  String relativeExpiry(int unixSeconds, {DateTime? now}) {
+    final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    final remaining = unixSeconds - nowSeconds;
+    if (remaining <= 0) {
+      return expired;
+    }
+    if (remaining < 3600) {
+      final minutes = (remaining / 60).ceil();
+      return isZh ? '$minutes 分钟' : '$minutes min';
+    }
+    if (remaining < 86400) {
+      final hours = (remaining / 3600).ceil();
+      return isZh ? '$hours 小时' : '$hours hr';
+    }
+    final days = (remaining / 86400).ceil();
+    return isZh ? '$days 天' : '$days days';
   }
 
   String cacheSourceValue(String value) {
@@ -1508,7 +2221,7 @@ class AppStrings {
       case 'mock':
         return isZh ? '模拟数据' : 'Mock';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1523,7 +2236,7 @@ class AppStrings {
       case 'runtime_diagnostics':
         return isZh ? '诊断数据' : 'Diagnostics data';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1546,7 +2259,7 @@ class AppStrings {
       case 'clear_match':
         return isZh ? '清除匹配项' : 'Cleared match';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1573,7 +2286,7 @@ class AppStrings {
       case 'collect_again':
         return isZh ? '重新采集诊断' : 'Collect again';
       default:
-        return value;
+        return isZh ? '无可用恢复说明' : 'No recovery guidance available';
     }
   }
 
@@ -1586,7 +2299,7 @@ class AppStrings {
       case 'overlay_primary':
         return isZh ? '规则候选首选' : 'Rule primary candidate';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1605,7 +2318,7 @@ class AppStrings {
       case 'unavailable':
         return isZh ? '不可用' : 'Unavailable';
       default:
-        return value;
+        return unknown;
     }
   }
 
@@ -1682,9 +2395,40 @@ class AppStrings {
         if (normalized.startsWith('http ')) {
           return isZh ? '探测接口返回 $normalized' : 'Probe API returned $normalized';
         }
-        return normalized;
+        return isZh
+            ? '路径探测未完成；原始原因可在导出日志中查看'
+            : 'The path probe did not finish; the original cause is available in the exported diagnostics';
     }
   }
+
+  String runtimeFailureReason(String value) {
+    final normalized = _stripErrorPrefix(value).toLowerCase();
+    switch (normalized) {
+      case 'closed without downstream traffic':
+        return isZh
+            ? '连接关闭前没有收到下行数据；这是一条待核对线索，不等同于确定失败'
+            : 'The connection closed without receiving download data. This is a clue to review, not proof of failure';
+      case 'pre-connect candidate failed before winner':
+        return isZh
+            ? '并发尝试中的这条候选路径未胜出；其他路径可能已经成功'
+            : 'This candidate lost a concurrent connection race; another path may have succeeded';
+      case 'timeout':
+        return isZh ? '连接或探测超时' : 'Connection or probe timed out';
+      case '':
+        return unknown;
+      default:
+        return isZh
+            ? '未分类失败（原始详情见导出日志）'
+            : 'Unclassified failure (see exported diagnostics for the original value)';
+    }
+  }
+
+  String get operationFailedWithDiagnostics => isZh
+      ? '操作未完成，NetPilot 未将其视为成功。请重试；若仍失败，请导出诊断日志。'
+      : 'The operation did not finish, and NetPilot did not treat it as successful. Retry; if it still fails, export diagnostics.';
+  String get runtimeTelemetryDegraded => isZh
+      ? '部分连接记录或自动选路更新未完成；VPN 仍在运行，但本页证据可能不完整。请刷新，若持续出现请导出诊断日志。'
+      : 'Some connection records or adaptive-routing updates did not finish. The VPN is still running, but evidence on this page may be incomplete. Refresh, then export diagnostics if it persists.';
 
   String errorMessage(Object error) {
     return bridgeError(_stripErrorPrefix(error.toString()));
@@ -1731,7 +2475,9 @@ class AppStrings {
       case 'VPN is not running':
         return isZh ? '请先启动 VPN。' : 'Start VPN first.';
       case 'profile_id is required':
-        return isZh ? '缺少配置 ID。' : 'Profile ID is required.';
+        return isZh
+            ? '无法确认当前配置，请重新选择配置后再试。'
+            : 'The current profile could not be identified. Select it again and retry.';
       case 'current routing policy is unavailable':
         return isZh
             ? '当前策略状态尚未同步，请重新同步后再试。'
@@ -1744,12 +2490,12 @@ class AppStrings {
         return profileCannotBeUsed;
       case 'clash API is unavailable':
         return isZh
-            ? 'Clash API 当前不可用，请确认 VPN 已启动。'
-            : 'Clash API is unavailable. Check that VPN is running.';
+            ? '本机代理控制服务当前不可用，请确认 VPN 已启动并完成初始化。'
+            : 'The local proxy control service is unavailable. Check that the VPN has started and finished initializing.';
       case 'profile content or profile_id is required':
         return isZh
-            ? '缺少配置内容或配置 ID。'
-            : 'Profile content or profile ID is required.';
+            ? '无法确认要使用的配置内容，请重新选择或导入配置。'
+            : 'The profile content could not be identified. Select or import the profile again.';
       case 'runtime apply outcome has invalid state-version metadata':
       case 'not-required artifact apply snapshot is inconsistent':
       case 'pending artifact apply snapshot is inconsistent':
@@ -1759,32 +2505,107 @@ class AppStrings {
       case 'applied artifact does not identify the applied state version':
         return tunnelStateSyncFailed;
       default:
-        if (value.startsWith('open app settings failed:')) {
-          final detail =
-              value.substring('open app settings failed:'.length).trim();
+        if (value.contains('parse clash yaml:')) {
+          final parseDetail = value
+              .substring(value.indexOf('parse clash yaml:') +
+                  'parse clash yaml:'.length)
+              .trim();
+          if (parseDetail.contains('empty document')) {
+            return isZh ? 'YAML 文件没有内容。' : 'The YAML file is empty.';
+          }
+          if (parseDetail.contains('document exceeds') &&
+              parseDetail.contains('byte limit')) {
+            return isZh
+                ? 'YAML 文件超过 4 MB，当前版本无法导入。'
+                : 'The YAML file is larger than 4 MB and cannot be imported by this version.';
+          }
+          if (parseDetail.contains('not valid UTF-8')) {
+            return isZh
+                ? 'YAML 文件不是有效的 UTF-8 文本，请转换编码后重试。'
+                : 'The YAML file is not valid UTF-8 text. Convert its encoding and try again.';
+          }
+          if (parseDetail.contains('multiple documents') ||
+              parseDetail.contains('trailing document')) {
+            return isZh
+                ? '一个文件中包含多份 YAML 文档；当前只支持单份配置。'
+                : 'The file contains multiple YAML documents; only one profile per file is supported.';
+          }
+          if (parseDetail.contains('document root must be a mapping')) {
+            return isZh
+                ? 'YAML 顶层必须是“键: 值”形式的配置对象。'
+                : 'The YAML root must be a key-value configuration object.';
+          }
+          final duplicate = RegExp(r'mapping contains duplicate key "([^"]+)"')
+              .firstMatch(parseDetail);
+          if (duplicate != null) {
+            return isZh
+                ? 'YAML 中重复定义了键“${duplicate.group(1)}”，请只保留一处。'
+                : 'The YAML key “${duplicate.group(1)}” is defined more than once; keep only one definition.';
+          }
+          if (parseDetail.contains('unresolved alias') ||
+              parseDetail.contains('recursive alias') ||
+              parseDetail.contains('alias expansion')) {
+            return isZh
+                ? 'YAML 中的锚点或别名无法安全展开，请检查引用关系。'
+                : 'A YAML anchor or alias could not be expanded safely. Check its references.';
+          }
+          if (parseDetail.contains('nesting exceeds') ||
+              parseDetail.contains('node limit') ||
+              parseDetail.contains('item limit') ||
+              parseDetail.contains('scalar exceeds')) {
+            return isZh
+                ? 'YAML 结构过深或内容规模超过当前安全限制，请精简后重试。'
+                : 'The YAML is too deeply nested or exceeds current safety limits. Reduce it and try again.';
+          }
+          final line = RegExp(r'line (\d+)').firstMatch(parseDetail)?.group(1);
           return isZh
-              ? '打开系统设置失败：$detail'
-              : 'Failed to open system settings: $detail';
+              ? 'YAML${line == null ? '' : ' 第 $line 行'}格式错误，请检查缩进、冒号和列表符号。'
+              : 'The YAML${line == null ? '' : ' near line $line'} is malformed. Check indentation, colons, and list markers.';
+        }
+        if (value.startsWith('open app settings failed:')) {
+          return isZh
+              ? '无法打开 Android 应用设置，请从系统设置中手动找到 NetPilot。原始原因可在导出日志中查看。'
+              : 'Android app settings could not be opened. Find NetPilot manually in system settings; the original cause is available in exported diagnostics.';
         }
         if (value.startsWith('vpn permission request failed:')) {
-          final detail =
-              value.substring('vpn permission request failed:'.length).trim();
           return isZh
-              ? '打开系统 VPN 弹窗失败：$detail'
-              : 'Failed to open the system VPN dialog: $detail';
+              ? '无法打开 Android VPN 授权弹窗。请重试；若仍失败，请从系统设置检查 VPN 权限。'
+              : 'The Android VPN authorization dialog could not be opened. Retry; if it still fails, check VPN permission in system settings.';
         }
         if (value.startsWith('bridge request timed out:')) {
-          final detail =
-              value.substring('bridge request timed out:'.length).trim();
           return isZh
-              ? '平台通道请求超时：$detail。页面已恢复可操作，请导出诊断日志继续排查。'
-              : 'Platform bridge request timed out: $detail. The page is interactive again; export diagnostics to continue troubleshooting.';
+              ? '本机操作等待超时，页面已恢复可操作；NetPilot 未将该操作视为成功。请重试，若仍失败请导出诊断日志。'
+              : 'The local operation timed out and the page is interactive again. NetPilot did not treat it as successful. Retry, then export diagnostics if it persists.';
         }
-        return value;
+        return operationFailedWithDiagnostics;
     }
   }
 
   String statusMessage(String value) {
+    if (value.startsWith('event: terminal=') ||
+        value.startsWith('metric: terminal=') ||
+        value.startsWith('probe: terminal=')) {
+      final separator = value.indexOf(';');
+      if (separator >= 0 && separator + 1 < value.length) {
+        final cause = value.substring(separator + 1).trim();
+        if (cause.isNotEmpty && cause != value) {
+          final mapped = statusMessage(cause);
+          return mapped == operationFailedWithDiagnostics
+              ? runtimeTelemetryDegraded
+              : mapped;
+        }
+      }
+      return runtimeTelemetryDegraded;
+    }
+    if (value ==
+            'runtime planning snapshot did not cover the reported Core state' ||
+        value == 'runtime planning context differs from local snapshot' ||
+        value.contains('Core state changed') ||
+        value.contains('StateVersion')) {
+      return isZh
+          ? '连接记录写入后配置状态发生了变化；NetPilot 已放弃使用旧数据生成选路结果，请刷新后重试。'
+          : 'Configuration state changed after connection data was recorded. NetPilot discarded the stale routing result; refresh and try again.';
+    }
     if (value == 'request received') {
       return startRequestReceived;
     }
@@ -1843,11 +2664,9 @@ class AppStrings {
       return vpnPermissionMissingConfig;
     }
     if (value.startsWith('vpn permission request failed:')) {
-      final detail =
-          value.substring('vpn permission request failed:'.length).trim();
       return isZh
-          ? '打开系统 VPN 弹窗失败：$detail'
-          : 'Failed to open the system VPN dialog: $detail';
+          ? '无法打开 Android VPN 授权弹窗。请重试；若仍失败，请从系统设置检查 VPN 权限。'
+          : 'The Android VPN authorization dialog could not be opened. Retry; if it still fails, check VPN permission in system settings.';
     }
     if (value == 'VPN running') {
       return vpnRunningMessage;
@@ -1859,68 +2678,87 @@ class AppStrings {
       return vpnStoppedMessage;
     }
     if (value.startsWith('start foreground failed:')) {
-      final detail = value.substring('start foreground failed:'.length).trim();
       return isZh
-          ? '启动前台服务失败：$detail'
-          : 'Failed to start foreground service: $detail';
+          ? 'Android 未能启动 VPN 所需的前台服务。请检查通知权限和后台运行限制后重试。'
+          : 'Android could not start the foreground service required by the VPN. Check notification permission and background restrictions, then retry.';
     }
     if (value.startsWith('request VPN start failed:')) {
-      final detail = value.substring('request VPN start failed:'.length).trim();
       return isZh
-          ? '请求启动 VPN 服务失败：$detail'
-          : 'Failed to request VPN service start: $detail';
+          ? 'Android 未接受 VPN 启动请求。请重试；若仍失败，请检查系统 VPN 和后台运行限制。'
+          : 'Android did not accept the VPN start request. Retry; if it still fails, check system VPN and background restrictions.';
     }
     if (value.startsWith('request VPN stop failed:')) {
-      final detail = value.substring('request VPN stop failed:'.length).trim();
       return isZh
-          ? '请求停止 VPN 服务失败：$detail'
-          : 'Failed to request VPN service stop: $detail';
+          ? 'Android 未接受 VPN 停止请求。NetPilot 不会假定已经断开；请重试或从系统 VPN 设置中断开。'
+          : 'Android did not accept the VPN stop request. NetPilot will not assume it disconnected; retry or disconnect it from system VPN settings.';
     }
     if (value.startsWith('missing Mihomo config') ||
         value.startsWith('missing mihomo config')) {
-      return isZh ? '缺少 Mihomo 配置' : 'Missing Mihomo config';
+      return isZh
+          ? '缺少代理运行配置，请重新检查或导入 YAML。'
+          : 'The proxy runtime configuration is missing. Recheck or import the YAML profile.';
     }
     if (value.startsWith('reload requested:')) {
-      final detail = value.substring('reload requested:'.length).trim();
-      return isZh ? '已请求重载路由：$detail' : 'Routing reload requested: $detail';
+      return isZh
+          ? '已请求应用运行配置变更；只影响后续新连接'
+          : 'Requested the runtime configuration change for subsequent connections';
     }
     if (value == 'reload skipped: inactive service') {
       return isZh
-          ? 'VPN 服务未运行，已跳过重载'
-          : 'Reload skipped because the VPN service is inactive';
+          ? 'VPN 当前未运行，无需更新现有连接；下次连接时使用新配置'
+          : 'The VPN is not running, so no active connection needs updating. The next connection will use the new configuration.';
     }
     if (value.startsWith('reload compile failed:')) {
-      final detail = value.substring('reload compile failed:'.length).trim();
-      return isZh ? '重载前编译配置失败：$detail' : 'Reload compile failed: $detail';
+      return isZh
+          ? '新配置未能通过运行检查，当前 VPN 保留原配置；请查看诊断日志。'
+          : 'The new configuration failed its runtime check. The VPN kept the previous configuration; review diagnostics.';
     }
     if (value.startsWith('reload apply failed:')) {
-      final detail = value.substring('reload apply failed:'.length).trim();
-      return isZh ? '应用重载失败：$detail' : 'Reload apply failed: $detail';
+      return isZh
+          ? '新配置未能应用，当前 VPN 未将其视为成功；请重试或重新连接。'
+          : 'The new configuration was not applied, and the VPN did not treat it as successful. Retry or reconnect.';
     }
     if (value.startsWith('reload applied:')) {
-      final detail = value.substring('reload applied:'.length).trim();
-      return isZh ? '路由重载已应用：$detail' : 'Routing reload applied: $detail';
+      return isZh
+          ? '运行配置变更已应用，将影响后续新连接'
+          : 'The runtime configuration change is applied and will affect subsequent connections';
     }
-    return value;
+    return operationFailedWithDiagnostics;
   }
 
   String _formatMs(int value) {
-    if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(1)}s';
+    if (value >= 86400000) {
+      final days = (value / 86400000).toStringAsFixed(1);
+      return isZh ? '$days 天' : '${days}d';
     }
-    return '${value}ms';
+    if (value >= 3600000) {
+      final hours = (value / 3600000).toStringAsFixed(1);
+      return isZh ? '$hours 小时' : '${hours}h';
+    }
+    if (value >= 60000) {
+      final minutes = (value / 60000).toStringAsFixed(1);
+      return isZh ? '$minutes 分钟' : '${minutes}m';
+    }
+    if (value >= 1000) {
+      final seconds = (value / 1000).toStringAsFixed(1);
+      return isZh ? '$seconds 秒' : '${seconds}s';
+    }
+    return isZh ? '$value 毫秒' : '${value}ms';
   }
 
   String _formatSeconds(int value) {
     if (value >= 86400) {
-      return '${(value / 86400).toStringAsFixed(1)}d';
+      final days = (value / 86400).toStringAsFixed(1);
+      return isZh ? '$days 天' : '${days}d';
     }
     if (value >= 3600) {
-      return '${(value / 3600).toStringAsFixed(1)}h';
+      final hours = (value / 3600).toStringAsFixed(1);
+      return isZh ? '$hours 小时' : '${hours}h';
     }
     if (value >= 60) {
-      return '${(value / 60).toStringAsFixed(1)}m';
+      final minutes = (value / 60).toStringAsFixed(1);
+      return isZh ? '$minutes 分钟' : '${minutes}m';
     }
-    return '${value}s';
+    return isZh ? '$value 秒' : '${value}s';
   }
 }

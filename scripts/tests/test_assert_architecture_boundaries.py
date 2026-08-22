@@ -1512,7 +1512,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "third_party/mihomo/component/resource/vehicle.go",
-                "DefaultHttpTimeout = time.Second * 45",
+                "DefaultHttpTimeout = time.Second * 30",
                 "DefaultHttpTimeout = time.Second * 20",
                 "mobile HTTP provider cold-start timeout",
             ),
@@ -3524,9 +3524,9 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "monitor",
-                "if (!reportRuntimeObservations(observations, claim)) return false",
-                "reportRuntimeObservations(observations, claim)",
-                "retry/settlement invariant",
+                "val initialRuntimeData = runtimeConfigDataCovering(reportedCoreStateVersion)",
+                "val initialRuntimeData = runtimeConfigData()",
+                "runtime observation retry/settlement invariant",
             ),
             (
                 "metric_consequences",
@@ -13462,7 +13462,7 @@ class ProfileSaveEditorOwner {
 }
 """,
             "ui/flutter/lib/home/home_controller_profile_actions.dart": """
-Future<void> saveProfileChanges() async {
+Future<void> saveProfileChanges({reviewImpact}) async {
   final snapshot = _currentProfileCompileSnapshot();
   _beginProfileAction();
   final saveEditorOwner = ProfileSaveEditorOwner.capture(
@@ -13477,14 +13477,22 @@ Future<void> saveProfileChanges() async {
       snapshot: snapshot,
     );
     if (preview == null) return;
+    final review = await reviewImpact(
+      preview,
+      _workspace.runtimeConfig?.routingPolicy,
+      _tunnelStatus,
+    );
+    if (review == null) return;
     await _saveCurrentProfileWorkflow(
       editorOwner: saveEditorOwner,
+      routingPolicyReconcile: review.routingPolicyReconcile,
     );
   });
 }
 
 Future<ProfileSavedWorkflowResult?> _saveCurrentProfileWorkflow({
   required ProfileSaveEditorOwner editorOwner,
+  routingPolicyReconcile,
 }) async {
   if (!editorOwner.matchesRequest(
     editor: _profileEditor,
@@ -13498,6 +13506,7 @@ Future<ProfileSavedWorkflowResult?> _saveCurrentProfileWorkflow({
     content: editorOwner.content,
     sourceName: editorOwner.sourceName,
     nextTabIndex: editorOwner.nextTabIndex,
+    routingPolicyReconcile: routingPolicyReconcile,
   );
   final reconciled = editorOwner.reconcile(
     savedProfile: result.profile,
@@ -16964,14 +16973,45 @@ final coordinator = DiagnosticExportCoordinator(
 );
 void export() {
   buildReport: (capture) {
+    final smartRouting = diagnosticSmartRoutingAuthority(
+      runtimeConfig: capture.runtimeConfigSnapshot,
+      hostPreference: capture.hostPreferencesSnapshot?.smartRouting,
+      frozenUiValue: smartRoutingSnapshot,
+    );
     return DiagnosticReportInput(
       renderContext: capture.reportRenderContext,
-      smartRouting: capture.hostPreferencesSnapshot?.smartRouting,
+      smartRouting: smartRouting.enabled,
+      smartRoutingAuthority: smartRouting.source,
       notificationPermission:
           capture.notificationPermissionSnapshot?.toView(),
     );
   },
   maxObservations: 1,
+}
+""",
+            "ui/flutter/lib/diagnostics/diagnostic_smart_routing_authority.dart": """
+void diagnosticSmartRoutingAuthority({
+  required runtimeConfig,
+  required hostPreference,
+  required frozenUiValue,
+}) {
+  final routingPolicy = runtimeConfig?.routingPolicy;
+  if (routingPolicy?.authoritative == true) {
+    DiagnosticSmartRoutingAuthority(
+      enabled: routingPolicy!.dynamicRulesEnabled!,
+      source: 'core_routing_policy',
+    );
+  }
+  if (hostPreference != null) {
+    DiagnosticSmartRoutingAuthority(
+      enabled: hostPreference,
+      source: 'host_preferences',
+    );
+  }
+  DiagnosticSmartRoutingAuthority(
+    enabled: frozenUiValue,
+    source: 'frozen_ui_snapshot',
+  );
 }
 """,
             "ui/flutter/lib/home/home_page_presenter.dart": """
@@ -16993,9 +17033,11 @@ class DiagnosticReportInput {
   });
   final DiagnosticReportRenderContextV1 renderContext;
   final bool? smartRouting;
+  final String smartRoutingAuthority;
 }
 final lines = [
   'smart_routing_available=true',
+  'smart_routing_authority=core_routing_policy',
   'effective_rule_stack_available=true',
 ];
 """,

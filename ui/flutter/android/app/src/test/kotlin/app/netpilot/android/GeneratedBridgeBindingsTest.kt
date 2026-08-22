@@ -29,7 +29,7 @@ class GeneratedBridgeBindingsTest {
     @Test
     fun `Java lite bindings preserve fingerprint optional enum and oneof semantics`() {
         val expectedFingerprint =
-            "sha256:0a3afa3cb780dcbfb42b9bcc1b2941092b936fa5d178487008f16735f1a5ede6"
+            "sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f"
         assertEquals(expectedFingerprint, SchemaMetadata.SCHEMA_FINGERPRINT)
         assertEquals(1, SchemaMetadata.PROTOCOL_VERSION)
         val absentSave = SaveProfileRequest.getDefaultInstance()

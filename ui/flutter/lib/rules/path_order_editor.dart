@@ -58,6 +58,11 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
     );
     final selectedKeys = selected.map((path) => path.key).toSet();
     final filtered = filterAvailablePaths(widget.paths, _search.text);
+    final addable = filtered
+        .where((path) => !selectedKeys.contains(path.key))
+        .toList(growable: false);
+    final addableCount =
+        widget.paths.where((path) => !selectedKeys.contains(path.key)).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -85,9 +90,16 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
               },
             ),
         const SizedBox(height: 8),
-        Text(t.availablePaths, style: Theme.of(context).textTheme.labelSmall),
-        const SizedBox(height: 4),
-        if (widget.paths.length > 8) ...[
+        if (addableCount == 0)
+          Text(
+            t.allAvailablePathsSelected,
+            style: Theme.of(context).textTheme.bodySmall,
+          )
+        else ...[
+          Text(t.availablePaths, style: Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height: 4),
+        ],
+        if (addableCount > 8) ...[
           Semantics(
             identifier: pathOrderSearchSemanticsIdentifier,
             textField: true,
@@ -104,28 +116,21 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
           ),
           const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final path in filtered)
-              FilterChip(
-                selected: selectedKeys.contains(path.key),
-                onSelected: widget.enabled
-                    ? (selectedValue) {
-                        final next = [...selected];
-                        if (selectedValue) {
-                          next.add(path);
-                        } else {
-                          next.removeWhere((item) => item.key == path.key);
-                        }
-                        widget.onChanged(next);
-                      }
-                    : null,
-                label: Text(path.label),
-              ),
-          ],
-        ),
+        if (addable.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final path in addable)
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 18),
+                  onPressed: widget.enabled
+                      ? () => widget.onChanged([...selected, path])
+                      : null,
+                  label: Text(path.label),
+                ),
+            ],
+          ),
       ],
     );
   }
@@ -156,28 +161,55 @@ class _PathOrderRow extends StatelessWidget {
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.drag_handle_outlined),
+      leading: const Icon(Icons.route_outlined),
       title: Text('${index + 1}. ${path.label}'),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: '${t.moveUp} ${path.label}',
-            onPressed: enabled && index > 0 ? onMoveUp : null,
-            icon: const Icon(Icons.keyboard_arrow_up_outlined),
-          ),
-          IconButton(
-            tooltip: '${t.moveDown} ${path.label}',
-            onPressed: enabled && index < total - 1 ? onMoveDown : null,
-            icon: const Icon(Icons.keyboard_arrow_down_outlined),
-          ),
-          IconButton(
-            tooltip: '${t.removePath} ${path.label}',
-            onPressed: enabled ? onRemove : null,
-            icon: const Icon(Icons.remove_circle_outline),
+      trailing: PopupMenuButton<_PathOrderAction>(
+        tooltip: t.pathActions(path.label),
+        enabled: enabled,
+        onSelected: (action) {
+          switch (action) {
+            case _PathOrderAction.moveUp:
+              onMoveUp();
+              break;
+            case _PathOrderAction.moveDown:
+              onMoveDown();
+              break;
+            case _PathOrderAction.remove:
+              onRemove();
+              break;
+          }
+        },
+        itemBuilder: (context) => [
+          if (index > 0)
+            PopupMenuItem(
+              value: _PathOrderAction.moveUp,
+              child: ListTile(
+                leading: const Icon(Icons.keyboard_arrow_up_outlined),
+                title: Text(t.moveUp),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          if (index < total - 1)
+            PopupMenuItem(
+              value: _PathOrderAction.moveDown,
+              child: ListTile(
+                leading: const Icon(Icons.keyboard_arrow_down_outlined),
+                title: Text(t.moveDown),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          PopupMenuItem(
+            value: _PathOrderAction.remove,
+            child: ListTile(
+              leading: const Icon(Icons.remove_circle_outline),
+              title: Text(t.removePath),
+              contentPadding: EdgeInsets.zero,
+            ),
           ),
         ],
       ),
     );
   }
 }
+
+enum _PathOrderAction { moveUp, moveDown, remove }

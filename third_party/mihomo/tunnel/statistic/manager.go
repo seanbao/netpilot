@@ -161,7 +161,27 @@ func (m *Manager) rememberClosed(id string, info *TrackerInfo, closedAt time.Tim
 	if id == "" || info == nil || closedAt.IsZero() {
 		return
 	}
-	m.recentlyClosed.Store(id, recentlyClosedTracker{info: info, closedAt: closedAt})
+	metadata := info.Metadata
+	if metadata != nil {
+		metadata = metadata.Clone()
+	}
+	closedAtSnapshot := closedAt
+	// Freeze the terminal counters and metadata. Besides making the closure timestamp explicit to
+	// embedded snapshot consumers, this prevents a late writer from changing already-published
+	// terminal evidence after Leave won the tracker lifecycle.
+	terminal := &TrackerInfo{
+		UUID:          info.UUID,
+		Metadata:      metadata,
+		UploadTotal:   atomic.NewInt64(info.UploadTotal.Load()),
+		DownloadTotal: atomic.NewInt64(info.DownloadTotal.Load()),
+		Start:         info.Start,
+		ClosedAt:      &closedAtSnapshot,
+		Chain:         append(info.Chain[:0:0], info.Chain...),
+		ProviderChain: append(info.ProviderChain[:0:0], info.ProviderChain...),
+		Rule:          info.Rule,
+		RulePayload:   info.RulePayload,
+	}
+	m.recentlyClosed.Store(id, recentlyClosedTracker{info: terminal, closedAt: closedAt})
 }
 
 func (m *Manager) pruneRecentlyClosed(now time.Time) {

@@ -514,8 +514,9 @@ internal object AndroidHostCommandEffectPolicy {
      * Resolves one still-active native claim whose dispatch process epoch has been replaced.
      *
      * This is not lease expiry: the proof must carry the old claim's exact terminal receipt and a
-     * serialization fence for the explicitly supplied current process epoch. Apply-like effects
-     * become retryable RuntimeLost; Stop/Cleanup may settle only as exact absence-backed success.
+     * serialization fence for the explicitly supplied current process epoch. Background recovery
+     * apply effects become retryable RuntimeLost. A user Start may instead settle as an exact
+     * owner-absent terminal failure; Stop/Cleanup settle only as absence-backed success.
      */
     fun resolveSupersededProcessClaim(
         effect: AndroidHostCommandEffect,
@@ -527,7 +528,22 @@ internal object AndroidHostCommandEffectPolicy {
         requireActiveClaim(effect, proof, nowUnixMs)
         requireSupersededProcessBoundary(effect, proof, currentProcessEpoch)
         return when (effect.kind) {
-            AndroidHostCommandEffectKind.StartNativeTunnel,
+            AndroidHostCommandEffectKind.StartNativeTunnel -> {
+                if (proof.outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal) {
+                    return settle(effect, proof, nowUnixMs)
+                }
+                requireRuntimeLostProof(effect, proof)
+                val ready = effect.copy(
+                    state = AndroidHostCommandEffectState.Ready,
+                    leaseOwner = null,
+                    leaseUntilUnixMs = null,
+                    updatedUnixMs = nextTime(effect.updatedUnixMs, nowUnixMs),
+                    terminalUnixMs = null,
+                    detail = null,
+                    lastProof = proof.record(),
+                ).also(::validate)
+                settlement(effect, ready, proof.outcome)
+            }
             AndroidHostCommandEffectKind.ReloadNativeTunnel,
             AndroidHostCommandEffectKind.RollbackNativeTunnel,
             -> {

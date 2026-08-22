@@ -238,6 +238,7 @@ void main() {
       id: 'observation-1',
       profileId: 'profile-1',
       state: 'closed',
+      network: 'udp',
       host: 'example.com',
       destination: '203.0.113.1:443',
       rule: 'DOMAIN,example.com,Proxy',
@@ -288,6 +289,7 @@ void main() {
     final ruleOverlays = <RuleOverlayView>[overlay];
     final decisionCache = <DecisionCacheView>[cache];
     final observations = <RuntimeObservationView>[observation];
+    expect(observation.network, 'udp');
     final metricSamples = <MetricSampleView>[sample];
     final changeHistory = <RuntimeChangeView>[change];
     final config = RuntimeConfigView(

@@ -1,6 +1,8 @@
 package statistic
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,8 +22,17 @@ func TestSnapshotWithRecentlyClosedRetainsThenExpiresShortLivedTracker(t *testin
 	manager.rememberClosed(info.UUID.String(), info, now)
 
 	retained := manager.snapshotWithRecentlyClosed(5*time.Second, now.Add(4*time.Second))
-	if len(retained.Connections) != 1 || retained.Connections[0] != info {
+	if len(retained.Connections) != 1 || retained.Connections[0] == info {
 		t.Fatalf("recently closed snapshot = %#v, want retained tracker", retained.Connections)
+	}
+	terminal := retained.Connections[0]
+	if terminal.ClosedAt == nil || !terminal.ClosedAt.Equal(now) || terminal.UploadTotal.Load() != 7 ||
+		terminal.DownloadTotal.Load() != 11 {
+		t.Fatalf("recently closed terminal = %#v, want frozen counters and closure", terminal)
+	}
+	info.UploadTotal.Store(99)
+	if terminal.UploadTotal.Load() != 7 {
+		t.Fatalf("recently closed upload = %d, want immutable terminal 7", terminal.UploadTotal.Load())
 	}
 
 	expired := manager.snapshotWithRecentlyClosed(5*time.Second, now.Add(6*time.Second))
@@ -45,6 +56,34 @@ func TestResetRecentlyClosedFencesTheNextEmbeddedRuntime(t *testing.T) {
 
 	if got := manager.snapshotWithRecentlyClosed(5*time.Second, now); len(got.Connections) != 0 {
 		t.Fatalf("reset recently closed snapshot = %#v, want empty", got.Connections)
+	}
+}
+
+func TestSnapshotJSONDistinguishesActiveAndRecentlyClosedTrackers(t *testing.T) {
+	manager := testManager()
+	now := time.Unix(1_700_000_000, 0)
+	active := &TrackerInfo{
+		UUID:          utils.NewUUIDV4(),
+		UploadTotal:   atomic.NewInt64(3),
+		DownloadTotal: atomic.NewInt64(4),
+		Start:         now.Add(-time.Second),
+	}
+
+	activeJSON, err := json.Marshal(&Snapshot{Connections: []*TrackerInfo{active}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(activeJSON), "closedAt") {
+		t.Fatalf("active snapshot unexpectedly contains closedAt: %s", activeJSON)
+	}
+
+	manager.rememberClosed(active.UUID.String(), active, now)
+	closedJSON, err := json.Marshal(manager.snapshotWithRecentlyClosed(5*time.Second, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(closedJSON), `"closedAt":"`) {
+		t.Fatalf("closed snapshot omitted closedAt: %s", closedJSON)
 	}
 }
 

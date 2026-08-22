@@ -40,16 +40,18 @@ void main() {
       smartRouting: true,
     );
 
-    expect(overview.layers.map((layer) => layer.order), [1, 2, 3, 4]);
+    expect(overview.layers.map((layer) => layer.order), [1, 2, 3, 4, 5]);
     expect(overview.layers.map((layer) => layer.key), [
       EffectiveLayerKey.fixedRuleOverlays,
       EffectiveLayerKey.candidateRuleOverlays,
       EffectiveLayerKey.importedStaticRules,
+      EffectiveLayerKey.runtimeRoutePlan,
       EffectiveLayerKey.engineDefaults,
     ]);
     expect(overview.layers.map((layer) => layer.status), [
       EffectiveLayerStatus.empty,
       EffectiveLayerStatus.empty,
+      EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
     ]);
@@ -64,6 +66,7 @@ void main() {
     expect(overview.layers.map((layer) => layer.status), [
       EffectiveLayerStatus.empty,
       EffectiveLayerStatus.empty,
+      EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
     ]);
@@ -89,6 +92,7 @@ void main() {
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
       EffectiveLayerStatus.enabled,
+      EffectiveLayerStatus.enabled,
     ]);
   });
 
@@ -110,6 +114,7 @@ void main() {
       EffectiveLayerStatus.disabled,
       EffectiveLayerStatus.disabled,
       EffectiveLayerStatus.enabled,
+      EffectiveLayerStatus.disabled,
       EffectiveLayerStatus.enabled,
     ]);
   });

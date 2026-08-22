@@ -29,25 +29,30 @@ void main() {
     expect(find.text('1. DIRECT'), findsOneWidget);
     expect(find.text('2. Proxy'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('下移 DIRECT'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('DIRECT 的路径操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下移'));
+    await tester.pumpAndSettle();
 
     expect(selected.map((path) => path.label), ['Proxy', 'DIRECT']);
     expect(find.text('1. Proxy'), findsOneWidget);
     expect(find.text('2. DIRECT'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('移除路径 DIRECT'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('DIRECT 的路径操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除路径'));
+    await tester.pumpAndSettle();
 
     expect(selected.map((path) => path.label), ['Proxy']);
     expect(find.text('1. Proxy'), findsOneWidget);
     expect(find.text('2. DIRECT'), findsNothing);
 
-    await tester.tap(find.widgetWithText(FilterChip, 'Auto'));
+    await tester.tap(find.widgetWithText(ActionChip, 'Auto'));
     await tester.pump();
 
     expect(selected.map((path) => path.label), ['Proxy', 'Auto']);
     expect(find.text('2. Auto'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Auto'), findsNothing);
   });
 
   test('path filter is bounded case-insensitive and stable for large catalogs',
@@ -84,8 +89,8 @@ void main() {
         findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Node-17');
     await tester.pump();
-    expect(find.widgetWithText(FilterChip, 'Node-17'), findsOneWidget);
-    expect(find.widgetWithText(FilterChip, 'Node-1'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'Node-17'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Node-1'), findsNothing);
   });
 
   testWidgets('RuleOverlayDialog validates and returns candidate rule',
@@ -126,7 +131,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pump();
 
-    expect(find.text('请填写匹配值。'), findsOneWidget);
+    expect(find.text('请填写这条规则的匹配内容。'), findsOneWidget);
     expect(result, isNull);
 
     await tester.enterText(find.byType(TextField), 'example.com');
@@ -200,6 +205,39 @@ void main() {
     expect(result!.cacheTtlSeconds, 604800);
     expect(result!.candidatePaths, isEmpty);
     expect(result!.fixedPath!.label, 'Proxy');
+  });
+
+  testWidgets('RuleOverlayDialog stacks match fields on a phone width',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      _wrap(
+        RuleOverlayDialog(
+          title: '新建规则',
+          draft: RuleOverlayDraft(
+            kind: 'DOMAIN-SUFFIX',
+            value: '',
+            strategy: 'balanced',
+            candidatePaths: _paths(),
+          ),
+          availablePaths: _paths(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final kind = find.byType(DropdownButtonFormField<String>).first;
+    final value = find.byType(TextField);
+    expect(kind, findsOneWidget);
+    expect(value, findsOneWidget);
+    expect(
+        tester.getBottomLeft(kind).dy, lessThan(tester.getTopLeft(value).dy));
+    expect(find.text('例如 example.com；同时匹配其子域名'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

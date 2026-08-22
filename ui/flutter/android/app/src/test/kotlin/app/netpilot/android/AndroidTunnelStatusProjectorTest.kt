@@ -10,6 +10,24 @@ import org.junit.Test
 
 class AndroidTunnelStatusProjectorTest {
     @Test
+    fun `reserved Stop projects stopping before its native blocker settles`() {
+        val status = project(
+            tunnelControlStateFixture(
+                phase = AndroidTunnelSessionPhase.Active,
+                profileID = "profile-1",
+                runtimeApply = AndroidRuntimeApplyOutcome.pending(testCoreStateVersion(5)),
+                reservedStopPending = true,
+            ),
+        )
+
+        assertEquals(
+            TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPING,
+            status.lifecycle.state,
+        )
+        assertTrue(status.lifecycle.hasSession())
+    }
+
+    @Test
     fun `durable lifecycle is invariant under native owner observation`() {
         val version = testCoreStateVersion(19)
         val owner = artifactOwner(version)

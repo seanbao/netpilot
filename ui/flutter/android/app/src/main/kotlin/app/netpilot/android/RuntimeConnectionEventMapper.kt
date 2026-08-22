@@ -32,6 +32,7 @@ internal data class RuntimeConnectionSnapshot(
     val routePlanGeneration: Long = 0L,
     val routePlanApplied: Boolean = false,
     val routePlanHedged: Boolean = false,
+    val network: String = "",
 )
 
 internal data class RuntimeMetricSampleMapping(
@@ -47,7 +48,8 @@ internal object RuntimeConnectionEventMapper {
         snapshot.closed &&
             snapshot.host.isNotBlank() &&
             snapshot.upload > 0 &&
-            snapshot.download == 0L
+            snapshot.download == 0L &&
+            snapshot.network.equals("tcp", ignoreCase = true)
 
     fun observation(
         profileID: String,
@@ -83,6 +85,7 @@ internal object RuntimeConnectionEventMapper {
             .setProfileId(profileID)
             .setId(id)
             .setState(snapshot.state)
+            .setNetwork(snapshot.network.lowercase())
             .setHost(snapshot.host)
             .setDestination(snapshot.destination)
             .setRule(snapshot.rule)

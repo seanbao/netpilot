@@ -385,6 +385,7 @@ func runtimeObservationMessage(observation model.RuntimeObservation, profileID s
 		Id:                  observation.ID,
 		ProfileId:           profileID,
 		State:               observation.State,
+		Network:             observation.Network,
 		Host:                observation.Host,
 		Destination:         observation.Destination,
 		Rule:                observation.Rule,

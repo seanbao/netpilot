@@ -317,6 +317,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> switchToEnglish(WidgetTester tester) async {
+    await tester.tap(
+      find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+  }
+
   Future<void> openAdvancedSection(
     WidgetTester tester,
     String sectionIdentifier,
@@ -350,7 +363,7 @@ void main() {
       openAdvancedSection(tester, advancedRulesSemanticsIdentifier);
 
   Future<void> openNewRuleEditor(WidgetTester tester) async {
-    final valueField = find.widgetWithText(TextField, '值');
+    final valueField = find.widgetWithText(TextField, '域名后缀');
     if (valueField.evaluate().isNotEmpty) return;
     final disclosure = find.text('新建规则');
     await tester.ensureVisible(disclosure);
@@ -395,6 +408,24 @@ void main() {
     expect(MockBridge.lastRuntimeConfigMaxMetricSamples, 200);
   });
 
+  testWidgets('Chinese app and modal controls use Chinese semantics', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+
+    final context =
+        tester.element(find.byKey(const ValueKey('simple-home-page')));
+    final material = MaterialLocalizations.of(context);
+    expect(Localizations.localeOf(context).languageCode, 'zh');
+    expect(material.modalBarrierDismissLabel, isNot('Dismiss'));
+
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('关闭设置'), findsWidgets);
+    expect(find.bySemanticsLabel('Dismiss'), findsNothing);
+  });
+
   testWidgets('NetPilot home renders actions', (WidgetTester tester) async {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
@@ -432,19 +463,21 @@ void main() {
       tester
           .widgetList<Text>(find.byType(Text))
           .map((text) => text.data ?? '')
-          .where((text) => text.startsWith('当前策略：')),
-      ['当前策略：智能均衡'],
+          .where((text) => text == '智能均衡'),
+      ['智能均衡'],
     );
     await openAdvancedRules(tester);
     expect(find.textContaining('当前策略'), findsNothing);
 
     await openHome(tester);
-    expect(find.text('当前策略：智能均衡'), findsOneWidget);
+    expect(find.text('智能均衡'), findsOneWidget);
     await tester.tap(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('智能均衡'));
+    await tester.tap(
+      find.byKey(const ValueKey('simple-policy-smart-balanced-v1')),
+    );
     await tester.pumpAndSettle();
     expect(
       find.descendant(
@@ -456,7 +489,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '使用此策略'));
     await tester.pumpAndSettle();
 
-    expect(find.text('当前策略：智能均衡'), findsOneWidget);
+    expect(find.text('智能均衡'), findsOneWidget);
     await tester.tap(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
@@ -480,10 +513,9 @@ void main() {
 
     expect(find.text('选择 YAML 文件'), findsOneWidget);
 
-    await tester.tap(find.text('EN'));
-    await tester.pumpAndSettle();
+    await switchToEnglish(tester);
 
-    expect(find.text('中文'), findsOneWidget);
+    expect(find.text('中文'), findsNothing);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Advanced'), findsOneWidget);
     await revealText(tester, 'Choose YAML file');
@@ -530,7 +562,12 @@ void main() {
   testWidgets('NetPilot relocalizes active banners after language switch', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpWidget(
+      NetPilotApp(
+        bridge: bridge,
+        enableDevelopmentSampleProfile: true,
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openAdvancedProfiles(tester);
@@ -543,16 +580,24 @@ void main() {
 
     expect(find.textContaining('示例配置已载入'), findsOneWidget);
 
-    await tester.tap(find.text('EN'));
+    await tester.tap(
+      find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier),
+    );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('English'));
+    await tester.pump();
 
     expect(find.textContaining('Sample profile loaded'), findsOneWidget);
     expect(find.textContaining('示例配置已载入'), findsNothing);
 
     await tester.tap(find.text('中文'));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
     expect(find.textContaining('示例配置已载入'), findsOneWidget);
+    await tester.tap(
+      find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('NetPilot rules empty state imports and stays on rules', (
@@ -626,10 +671,15 @@ void main() {
     );
   });
 
-  testWidgets('NetPilot config starts empty and loads sample explicitly', (
+  testWidgets('NetPilot development fixture can opt into the sample action', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpWidget(
+      NetPilotApp(
+        bridge: bridge,
+        enableDevelopmentSampleProfile: true,
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openAdvancedProfiles(tester);
@@ -639,7 +689,7 @@ void main() {
       findsNothing,
     );
     expect(
-      find.text('编辑器为空，选择文件、载入示例或粘贴 YAML。'),
+      find.text('编辑器为空，选择文件或粘贴 YAML。'),
       findsOneWidget,
     );
 
@@ -658,6 +708,18 @@ void main() {
     expect(find.textContaining('示例配置已载入'), findsOneWidget);
   });
 
+  testWidgets('NetPilot product app omits the development sample action', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+
+    await openAdvancedProfiles(tester);
+    expect(find.text('编辑器为空，选择文件或粘贴 YAML。'), findsOneWidget);
+    expect(find.text('载入示例'), findsNothing);
+    expect(find.byIcon(Icons.science_outlined), findsNothing);
+  });
+
   testWidgets('NetPilot previews imported YAML before saving', (
     WidgetTester tester,
   ) async {
@@ -671,7 +733,7 @@ void main() {
     expect(tester.widget<TextField>(find.byType(TextField)).controller?.text,
         'mock-profile');
     expect(find.text('导入来源：mock-profile.yaml'), findsOneWidget);
-    expect(find.text('配置哈希'), findsOneWidget);
+    expect(find.text('配置内容指纹'), findsOneWidget);
     expect(find.text('确认后才会保存这份 YAML，并切换为当前配置。'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(TextButton, '取消'));
@@ -777,23 +839,23 @@ void main() {
     await openAdvancedProfiles(tester);
 
     expect(find.text('导入提示'), findsOneWidget);
-    expect(find.textContaining('unsupported type "tuic"'), findsOneWidget);
+    expect(find.textContaining('不支持的节点类型“tuic”'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(OutlinedButton, '预览配置'));
     await tester.pumpAndSettle();
 
     expect(find.text('预览提示'), findsOneWidget);
-    expect(find.textContaining('unsupported type "tuic"'), findsWidgets);
-    expect(find.text('已注入运行时规则'), findsOneWidget);
+    expect(find.textContaining('不支持的节点类型“tuic”'), findsWidgets);
+    expect(find.text('运行配置中的 NetPilot 规则'), findsOneWidget);
     expect(find.text('域名后缀 fixed.example'), findsOneWidget);
     expect(find.textContaining('固定路径规则'), findsWidgets);
     expect(find.textContaining('决策缓存'), findsNothing);
-    expect(find.text('执行预览'), findsOneWidget);
-    expect(find.text('TUN 执行模式'), findsOneWidget);
-    expect(find.text('Host 外部 FD'), findsOneWidget);
-    expect(find.text('DNS 劫持'), findsOneWidget);
-    expect(find.text('Host 严格路由'), findsOneWidget);
-    expect(find.text('首条 MATCH 路径'), findsOneWidget);
+    expect(find.text('运行方式预览'), findsOneWidget);
+    expect(find.text('系统 VPN 接口由谁创建'), findsOneWidget);
+    expect(find.text('Android 创建并交给代理内核'), findsOneWidget);
+    expect(find.text('DNS 请求接管'), findsOneWidget);
+    expect(find.text('Android 严格路由'), findsOneWidget);
+    expect(find.text('MATCH 兜底出口'), findsOneWidget);
     expect(find.text('AUTO'), findsWidgets);
     expect(find.text('路由规则'), findsOneWidget);
     expect(find.text('节点'), findsOneWidget);
@@ -866,8 +928,7 @@ void main() {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('EN'));
-    await tester.pumpAndSettle();
+    await switchToEnglish(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Choose YAML file'));
     await tester.pumpAndSettle();
 
@@ -900,6 +961,62 @@ void main() {
     expect(fields.last.controller?.text, isNot(contains('demo-ss-1')));
   });
 
+  testWidgets('NetPilot reviews exact Profile impact before saving', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+    await pickProfileFile(tester);
+    await openAdvancedProfiles(tester);
+
+    final editedConfig =
+        sampleConfig.replaceAll('demo-ss-1', 'impact-reviewed-node');
+    await revealConfig(tester, find.byType(TextField).first);
+    await tester.enterText(find.byType(TextField).first, editedConfig);
+    final save =
+        find.bySemanticsIdentifier(configSaveProfileSemanticsIdentifier);
+    await revealConfig(tester, save);
+    await tester.tap(save);
+    final impactDialog =
+        find.bySemanticsIdentifier(profileSaveImpactSemanticsIdentifier);
+    for (var attempt = 0;
+        attempt < 30 && impactDialog.evaluate().isEmpty;
+        attempt += 1) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(
+      impactDialog,
+      findsOneWidget,
+    );
+    expect(find.text('保存前影响确认'), findsOneWidget);
+    expect(find.textContaining('当前草稿的实际配置检查'), findsOneWidget);
+    expect(find.textContaining('不会回写你最初选择的 YAML'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(profileSaveImpactConfirmSemanticsIdentifier),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.bySemanticsIdentifier(profileSaveImpactConfirmSemanticsIdentifier),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.bySemanticsIdentifier(profileSaveImpactSemanticsIdentifier),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsIdentifier(configSaveProfileSemanticsIdentifier),
+      findsNothing,
+    );
+  });
+
   testWidgets('NetPilot mock bridge imports sample profile', (
     WidgetTester tester,
   ) async {
@@ -927,11 +1044,12 @@ void main() {
     expect(find.text('1. 固定路径规则 · 未生成'), findsOneWidget);
     expect(find.text('2. 候选路径规则 · 未生成'), findsOneWidget);
     expect(find.text('3. 静态规则 · 启用'), findsOneWidget);
-    expect(find.text('4. 执行层默认 · 启用'), findsOneWidget);
+    expect(find.text('4. 规则匹配后的选路方案 · 启用'), findsOneWidget);
+    expect(find.text('5. 执行层默认 · 启用'), findsOneWidget);
     expect(find.textContaining('2. 路径学习记录 ·'), findsNothing);
     final importedRulesSwitch = find.widgetWithText(
       SwitchListTile,
-      '应用 NetPilot 动态规则',
+      '允许 NetPilot 参与选路',
     );
     expect(importedRulesSwitch, findsOneWidget);
     expect(tester.widget<SwitchListTile>(importedRulesSwitch).value, isTrue);
@@ -965,7 +1083,12 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpWidget(
+      NetPilotApp(
+        bridge: bridge,
+        enableDevelopmentSampleProfile: true,
+      ),
+    );
     await tester.pumpAndSettle();
 
     await pickProfileFile(tester);
@@ -1044,7 +1167,12 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpWidget(
+      NetPilotApp(
+        bridge: bridge,
+        enableDevelopmentSampleProfile: true,
+      ),
+    );
     await tester.pumpAndSettle();
 
     await pickProfileFile(tester);
@@ -1126,12 +1254,12 @@ void main() {
       await revealDiagnostics(tester, find.text('诊断总览'));
       expect(find.text('诊断总览'), findsOneWidget);
       await revealDiagnostics(tester, find.text('路径诊断'));
-      expect(find.text('Clash API'), findsOneWidget);
+      expect(find.text('本机代理控制接口'), findsOneWidget);
       expect(find.text('39100'), findsOneWidget);
-      expect(find.text('服务'), findsOneWidget);
+      expect(find.text('Android VPN 服务'), findsOneWidget);
       expect(find.text('活跃'), findsWidgets);
-      expect(find.text('TUN'), findsOneWidget);
-      expect(find.text('核心服务'), findsOneWidget);
+      expect(find.text('系统 VPN 接口'), findsOneWidget);
+      expect(find.text('本机代理内核'), findsOneWidget);
       expect(MockBridge.lastProbeMaxPaths, 4);
       expect(
         find.textContaining('https://cp.cloudflare.com/generate_204'),
@@ -1154,7 +1282,7 @@ void main() {
       await openAdvancedProfiles(tester);
       await revealConfig(tester, find.text('Clash/mihomo YAML'));
       expect(find.text('Clash/mihomo YAML'), findsOneWidget);
-      expect(find.text('执行预览'), findsNothing);
+      expect(find.text('运行方式预览'), findsNothing);
     },
   );
 
@@ -1207,6 +1335,8 @@ void main() {
         ),
         findsOneWidget,
       );
+      await tester.tap(find.text('快捷设置'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('进入“编辑磁贴”'), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier),
@@ -1346,7 +1476,10 @@ void main() {
 
     await openAdvancedDiagnostics(tester);
     await revealDiagnostics(tester, find.text('路径诊断'));
-    expect(find.text('direct failed'), findsOneWidget);
+    expect(
+      find.text('路径探测未完成；原始原因可在导出日志中查看'),
+      findsOneWidget,
+    );
     expect(find.text('路径无法访问当前探测 URL'), findsOneWidget);
     expect(find.textContaining('{"message"'), findsNothing);
     expect(find.textContaining('路径学习没有产生新的排序'), findsOneWidget);
@@ -1540,6 +1673,7 @@ void main() {
       fields['diagnostics_capture_completed_unix_ms'],
     );
     expect(data, contains('smart_routing=false'));
+    expect(data, contains('smart_routing_authority=host_preferences'));
     expect(
       data,
       contains(
@@ -1818,7 +1952,7 @@ void main() {
     expect(data, contains('flutter_previous_session_clean_shutdown=false'));
     expect(data, contains('flutter_previous_session_last_foreground_at=500'));
     expect(data, contains('flutter_previous_session_long_frames'));
-    expect(data, isNot(contains('上一次页面会话记录到 Flutter 长帧')));
+    expect(data, isNot(contains('上一次页面会话记录到绘制卡顿')));
     expectRedactedDiagnosticFinding(
       data,
       'flutter_previous_session_long_frames',
@@ -1869,7 +2003,7 @@ void main() {
 
     final data = MockBridge.lastExportedDiagnosticsText;
     expect(data, contains('android_main_thread_stalled'));
-    expect(data, isNot(contains('Android 主线程 watchdog 记录到 2 次无响应')));
+    expect(data, isNot(contains('Android 主线程无响应监控记录到 2 次卡顿')));
     expectRedactedDiagnosticFinding(
       data,
       'android_main_thread_stalled',
@@ -1933,7 +2067,7 @@ void main() {
 
     final data = MockBridge.lastExportedDiagnosticsText;
     expect(data, contains('flutter_heartbeat_watchdog_stalled'));
-    expect(data, isNot(contains('Flutter 前台心跳停摆 2 次')));
+    expect(data, isNot(contains('页面前台心跳停摆 2 次')));
     expectRedactedDiagnosticFinding(
       data,
       'flutter_heartbeat_watchdog_stalled',
@@ -2110,7 +2244,7 @@ void main() {
         ).hasMatch(data),
         isTrue,
       );
-      expect(data, isNot(contains('距离上次前台心跳 26')));
+      expect(data, isNot(contains('距离上次前台状态更新 26')));
       expect(data, isNot(contains('只能作为强关前后时序旁证')));
       expectRedactedDiagnosticFinding(
         data,
@@ -2159,7 +2293,7 @@ void main() {
     await tester.pumpAndSettle();
     await revealDiagnostics(tester, find.text('运行状态需要处理'));
     expect(find.text('运行状态需要处理'), findsOneWidget);
-    expect(find.textContaining('状态为运行中，但 TUN 未建立'), findsWidgets);
+    expect(find.textContaining('系统 VPN 接口尚未建立'), findsWidgets);
     expect(find.widgetWithText(OutlinedButton, '打开电池优化'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(OutlinedButton, '打开电池优化'));
@@ -2199,7 +2333,7 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('未授予通知权限'), findsOneWidget);
-    expect(find.text('连接已保护'), findsOneWidget);
+    expect(find.text('连接运行中'), findsOneWidget);
   });
 
   testWidgets('NetPilot does not show independent VPN authorization', (
@@ -2237,11 +2371,14 @@ void main() {
     await revealDiagnostics(tester, find.text('启动状态'));
     expect(find.text('正在连接'), findsOneWidget);
     expect(find.text('启动请求'), findsOneWidget);
-    expect(find.text('启动阈值'), findsOneWidget);
+    expect(find.text('最长等待时间'), findsOneWidget);
     expect(find.text('启动状态'), findsOneWidget);
     expect(find.text('Android 服务还没有收到启动请求。'), findsOneWidget);
     expect(find.text('启动请求: 500ms / 15s'), findsOneWidget);
-    expect(find.text('超过启动阈值后会自动转为错误，避免一直停留在启动中。'), findsOneWidget);
+    expect(
+      find.text('超过最长等待时间后会标记为错误，避免一直停留在“正在连接”。'),
+      findsOneWidget,
+    );
     expect(find.text('启动事件'), findsOneWidget);
     expect(find.text('启动中: 已收到启动请求'), findsOneWidget);
     expect(find.text('启动中: 正在请求 Android 启动 VPN 服务'), findsWidgets);
@@ -2541,7 +2678,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('如果没有看到系统弹窗，请回到 NetPilot 或最近任务界面后再确认。'), findsOneWidget);
-      expect(find.text('超过启动阈值后会自动转为错误，避免一直停留在启动中。'), findsNothing);
+      expect(
+        find.text('超过最长等待时间后会标记为错误，避免一直停留在“正在连接”。'),
+        findsNothing,
+      );
 
       await tester.pump(const Duration(seconds: 136));
       await tester.pump();
@@ -2753,8 +2893,7 @@ void main() {
     expect(find.text('已准备'), findsOneWidget);
     expect(find.textContaining('start cancelled'), findsNothing);
 
-    await tester.tap(find.text('EN'));
-    await tester.pumpAndSettle();
+    await switchToEnglish(tester);
 
     expect(find.text('Ready'), findsOneWidget);
     expect(find.text('已准备'), findsNothing);
@@ -2805,7 +2944,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('等待系统弹窗'), findsNothing);
-      expect(find.text('连接已保护'), findsOneWidget);
+      expect(find.text('连接运行中'), findsOneWidget);
       expect(find.widgetWithText(OutlinedButton, '断开'), findsOneWidget);
     },
   );
@@ -3063,8 +3202,7 @@ void main() {
     expect(find.textContaining('vpn permission denied'), findsNothing);
     expect(find.widgetWithText(FilledButton, '重试'), findsOneWidget);
 
-    await tester.tap(find.text('EN'));
-    await tester.pumpAndSettle();
+    await switchToEnglish(tester);
 
     expect(
       find.textContaining('System VPN dialog was cancelled or denied'),
@@ -3079,28 +3217,31 @@ void main() {
 
     expect(
       zh.statusMessage('request VPN stop failed: background restricted'),
-      '请求停止 VPN 服务失败：background restricted',
+      'Android 未接受 VPN 停止请求。NetPilot 不会假定已经断开；请重试或从系统 VPN 设置中断开。',
     );
     expect(
       en.statusMessage('request VPN stop failed: background restricted'),
-      'Failed to request VPN service stop: background restricted',
+      'Android did not accept the VPN stop request. NetPilot will not assume it disconnected; retry or disconnect it from system VPN settings.',
     );
     expect(
       zh.statusMessage('reload requested: runtime policy changed'),
-      '已请求重载路由：runtime policy changed',
+      '已请求应用运行配置变更；只影响后续新连接',
     );
     expect(
       zh.statusMessage('reload skipped: inactive service'),
-      'VPN 服务未运行，已跳过重载',
+      'VPN 当前未运行，无需更新现有连接；下次连接时使用新配置',
     );
     expect(
       zh.statusMessage('reload compile failed: invalid rule'),
-      '重载前编译配置失败：invalid rule',
+      '新配置未能通过运行检查，当前 VPN 保留原配置；请查看诊断日志。',
     );
-    expect(zh.statusMessage('reload apply failed: closed'), '应用重载失败：closed');
+    expect(
+      zh.statusMessage('reload apply failed: closed'),
+      '新配置未能应用，当前 VPN 未将其视为成功；请重试或重新连接。',
+    );
     expect(
       en.statusMessage('reload applied: probe cache updated'),
-      'Routing reload applied: probe cache updated',
+      'The runtime configuration change is applied and will affect subsequent connections',
     );
     expect(
       zh.pathProbeError('An error occurred in the delay test'),
@@ -3126,7 +3267,7 @@ void main() {
         sampleCount: 2,
         sampleError: 'metric store unavailable',
       ),
-      '未写入样本: metric store unavailable',
+      '未写入样本: 路径探测未完成；原始原因可在导出日志中查看',
     );
     expect(
       zh.bridgeError('probe URL must be http or https and include a host'),
@@ -3178,12 +3319,12 @@ void main() {
     expect(find.text('实时连接'), findsWidgets);
     expect(find.text('自动学习'), findsOneWidget);
     expect(find.text('路径学习记录'), findsWidgets);
-    expect(find.text('失败确认次数'), findsWidgets);
+    expect(find.text('路径降级所需失败次数'), findsWidgets);
     expect(find.text('探测超时'), findsWidgets);
-    expect(find.text('可疑连接'), findsWidgets);
+    expect(find.text('需核对记录'), findsWidgets);
     expect(find.text('blocked.example.invalid'), findsWidgets);
     expect(
-      find.textContaining('closed without downstream traffic'),
+      find.textContaining('不等同于确定失败'),
       findsWidgets,
     );
     expect(find.text('最近样本'), findsWidgets);
@@ -3194,7 +3335,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('确认生成规则'), findsOneWidget);
     await tester.enterText(
-      find.widgetWithText(TextField, '值'),
+      find.widgetWithText(TextField, '完整域名'),
       'fixed.example.invalid',
     );
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
@@ -3248,7 +3389,7 @@ void main() {
 
     expect(find.text('已写入样本: 2'), findsOneWidget);
     expect(find.text('路径学习没有产生新的排序'), findsOneWidget);
-    expect(find.text('路由已重载'), findsNothing);
+    expect(find.text('运行配置已更新，将用于后续新连接'), findsNothing);
   });
 
   testWidgets('NetPilot diagnostics summarizes and shortcuts problem domains', (
@@ -3274,9 +3415,9 @@ void main() {
     expect(find.text('Cloudflare 204'), findsOneWidget);
     expect(find.text('百度'), findsOneWidget);
     expect(find.text('示例站点'), findsOneWidget);
-    expect(find.text('问题域名'), findsOneWidget);
+    expect(find.text('需关注目标'), findsOneWidget);
     expect(
-      find.textContaining('blocked.example.invalid · 可疑1'),
+      find.textContaining('blocked.example.invalid · 待核对1'),
       findsOneWidget,
     );
 
@@ -3290,7 +3431,7 @@ void main() {
     expect(find.text('https://example.com'), findsWidgets);
     expect(find.text('期望状态码: 200-599'), findsOneWidget);
 
-    final problemDomain = find.textContaining('blocked.example.invalid · 可疑1');
+    final problemDomain = find.textContaining('blocked.example.invalid · 待核对1');
     await tester.ensureVisible(problemDomain);
     await tester.pumpAndSettle();
     await tester.tap(problemDomain);
@@ -3383,7 +3524,7 @@ void main() {
 
     await tester.tap(find.byTooltip('清除筛选'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, '可疑'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '待核对'));
     await tester.pumpAndSettle();
 
     expect(find.text('筛选结果：1 条观察，1 条样本'), findsOneWidget);
@@ -3446,7 +3587,9 @@ void main() {
 
     expect(find.text('常用策略'), findsOneWidget);
     expect(find.text('域名后缀'), findsNothing);
-    await tester.tap(find.widgetWithText(OutlinedButton, '直连优先 · 建连失败用代理'));
+    await tester.tap(
+      find.widgetWithText(OutlinedButton, '直连优先 · TCP 建连失败尝试代理'),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('手动顺序'), findsWidgets);
@@ -3459,10 +3602,10 @@ void main() {
     expect(find.text('1 天'), findsWidgets);
 
     expect(find.text('专家参数'), findsOneWidget);
-    expect(find.text('失败确认次数'), findsNothing);
+    expect(find.text('路径降级所需失败次数'), findsNothing);
     await tester.tap(find.text('专家参数'));
     await tester.pumpAndSettle();
-    expect(find.text('失败确认次数'), findsOneWidget);
+    expect(find.text('路径降级所需失败次数'), findsOneWidget);
     expect(find.text('2 次'), findsWidgets);
     await tester.tap(find.text('2 次').first);
     await tester.pumpAndSettle();
@@ -3471,12 +3614,12 @@ void main() {
     expect(find.text('3 次'), findsWidgets);
 
     expect(find.text('探测超时'), findsOneWidget);
-    expect(find.text('5s'), findsWidgets);
-    await tester.tap(find.text('5s').first);
+    expect(find.text('5 秒'), findsWidgets);
+    await tester.tap(find.text('5 秒').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('10s').last);
+    await tester.tap(find.text('10 秒').last);
     await tester.pumpAndSettle();
-    expect(find.text('10s'), findsWidgets);
+    expect(find.text('10 秒'), findsWidgets);
 
     expect(find.text('带宽采样门槛'), findsOneWidget);
     expect(find.text('512 KB'), findsWidgets);
@@ -3486,34 +3629,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2 MB'), findsWidgets);
 
-    final directChips = tester.widgetList<FilterChip>(
-      find.widgetWithText(FilterChip, 'DIRECT'),
-    );
-    final autoChips = tester.widgetList<FilterChip>(
-      find.widgetWithText(FilterChip, 'AUTO'),
-    );
-    final selectChips = tester.widgetList<FilterChip>(
-      find.widgetWithText(FilterChip, 'SELECT'),
-    );
-    expect(directChips.first.selected, isTrue);
-    expect(autoChips.first.selected, isTrue);
-    expect(selectChips.first.selected, isFalse);
+    expect(find.widgetWithText(ActionChip, 'DIRECT'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'AUTO'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'SELECT'), findsOneWidget);
 
     expect(find.text('1. DIRECT'), findsWidgets);
     expect(find.text('2. AUTO'), findsWidgets);
 
-    await tester.tap(find.byTooltip('下移 DIRECT').first);
+    await tester.tap(find.byTooltip('DIRECT 的路径操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下移').last);
     await tester.pumpAndSettle();
 
     expect(find.text('1. AUTO'), findsOneWidget);
     expect(find.text('2. DIRECT'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('移除路径 DIRECT').first);
+    await tester.tap(find.byTooltip('DIRECT 的路径操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除路径').last);
     await tester.pumpAndSettle();
     expect(find.text('1. AUTO'), findsOneWidget);
     expect(find.text('2. DIRECT'), findsNothing);
 
-    await tester.tap(find.byTooltip('移除路径 AUTO').first);
+    await tester.tap(find.byTooltip('AUTO 的路径操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除路径').last);
     await tester.pumpAndSettle();
     expect(find.text('请至少保留一条全局候选路径。'), findsOneWidget);
     expect(find.text('1. AUTO'), findsOneWidget);
@@ -3543,7 +3683,7 @@ void main() {
 
     final overrideSwitch = find.widgetWithText(
       SwitchListTile,
-      '自动学习与动态选路',
+      '根据网络质量自动排序',
     );
     expect(overrideSwitch, findsOneWidget);
     expect(tester.widget<SwitchListTile>(overrideSwitch).value, isTrue);
@@ -3558,6 +3698,7 @@ void main() {
     expect(find.text('1. 固定路径规则 · 未生成'), findsOneWidget);
     expect(find.text('2. 候选路径规则 · 未生成'), findsOneWidget);
     expect(find.text('3. 静态规则 · 启用'), findsOneWidget);
+    expect(find.text('4. 规则匹配后的选路方案 · 启用'), findsOneWidget);
     expect(find.textContaining('2. 路径学习记录 ·'), findsNothing);
 
     await openAdvancedDiagnostics(tester);
@@ -3584,12 +3725,14 @@ void main() {
     await tester.pumpAndSettle();
     await openAdvancedPolicy(tester);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '直连优先 · 建连失败用代理'));
+    await tester.tap(
+      find.widgetWithText(OutlinedButton, '直连优先 · TCP 建连失败尝试代理'),
+    );
     await tester.pumpAndSettle();
 
     // RuntimeConfig is now a pure Core snapshot. The UI must not infer a
     // platform reload outcome until control.v1 exposes one explicitly.
-    expect(find.text('路由已重载'), findsNothing);
+    expect(find.text('运行配置已更新，将用于后续新连接'), findsNothing);
 
     await openAdvancedDiagnostics(tester);
     await exportFullDiagnostics(tester);
@@ -3619,7 +3762,7 @@ void main() {
 
       final importedRulesSwitch = find.widgetWithText(
         SwitchListTile,
-        '应用 NetPilot 动态规则',
+        '允许 NetPilot 参与选路',
       );
       expect(importedRulesSwitch, findsOneWidget);
       expect(tester.widget<SwitchListTile>(importedRulesSwitch).value, isTrue);
@@ -3628,12 +3771,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.widget<SwitchListTile>(importedRulesSwitch).value, isFalse);
-      expect(find.text('路由已重载'), findsOneWidget);
+      expect(find.text('运行配置已更新，将用于后续新连接'), findsOneWidget);
+      expect(find.textContaining('当前仅执行导入 YAML'), findsOneWidget);
+
+      await openHome(tester);
+      expect(find.text('自动选路：已关闭，仅执行导入 YAML'), findsNothing);
+      expect(find.text('介入范围：关闭，仅执行导入 YAML'), findsOneWidget);
 
       await exportFullDiagnostics(tester);
 
       final data = MockBridge.lastExportedDiagnosticsText;
       expect(data, contains('smart_routing=false'));
+      expect(data, contains('smart_routing_authority=host_preferences'));
+      expect(data, contains('effective_rule_layer_4_status=disabled'));
       expect(data, contains('runtime_apply_state=applied'));
       expect(data, contains('applied_artifact_smart_routing=false'));
     },
@@ -3654,13 +3804,18 @@ void main() {
     await openAdvancedRules(tester);
     await openNewRuleEditor(tester);
 
-    expect(find.text('域名后缀'), findsOneWidget);
+    expect(find.text('域名后缀'), findsWidgets);
 
-    await tester.tap(find.text('EN'));
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Automatic learning and routing'), findsNothing);
-    expect(find.text('Domain suffix'), findsOneWidget);
+    await switchToEnglish(tester);
+    await openAdvancedRules(tester);
+    await tester.tap(find.text('New rule'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Reorder by network quality'), findsNothing);
+    expect(find.text('Domain suffix'), findsWidgets);
     expect(find.text('Domain keyword'), findsNothing);
   });
 
@@ -3762,12 +3917,15 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pumpAndSettle();
 
-    expect(find.text('请填写匹配值。'), findsOneWidget);
+    expect(find.text('请填写这条规则的匹配内容。'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextField, '值'), 'example.com');
+    await tester.enterText(
+      find.widgetWithText(TextField, '域名后缀'),
+      'example.com',
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('请填写匹配值。'), findsNothing);
+    expect(find.text('请填写这条规则的匹配内容。'), findsNothing);
 
     for (final label in [
       'DIRECT',
@@ -3776,9 +3934,11 @@ void main() {
       'demo-ss-1',
       'demo-vmess-1',
     ]) {
-      final chip = find.widgetWithText(FilterChip, label).last;
-      await tester.ensureVisible(chip);
-      await tester.tap(chip);
+      final actions = find.byTooltip('$label 的路径操作').last;
+      await tester.ensureVisible(actions);
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除路径').last);
       await tester.pumpAndSettle();
     }
 
@@ -3803,8 +3963,16 @@ void main() {
     await pickProfileFile(tester);
     await openAdvancedRules(tester);
     await openNewRuleEditor(tester);
-    await tester.enterText(find.widgetWithText(TextField, '值'), 'example.com');
-    await tester.tap(find.text('7 天').last);
+    await tester.enterText(
+      find.widgetWithText(TextField, '域名后缀'),
+      'example.com',
+    );
+    final ruleCacheTtl =
+        find.widgetWithText(DropdownButtonFormField<int>, '7 天');
+    expect(ruleCacheTtl, findsOneWidget);
+    await tester.ensureVisible(ruleCacheTtl);
+    await tester.pumpAndSettle();
+    await tester.tap(ruleCacheTtl);
     await tester.pumpAndSettle();
     await tester.tap(find.text('1 小时').last);
     await tester.pumpAndSettle();
@@ -3822,7 +3990,7 @@ void main() {
 
     expect(find.text('编辑规则'), findsWidgets);
     await tester.enterText(
-      find.widgetWithText(TextField, '值').last,
+      find.widgetWithText(TextField, '域名后缀').last,
       'edited.example.com',
     );
     final editSubmit = find.widgetWithText(FilledButton, '编辑规则');
@@ -3886,7 +4054,7 @@ void main() {
     await openAdvancedRules(tester);
     await openNewRuleEditor(tester);
     await tester.enterText(
-      find.widgetWithText(TextField, '值'),
+      find.widgetWithText(TextField, '域名后缀'),
       'fixed.example.com',
     );
     await tester.tap(find.text('固定路径').first);

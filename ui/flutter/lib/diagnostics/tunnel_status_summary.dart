@@ -102,6 +102,7 @@ class TunnelDiagnosticMetric {
 List<TunnelDiagnosticMetric> tunnelDiagnosticMetrics({
   required TunnelStatusView status,
   required HostDiagnosticsView? hostDiagnostics,
+  String profileName = '',
 }) {
   final lifecycle = status.lifecycle;
   final runtime = status.runtime;
@@ -117,10 +118,10 @@ List<TunnelDiagnosticMetric> tunnelDiagnosticMetrics({
       monitor?.lastError ??
       '';
   return [
-    if (lifecycle.shortProfileId.isNotEmpty)
+    if (profileName.trim().isNotEmpty)
       TunnelDiagnosticMetric(
         key: TunnelDiagnosticMetricKey.profile,
-        value: TunnelDiagnosticMetricValue.text(lifecycle.shortProfileId),
+        value: TunnelDiagnosticMetricValue.text(profileName.trim()),
       ),
     if ((endpoint?.port ?? 0) > 0)
       TunnelDiagnosticMetric(

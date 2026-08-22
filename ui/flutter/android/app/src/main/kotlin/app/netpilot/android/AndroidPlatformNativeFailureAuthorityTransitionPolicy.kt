@@ -200,6 +200,13 @@ internal object AndroidPlatformNativeFailureAuthorityTransitionPolicy {
         desired: AndroidPlatformTunnelSessionMaterialization,
     ) {
         val lifecycle = current.host.artifactLifecycle
+        val expectedArtifactPhases = when (effect.state) {
+            AndroidHostCommandEffectState.Claimed ->
+                setOf(AndroidTunnelArtifactLifecyclePhase.Applying)
+            AndroidHostCommandEffectState.Unknown ->
+                setOf(AndroidTunnelArtifactLifecyclePhase.Unknown)
+            else -> emptySet()
+        }
         val startOperationMatches = when (command.ref.operation) {
             AndroidHostCommandOperation.StartTunnel -> command.targetSession == desired.cursor
             AndroidHostCommandOperation.RestoreNativeRuntime ->
@@ -212,12 +219,15 @@ internal object AndroidPlatformNativeFailureAuthorityTransitionPolicy {
             !startOperationMatches ||
             command.phase != AndroidHostCommandPhase.Dispatched ||
             command.state != AndroidHostCommandState.Running ||
-            effect.state != AndroidHostCommandEffectState.Claimed ||
+            effect.state !in setOf(
+                AndroidHostCommandEffectState.Claimed,
+                AndroidHostCommandEffectState.Unknown,
+            ) ||
             current.corruptTunnelSnapshot != null ||
             current.permissionRequests.isNotEmpty() ||
             current.tunnelSession?.phase != AndroidTunnelSessionPhase.Active ||
             current.tunnelSession.cursor() != desired.cursor ||
-            lifecycle.phase != AndroidTunnelArtifactLifecyclePhase.Applying ||
+            lifecycle.phase !in expectedArtifactPhases ||
             lifecycle.operation != AndroidTunnelArtifactLifecycleOperation.Start ||
             lifecycle.desired != AndroidTunnelArtifactOwner(desired.cursor, desired.descriptor) ||
             lifecycle.applied != null ||

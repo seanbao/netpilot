@@ -567,6 +567,9 @@ message RuntimeObservation {
   // must leave this unset: the request-level provenance is the sole ingestion
   // authority and Core installs it on every accepted live/durable item.
   RuntimeEvidenceProvenance provenance = 17;
+  // Transport reported by the connection monitor. Current producers emit
+  // "tcp" or "udp"; empty means the producer did not record the transport.
+  string network = 18;
 }
 
 enum FlowAttemptSource {

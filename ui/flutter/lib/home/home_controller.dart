@@ -17,6 +17,7 @@ import '../diagnostics/diagnostic_export_action_coordinator.dart';
 import '../diagnostics/diagnostic_export_coordinator.dart';
 import '../diagnostics/diagnostic_export_policy.dart';
 import '../diagnostics/diagnostic_report.dart';
+import '../diagnostics/diagnostic_smart_routing_authority.dart';
 import '../diagnostics/host_diagnostics_sync_coordinator.dart';
 import '../diagnostics/notification_permission_sync_coordinator.dart';
 import '../diagnostics/path_probe_action_coordinator.dart';
@@ -55,6 +56,7 @@ import '../profile/profile_record_action_coordinator.dart';
 import '../profile/profile_record_command_coordinator.dart';
 import '../profile/profile_restore_action_coordinator.dart';
 import '../profile/profile_restore_coordinator.dart';
+import '../profile/profile_save_impact.dart';
 import '../profile/profile_summary_interaction_coordinator.dart';
 import '../profile/profile_workflow_coordinator.dart';
 import '../profile/profile_workspace_state.dart';
@@ -80,6 +82,12 @@ final _homeDiagnosticsTabIndex = HomeRoute.advancedDiagnostics.index;
 typedef HomeProfilePreviewConfirmation = Future<ProfileImportDecision?>
     Function(
   ProfileImportPreviewResult preview,
+);
+typedef HomeProfileSaveImpactReviewer = Future<ProfileSaveReviewDecision?>
+    Function(
+  ProfileArtifactPreviewView preview,
+  RoutingPolicyBundleView? currentPolicy,
+  TunnelStatusView tunnelStatus,
 );
 typedef HomeRuleEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayView rule,

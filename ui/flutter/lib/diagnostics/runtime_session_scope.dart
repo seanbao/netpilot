@@ -1,4 +1,5 @@
 import '../bridge/models.dart';
+import 'runtime_traffic_summary.dart';
 
 /// Runtime evidence selected by exact equality with the currently applied
 /// tunnel owner.
@@ -21,6 +22,7 @@ final class RuntimeSessionScope {
     required this.sourceMetricSampleTotalCount,
     required this.excludedObservationCount,
     required this.excludedMetricSampleCount,
+    required this.sourceTrafficSummary,
   });
 
   final RuntimeConfigView config;
@@ -39,6 +41,7 @@ final class RuntimeSessionScope {
   final int sourceMetricSampleTotalCount;
   final int excludedObservationCount;
   final int excludedMetricSampleCount;
+  final RuntimeTrafficSummary sourceTrafficSummary;
 
   bool get isScoped => hasCurrentTunnelOwner;
 
@@ -226,6 +229,7 @@ RuntimeSessionScope scopeRuntimeEvidenceToCurrentTunnelSession({
     sourceMetricSampleTotalCount: metricTotalCount,
     excludedObservationCount: excludedObservationCount,
     excludedMetricSampleCount: excludedMetricSampleCount,
+    sourceTrafficSummary: summarizeRuntimeTraffic(config.observations),
   );
 }
 

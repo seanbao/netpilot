@@ -1146,6 +1146,64 @@ void main() {
     );
   });
 
+  test('save profile serializes the exact reviewed routing-policy reconcile',
+      () async {
+    final host = _FakeControlV1Host();
+    var sequence = 0;
+    final client = testControlV1Client(
+      exchange: host.exchange,
+      nowMs: () => _now,
+      requestId: () => 'profile-reconcile-${++sequence}',
+    );
+    final decision = RoutingPolicyReconcileDecisionView.acceptBuiltInResolution(
+      expectedCurrentPolicySha256: _oldPolicySha256,
+      expectedProfileContentSha256: _rulesContentSha256,
+      ref: const BuiltInPolicyRefView(id: 'proxy-first-v1', version: 2),
+      selectedProxyPath: PathRefView(type: 'proxy_group', name: 'AUTO'),
+    );
+
+    await client.saveProfileWithRoutingPolicyReconcile(
+      'rules: []',
+      sourceName: 'stable.yaml',
+      profileId: 'profile-1',
+      expectedProfileContentSha256: _profileContentSha256,
+      routingPolicyReconcile: decision,
+    );
+
+    final envelope = host.requests.singleWhere(
+      (request) =>
+          request.whichRequest() == control.RequestEnvelope_Request.execute &&
+          request.execute.whichOperation() ==
+              control.ExecuteRequest_Operation.saveProfile,
+    );
+    final save = envelope.execute.saveProfile;
+    expect(save.profileId, 'profile-1');
+    expect(save.routingPolicyReconcile.expectedCurrentPolicySha256,
+        _oldPolicySha256);
+    expect(
+      save.routingPolicyReconcile.whichDecision(),
+      reads.RoutingPolicyReconcileDecision_Decision.acceptBuiltinResolution,
+    );
+    expect(
+      save.routingPolicyReconcile.acceptBuiltinResolution.ref.id,
+      'proxy-first-v1',
+    );
+    expect(
+      save.routingPolicyReconcile.acceptBuiltinResolution.selectedProxyPath
+          .name,
+      'AUTO',
+    );
+    expect(
+      save.routingPolicyReconcile.acceptBuiltinResolution
+          .expectedProfileContentSha256,
+      _rulesContentSha256,
+    );
+    expect(
+      envelope.mutationRef.payloadFingerprint,
+      matches(RegExp(r'^sha256:[0-9a-f]{64}$')),
+    );
+  });
+
   test('pure tunnel artifact preview uses typed OP109 and exact minimum fence',
       () async {
     final host = _FakeControlV1Host();
@@ -1407,6 +1465,49 @@ void main() {
     );
   });
 
+  test('OP126 maps authoritative routing-policy impact for a bound draft',
+      () async {
+    final host = _FakeControlV1Host();
+    var sequence = 0;
+    final client = testControlV1Client(
+      exchange: host.exchange,
+      nowMs: () => _now,
+      requestId: () => 'profile-policy-impact-${++sequence}',
+    );
+
+    final preview = await client.previewProfileArtifact(
+      'proxies: []\nrules: []\n',
+      sourceName: 'draft.yaml',
+      minimumStateVersion: _viewVersion(41),
+      smartRouting: false,
+      expectedPolicySha256: _oldPolicySha256,
+      baseProfileId: 'profile-1',
+      expectedBaseProfileContentSha256: _profileContentSha256,
+    );
+
+    final impact = preview.routingPolicyImpact!;
+    expect(impact.oldProfileContentSha256, _profileContentSha256);
+    expect(impact.newProfileContentSha256,
+        preview.contentDescriptor.contentSha256);
+    expect(impact.oldPolicySha256, _oldPolicySha256);
+    expect(impact.newPolicySha256, _newPolicySha256);
+    expect(impact.compatibility, RoutingPolicyCompatibilityView.applicable);
+    expect(impact.requiresUserDecision, isTrue);
+
+    final request = host.requests
+        .singleWhere(
+          (envelope) =>
+              envelope.whichRequest() ==
+                  control.RequestEnvelope_Request.execute &&
+              envelope.execute.whichOperation() ==
+                  control.ExecuteRequest_Operation.previewProfileArtifact,
+        )
+        .execute
+        .previewProfileArtifact;
+    expect(request.hasSmartRouting(), isFalse);
+    expect(request.expectedPolicySha256, _oldPolicySha256);
+  });
+
   test('OP126 accepts the canonical zero no-decision-cache deadline', () async {
     final host = _FakeControlV1Host(
       zeroPreviewValidUntilUnixSeconds: true,
@@ -1666,6 +1767,10 @@ void main() {
         'manual-record',
         'startup-record',
       ],
+    );
+    expect(
+      snapshot.observations.map((observation) => observation.network).toSet(),
+      {'tcp'},
     );
     expect(
       snapshot.observations
@@ -4723,6 +4828,28 @@ class _FakeControlV1Host {
         if (baseProfileId != null) {
           response.baseProfileId = baseProfileId;
         }
+        if (preview.expectedPolicySha256.isNotEmpty) {
+          response
+            ..routingPolicyEvidence = reads.RoutingPolicyEvidence(
+              policySha256: preview.expectedPolicySha256,
+              mode: reads.RoutingPolicyMode.ROUTING_POLICY_MODE_BUILT_IN,
+              builtIn: reads.BuiltInPolicyRef(
+                id: 'smart-balanced-v1',
+                version: 2,
+              ),
+              dynamicRulesEnabled: true,
+              profileContentSha256: preview.expectedBaseProfileContentSha256,
+            )
+            ..routingPolicyImpact = reads.RoutingPolicyImpact(
+              oldProfileContentSha256: preview.expectedBaseProfileContentSha256,
+              newProfileContentSha256: descriptor.contentSha256,
+              oldPolicySha256: preview.expectedPolicySha256,
+              newPolicySha256: _newPolicySha256,
+              compatibility: reads.RoutingPolicyCompatibility
+                  .ROUTING_POLICY_COMPATIBILITY_APPLICABLE,
+              requiresUserDecision: true,
+            );
+        }
         return control.ExecuteResponse(
           previewProfileArtifact: response,
         );
@@ -5659,6 +5786,7 @@ reads.RuntimeObservation _runtimeObservationRecord({
     id: id,
     profileId: owner.profileId,
     state: 'closed',
+    network: 'tcp',
     host: '$id.example',
     destination: '203.0.113.1:443',
     rule: 'MATCH',
@@ -5824,6 +5952,12 @@ String _runtimeChangeSnapshotId(String fill) =>
 const _now = 1735689600000;
 const _profileContentSha256 =
     'sha256:7cae06b9cd46df1043f0b9043e9e7055998384fc9a69449fd88c517ea13decee';
+const _rulesContentSha256 =
+    'sha256:00eb8a0ecfecb77c25d7e28890b0a2d479966fd1b88274af09fd5c70b7fc0f71';
+const _oldPolicySha256 =
+    'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const _newPolicySha256 =
+    'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const _hostStateLineage = 'h1:22222222222222222222222222222222';
 const _tunnelSessionOpaqueId =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

@@ -49,8 +49,15 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
 
     fun readRows(): AndroidPlatformStateAuthoritySqlRows? = readRows(validateAggregate = true)
 
-    private fun readRows(validateAggregate: Boolean): AndroidPlatformStateAuthoritySqlRows? {
-        val authorityBase = base.readRows()
+    private fun readRows(
+        validateAggregate: Boolean,
+        preV5Fixture: Boolean = false,
+    ): AndroidPlatformStateAuthoritySqlRows? {
+        val authorityBase = if (preV5Fixture) {
+            base.readRowsPreV5ForTest()
+        } else {
+            base.readRows()
+        }
         if (authorityBase == null) {
             requireNoAggregateDependents()
             return null
@@ -71,9 +78,35 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
     fun insertInitial(
         rows: AndroidPlatformStateAuthoritySqlRows,
         artifactWrites: List<AndroidPlatformArtifactContentWrite>,
+    ) = insertInitialRows(
+        rows = rows,
+        artifactWrites = artifactWrites,
+        preV5Fixture = false,
+    )
+
+    /** Inserts one complete canonical pre-v5 migration fixture without unsupported ALTER DROP. */
+    internal fun insertInitialPreV5ForTest(
+        rows: AndroidPlatformStateAuthoritySqlRows,
+        artifactWrites: List<AndroidPlatformArtifactContentWrite>,
+    ) {
+        if (database.version !in 1..4) {
+            invalid("pre-v5 authority insertion requires database version 1 through 4")
+        }
+        insertInitialRows(rows, artifactWrites, preV5Fixture = true)
+    }
+
+    private fun insertInitialRows(
+        rows: AndroidPlatformStateAuthoritySqlRows,
+        artifactWrites: List<AndroidPlatformArtifactContentWrite>,
+        preV5Fixture: Boolean,
     ) {
         requireTransaction()
-        if (readHostStateVersion() != null) invalid("platform authority is already installed")
+        val alreadyInstalled = if (preV5Fixture) {
+            base.readRowsPreV5ForTest() != null
+        } else {
+            readHostStateVersion() != null
+        }
+        if (alreadyInstalled) invalid("platform authority is already installed")
         requireNoAggregateDependents()
         host.requireSealedMutationWitness()
         AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
@@ -82,11 +115,19 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         // An Applying/Failed authority may pin both desired and applied content in its session row.
         // Materialize the complete immutable set before inserting that FK-bearing projection.
         lifecycle.ensureArtifactWrites(completeArtifactWrites)
-        base.insertInitial(rows.base)
+        if (preV5Fixture) {
+            base.insertInitialPreV5ForTest(rows.base)
+        } else {
+            base.insertInitial(rows.base)
+        }
         lifecycle.insert(rows.artifactLifecycle)
         host.insertValidatedByAggregate(rows.host)
         lifecycle.deleteUnreferencedArtifacts()
-        requireExactRows(rows)
+        if (preV5Fixture) {
+            requireExactRowsPreV5(rows)
+        } else {
+            requireExactRows(rows)
+        }
         host.sealMutationWitness()
     }
 
@@ -503,6 +544,14 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         val actual = readRows(validateAggregate = false)
             ?: corrupt("platform authority disappeared during its transaction")
         if (actual != expected) corrupt("platform authority rows changed during their transaction")
+    }
+
+    private fun requireExactRowsPreV5(expected: AndroidPlatformStateAuthoritySqlRows) {
+        val actual = readRows(validateAggregate = false, preV5Fixture = true)
+            ?: corrupt("pre-v5 platform authority disappeared during its transaction")
+        if (actual != expected) {
+            corrupt("pre-v5 platform authority rows changed during their transaction")
+        }
     }
 
     private fun completeArtifactWrites(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/compiled_rule_presentation.dart';
@@ -59,7 +60,7 @@ class ConfigPage extends StatelessWidget {
     this.onEditRuleSource,
     this.onClearCacheSource,
     required this.onPickFile,
-    required this.onLoadSample,
+    this.onLoadSample,
     required this.onSave,
     required this.onDiscard,
     required this.onPreview,
@@ -93,7 +94,7 @@ class ConfigPage extends StatelessWidget {
   final ValueChanged<RuleOverlayView>? onEditRuleSource;
   final ValueChanged<DecisionCacheView>? onClearCacheSource;
   final VoidCallback onPickFile;
-  final VoidCallback onLoadSample;
+  final VoidCallback? onLoadSample;
   final VoidCallback onSave;
   final VoidCallback onDiscard;
   final VoidCallback onPreview;
@@ -123,7 +124,7 @@ class ConfigPage extends StatelessWidget {
       child: ListView(
         key: configPageScrollKey,
         restorationId: configPageScrollSemanticsIdentifier,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(NetPilotSpacing.md),
         children: [
           if (profileManagerTunnelStatus != null && profiles.isNotEmpty) ...[
             ProfileManagerCard(
@@ -226,15 +227,18 @@ class ConfigPage extends StatelessWidget {
                       helperText: t.profileYamlHint,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: sourceReplacementBlocked ? null : onLoadSample,
-                      icon: const Icon(Icons.science_outlined),
-                      label: Text(t.loadSampleProfile),
+                  if (onLoadSample != null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            sourceReplacementBlocked ? null : onLoadSample,
+                        icon: const Icon(Icons.science_outlined),
+                        label: Text(t.loadSampleProfile),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -580,10 +584,10 @@ class _ImportAssessmentCard extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: ready ? colors.secondaryContainer : colors.tertiaryContainer,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -654,9 +658,11 @@ class StaticRuleList extends StatelessWidget {
               rule.kind.isEmpty ? rule.raw : matchTitle(context, rule.kind, ''),
             ),
             subtitle: Text(
-              rule.target.isEmpty
-                  ? rule.raw
-                  : '${rule.target} -> ${rule.policy}',
+              rule.kind.toUpperCase() == 'MATCH' && rule.target.isNotEmpty
+                  ? t.staticRuleFallbackSummary(rule.target)
+                  : rule.target.isNotEmpty && rule.policy.isNotEmpty
+                      ? t.staticRuleMatchSummary(rule.target, rule.policy)
+                      : rule.raw,
             ),
           ),
       ],
@@ -738,10 +744,10 @@ class _CompiledRuntimeRuleTile extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
         border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -775,8 +781,6 @@ class _CompiledRuntimeRuleTile extends StatelessWidget {
                 label: t.pathSource,
                 value: t.runtimeRuleSourceValue(rule.source),
               ),
-              if (rule.sourceId.isNotEmpty)
-                Metric(label: t.sourceId, value: rule.sourceId),
               Metric(label: t.selectedPath, value: rule.path.label),
               if (rule.reason.isNotEmpty)
                 Metric(

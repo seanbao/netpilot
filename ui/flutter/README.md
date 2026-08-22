@@ -8,6 +8,16 @@ is progressive disclosure over one canonical behavior model: the Home screen kee
 policy, connection, and health simple, while Advanced exposes Profile, routing, rules, RoutePlan,
 and diagnostics without creating a second configuration authority.
 
+The app uses one NetPilot brand theme with shared spacing, radius, touch-target, and semantic-state
+tokens. It intentionally has no day/night, follow-system, dynamic-color, or manual theme switch.
+Its olive base carries hierarchy and identity; lime marks healthy state and selection, with
+warm-white neutral surfaces for ordinary content and no large black containers. Language is changed only in
+Settings. Compact layouts and large text disclose the same canonical state without introducing a
+second product flow.
+
+The Android launcher label stays `NetPilot`; Preview status remains explicit inside the app. The
+launch window shows the same olive-lime branching-path mark before Flutter renders its first frame.
+
 ## Boundaries
 
 - Flutter owns UI intent, draft state, operation ownership, navigation, and presentation.
@@ -15,6 +25,8 @@ and diagnostics without creating a second configuration authority.
 - Android Host owns VPN permission, `VpnService`, TUN, underlying network, durable recovery,
   notifications, and Quick Settings.
 - Mihomo is the only Android production data-plane engine.
+- A sample Profile is test-only and must be enabled explicitly through
+  `enableDevelopmentSampleProfile`; production `main.dart` leaves it disabled.
 
 Business operations use the typed `netpilot/control.v1` binary contract. Flutter must not duplicate
 policy parameters or route ranking, and Android must not infer Core policy from platform state.
@@ -39,6 +51,7 @@ fixture, and the production APK must never contain it.
 cd ui/flutter
 flutter analyze
 flutter test
+flutter test test/product_visual_golden_test.dart
 
 cd ../..
 make verify-local

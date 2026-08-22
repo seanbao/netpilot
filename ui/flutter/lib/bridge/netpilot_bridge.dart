@@ -88,6 +88,25 @@ class NetPilotBridge {
     );
   }
 
+  Future<ProfileMutationCommit> saveProfileWithRoutingPolicyReconcile(
+    String content, {
+    required String sourceName,
+    required String profileId,
+    required String expectedProfileContentSha256,
+    required RoutingPolicyReconcileDecisionView routingPolicyReconcile,
+    NetPilotMutationHandle? resumeHandle,
+  }) async {
+    await recoverCoreMutations();
+    return _controlV1Client.saveProfileWithRoutingPolicyReconcile(
+      content,
+      sourceName: sourceName,
+      profileId: profileId,
+      expectedProfileContentSha256: expectedProfileContentSha256,
+      routingPolicyReconcile: routingPolicyReconcile,
+      resumeHandle: resumeHandle,
+    );
+  }
+
   Future<ProfileMutationCommit> saveStagedProfile(
     ProfileContentLeaseView contentLease, {
     required String sourceName,
@@ -525,6 +544,14 @@ class NetPilotBridge {
             pendingHandle == null ? null : _pendingStartTunnelReceipt,
       );
     } on HostControlCommandTimeoutException catch (error) {
+      if (_lifecycleIntentEpoch != intent.epoch) {
+        throw const NetPilotControlV1Exception(
+          'StartTunnel was superseded while awaiting Host settlement',
+          code: common.ErrorCode.ERROR_CODE_CANCELLED,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          retryable: true,
+        );
+      }
       if (_lifecycleIntentEpoch == intent.epoch) {
         _pendingStartTunnelHandle = error.handle;
         _pendingStartTunnelReceipt = error.receipt;
@@ -533,6 +560,14 @@ class NetPilotBridge {
       }
       rethrow;
     } on NetPilotControlV1Exception catch (error) {
+      if (_lifecycleIntentEpoch != intent.epoch) {
+        throw const NetPilotControlV1Exception(
+          'StartTunnel was superseded during Host coordination',
+          code: common.ErrorCode.ERROR_CODE_CANCELLED,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          retryable: true,
+        );
+      }
       if (pendingHandle == null) {
         rethrow;
       }
@@ -747,9 +782,15 @@ class NetPilotBridge {
   }) {
     final active = _inFlightStopTunnel;
     final activeIntent = _inFlightStopTunnelIntent;
+    final currentStart = _inFlightStartTunnel;
+    final currentStartIntent = _inFlightStartTunnelIntent;
+    final startOwnsCurrentEpoch = currentStart != null &&
+        currentStartIntent != null &&
+        currentStartIntent.epoch == _lifecycleIntentEpoch;
     if (active != null &&
         activeIntent != null &&
-        activeIntent.epoch == _lifecycleIntentEpoch) {
+        activeIntent.epoch == _lifecycleIntentEpoch &&
+        !startOwnsCurrentEpoch) {
       return active;
     }
     final intent = _TunnelStopIntent(
@@ -833,12 +874,22 @@ class NetPilotBridge {
         resumeHandle: pendingHandle,
         resumeCommand: pendingReceipt,
       );
-      _clearPendingStopTunnel();
       if (result.command.state ==
           common.MutationState.MUTATION_STATE_COMMITTED) {
+        _clearPendingStopTunnel();
         _clearPendingStartTunnel();
-      } else {
+      } else if (result.command.isTerminal) {
+        _clearPendingStopTunnel();
         throw _terminalHostCommandError(result.command);
+      } else {
+        _rememberPendingStopTunnel(
+          result.command.handle,
+          receipt: result.command,
+          reason: pendingHandle == null ? commandReason : null,
+        );
+        // Durable Stop ownership supersedes every earlier uncertain Start even
+        // while its native blocker is still converging.
+        _clearPendingStartTunnel();
       }
       return result.after.tunnel;
     } on HostControlCommandTimeoutException catch (error) {

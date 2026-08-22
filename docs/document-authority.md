@@ -14,6 +14,9 @@
 
 低优先级材料不能覆盖高优先级事实。
 
+[产品体验与工程质量提升 Goal](product-experience-quality-goal.md)是下一轮执行合同，不属于当前能力
+证明。它规定阶段、Gate 和 Definition of Done，但任何计划、复选框或目标设计都不能覆盖上述权威事实。
+
 ## 不允许写入当前文档的内容
 
 - 没有绑定 source、artifact、设备和退出码的“最新测试结果”；

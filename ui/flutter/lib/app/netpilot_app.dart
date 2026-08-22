@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_strings.dart';
 import '../bridge/netpilot_bridge.dart';
 import '../home/home_screen.dart';
 import 'app_language_controller.dart';
+import 'netpilot_theme.dart';
 
 bool _netPilotLicensesRegistered = false;
 
@@ -29,9 +31,11 @@ class NetPilotApp extends StatefulWidget {
   const NetPilotApp({
     super.key,
     required this.bridge,
+    this.enableDevelopmentSampleProfile = false,
   });
 
   final NetPilotBridge bridge;
+  final bool enableDevelopmentSampleProfile;
 
   @override
   State<NetPilotApp> createState() => _NetPilotAppState();
@@ -72,13 +76,23 @@ class _NetPilotAppState extends State<NetPilotApp> {
           child: MaterialApp(
             title: 'NetPilot',
             debugShowCheckedModeBanner: false,
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: const Color(0xff256f74),
-              ),
-              useMaterial3: true,
+            locale: Locale(_language.language.code),
+            supportedLocales: const <Locale>[
+              Locale('zh'),
+              Locale('en'),
+            ],
+            localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: NetPilotTheme.data(),
+            themeMode: ThemeMode.light,
+            home: HomeScreen(
+              bridge: _bridge,
+              enableDevelopmentSampleProfile:
+                  widget.enableDevelopmentSampleProfile,
             ),
-            home: HomeScreen(bridge: _bridge),
           ),
         );
       },

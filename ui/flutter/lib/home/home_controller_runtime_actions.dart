@@ -566,6 +566,11 @@ extension HomeRuntimeActions on HomeController {
       currentStartupSelfTest: () => startupSelfTestCandidate,
       evidenceLevel: evidenceLevel,
       buildReport: (capture) {
+        final smartRouting = diagnosticSmartRoutingAuthority(
+          runtimeConfig: capture.runtimeConfigSnapshot,
+          hostPreference: capture.hostPreferencesSnapshot?.smartRouting,
+          frozenUiValue: smartRoutingSnapshot,
+        );
         return buildDiagnosticReport(
           DiagnosticReportInput(
             renderContext: capture.reportRenderContext,
@@ -574,7 +579,8 @@ extension HomeRuntimeActions on HomeController {
             profile: capture.profileSnapshot,
             runtimeConfig: capture.runtimeConfigSnapshot,
             pathProbeResult: capture.pathProbeResultSnapshot,
-            smartRouting: capture.hostPreferencesSnapshot?.smartRouting,
+            smartRouting: smartRouting.enabled,
+            smartRoutingAuthority: smartRouting.source,
             compiledWarnings:
                 capture.compiledPreviewSnapshot?.warnings ?? const [],
             compiledRuntimeRules:

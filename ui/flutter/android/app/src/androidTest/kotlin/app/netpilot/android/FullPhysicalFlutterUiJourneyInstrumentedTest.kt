@@ -185,6 +185,16 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 expectedContentBytes = expectedFixtureBytes,
             )
             awaitFlutterIdentifier(uiAutomation, IMPORT_PREVIEW_CONFIRM_ID)
+            val expectedProfileName = defaultProfileNameForImport(fixtureDisplayName)
+            awaitFlutterSubtreeText(
+                uiAutomation = uiAutomation,
+                semanticsID = IMPORT_PREVIEW_PROFILE_NAME_ID,
+                description = "user-visible import Profile name",
+            ) { text ->
+                text.lineSequence().any { line ->
+                    line.trim() == expectedProfileName
+                }
+            }
             clickFlutterIdentifier(
                 uiAutomation = uiAutomation,
                 semanticsID = IMPORT_PREVIEW_CONFIRM_ID,
@@ -200,13 +210,18 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             }
             val profileID = importedCatalog.activeProfileId
             val importedSummary = importedCatalog.profilesList.single()
-            assertEquals(fixtureDisplayName, importedSummary.sourceName)
+            assertEquals(
+                "confirmed import must persist the exact Profile name shown to the user",
+                expectedProfileName,
+                importedSummary.sourceName,
+            )
             reportStage(
                 instrumentation = instrumentation,
                 stage = STAGE_IMPORT_CONFIRMED,
                 values = mapOf(
                     "system_picker_package" to secondPickerPackage,
                     "profile_id_sha256" to sha256Hex(profileID),
+                    "profile_name_sha256" to sha256Hex(expectedProfileName),
                     "profile_content_sha256" to importedSummary.contentSha256,
                     "catalog_generation" to importedCatalog.stateVersion.generation.toString(),
                 ),
@@ -3103,6 +3118,21 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         )
     }
 
+    private fun defaultProfileNameForImport(sourceName: String): String {
+        var presented = sourceName.trim()
+        require(presented.isNotEmpty()) { "import source name must not be blank" }
+        var removedSuffixes = 0
+        while (removedSuffixes < MAX_PROFILE_SOURCE_SUFFIX_REMOVALS) {
+            val lower = presented.lowercase(Locale.ROOT)
+            val suffix = PROFILE_SOURCE_SUFFIXES.firstOrNull(lower::endsWith) ?: break
+            val candidate = presented.dropLast(suffix.length).trimEnd()
+            if (candidate.isEmpty()) break
+            presented = candidate
+            removedSuffixes += 1
+        }
+        return presented
+    }
+
     private fun clickFrameworkVpnDialogButton(
         uiAutomation: UiAutomation,
         viewID: String,
@@ -5898,6 +5928,17 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             Regex("^netpilot-diagnostics-[0-9]{8}-[0-9]{6}\\.txt$")
 
         const val PICK_PROFILE_FILE_ID = "netpilot.pick_profile_file"
+        const val IMPORT_PREVIEW_PROFILE_NAME_ID =
+            "netpilot.import_preview.profile_name"
+        const val MAX_PROFILE_SOURCE_SUFFIX_REMOVALS = 2
+        val PROFILE_SOURCE_SUFFIXES = listOf(
+            ".config",
+            ".yaml",
+            ".json",
+            ".conf",
+            ".yml",
+            ".txt",
+        )
         const val IMPORT_PREVIEW_CANCEL_ID = "netpilot.import_preview.cancel"
         const val IMPORT_PREVIEW_CONFIRM_ID = "netpilot.import_preview.confirm"
         const val HOME_NAV_ID = "netpilot.nav.home"
@@ -6025,7 +6066,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         const val FLUTTER_HEARTBEAT_BUSY = "flutter_heartbeat_busy"
         const val FLUTTER_RUNNING_STATUS = "running"
         const val FLUTTER_STOPPED_STATUS = "stopped"
-        val FLUTTER_CANCEL_START_LABELS = setOf("取消启动", "Cancel start")
+        val FLUTTER_CANCEL_START_LABELS = setOf("取消连接", "Cancel connection")
 
         const val STAGE_STATUS_KEY = "netpilot_full_physical_ui_stage"
         const val STAGE_VALUE_PREFIX = "netpilot_full_physical_ui_"
@@ -6104,14 +6145,12 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
 
         val RUNTIME_EVIDENCE_EXACT_COVERAGE_PATTERNS = listOf(
             Regex(
-                """当前会话精确命中\s*(\d+)\s*条连接、\s*(\d+)\s*条样本；\s*""" +
-                    """已排尽当前\s*owner\s*的\s*Core\s*保留快照。(?=\r?\n|$)""",
+                """当前连接已完整读取：\s*(\d+)\s*条连接记录、\s*(\d+)\s*条测试样本。(?=\r?\n|$)""",
                 RegexOption.IGNORE_CASE,
             ),
             Regex(
-                """Exact\s+current-session\s+matches:\s*(\d+)\s+connections\s+and\s+""" +
-                    """(\d+)\s+samples\.\s*The\s+retained\s+Core\s+snapshots\s+for\s+""" +
-                    """this\s+owner\s+were\s+fully\s+drained\.(?=\r?\n|$)""",
+                """Current\s+connection\s+fully\s+loaded:\s*(\d+)\s+connection\s+records\s+""" +
+                    """and\s+(\d+)\s+test\s+samples\.(?=\r?\n|$)""",
                 RegexOption.IGNORE_CASE,
             ),
         )

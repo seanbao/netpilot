@@ -170,81 +170,85 @@ void main() {
 
     await tester.pumpWidget(
       _wrap(
-        RuntimeChangeHistoryPanel(
-          changes: [
-            RuntimeChangeView(
-              id: 'change-policy',
-              kind: 'runtime_policy',
-              action: 'update',
-              targetId: '',
-              matchKind: '',
-              matchValue: '',
-              selectedPath: '',
-              summary: 'strategy=balanced',
-              rollbackAction: 'restore_policy',
-              previousRuntimePolicy: _runtimePolicy(strategy: 'manual_order'),
-              createdAt: 1700000000,
-            ),
-            RuntimeChangeView(
-              id: 'change-delete',
-              kind: 'rule_overlay',
-              action: 'delete',
-              targetId: 'deleted-rule',
-              matchKind: 'DOMAIN',
-              matchValue: 'deleted.example.com',
-              selectedPath: '',
-              summary: 'removed',
-              rollbackAction: 'restore_rule',
-              previousRuleOverlay: _ruleOverlay(
-                id: 'deleted-rule',
-                value: 'deleted.example.com',
+        SingleChildScrollView(
+          child: RuntimeChangeHistoryPanel(
+            changes: [
+              RuntimeChangeView(
+                id: 'change-policy',
+                kind: 'runtime_policy',
+                action: 'update',
+                targetId: '',
+                matchKind: '',
+                matchValue: '',
+                selectedPath: '',
+                summary: 'strategy=balanced',
+                rollbackAction: 'restore_policy',
+                previousRuntimePolicy: _runtimePolicy(strategy: 'manual_order'),
+                createdAt: 1700000000,
               ),
-              createdAt: 1700000010,
-            ),
-            RuntimeChangeView(
-              id: 'change-create',
-              kind: 'rule_overlay',
-              action: 'create',
-              targetId: 'rule-1',
-              matchKind: 'DOMAIN-SUFFIX',
-              matchValue: 'example.com',
-              selectedPath: '',
-              summary: 'created',
-              rollbackAction: 'delete_rule',
-              createdAt: 1700000020,
-            ),
-            RuntimeChangeView(
-              id: 'change-cache',
-              kind: 'decision_cache',
-              action: 'clear_match',
-              targetId: 'cache-1',
-              matchKind: 'DOMAIN',
-              matchValue: 'api.example.com',
-              selectedPath: 'Proxy',
-              summary: 'removed_caches=1',
-              rollbackAction: 'restore_cache',
-              previousDecisionCache: _decisionCache(),
-              createdAt: 1700000030,
-            ),
-          ],
-          ruleOverlays: [_ruleOverlay()],
-          decisionCache: const [],
-          busy: false,
-          onPolicyChanged: (policy) => restoredPolicy = policy,
-          onAddRule: (draft) => restoredRule = draft,
-          onEditRule: (draft) => restoredRule = draft,
-          onDeleteRule: (rule) => deletedRule = rule,
-          onClearCache: () {},
-          onClearCacheEntry: (_) {},
-          onRestoreDecisionCache: (change) => restoredCache = change,
+              RuntimeChangeView(
+                id: 'change-delete',
+                kind: 'rule_overlay',
+                action: 'delete',
+                targetId: 'deleted-rule',
+                matchKind: 'DOMAIN',
+                matchValue: 'deleted.example.com',
+                selectedPath: '',
+                summary: 'removed',
+                rollbackAction: 'restore_rule',
+                previousRuleOverlay: _ruleOverlay(
+                  id: 'deleted-rule',
+                  value: 'deleted.example.com',
+                ),
+                createdAt: 1700000010,
+              ),
+              RuntimeChangeView(
+                id: 'change-create',
+                kind: 'rule_overlay',
+                action: 'create',
+                targetId: 'rule-1',
+                matchKind: 'DOMAIN-SUFFIX',
+                matchValue: 'example.com',
+                selectedPath: '',
+                summary: 'created',
+                rollbackAction: 'delete_rule',
+                createdAt: 1700000020,
+              ),
+              RuntimeChangeView(
+                id: 'change-cache',
+                kind: 'decision_cache',
+                action: 'clear_match',
+                targetId: 'cache-1',
+                matchKind: 'DOMAIN',
+                matchValue: 'api.example.com',
+                selectedPath: 'Proxy',
+                summary: 'removed_caches=1',
+                rollbackAction: 'restore_cache',
+                previousDecisionCache: _decisionCache(),
+                createdAt: 1700000030,
+              ),
+            ],
+            ruleOverlays: [_ruleOverlay()],
+            decisionCache: const [],
+            busy: false,
+            onPolicyChanged: (policy) => restoredPolicy = policy,
+            onAddRule: (draft) => restoredRule = draft,
+            onEditRule: (draft) => restoredRule = draft,
+            onDeleteRule: (rule) => deletedRule = rule,
+            onClearCache: () {},
+            onClearCacheEntry: (_) {},
+            onRestoreDecisionCache: (change) => restoredCache = change,
+          ),
         ),
       ),
     );
 
-    await tester.tap(find.byTooltip('恢复旧策略'));
-    await tester.tap(find.byTooltip('恢复旧规则'));
-    await tester.tap(find.byTooltip('删除新规则'));
-    await tester.tap(find.byTooltip('恢复旧学习记录'));
+    for (final tooltip in ['恢复旧策略', '恢复旧规则', '删除新规则', '恢复旧学习记录']) {
+      final action = find.byTooltip(tooltip);
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+    }
     await tester.pump();
 
     expect(restoredPolicy?.strategy, 'manual_order');

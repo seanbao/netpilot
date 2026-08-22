@@ -34,8 +34,10 @@ internal fun interface AndroidPlatformStateAuthorityPublicationFailureReporter {
 /**
  * Small immutable projection used by latency-bounded control.v1 reads.
  *
- * It intentionally excludes Host command/effect history, lifecycle ownership, permission rows,
- * and artifact collection fences. Those remain available only through
+ * It intentionally excludes Host command/effect history, lifecycle owner identities, permission
+ * rows, and artifact collection fences. The one-bit Reserved Stop projection is retained because
+ * it is user-visible lifecycle intent, not an execution capability. Complete ownership remains
+ * available only through
  * [AndroidPlatformStateRepository.snapshotAuthority].
  */
 internal data class AndroidPlatformControlStateSnapshot(
@@ -44,6 +46,7 @@ internal data class AndroidPlatformControlStateSnapshot(
     val tunnelSession: AndroidTunnelSession?,
     val corruptTunnelSnapshot: AndroidCorruptTunnelSnapshot?,
     val artifactLifecycle: AndroidPlatformControlArtifactLifecycleSnapshot,
+    val reservedStopPending: Boolean,
 )
 
 /** Exact artifact fields consumed by control.v1 status projection, with no mutable collections. */
@@ -610,6 +613,7 @@ internal class AndroidPlatformStateRepository(
                     corruptTunnelSnapshot = authority.corruptTunnelSnapshot,
                     artifactLifecycle =
                         authority.host.artifactLifecycle.toControlArtifactLifecycleSnapshot(),
+                    reservedStopPending = authority.host.lifecycleOwnership.reservedStop != null,
                 ),
             )
         }

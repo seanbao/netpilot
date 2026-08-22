@@ -50,6 +50,7 @@ internal fun tunnelControlStateFixture(
     preparedArtifact: AndroidTunnelArtifactDescriptor? = null,
     desired: AndroidTunnelArtifactOwner? = null,
     applied: AndroidTunnelArtifactOwner? = null,
+    reservedStopPending: Boolean = false,
 ): AndroidPlatformControlStateSnapshot = AndroidPlatformControlStateSnapshot(
     hostStateVersion = AndroidHostStateVersion(hostLineage, hostGeneration),
     preferences = preferences,
@@ -74,6 +75,7 @@ internal fun tunnelControlStateFixture(
         desired = desired,
         applied = applied,
     ),
+    reservedStopPending = reservedStopPending,
 )
 
 internal fun tunnelStatusFixture(

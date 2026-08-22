@@ -27,6 +27,7 @@ type TrackerInfo struct {
 	UploadTotal   atomic.Int64 `json:"upload"`
 	DownloadTotal atomic.Int64 `json:"download"`
 	Start         time.Time    `json:"start"`
+	ClosedAt      *time.Time   `json:"closedAt,omitempty"`
 	Chain         C.Chain      `json:"chains"`
 	ProviderChain C.Chain      `json:"providerChains"`
 	Rule          string       `json:"rule"`

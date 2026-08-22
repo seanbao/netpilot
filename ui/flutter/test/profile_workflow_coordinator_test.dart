@@ -314,6 +314,75 @@ void main() {
     expect(result.update.workspace.editorBinding?.profileId, 'stable');
   });
 
+  test('bound save routes an exact policy reconcile through recovery identity',
+      () async {
+    final calls = <String>[];
+    final profileList = _profileList(profileIds: const ['stable']);
+    final decision =
+        RoutingPolicyReconcileDecisionView.acknowledgeCustomNeedsAttention(
+      expectedCurrentPolicySha256:
+          'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    );
+    final coordinator = ProfileWorkflowCoordinator(
+      current: () => ProfileWorkspaceSnapshot(
+        profile: _profile('stable'),
+        catalog: profileList,
+        runtimeConfig: _runtimeConfig('old'),
+        compiledPreview: const CompiledProfilePreview.empty(),
+        pathProbeResult: null,
+        editorBinding: ProfileEditorBinding(profileId: 'stable'),
+      ),
+      saveProfile: (
+        _, {
+        required sourceName,
+        profileId,
+        expectedProfileContentSha256,
+        resumeHandle,
+      }) async =>
+          throw StateError('ordinary save must not drop the reconcile'),
+      saveProfileWithRoutingPolicyReconcile: (
+        content, {
+        required sourceName,
+        required profileId,
+        required expectedProfileContentSha256,
+        required routingPolicyReconcile,
+        resumeHandle,
+      }) async {
+        expect(profileId, 'stable');
+        expect(expectedProfileContentSha256, _profile('stable').contentSha256);
+        expect(routingPolicyReconcile, same(decision));
+        expect(resumeHandle, isNull);
+        calls.add('saveWithReconcile:$profileId:$sourceName:$content');
+        return _profileCommit(
+          'stable',
+          common.Operation.OPERATION_SAVE_PROFILE,
+        );
+      },
+      listProfiles: ({minimumStateVersion}) async {
+        calls.add('listProfiles');
+        return profileList;
+      },
+      loadProfileDetail: _profileDetailLoader(calls),
+      loadProfileContent: _unusedProfileContentLoader,
+      loadRuntimeConfig: (profileId, {bool preview = false}) async {
+        calls.add('runtimeConfig:$profileId:preview=$preview');
+        return _runtimeConfig('updated', profileId: profileId);
+      },
+      mutationRecovery: ProfileMutationRecoveryCoordinator(),
+    );
+
+    await coordinator.saveProfileContent(
+      content: 'rules: [MATCH,DIRECT]',
+      sourceName: 'stable.yaml',
+      nextTabIndex: null,
+      routingPolicyReconcile: decision,
+    );
+
+    expect(calls.first,
+        'saveWithReconcile:stable:stable.yaml:rules: [MATCH,DIRECT]');
+    expect(calls.where((call) => call == 'listProfiles'), hasLength(2));
+  });
+
   test('inline import creates a copy even when the editor is bound', () async {
     final calls = <String>[];
     final profileList = _profileList(

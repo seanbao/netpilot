@@ -1521,6 +1521,23 @@ class NetpilotVpnService : VpnService() {
     private val durableNativeRuntime: AndroidPlatformVpnServiceExactOwnerRuntime
         get() = durableNativeRuntimeOwner.value
     private val durableRecoveryHandlerOwner = lazy { Handler(Looper.getMainLooper()) }
+    private val durableRetirementReplacementHandlerOwner =
+        lazy { Handler(Looper.getMainLooper()) }
+    private val durableRetirementProcessReplacement =
+        AndroidVpnServiceRetirementProcessReplacementOwner(
+            armSuccessorBaton = {
+                AndroidNetpilotDurableRecoveryDeadlineWatchdog.arm(applicationContext)
+            },
+            schedule = { delayMs, action ->
+                durableRetirementReplacementHandlerOwner.value.postDelayed(action, delayMs)
+            },
+            replaceCurrentProcess =
+                AndroidPlatformDurableRecoveryCurrentProcessReplacement::replace,
+            reportFailure = { message, failure ->
+                failure?.let { NetpilotLog.e(TAG, message, it) } ?: NetpilotLog.e(TAG, message)
+                recordEvent(message)
+            },
+        )
     private val durableServiceStartFence = AndroidVpnServiceDurableStartGenerationFence()
     private val durableRecoveryStartOwner =
         AndroidVpnServiceDurableRecoveryStartOwner(durableServiceStartFence)
@@ -1711,6 +1728,11 @@ class NetpilotVpnService : VpnService() {
                     check(tunDevice.closeOwnedBy(setOf(owner))) {
                         "failed Mihomo start could not close its established Android TUN"
                     }
+                },
+                reportStartStage = { stage ->
+                    val message = "Mihomo native Start stage=${stage.wireValue}"
+                    NetpilotLog.i(TAG, message)
+                    recordEvent(message)
                 },
             )
         },
@@ -4230,6 +4252,7 @@ class NetpilotVpnService : VpnService() {
         recordEvent(message)
         if (terminal.requiresProcessRestart) {
             AndroidNetpilotTunnelNativeWorker.markRestartRequired(message)
+            durableRetirementProcessReplacement.request(message)
         }
     }
 

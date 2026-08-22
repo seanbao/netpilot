@@ -274,9 +274,14 @@ void main() {
     );
 
     expect(find.text('实时连接', skipOffstage: false), findsWidgets);
+    expect(find.text('home.yaml', skipOffstage: false), findsWidgets);
+    expect(
+      find.textContaining('profile_123', skipOffstage: false),
+      findsNothing,
+    );
     expect(
       find.text(
-        'blocked.example.com · 可疑1 · 失败1',
+        'blocked.example.com · 待核对1 · 失败1',
         skipOffstage: false,
       ),
       findsOneWidget,

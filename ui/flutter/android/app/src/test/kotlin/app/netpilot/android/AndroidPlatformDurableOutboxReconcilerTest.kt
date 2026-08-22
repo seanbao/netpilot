@@ -26,7 +26,7 @@ class AndroidPlatformDurableOutboxReconcilerTest {
             },
         ).reconcileOnce(NOW)
 
-        assertFalse(report.aborted)
+        assertFalse(report.events.toString(), report.aborted)
         assertEquals(1, lifecycleScans)
         assertEquals(AndroidHostCommandEffectState.Succeeded, store.current.effect(unknown.claim.effectID).state)
     }
@@ -52,7 +52,7 @@ class AndroidPlatformDurableOutboxReconcilerTest {
                 AndroidPlatformNativeRuntimeProcessClaimSupersessionPolicy(CURRENT_EPOCH),
         ).reconcileOnce(NOW)
 
-        assertFalse(report.aborted)
+        assertFalse(report.events.toString(), report.aborted)
         assertEquals(1, report.eligibleEffectCount)
         assertEquals(0, report.activeClaimCount)
         assertEquals(null, report.earliestActiveClaimLeaseUntilUnixMs)
@@ -77,6 +77,66 @@ class AndroidPlatformDurableOutboxReconcilerTest {
         assertEquals(
             listOf(AndroidPlatformOutboxReconciliationDisposition.ResolvedRuntimeLost),
             report.events.map(AndroidPlatformOutboxReconciliationEvent::disposition),
+        )
+    }
+
+    @Test
+    fun `reserved Stop promotion runs before a recovered native Start wake`() {
+        val fixture = claimedNativeStart(OLD_EPOCH, NOW + 1_000)
+        val stop = nativeStopCommand()
+        val reserved = (
+            AndroidPlatformStopAuthorityTransitionPolicy.reserveActiveStop(
+                current = fixture.authority,
+                command = stop,
+                stopEffectID = NATIVE_STOP_EFFECT_ID,
+                stoppedCursor = AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(
+                    stop.ref,
+                    NATIVE_DESIRED_CURSOR,
+                    NOW - 10,
+                ),
+                nowUnixMs = NOW - 10,
+            ) as AndroidPlatformStateAuthorityTransition.Commit
+            ).transaction.authority
+        val store = FakeStore(reserved, artifacts = fixture.artifacts)
+        val repository = AndroidPlatformStateRepository(store)
+        val scheduled = mutableListOf<AndroidPlatformStatePostCommitWorkTicket>()
+        val fence = supersedingRuntimeFence(fixture.claim)
+
+        val report = AndroidPlatformDurableOutboxReconciler(
+            repository = repository,
+            observer = AndroidPlatformOutboxSideEffectObservationPort { request ->
+                runtimeLostProof(request.effect, fence)
+            },
+            resolver = AndroidPlatformPolicyOutboxAuthoritativeResolver(repository),
+            postCommitScheduler = AndroidPlatformOutboxReconciliationPostCommitScheduler(
+                scheduled::add,
+            ),
+            postCommitLifecycleScan = {
+                val promoted = repository.applyAuthorityTransition { current ->
+                    AndroidPlatformStopAuthorityTransitionPolicy.promoteReservedStop(
+                        current = current,
+                        nowUnixMs = NOW + 1,
+                    )
+                }
+                promoted.postCommitWork?.let(scheduled::add)
+                promoted.committed
+            },
+            claimSupersessionPolicy =
+                AndroidPlatformNativeRuntimeProcessClaimSupersessionPolicy(CURRENT_EPOCH),
+        ).reconcileOnce(NOW)
+
+        assertFalse(report.events.toString(), report.aborted)
+        assertEquals(2, store.successfulCommits)
+        assertEquals(AndroidTunnelSessionPhase.Stopped, store.current.tunnelSession?.phase)
+        assertEquals(null, store.current.host.lifecycleOwnership.reservedStop)
+        assertTrue(scheduled.isEmpty())
+        assertEquals(
+            AndroidHostCommandState.Committed,
+            store.current.host.commands.getValue(stop.ref.logicalID).state,
+        )
+        assertEquals(
+            AndroidHostCommandEffectState.Cancelled,
+            store.current.effect(fixture.claim.effectID).state,
         )
     }
 
@@ -859,6 +919,27 @@ class AndroidPlatformDurableOutboxReconcilerTest {
         )
     }
 
+    private fun nativeStopCommand(): AndroidHostCommandRecord {
+        val payload = "{}"
+        val ref = AndroidHostCommandRef(
+            logicalID = "m1:${NOW - 900}:${NOW + 60_000}:${"b".repeat(32)}",
+            operation = AndroidHostCommandOperation.StopTunnel,
+            payloadFingerprint = "sha256:${sha256(payload.toByteArray())}",
+            createdUnixMs = NOW - 900,
+            expiresUnixMs = NOW + 60_000,
+        )
+        return AndroidHostCommandRecord(
+            ref = ref,
+            canonicalPayload = payload,
+            phase = AndroidHostCommandPhase.Preparing,
+            state = AndroidHostCommandState.Running,
+            createdUnixMs = ref.createdUnixMs,
+            updatedUnixMs = ref.createdUnixMs,
+            terminalUnixMs = null,
+            targetSession = NATIVE_DESIRED_CURSOR,
+        )
+    }
+
     private fun supersedingRuntimeFence(
         claim: AndroidHostCommandEffectClaim,
     ): AndroidPlatformNativeRuntimeCommitFence {
@@ -1210,6 +1291,7 @@ class AndroidPlatformDurableOutboxReconcilerTest {
         val CURRENT_EPOCH = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"5".repeat(64)}")
         const val NATIVE_PREPARE_EFFECT_ID = "e1:66666666666666666666666666666666"
         const val NATIVE_START_EFFECT_ID = "e1:77777777777777777777777777777777"
+        const val NATIVE_STOP_EFFECT_ID = "e1:99999999999999999999999999999999"
         val NATIVE_DESIRED_CURSOR = AndroidTunnelSessionCursor(
             ref = AndroidTunnelSessionRef("8".repeat(64), 1),
             revision = 1,
