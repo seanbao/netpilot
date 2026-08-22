@@ -7,6 +7,8 @@
 /output/
 /log/
 /.playwright-cli/
+/.codex-attachments/
+/generated_images/
 /*.test
 *.out
 *.prof
@@ -21,6 +23,7 @@ coverage*.html
 
 # Private local inputs and legacy private-fixture location
 /.private/
+/.aws/
 /.base/
 *.local.yaml
 *.local.yml
@@ -39,10 +42,12 @@ __pycache__/
 /ui/flutter/.packages
 /ui/flutter/build/
 /ui/flutter/coverage/
+/ui/flutter/test/failures/
 
 # Android and Gradle
 /ui/flutter/android/.gradle/
 /ui/flutter/android/.kotlin/
+/ui/flutter/android/build/
 /ui/flutter/android/app/build/
 /ui/flutter/android/local.properties
 /ui/flutter/android/key.properties

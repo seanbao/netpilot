@@ -1,1 +1,10 @@
 ui/flutter/android/app/src/main/java/app/netpilot/contract/v1/*.java -whitespace
+ui/flutter/android/gradlew text eol=lf
+ui/flutter/android/gradlew.bat text eol=crlf
+
+*.pb binary
+*.der binary
+*.actual-client-body binary
+*.actual-server-body binary
+ui/flutter/assets/legal/*.pom -text -whitespace
+ui/flutter/test/fonts/OFL.txt -text -whitespace
