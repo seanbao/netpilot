@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NetPilot Profile",
+  "type": "object",
+  "required": ["id", "source_type", "engine", "config_hash", "nodes"],
+  "properties": {
+    "id": { "type": "string" },
+    "source_name": { "type": "string" },
+    "source_type": { "type": "string" },
+    "engine": { "type": "string" },
+    "imported_at": { "type": "integer" },
+    "config_hash": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "engine", "type", "display_name"],
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "engine": { "type": "string" },
+          "type": { "type": "string" },
+          "display_name": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "score": { "type": "number" },
+          "last_probe_at": { "type": "integer" },
+          "endpoint_hash": { "type": "string" },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    },
+    "proxy_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string" },
+          "proxies": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "raw": { "type": "string" },
+          "kind": { "type": "string" },
+          "target": { "type": "string" },
+          "policy": { "type": "string" }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

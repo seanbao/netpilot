@@ -1,0 +1,56 @@
+# NetPilot Corresponding Source
+
+> Status: Preview source-distribution contract; no formal Release is currently declared.
+
+NetPilot is licensed under `GPL-3.0-only`. A distributor of a NetPilot APK/AAB must provide the
+machine-readable corresponding source for that exact object-code release in a GPL-compliant way.
+
+## Required release identity
+
+Each release must bind at least:
+
+- NetPilot source revision or content-addressed source manifest;
+- Go Mobile AAR ABI, variant, size, and SHA-256;
+- App APK/AAB and AndroidTest APK size and SHA-256;
+- protobuf descriptor and source fingerprints;
+- Flutter, Go, JDK, Android SDK/NDK, Gradle, and protoc versions;
+- Mihomo upstream version/commit/module sum and NetPilot patch contract;
+- geodata revision, sizes, hashes, and license;
+- build command, timestamps, and exit status.
+
+## Corresponding-source contents
+
+The source package for an Android release must include:
+
+- `cmd/`, `internal/`, `mobile/`, and `ui/flutter/` source;
+- `contracts/`, generated bindings, and public fixtures;
+- `third_party/mihomo/`, including all NetPilot modifications and tests;
+- `Makefile`, Gradle wrapper, build scripts, module/package lock files, and configuration needed to
+  reproduce the object code;
+- `LICENSE`, `LEGAL.md`, this file, and `THIRD_PARTY_NOTICES.md`;
+- license/source metadata for bundled geodata and other distributed assets.
+
+Do not include private YAML, user profiles, signing keys, passwords, diagnostic exports, test
+databases, local build caches, or device evidence containing user data.
+
+## Preferred distribution method
+
+Publish an immutable source archive or source tag beside each APK/AAB and provide a prominent link
+from the download page and the App legal screen. The source location must remain available for the
+period required by the applicable GPL distribution method.
+
+The current checkout has unusable Git metadata, so it cannot yet produce a trustworthy release tag
+or commit identity. Formal distribution remains blocked until provenance is restored or replaced by
+an independently verifiable content-addressed source manifest.
+
+## Build entry points
+
+```bash
+make verify-local
+make release-signing-env
+make release-apk
+```
+
+`make verify-local` is a host L0-L2 gate and does not establish physical-device or formal-release
+acceptance. Release signing credentials are external secrets and must never be included in the
+corresponding-source archive.
