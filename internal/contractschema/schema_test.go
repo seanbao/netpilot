@@ -89,17 +89,17 @@ func TestDailyUseOperationsPreserveTypedConfigurationAndWorkingDocumentBoundarie
 	_, files := loadSchema(t)
 	for name, fields := range map[string]map[protoreflect.Name]protoreflect.FieldNumber{
 		"ProfileRevisionSummary":                   {"revision_id": 1, "source_name": 2, "content_sha256": 3, "saved_unix_seconds": 4, "node_count": 5, "rule_count": 6},
-		"ProfileSubscriptionMetadata":              {"url": 1, "display_url": 2, "url_sha256": 3, "last_applied_unix_seconds": 4, "last_content_sha256": 5, "source_id": 6},
+		"ProfileSubscriptionMetadata":              {"url": 1, "display_url": 2, "url_sha256": 3, "last_applied_unix_seconds": 4, "last_content_sha256": 5, "source_id": 6, "trusted_lan_https": 7},
 		"GetProfileLifecycleRequest":               {"profile_id": 1},
 		"GetProfileLifecycleResponse":              {"profile_id": 1, "configuration_revision": 2, "revisions": 3, "subscription": 4, "repair_state_revision": 5},
 		"GetProfileRevisionRequest":                {"profile_id": 1, "revision_id": 2, "expected_configuration_revision": 3, "offset_bytes": 4, "max_chunk_bytes": 5},
 		"GetProfileRevisionResponse":               {"backup_descriptor": 1, "offset_bytes": 2, "chunk": 3, "complete": 4},
-		"ProfileUpdateCommand":                     {"profile_id": 1, "expected_configuration_revision": 2, "kind": 3, "source_name": 4, "content_descriptor": 5, "revision_id": 6, "subscription_url_sha256": 7, "expected_repair_state_revision": 8, "new_subscription_url": 9},
+		"ProfileUpdateCommand":                     {"profile_id": 1, "expected_configuration_revision": 2, "kind": 3, "source_name": 4, "content_descriptor": 5, "revision_id": 6, "subscription_url_sha256": 7, "expected_repair_state_revision": 8, "new_subscription_url": 9, "new_subscription_trusted_lan_https": 10, "expected_subscription_source_id": 11},
 		"PreviewProfileUpdateRequest":              {"command": 1},
 		"PreviewProfileUpdateResponse":             {"profile": 1, "expected_configuration_revision": 2, "preserves_user_configuration": 3, "restored_rule_count": 4, "warnings": 5, "expected_repair_state_revision": 6, "restored_repair_input_count": 7, "current_settings": 8, "candidate_settings": 9, "overlay_rules_changed": 10, "app_scope_selection_changed": 11},
 		"ProfileUpdateSettingsSummary":             {"routing_policy": 1, "overlay_rule_count": 2, "app_scope_mode": 3, "app_scope_package_count": 4},
 		"ApplyProfileUpdateRequest":                {"command": 1},
-		"UpdateProfileSubscriptionRequest":         {"profile_id": 1, "expected_configuration_revision": 2, "url": 3},
+		"UpdateProfileSubscriptionRequest":         {"profile_id": 1, "expected_configuration_revision": 2, "url": 3, "trusted_lan_https": 4},
 		"AppVpnScope":                              {"mode": 1, "package_names": 2},
 		"GetAppVpnScopeRequest":                    {"profile_id": 1},
 		"GetAppVpnScopeResponse":                   {"profile_id": 1, "scope": 2, "configuration_revision": 3},
@@ -116,7 +116,7 @@ func TestDailyUseOperationsPreserveTypedConfigurationAndWorkingDocumentBoundarie
 		"WriteRuleDraftResponse":                   {"document": 1},
 		"DeleteRuleDraftRequest":                   {"key": 1, "expected_write_id": 2},
 		"DeleteRuleDraftResponse":                  {},
-		"FetchProfileSubscriptionRequest":          {"url": 1, "expected_url_sha256": 2},
+		"FetchProfileSubscriptionRequest":          {"url": 1, "expected_url_sha256": 2, "trusted_lan_https": 3},
 		"FetchProfileSubscriptionResponse":         {"lease": 1, "source_url_sha256": 2},
 		"ProfileSubscriptionCheckSettingsRequest":  {"profile_id": 1, "expected_url_sha256": 2, "enabled": 3, "expected_source_id": 4},
 		"ProfileSubscriptionCheckSettingsResponse": {"profile_id": 1, "url_sha256": 2, "enabled": 3, "last_checked_unix_ms": 4, "status": 5, "source_id": 6},
@@ -164,12 +164,24 @@ func TestDailyUseOperationsPreserveTypedConfigurationAndWorkingDocumentBoundarie
 		number         protoreflect.FieldNumber
 	}{
 		{"ProfileSubscriptionMetadata", "source_id", 6},
+		{"ProfileUpdateCommand", "expected_subscription_source_id", 11},
 		{"ProfileSubscriptionCheckSettingsRequest", "expected_source_id", 4},
 		{"ProfileSubscriptionCheckSettingsResponse", "source_id", 6},
 	} {
 		field := messageDescriptor(t, files, item.message).Fields().ByName(item.field)
 		if field == nil || field.Kind() != protoreflect.StringKind || field.Number() != item.number {
 			t.Errorf("%s.%s must preserve the subscription owner", item.message, item.field)
+		}
+	}
+	for message, name := range map[protoreflect.Name]protoreflect.Name{
+		"ProfileSubscriptionMetadata":      "trusted_lan_https",
+		"ProfileUpdateCommand":             "new_subscription_trusted_lan_https",
+		"UpdateProfileSubscriptionRequest": "trusted_lan_https",
+		"FetchProfileSubscriptionRequest":  "trusted_lan_https",
+	} {
+		field := messageDescriptor(t, files, message).Fields().ByName(name)
+		if field == nil || field.Kind() != protoreflect.BoolKind || field.HasPresence() || field.Cardinality() != protoreflect.Optional {
+			t.Errorf("%s.%s must remain a singular implicit-presence boolean", message, name)
 		}
 	}
 	metadata := messageDescriptor(t, files, "ReadRuleDraftResponse").Fields().ByName("metadata")
