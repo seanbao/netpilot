@@ -1,0 +1,251 @@
+import hashlib
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+from scripts.assert_android_release import (
+    AndroidReleaseVerificationError,
+    flutter_split_version_code,
+    normalize_sha256,
+    parse_apksigner_output,
+    verify_android_release,
+    verify_native_libraries,
+    verify_not_debuggable,
+)
+
+
+CERTIFICATE_SHA256 = "0123456789abcdef" * 4
+ABI_MACHINE = {
+    "armeabi-v7a": (1, 40),
+    "arm64-v8a": (2, 183),
+    "x86_64": (2, 62),
+}
+
+
+def elf_for_abi(
+    abi: str,
+    *,
+    machine: int | None = None,
+    elf_type: int = 3,
+) -> bytes:
+    elf_class, expected_machine = ABI_MACHINE[abi]
+    header = bytearray(52 if elf_class == 1 else 64)
+    header[:4] = b"\x7fELF"
+    header[4] = elf_class
+    header[5] = 1
+    header[6] = 1
+    header[16:18] = elf_type.to_bytes(2, byteorder="little")
+    header[18:20] = (expected_machine if machine is None else machine).to_bytes(
+        2,
+        byteorder="little",
+    )
+    header[20:24] = (1).to_bytes(4, byteorder="little")
+    return bytes(header)
+
+
+def apksigner_output(
+    *,
+    digest: str = CERTIFICATE_SHA256,
+    dn: str = "CN=NetPilot Release, O=NetPilot",
+    scheme: str = "Verified using v2 scheme (APK Signature Scheme v2): true",
+    extra_signer: bool = False,
+) -> str:
+    output = f"""Verifies
+Verified using v1 scheme (JAR signing): false
+{scheme}
+Verified using v3 scheme (APK Signature Scheme v3): false
+Signer #1 certificate DN: {dn}
+Signer #1 certificate SHA-256 digest: {digest}
+"""
+    if extra_signer:
+        output += f"""Signer #2 certificate DN: CN=Unexpected
+Signer #2 certificate SHA-256 digest: {digest}
+"""
+    return output
+
+
+class AndroidReleaseContractTest(unittest.TestCase):
+    def test_accepts_single_expected_non_debug_signer(self) -> None:
+        digest, dn = parse_apksigner_output(
+            apksigner_output(digest=":".join(CERTIFICATE_SHA256[index : index + 2] for index in range(0, 64, 2))),
+            CERTIFICATE_SHA256.upper(),
+        )
+        self.assertEqual(CERTIFICATE_SHA256, digest)
+        self.assertEqual("CN=NetPilot Release, O=NetPilot", dn)
+
+    def test_rejects_mismatch_debug_multiple_and_legacy_only_signers(self) -> None:
+        cases = (
+            (apksigner_output(digest="f" * 64), "mismatch"),
+            (apksigner_output(dn="CN=Android Debug, O=Android"), "debug certificate"),
+            (apksigner_output(extra_signer=True), "exactly one"),
+            (apksigner_output(scheme="Verified using v2 scheme (APK Signature Scheme v2): false"), "v2 or newer"),
+        )
+        for output, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(
+                AndroidReleaseVerificationError, message
+            ):
+                parse_apksigner_output(output, CERTIFICATE_SHA256)
+
+    def test_rejects_invalid_expected_digest(self) -> None:
+        for value in ("", "abc", "z" * 64, "0" * 65, "0x" + "0" * 64, "0-" * 32):
+            with self.subTest(value=value), self.assertRaises(
+                AndroidReleaseVerificationError
+            ):
+                normalize_sha256(value)
+
+    def test_flutter_split_version_code_matches_abi_override_contract(self) -> None:
+        self.assertEqual(1001, flutter_split_version_code(1, "armeabi-v7a"))
+        self.assertEqual(2001, flutter_split_version_code(1, "arm64-v8a"))
+        self.assertEqual(4042, flutter_split_version_code(42, "x86_64"))
+        with self.assertRaisesRegex(AndroidReleaseVerificationError, "does not support"):
+            flutter_split_version_code(1, "x86")
+
+    def test_verifies_apk_with_external_tool_and_reports_artifact_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "app-release.apk"
+            with ZipFile(apk, "w") as archive:
+                for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                    archive.writestr(f"lib/x86_64/{library}", elf_for_abi("x86_64"))
+            apksigner = root / "apksigner"
+            apksigner.write_text(
+                "#!/usr/bin/env bash\n" +
+                "test \"$1\" = verify\n" +
+                "cat <<'EOF'\n" +
+                apksigner_output() +
+                "EOF\n",
+                encoding="utf-8",
+            )
+            apksigner.chmod(apksigner.stat().st_mode | stat.S_IXUSR)
+            apkanalyzer = root / "apkanalyzer"
+            apkanalyzer.write_text(
+                "#!/usr/bin/env bash\n"
+                "case \"$2\" in\n"
+                "  debuggable) echo false ;;\n"
+                "  application-id) echo app.netpilot.android ;;\n"
+                "  version-name) echo 0.1.1 ;;\n"
+                "  version-code) echo 2 ;;\n"
+                "  *) exit 9 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            apkanalyzer.chmod(apkanalyzer.stat().st_mode | stat.S_IXUSR)
+
+            result = verify_android_release(
+                apk,
+                CERTIFICATE_SHA256,
+                apksigner,
+                apkanalyzer,
+                expected_abi="x86_64",
+            )
+
+            self.assertEqual(CERTIFICATE_SHA256, result.certificate_sha256)
+            self.assertEqual(hashlib.sha256(apk.read_bytes()).hexdigest(), result.apk_sha256)
+            self.assertEqual(apk.stat().st_size, result.apk_size_bytes)
+            self.assertFalse(result.debuggable)
+            self.assertEqual("app.netpilot.android", result.application_id)
+            self.assertEqual("0.1.1", result.version_name)
+            self.assertEqual(2, result.version_code)
+            self.assertEqual("x86_64", result.abi)
+
+    def test_rejects_debuggable_or_uninspectable_apk(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "app-release.apk"
+            apk.write_bytes(b"fixture")
+            apkanalyzer = root / "apkanalyzer"
+            apkanalyzer.write_text("#!/usr/bin/env bash\necho true\n", encoding="utf-8")
+            apkanalyzer.chmod(apkanalyzer.stat().st_mode | stat.S_IXUSR)
+
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "must not be debuggable"):
+                verify_not_debuggable(apk, apkanalyzer)
+
+            apkanalyzer.write_text("#!/usr/bin/env bash\necho broken >&2\nexit 4\n", encoding="utf-8")
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "exit code 4"):
+                verify_not_debuggable(apk, apkanalyzer)
+
+    def test_rejects_missing_or_wrong_native_abi_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "missing.apk"
+            with ZipFile(missing, "w") as archive:
+                archive.writestr("lib/x86_64/libapp.so", b"app")
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "missing required"):
+                verify_native_libraries(missing, "x86_64")
+
+            wrong = root / "wrong.apk"
+            with ZipFile(wrong, "w") as archive:
+                for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                    archive.writestr(f"lib/arm64-v8a/{library}", b"fixture")
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "ABI mismatch"):
+                verify_native_libraries(wrong, "x86_64")
+
+            extra = root / "extra.apk"
+            with ZipFile(extra, "w") as archive:
+                for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                    archive.writestr(f"lib/x86_64/{library}", b"fixture")
+                archive.writestr("lib/x86/libunexpected.so", b"unexpected")
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "exactly one ABI"):
+                verify_native_libraries(extra, "x86_64")
+
+    def test_rejects_non_elf_wrong_machine_and_non_shared_native_libraries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = (
+                ("non-elf", b"not an ELF library", "ELF"),
+                ("wrong-machine", elf_for_abi("x86_64", machine=183), "e_machine"),
+                ("not-shared", elf_for_abi("x86_64", elf_type=2), "shared object"),
+            )
+            for name, invalid_payload, message in cases:
+                with self.subTest(name=name):
+                    apk = root / f"{name}.apk"
+                    with ZipFile(apk, "w") as archive:
+                        for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                            payload = (
+                                invalid_payload
+                                if library == "libflutter.so"
+                                else elf_for_abi("x86_64")
+                            )
+                            archive.writestr(f"lib/x86_64/{library}", payload)
+                    with self.assertRaisesRegex(AndroidReleaseVerificationError, message):
+                        verify_native_libraries(apk, "x86_64")
+
+    def test_rejects_wrong_architecture_in_optional_native_library(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "wrong-optional.apk"
+            with ZipFile(apk, "w") as archive:
+                for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                    archive.writestr(f"lib/arm64-v8a/{library}", elf_for_abi("arm64-v8a"))
+                archive.writestr(
+                    "lib/arm64-v8a/liboptional.so",
+                    elf_for_abi("arm64-v8a", machine=62),
+                )
+            with self.assertRaisesRegex(
+                AndroidReleaseVerificationError,
+                "e_machine.*liboptional.so",
+            ):
+                verify_native_libraries(apk, "arm64-v8a")
+
+    def test_rejects_missing_apk_missing_expected_cert_and_tool_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "missing.apk"
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "does not exist"):
+                verify_android_release(missing, CERTIFICATE_SHA256, root / "apksigner")
+
+            apk = root / "app-release.apk"
+            apk.write_bytes(b"fixture")
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "expected release certificate"):
+                verify_android_release(apk, "", root / "apksigner")
+
+            failing = root / "apksigner"
+            failing.write_text("#!/usr/bin/env bash\necho rejected >&2\nexit 3\n", encoding="utf-8")
+            failing.chmod(failing.stat().st_mode | stat.S_IXUSR)
+            with self.assertRaisesRegex(AndroidReleaseVerificationError, "exit code 3"):
+                verify_android_release(apk, CERTIFICATE_SHA256, failing)
+
+
+if __name__ == "__main__":
+    unittest.main()

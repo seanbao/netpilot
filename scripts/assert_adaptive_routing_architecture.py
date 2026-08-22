@@ -1,0 +1,1073 @@
+#!/usr/bin/env python3
+"""Protect the one adaptive-routing planner and make legacy cutover debt explicit."""
+
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class Violation:
+    path: Path
+    detail: str
+
+    def render(self, repository: Path) -> str:
+        try:
+            display = self.path.relative_to(repository)
+        except ValueError:
+            display = self.path
+        return f"{display}: {self.detail}"
+
+
+@dataclass(frozen=True)
+class LegacyDebt:
+    name: str
+    path: str
+    needle: str
+    expected_count: int = 1
+
+
+BUILT_IN_POLICY_IDS = (
+    "smart-balanced-v1",
+    "low-latency-v1",
+    "stable-v1",
+    "large-transfer-v1",
+    "direct-first-v1",
+    "proxy-first-v1",
+)
+
+DATA_PLANE_ROOTS = (
+    "mobile/mihomo",
+    "third_party/mihomo",
+    "ui/flutter/android/app/src/main/kotlin/app/netpilot/android",
+)
+
+# AR5 retired every registered alternate execution/reload debt. The empty tuple is deliberate: a
+# new strategy switch, cache compiler, or unconditional reload consequence is a regression.
+LEGACY_DEBTS = ()
+
+def _production_files(root: Path) -> list[Path]:
+    if not root.exists():
+        return []
+    result: list[Path] = []
+    for suffix in ("*.go", "*.kt", "*.java"):
+        result.extend(
+            path
+            for path in root.rglob(suffix)
+            if not path.name.endswith("_test.go")
+            and "/test/" not in path.as_posix()
+            and "/androidTest/" not in path.as_posix()
+        )
+    return result
+
+
+def check(repository: Path = REPOSITORY) -> list[Violation]:
+    violations: list[Violation] = []
+
+    appservice = repository / "internal/appservice"
+    planner_definitions: list[Path] = []
+    if appservice.exists():
+        definition = re.compile(r"\bfunc\s+PlanRuntimePath\s*\(")
+        for path in appservice.glob("*.go"):
+            if path.name.endswith("_test.go"):
+                continue
+            if definition.search(path.read_text(encoding="utf-8")):
+                planner_definitions.append(path)
+    expected_planner = repository / "internal/appservice/runtime_plan.go"
+    if planner_definitions != [expected_planner]:
+        violations.append(
+            Violation(
+                expected_planner,
+                "adaptive routing must retain exactly one production PlanRuntimePath owner; "
+                f"found {[str(path.relative_to(repository)) for path in planner_definitions]}",
+            )
+        )
+    elif expected_planner.read_text(encoding="utf-8").count("routing.Rank(") != 1:
+        violations.append(
+            Violation(
+                expected_planner,
+                "PlanRuntimePath must delegate exactly once to the one canonical routing.Rank",
+            )
+        )
+
+    snapshot_planner_pattern = re.compile(r"\bfunc\s+BuildRuntimeRoutePlanSnapshot\s*\(")
+    snapshot_planner_owners = [
+        path
+        for path in _production_files(appservice)
+        if snapshot_planner_pattern.search(path.read_text(encoding="utf-8"))
+    ]
+    expected_snapshot_planner = repository / "internal/appservice/runtime_route_plan_snapshot.go"
+    if snapshot_planner_owners != [expected_snapshot_planner]:
+        violations.append(
+            Violation(
+                expected_snapshot_planner,
+                "adaptive routing must retain exactly one Core RoutePlanSnapshot composition owner",
+            )
+        )
+    else:
+        snapshot_planner_source = expected_snapshot_planner.read_text(encoding="utf-8")
+        for token, expected_count in (
+            ("routing.RouteEnforcementEnforce", 2),
+            ("routing.ResolveRuleConstraint(", 2),
+            ("routing.Rank(", 2),
+            ("routing.BuildRoutePlanSnapshot(", 1),
+        ):
+            if snapshot_planner_source.count(token) != expected_count:
+                violations.append(
+                    Violation(
+                        expected_snapshot_planner,
+                        f"Core snapshot composition stage count differs for {token}: want {expected_count}",
+                    )
+                )
+
+    control_owner = repository / "internal/controlv1/runtime_host_operations.go"
+    if not control_owner.exists() or control_owner.read_text(encoding="utf-8").count(
+        "appservice.PlanRuntimePath("
+    ) != 1:
+        violations.append(
+            Violation(
+                control_owner,
+                "control.v1 OP123 must delegate exactly once to the single Core planner",
+            )
+        )
+    control_source = control_owner.read_text(encoding="utf-8") if control_owner.exists() else ""
+    for token in ("e.Service.RuntimeConfig(", "request.GetSnapshot() != nil"):
+        if token not in control_source:
+            violations.append(
+                Violation(
+                    control_owner,
+                    f"OP123 must read authoritative Core state and reject the retired Host snapshot: {token}",
+                )
+            )
+
+    control_schema = repository / "contracts/netpilot/v1/common.proto"
+    if not control_schema.exists() or control_schema.read_text(encoding="utf-8").count(
+        "OPERATION_PLAN_RUNTIME_PATHS = 123;"
+    ) != 1:
+        violations.append(
+            Violation(
+                control_schema,
+                "the unified planner must keep the versioned OP123 operation identity",
+            )
+        )
+    if not control_schema.exists() or control_schema.read_text(encoding="utf-8").count(
+        "OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT = 133;"
+    ) != 1:
+        violations.append(
+            Violation(
+                control_schema,
+                "the lightweight snapshot read must keep the versioned OP133 operation identity",
+            )
+        )
+
+    monitor = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "RuntimeConnectionMonitor.kt"
+    )
+    monitor_source = monitor.read_text(encoding="utf-8") if monitor.exists() else ""
+    for token in (
+        "runtimePathPlanner: AndroidRuntimePathPlanningPort",
+        "runtimePathPlanner.plan(",
+    ):
+        if token not in monitor_source:
+            violations.append(
+                Violation(
+                    monitor,
+                    f"Android runtime monitor must consume the single typed planner seam: {token}",
+                )
+            )
+    if "PlanRuntimePathsRequest" in monitor_source:
+        violations.append(
+            Violation(
+                monitor,
+                "runtime monitor must not construct a second OP123 client or reinterpret policy",
+            )
+        )
+
+    host_internal = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidHostInternalRuntimeCore.kt"
+    )
+    host_internal_source = host_internal.read_text(encoding="utf-8") if host_internal.exists() else ""
+    for token in (
+        "setContext(it.toPlanningContext(",
+        "private fun AndroidRuntimeSnapshot.toPlanningContext(",
+        "Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT",
+        "setBuildRoutePlanSnapshot(request)",
+        "validateRoutePlanSnapshotResponse(",
+        "AndroidRoutePlanSnapshotExpectation(",
+    ):
+        if token not in host_internal_source:
+            violations.append(
+                Violation(
+                    host_internal,
+                    f"Android OP123 must send only a Core identity fence and consume typed RoutePlan: {token}",
+                )
+            )
+    selector = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/RuntimePathSelector.kt"
+    )
+    selector_source = selector.read_text(encoding="utf-8") if selector.exists() else ""
+    if "val routePlan: RuntimeRoutePlanEvidence?" not in selector_source:
+        violations.append(
+            Violation(
+                selector,
+                "Android OP123 decision must retain typed RoutePlan evidence",
+            )
+        )
+    for token in ("setSnapshot(it.toPlanningSnapshot())", "toPlanningSnapshot(): RuntimePathPlanningSnapshot"):
+        if token in host_internal_source:
+            violations.append(
+                Violation(
+                    host_internal,
+                    f"Android must not reintroduce Host-projected policy into OP123: {token}",
+                )
+            )
+
+    routing_root = repository / "internal/routing"
+    routing_files = _production_files(routing_root)
+    routing_symbols = (
+        ("CanonicalPolicySpec", re.compile(r"\btype\s+CanonicalPolicySpec\s+struct\s*\{"), "internal/routing/types.go"),
+        ("PathGraph", re.compile(r"\btype\s+PathGraph\s+struct\s*\{"), "internal/routing/types.go"),
+        ("BuildPathGraph", re.compile(r"\bfunc\s+BuildPathGraph\s*\("), "internal/routing/path_graph.go"),
+        ("CompileCanonicalPolicy", re.compile(r"\bfunc\s+CompileCanonicalPolicy\s*\("), "internal/routing/policy_compile.go"),
+        ("ValidateCanonicalPolicySpec", re.compile(r"\bfunc\s+ValidateCanonicalPolicySpec\s*\("), "internal/routing/canonical.go"),
+        ("RoutePlan", re.compile(r"\btype\s+RoutePlan\s+struct\s*\{"), "internal/routing/rank_types.go"),
+        ("PrepareRankContext", re.compile(r"\bfunc\s+PrepareRankContext\s*\("), "internal/routing/rank_prepare.go"),
+        ("Rank", re.compile(r"\bfunc\s+Rank\s*\("), "internal/routing/rank.go"),
+        ("RuleConstraint", re.compile(r"\btype\s+RuleConstraint\s+struct\s*\{"), "internal/routing/rule_constraint.go"),
+        ("ResolveRuleConstraint", re.compile(r"\bfunc\s+ResolveRuleConstraint\s*\("), "internal/routing/rule_constraint.go"),
+        ("BuildCandidateScope", re.compile(r"\bfunc\s+BuildCandidateScope\s*\("), "internal/routing/rule_constraint.go"),
+        ("RoutePlanSnapshot", re.compile(r"\btype\s+RoutePlanSnapshot\s+struct\s*\{"), "internal/routing/route_plan_snapshot.go"),
+        ("BuildRoutePlanSnapshot", re.compile(r"\bfunc\s+BuildRoutePlanSnapshot\s*\("), "internal/routing/route_plan_snapshot.go"),
+        ("ValidateRoutePlanSnapshot", re.compile(r"\bfunc\s+ValidateRoutePlanSnapshot\s*\("), "internal/routing/route_plan_snapshot.go"),
+        ("CanonicalRoutePlanSnapshotBytes", re.compile(r"\bfunc\s+CanonicalRoutePlanSnapshotBytes\s*\("), "internal/routing/route_plan_snapshot.go"),
+        ("ParseCanonicalRoutePlanSnapshot", re.compile(r"\bfunc\s+ParseCanonicalRoutePlanSnapshot\s*\("), "internal/routing/route_plan_snapshot.go"),
+    )
+    for symbol, pattern, expected_relative in routing_symbols:
+        owners = [path for path in routing_files if pattern.search(path.read_text(encoding="utf-8"))]
+        expected = repository / expected_relative
+        if owners != [expected]:
+            violations.append(
+                Violation(
+                    expected,
+                    f"adaptive routing must retain exactly one production {symbol} owner; "
+                    f"found {[str(path.relative_to(repository)) for path in owners]}",
+                )
+            )
+    routing_source = "\n".join(path.read_text(encoding="utf-8") for path in routing_files)
+    spec_match = re.search(
+        r"\btype\s+CanonicalPolicySpec\s+struct\s*\{(?P<body>.*?)\}",
+        routing_source,
+        re.DOTALL,
+    )
+    if spec_match is not None and re.search(r"\b(?:BuiltIn|Strategy|Mode)\b", spec_match.group("body")):
+        violations.append(
+            Violation(
+                repository / "internal/routing/types.go",
+                "CanonicalPolicySpec must contain behavior parameters, never built-in identity, mode, or strategy",
+            )
+        )
+    if spec_match is not None:
+        for token in ("AdaptiveScope", "EnforcementMode"):
+            if token not in spec_match.group("body"):
+                violations.append(
+                    Violation(
+                        repository / "internal/routing/types.go",
+                        f"CanonicalPolicySpec must retain boundary-aware field {token}",
+                    )
+                )
+    for policy_id in BUILT_IN_POLICY_IDS:
+        if policy_id in routing_source:
+            violations.append(
+                Violation(
+                    routing_root,
+                    f"canonical routing model/compiler must not consume built-in policy ID {policy_id}",
+                )
+            )
+    if routing_source.count("func normalizeLegacyStrategy(") != 1:
+        violations.append(
+            Violation(
+                repository / "internal/routing/policy_compile.go",
+                "legacy strategy may be translated only once at the CanonicalPolicySpec compile boundary",
+            )
+        )
+    rank_owner = repository / "internal/routing/rank.go"
+    rank_source = rank_owner.read_text(encoding="utf-8") if rank_owner.exists() else ""
+    if re.search(r"\.(?:Strategy|BuiltIn)|switch\s+.*(?:Strategy|BuiltIn)", rank_source):
+        violations.append(
+            Violation(
+                rank_owner,
+                "Rank must consume canonical parameters and never branch on strategy or built-in identity",
+            )
+        )
+    if '"all_rules"' in routing_source or '"ignore_all_rules"' in routing_source:
+        violations.append(
+            Violation(
+                routing_root,
+                "canonical routing must not expose an all-rules adaptive scope",
+            )
+        )
+    evidence_match = re.search(
+        r"\btype\s+RuleResolutionEvidence\s+struct\s*\{(?P<body>.*?)\}",
+        routing_source,
+        re.DOTALL,
+    )
+    evidence_body = evidence_match.group("body") if evidence_match is not None else ""
+    if evidence_match is None or "Kind" not in evidence_body or re.search(
+        r"\b(?:Source|CandidatePaths|ForbiddenPaths)\b",
+        evidence_body,
+    ):
+        violations.append(
+            Violation(
+                repository / "internal/routing/rule_constraint.go",
+                "data-plane RuleResolutionEvidence must carry kind/fingerprint/original path only; "
+                "constraint source and candidate metadata remain Core-owned",
+            )
+        )
+
+    snapshot_owner = repository / "internal/routing/route_plan_snapshot.go"
+    snapshot_source = snapshot_owner.read_text(encoding="utf-8") if snapshot_owner.exists() else ""
+    for token in (
+        "MaxRoutePlanSnapshotPlans             = 4_096",
+        "MaxRoutePlanSnapshotBytes             = 1024 * 1024",
+        "PlanIdentitySHA256",
+        "DroppedPlanCount",
+        "routePlanSnapshotContentSHA256(",
+        "BuildCandidateScope(",
+    ):
+        if token not in snapshot_source:
+            violations.append(
+                Violation(
+                    snapshot_owner,
+                    f"RoutePlanSnapshot omitted bounded canonical invariant: {token}",
+                )
+            )
+
+    mihomo_tunnel_root = repository / "third_party/mihomo/tunnel"
+    mihomo_tunnel_files = _production_files(mihomo_tunnel_root)
+    resolution_symbols = (
+        ("RouteResolution", re.compile(r"\btype\s+RouteResolution\s+struct\s*\{")),
+        ("SetRouteResolutionObserver", re.compile(r"\bfunc\s+SetRouteResolutionObserver\s*\(")),
+        ("publishRouteResolution", re.compile(r"\bfunc\s+publishRouteResolution\s*\(")),
+        ("SetRouteResolutionSelector", re.compile(r"\bfunc\s+SetRouteResolutionSelector\s*\(")),
+        ("applyRouteResolutionSelection", re.compile(r"\bfunc\s+applyRouteResolutionSelection\s*\(")),
+    )
+    resolution_owner = repository / "third_party/mihomo/tunnel/route_resolution.go"
+    for symbol, pattern in resolution_symbols:
+        owners = [
+            path
+            for path in mihomo_tunnel_files
+            if pattern.search(path.read_text(encoding="utf-8"))
+        ]
+        if owners != [resolution_owner]:
+            violations.append(
+                Violation(
+                    resolution_owner,
+                    f"Mihomo must retain exactly one typed {symbol} owner; "
+                    f"found {[str(path.relative_to(repository)) for path in owners]}",
+                )
+            )
+    resolution_source = (
+        resolution_owner.read_text(encoding="utf-8") if resolution_owner.exists() else ""
+    )
+    for forbidden in ("DialContext(", "ListenPacketContext(", "routing.Rank("):
+        if forbidden in resolution_source:
+            violations.append(
+                Violation(
+                    resolution_owner,
+                    f"rule-resolution observation seam must not execute or rank routes: {forbidden}",
+                )
+            )
+    tunnel_owner = repository / "third_party/mihomo/tunnel/tunnel.go"
+    tunnel_source = tunnel_owner.read_text(encoding="utf-8") if tunnel_owner.exists() else ""
+    if len(re.findall(r"\bfunc\s+resolveMetadata\s*\(", tunnel_source)) != 1 or \
+            tunnel_source.count("publishRouteResolution(") != 2 or \
+            tunnel_source.count("applyRouteResolutionSelection(") != 2:
+        violations.append(
+            Violation(
+                tunnel_owner,
+                "typed resolution must be published only at the two terminal paths of the one "
+                "resolveMetadata owner, after real rule match and before outbound dial",
+            )
+        )
+
+    connect_probe_owner = repository / "mobile/mihomo/connect_probe.go"
+    mobile_mihomo_files = _production_files(repository / "mobile/mihomo")
+    connect_probe_owners = [
+        path
+        for path in mobile_mihomo_files
+        if re.search(
+            r"\bfunc\s+ConnectProbePathsJSON\s*\(",
+            path.read_text(encoding="utf-8"),
+        )
+    ]
+    if connect_probe_owners != [connect_probe_owner]:
+        violations.append(
+            Violation(
+                connect_probe_owner,
+                "automatic probing must retain exactly one bounded native connect-only owner",
+            )
+        )
+    connect_probe_source = (
+        connect_probe_owner.read_text(encoding="utf-8") if connect_probe_owner.exists() else ""
+    )
+    for token in (
+        "maxConnectProbeCandidates = 2",
+        "context.WithTimeout(",
+        "connectProbeDialSlots",
+    ):
+        if token not in connect_probe_source:
+            violations.append(
+                Violation(
+                    connect_probe_owner,
+                    f"native connect-only probe omitted bounded invariant: {token}",
+                )
+            )
+    if "connection.Write(" in connect_probe_source:
+        violations.append(
+            Violation(
+                connect_probe_owner,
+                "automatic connect-only probe must never write business bytes",
+            )
+        )
+
+    mobile_snapshot_owner = repository / "mobile/mihomo/route_plan_snapshot.go"
+    mobile_snapshot_files = _production_files(repository / "mobile/mihomo")
+    mobile_snapshot_owners = [
+        path
+        for path in mobile_snapshot_files
+        if re.search(
+            r"\bfunc\s+InstallRoutePlanSnapshotJSON\s*\(",
+            path.read_text(encoding="utf-8"),
+        )
+    ]
+    if mobile_snapshot_owners != [mobile_snapshot_owner]:
+        violations.append(
+            Violation(
+                mobile_snapshot_owner,
+                "Mihomo must retain exactly one atomic RoutePlanSnapshot install owner",
+            )
+        )
+    mobile_snapshot_source = (
+        mobile_snapshot_owner.read_text(encoding="utf-8")
+        if mobile_snapshot_owner.exists()
+        else ""
+    )
+    for token in (
+        "atomic.Pointer[installedRoutePlanSnapshotState]",
+        "routing.ParseCanonicalRoutePlanSnapshot(",
+        "ErrRoutePlanSnapshotStale",
+        "ErrRoutePlanSnapshotConflict",
+        "ErrRoutePlanSnapshotOwner",
+        "func selectInstalledRoutePlan(",
+        "entriesByFingerprint",
+        "entry.Plan.ValidUntilUnixMS <= time.Now().UnixMilli()",
+        "entry.Constraint.EnforcementMode == routing.RouteEnforcementEnforce",
+    ):
+        if token not in mobile_snapshot_source:
+            violations.append(
+                Violation(
+                    mobile_snapshot_owner,
+                    f"atomic snapshot install omitted fail-closed invariant: {token}",
+                )
+            )
+    for forbidden in ("ReloadConfig(", "applyConfig(", "routing.Rank("):
+        if forbidden in mobile_snapshot_source:
+            violations.append(
+                Violation(
+                    mobile_snapshot_owner,
+                    f"lightweight snapshot install must not execute a second route pipeline: {forbidden}",
+                )
+            )
+    mihomo_mobile_owner = repository / "mobile/mihomo/mihomo.go"
+    mihomo_mobile_source = (
+        mihomo_mobile_owner.read_text(encoding="utf-8") if mihomo_mobile_owner.exists() else ""
+    )
+    if mihomo_mobile_source.count("clearInstalledRoutePlanSnapshot()") < 4:
+        violations.append(
+            Violation(
+                mihomo_mobile_owner,
+                "Init/config apply/TUN stop/network change must invalidate stale RoutePlanSnapshot",
+            )
+        )
+    for token in (
+        "tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)",
+        "tunnel.ClearRouteResolutionSelector()",
+    ):
+        if token not in mihomo_mobile_source:
+            violations.append(
+                Violation(
+                    mihomo_mobile_owner,
+                    f"Mihomo lifecycle omitted process-stable snapshot selector fence: {token}",
+                )
+            )
+
+    for token in (
+        "MihomoConnectProbeClient()::probe",
+        "routePlan.primary",
+        "routePlan.secondary",
+        "probeEnvironment(",
+        "probeGate.tryStartProbe(",
+    ):
+        if token not in monitor_source:
+            violations.append(
+                Violation(
+                    monitor,
+                    f"runtime monitor omitted the one bounded adaptive probe path: {token}",
+                )
+            )
+    for token in (
+        "refreshRoutePlanSnapshotAfterMetricReport(receipt, claim)",
+        "refreshed.stateVersion != receipt.commitEvidence.stateVersion",
+        "scheduleRoutePlanSnapshotInstall(refreshed, claim)",
+    ):
+        if token not in monitor_source:
+            violations.append(
+                Violation(
+                    monitor,
+                    f"accepted learning evidence omitted no-Reload snapshot refresh: {token}",
+                )
+            )
+    for forbidden in (
+        "MihomoDelayProbeRequest",
+        "automaticProbeBudgetMs",
+        'targetURL = "https://',
+    ):
+        if forbidden in monitor_source:
+            violations.append(
+                Violation(
+                    monitor,
+                    f"automatic monitor must not restore business-host HTTP probing: {forbidden}",
+                )
+            )
+    for token in (
+        "scheduleRoutePlanSnapshotInstall",
+        "core.build(snapshot)",
+        "installer.install(built.canonicalPayload, built.expectation)",
+        "built.sourceStateVersion != snapshot.stateVersion",
+        "built.planningNetworkContext != plannedNetwork",
+    ):
+        if token not in monitor_source:
+            violations.append(
+                Violation(
+                    monitor,
+                    f"runtime monitor omitted observe-only snapshot install fence: {token}",
+                )
+            )
+    vpn_service = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/NetpilotVpnService.kt"
+    )
+    vpn_service_source = vpn_service.read_text(encoding="utf-8") if vpn_service.exists() else ""
+    for token, detail in (
+        (
+            "AndroidRuntimeProbeEnvironmentProvider",
+            "production runtime monitor must fence probes by current network and power state",
+        ),
+        (
+            "routePlanSnapshotCore = AndroidProductionRuntimeCorePorts",
+            "production runtime monitor omitted Core RoutePlanSnapshot source",
+        ),
+        (
+            "routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller()",
+            "production runtime monitor omitted atomic native RoutePlanSnapshot installer",
+        ),
+    ):
+        if token not in vpn_service_source:
+            violations.append(Violation(vpn_service, detail))
+
+    for relative in DATA_PLANE_ROOTS:
+        root = repository / relative
+        for path in _production_files(root):
+            source = path.read_text(encoding="utf-8")
+            for policy_id in BUILT_IN_POLICY_IDS:
+                if policy_id in source:
+                    violations.append(
+                        Violation(
+                            path,
+                            f"data plane must not branch on built-in policy ID {policy_id}",
+                        )
+                    )
+
+    for debt in LEGACY_DEBTS:
+        path = repository / debt.path
+        count = path.read_text(encoding="utf-8").count(debt.needle) if path.exists() else 0
+        if count != debt.expected_count:
+            violations.append(
+                Violation(
+                    path,
+                    f"legacy adaptive-routing debt {debt.name} must occur exactly "
+                    f"{debt.expected_count} time(s), found {count}; AR0 debt may shrink only through "
+                    "an explicit gate update and must never expand",
+                )
+            )
+
+    for relative, token in (
+        ("internal/compiler/mihomo/compiler.go", 'add("decision_cache"'),
+        ("internal/appservice/runtime_reporting.go", "ExecutableRouteChanged: decisionCacheChanged"),
+        ("internal/compiler/mihomo/compiler.go", "DecisionCache []model.DecisionCache"),
+        ("internal/compiler/mihomo/compiler.go", "ApplyCache bool"),
+        (
+            "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidMainActivityComposition.kt",
+            "coreRuntimeCommitStager.stage(commit)",
+        ),
+    ):
+        path = repository / relative
+        if path.exists() and token in path.read_text(encoding="utf-8"):
+            violations.append(
+                Violation(
+                    path,
+                    f"AR5 retired dynamic DecisionCache execution path was restored: {token}",
+                )
+            )
+
+    effect_router = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidAdaptiveRoutingEffectRouter.kt"
+    )
+    effect_router_source = effect_router.read_text(encoding="utf-8") if effect_router.exists() else ""
+    for token in (
+        "class AndroidAdaptiveRoutingEffectRouter(",
+        "candidate.configHash != applied.descriptor.sha256",
+        "candidate.effectiveSmartRouting != applied.descriptor.smartRouting",
+        "routePlanRefresh.request(profileID, candidate.sourceStateVersion)",
+        "artifactReload.stage(commit)",
+    ):
+        if token not in effect_router_source:
+            violations.append(
+                Violation(
+                    effect_router,
+                    f"typed artifact-vs-route effect router omitted invariant: {token}",
+                )
+            )
+
+    main_activity_composition = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidMainActivityComposition.kt"
+    )
+    main_activity_source = (
+        main_activity_composition.read_text(encoding="utf-8")
+        if main_activity_composition.exists()
+        else ""
+    )
+    if "adaptiveRoutingEffectRouter.route(commit)" not in main_activity_source:
+        violations.append(
+            Violation(
+                main_activity_composition,
+                "runtime mutations must use the typed artifact-vs-route effect router",
+            )
+        )
+
+    process_scanner = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidCoreRuntimeSnapshotReconcile.kt"
+    )
+    process_scanner_source = (
+        process_scanner.read_text(encoding="utf-8") if process_scanner.exists() else ""
+    )
+    for token in (
+        "AndroidCoreExecutableArtifactSnapshotPort",
+        "AndroidCoreRuntimeProcessStartScanNoOpReason.ExecutableConfigUnchanged",
+        "candidate.configHash != applied.descriptor.sha256",
+    ):
+        if token not in process_scanner_source:
+            violations.append(
+                Violation(
+                    process_scanner,
+                    f"process recovery still confuses Core generation with executable config: {token}",
+                )
+            )
+
+    expiry_coordinator = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidDecisionCacheExpiryCoordinator.kt"
+    )
+    expiry_source = expiry_coordinator.read_text(encoding="utf-8") if expiry_coordinator.exists() else ""
+    for token in (
+        "AndroidRoutePlanSnapshotRefreshPort",
+        "refreshRequired && routePlanRefresh.request(",
+        "!currentActive.appliedStateVersion.sameLineage(evidence.stateVersion)",
+    ):
+        if token not in expiry_source:
+            violations.append(
+                Violation(
+                    expiry_coordinator,
+                    f"decision-cache expiry omitted route-only/fork split: {token}",
+                )
+            )
+    if expiry_source.count("snapshotStager.stage(") != 1:
+        violations.append(
+            Violation(
+                expiry_coordinator,
+                "decision-cache expiry may stage a Host snapshot only for the one lineage-fork path",
+            )
+        )
+
+    process_composition = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+        "AndroidPlatformStateProcessRuntime.kt"
+    )
+    process_composition_source = (
+        process_composition.read_text(encoding="utf-8") if process_composition.exists() else ""
+    )
+    for token in (
+        "processStartCoreArtifactSnapshot = AndroidPreparedCoreExecutableArtifactSnapshotPort(",
+        "coreExecutableArtifactSnapshot = processStartCoreArtifactSnapshot",
+    ):
+        if token not in process_composition_source:
+            violations.append(
+                Violation(
+                    process_composition,
+                    f"production recovery omitted exact executable artifact projection: {token}",
+                )
+            )
+
+    path_probe_ports = repository / (
+        "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidPathProbePorts.kt"
+    )
+    path_probe_source = path_probe_ports.read_text(encoding="utf-8") if path_probe_ports.exists() else ""
+    if "!routePlanRefresh.request(" not in path_probe_source:
+        violations.append(
+            Violation(
+                path_probe_ports,
+                "manual metric evidence omitted RoutePlanSnapshot refresh consequence",
+            )
+        )
+
+    route_dial = repository / "third_party/mihomo/tunnel/route_dial.go"
+    route_dial_source = route_dial.read_text(encoding="utf-8") if route_dial.exists() else ""
+    for token in (
+        "func dialTCPRoutePlan(",
+        "results := make(chan tcpRouteDialResult, 2)",
+        "time.NewTimer(time.Duration(metadata.RoutePlanHedgeDelayMS)",
+        "startSecondary()",
+        "routePlanFallbackProxies(metadata, primary, secondary)",
+        "func completeTCPRouteHandshake(",
+        "remote.Write(peekBytes)",
+    ):
+        if token not in route_dial_source:
+            violations.append(
+                Violation(
+                    route_dial,
+                    f"AR6 bounded pre-handshake executor omitted invariant: {token}",
+                )
+            )
+    if route_dial_source.count("remote.Write(peekBytes)") != 1:
+        violations.append(
+            Violation(
+                route_dial,
+                "business bytes must have exactly one post-winner write point",
+            )
+        )
+
+    mihomo_tunnel = repository / "third_party/mihomo/tunnel/tunnel.go"
+    mihomo_tunnel_source = mihomo_tunnel.read_text(encoding="utf-8") if mihomo_tunnel.exists() else ""
+    dial_call = mihomo_tunnel_source.find("dialTCPRoutePlan(")
+    handshake_call = mihomo_tunnel_source.find("completeTCPRouteHandshake(")
+    if dial_call < 0 or handshake_call <= dial_call:
+        violations.append(
+            Violation(
+                mihomo_tunnel,
+                "Mihomo must choose one route dial winner before the sole business-byte handshake",
+            )
+        )
+    if "RememberClosedInfo" not in mihomo_tunnel_source:
+        violations.append(
+            Violation(
+                mihomo_tunnel,
+                "all-candidate pre-connect failure omitted bounded terminal feedback",
+            )
+        )
+
+    route_resolution_source = (
+        repository / "third_party/mihomo/tunnel/route_resolution.go"
+    ).read_text(encoding="utf-8")
+    for token in (
+        "SecondaryAdapter",
+        "FallbackAdapters",
+        "metadata.NetWork != C.TCP",
+        "metadata.RoutePlanSecondaryAdapter = selection.SecondaryAdapter",
+    ):
+        if token not in route_resolution_source:
+            violations.append(
+                Violation(
+                    repository / "third_party/mihomo/tunnel/route_resolution.go",
+                    f"RoutePlan selector omitted TCP-only candidate fence: {token}",
+                )
+            )
+
+    for path in _production_files(repository / "internal/appservice"):
+        if "switch policy.Strategy" in path.read_text(encoding="utf-8"):
+            violations.append(
+                Violation(
+                    path,
+                    "legacy strategy branch would reintroduce a second production ranker",
+                )
+            )
+    legacy_adapter = repository / "internal/appservice/legacy_rank_adapter.go"
+    legacy_adapter_source = (
+        legacy_adapter.read_text(encoding="utf-8") if legacy_adapter.exists() else ""
+    )
+    decision_engine = repository / "internal/appservice/decision_engine.go"
+    decision_source = decision_engine.read_text(encoding="utf-8") if decision_engine.exists() else ""
+    if legacy_adapter_source.count("routing.Rank(") != 1 or (
+        "return rankLegacyDecisionPath(" not in decision_source
+    ):
+        violations.append(
+            Violation(
+                legacy_adapter,
+                "temporary DecisionCache projection must delegate to the same routing.Rank",
+            )
+        )
+
+    presentation_owner = repository / "internal/appservice/adaptive_routing_presentation.go"
+    presentation_source = (
+        presentation_owner.read_text(encoding="utf-8") if presentation_owner.exists() else ""
+    )
+    for token in (
+        "func populateAdaptiveRoutingPresentation(",
+        "routing.CompileCanonicalPolicy(",
+        "routing.CanonicalPolicySHA256(",
+        "policycatalog.ResolveMigrationTarget(",
+        "AdaptiveRoutingMigrationPreviewRequired",
+    ):
+        if token not in presentation_source:
+            violations.append(
+                Violation(
+                    presentation_owner,
+                    f"AR7 Core-owned policy presentation/migration omitted invariant: {token}",
+                )
+            )
+
+    policy_catalog = repository / "internal/policycatalog/catalog.go"
+    policy_catalog_source = (
+        policy_catalog.read_text(encoding="utf-8") if policy_catalog.exists() else ""
+    )
+    for token in (
+        "LegacyBuiltInPolicyModelVersion  uint32 = 1",
+        "CurrentBuiltInPolicyModelVersion uint32 = 2",
+        "func ResolveMigrationTarget(",
+        "SelectedProxyPath",
+    ):
+        if token not in policy_catalog_source:
+            violations.append(
+                Violation(
+                    policy_catalog,
+                    f"AR7 explicit built-in migration omitted invariant: {token}",
+                )
+            )
+
+    read_models = repository / "contracts/netpilot/v1/read_models.proto"
+    read_models_source = read_models.read_text(encoding="utf-8") if read_models.exists() else ""
+    for token in (
+        "message AdaptiveRoutingPolicySummary",
+        "message AdaptiveRoutingMigrationPreview",
+        "message AdaptiveRoutePlanStatus",
+        "message AdaptiveRoutePlanOutcome",
+        "AdaptiveRoutePlanRefreshState adaptive_route_plan_refresh_state = 19;",
+    ):
+        if token not in read_models_source:
+            violations.append(
+                Violation(read_models, f"AR7 typed UI read model omitted invariant: {token}")
+            )
+
+    route_status_tokens = (
+        "DefaultPlan              RoutePlanSnapshotDefaultStatus",
+        "routePlanSnapshotDefaultStatus(snapshot.DefaultEntry)",
+        "ProfileContentSHA256",
+        "SourcePlanCount",
+    )
+    for token in route_status_tokens:
+        if token not in mobile_snapshot_source:
+            violations.append(
+                Violation(
+                    mobile_snapshot_owner,
+                    f"AR7 native RoutePlan status omitted explainability field: {token}",
+                )
+            )
+
+    flutter_presentation = repository / "ui/flutter/lib/home/adaptive_routing_presentation.dart"
+    flutter_presentation_source = (
+        flutter_presentation.read_text(encoding="utf-8")
+        if flutter_presentation.exists()
+        else ""
+    )
+    for token in (
+        "AdaptiveRoutingConclusion.usingAvailablePath",
+        "AdaptiveRoutingConclusion.noEligiblePath",
+        "routePlan.canonicalPolicySha256 == policy.canonicalPolicySha256",
+        "currentOutcome.failedCandidateCount > 0",
+        "AdaptiveRoutingRouteSummary",
+        "!presentation.desiredMatchesInstalled",
+        "presentation.lastOutcome",
+    ):
+        if token not in flutter_presentation_source:
+            violations.append(
+                Violation(
+                    flutter_presentation,
+                    f"AR7 user conclusion omitted authoritative RoutePlan fence: {token}",
+                )
+            )
+
+    simple_home = repository / "ui/flutter/lib/home/simple_home_page.dart"
+    if simple_home.exists():
+        simple_home_source = simple_home.read_text(encoding="utf-8")
+        for token in (
+            "adaptiveRoutingRouteSummary(t, adaptive)",
+            "simpleHomeRouteSummarySemanticsIdentifier",
+        ):
+            if token not in simple_home_source:
+                violations.append(
+                    Violation(
+                        simple_home,
+                        f"ordinary home omitted authoritative RoutePlan summary: {token}",
+                    )
+                )
+        for token in ("availablePaths.first", "candidatePaths.first"):
+            if token in simple_home_source:
+                violations.append(
+                    Violation(
+                        simple_home,
+                        f"ordinary home must not guess a route from a candidate list: {token}",
+                    )
+                )
+
+    flutter_status_card = repository / "ui/flutter/lib/home/adaptive_routing_status_card.dart"
+    flutter_status_source = (
+        flutter_status_card.read_text(encoding="utf-8") if flutter_status_card.exists() else ""
+    )
+    for token in (
+        "adaptiveRoutingStatusSemanticsIdentifier",
+        "adaptiveRoutingMigrationSemanticsIdentifier",
+        "adaptiveRoutingDetailsSemanticsIdentifier",
+        "presentation.routePlan",
+    ):
+        if token not in flutter_status_source:
+            violations.append(
+                Violation(
+                    flutter_status_card,
+                    f"AR7 progressive-disclosure UI omitted invariant: {token}",
+                )
+            )
+    for forbidden in ("PolicyWeights", "RuntimeStrategy", "switch (policy.strategy"):
+        if forbidden in flutter_status_source:
+            violations.append(
+                Violation(
+                    flutter_status_card,
+                    f"Flutter must render Core policy projection, not duplicate policy parameters: {forbidden}",
+                )
+            )
+
+    home_runtime_actions = repository / "ui/flutter/lib/home/home_controller_runtime_actions.dart"
+    home_runtime_source = (
+        home_runtime_actions.read_text(encoding="utf-8")
+        if home_runtime_actions.exists()
+        else ""
+    )
+    for token in (
+        "migrateAdaptiveRoutingPolicy(",
+        "preview.behaviorEquivalent",
+        "_routingPolicyEditOwnerMatches(owner)",
+        "selectedProxyPath: preview.selectedProxyPath",
+        "await selectBuiltInPolicy(",
+    ):
+        if token not in home_runtime_source:
+            violations.append(
+                Violation(
+                    home_runtime_actions,
+                    f"AR7 migration UI omitted fenced atomic selection: {token}",
+                )
+            )
+
+    flutter_control_client = repository / "ui/flutter/lib/bridge/control_v1_client.dart"
+    flutter_control_source = (
+        flutter_control_client.read_text(encoding="utf-8")
+        if flutter_control_client.exists()
+        else ""
+    )
+    if not re.search(
+        r"id:\s*'smart-balanced-v1',\s*version:\s*2,",
+        flutter_control_source,
+        re.DOTALL,
+    ):
+        violations.append(
+            Violation(
+                flutter_control_client,
+                "new Profile creation must select the current v2 model, not create new migration debt",
+            )
+        )
+
+    rule_explanation = repository / "ui/flutter/lib/diagnostics/rule_explanation.dart"
+    rule_explanation_source = (
+        rule_explanation.read_text(encoding="utf-8") if rule_explanation.exists() else ""
+    )
+    if "layer: RuleExplanationLayer.decisionCache" in rule_explanation_source:
+        violations.append(
+            Violation(
+                rule_explanation,
+                "AR7 explanation must not present path-learning records as executable route authority",
+            )
+        )
+    for token in (
+        "canonical RoutePlan selects a path for each new connection",
+        "selectedPath: null",
+    ):
+        if token not in rule_explanation_source:
+            violations.append(
+                Violation(
+                    rule_explanation,
+                    f"AR7 explanation omitted non-invented RoutePlan state: {token}",
+                )
+            )
+
+    effective_stack = repository / "ui/flutter/lib/diagnostics/effective_rule_stack.dart"
+    if effective_stack.exists():
+        effective_stack_source = effective_stack.read_text(encoding="utf-8")
+        for token in (
+            "EffectiveLayerKey.decisionCache",
+            "key: EffectiveLayerKey.decisionCache",
+            "config.decisionCache.length",
+        ):
+            if token in effective_stack_source:
+                violations.append(
+                    Violation(
+                        effective_stack,
+                        "path-learning records must not return to the executable rule stack",
+                    )
+                )
+                break
+
+    return violations
+
+
+def main() -> int:
+    violations = check()
+    if violations:
+        print("adaptive_routing_architecture_status=failed", file=sys.stderr)
+        for violation in violations:
+            print(violation.render(REPOSITORY), file=sys.stderr)
+        return 1
+    print("adaptive_routing_architecture_status=passed")
+    print("adaptive_routing_production_planner=PlanRuntimePath")
+    print(f"adaptive_routing_legacy_debt_count={len(LEGACY_DEBTS)}")
+    print("adaptive_routing_data_plane_policy_ids=absent")
+    print("adaptive_routing_canonical_model_owner=internal/routing")
+    print("adaptive_routing_rank_owner=internal/routing.Rank")
+    print("adaptive_routing_rule_constraint_owner=internal/routing.ResolveRuleConstraint")
+    print("adaptive_routing_mihomo_rule_resolution_seam=tunnel.resolveMetadata")
+    print("adaptive_routing_probe_owner=mobile/mihomo.ConnectProbePathsJSON")
+    print("adaptive_routing_snapshot_owner=internal/routing.RoutePlanSnapshot")
+    print("adaptive_routing_snapshot_install_owner=mobile/mihomo.InstallRoutePlanSnapshotJSON")
+    print("adaptive_routing_snapshot_planner=appservice.BuildRuntimeRoutePlanSnapshot")
+    print("adaptive_routing_selector=mobile/mihomo.selectInstalledRoutePlan")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

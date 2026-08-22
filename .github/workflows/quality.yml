@@ -1,0 +1,579 @@
+name: Quality
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+env:
+  FLUTTER_VERSION: "3.44.4"
+  FLUTTER_REVISION: "ad70ec4617166f1c38e5d2bfd388af71fda14f06"
+  ANDROID_NDK_VERSION: "29.0.14206865"
+  GOTOOLCHAIN: local
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  go:
+    name: Go tests, vet, and race detector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Report toolchain
+        run: go version
+
+      - name: Run Go tests
+        run: go test -count=1 ./...
+
+      - name: Run patched Mihomo tests
+        run: make test-mihomo-patch
+
+      - name: Cross-compile Core portability gate
+        run: scripts/check-go-portability.sh
+
+      - name: Enforce package coverage floors
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/assert_go_coverage.py
+
+      - name: Enforce adaptive-routing latency budget
+        run: make benchmark-routing
+
+      - name: Run Go vet
+        run: go vet ./...
+
+      - name: Run Go race detector
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Run patched Mihomo race detector
+        run: make test-mihomo-patch-race
+
+  fuzz:
+    name: Scheduled Go fuzzing
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run package fuzz targets
+        id: fuzz
+        env:
+          FUZZ_TIME: 60s
+          FUZZ_SUMMARY: ${{ runner.temp }}/netpilot-go-fuzz-summary.txt
+        run: scripts/run-go-fuzz.sh
+
+      - name: Verify complete fuzz evidence
+        if: steps.fuzz.outcome == 'success'
+        run: |
+          summary="$RUNNER_TEMP/netpilot-go-fuzz-summary.txt"
+          grep -Fx 'go_fuzz_contract=passed' "$summary"
+          grep -Fx 'go_fuzz_duration_per_target=60s' "$summary"
+          grep -Fx 'go_fuzz_target_count=14' "$summary"
+          grep -Fx 'go_fuzz_completed_count=14' "$summary"
+          test "$(grep -c '^go_fuzz_target_[0-9]\+=' "$summary")" -eq 14
+
+      - name: Upload successful fuzz evidence
+        if: steps.fuzz.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-fuzz-success-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/netpilot-go-fuzz-summary.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage failing fuzz corpus and cache
+        if: failure() && steps.fuzz.outcome == 'failure'
+        run: |
+          evidence="$RUNNER_TEMP/netpilot-go-fuzz-failure"
+          mkdir -p "$evidence/repository" "$evidence/cache"
+          while IFS= read -r -d '' corpus; do
+            relative="${corpus#./}"
+            destination="$evidence/repository/$relative"
+            mkdir -p "$(dirname "$destination")"
+            cp -a "$corpus" "$destination"
+          done < <(find . -type d -path '*/testdata/fuzz' -print0)
+          go_cache="$(go env GOCACHE)"
+          if [[ -d "$go_cache/fuzz" ]]; then
+            cp -a "$go_cache/fuzz/." "$evidence/cache/"
+          fi
+          {
+            printf 'go_version='
+            go version
+            printf 'go_cache=%s\n' "$go_cache"
+          } > "$evidence/toolchain.txt"
+
+      - name: Upload failing fuzz corpus and cache
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-fuzz-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/netpilot-go-fuzz-failure
+          if-no-files-found: error
+          retention-days: 14
+
+  scripts:
+    name: Python and shell script checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned protoc
+        env:
+          PROTOC_SHA256: 3a0e900f9556fbcac4c3a913a00d07680f0fdf6b990a341462d822247b265562
+          PROTOC_VERSION: "3.20.1"
+        run: |
+          archive="$RUNNER_TEMP/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          install_dir="$RUNNER_TEMP/protoc-$PROTOC_VERSION"
+          curl --fail --location --retry 3 --silent --show-error \
+            --output "$archive" \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          printf '%s  %s\n' "$PROTOC_SHA256" "$archive" | sha256sum --check -
+          rm -rf "$install_dir"
+          unzip -q "$archive" -d "$install_dir"
+          printf '%s\n' "$install_dir/bin" >> "$GITHUB_PATH"
+
+      - name: Run Python script tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m unittest discover -s scripts/tests -p 'test_*.py'
+
+      - name: Enforce repository hygiene and Preview boundaries
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/check_repository_hygiene.py
+
+      - name: Enforce architecture boundaries
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/assert_architecture_boundaries.py
+
+      - name: Enforce unified adaptive-routing architecture
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/assert_adaptive_routing_architecture.py
+
+      - name: Verify bridge contract artifacts
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/check_bridge_contract.py
+
+      - name: Verify the Gradle wrapper trust contract
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/assert_gradle_wrapper.py
+
+      - name: Check shell syntax
+        run: find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -r bash -n
+
+  flutter:
+    name: Dart format, analyze, and Flutter tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Restore Flutter SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/netpilot/flutter/${{ env.FLUTTER_VERSION }}
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_REVISION }}
+
+      - name: Install pinned Flutter SDK
+        run: |
+          flutter_home="$HOME/.cache/netpilot/flutter/$FLUTTER_VERSION"
+          actual_revision="$(git -C "$flutter_home" rev-parse HEAD 2>/dev/null || true)"
+          if [[ ! -x "$flutter_home/bin/flutter" || "$actual_revision" != "$FLUTTER_REVISION" ]]; then
+            rm -rf "$flutter_home"
+            git clone --depth 1 --branch "$FLUTTER_VERSION" \
+              https://github.com/flutter/flutter.git "$flutter_home"
+          fi
+          test "$(git -C "$flutter_home" rev-parse HEAD)" = "$FLUTTER_REVISION"
+          printf 'FLUTTER_HOME=%s\n' "$flutter_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$flutter_home/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Dart packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ui/flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Prepare Flutter dependencies
+        working-directory: ui/flutter
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+
+      - name: Check Dart formatting
+        working-directory: ui/flutter
+        run: dart format --output=none --set-exit-if-changed lib test tool
+
+      - name: Analyze Flutter sources
+        working-directory: ui/flutter
+        run: flutter analyze --no-pub lib test tool
+
+      - name: Run Flutter tests
+        working-directory: ui/flutter
+        run: flutter test --no-pub
+
+      - name: Reject toolchain source mutations
+        run: git diff --exit-code -- ui/flutter
+
+  android:
+    name: Android AAR, Kotlin JVM tests, and debug APK
+    needs:
+      - go
+      - scripts
+      - flutter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      device-contract-result: ${{ steps.device-contract.outcome }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Set up Java
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            ui/flutter/android/**/*.gradle*
+            ui/flutter/android/gradle/wrapper/gradle-wrapper.properties
+            ui/flutter/android/gradle/verification-metadata.xml
+
+      - name: Restore Flutter SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/netpilot/flutter/${{ env.FLUTTER_VERSION }}
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_REVISION }}
+
+      - name: Install pinned Flutter SDK
+        run: |
+          flutter_home="$HOME/.cache/netpilot/flutter/$FLUTTER_VERSION"
+          actual_revision="$(git -C "$flutter_home" rev-parse HEAD 2>/dev/null || true)"
+          if [[ ! -x "$flutter_home/bin/flutter" || "$actual_revision" != "$FLUTTER_REVISION" ]]; then
+            rm -rf "$flutter_home"
+            git clone --depth 1 --branch "$FLUTTER_VERSION" \
+              https://github.com/flutter/flutter.git "$flutter_home"
+          fi
+          test "$(git -C "$flutter_home" rev-parse HEAD)" = "$FLUTTER_REVISION"
+          printf 'FLUTTER_HOME=%s\n' "$flutter_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$flutter_home/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Dart packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ui/flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Install pinned Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;$ANDROID_NDK_VERSION"
+          {
+            printf 'ANDROID_NDK_HOME=%s/ndk/%s\n' "$ANDROID_SDK_ROOT" "$ANDROID_NDK_VERSION"
+            printf 'ANDROID_NDK_ROOT=%s/ndk/%s\n' "$ANDROID_SDK_ROOT" "$ANDROID_NDK_VERSION"
+            printf 'ANDROID_NDK=%s/ndk/%s\n' "$ANDROID_SDK_ROOT" "$ANDROID_NDK_VERSION"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare Flutter and Android configuration
+        working-directory: ui/flutter
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          flutter precache --android --no-android_internal_build
+          flutter pub get --enforce-lockfile
+          {
+            printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT"
+            printf 'flutter.sdk=%s\n' "$FLUTTER_HOME"
+          } > android/local.properties
+
+      - name: Install pinned protoc for binding verification
+        env:
+          PROTOC_SHA256: 3a0e900f9556fbcac4c3a913a00d07680f0fdf6b990a341462d822247b265562
+          PROTOC_VERSION: "3.20.1"
+        run: |
+          archive="$RUNNER_TEMP/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          install_dir="$RUNNER_TEMP/protoc-$PROTOC_VERSION"
+          curl --fail --location --retry 3 --silent --show-error \
+            --output "$archive" \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          printf '%s  %s\n' "$PROTOC_SHA256" "$archive" | sha256sum --check -
+          rm -rf "$install_dir"
+          unzip -q "$archive" -d "$install_dir"
+          printf '%s\n' "$install_dir/bin" >> "$GITHUB_PATH"
+
+      - name: Verify reproducible Go, Dart, and Java lite bindings
+        run: make bridge-bindings-check
+
+      - name: Install pinned gomobile tools
+        run: |
+          mobile_version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          test -n "$mobile_version"
+          go install "golang.org/x/mobile/cmd/gomobile@$mobile_version"
+          go install "golang.org/x/mobile/cmd/gobind@$mobile_version"
+          gomobile init
+
+      - name: Build Android x64 and arm64 AARs
+        run: |
+          make android-aar-x64
+          python3 scripts/assert_android_aar_contract.py \
+            --aar ui/flutter/android/app/libs/netpilot-standard-x86_64.aar \
+            --expected-abi x86_64
+          make android-aar-arm64
+          python3 scripts/assert_android_aar_contract.py \
+            --aar ui/flutter/android/app/libs/netpilot-standard-arm64-v8a.aar \
+            --expected-abi arm64-v8a
+
+      - name: Run Android Kotlin JVM tests and compile instrumentation tests
+        working-directory: ui/flutter/android
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -PnetpilotAarAbi=x86_64
+          -PnetpilotAarVariant=standard
+          :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
+
+      - name: Run Android lint
+        working-directory: ui/flutter/android
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -PnetpilotAarAbi=x86_64
+          -PnetpilotAarVariant=standard
+          :app:lintDebug
+
+      - name: Build and verify x64 debug APK
+        working-directory: ui/flutter
+        env:
+          NETPILOT_ANDROID_AAR_ABI: x86_64
+          NETPILOT_ANDROID_AAR_VARIANT: standard
+        run: |
+          flutter build apk --debug --target-platform android-x64 --no-pub
+          python3 ../../scripts/assert_android_debug_apk.py \
+            --apk build/app/outputs/flutter-apk/app-debug.apk \
+            --expected-abi x86_64 \
+            --matching-apk build/app/outputs/apk/debug/app-debug.apk
+
+      - name: Build and verify arm64 debug APK
+        working-directory: ui/flutter
+        env:
+          NETPILOT_ANDROID_AAR_ABI: arm64-v8a
+          NETPILOT_ANDROID_AAR_VARIANT: standard
+        run: |
+          flutter build apk --debug --split-per-abi --target-platform android-arm64 --no-pub
+          python3 ../../scripts/assert_android_debug_apk.py \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk \
+            --expected-abi arm64-v8a \
+            --matching-apk build/app/outputs/apk/debug/app-arm64-v8a-debug.apk
+
+      - name: Exercise the arm64 release contract with an ephemeral certificate
+        env:
+          ANDROID_RELEASE_CONTRACT_ABI: arm64-v8a
+          OUT_DIR: ${{ runner.temp }}/netpilot-release-contract
+        run: scripts/android-release-contract-test.sh
+
+      - name: Install the pinned Android emulator image for device contracts
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          sdkmanager --install \
+            "emulator" \
+            "system-images;android-35;aosp_atd;x86_64"
+
+      - name: Create the clean API 35 device-contract AVD
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          echo no | avdmanager create avd \
+            --force \
+            --name netpilot_atd_api35 \
+            --package "system-images;android-35;aosp_atd;x86_64" \
+            --device pixel_2
+          emulator -list-avds | grep -Fx netpilot_atd_api35
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm
+          fi
+
+      - name: Run device contracts and forced strict process-death recovery
+        id: device-contract
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          OUT_DIR: ${{ runner.temp }}/netpilot-android-connected
+        run: |
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            mkdir -p "$OUT_DIR"
+            {
+              echo 'android_strict_environment=failed'
+              echo 'android_strict_failure_class=hardware_acceleration_unavailable'
+              echo "kvm_present=$([[ -e /dev/kvm ]] && echo true || echo false)"
+              echo "kvm_readable=$([[ -r /dev/kvm ]] && echo true || echo false)"
+              echo "kvm_writable=$([[ -w /dev/kvm ]] && echo true || echo false)"
+              emulator -accel-check 2>&1 || true
+            } > "$OUT_DIR/strict-environment.txt"
+            cat "$OUT_DIR/strict-environment.txt" >&2
+            exit 2
+          fi
+          cleanup_emulator() {
+            while read -r serial state; do
+              if [[ "$serial" == emulator-* && "$state" == device ]]; then
+                adb -s "$serial" emu kill >/dev/null 2>&1 || true
+              fi
+            done < <(adb devices | awk 'NR > 1 {print $1, $2}')
+          }
+          trap cleanup_emulator EXIT
+          EMULATOR_ACCEL=on scripts/android-verify.sh \
+            --avd netpilot_atd_api35 \
+            --out "$OUT_DIR" \
+            --skip-local \
+            --keep-emulator \
+            --memory 2048 \
+            --cores 2 \
+            --gpu swiftshader_indirect \
+            --boot-timeout 300
+          mapfile -t emulator_serials < <(
+            adb devices | awk 'NR > 1 && $1 ~ /^emulator-/ && $2 == "device" {print $1}'
+          )
+          if [[ "${#emulator_serials[@]}" -ne 1 ]]; then
+            echo "Expected exactly one hardware-accelerated emulator after connected contracts." >&2
+            adb devices -l >&2
+            exit 2
+          fi
+          strict_serial="${emulator_serials[0]}"
+          OUT_DIR="$RUNNER_TEMP/netpilot-android-forced-strict" \
+            scripts/android-native-runtime-process-death-gate.sh \
+              --serial "$strict_serial" \
+              --force-deadline-watchdog
+          {
+            echo 'android_hosted_device_contract=passed'
+            echo 'android_forced_strict_process_death=passed'
+            echo "android_serial=$strict_serial"
+          } > "$RUNNER_TEMP/netpilot-android-hosted-summary.txt"
+
+      - name: Upload scheduled Android device evidence
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-device-contract-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/netpilot-android-connected
+            ${{ runner.temp }}/netpilot-android-forced-strict
+            ${{ runner.temp }}/netpilot-android-hosted-summary.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Reject Android toolchain source mutations
+        run: git diff --exit-code -- ui/flutter/android ui/flutter/pubspec.lock
+
+  quality-gate:
+    name: Required source quality gate
+    if: always()
+    needs:
+      - go
+      - fuzz
+      - scripts
+      - flutter
+      - android
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GO_RESULT: ${{ needs.go.result }}
+      FUZZ_RESULT: ${{ needs.fuzz.result }}
+      SCRIPTS_RESULT: ${{ needs.scripts.result }}
+      FLUTTER_RESULT: ${{ needs.flutter.result }}
+      ANDROID_RESULT: ${{ needs.android.result }}
+      ANDROID_DEVICE_RESULT: ${{ needs.android.outputs.device-contract-result }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Require source jobs and event-scoped device jobs to pass
+        run: |
+          set -euo pipefail
+          printf 'event=%s\ngo=%s\nfuzz=%s\nscripts=%s\nflutter=%s\nandroid=%s\nandroid_device=%s\n' \
+            "$EVENT_NAME" "$GO_RESULT" "$FUZZ_RESULT" "$SCRIPTS_RESULT" \
+            "$FLUTTER_RESULT" "$ANDROID_RESULT" "$ANDROID_DEVICE_RESULT"
+          test "$GO_RESULT" = success
+          test "$SCRIPTS_RESULT" = success
+          test "$FLUTTER_RESULT" = success
+          test "$ANDROID_RESULT" = success
+          case "$EVENT_NAME" in
+            push|pull_request)
+              test "$FUZZ_RESULT" = skipped
+              test "$ANDROID_DEVICE_RESULT" = skipped
+              echo "android_device_acceptance=not_run_not_required_for_source_gate"
+              ;;
+            schedule|workflow_dispatch)
+              test "$FUZZ_RESULT" = success
+              test "$ANDROID_DEVICE_RESULT" = success
+              echo "android_device_acceptance=scheduled_device_contract_passed"
+              ;;
+            *)
+              echo "Unsupported quality workflow event: $EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
