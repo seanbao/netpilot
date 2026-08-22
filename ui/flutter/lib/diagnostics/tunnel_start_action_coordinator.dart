@@ -4,7 +4,7 @@ import '../profile/profile_workspace_state.dart';
 import 'tunnel_action_state.dart';
 
 typedef TunnelStartNotificationRequester
-    = Future<TunnelNotificationPermissionUpdate> Function({
+    = Future<TunnelNotificationPermissionUpdate?> Function({
   required UiOperationState current,
 });
 
@@ -151,7 +151,7 @@ class TunnelStartActionCoordinator {
     final permissionUpdate = await _requestNotificationPermission(
       current: permissionOperationOwner,
     );
-    if (!isActive()) {
+    if (permissionUpdate == null || !isActive()) {
       return;
     }
     final workspace = currentWorkspace();

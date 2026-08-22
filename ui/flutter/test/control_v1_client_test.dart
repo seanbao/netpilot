@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/bridge/control_v1_activity_request_adapter.dart'
+    show controlV1ActivityRequestMaxTtlMs;
 import 'package:netpilot/bridge/control_v1_adapters.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
 import 'package:netpilot/bridge/control_v1_path_probe_adapter.dart';
@@ -15,6 +19,124 @@ import 'package:netpilot/bridge/models.dart';
 import 'support/control_v1_test_support.dart';
 
 void main() {
+  test('OP219 roundtrip retains fixed temporary and persistent catalog counts',
+      () async {
+    for (final counts in [
+      (0, 0, 0),
+      (0, 0, 1),
+      (1, 0, 0),
+      (0, 1, 0),
+      (1, 1, 1),
+      (16, 64, 1024),
+    ]) {
+      final (temporary, persistent, fixed) = counts;
+      final host = _FakeControlV1Host(
+        hostSnapshotResponse: () => _catalogCountSnapshot(
+          temporary: temporary,
+          persistent: persistent,
+          fixed: fixed,
+        ),
+      );
+      var sequence = 0;
+      final client = testControlV1Client(
+        exchange: host.exchange,
+        nowMs: () => _now,
+        requestId: () => 'six-counts-${++sequence}',
+      );
+      final snapshot = await client.getHostSnapshot();
+      final plan = snapshot.runtime.monitor!.adaptiveRoutePlan!;
+      expect(plan.defaultEntryAbsent, isTrue);
+      expect(plan.primary, isNull);
+      expect(plan.planCount, 4 + temporary + persistent + fixed);
+      expect(plan.templateCount, 2);
+      expect(plan.targetPlanCount, 1);
+      expect(plan.overlayPlanCount, 1);
+      expect(plan.temporaryPlanCount, temporary);
+      expect(plan.persistentPlanCount, persistent);
+      expect(plan.fixedOperationCount, fixed);
+      expect(host.requests, hasLength(2));
+    }
+  });
+
+  test('catalog counts reject omitted totals and each independent limit', () {
+    final mutations = <void Function(reads.AdaptiveRoutePlanStatus)>[
+      (plan) => plan.planCount -= 1,
+      (plan) => plan.clearFixedOperationCount(),
+      (plan) => plan.clearTemporaryPlanCount(),
+      (plan) => plan.clearPersistentPlanCount(),
+      (plan) {
+        plan.temporaryPlanCount = 17;
+        plan.planCount += 16;
+      },
+      (plan) {
+        plan.persistentPlanCount = 65;
+        plan.planCount += 64;
+      },
+      (plan) {
+        plan.fixedOperationCount = 1025;
+        plan.planCount += 1024;
+      },
+    ];
+    for (final mutate in mutations) {
+      final snapshot =
+          _catalogCountSnapshot(temporary: 1, persistent: 1, fixed: 1);
+      mutate(snapshot.runtime.monitor.adaptiveRoutePlan);
+      expect(
+        () => controlV1TunnelStatusView(reads.TunnelStatusResponse(
+          lifecycle: snapshot.durable.tunnelLifecycle,
+          runtime: snapshot.runtime,
+        )),
+        throwsFormatException,
+      );
+    }
+    for (final counts in [(1, 0, 0), (0, 1, 0), (0, 0, 1)]) {
+      final response = _tunnelStatus();
+      response.runtime.monitor.adaptiveRoutePlan
+        ..temporaryPlanCount = counts.$1
+        ..persistentPlanCount = counts.$2
+        ..fixedOperationCount = counts.$3;
+      expect(() => controlV1TunnelStatusView(response), throwsFormatException);
+    }
+  });
+
+  test(
+      'catalog-only status preserves absence of a global route and exact counts',
+      () {
+    final response = _tunnelStatus();
+    final old = response.runtime.monitor.adaptiveRoutePlan;
+    response.runtime.monitor.adaptiveRoutePlan = reads.AdaptiveRoutePlanStatus(
+        installed: true,
+        defaultEntryAbsent: true,
+        profileId: old.profileId,
+        profileContentSha256: old.profileContentSha256,
+        canonicalPolicySha256: old.canonicalPolicySha256,
+        networkContextId: old.networkContextId,
+        generation: old.generation,
+        validUntilUnixMs: old.validUntilUnixMs,
+        planCount: 4,
+        droppedPlanCount: 0,
+        catalogIdentitySha256: 'sha256:${'c' * 64}',
+        templateCount: 2,
+        targetPlanCount: 1,
+        overlayPlanCount: 1,
+        enforcementMode: reads.AdaptiveRoutingEnforcementMode
+            .ADAPTIVE_ROUTING_ENFORCEMENT_MODE_ENFORCE);
+    final plan =
+        controlV1TunnelStatusView(response).runtime.monitor!.adaptiveRoutePlan!;
+    expect(plan.defaultEntryAbsent, isTrue);
+    expect(plan.primary, isNull);
+    expect(plan.reason, isNull);
+    expect(plan.planCount, 4);
+    expect(plan.templateCount, 2);
+    expect(plan.targetPlanCount, 1);
+    expect(plan.overlayPlanCount, 1);
+    response.runtime.monitor.adaptiveRoutePlan.planCount = 5;
+    expect(() => controlV1TunnelStatusView(response), throwsFormatException);
+    response.runtime.monitor.adaptiveRoutePlan.planCount = 4;
+    response.runtime.monitor.adaptiveRoutePlan.primary =
+        reads.PathRef(type: reads.PathType.PATH_TYPE_DIRECT);
+    expect(() => controlV1TunnelStatusView(response), throwsFormatException);
+  });
   test('path probe uses typed OP202 payload and its bounded timeout budget',
       () async {
     final host = _FakeControlV1Host();
@@ -370,6 +492,67 @@ void main() {
       requests.first.execute.ensureNotificationPermission.begin.ref.logicalId,
       requests.last.execute.ensureNotificationPermission.query.ref.logicalId,
     );
+  });
+
+  test('cancelled OP207 permission query is a retryable interruption',
+      () async {
+    final host = _FakeControlV1Host(activityPendingResponses: 1);
+    var sequence = 0;
+    final client = testControlV1Client(
+      exchange: (bytes, timeout) async {
+        final response = control.ResponseEnvelope.fromBuffer(
+            await host.exchange(bytes, timeout));
+        if (response.hasExecute() &&
+            response.execute.hasEnsureNotificationPermission()) {
+          final permission = response.execute.ensureNotificationPermission;
+          if (permission.hasCompleted()) {
+            permission.receipt.state =
+                reads.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED;
+            permission.cancelled = reads.ActivityRequestCancelled(
+                reason: 'permission_request_interrupted');
+          }
+        }
+        return Uint8List.fromList(response.writeToBuffer());
+      },
+      nowMs: () => _now,
+      requestId: () => 'permission-cancel-${++sequence}',
+      activityRequestDelay: (_) async {},
+    );
+    await expectLater(
+        client.ensureNotificationPermission(),
+        throwsA(isA<NotificationPermissionRequestCancelled>()
+            .having((error) => error.retryable, 'retryable', isTrue)));
+  });
+
+  testWidgets('OP207 stops waiting and polling when its lifetime expires',
+      (tester) async {
+    final host = _FakeControlV1Host(activityPendingResponses: 1);
+    final pendingDelay = Completer<void>();
+    final pollScheduled = Completer<void>();
+    var sequence = 0;
+    final client = testControlV1Client(
+      exchange: host.exchange,
+      nowMs: () => _now,
+      requestId: () => 'permission-expiry-${++sequence}',
+      activityRequestDelay: (_) {
+        pollScheduled.complete();
+        return pendingDelay.future;
+      },
+    );
+    final failure = expectLater(
+      client.ensureNotificationPermission(),
+      throwsA(isA<NotificationPermissionRequestTimedOut>()
+          .having((error) => error.retryable, 'retryable', isTrue)),
+    );
+    await pollScheduled.future;
+    await tester
+        .pump(const Duration(milliseconds: controlV1ActivityRequestMaxTtlMs));
+    await failure;
+    pendingDelay.complete();
+    await tester.pump();
+    expect(host.requests.skip(1).map((r) => r.execute.whichOperation()), [
+      control.ExecuteRequest_Operation.ensureNotificationPermission,
+    ]);
   });
 
   test('UI telemetry builds complete typed requests and validates receipts',
@@ -1104,6 +1287,86 @@ void main() {
       hasLength(expectedOwners.length),
     );
   });
+
+  for (final fixture in [
+    (name: 'saved zero-count', active: false, nodes: 0, sparse: false),
+    (name: 'current zero-count', active: true, nodes: 0, sparse: false),
+    (name: 'saved populated', active: false, nodes: 7, sparse: false),
+    (name: 'saved sparse-metadata', active: false, nodes: 0, sparse: true),
+  ]) {
+    test(
+        'rename and delete admit a ${fixture.name} profile with Core canonical fingerprints',
+        () async {
+      final host = _FakeControlV1Host();
+      final summary = _summary()
+        ..nodeCount = fixture.nodes
+        ..proxyGroupCount = 0
+        ..ruleCount = 0
+        ..warningCount = 0
+        ..active = fixture.active;
+      if (fixture.sparse) {
+        summary
+          ..configHash = ''
+          ..importedUnixSeconds = Int64.ZERO
+          ..updatedUnixSeconds = Int64.ZERO;
+      }
+      final owner = ProfileCatalogMutationOwnerView(
+        catalogStateVersion: _viewVersion(41),
+        catalogActiveProfileId:
+            fixture.active ? summary.id : 'other-active-profile',
+        summary: controlV1ProfileSummaryView(summary),
+      );
+      // These lexical JSON objects match Go's protoreflect.Has contract and
+      // AndroidControlV1MutationCanonicalizer.profileSummary: implicit proto3
+      // zero values are absent, whereas a true active flag remains present.
+      final canonicalOwner = {
+        'catalog_active_profile_id': owner.catalogActiveProfileId,
+        'catalog_state_version': {
+          'generation': 41,
+          'lineage': owner.catalogStateVersion.lineage,
+        },
+        'summary': {
+          if (fixture.active) 'active': true,
+          if (!fixture.sparse) 'config_hash': 'profile-hash',
+          'content_sha256': _profileContentSha256,
+          'content_size_bytes': 'proxies: []'.length,
+          'engine': 'mihomo',
+          'id': 'profile-1',
+          if (!fixture.sparse) 'imported_unix_seconds': 1735689500,
+          if (fixture.nodes != 0) 'node_count': fixture.nodes,
+          'source_name': 'home.yaml',
+          if (!fixture.sparse) 'updated_unix_seconds': 1735689550,
+        },
+      };
+      var admittedMutations = 0;
+      final client = testControlV1Client(
+        nowMs: () => _now,
+        exchange: (bytes, timeout) async {
+          final request = control.RequestEnvelope.fromBuffer(bytes);
+          if (request.hasMutationRef()) {
+            final isRename = request.execute.whichOperation() ==
+                control.ExecuteRequest_Operation.renameProfile;
+            final canonicalPayload = jsonEncode({
+              'owner': canonicalOwner,
+              'profile_id': 'profile-1',
+              if (isRename) 'source_name': 'renamed.yaml',
+            });
+            expect(
+              request.mutationRef.payloadFingerprint,
+              'sha256:${sha256.convert(utf8.encode(canonicalPayload))}',
+            );
+            admittedMutations += 1;
+          }
+          return host.exchange(bytes, timeout);
+        },
+      );
+
+      expect((await client.renameProfile(owner, 'renamed.yaml')).profileId,
+          'profile-1');
+      expect((await client.deleteProfile(owner)).profileId, 'profile-1');
+      expect(admittedMutations, 2);
+    });
+  }
 
   test('save profile serializes stable update identity with distinct intent',
       () async {
@@ -5257,6 +5520,37 @@ reads.TunnelStatusResponse _tunnelStatus() {
       ),
     ),
   );
+}
+
+reads.HostSnapshotResponse _catalogCountSnapshot({
+  required int temporary,
+  required int persistent,
+  required int fixed,
+}) {
+  final response = _hostSnapshot();
+  final old = response.runtime.monitor.adaptiveRoutePlan;
+  response.runtime.monitor.adaptiveRoutePlan = reads.AdaptiveRoutePlanStatus(
+    installed: true,
+    defaultEntryAbsent: true,
+    profileId: old.profileId,
+    profileContentSha256: old.profileContentSha256,
+    canonicalPolicySha256: old.canonicalPolicySha256,
+    networkContextId: old.networkContextId,
+    generation: old.generation,
+    validUntilUnixMs: old.validUntilUnixMs,
+    planCount: 4 + temporary + persistent + fixed,
+    droppedPlanCount: 0,
+    catalogIdentitySha256: 'sha256:${'c' * 64}',
+    templateCount: 2,
+    targetPlanCount: 1,
+    overlayPlanCount: 1,
+    temporaryPlanCount: temporary,
+    persistentPlanCount: persistent,
+    fixedOperationCount: fixed,
+    enforcementMode: reads.AdaptiveRoutingEnforcementMode
+        .ADAPTIVE_ROUTING_ENFORCEMENT_MODE_ENFORCE,
+  );
+  return response;
 }
 
 reads.HostSnapshotResponse _hostSnapshot() {

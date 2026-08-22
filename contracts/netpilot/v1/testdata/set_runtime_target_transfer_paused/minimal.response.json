@@ -1,0 +1,40 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "setRuntimeTargetTransferPaused": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:99999999999999999999999999999999",
+          "operation": "OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED",
+          "payloadFingerprint": "sha256:9eb3d454f89b01138a05e3ddba00c201b9b1ac6bfe2041e3db19e04531267f6e"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "14",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600016"
+      },
+      "profileId": "profile-home",
+      "result": {
+        "appliesToNewConnections": true,
+        "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "controlRevision": "1",
+        "paused": true,
+        "previousControlRevision": "0",
+        "target": {
+          "family": "any",
+          "kind": "domain",
+          "port": 443,
+          "protocol": "tcp",
+          "value": "example.test"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "transfer-control-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

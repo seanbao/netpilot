@@ -70,6 +70,11 @@ internal object AndroidControlV1HostMutationResponseMapper {
             .setSmartRouting(value.smartRouting)
             .setGeneration(value.generation)
             .setQuickSettingsHintAcknowledged(value.quickSettingsHintAcknowledged)
+            .apply {
+                if (value.profileIntroductionSha256.isNotEmpty()) {
+                    setProfileIntroductionSha256(value.profileIntroductionSha256)
+                }
+            }
             .build()
     }
 }

@@ -1,6 +1,98 @@
 part of 'home_controller.dart';
 
 extension HomeProfileActions on HomeController {
+  DailyUseClientPort? get dailyUseClient => _bridge.dailyUse;
+  bool get androidConnectionOwnerRulesAvailable =>
+      _bridge.androidConnectionOwnerRulesAvailable;
+
+  Future<PickedProfileView?> pickProfileBackupFile() =>
+      _bridge.pickProfileFile();
+
+  Future<void> releaseProfileBackupContent(ProfileContentLeaseView lease) =>
+      _bridge.releaseProfileContent(lease);
+
+  Future<ExportDiagnosticsResultView> exportProfileBackup(
+          String content, String fileName) =>
+      _bridge.exportDiagnostics(content, fileName: fileName);
+
+  Future<void> synchronizeProfileMaintenanceCommit(
+      RuntimeMutationCommit commit) async {
+    if (!isActive) return;
+    _beginProfileAction();
+    _profileMaintenanceNeedsHydration = commit;
+    final generation = _profileActionGeneration;
+    final knownProfileIds = _workspace.profiles.map((p) => p.id).toSet();
+    final attempt = _profileHydration.attempt + 1;
+    final editorOwner = ProfileHydrationEditorOwner.capture(
+      workspace: _workspace,
+      editor: _profileEditor,
+      editorContent: contentController.text,
+      profileActionGeneration: generation,
+    );
+    bool ownsHydration() => isActive && generation == _profileActionGeneration;
+    _commit(() => _profileHydration =
+        ProfileHydrationState.catalogLoading(attempt: attempt));
+    try {
+      final catalog =
+          await _bridge.listProfiles(minimumStateVersion: commit.stateVersion);
+      if (!ownsHydration()) return;
+      if (!catalog.stateVersion.covers(commit.stateVersion) ||
+          !catalog.profiles.any((profile) => profile.id == commit.profileId)) {
+        throw StateError(
+            'profile catalog does not cover the maintenance commit');
+      }
+      final active = catalog.activeSummary;
+      if (active == null) {
+        throw StateError('maintenance refresh omitted its active Profile');
+      }
+      _commit(() => _profileHydration = ProfileHydrationState.hydrating(
+            ticket: ProfileHydrationRetryTicket(
+              target: ProfileHydrationTarget.fromSummary(
+                  summary: active, catalogStateVersion: catalog.stateVersion),
+              attempt: attempt,
+            ),
+          ));
+      // Hydrate the committed catalogue before publishing it. Startup restore
+      // merges a catalogue into its old hydrated Profile and cannot represent
+      // a maintenance commit that changed the active Profile or its content.
+      // This workflow performs only reads; retry never replays the commit.
+      final update = await _profileWorkflow.activateProfileSummary(
+        active,
+        profileList: catalog,
+      );
+      if (!ownsHydration()) return;
+      final reconciled = editorOwner.reconcile(
+        update: update,
+        currentEditorContent: contentController.text,
+        currentProfileActionGeneration: _profileActionGeneration,
+      );
+      ProfileView? newProfile;
+      _commit(() {
+        _applyProfileActionState(reconciled);
+        final selected = _workspace.profile;
+        if (selected != null &&
+            selected.id == commit.profileId &&
+            !knownProfileIds.contains(selected.id)) {
+          newProfile = selected;
+        }
+        _profileMaintenanceNeedsHydration = null;
+      });
+      if (newProfile case final profile?) await _introduceProfile(profile);
+    } catch (error, stackTrace) {
+      if (!ownsHydration()) return;
+      _commit(() => _profileHydration = ProfileHydrationState.failed(
+            attempt: attempt,
+            failure: ProfileHydrationFailure(
+                phase: ProfileHydrationPhase.unknown,
+                cause: error,
+                stackTrace: stackTrace),
+          ));
+      rethrow;
+    }
+    if (!ownsHydration()) return;
+    await syncTunnelStatus(ensureFreshAfterActive: true);
+  }
+
   void _wireProfileCoordinators() {
     _profileWorkflow = ProfileWorkflowCoordinator(
       current: () => _workspace,
@@ -292,6 +384,7 @@ extension HomeProfileActions on HomeController {
         ? reconciled
         : profileImportPreserveTabUpdate(result: reconciled);
     _commit(() => _applyProfileActionState(applicable));
+    await _introduceProfile(result.profile);
     return result.profile;
   }
 
@@ -496,22 +589,29 @@ extension HomeProfileActions on HomeController {
     await _recoverInvalidatedProfileHydration();
   }
 
-  Future<void> restoreAppState() => _restoreAppState();
+  Future<void> restoreAppState() {
+    final maintenanceCommit = _profileMaintenanceNeedsHydration;
+    return maintenanceCommit == null
+        ? _restoreAppState()
+        : synchronizeProfileMaintenanceCommit(maintenanceCommit);
+  }
 
-  Future<void> _restoreAppState() {
+  Future<void> _restoreAppState() async {
     final operationOwner = _operation;
+    final recoveryErrorOwner = _profileHydrationErrorOwner;
     final editorOwner = ProfileHydrationEditorOwner.capture(
       workspace: _workspace,
       editor: _profileEditor,
       editorContent: contentController.text,
       profileActionGeneration: _profileActionGeneration,
     );
-    return _profileRestoreAction.restore(
+    await _profileRestoreAction.restore(
       isActive: () => isActive,
       applyStartup: (update) => _commit(() {
         _smartRouting = update.smartRouting;
         _quickSettingsHintAcknowledged = update.quickSettingsHintAcknowledged;
         _workspace = update.workspace;
+        _restoreProfileIntroduction(update.profileIntroductionSha256);
       }),
       applyResolved: (update) => _commit(() {
         final reconciled = editorOwner.reconcile(
@@ -532,6 +632,19 @@ extension HomeProfileActions on HomeController {
           _commit(() => _profileHydration = state),
       isHydrationCurrent: _isProfileHydrationCurrent,
     );
+    // A successful read retry retires only the error this restore published.
+    // A newer operation or another failed attempt owns its own feedback.
+    if (isActive &&
+        recoveryErrorOwner != null &&
+        identical(_operation.error, recoveryErrorOwner) &&
+        (_profileHydration.status == ProfileHydrationStatus.ready ||
+            _profileHydration.status ==
+                ProfileHydrationStatus.noActiveProfile)) {
+      _commit(() {
+        _operation = _operation.clearMessages();
+        _profileHydrationErrorOwner = null;
+      });
+    }
   }
 
   Future<void> retryActiveProfileHydration() async {
@@ -593,6 +706,12 @@ extension HomeProfileActions on HomeController {
     if (!_guardProfileMutation()) {
       return;
     }
+    await runOperation(() => _activateSelectedProfile(summary));
+    await _recoverInvalidatedProfileHydration();
+  }
+
+  Future<void> _activateSelectedProfile(ProfileSummaryView summary,
+      {bool Function()? ownsSelection}) async {
     _beginProfileAction();
     final selectionOwner = ProfileSelectionUiOwner.capture(
       target: summary,
@@ -600,21 +719,231 @@ extension HomeProfileActions on HomeController {
       editorContent: contentController.text,
       profileActionGeneration: _profileActionGeneration,
     );
-    await runOperation(() async {
-      await _profileSummaryAction.select(
-        summary,
-        isActive: () => isActive,
-        applyUpdate: (update) {
-          final reconciled = selectionOwner.reconcile(
-            update: update,
-            currentEditorContent: contentController.text,
-            currentProfileActionGeneration: _profileActionGeneration,
+    await _profileSummaryAction.select(
+      summary,
+      isActive: () => isActive && (ownsSelection?.call() ?? true),
+      applyUpdate: (update) {
+        final reconciled = selectionOwner.reconcile(
+          update: update,
+          currentEditorContent: contentController.text,
+          currentProfileActionGeneration: _profileActionGeneration,
+        );
+        _commit(() => _applyProfileActionState(reconciled));
+      },
+    );
+  }
+
+  Future<void> switchConnectedProfile(
+    ProfileSummaryView target, {
+    required Future<bool> Function() confirm,
+  }) async {
+    final source = _tunnelStatus.lifecycle;
+    final selected = _workspace.profile;
+    final smartRouting = _smartRouting;
+    final catalogVersion = _workspace.catalogStateVersion;
+    if (!isActive ||
+        _lifecycleState != 'resumed' ||
+        _profileSwitchInProgress ||
+        _operation.busy ||
+        _profileEditor.hasUnsavedChanges ||
+        !_statusRefresh.hasAuthority ||
+        _operation.tunnelReadWarning != null ||
+        _tunnelStatus.preparingStart != null ||
+        _tunnelStopInProgress ||
+        source.state != TunnelLifecycleStateView.running ||
+        source.sessionCursor == null ||
+        source.hostStateVersion == null ||
+        selected == null ||
+        selected.id != source.profileId ||
+        target.active ||
+        selected.id == target.id ||
+        catalogVersion == null) {
+      return;
+    }
+    final switchEpoch = ++_profileSwitchEpoch;
+    final sourceProfileGeneration = _profileActionGeneration;
+    _profileSwitchInProgress = true;
+
+    bool ownsSwitch() =>
+        isActive &&
+        _lifecycleState == 'resumed' &&
+        _profileSwitchEpoch == switchEpoch &&
+        !_profileEditor.hasUnsavedChanges;
+    bool ownsSource() =>
+        ownsSwitch() &&
+        _smartRouting == smartRouting &&
+        _profileActionGeneration == sourceProfileGeneration &&
+        _workspace.profile?.id == selected.id &&
+        _workspace.profile?.contentSha256 == selected.contentSha256 &&
+        _tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running &&
+        _tunnelStatus.lifecycle.sessionCursor == source.sessionCursor &&
+        _tunnelStatus.lifecycle.hostStateVersion == source.hostStateVersion;
+
+    var stopRequested = false;
+    try {
+      await runOperation(() async {
+        try {
+          final content = await _bridge.getProfileContent(target.id,
+              expectedContentSha256: target.contentSha256);
+          if (!ownsSource()) return;
+          final targetBefore =
+              await _bridge.runtimeConfig(target.id, preview: true);
+          if (!ownsSource()) return;
+          final targetRouting = targetBefore.routingPolicy;
+          final targetSmartRouting = targetRouting?.dynamicRulesEnabled;
+          if (targetSmartRouting == null ||
+              targetRouting?.authoritative != true ||
+              targetRouting?.compatibility !=
+                  RoutingPolicyCompatibilityView.applicable) {
+            _commit(() => _operation = _operation.showError(
+                const UiMessage(UiMessageKind.profileSwitchTargetUnavailable)));
+            return;
+          }
+          final preview = await _bridge.previewProfileArtifact(
+            content.content,
+            sourceName: target.sourceName,
+            minimumStateVersion: content.stateVersion,
+            smartRouting: targetSmartRouting,
+            baseProfileId: target.id,
+            expectedBaseProfileContentSha256: target.contentSha256,
           );
-          _commit(() => _applyProfileActionState(reconciled));
-        },
-      );
-    });
-    await _recoverInvalidatedProfileHydration();
+          final impact = preview.routingPolicyImpact;
+          if (!ownsSource()) return;
+          // The compiler used the saved profile's policy. The impact's new
+          // policy describes a hypothetical Save, which switching never does.
+          if (!content.stateVersion.covers(catalogVersion) ||
+              preview.baseProfileId != target.id ||
+              preview.contentDescriptor.contentSha256 != target.contentSha256 ||
+              !preview.sourceStateVersion.covers(content.stateVersion) ||
+              impact == null ||
+              impact.oldProfileContentSha256 != target.contentSha256 ||
+              impact.newProfileContentSha256 != target.contentSha256 ||
+              impact.oldPolicySha256 != targetRouting!.policySha256) {
+            _commit(() => _operation = _operation.showError(
+                const UiMessage(UiMessageKind.profileSwitchTargetUnavailable)));
+            return;
+          }
+          final policyHash = impact.oldPolicySha256;
+          if (!await confirm() || !ownsSource()) return;
+          final targetOwner =
+              await _bridge.runtimeConfig(target.id, preview: true);
+          if (!ownsSource()) return;
+          if (targetOwner.configurationRevision !=
+                  targetBefore.configurationRevision ||
+              targetOwner.routingPolicy?.policySha256 != policyHash ||
+              targetOwner.routingPolicy?.resolvedProfileContentSha256 !=
+                  target.contentSha256) {
+            _commit(() => _operation = _operation.showError(
+                const UiMessage(UiMessageKind.profileSwitchTargetUnavailable)));
+            return;
+          }
+          stopRequested = true;
+          _commit(() => _tunnelStopInProgress = true);
+          late final TunnelStatusView stopped;
+          try {
+            stopped = await _bridge.stopTunnelForProfileSwitch(
+                source: source, canSubmit: ownsSource);
+          } finally {
+            _commit(() => _tunnelStopInProgress = false);
+          }
+          if (!ownsSwitch()) return;
+          final fresh = await _bridge.tunnelStatus();
+          if (!ownsSwitch()) return;
+          if (fresh.lifecycle.state != TunnelLifecycleStateView.stopped ||
+              fresh.lifecycle.hostStateVersion !=
+                  stopped.lifecycle.hostStateVersion ||
+              fresh.lifecycle.sessionCursor !=
+                  stopped.lifecycle.sessionCursor ||
+              fresh.preparingStart != null) {
+            _publishProfileSwitchStatus(fresh);
+            throw StateError('profile switch lost its stopped tunnel');
+          }
+          _publishProfileSwitchStatus(fresh);
+
+          await _activateSelectedProfile(target, ownsSelection: ownsSwitch);
+          if (!ownsSwitch()) return;
+          final targetGeneration = _profileActionGeneration;
+          bool ownsTarget() =>
+              ownsSwitch() &&
+              _profileActionGeneration == targetGeneration &&
+              _smartRouting == targetSmartRouting &&
+              _workspace.profile?.id == target.id &&
+              _workspace.profile?.contentSha256 == target.contentSha256 &&
+              _workspace.runtimeConfig?.configurationRevision ==
+                  targetOwner.configurationRevision &&
+              _capturedStartRoutingPolicySha256(target.id) == policyHash;
+          if (!ownsTarget()) {
+            throw StateError('profile switch target changed');
+          }
+          final accepted = await _bridge.startTunnelAfterProfileSwitch(
+            profileId: target.id,
+            smartRouting: targetSmartRouting,
+            expectedRoutingPolicySha256: policyHash,
+            expectedSwitchStop: stopped.lifecycle,
+            canSubmitSwitch: ownsTarget,
+          );
+          if (!ownsTarget()) return;
+          await _settleProfileSwitch(accepted, target.id, ownsTarget);
+        } catch (error) {
+          if (isActive && _profileSwitchEpoch == switchEpoch) {
+            final message = UiMessage.bridgeError(error);
+            _commit(() => _operation = _operation.showError(
+                message.kind == UiMessageKind.frameworkAlwaysOnStop
+                    ? message
+                    : UiMessage(stopRequested
+                        ? UiMessageKind.profileSwitchInterrupted
+                        : UiMessageKind.profileSwitchTargetUnavailable)));
+          }
+          if (stopRequested && isActive) {
+            await syncTunnelStatus(ensureFreshAfterActive: true);
+          }
+        }
+      }, busyPhase: 'switch_connected_profile');
+    } finally {
+      _profileSwitchInProgress = false;
+      await _recoverInvalidatedProfileHydration();
+    }
+  }
+
+  void _publishProfileSwitchStatus(TunnelStatusView status) {
+    final update = tunnelStatusRefreshUpdate(status);
+    _commit(() => _applyTunnelActionState(update));
+    _applyTunnelActionEffect(update);
+  }
+
+  Future<void> _settleProfileSwitch(TunnelStatusView accepted, String targetId,
+      bool Function() ownsSwitch) async {
+    final expected = accepted.lifecycle.sessionCursor;
+    _publishProfileSwitchStatus(accepted);
+    for (var attempt = 0; attempt < 40 && ownsSwitch(); ++attempt) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      if (!ownsSwitch()) return;
+      final current = await _bridge.tunnelStatus();
+      if (!ownsSwitch()) return;
+      _publishProfileSwitchStatus(current);
+      final lifecycle = current.lifecycle;
+      final cursor = lifecycle.sessionCursor;
+      if (expected == null ||
+          cursor == null ||
+          lifecycle.profileId != targetId ||
+          cursor.opaqueId != expected.opaqueId ||
+          cursor.generation != expected.generation ||
+          cursor.revision < expected.revision) {
+        break;
+      }
+      if (lifecycle.state == TunnelLifecycleStateView.running) {
+        _commit(() => _operation = _operation
+            .showNotice(const UiMessage(UiMessageKind.profileSwitchConnected)));
+        _scheduleNoticeDismiss();
+        return;
+      }
+      if (!isPendingTunnelState(lifecycle.state)) break;
+    }
+    if (ownsSwitch()) {
+      throw StateError('profile switch did not observe the target connection');
+    }
   }
 
   Future<void> renameProfile(
@@ -622,6 +951,9 @@ extension HomeProfileActions on HomeController {
     required Future<String?> Function() requestName,
   }) async {
     if (!_guardProfileMutation()) {
+      return;
+    }
+    if (!await _refreshProfileCatalogForReview() || !_guardProfileMutation()) {
       return;
     }
     final reviewed = await _profileSummaryInteraction.reviewRename(
@@ -668,6 +1000,9 @@ extension HomeProfileActions on HomeController {
     if (!_guardProfileMutation()) {
       return;
     }
+    if (!await _refreshProfileCatalogForReview() || !_guardProfileMutation()) {
+      return;
+    }
     final reviewed = await _profileSummaryInteraction.reviewDelete(
       current: () => _workspace,
       summary: summary,
@@ -703,13 +1038,44 @@ extension HomeProfileActions on HomeController {
     await _recoverInvalidatedProfileHydration();
   }
 
+  Future<bool> _refreshProfileCatalogForReview() async {
+    final generation = _profileActionGeneration;
+    final catalogVersion = _workspace.catalogStateVersion;
+    final runtimeVersion = _workspace.runtimeConfig?.stateVersion;
+    final minimumVersion = runtimeVersion != null &&
+            (catalogVersion == null || runtimeVersion.covers(catalogVersion))
+        ? runtimeVersion
+        : catalogVersion;
+    var refreshed = false;
+    await runOperation(() async {
+      // Runtime commits advance the whole Core generation even when no
+      // profile summary changed. Obtain a real catalog before review rather
+      // than minting an owner from the older displayed list or rebasing it
+      // after confirmation.
+      final catalog = await _bridge.listProfiles(
+        minimumStateVersion: minimumVersion,
+      );
+      if (!isActive || generation != _profileActionGeneration) return;
+      final currentRuntimeVersion = _workspace.runtimeConfig?.stateVersion;
+      if ((minimumVersion != null &&
+              !catalog.stateVersion.covers(minimumVersion)) ||
+          (currentRuntimeVersion != null &&
+              !catalog.stateVersion.covers(currentRuntimeVersion))) {
+        throw StateError('profile catalog does not cover the runtime state');
+      }
+      _commit(() => _workspace = _workspace.updateProfiles(catalog));
+      refreshed = true;
+    }, busyPhase: 'refresh_profile_catalog');
+    return refreshed;
+  }
+
   bool get _profileMutationBlocked => profileMutationBlockedByTunnelAuthority(
         state: _tunnelStatus.lifecycle.state,
         session: _tunnelStatus.lifecycle.session,
       );
 
   bool _guardProfileMutation() {
-    if (!_guardTunnelAuthorityMutation()) {
+    if (_profileSwitchInProgress || !_guardTunnelAuthorityMutation()) {
       return false;
     }
     final update = profileMutationGuardUpdate(
@@ -796,6 +1162,7 @@ extension HomeProfileActions on HomeController {
 
   void _beginProfileAction() {
     _profileActionGeneration += 1;
+    _profileMaintenanceNeedsHydration = null;
     _scheduledProfileHydrationRecoveryOwner = null;
     _profileRestoreAction.invalidateRetry();
   }
@@ -861,6 +1228,7 @@ extension HomeProfileActions on HomeController {
     _commit(() {
       if (identical(_operation, operationOwner)) {
         _operation = _operation.showBridgeError(error);
+        _profileHydrationErrorOwner = _operation.error;
       }
     });
   }

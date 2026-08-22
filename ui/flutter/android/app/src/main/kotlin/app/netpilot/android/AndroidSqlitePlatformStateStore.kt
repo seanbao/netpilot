@@ -41,14 +41,10 @@ internal class AndroidSqlitePlatformStateStore private constructor(
             AndroidPlatformStateStableSnapshotReader.read(
                 maxAttempts = MAX_SNAPSHOT_ATTEMPTS,
                 readVersion = access::readHostStateVersion,
-                readRows = access::readRows,
-                rowsVersion = { rows ->
-                    rows.base.meta.let {
-                        AndroidHostStateVersion(it.hostLineage, it.hostGeneration)
-                    }
-                },
+                readRows = access::readAuthority,
+                rowsVersion = { authority -> authority.hostStateVersion },
                 structuralFailure = AndroidPlatformStateSnapshotFailurePolicy::isStructural,
-            )?.let(AndroidPlatformStateAuthoritySqlRowCodec::decode)
+            )
         }
     }
 
@@ -59,13 +55,13 @@ internal class AndroidSqlitePlatformStateStore private constructor(
         write("install") { access ->
             val existing = access.readHostStateVersion()
             if (existing != null) {
-                val winnerRows = access.readRows()
+                val winner = access.readAuthority()
                     ?: throw AndroidPlatformStateStoreCorruptException(
                         "installed platform state has no normalized rows",
                     )
                 WriteDecision(
                     AndroidPlatformStateInstallResult.AlreadyInstalled(
-                        AndroidPlatformStateAuthoritySqlRowCodec.decode(winnerRows),
+                        winner,
                     ),
                     commit = false,
                 )
@@ -830,7 +826,7 @@ private class AndroidPlatformStateSQLiteOpenHelper(
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, schemaSQL)
             }
             6 -> AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, schemaSQL)
-            7, 8, 9, 10 -> Unit
+            7, 8, 9, 10, 11, 12 -> Unit
             else -> throw AndroidPlatformStateStoreCorruptException(
                 "unsupported platform-state SQLite upgrade $oldVersion -> $newVersion",
             )
@@ -841,11 +837,17 @@ private class AndroidPlatformStateSQLiteOpenHelper(
         if (db.version == 8) {
             AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, schemaSQL)
         }
-		if (db.version == 9) {
-			AndroidPlatformStateSqliteSchema.migrateV9ToV10(db, schemaSQL)
-		}
+        if (db.version == 9) {
+            AndroidPlatformStateSqliteSchema.migrateV9ToV10(db, schemaSQL)
+        }
         if (db.version == 10) {
             AndroidPlatformStateSqliteSchema.migrateV10ToV11(db, schemaSQL)
+        }
+        if (db.version == 11) {
+            AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, schemaSQL)
+        }
+        if (db.version == 12) {
+            AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schemaSQL)
         }
     }
 

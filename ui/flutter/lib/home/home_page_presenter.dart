@@ -1,16 +1,43 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../app_route.dart';
+import '../app_strings.dart';
+import '../app_scope/app_vpn_scope_page.dart';
+import '../widgets/presentation.dart';
+import '../activity/target_evidence_page.dart';
+import '../activity/target_details_page.dart';
+import '../activity/target_verification_page.dart';
+import '../activity/runtime_dns_diagnostics_page.dart';
+import '../activity/target_operation_pending_card.dart';
+import '../activity/enhancement_target_cache_page.dart';
+import '../bridge/target_evidence_models.dart';
+import '../bridge/models.dart';
+import '../design/connection_controls.dart';
+import '../config/config_node_field.dart';
 import '../config/config_widgets.dart';
 import '../diagnostics/diagnostics_page.dart';
+import '../diagnostics/runtime_session_scope.dart';
 import '../diagnostics/tunnel_lifecycle.dart';
 import '../rules/rules_page.dart';
+import '../rules/local_drafts_page.dart';
+import '../rules/enhancement_grants_page.dart';
 import '../rules/runtime_config_panel.dart';
+import '../profile/profile_lifecycle_page.dart';
+import '../profile/profile_source_sheet.dart';
+import '../profile/profile_hydration_state.dart';
 import 'advanced_workspace.dart';
 import 'app_settings_sheet.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
+import 'home_connection_controls.dart';
+import 'current_status_explanation_sheet.dart';
+import 'home_status_explanation.dart';
 import 'simple_home_page.dart';
+import 'ordinary_traffic_entry.dart';
+import 'home_traffic_overview.dart';
+import 'home_network_inspector.dart';
+import 'home_network_scene.dart';
+import '../rules/ordinary_traffic_scope.dart';
 
 /// Maps one immutable controller snapshot to exactly one visible product route.
 class HomePagePresenter {
@@ -18,18 +45,277 @@ class HomePagePresenter {
     required this.controller,
     required this.dialogs,
     this.enableDevelopmentSampleProfile = false,
+    this.activityBrowseStorage,
+    this.onOpenRecentProblems,
+    this.preferRecentProblems = false,
+    this.spatialAccess = false,
+    this.onSpatialAccessChanged,
   });
 
   final HomeController controller;
   final HomeDialogs dialogs;
   final bool enableDevelopmentSampleProfile;
+  final PageStorageBucket? activityBrowseStorage;
+  final VoidCallback? onOpenRecentProblems;
+  final bool preferRecentProblems;
+  final bool spatialAccess;
+  final ValueChanged<bool>? onSpatialAccessChanged;
 
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, {(String, String)? customPolicyOwner}) {
     final state = controller.state;
     final workspace = state.workspace;
     final profile = workspace.profile;
     final interactionsBlocked =
         state.operation.busy || state.tunnelMutationBlocked;
+
+    RuntimeEvidenceOwner? liveNetworkOwner({bool requireConfirmed = true}) {
+      final latest = controller.state;
+      final activeProfile = latest.workspace.profile;
+      if (activeProfile == null ||
+          !latest.tunnelAuthorityReady ||
+          (requireConfirmed && latest.operation.tunnelReadWarning != null) ||
+          latest.tunnelStopInProgress ||
+          latest.tunnelStatus.lifecycle.state !=
+              TunnelLifecycleStateView.running) {
+        return null;
+      }
+      return currentRuntimeEvidenceOwner(
+          profileId: activeProfile.id, tunnelStatus: latest.tunnelStatus);
+    }
+
+    final liveOwner = liveNetworkOwner();
+    final mapOwner = liveNetworkOwner(requireConfirmed: false);
+    final liveVersion = workspace.runtimeConfig?.stateVersion;
+    final liveRevision = workspace.runtimeConfig?.configurationRevision;
+    final targetEvidenceClient = controller.targetEvidenceClient;
+    final verificationClient = controller.targetVerificationClient;
+    final targetOperations = controller.targetOperations;
+
+    bool currentLiveScope() {
+      if (!controller.isActive || liveOwner == null || profile == null) {
+        return false;
+      }
+      final currentWorkspace = controller.state.workspace;
+      return currentWorkspace.profile?.id == profile.id &&
+          currentWorkspace.profile?.contentSha256 == profile.contentSha256 &&
+          currentWorkspace.runtimeConfig?.configurationRevision ==
+              liveRevision &&
+          liveNetworkOwner() == liveOwner;
+    }
+
+    void openObservedTargetCheck(TargetIdentityView target) {
+      if (!context.mounted ||
+          !currentLiveScope() ||
+          target.protocol != 'tcp' ||
+          profile == null ||
+          verificationClient == null ||
+          targetOperations == null) {
+        return;
+      }
+      showNewTargetVerification(
+        context,
+        client: verificationClient,
+        profile: profile,
+        operations: targetOperations,
+        target: target,
+        authority: controller,
+        isCurrentOwner: currentLiveScope,
+        connectionControlsBuilder: (context,
+                {required localOperationInProgress, required compact}) =>
+            HomeConnectionControls(
+          controller: controller,
+          localOperationInProgress: localOperationInProgress,
+          compact: compact,
+        ),
+      );
+    }
+
+    final checkObserved = verificationClient == null ||
+            targetOperations == null ||
+            liveOwner == null
+        ? null
+        : openObservedTargetCheck;
+
+    void openDnsDiagnostics() {
+      final client = controller.dnsDiagnosticsClient;
+      if (client == null || profile == null) return;
+      final owner = profile;
+      final revision = workspace.runtimeConfig?.configurationRevision ?? '';
+      Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => RuntimeDnsDiagnosticsPage(
+                client: client,
+                profile: owner,
+                configurationRevision: revision,
+                authority: controller,
+                isCurrentOwner: () =>
+                    controller.state.workspace.profile?.id == owner.id &&
+                    controller.state.workspace.profile?.contentSha256 ==
+                        owner.contentSha256 &&
+                    (controller.state.workspace.runtimeConfig
+                                ?.configurationRevision ??
+                            '') ==
+                        revision &&
+                    controller.state.tunnelAuthorityReady &&
+                    controller.state.tunnelStatus.lifecycle.state ==
+                        TunnelLifecycleStateView.running &&
+                    !controller.state.tunnelStopInProgress,
+                connectionControlsBuilder: (context,
+                        {required localOperationInProgress,
+                        required compact}) =>
+                    HomeConnectionControls(
+                        controller: controller,
+                        localOperationInProgress: localOperationInProgress,
+                        compact: compact),
+              )));
+    }
+
+    Future<void> openEnhancementGrants(
+        {TargetIdentityView? target,
+        bool ordinary = false,
+        bool targetOnly = false,
+        bool requireLiveScope = false,
+        VoidCallback? onOrdinarySetupFinished,
+        DailyRuleHint? hint}) async {
+      final client = controller.enhancementGrants;
+      final needsLiveScope = targetOnly || requireLiveScope;
+      if (!context.mounted ||
+          client == null ||
+          profile == null ||
+          controller.targetOperations == null ||
+          ((needsLiveScope || onOrdinarySetupFinished != null) &&
+              !currentLiveScope())) {
+        return;
+      }
+      final ownerProfile = profile;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => EnhancementGrantsPage(
+                client: client,
+                operations: controller.targetOperations!,
+                initialTarget: target,
+                targetOnly: targetOnly,
+                ordinaryTraffic: ordinary,
+                onOrdinarySetupFinished: onOrdinarySetupFinished,
+                suggestedRule: hint,
+                openAdvanced: ordinary
+                    ? () => openEnhancementGrants(
+                        requireLiveScope: requireLiveScope)
+                    : null,
+                authority: controller,
+                authorityToken: () {
+                  final current = controller.state;
+                  return EnhancementGrantAuthorityToken.fromSnapshot(
+                      profileId: current.workspace.profile?.id,
+                      profileContentSha256:
+                          current.workspace.profile?.contentSha256,
+                      config: current.workspace.runtimeConfig,
+                      tunnel: current.tunnelStatus,
+                      authorityReady: current.tunnelAuthorityReady,
+                      stopInProgress: current.tunnelStopInProgress);
+                },
+                profileId: ownerProfile.id,
+                profileName: ownerProfile.sourceName,
+                loadSource: () =>
+                    controller.enhancementGrantSource(ownerProfile.id),
+                isCurrent: () =>
+                    (!needsLiveScope || currentLiveScope()) &&
+                    controller.state.workspace.profile?.id == ownerProfile.id &&
+                    controller.state.workspace.profile?.contentSha256 ==
+                        ownerProfile.contentSha256,
+                connectionControlsBuilder: (context,
+                        {required localOperationInProgress,
+                        required compact}) =>
+                    HomeConnectionControls(
+                        controller: controller,
+                        localOperationInProgress: localOperationInProgress,
+                        compact: compact),
+              )));
+    }
+
+    final adjustObserved = liveOwner == null ||
+            controller.enhancementGrants == null ||
+            targetOperations == null
+        ? null
+        : (TargetIdentityView target) {
+            openEnhancementGrants(target: target, targetOnly: true).ignore();
+          };
+
+    Widget targetConnectionControls(BuildContext context,
+            {required bool localOperationInProgress, required bool compact}) =>
+        HomeConnectionControls(
+            controller: controller,
+            localOperationInProgress: localOperationInProgress,
+            compact: compact);
+
+    final openTarget = targetEvidenceClient == null || liveOwner == null
+        ? null
+        : (TargetIdentityView target) {
+            if (!context.mounted || profile == null || !currentLiveScope()) {
+              return;
+            }
+            final navigator = Navigator.of(context);
+            navigator.push<void>(MaterialPageRoute(
+                builder: (_) => TargetDetailsPage(
+                      key: ValueKey(target),
+                      client: targetEvidenceClient,
+                      profile: profile,
+                      target: target,
+                      prioritizeRoutingHistory: true,
+                      reviewedConfigurationRevision: liveRevision ?? '',
+                      authority: controller,
+                      isCurrentOwner: currentLiveScope,
+                      targetOperations: targetOperations,
+                      verificationClient: verificationClient,
+                      temporaryClient: controller.temporaryTargetRoutes,
+                      loadTemporaryAuthoritySource: () =>
+                          controller.enhancementGrantSource(profile.id),
+                      dailyRoutingClient: controller.enhancementGrants,
+                      onOpenDailyRule: (hint) => openEnhancementGrants(
+                          ordinary: true, hint: hint, requireLiveScope: true),
+                      onOpenEnhancementGrant: adjustObserved,
+                      connectionControlsBuilder: targetConnectionControls,
+                      onChanged: (_) {},
+                      onOpenDiagnostics: () {
+                        navigator.pop();
+                        controller.selectRoute(HomeRoute.advancedDiagnostics);
+                      },
+                    )));
+          };
+
+    void openConfiguredNodeTraffic(NodeView node) {
+      final capturedProfile = profile;
+      final expectedOwner = liveOwner;
+      final version = liveVersion;
+      if (capturedProfile == null ||
+          expectedOwner == null ||
+          version == null ||
+          !capturedProfile.nodes.contains(node) ||
+          !currentLiveScope()) {
+        return;
+      }
+      Future<HomeNodeInspection?> read() async {
+        final reply = await controller
+            .readHomeTraffic(expectedOwner.profileId)
+            .timeout(const Duration(seconds: 5));
+        if (!currentLiveScope() ||
+            reply.profileId != expectedOwner.profileId ||
+            !reply.stateVersion.covers(version)) {
+          return null;
+        }
+        final scene = HomeNetworkScene.build(
+            profile: capturedProfile, snapshot: reply, owner: expectedOwner);
+        final matches = scene.nodes.where((item) =>
+            item.configured &&
+            item.kind == HomeNetworkNodeKind.proxy &&
+            item.name == node.displayName &&
+            item.protocol == node.type);
+        if (matches.length != 1) return null;
+        final match = matches.single;
+        return (node: match, connections: scene.connectionsForNode(match.id));
+      }
+
+      showHomeNodeDetails(context, read(),
+          onCheck: checkObserved, onOpen: openTarget);
+    }
 
     Future<void> pickFile(HomeRoute route) => controller.pickProfileFile(
           tabIndexAfterImport: route.index,
@@ -42,6 +328,7 @@ class HomePagePresenter {
     Future<void> runTunnelSecondaryAction() =>
         controller.runTunnelSecondaryAction(
           confirmRecovery: dialogs.confirmTunnelRecovery,
+          confirmStopRecovery: dialogs.confirmStopTunnelRecovery,
         );
     Future<void> exportDiagnostics() async {
       final evidenceLevel = await dialogs.chooseDiagnosticExportEvidenceLevel();
@@ -49,45 +336,268 @@ class HomePagePresenter {
       await controller.exportDiagnostics(evidenceLevel: evidenceLevel);
     }
 
-    if (state.route == HomeRoute.home) {
+    Widget targetPage({
+      String initialSearch = '',
+      PageStorageBucket? browseStorage,
+      bool preferRecentProblems = false,
+      bool spatialByDefault = false,
+      ValueChanged<bool>? onSpatialChanged,
+    }) =>
+        TargetEvidencePage(
+          key: browseStorage == null ? null : ValueKey(browseStorage),
+          browseStorage: browseStorage,
+          initialSearch: initialSearch,
+          preferRecentProblems: preferRecentProblems,
+          spatialByDefault: spatialByDefault,
+          onSpatialChanged: onSpatialChanged,
+          tunnelStatus: state.tunnelAuthorityReady ? state.tunnelStatus : null,
+          client: targetEvidenceClient,
+          verificationClient: controller.targetVerificationClient,
+          temporaryClient: controller.temporaryTargetRoutes,
+          loadTemporaryAuthoritySource: profile == null
+              ? null
+              : () => controller.enhancementGrantSource(profile.id),
+          targetOperations: controller.targetOperations,
+          dailyRoutingClient: controller.enhancementGrants,
+          onOpenDailyRule: (hint) =>
+              openEnhancementGrants(ordinary: true, hint: hint),
+          onOpenEnhancementGrant: controller.enhancementGrants == null ||
+                  controller.targetOperations == null
+              ? null
+              : (target) => openEnhancementGrants(target: target),
+          onAdjustRouting: adjustObserved,
+          profile: profile,
+          authority: controller,
+          configurationRevision:
+              workspace.runtimeConfig?.configurationRevision ?? '',
+          isCurrentOwner: (id, hash, revision) =>
+              controller.state.workspace.profile?.id == id &&
+              controller.state.workspace.profile?.contentSha256 == hash &&
+              (controller.state.workspace.runtimeConfig
+                          ?.configurationRevision ??
+                      '') ==
+                  revision,
+          connectionControlsBuilder: targetConnectionControls,
+          onOpenDiagnostics: () =>
+              controller.selectRoute(HomeRoute.advancedDiagnostics),
+          onOpenConfiguration: () =>
+              controller.selectRoute(HomeRoute.advancedProfiles),
+        );
+
+    void openMaintenance({ProfileCreationSource? creationSource}) {
+      final latest = controller.state;
+      if (controller.dailyUseClient == null ||
+          latest.operation.busy ||
+          latest.tunnelMutationBlocked ||
+          latest.profileEditor.hasUnsavedChanges) {
+        return;
+      }
+      if (creationSource != null &&
+          profileMutationBlockedByTunnelAuthority(
+              state: latest.tunnelStatus.lifecycle.state,
+              session: latest.tunnelStatus.lifecycle.session)) {
+        return;
+      }
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ListenableBuilder(
+          listenable: controller,
+          builder: (_, __) => ProfileLifecyclePage(
+            client: controller.dailyUseClient!,
+            androidConnectionOwnerRulesAvailable:
+                controller.androidConnectionOwnerRulesAvailable,
+            creationSource: creationSource,
+            connectionControlsBuilder: (context,
+                {required localOperationInProgress, required compact}) {
+              final current = controller.state;
+              if (creationSource != null &&
+                  !current.tunnelStartInProgress &&
+                  !profileMutationBlockedByTunnelAuthority(
+                      state: current.tunnelStatus.lifecycle.state,
+                      session: current.tunnelStatus.lifecycle.session)) {
+                return const SizedBox.shrink();
+              }
+              return HomeConnectionControls(
+                  controller: controller,
+                  localOperationInProgress: localOperationInProgress,
+                  compact: compact);
+            },
+            profile: controller.state.workspace.profile,
+            pickFile: controller.pickProfileBackupFile,
+            releaseContent: controller.releaseProfileBackupContent,
+            exportBackup: controller.exportProfileBackup,
+            onSaved: controller.synchronizeProfileMaintenanceCommit,
+            onConnectProfile: (created) async {
+              final selected = controller.state.profile;
+              if (!context.mounted ||
+                  selected?.id != created.id ||
+                  selected?.contentSha256 != created.contentSha256) {
+                return;
+              }
+              controller.showHome();
+              await startTunnel(HomeRoute.home);
+            },
+          ),
+        ),
+      ));
+    }
+
+    final canUseProfileSources = controller.dailyUseClient != null;
+    void importSubscription() =>
+        openMaintenance(creationSource: ProfileCreationSource.subscription);
+    void restoreBackup() =>
+        openMaintenance(creationSource: ProfileCreationSource.backup);
+
+    void chooseImportSource() {
+      final latest = controller.state;
+      if (latest.operation.busy ||
+          latest.tunnelMutationBlocked ||
+          latest.profileEditor.hasUnsavedChanges) {
+        return;
+      }
+      showProfileSourceSheet(context,
+          title: context.t.importProfile,
+          fileSemanticsIdentifier: configPickProfileFileSemanticsIdentifier,
+          profileMutationBlocked: profileMutationBlockedByTunnelAuthority(
+              state: latest.tunnelStatus.lifecycle.state,
+              session: latest.tunnelStatus.lifecycle.session),
+          onPickFile: () => pickFile(HomeRoute.home),
+          onImportSubscription:
+              canUseProfileSources ? importSubscription : null,
+          onRestoreBackup: canUseProfileSources ? restoreBackup : null);
+    }
+
+    if (state.route == HomeRoute.home && customPolicyOwner == null) {
+      final introduceProfile =
+          profile != null && controller.showsProfileIntroduction(profile);
+      final canGuideRouting = profile != null &&
+          controller.enhancementGrants != null &&
+          targetOperations != null;
       return SimpleHomePage(
+        networkWorkspaceActive: mapOwner != null && liveVersion != null,
+        trafficOverview: mapOwner == null || liveVersion == null
+            ? profile == null || profile.nodes.isEmpty
+                ? null
+                : ConfiguredNodeField(nodes: profile.nodes)
+            : HomeTrafficOverview(
+                owner: mapOwner,
+                snapshotAuthorityConfirmed: liveOwner != null,
+                minimumStateVersion: liveVersion,
+                profile: profile,
+                read: controller.readHomeTraffic,
+                onOpen: openTarget,
+                onCheck: checkObserved,
+                onAdjustRouting: adjustObserved,
+                onOpenConfiguration: () =>
+                    controller.selectRoute(HomeRoute.advancedProfiles),
+              ),
+        introduceProfile: introduceProfile,
+        introducedProfileRoutingAvailable: canGuideRouting,
+        onConfigureIntroducedProfileRouting: canGuideRouting &&
+                introduceProfile &&
+                liveOwner != null &&
+                !interactionsBlocked
+            ? () => openEnhancementGrants(
+                ordinary: true,
+                onOrdinarySetupFinished: () =>
+                    controller.dismissProfileIntroduction(profile))
+            : null,
+        onDismissProfileIntroduction: introduceProfile
+            ? () => controller.dismissProfileIntroduction(profile)
+            : null,
+        ordinaryTrafficEntry: profile == null ||
+                controller.enhancementGrants == null ||
+                controller.targetOperations == null
+            ? null
+            : OrdinaryTrafficEntry(
+                client: controller.enhancementGrants!,
+                cache: controller.targetOperations?.enhancementCacheClient,
+                owner: state.tunnelStatus.runtime.monitor?.routeAuthoritySource
+                        ?.ownerEpoch ??
+                    '',
+                artifact: state.tunnelStatus.runtime.monitor
+                        ?.routeAuthoritySource?.artifactSha256 ??
+                    '',
+                network: state.tunnelStatus.runtime.monitor?.adaptiveRoutePlan
+                    ?.networkContextId,
+                paused: !state.smartRouting ||
+                    workspace.runtimeConfig?.adaptiveRoutingPolicy?.optimizationEnabled ==
+                        false ||
+                    workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled ==
+                        false,
+                profileId: profile.id,
+                configurationRevision:
+                    workspace.runtimeConfig?.configurationRevision ?? '',
+                connected: state.tunnelStatus.lifecycle.state ==
+                        TunnelLifecycleStateView.running &&
+                    state.tunnelStatus.lifecycle.profileId == profile.id,
+                onOpen: () => openEnhancementGrants(ordinary: true)),
         profile: profile,
         profiles: workspace.profiles,
         runtimeConfig: workspace.runtimeConfig,
-        policyCatalog: state.builtInPolicyCatalog,
-        policyCatalogLoading: state.policyCatalogLoading,
-        policyCatalogError: state.policyCatalogError,
-        onRefreshPolicyCatalog: controller.refreshBuiltInPolicyCatalog,
         tunnelStatus: state.tunnelStatus,
         notificationPermission: state.notificationPermission,
         smartRouting: state.smartRouting,
         profileHydration: state.profileHydration,
+        hasProfileDraft: state.profileEditor.hasUnsavedChanges,
         busy: interactionsBlocked,
+        startInProgress: state.tunnelStartInProgress,
+        canCancelLocalTunnelStart: state.canCancelLocalTunnelStart,
+        statusReadUnconfirmed: state.tunnelStatusUnconfirmed,
+        onOpenConnectionDetails: () => showCurrentStatusExplanation(
+          context,
+          changes: controller,
+          readExplanation: () {
+            final current = controller.state;
+            return homeStatusExplanation(
+              t: context.t,
+              profile: current.profile,
+              hasProfileDraft: current.profileEditor.hasUnsavedChanges,
+              profileAuthorityUnavailable: current.profile == null &&
+                  current.profileHydration.status !=
+                      ProfileHydrationStatus.noActiveProfile,
+              runtimeConfig: current.runtimeConfig,
+              tunnelStatus: current.tunnelStatus,
+              statusReadUnconfirmed: current.tunnelStatusUnconfirmed,
+              smartRouting: current.smartRouting,
+              busy: current.operation.busy || current.tunnelMutationBlocked,
+              startInProgress: current.tunnelStartInProgress,
+              stopInProgress: current.tunnelStopInProgress,
+            );
+          },
+          onImport: chooseImportSource,
+          onOpenProfileDraft: () =>
+              controller.selectRoute(HomeRoute.advancedProfiles),
+          onStart: () => startTunnel(HomeRoute.home),
+          onOpenDiagnostics: () =>
+              controller.selectRoute(HomeRoute.advancedDiagnostics),
+          onRecheckTunnelStatus: () =>
+              controller.syncTunnelStatus(ensureFreshAfterActive: true),
+        ),
         stopInProgress: state.tunnelStopInProgress,
         failureResolutionInProgress: state.tunnelFailureResolutionInProgress,
-        onImport: () => pickFile(HomeRoute.home),
+        onImport: chooseImportSource,
+        onPickFirstProfileFile: () => pickFile(HomeRoute.home),
+        onImportSubscription: canUseProfileSources ? importSubscription : null,
+        onRestoreBackup: canUseProfileSources ? restoreBackup : null,
         onSelectProfile: controller.selectProfile,
-        onSelectPolicy: (policy) => controller.reviewAndSelectBuiltInPolicy(
-          policy,
-          confirmSelection: () => dialogs.confirmBuiltInPolicySelection(policy),
-        ),
         onOpenProfiles: () =>
             controller.selectRoute(HomeRoute.advancedProfiles),
+        onOpenActivity: onOpenRecentProblems ??
+            () => controller.selectRoute(HomeRoute.activity),
         onOpenDiagnostics: () =>
             controller.selectRoute(HomeRoute.advancedDiagnostics),
         onStart: () => startTunnel(HomeRoute.home),
         onStop: runTunnelSecondaryAction,
         onOpenSystemSettings: controller.openAppSettings,
         showQuickSettingsHint: state.showQuickSettingsHint,
-        onOpenQuickSettingsGuide: () async {
-          await showNetPilotSettingsSheet(
-            context,
-            appDiagnostics: state.hostDiagnostics?.app,
-          );
-          if (context.mounted) {
-            await controller.acknowledgeQuickSettingsHint();
-          }
-        },
+        onOpenQuickSettingsGuide: () => showNetPilotSettingsSheet(
+          context,
+          appDiagnostics: state.hostDiagnostics?.app,
+          openQuickSettingsGuide: true,
+          onQuickSettingsAcknowledged: controller.acknowledgeQuickSettingsHint,
+          onOpenDiagnostics: () =>
+              controller.selectRoute(HomeRoute.advancedDiagnostics),
+        ),
         onAcknowledgeQuickSettingsHint: controller.acknowledgeQuickSettingsHint,
         onRetryProfileHydration: () => controller.retryProfileHydration(),
         runtimeRefreshInProgress: state.runtimeRefreshInProgress,
@@ -99,9 +609,56 @@ class HomePagePresenter {
       );
     }
 
-    final route = state.route;
+    void openCustomPolicy() {
+      if (profile == null) return;
+      final owner = (profile.id, profile.contentSha256);
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (pageContext) => ListenableBuilder(
+          listenable: controller,
+          builder: (pageContext, _) =>
+              build(pageContext, customPolicyOwner: owner),
+        ),
+      ));
+    }
+
+    final route =
+        customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy;
     final advancedChild = switch (route) {
       HomeRoute.advancedProfiles => ConfigPage(
+          onViewNodeConnections: liveOwner == null || liveVersion == null
+              ? null
+              : openConfiguredNodeTraffic,
+          onOpenLocalDrafts: controller.dailyUseClient == null
+              ? null
+              : () {
+                  Navigator.of(context).push<void>(MaterialPageRoute(
+                      builder: (_) => ListenableBuilder(
+                          listenable: controller,
+                          builder: (_, __) => LocalDraftsPage(
+                              client: controller.dailyUseClient!,
+                              profiles: controller.state.workspace.profiles,
+                              connectionControlsBuilder: (context,
+                                      {required localOperationInProgress,
+                                      required compact}) =>
+                                  HomeConnectionControls(
+                                      controller: controller,
+                                      localOperationInProgress:
+                                          localOperationInProgress,
+                                      compact: compact)))));
+                },
+          onOpenRouting: () => controller.selectRoute(HomeRoute.advancedPolicy),
+          onOpenRules: () => controller.selectRoute(HomeRoute.advancedRules),
+          onMaintainProfile: controller.dailyUseClient == null
+              ? null
+              : () => openMaintenance(),
+          onRestoreBackup: controller.dailyUseClient == null
+              ? null
+              : () =>
+                  openMaintenance(creationSource: ProfileCreationSource.backup),
+          onImportSubscription: controller.dailyUseClient == null
+              ? null
+              : () => openMaintenance(
+                  creationSource: ProfileCreationSource.subscription),
           profile: profile,
           editorSnapshot: state.profileEditor,
           profileHydration: state.profileHydration,
@@ -124,14 +681,14 @@ class HomePagePresenter {
             editRule: dialogs.editRuleOverlay,
           ),
           onClearCacheSource: controller.clearDecisionCacheEntry,
-          onPickFile: () => pickFile(HomeRoute.advancedProfiles),
+          onPickFile: () => pickFile(HomeRoute.home),
           onLoadSample: enableDevelopmentSampleProfile
               ? controller.loadSampleProfile
               : null,
           onSave: () => state.profileEditor.canImportAsNew
               ? controller.importProfile(
                   confirmPreview: dialogs.confirmProfileImport,
-                  tabIndexAfterImport: HomeRoute.advancedProfiles.index,
+                  tabIndexAfterImport: HomeRoute.home.index,
                 )
               : controller.saveProfileChanges(
                   reviewImpact: (
@@ -152,16 +709,150 @@ class HomePagePresenter {
           profileEditorHasUnsavedChanges: state.profileEditor.hasUnsavedChanges,
           profileManagerTunnelStatus: state.tunnelStatus,
           onSelectProfile: controller.selectProfile,
+          onSwitchConnectedProfile: state.lifecycleState == 'resumed' &&
+                  state.tunnelReadWarning == null
+              ? (summary) => controller.switchConnectedProfile(summary,
+                  confirm: () => dialogs.confirmConnectedProfileSwitch(summary,
+                      profiles: workspace.profiles))
+              : null,
           onRenameProfile: (summary) => controller.renameProfile(
             summary,
             requestName: () => dialogs.requestProfileName(summary),
           ),
           onDeleteProfile: (summary) => controller.deleteProfile(
             summary,
-            confirmDelete: () => dialogs.confirmDeleteProfile(summary),
+            confirmDelete: () => dialogs.confirmDeleteProfile(summary,
+                profiles: workspace.profiles),
           ),
         ),
       HomeRoute.advancedPolicy || HomeRoute.advancedRules => RulesPage(
+          onOpenEnhancementLearning:
+              controller.enhancementTargetCache == null ||
+                      controller.targetOperations == null ||
+                      profile == null
+                  ? null
+                  : () {
+                      final owned = profile;
+                      Navigator.of(context).push<void>(MaterialPageRoute(
+                          builder: (_) => EnhancementTargetCachePageWidget(
+                              client: controller.enhancementTargetCache!,
+                              operations: controller.targetOperations!,
+                              profileId: owned.id,
+                              profileName: owned.sourceName,
+                              authority: controller,
+                              isCurrent: () =>
+                                  controller.state.workspace.profile?.id ==
+                                      owned.id &&
+                                  controller.state.workspace.profile
+                                          ?.contentSha256 ==
+                                      owned.contentSha256,
+                              connectionControlsBuilder: (context,
+                                      {required localOperationInProgress,
+                                      required compact}) =>
+                                  HomeConnectionControls(
+                                      controller: controller,
+                                      localOperationInProgress:
+                                          localOperationInProgress,
+                                      compact: compact))));
+                    },
+          onOpenEnhancementGrants: controller.enhancementGrants == null
+              ? null
+              : openEnhancementGrants,
+          onOpenCustomPolicy: openCustomPolicy,
+          policyOverviewBuilder: customPolicyOwner != null
+              ? null
+              : (context) {
+                  final zh = context.appLanguage == AppLanguage.zh;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(profile?.sourceName ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium),
+                      const SizedBox(height: 16),
+                      Text(zh
+                          ? '这里只调整策略参数与应用范围。增强授权请从配置的“规则与增强授权”管理；参数或预设不会授予改路权限。'
+                          : 'This page configures strategy parameters and app scope. Manage enhancement permissions under “Rules and enhancement” in Setup; parameters or presets do not grant rerouting permission.'),
+                      const SizedBox(height: 12),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: RoutingPolicyControl(
+                          profile: profile!,
+                          config: workspace.runtimeConfig,
+                          catalog: state.builtInPolicyCatalog,
+                          loading: state.policyCatalogLoading,
+                          error: state.policyCatalogError,
+                          smartRouting: state.smartRouting,
+                          busy: interactionsBlocked,
+                          refreshing: state.runtimeRefreshInProgress,
+                          tunnelStatus: state.tunnelStatus,
+                          onSelect: (policy) =>
+                              controller.reviewAndSelectBuiltInPolicy(
+                            policy,
+                            confirmSelection: () =>
+                                dialogs.confirmBuiltInPolicySelection(policy),
+                          ),
+                          onRefreshCatalog:
+                              controller.refreshBuiltInPolicyCatalog,
+                          onRefresh: () => controller.refreshRuntimeData(
+                              force: true, full: true),
+                          onOpenPolicy: openCustomPolicy,
+                          onReviewMigration: () =>
+                              controller.migrateAdaptiveRoutingPolicy(
+                            confirmPreview:
+                                dialogs.confirmAdaptiveRoutingMigration,
+                          ),
+                        ),
+                      ),
+                      if (controller.dailyUseClient case final client?) ...[
+                        const SizedBox(height: 16),
+                        Card(
+                          margin: EdgeInsets.zero,
+                          child: ListTile(
+                            key: const Key('routing-app-scope'),
+                            leading: const Icon(Icons.apps_outlined),
+                            title: Text(zh ? '应用分流' : 'Applications using VPN'),
+                            subtitle: Text(zh
+                                ? '选择纳入或绕过 VPN 的应用'
+                                : 'Choose which applications use or bypass the VPN'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: interactionsBlocked ||
+                                    state.profileEditor.hasUnsavedChanges
+                                ? null
+                                : () => Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) => AppVpnScopePage(
+                                          client: client,
+                                          profileId: profile.id,
+                                          onSaved: controller
+                                              .synchronizeProfileMaintenanceCommit,
+                                          connectionControlsBuilder: (context,
+                                                  {required localOperationInProgress,
+                                                  required compact}) =>
+                                              HomeConnectionControls(
+                                            controller: controller,
+                                            localOperationInProgress:
+                                                localOperationInProgress,
+                                            compact: compact,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+          persistentRepairs: controller.persistentRepairs,
+          targetOperations: controller.targetOperations,
+          connectionControlsBuilder: (context,
+                  {required localOperationInProgress, required compact}) =>
+              HomeConnectionControls(
+                  controller: controller,
+                  localOperationInProgress: localOperationInProgress,
+                  compact: compact),
           section: route == HomeRoute.advancedPolicy
               ? RuntimeConfigSection.policy
               : RuntimeConfigSection.rules,
@@ -195,6 +886,15 @@ class HomePagePresenter {
               controller.migrateAdaptiveRoutingPolicy(
             confirmPreview: dialogs.confirmAdaptiveRoutingMigration,
           ),
+          ruleDraftStore: controller.ruleDraftStore,
+          onContinueRepairDraft: (draft) {
+            Navigator.of(context).push<void>(MaterialPageRoute(
+                builder: (_) => targetPage(initialSearch: draft.target.value)));
+          },
+          onResumeRuleDraft: (draft) => controller.reviewAndAddRuleOverlay(
+            draft,
+            editRule: dialogs.createRuleOverlay,
+          ),
           onAddRule: controller.addRuleOverlay,
           onReviewAndAddRule: (draft) => controller.reviewAndAddRuleOverlay(
             draft,
@@ -223,7 +923,16 @@ class HomePagePresenter {
           onOpenBatterySettings: controller.openBatteryOptimizationSettings,
           onRetryProfileHydration: controller.retryProfileHydration,
         ),
+      HomeRoute.activity => targetPage(
+          browseStorage: activityBrowseStorage,
+          preferRecentProblems: preferRecentProblems,
+          spatialByDefault: spatialAccess,
+          onSpatialChanged: onSpatialAccessChanged),
       HomeRoute.advancedDiagnostics => DiagnosticsPage(
+          onOpenDnsDiagnostics:
+              controller.dnsDiagnosticsClient == null || profile == null
+                  ? null
+                  : openDnsDiagnostics,
           showReadiness: false,
           showTunnelActions: false,
           profile: profile,
@@ -251,7 +960,9 @@ class HomePagePresenter {
           onRefreshRuntimeData: () =>
               controller.refreshRuntimeData(force: true, full: true),
           onClearRuntimeDiagnostics: () => controller.clearRuntimeDiagnostics(
-            confirmClear: dialogs.confirmClearRuntimeDiagnostics,
+            confirmClear: () => dialogs.confirmClearRuntimeDiagnostics(
+              profileName: profile?.sourceName,
+            ),
           ),
           onReviewAndAddRule: (draft) => controller.reviewAndAddRuleOverlay(
             draft,
@@ -272,14 +983,85 @@ class HomePagePresenter {
       HomeRoute.home => throw StateError('home route escaped its presenter'),
     };
 
+    if (customPolicyOwner != null) {
+      final zh = context.appLanguage == AppLanguage.zh;
+      final currentOwner =
+          profile == null ? null : (profile.id, profile.contentSha256);
+      return ConnectionControlsScope(
+        controlsBuilder: (context,
+                {required localOperationInProgress, required compact}) =>
+            HomeConnectionControls(
+          controller: controller,
+          localOperationInProgress: localOperationInProgress,
+          compact: compact,
+        ),
+        child: Scaffold(
+          key: const Key('routing-custom-page'),
+          appBar: AppBar(title: Text(zh ? '高级自定义' : 'Advanced customization')),
+          bottomNavigationBar: HomeConnectionControls(
+            controller: controller,
+            localOperationInProgress: false,
+            compact: true,
+          ),
+          body: currentOwner != customPolicyOwner
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(zh
+                      ? '当前配置已变更。请返回后重新打开设置。'
+                      : 'The current configuration changed. Go back and reopen settings.'),
+                )
+              : Column(
+                  children: [
+                    if (controller.targetOperations != null)
+                      TargetOperationPendingCard(
+                        coordinator: controller.targetOperations!,
+                        compact: true,
+                        connectionControlsBuilder: (context,
+                                {required localOperationInProgress,
+                                required compact}) =>
+                            HomeConnectionControls(
+                                controller: controller,
+                                localOperationInProgress:
+                                    localOperationInProgress,
+                                compact: compact),
+                      ),
+                    if (state.operation.error != null ||
+                        state.operation.notice != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: StatusBanner(
+                            isError: state.operation.error != null,
+                            message: (state.operation.error ??
+                                    state.operation.notice)!
+                                .text(context.t),
+                          ),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Text(zh
+                          ? '已确认的更改会保存。返回不会撤销，修改预设会先审阅自定义策略。'
+                          : 'Confirmed changes are saved. Going back does not undo them. Editing a preset first opens the custom policy review.'),
+                    ),
+                    Expanded(child: advancedChild),
+                  ],
+                ),
+        ),
+      );
+    }
+
     return AdvancedWorkspace(
       route: route,
       profile: profile,
       tunnelStatus: state.tunnelStatus,
       busy: interactionsBlocked,
+      startInProgress: state.tunnelStartInProgress,
+      canCancelLocalTunnelStart: state.canCancelLocalTunnelStart,
+      statusReadUnconfirmed: state.tunnelStatusUnconfirmed,
       stopInProgress: state.tunnelStopInProgress,
       failureResolutionInProgress: state.tunnelFailureResolutionInProgress,
-      onSectionSelected: controller.selectAdvancedSection,
       onStartTunnel: () => startTunnel(route),
       onRunSecondaryTunnelAction: runTunnelSecondaryAction,
       child: advancedChild,

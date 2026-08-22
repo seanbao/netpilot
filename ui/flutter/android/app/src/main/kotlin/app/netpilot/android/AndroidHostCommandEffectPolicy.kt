@@ -4,6 +4,34 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import kotlin.math.max
 
+/**
+ * Memoizes only the pure digest of an exact immutable claim, never its validity or authority.
+ * Structural keys include every nested capability field. The bounded process cache also works
+ * across independently decoded Store rows; a hash-code collision cannot reuse another claim.
+ */
+internal class AndroidHostClaimFingerprintMemo(private val capacity: Int) {
+    init { require(capacity > 0) }
+
+    private val entries = object : LinkedHashMap<AndroidHostCommandEffectClaim, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<AndroidHostCommandEffectClaim, String>?,
+        ): Boolean = size > capacity
+    }
+
+    fun getOrCompute(
+        claim: AndroidHostCommandEffectClaim,
+        compute: (AndroidHostCommandEffectClaim) -> String,
+    ): String {
+        synchronized(entries) { entries[claim]?.let { return it } }
+        // Digest calculation stays outside the short cache monitor. Concurrent misses may
+        // calculate twice; both use the same pure function of the complete immutable key.
+        val calculated = compute(claim)
+        return synchronized(entries) {
+            entries[claim] ?: calculated.also { entries[claim] = it }
+        }
+    }
+}
+
 /** Pure CAS policy for the durable host-command effect outbox. */
 internal object AndroidHostCommandEffectPolicy {
     const val MAX_LEASE_MS = 5L * 60 * 1_000
@@ -527,23 +555,12 @@ internal object AndroidHostCommandEffectPolicy {
         validate(effect)
         requireActiveClaim(effect, proof, nowUnixMs)
         requireSupersededProcessBoundary(effect, proof, currentProcessEpoch)
+        if (proof.outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal) {
+            if (!proof.confirmsInterruptedStart()) fail("superseded native failure requires an interrupted user Start")
+            return settle(effect, proof, nowUnixMs)
+        }
         return when (effect.kind) {
-            AndroidHostCommandEffectKind.StartNativeTunnel -> {
-                if (proof.outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal) {
-                    return settle(effect, proof, nowUnixMs)
-                }
-                requireRuntimeLostProof(effect, proof)
-                val ready = effect.copy(
-                    state = AndroidHostCommandEffectState.Ready,
-                    leaseOwner = null,
-                    leaseUntilUnixMs = null,
-                    updatedUnixMs = nextTime(effect.updatedUnixMs, nowUnixMs),
-                    terminalUnixMs = null,
-                    detail = null,
-                    lastProof = proof.record(),
-                ).also(::validate)
-                settlement(effect, ready, proof.outcome)
-            }
+            AndroidHostCommandEffectKind.StartNativeTunnel,
             AndroidHostCommandEffectKind.ReloadNativeTunnel,
             AndroidHostCommandEffectKind.RollbackNativeTunnel,
             -> {
@@ -1357,7 +1374,10 @@ internal object AndroidHostCommandEffectPolicy {
     }
 
     /** Stable, storage-neutral digest of every claim capability dimension. */
-    fun claimFingerprint(claim: AndroidHostCommandEffectClaim): String {
+    fun claimFingerprint(claim: AndroidHostCommandEffectClaim): String =
+        CLAIM_FINGERPRINTS.getOrCompute(claim, ::calculateClaimFingerprint)
+
+    private fun calculateClaimFingerprint(claim: AndroidHostCommandEffectClaim): String {
         val canonical = buildString {
             field("android-host-effect-claim-v2")
             field(claim.effectID)
@@ -1488,7 +1508,8 @@ internal object AndroidHostCommandEffectPolicy {
         }
         when (proof.outcome) {
             AndroidHostCommandEffectProofOutcome.FailedTerminal -> if (
-                fence.receiptPhase != AndroidPlatformNativeRuntimeReceiptPhase.Failed
+                fence.receiptPhase != AndroidPlatformNativeRuntimeReceiptPhase.Failed &&
+                !proof.confirmsInterruptedStart()
             ) {
                 fail("terminal native failure does not carry a failed receipt fence")
             }
@@ -1593,6 +1614,7 @@ internal object AndroidHostCommandEffectPolicy {
     private fun fail(message: String): Nothing = throw AndroidHostCommandEffectPolicyException(message)
 
     private const val ZERO_NONCE = "00000000000000000000000000000000"
+    private val CLAIM_FINGERPRINTS = AndroidHostClaimFingerprintMemo(capacity = 512)
     private val CLAIM_DIGEST = object : ThreadLocal<MessageDigest>() {
         override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-256")
     }

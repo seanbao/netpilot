@@ -21,6 +21,10 @@ class RuntimeRefreshCoordinator {
   final RuntimeRefreshPeriodicTimerFactory _periodicTimerFactory;
 
   Timer? _periodicTimer;
+  void Function()? _onPeriodicRefresh;
+  bool _foreground = true;
+  bool _disposed = false;
+  int _periodicGeneration = 0;
   bool _inProgress = false;
   bool _activeFull = false;
   bool _fullUpgradePending = false;
@@ -34,7 +38,36 @@ class RuntimeRefreshCoordinator {
   bool get isPeriodicActive => _periodicTimer != null;
 
   void startPeriodic({required void Function() onRefresh}) {
-    _periodicTimer ??= _periodicTimerFactory(_refreshInterval, onRefresh);
+    if (_disposed) return;
+    _onPeriodicRefresh ??= onRefresh;
+    _syncPeriodicTimer();
+  }
+
+  void handleLifecycle(String state) {
+    if (_disposed) return;
+    _foreground = state == 'resumed';
+    _syncPeriodicTimer();
+  }
+
+  void _syncPeriodicTimer() {
+    if (!_foreground) {
+      _cancelPeriodicTimer();
+      return;
+    }
+    final onRefresh = _onPeriodicRefresh;
+    if (_periodicTimer != null || onRefresh == null) return;
+    final generation = ++_periodicGeneration;
+    _periodicTimer = _periodicTimerFactory(_refreshInterval, () {
+      if (!_disposed && _foreground && generation == _periodicGeneration) {
+        onRefresh();
+      }
+    });
+  }
+
+  void _cancelPeriodicTimer() {
+    _periodicGeneration++;
+    _periodicTimer?.cancel();
+    _periodicTimer = null;
   }
 
   RuntimeRefreshStartUpdate begin({
@@ -75,7 +108,8 @@ class RuntimeRefreshCoordinator {
   }
 
   void dispose() {
-    _periodicTimer?.cancel();
-    _periodicTimer = null;
+    _disposed = true;
+    _onPeriodicRefresh = null;
+    _cancelPeriodicTimer();
   }
 }

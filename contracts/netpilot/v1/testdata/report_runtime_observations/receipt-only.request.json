@@ -1,0 +1,50 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "reportRuntimeObservations": {
+      "evidenceBatchId": "batch-observation-0001",
+      "metricSampleLimit": 1,
+      "observationLimit": 1,
+      "observations": [
+        {
+          "createdUnixSeconds": "1735689599",
+          "destination": "example.com:443",
+          "host": "example.com",
+          "id": "connection-0001",
+          "observedUnixSeconds": "1735689600",
+          "profileId": "profile-home",
+          "state": "connected"
+        }
+      ],
+      "profileId": "profile-home",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "receiptOnly": true
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-runtime-observations-receipt-only",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

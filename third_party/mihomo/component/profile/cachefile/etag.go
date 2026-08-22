@@ -3,6 +3,7 @@ package cachefile
 import (
 	"time"
 
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/log"
 
@@ -25,14 +26,11 @@ func (c *CacheFile) SetETagWithHash(url string, etagWithHash EtagWithHash) {
 	if err != nil {
 		return // maybe panic is better
 	}
+	ruleauthority.ControlWriter.Lock()
+	defer ruleauthority.ControlWriter.Unlock()
 
 	err = c.DB.Batch(func(t *bbolt.Tx) error {
-		bucket, err := t.CreateBucketIfNotExists(bucketETag)
-		if err != nil {
-			return err
-		}
-
-		return bucket.Put([]byte(url), data)
+		return writeResourceEffectTx(t, bucketETag, []byte(url), data)
 	})
 	if err != nil {
 		log.Warnln("[CacheFile] write cache to %s failed: %s", c.DB.Path(), err.Error())

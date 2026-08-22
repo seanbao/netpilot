@@ -157,7 +157,7 @@ func TestApplyClashAPIOverlayValidationAndDisablement(t *testing.T) {
 func TestPrependRuntimeRulesControlFlowAndErrors(t *testing.T) {
 	t.Parallel()
 
-	t.Run("disabled learning keeps manual rules", func(t *testing.T) {
+	t.Run("disabled learning keeps fixed instructions and does not grant retained candidates", func(t *testing.T) {
 		t.Parallel()
 		out := map[string]any{"rules": []any{"MATCH,DIRECT"}}
 		fixedPath := model.PathRef{Type: "direct"}
@@ -184,17 +184,13 @@ func TestPrependRuntimeRulesControlFlowAndErrors(t *testing.T) {
 			t.Fatalf("prependRuntimeRules() error = %v", err)
 		}
 		wantRules := []any{
-			"DOMAIN,fixed.example,DIRECT",
-			"DOMAIN-SUFFIX,candidate.example,DIRECT",
 			"MATCH,DIRECT",
 		}
 		if !reflect.DeepEqual(out["rules"], wantRules) {
 			t.Fatalf("rules = %#v, want %#v", out["rules"], wantRules)
 		}
-		if len(applied) != 2 ||
-			applied[0].Source != "fixed_overlay" ||
-			applied[1].Source != "overlay_primary" {
-			t.Fatalf("applied = %#v, want only manual overlays", applied)
+		if len(applied) != 0 {
+			t.Fatalf("applied = %#v, fixed instructions belong to independent native post-match collection", applied)
 		}
 	})
 
@@ -234,9 +230,10 @@ func TestPrependRuntimeRulesControlFlowAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid primary candidate is attributed", func(t *testing.T) {
+	t.Run("retained invalid candidate does not become an executable primary", func(t *testing.T) {
 		t.Parallel()
-		_, err := prependRuntimeRules(map[string]any{}, &clash.Config{}, RuntimeOptions{
+		out := map[string]any{"rules": []any{"MATCH,DIRECT"}}
+		applied, err := prependRuntimeRules(out, &clash.Config{}, RuntimeOptions{
 			RuleOverlays: []model.RuleOverlay{{
 				ID:             "broken-primary",
 				Enabled:        true,
@@ -244,12 +241,12 @@ func TestPrependRuntimeRulesControlFlowAndErrors(t *testing.T) {
 				CandidatePaths: []model.PathRef{{Type: "unsupported"}},
 			}},
 		}, 100)
-		if err == nil || !strings.Contains(err.Error(), `runtime rule overlay_primary "broken-primary"`) {
-			t.Fatalf("prependRuntimeRules() error = %v, want attributed primary error", err)
+		if err != nil || len(applied) != 0 || !reflect.DeepEqual(out["rules"], []any{"MATCH,DIRECT"}) {
+			t.Fatalf("pending candidate changed native rules: %+v %v %+v", applied, err, out)
 		}
 	})
 
-	t.Run("first generated rule creates source sequence", func(t *testing.T) {
+	t.Run("fixed MATCH does not fabricate absent original rules", func(t *testing.T) {
 		t.Parallel()
 		out := map[string]any{}
 		path := model.PathRef{Type: "direct"}
@@ -264,7 +261,7 @@ func TestPrependRuntimeRulesControlFlowAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prependRuntimeRules() error = %v", err)
 		}
-		if !reflect.DeepEqual(out["rules"], []any{"MATCH,DIRECT"}) || len(applied) != 1 {
+		if len(out) != 0 || len(applied) != 0 {
 			t.Fatalf("prependRuntimeRules() applied=%#v out=%#v", applied, out)
 		}
 	})

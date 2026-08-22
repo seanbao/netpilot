@@ -16,6 +16,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	}
 
 	opt := applyProxyOptions(options...)
+	mapping, configurationSHA256 := routeNativeParseMapping(mapping, opt.ProviderName)
 	basicOption := outbound.BasicOption{
 		DialerForAPI: opt.DialerForAPI,
 		TunnelForAPI: opt.TunnelForAPI,
@@ -209,6 +210,19 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	if err != nil {
 		return nil, err
 	}
+	inspection := routeNativeParsedLeafInspection(proxy)
+	inspectionValidator := routeNativeLeafValidator(proxy)
+	inspection.ConfigurationSHA256 = configurationSHA256
+	acceptedBasic := basicOption
+	if decoder.Decode(mapping, &acceptedBasic) != nil {
+		inspection.Complete = false
+	} else if inspection.Direction == "proxy" {
+		inspection.DialerProxy = acceptedBasic.DialerProxy
+	}
+	if configurationSHA256 == "" || routeNativeOpaqueAPIConfiguration(proxy, acceptedBasic) ||
+		routeNativeDynamicCertificate(mapping, inspection.Kind) {
+		inspection.Complete = false
+	}
 
 	if muxMapping, muxExist := mapping["smux"].(map[string]any); muxExist {
 		muxOption := &outbound.SingMuxOption{}
@@ -221,11 +235,19 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			if err != nil {
 				return nil, err
 			}
+			// SingMux's concrete local implementation supports UDP even when its
+			// underlying leaf does not, unless only-tcp delegates that capability.
+			if !muxOption.OnlyTcp {
+				inspection.UDP = true
+			}
 		}
 	}
 
 	proxy = outbound.NewAutoCloseProxyAdapter(proxy)
-	return NewProxy(proxy), nil
+	wrapped := NewProxy(proxy)
+	wrapped.freezeRouteNativeNodeInspection(inspection)
+	wrapped.routeNodeValidator = inspectionValidator
+	return wrapped, nil
 }
 
 type proxyOption struct {

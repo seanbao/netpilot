@@ -147,7 +147,12 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
             // process-scoped epoch owns its original start time; a later caller clock is not a new
             // epoch and must not rewrite or rotate this serialization fence.
             current.copy(externalWitnessID = externalWitnessID)
-            return@guarded AndroidPlatformNativeRuntimeActivation(current, 0, changed = false)
+            return@guarded AndroidPlatformNativeRuntimeActivation(
+                current,
+                0,
+                changed = false,
+                previousState = current,
+            )
         }
         current?.let { state ->
             requireMonotonicTime(state.updatedUnixMs, nowUnixMs, "native process activation")
@@ -191,7 +196,12 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
         } else {
             updateExactState(current, next)
         }
-        AndroidPlatformNativeRuntimeActivation(next, tombstoned, changed = true)
+        AndroidPlatformNativeRuntimeActivation(
+            next,
+            tombstoned,
+            changed = true,
+            previousState = current,
+        )
     }
 
     fun attachService(
@@ -525,6 +535,7 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
                     claim = claim,
                     supersedingProcessEpoch = ownerFreeFence.processEpoch,
                     nowUnixMs = nowUnixMs,
+                    allowUnknown = true,
                 )
             }
             val sealedState = current.copy(
@@ -816,9 +827,7 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
 
     fun matchesFence(fence: AndroidPlatformNativeRuntimeCommitFence): Boolean =
         guarded("commit fence validation") {
-            val snapshot = readProof(fence.receiptKey) ?: return@guarded false
-            snapshot.commitFence == fence &&
-                snapshot.commitFence.fingerprint() == fence.fingerprint()
+            readProof(fence.receiptKey)?.matches(fence) == true
         }
 
     fun matchesDetachedFence(fence: AndroidPlatformNativeRuntimeDetachedFence): Boolean =
@@ -862,9 +871,8 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
     }
 
     private fun requireExactClaim(claim: AndroidHostCommandEffectClaim) {
-        val rows = AndroidPlatformStateAuthoritySqliteDataAccess(database).readRows()
+        val authority = AndroidPlatformStateAuthoritySqliteDataAccess(database).readAuthority()
             ?: invalid("native runtime receipt cannot bind an uninstalled Host authority")
-        val authority = AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
         val matches = authority.host.effectHistories.values.flatten().filter { effect ->
             effect.effectID == claim.effectID
         }
@@ -878,9 +886,8 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
         nowUnixMs: Long,
         allowActiveOwnerFreeStop: Boolean = false,
     ) {
-        val rows = AndroidPlatformStateAuthoritySqliteDataAccess(database).readRows()
+        val authority = AndroidPlatformStateAuthoritySqliteDataAccess(database).readAuthority()
             ?: invalid("native not-observed seal cannot bind an uninstalled Host authority")
-        val authority = AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
         val matches = authority.host.effectHistories.values.flatten().filter { effect ->
             effect.effectID == claim.effectID
         }
@@ -910,10 +917,10 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
         claim: AndroidHostCommandEffectClaim,
         supersedingProcessEpoch: AndroidPlatformNativeRuntimeProcessEpoch,
         nowUnixMs: Long,
+        allowUnknown: Boolean = false,
     ) {
-        val rows = AndroidPlatformStateAuthoritySqliteDataAccess(database).readRows()
+        val authority = AndroidPlatformStateAuthoritySqliteDataAccess(database).readAuthority()
             ?: invalid("superseded-process seal cannot bind an uninstalled Host authority")
-        val authority = AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
         val effect = authority.host.effectHistories.values
             .flatten()
             .singleOrNull { candidate -> candidate.effectID == claim.effectID }
@@ -925,9 +932,10 @@ internal class AndroidPlatformNativeRuntimeProofSqliteDataAccess(
         }
         if (
             !effect.matchesClaimShape(claim) ||
-            effect.state != AndroidHostCommandEffectState.Claimed ||
             effect.kind != AndroidHostCommandEffectKind.StopNativeTunnel ||
-            nowUnixMs >= requireNotNull(effect.leaseUntilUnixMs) ||
+            !(effect.state == AndroidHostCommandEffectState.Claimed &&
+                nowUnixMs < requireNotNull(effect.leaseUntilUnixMs) ||
+                allowUnknown && effect.state == AndroidHostCommandEffectState.Unknown) ||
             claimEpoch == supersedingProcessEpoch
         ) {
             invalid("superseded-process Stop claim is expired, stale, or structurally different")

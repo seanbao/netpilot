@@ -110,7 +110,7 @@ func modelProfileContentDescriptor(
 		ContentSHA256:    message.GetContentSha256(),
 	}
 	if descriptor.ContentSizeBytes == 0 ||
-		descriptor.ContentSizeBytes > appservice.MaxProfileContentBytes ||
+		descriptor.ContentSizeBytes > appservice.MaxProfileTransferBytes ||
 		!contentSHA256Pattern.MatchString(descriptor.ContentSHA256) {
 		return model.ProfileContentDescriptor{}, executionError{
 			code:    contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT,

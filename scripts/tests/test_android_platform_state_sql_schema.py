@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +17,8 @@ NATIVE_RUNTIME_SCHEMA = (
     ROOT
     / "ui/flutter/android/app/src/main/assets/android-platform-state-v2-native-runtime.sql"
 )
+HOST_GC_SCHEMA = ROOT / "ui/flutter/android/app/src/main/assets/android-platform-state-v12-host-gc.sql"
+
 class AndroidPlatformStateSqlSchemaTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -63,6 +66,67 @@ class AndroidPlatformStateSqlSchemaTest(unittest.TestCase):
     def install_native_runtime_schema(self) -> None:
         completed = self.execute(NATIVE_RUNTIME_SCHEMA.read_text(encoding="utf-8"))
         self.assertEqual(0, completed.returncode, completed.stderr)
+
+    def install_host_gc_schema(self) -> None:
+        completed = self.execute(HOST_GC_SCHEMA.read_text(encoding="utf-8"))
+        self.assertEqual(0, completed.returncode, completed.stderr)
+
+    def insert_gc_bound_fixture(self, db, generation: int, payload: bytes = b"{}") -> None:
+        # SQL bounds fixture only; not a real Authority transaction witness.
+        db.execute(
+            "INSERT INTO host_history_gc_witnesses(format_version,recorded_unix_ms,"
+            "retain_until_unix_ms,host_lineage_sha256,predecessor_generation,candidate_generation,"
+            "payload_bytes,payload_sha256,payload) VALUES(1,1000,604801000,?,?,?,?,?,?)",
+            ("a" * 64, generation, generation + 1, len(payload),
+             hashlib.sha256(payload).hexdigest(), payload),
+        )
+
+    def test_host_gc_asset_is_additive_and_keeps_every_original_sql_object(self) -> None:
+        self.install_native_runtime_schema()
+        with sqlite3.connect(self.database) as db:
+            before = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"))
+            rows = {name: db.execute('SELECT * FROM "' + name + '"').fetchall()
+                    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.install_host_gc_schema()
+        with sqlite3.connect(self.database) as db:
+            after = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"))
+            self.assertEqual({name: after[name] for name in before}, before)
+            for name, original in rows.items():
+                self.assertEqual(db.execute('SELECT * FROM "' + name + '"').fetchall(), original)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertIn("host_history_gc_witnesses", after)
+
+    def test_host_gc_rows_are_immutable_and_declared_window_cannot_change(self) -> None:
+        self.install_host_gc_schema()
+        with sqlite3.connect(self.database) as db:
+            self.insert_gc_bound_fixture(db, 1)
+            original = db.execute("SELECT * FROM host_history_gc_witnesses").fetchone()
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute("UPDATE host_history_gc_witnesses SET recorded_unix_ms=1001")
+            self.assertEqual(db.execute("SELECT * FROM host_history_gc_witnesses").fetchone(), original)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO host_history_gc_witnesses VALUES(2,1,1000,1001,?,2,3,2,?,?)",
+                           ("a" * 64, hashlib.sha256(b"{}").hexdigest(), b"{}"))
+
+    def test_host_gc_event_count_is_bounded_by_real_sql_trigger(self) -> None:
+        self.install_host_gc_schema()
+        with sqlite3.connect(self.database) as db:
+            for generation in range(1, 4097):
+                self.insert_gc_bound_fixture(db, generation)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "capacity"):
+                self.insert_gc_bound_fixture(db, 4097)
+            self.assertEqual(db.execute("SELECT count(*) FROM host_history_gc_witnesses").fetchone(), (4096,))
+
+    def test_host_gc_byte_limit_is_bounded_by_real_sql_trigger(self) -> None:
+        self.install_host_gc_schema()
+        with sqlite3.connect(self.database) as db:
+            payload = b"x" * 1048576
+            for generation in range(1, 9):
+                self.insert_gc_bound_fixture(db, generation, payload)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "capacity"):
+                self.insert_gc_bound_fixture(db, 9)
+            self.assertEqual(db.execute("SELECT sum(payload_bytes) FROM host_history_gc_witnesses").fetchone(), (8388608,))
 
     def test_internal_restore_operation_binds_command_effect_and_manifest(self) -> None:
         now = 1_700_000_000_000

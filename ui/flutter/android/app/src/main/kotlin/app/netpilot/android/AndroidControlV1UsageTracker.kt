@@ -18,6 +18,9 @@ internal data class AndroidControlV1UsageSnapshot(
     val lastFailureOrigin: ErrorOrigin?,
     val lastFailureMessage: String,
     val lastFailureViolations: Map<String, String>,
+    val verificationActionAttempts: Map<String, Long> = emptyMap(),
+    val mutationRefAttempts: Map<Operation, Long> = emptyMap(),
+    val targetIntentActionAttempts: Map<String, Long> = emptyMap(),
 )
 
 private data class AndroidControlV1FailureObservation(
@@ -36,6 +39,9 @@ private data class AndroidControlV1UsageState(
     val operationCounts: Map<Operation, Long> = emptyMap(),
     val failureCounts: Map<Operation, Long> = emptyMap(),
     val lastFailure: AndroidControlV1FailureObservation? = null,
+    val verificationActions: Map<String, Long> = emptyMap(),
+    val mutationRefs: Map<Operation, Long> = emptyMap(),
+    val intentActions: Map<String, Long> = emptyMap(),
 )
 
 /** Process observability and a connected-test seam for the real Dart -> Android channel. */
@@ -56,6 +62,24 @@ internal object AndroidControlV1UsageTracker : AndroidControlV1Observer {
         state.updateAndGet { current ->
             current.copy(attemptCounts = current.attemptCounts.incremented(operation))
         }
+    }
+
+    override fun observedAction(verificationAction: String?, hasMutationRef: Boolean, operation: Operation?) {
+        if (verificationAction == null && !hasMutationRef) return
+        require(verificationAction == null || verificationAction in setOf("BEGIN", "QUERY", "CANCEL", "CONTEXT", "ACTION_NOT_SET"))
+        state.updateAndGet { old -> old.copy(
+            verificationActions = if (verificationAction == null) old.verificationActions else old.verificationActions +
+                (verificationAction to ((old.verificationActions[verificationAction] ?: 0L) + 1L)),
+            mutationRefs = if (!hasMutationRef || operation == null) old.mutationRefs else old.mutationRefs.incremented(operation),
+        ) }
+    }
+
+    /** Fixed action enum names only; never retains the slot ID, value or request. */
+    fun targetIntentAction(action: String) {
+        require(action in setOf("READ", "CREATE", "DELETE", "ACTION_NOT_SET"))
+        if (action == "READ") return // Reads do not need a counter for the no-write proof.
+        state.updateAndGet { old -> old.copy(intentActions = old.intentActions +
+            (action to ((old.intentActions[action] ?: 0L) + 1L))) }
     }
 
     override fun executed(operation: Operation) {
@@ -95,6 +119,9 @@ internal object AndroidControlV1UsageTracker : AndroidControlV1Observer {
             lastFailureOrigin = failure?.origin,
             lastFailureMessage = failure?.message.orEmpty(),
             lastFailureViolations = failure?.violations.orEmpty(),
+            verificationActionAttempts = current.verificationActions,
+            mutationRefAttempts = current.mutationRefs,
+            targetIntentActionAttempts = current.intentActions,
         )
     }
 

@@ -101,7 +101,7 @@ func (m *Manager) Memory() uint64 {
 func (m *Manager) Snapshot() *Snapshot {
 	var connections []*TrackerInfo
 	m.Range(func(c Tracker) bool {
-		connections = append(connections, c.Info())
+		connections = append(connections, c.Info().snapshot(nil))
 		return true
 	})
 	return &Snapshot{
@@ -126,7 +126,7 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 	activeIDs := make(map[string]struct{})
 	m.connections.Range(func(id string, tracker Tracker) bool {
 		activeIDs[id] = struct{}{}
-		connections = append(connections, tracker.Info())
+		connections = append(connections, tracker.Info().snapshot(nil))
 		return true
 	})
 	cutoff := now.Add(-retention)
@@ -136,7 +136,7 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 			return true
 		}
 		if _, active := activeIDs[id]; !active {
-			connections = append(connections, closed.info)
+			connections = append(connections, closed.info.snapshot(nil))
 		}
 		return true
 	})
@@ -161,27 +161,11 @@ func (m *Manager) rememberClosed(id string, info *TrackerInfo, closedAt time.Tim
 	if id == "" || info == nil || closedAt.IsZero() {
 		return
 	}
-	metadata := info.Metadata
-	if metadata != nil {
-		metadata = metadata.Clone()
-	}
-	closedAtSnapshot := closedAt
 	// Freeze the terminal counters and metadata. Besides making the closure timestamp explicit to
 	// embedded snapshot consumers, this prevents a late writer from changing already-published
 	// terminal evidence after Leave won the tracker lifecycle.
-	terminal := &TrackerInfo{
-		UUID:          info.UUID,
-		Metadata:      metadata,
-		UploadTotal:   atomic.NewInt64(info.UploadTotal.Load()),
-		DownloadTotal: atomic.NewInt64(info.DownloadTotal.Load()),
-		Start:         info.Start,
-		ClosedAt:      &closedAtSnapshot,
-		Chain:         append(info.Chain[:0:0], info.Chain...),
-		ProviderChain: append(info.ProviderChain[:0:0], info.ProviderChain...),
-		Rule:          info.Rule,
-		RulePayload:   info.RulePayload,
-	}
-	m.recentlyClosed.Store(id, recentlyClosedTracker{info: terminal, closedAt: closedAt})
+	terminal := info.snapshot(&closedAt)
+	m.recentlyClosed.Store(id, recentlyClosedTracker{info: terminal, closedAt: *terminal.ClosedAt})
 }
 
 func (m *Manager) pruneRecentlyClosed(now time.Time) {

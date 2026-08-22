@@ -1,0 +1,86 @@
+{
+  "actual_body_sha256": "3270d32b10de7a4bdcd2a817af164a697ea716597a0dc5498911fbe999e2c342",
+  "actual_fast_connections": 0,
+  "actual_fast_requests": 0,
+  "actual_slow_connections": 4,
+  "actual_slow_requests": 4,
+  "current_at_page_group_record_id": "egr1:1115576a47db531ce0479cb4d1948c1e",
+  "files": [
+    {
+      "bytes": 200,
+      "name": "page-first.request.pb",
+      "sha256": "cbb28ef7102304830744371c1853ca060c06aba2584b969659c0bdaf336c064b"
+    },
+    {
+      "bytes": 2645,
+      "name": "page-first.response.pb",
+      "sha256": "39badc4270d395455ce432a4f8d4998ca28a8a809453fcf475666be32216a31d"
+    },
+    {
+      "bytes": 3492,
+      "name": "page-next.response.pb",
+      "sha256": "0fb5da9c07325b57790d3dabbaac421d2bf6e7af79a6b6e9b01d7af3722972cb"
+    },
+    {
+      "bytes": 157,
+      "name": "page-next.request.pb",
+      "sha256": "ea20ac269cbbe5db108250caafb995c0c52500725d120cf2450be64e454e46c2"
+    },
+    {
+      "bytes": 444,
+      "name": "clear.response.pb",
+      "sha256": "e23995bda5d3383d872933a93da8085265b8b1f6bded04db6655adfc65f9e4a9"
+    },
+    {
+      "bytes": 387,
+      "name": "clear.request.pb",
+      "sha256": "764fea228a4ffa61dff1839f35fc2f1aaf3ec7853555403036b77b1170f4a94c"
+    },
+    {
+      "bytes": 169,
+      "name": "page-next-after-clear.request.pb",
+      "sha256": "30886400b5e919c01ddb794dbdf375e1390167af4cfbd5e8a8f58e1e1cb87ffa"
+    },
+    {
+      "bytes": 3504,
+      "name": "page-next-after-clear.response.pb",
+      "sha256": "7153207c3eda7e88552952f09794b03f5cd79ea7484685d629823ab57c567331"
+    },
+    {
+      "bytes": 207,
+      "name": "empty-after-clear.request.pb",
+      "sha256": "866ae087358fcb4651800e349faaf2adf76b1843074d01f6003d9e41b1081b9b"
+    },
+    {
+      "bytes": 561,
+      "name": "empty-after-clear.response.pb",
+      "sha256": "0907a320c320b5a69c13b76c492cd18e8adc42fa5a670c65fa53cc13ae29749b"
+    },
+    {
+      "bytes": 208,
+      "name": "ordinary-dial.request.pb",
+      "sha256": "49cadc51c0028ca89d7c656dd00c747c5163e752217077843c2ea29d1d997e1c"
+    },
+    {
+      "bytes": 3055,
+      "name": "ordinary-dial.response.pb",
+      "sha256": "88ace8a7b7cb5d4cd39854e40e9626ed5296e13bb448a5ed9b092182b40a8950"
+    }
+  ],
+  "ordinary_profile_id": "profile_adf9f25650b76a36837ea51558260a4d",
+  "original_trial": {
+    "IdentitySHA256": "sha256:595d8c26f6da45557fd24bfdd6ca04fa6be36bcd85a679ddc92d5a0b1a41f031",
+    "BaselineIdentity": "rn1:b73f7aa0db264983b2da3106af11f031/rn1:dd2ed266b3fd4084863074ab287f0355",
+    "CandidateIdentity": "rn1:b73f7aa0db264983b2da3106af11f031/rn1:e9b7dc1163b14db1bfcadc8e6573925a",
+    "IssuedAtUnixMS": 1791367245613,
+    "ValidUntilUnixMS": 1791367305613,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "pairs": 6,
+  "retired_rule_record_id": "egr1:45b241af43e72db01ef8f880462ba6d1",
+  "schema": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "scope": "Actual public independent Rule/Group grants and original Native sockets/Core opaque trial, one ordinary private source batch, actual frozen scope-unit OP162 pages and clear. No synthetic Current/offset/legacy observation permissions. Host TUN/closed origin fixture; not two-direction stop/19 repeated bodies/JNI/Android/effect/whole Goal.",
+  "scope_profile_id": "profile_c6c0dc46596598fdf85d537d298b808b"
+}

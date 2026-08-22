@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/design/connection_choice_field.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/rules/path_order_editor.dart';
@@ -44,14 +45,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text(t.ruleReviewExpiredInEditor), findsOneWidget);
-      expect(find.widgetWithText(TextButton, t.cancel).hitTestable(),
-          findsOneWidget);
+      expect(find.byTooltip(t.cancel).hitTestable(), findsOneWidget);
       final field = find.byType(TextField).first;
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
       await tester.enterText(field, 'copy.example.com');
       expect(find.text('copy.example.com'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, t.cancel));
+      await tester.tap(find.byTooltip(t.cancel));
       await tester.pumpAndSettle();
       expect(find.byType(RuleOverlayDialog), findsNothing);
       expect(tester.takeException(), isNull);
@@ -145,6 +145,23 @@ void main() {
     expect(find.widgetWithText(ActionChip, 'Node-1'), findsNothing);
   });
 
+  testWidgets(
+      'removing a path makes a catalogue tail outlet selectable at capacity',
+      (tester) async {
+    final paths = List.generate(runtimePolicyPathLimit + 1,
+        (i) => PathRefView(type: 'node', name: 'Node-$i'));
+    Future<void> show(int selected) => tester.pumpWidget(_wrap(PathOrderEditor(
+        paths: paths,
+        selectedPaths: paths.take(selected).toList(),
+        enabled: true,
+        onChanged: (_) {})));
+    final tail = find.widgetWithText(ActionChip, paths.last.name);
+    await show(runtimePolicyPathLimit);
+    expect(tester.widget<ActionChip>(tail).onPressed, isNull);
+    await show(runtimePolicyPathLimit - 1);
+    expect(tester.widget<ActionChip>(tail).onPressed, isNotNull);
+  });
+
   testWidgets('RuleOverlayDialog validates and returns candidate rule',
       (tester) async {
     final paths = _paths();
@@ -220,6 +237,7 @@ void main() {
                     submitLabel: '保存规则',
                     draft: RuleOverlayDraft(
                       id: 'rule-1',
+                      name: 'Keep my rule name',
                       enabled: false,
                       kind: 'DOMAIN-SUFFIX',
                       value: 'example.com',
@@ -250,6 +268,7 @@ void main() {
 
     expect(result, isNotNull);
     expect(result!.id, 'rule-1');
+    expect(result!.name, 'Keep my rule name');
     expect(result!.enabled, isFalse);
     expect(result!.kind, 'DOMAIN-SUFFIX');
     expect(result!.value, 'example.com');
@@ -278,11 +297,12 @@ void main() {
           ),
           availablePaths: _paths(),
         ),
+        scrollable: false,
       ),
     );
     await tester.pumpAndSettle();
 
-    final kind = find.byType(DropdownButtonFormField<String>).first;
+    final kind = find.byType(ConnectionChoiceField<String>).first;
     final value = find.byType(TextField);
     expect(kind, findsOneWidget);
     expect(value, findsOneWidget);
@@ -293,7 +313,7 @@ void main() {
   });
 }
 
-Widget _wrap(Widget child) {
+Widget _wrap(Widget child, {bool scrollable = true}) {
   return AppStringsScope(
     language: AppLanguage.zh,
     onLanguageChanged: (_) {},
@@ -302,7 +322,7 @@ Widget _wrap(Widget child) {
         body: SizedBox(
           width: 900,
           height: 1200,
-          child: SingleChildScrollView(child: child),
+          child: scrollable ? SingleChildScrollView(child: child) : child,
         ),
       ),
     ),

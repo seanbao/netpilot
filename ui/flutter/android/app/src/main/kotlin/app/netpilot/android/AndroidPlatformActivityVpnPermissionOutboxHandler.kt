@@ -167,6 +167,12 @@ internal class AndroidPlatformActivityVpnPermissionAttachment internal construct
     ): AndroidPlatformActivityVpnPermissionCallbackResult =
         owner.captureCallback(generation, requestCode, granted)
 
+    internal fun captureExactCallback(
+        request: AndroidActivityVpnPermissionLaunchRequest,
+        granted: Boolean,
+    ): AndroidPlatformActivityVpnPermissionCallbackResult =
+        owner.captureExactCallback(generation, request, granted)
+
     /**
      * Captures an observed grant only for this attachment's exact active durable request.
      *
@@ -184,6 +190,14 @@ internal class AndroidPlatformActivityVpnPermissionAttachment internal construct
      */
     fun capturePendingCallback(): AndroidPlatformActivityVpnPermissionCallbackResult? =
         owner.capturePendingCallback(generation)
+
+    internal fun isCurrent(): Boolean = owner.isCurrent(generation)
+
+    internal fun belongsTo(registry: AndroidPlatformActivityVpnPermissionAttachmentRegistry): Boolean =
+        owner === registry
+
+    internal fun wakeOnPendingCallback(wake: () -> Unit): Boolean =
+        owner.wakeOnPendingCallback(generation, wake)
 
     fun detach(): Boolean = owner.detach(generation)
 }
@@ -242,15 +256,52 @@ internal class AndroidPlatformActivityVpnPermissionAttachmentRegistry(
      */
     fun stageAttachment(
         launcher: AndroidActivityVpnPermissionLauncher,
+        launchEligible: () -> Boolean = { true },
     ): AndroidPlatformActivityVpnPermissionAttachment = synchronized(lock) {
         requirePublishedLocked()
+        newAttachment(launcher, launchEligible)
+    }
+
+    /** An existing foreground Activity may obtain a new capability, never revive its old one. */
+    internal fun restageForegroundAttachment(
+        previous: AndroidPlatformActivityVpnPermissionAttachment,
+        launcher: AndroidActivityVpnPermissionLauncher,
+        launchEligible: () -> Boolean,
+    ): AndroidPlatformActivityVpnPermissionAttachment? = synchronized(lock) {
+        requirePublishedLocked()
+        if (!previous.belongsTo(this) || !launchEligible()) return@synchronized null
+        val current = attachment
+        if (current?.generation == previous.generation || current?.launchEligible?.invoke() == true) {
+            return@synchronized null
+        }
+        newAttachment(launcher, launchEligible)
+    }
+
+    private fun newAttachment(
+        launcher: AndroidActivityVpnPermissionLauncher,
+        launchEligible: () -> Boolean,
+    ): AndroidPlatformActivityVpnPermissionAttachment {
         if (nextAttachmentGeneration == Long.MAX_VALUE) {
             fail("VPN permission Activity attachment generation is exhausted")
         }
         val generation = nextAttachmentGeneration + 1
         nextAttachmentGeneration = generation
-        attachment = AttachedLauncher(generation, launcher, active = false)
-        AndroidPlatformActivityVpnPermissionAttachment(this, generation)
+        attachment?.let(callbackMailbox::clearWakeOwner)
+        attachment = AttachedLauncher(generation, launcher, active = false, launchEligible = launchEligible)
+        return AndroidPlatformActivityVpnPermissionAttachment(this, generation)
+    }
+
+    internal fun isCurrent(generation: Long): Boolean = synchronized(lock) {
+        publicationState == RegistryPublicationState.Published && attachment?.generation == generation
+    }
+
+    internal fun wakeOnPendingCallback(generation: Long, wake: () -> Unit): Boolean {
+        val pending = synchronized(lock) {
+            val current = attachment?.takeIf { it.generation == generation } ?: return false
+            callbackMailbox.setWakeOwner(current, wake)
+        }
+        if (pending) wake()
+        return true
     }
 
     internal fun isReady(): Boolean = synchronized(lock) {
@@ -453,6 +504,13 @@ internal class AndroidPlatformActivityVpnPermissionAttachmentRegistry(
             expectedRequest = null,
         )
 
+    internal fun captureExactCallback(
+        generation: Long,
+        request: AndroidActivityVpnPermissionLaunchRequest,
+        granted: Boolean,
+    ): AndroidPlatformActivityVpnPermissionCallbackResult =
+        captureCallback(generation, request.requestCode, granted, expectedRequest = request)
+
     internal fun captureObservedPermission(
         generation: Long,
         request: AndroidActivityVpnPermissionLaunchRequest,
@@ -563,6 +621,7 @@ internal class AndroidPlatformActivityVpnPermissionAttachmentRegistry(
         if (attachment?.generation != generation) {
             false
         } else {
+            attachment?.let(callbackMailbox::clearWakeOwner)
             attachment = null
             true
         }
@@ -603,6 +662,7 @@ internal class AndroidPlatformActivityVpnPermissionAttachmentRegistry(
             }
             val retainedRequest = active?.request
             publicationState = RegistryPublicationState.Aborted
+            attachment?.let(callbackMailbox::clearWakeOwner)
             attachment = null
             active = null
             completed = null
@@ -826,6 +886,7 @@ internal class AndroidPlatformActivityVpnPermissionAttachmentRegistry(
         val generation: Long,
         val launcher: AndroidActivityVpnPermissionLauncher,
         var active: Boolean,
+        val launchEligible: () -> Boolean,
     )
 
     private data class LaunchInvocation(

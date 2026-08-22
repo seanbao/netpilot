@@ -22,16 +22,18 @@ type Tracker interface {
 }
 
 type TrackerInfo struct {
-	UUID          uuid.UUID    `json:"id"`
-	Metadata      *C.Metadata  `json:"metadata"`
-	UploadTotal   atomic.Int64 `json:"upload"`
-	DownloadTotal atomic.Int64 `json:"download"`
-	Start         time.Time    `json:"start"`
-	ClosedAt      *time.Time   `json:"closedAt,omitempty"`
-	Chain         C.Chain      `json:"chains"`
-	ProviderChain C.Chain      `json:"providerChains"`
-	Rule          string       `json:"rule"`
-	RulePayload   string       `json:"rulePayload"`
+	UUID            uuid.UUID        `json:"id"`
+	Metadata        *C.Metadata      `json:"metadata"`
+	UploadTotal     atomic.Int64     `json:"upload"`
+	DownloadTotal   atomic.Int64     `json:"download"`
+	Start           time.Time        `json:"start"`
+	ClosedAt        *time.Time       `json:"closedAt,omitempty"`
+	Chain           C.Chain          `json:"chains"`
+	ProviderChain   C.Chain          `json:"providerChains"`
+	Rule            string           `json:"rule"`
+	RulePayload     string           `json:"rulePayload"`
+	TransferWindows []TransferWindow `json:"transferWindows,omitempty"`
+	transfer        *transferSampler
 }
 
 type tcpTracker struct {
@@ -126,9 +128,9 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 		TrackerInfo: &TrackerInfo{
 			UUID:          utils.NewUUIDV4(),
 			Start:         time.Now(),
-			Metadata:      metadata,
-			Chain:         conn.Chains(),
-			ProviderChain: conn.ProviderChains(),
+			Metadata:      cloneTrackerMetadata(metadata),
+			Chain:         append(C.Chain(nil), conn.Chains()...),
+			ProviderChain: append(C.Chain(nil), conn.ProviderChains()...),
 			Rule:          "",
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
@@ -150,6 +152,7 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 		t.TrackerInfo.RulePayload = rule.Payload()
 	}
 
+	t.transfer = newTransferSampler(t.Start, uploadTotal, downloadTotal)
 	manager.Join(t)
 	return t
 }
@@ -218,9 +221,9 @@ func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 		TrackerInfo: &TrackerInfo{
 			UUID:          utils.NewUUIDV4(),
 			Start:         time.Now(),
-			Metadata:      metadata,
-			Chain:         conn.Chains(),
-			ProviderChain: conn.ProviderChains(),
+			Metadata:      cloneTrackerMetadata(metadata),
+			Chain:         append(C.Chain(nil), conn.Chains()...),
+			ProviderChain: append(C.Chain(nil), conn.ProviderChains()...),
 			Rule:          "",
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
@@ -242,6 +245,7 @@ func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 		ut.TrackerInfo.RulePayload = rule.Payload()
 	}
 
+	ut.transfer = newTransferSampler(ut.Start, uploadTotal, downloadTotal)
 	manager.Join(ut)
 	return ut
 }

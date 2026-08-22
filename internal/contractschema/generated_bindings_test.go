@@ -1,6 +1,8 @@
 package contractschema
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	contractv1 "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
@@ -8,8 +10,61 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
+func TestGoBindingsPreserveCatalogOnlyStatusWithoutGlobalPath(t *testing.T) {
+	installed, empty := true, false
+	const catalog = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	for _, tc := range []struct {
+		name   string
+		status *contractv1.AdaptiveRoutePlanStatus
+	}{
+		{name: "owner_unobserved"},
+		{name: "observed_no_snapshot", status: &contractv1.AdaptiveRoutePlanStatus{Installed: &empty}},
+		{name: "catalog_templates_targets_overlays", status: &contractv1.AdaptiveRoutePlanStatus{
+			Installed: &installed, DefaultEntryAbsent: true, CatalogIdentitySha256: catalog,
+			PlanCount: 6, TemplateCount: 2, TargetPlanCount: 3, OverlayPlanCount: 1,
+		}},
+		// An all-REJECT catalog is an installed snapshot with no executable
+		// plan. Its explicit default absence must survive zero-value omission.
+		{name: "catalog_reject_only", status: &contractv1.AdaptiveRoutePlanStatus{
+			Installed: &installed, DefaultEntryAbsent: true, CatalogIdentitySha256: catalog,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := &contractv1.RuntimeMonitorStatus{AdaptiveRoutePlan: tc.status}
+			wire, err := proto.Marshal(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded contractv1.RuntimeMonitorStatus
+			if err := proto.Unmarshal(wire, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			got := decoded.GetAdaptiveRoutePlan()
+			if tc.status == nil {
+				if got != nil {
+					t.Fatal("unobserved owner became an observed empty snapshot")
+				}
+				return
+			}
+			if got == nil || got.Installed == nil || got.GetInstalled() != tc.status.GetInstalled() {
+				t.Fatalf("observed installed state lost optional presence: %v", got)
+			}
+			if got.GetPrimary() != nil || got.GetSecondary() != nil {
+				t.Fatal("catalog-only status fabricated a global path")
+			}
+			if got.GetDefaultEntryAbsent() != tc.status.GetDefaultEntryAbsent() || got.GetCatalogIdentitySha256() != tc.status.GetCatalogIdentitySha256() {
+				t.Fatalf("catalog identity/default-absence meaning lost: %v", got)
+			}
+			if got.GetTemplateCount() != tc.status.GetTemplateCount() || got.GetTargetPlanCount() != tc.status.GetTargetPlanCount() || got.GetOverlayPlanCount() != tc.status.GetOverlayPlanCount() || got.GetPlanCount() != tc.status.GetPlanCount() {
+				t.Fatalf("independent catalog plan populations changed: %v", got)
+			}
+		})
+	}
+}
+
 func TestGoBindingsPreserveFingerprintPresenceEnumAndOneof(t *testing.T) {
-	const expectedFingerprint = "sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f"
+	descriptorHash := sha256.Sum256(readFile(t, schemaRoot+"/schema.pb"))
+	expectedFingerprint := "sha256:" + hex.EncodeToString(descriptorHash[:])
 	if contractv1.SchemaFingerprint != expectedFingerprint {
 		t.Fatalf("generated schema fingerprint = %q, want %q", contractv1.SchemaFingerprint, expectedFingerprint)
 	}
@@ -513,10 +568,13 @@ func TestGoBindingsPreserveFingerprintPresenceEnumAndOneof(t *testing.T) {
 
 func TestGoBindingsPreserveRuntimeEvidenceAndPlanningPresence(t *testing.T) {
 	for operation, want := range map[contractv1.Operation]protoreflect.EnumNumber{
-		contractv1.Operation_OPERATION_REPORT_METRIC_SAMPLES:       117,
-		contractv1.Operation_OPERATION_REPORT_RUNTIME_OBSERVATIONS: 118,
-		contractv1.Operation_OPERATION_PLAN_RUNTIME_PATHS:          123,
-		contractv1.Operation_OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT:   133,
+		contractv1.Operation_OPERATION_REPORT_METRIC_SAMPLES:          117,
+		contractv1.Operation_OPERATION_REPORT_RUNTIME_OBSERVATIONS:    118,
+		contractv1.Operation_OPERATION_PLAN_RUNTIME_PATHS:             123,
+		contractv1.Operation_OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT:      133,
+		contractv1.Operation_OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE: 141,
+		contractv1.Operation_OPERATION_READ_RUNTIME_TARGET_EVIDENCE:   142,
+		contractv1.Operation_OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE:  143,
 	} {
 		if got := operation.Number(); got != want {
 			t.Fatalf("%s number = %d, want %d", operation, got, want)

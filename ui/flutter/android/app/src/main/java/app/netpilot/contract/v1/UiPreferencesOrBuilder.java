@@ -69,4 +69,36 @@ public interface UiPreferencesOrBuilder extends
    * @return The quickSettingsHintAcknowledged.
    */
   boolean getQuickSettingsHintAcknowledged();
+
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return Whether the profileIntroductionSha256 field is set.
+   */
+  boolean hasProfileIntroductionSha256();
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The profileIntroductionSha256.
+   */
+  java.lang.String getProfileIntroductionSha256();
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The bytes for profileIntroductionSha256.
+   */
+  com.google.protobuf.ByteString
+      getProfileIntroductionSha256Bytes();
 }

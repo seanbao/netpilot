@@ -1,4 +1,5 @@
 import '../bridge/models.dart';
+import 'rule_draft_store.dart';
 import 'runtime_mutation_action_coordinator.dart';
 import 'runtime_rule_command_coordinator.dart';
 
@@ -13,29 +14,32 @@ typedef RuntimeRuleEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayView rule,
   List<PathRefView> availablePaths, {
   required bool Function() isCurrent,
+  RuleDraftSession? draftSession,
 });
 typedef RuntimeRuleDraftEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayDraft draft,
   List<PathRefView> availablePaths, {
   required bool Function() isCurrent,
+  RuleDraftSession? draftSession,
 });
 
-/// Exact runtime snapshot authorized by one asynchronous user interaction.
-///
-/// A confirmation or editor result is valid only while both the active
-/// profile and the Core state version still identify this snapshot.
+/// Core configuration authority for one asynchronous user interaction.
+/// Legacy Hosts without a configuration revision retain the exact state fence.
 final class RuntimeRuleInteractionOwner {
   const RuntimeRuleInteractionOwner._({
     required this.profileId,
     required this.stateVersion,
+    required this.configurationRevision,
   });
 
   final String profileId;
   final CoreStateVersionView stateVersion;
+  final String configurationRevision;
 
   static RuntimeRuleInteractionOwner? capture({
     required ProfileView? profile,
     required RuntimeConfigView? runtimeConfig,
+    bool useConfigurationRevision = false,
   }) {
     if (profile == null ||
         profile.id.isEmpty ||
@@ -46,6 +50,8 @@ final class RuntimeRuleInteractionOwner {
     return RuntimeRuleInteractionOwner._(
       profileId: profile.id,
       stateVersion: runtimeConfig.stateVersion,
+      configurationRevision:
+          useConfigurationRevision ? runtimeConfig.configurationRevision : '',
     );
   }
 
@@ -55,7 +61,9 @@ final class RuntimeRuleInteractionOwner {
   }) {
     return profile?.id == profileId &&
         runtimeConfig?.profileId == profileId &&
-        runtimeConfig?.stateVersion == stateVersion;
+        (configurationRevision.isNotEmpty
+            ? runtimeConfig?.configurationRevision == configurationRevision
+            : runtimeConfig?.stateVersion == stateVersion);
   }
 }
 
@@ -95,6 +103,8 @@ class RuntimeRuleActionCoordinator {
     required RuntimeRuleActiveChecker isActive,
     required RuntimeRuleEditor editRule,
     void Function()? onExpired,
+    RuleDraftStore? draftStore,
+    void Function()? onDraftCleanupError,
     required RuntimeRuleCommandCoordinator commands,
     required RuntimeRuleMutationSaver saveMutation,
   }) async {
@@ -105,20 +115,30 @@ class RuntimeRuleActionCoordinator {
     final owner = RuntimeRuleInteractionOwner.capture(
       profile: currentProfile(),
       runtimeConfig: runtimeConfig,
+      useConfigurationRevision: true,
     );
     if (owner == null) {
       return;
     }
+    final draftSession = _draftSession(
+      store: draftStore,
+      ruleId: rule.id,
+      currentProfile: currentProfile,
+      currentRuntimeConfig: currentRuntimeConfig,
+      isActive: isActive,
+    );
     bool isCurrent() =>
         isActive() &&
-        owner.matches(
-          profile: currentProfile(),
-          runtimeConfig: currentRuntimeConfig(),
-        );
+        (draftSession?.isCurrent ??
+            owner.matches(
+              profile: currentProfile(),
+              runtimeConfig: currentRuntimeConfig(),
+            ));
     final edited = await editRule(
       rule,
       runtimeConfig.availablePaths,
       isCurrent: isCurrent,
+      draftSession: draftSession,
     );
     if (edited == null || !isActive()) {
       return;
@@ -129,8 +149,13 @@ class RuntimeRuleActionCoordinator {
       onExpired?.call();
       return;
     }
-    await addRuleOverlay(
-      draft: edited,
+    await _saveReviewedDraft(
+      draft: edited.copyWithConfigurationRevision(
+        draftSession?.reviewedBaseline.configurationRevision ??
+            owner.configurationRevision,
+      ),
+      session: draftSession,
+      onDraftCleanupError: onDraftCleanupError,
       commands: commands,
       saveMutation: saveMutation,
     );
@@ -143,6 +168,8 @@ class RuntimeRuleActionCoordinator {
     required RuntimeRuleActiveChecker isActive,
     required RuntimeRuleDraftEditor editRule,
     void Function()? onExpired,
+    RuleDraftStore? draftStore,
+    void Function()? onDraftCleanupError,
     required RuntimeRuleCommandCoordinator commands,
     required RuntimeRuleMutationSaver saveMutation,
   }) async {
@@ -153,20 +180,30 @@ class RuntimeRuleActionCoordinator {
     final owner = RuntimeRuleInteractionOwner.capture(
       profile: currentProfile(),
       runtimeConfig: runtimeConfig,
+      useConfigurationRevision: true,
     );
     if (owner == null) {
       return;
     }
+    final draftSession = _draftSession(
+      store: draftStore,
+      ruleId: draft.id,
+      currentProfile: currentProfile,
+      currentRuntimeConfig: currentRuntimeConfig,
+      isActive: isActive,
+    );
     bool isCurrent() =>
         isActive() &&
-        owner.matches(
-          profile: currentProfile(),
-          runtimeConfig: currentRuntimeConfig(),
-        );
+        (draftSession?.isCurrent ??
+            owner.matches(
+              profile: currentProfile(),
+              runtimeConfig: currentRuntimeConfig(),
+            ));
     final edited = await editRule(
       draft,
       runtimeConfig.availablePaths,
       isCurrent: isCurrent,
+      draftSession: draftSession,
     );
     if (edited == null || !isActive()) {
       return;
@@ -177,11 +214,86 @@ class RuntimeRuleActionCoordinator {
       onExpired?.call();
       return;
     }
-    await addRuleOverlay(
-      draft: edited,
+    await _saveReviewedDraft(
+      draft: edited.copyWithConfigurationRevision(
+        draftSession?.reviewedBaseline.configurationRevision ??
+            owner.configurationRevision,
+      ),
+      session: draftSession,
+      onDraftCleanupError: onDraftCleanupError,
       commands: commands,
       saveMutation: saveMutation,
     );
+  }
+
+  RuleDraftSession? _draftSession({
+    required RuleDraftStore? store,
+    required String ruleId,
+    required RuntimeRuleProfileProvider currentProfile,
+    required RuntimeRuleConfigProvider currentRuntimeConfig,
+    required RuntimeRuleActiveChecker isActive,
+  }) {
+    RuleDraftBaseline? current() {
+      final profile = currentProfile();
+      final config = currentRuntimeConfig();
+      if (!isActive() ||
+          profile == null ||
+          config == null ||
+          profile.id != config.profileId ||
+          config.configurationRevision.isEmpty) {
+        return null;
+      }
+      RuleOverlayDraft? original;
+      for (final rule in config.ruleOverlays) {
+        if (rule.id == ruleId) original = rule.toDraft();
+      }
+      return RuleDraftBaseline(
+        profileId: profile.id,
+        configurationRevision: config.configurationRevision,
+        profileContentSha256: profile.contentSha256,
+        policySha256: config.routingPolicy?.policySha256 ?? '',
+        availablePaths: config.availablePaths,
+        originalRule: original,
+        runtimePolicy: config.runtimePolicy,
+      );
+    }
+
+    final baseline = current();
+    if (store == null || baseline == null) return null;
+    return RuleDraftSession(
+        store: store,
+        currentBaseline: current,
+        baseline: baseline,
+        ruleId: ruleId);
+  }
+
+  Future<void> _saveReviewedDraft({
+    required RuleOverlayDraft draft,
+    required RuleDraftSession? session,
+    void Function()? onDraftCleanupError,
+    required RuntimeRuleCommandCoordinator commands,
+    required RuntimeRuleMutationSaver saveMutation,
+  }) async {
+    var committed = false;
+    try {
+      await saveMutation((onCommitted) => commands.upsertRule(
+            draft,
+            onCommitted: (commit) {
+              committed = true;
+              onCommitted(commit);
+            },
+          ));
+    } finally {
+      // A committed receipt is the only permission to delete working data.
+      // Hydration failure after commit must not turn this into a resubmission.
+      if (committed && session != null) {
+        try {
+          await session.discard();
+        } catch (_) {
+          onDraftCleanupError?.call();
+        }
+      }
+    }
   }
 
   Future<void> deleteRuleOverlay({

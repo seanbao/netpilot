@@ -50,6 +50,7 @@ internal class AndroidFrameworkPhysicalNetworkRegistrationFactory(
     private val manager: ConnectivityManager,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val logFailure: (String, Throwable) -> Unit = { _, _ -> },
+    private val readBootIdentity: () -> String? = { null },
 ) : AndroidPhysicalNetworkRegistrationFactory<Network> {
     override fun create(
         physicalEpoch: AndroidVpnPhysicalEpoch,
@@ -69,6 +70,7 @@ internal class AndroidFrameworkPhysicalNetworkRegistrationFactory(
             },
             sdkInt = sdkInt,
             logFailure = logFailure,
+            readBootIdentity = readBootIdentity,
         )
         return object : AndroidPhysicalNetworkRegistrationPort {
             override fun register() {
@@ -928,7 +930,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             }
         }
         if (!accepted) return
-		routingContextSink(source)
+        routingContextSink(source)
 
         when (update) {
             is AndroidPhysicalNetworkReady<NetworkValue> -> {

@@ -1,0 +1,23 @@
+{
+  "producer_test": "TestDefaultTransferNativeMeasuredDownload/proxy_to_direct_degraded",
+  "captured_at": "2026-09-27T08:41:57.154171+00:00",
+  "schema_fingerprint": "sha256:d079edeb772dd84c24d18ebffa71b828fa72eac2a05bbf7beb5cbda7d52954c0",
+  "producer_source_manifest": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/producer-source.json",
+  "producer_source_manifest_sha256": "20d6e3630189ab641e7b0c66fe7945bdef8961b34db92280bac51f94a688ff98",
+  "producer_source_sha256": "83d1a376e4a1525cf3c85e795cff2dce48b578049a075d3fe556137a6dbcf49d",
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/target_transfer_review_core.log",
+  "producer_log_sha256": "b770d78edf93043627ca6327b739c5dad8b5e2d397de9944485dc02bdfbc7d73",
+  "scope": "Fresh unedited output from passing actual Core/native producer under current schema. Controlled Linux integration only, not Android physical or public-network acceptance.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/historical/target_transfer_review_core",
+  "raw_files_unchanged": true,
+  "files": {
+    "retired.request.pb": {
+      "original": "retired.request.pb",
+      "sha256": "e59425e71992f3dd0ca7083b37fdae7af40862739e2014ea6e3207994b4e1bc2"
+    },
+    "retired.response.pb": {
+      "original": "retired.response.pb",
+      "sha256": "4c1dccea7acbdd630177bf7e943a5523689d27f220310a2210fd99eb60c3e52e"
+    }
+  }
+}

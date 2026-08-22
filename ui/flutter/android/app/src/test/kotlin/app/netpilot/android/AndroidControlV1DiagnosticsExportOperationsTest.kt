@@ -134,6 +134,106 @@ class AndroidControlV1DiagnosticsExportOperationsTest {
         chunks.forEach { it.fill(0) }
     }
 
+    @Test
+    fun `OP210 admits the independent 300s document fence and writes after 180s`() {
+        val fixture = fixture()
+        val chunks = listOf("bounded document".toByteArray())
+        val request = exportRequest(chunks, ttlMs = 300_000)
+        fixture.operations.exportDiagnostics(request.begin)
+        fixture.clock.nowUnixMs = NOW + 180_000
+        val pending = fixture.operations.exportDiagnostics(request.query)
+        assertEquals(
+            app.netpilot.contract.v1.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING,
+            pending.receipt.state,
+        )
+        val claim = fixture.broker.claimDiagnosticsExportWrite(
+            fixture.launcher.launches.single().callbackFence,
+            "content://documents/after-three-minutes",
+        ) as AndroidDiagnosticsExportWriteClaimResult.Claimed
+        fixture.broker.completeDiagnosticsExportWrite(
+            claim.claim,
+            AndroidDiagnosticsExportDocumentWriteReceipt("long-picker.txt"),
+        )
+        val completed = fixture.operations.exportDiagnostics(request.query)
+        assertEquals(ExportDiagnosticsResponse.OutcomeCase.COMPLETED, completed.outcomeCase)
+        assertEquals(request.manifest.contentSizeBytes, completed.completed.bytesWritten)
+        assertEquals(request.manifest.contentSha256, completed.completed.contentSha256)
+        assertEquals(1, fixture.launcher.launches.size)
+        assertEquals(0L, fixture.broker.diagnosticsSensitiveByteCount())
+        chunks.forEach { it.fill(0) }
+    }
+
+    @Test
+    fun `OP210 rejects overlong admission and expires exactly without late write or replay`() {
+        val fixture = fixture()
+        val chunks = listOf("bounded document".toByteArray())
+        val overlong = exportRequest(chunks, ttlMs = 300_001)
+        val invalid = assertThrows(AndroidControlV1OperationException::class.java) {
+            fixture.operations.exportDiagnostics(overlong.begin)
+        }
+        assertEquals("export_diagnostics.begin.ref.expires_unix_ms", invalid.violations.single().field)
+        assertTrue(fixture.broker.snapshot().isEmpty())
+        assertTrue(fixture.launcher.launches.isEmpty())
+
+        // Exercise the broker limit independently of the protobuf admission check.
+        val overlongIntent = AndroidActivityRequestIntent(
+            ref = AndroidActivityRequestRef(
+                logicalID = overlong.ref.logicalId,
+                operation = AndroidActivityRequestOperation.ExportDiagnostics,
+                payloadFingerprint = overlong.ref.payloadFingerprint,
+                createdUnixMs = overlong.ref.createdUnixMs,
+                expiresUnixMs = overlong.ref.expiresUnixMs,
+            ),
+            payload = AndroidActivityRequestPayload.ExportDiagnostics(
+                AndroidActivityDiagnosticsExportManifest(
+                    fileName = overlong.manifest.fileName,
+                    mediaType = overlong.manifest.mediaType,
+                    contentSizeBytes = overlong.manifest.contentSizeBytes,
+                    contentSha256 = overlong.manifest.contentSha256,
+                    chunkCount = overlong.manifest.chunkCount,
+                ),
+            ),
+        )
+        val rejected = fixture.broker.beginDiagnosticsExport(
+            overlongIntent,
+            AndroidActivityDiagnosticsExportChunk(
+                index = 0,
+                data = chunks.single(),
+                dataSha256 = overlong.begin.begin.firstChunk.dataSha256,
+            ),
+        ) as AndroidActivityRequestBeginResult.Rejected
+        assertEquals("ACTIVITY_TTL_EXCEEDED", rejected.failure.code)
+        assertTrue(fixture.broker.snapshot().isEmpty())
+
+        val request = exportRequest(chunks, ttlMs = 300_000)
+        fixture.operations.exportDiagnostics(request.begin)
+        val oldCallback = fixture.launcher.launches.single().callbackFence
+        fixture.clock.nowUnixMs = request.ref.expiresUnixMs
+        val expired = fixture.operations.exportDiagnostics(request.query)
+        assertEquals(ExportDiagnosticsResponse.OutcomeCase.EXPIRED, expired.outcomeCase)
+        assertEquals(request.ref.expiresUnixMs, expired.expired.expiredUnixMs)
+        assertEquals(0L, fixture.broker.diagnosticsSensitiveByteCount())
+        val late = fixture.broker.claimDiagnosticsExportWrite(oldCallback, "content://documents/late")
+            as AndroidDiagnosticsExportWriteClaimResult.Rejected
+        assertEquals(AndroidActivityRequestCallbackRejection.RequestExpired, late.reason)
+        assertEquals(1, fixture.launcher.launches.size)
+
+        // An explicit new operation has a new time/nonce; querying or a late callback
+        // on the old ref cannot settle it or issue another launch.
+        val fresh = exportRequest(chunks, ttlMs = 300_000, created = fixture.clock.nowUnixMs, index = 2)
+        val begun = fixture.operations.exportDiagnostics(fresh.begin)
+        assertEquals(app.netpilot.contract.v1.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING, begun.receipt.state)
+        assertEquals(2, fixture.launcher.launches.size)
+        fixture.broker.claimDiagnosticsExportWrite(oldCallback, "content://documents/late-again")
+        val stillPending = fixture.operations.exportDiagnostics(fresh.query)
+        assertEquals(app.netpilot.contract.v1.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING, stillPending.receipt.state)
+        assertEquals(fresh.ref, stillPending.receipt.ref)
+        assertEquals(2, fixture.launcher.launches.size)
+        fixture.broker.close()
+        assertEquals(0L, fixture.broker.diagnosticsSensitiveByteCount())
+        chunks.forEach { it.fill(0) }
+    }
+
     private fun fixture(): Fixture {
         val clock = MutableClock(NOW)
         val launcher = RecordingLauncher()
@@ -152,7 +252,12 @@ class AndroidControlV1DiagnosticsExportOperationsTest {
         )
     }
 
-    private fun exportRequest(chunks: List<ByteArray>): RequestFixture {
+    private fun exportRequest(
+        chunks: List<ByteArray>,
+        ttlMs: Long = 90_000,
+        created: Long = NOW,
+        index: Int = 1,
+    ): RequestFixture {
         val content = chunks.fold(ByteArray(0)) { aggregate, bytes -> aggregate + bytes }
         val manifest = DiagnosticsExportManifest.newBuilder()
             .setFileName("netpilot-diagnostics.txt")
@@ -170,12 +275,13 @@ class AndroidControlV1DiagnosticsExportOperationsTest {
                 chunkCount = manifest.chunkCount,
             ),
         )
-        val expires = NOW + 90_000
+        val expires = created + ttlMs
+        val nonce = "210" + index.toString(16).padStart(29, '1')
         val ref = ContractActivityRequestRef.newBuilder()
-            .setLogicalId("a1:210:$NOW:$expires:21011111111111111111111111111111")
+            .setLogicalId("a1:210:$created:$expires:$nonce")
             .setOperation(Operation.OPERATION_EXPORT_DIAGNOSTICS)
             .setPayloadFingerprint(AndroidActivityRequestPayloadCanonicalizer.fingerprint(payload))
-            .setCreatedUnixMs(NOW)
+            .setCreatedUnixMs(created)
             .setExpiresUnixMs(expires)
             .build()
         val begin = ExportDiagnosticsRequest.newBuilder()

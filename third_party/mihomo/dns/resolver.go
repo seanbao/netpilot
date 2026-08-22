@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/arc"
@@ -46,6 +47,8 @@ type Resolver struct {
 	fallbackLazyQuery     bool
 	group                 singleflight.Group[*D.Msg]
 	cache                 dnsCache
+	cacheWriteMu          sync.Mutex
+	cacheRevision         uint64
 	policy                []dnsPolicy
 	defaultResolver       *Resolver
 }
@@ -150,6 +153,16 @@ func (r *Resolver) ResolveECH(ctx context.Context, host string) ([]byte, error) 
 
 // ExchangeContext a batch of dns request with context.Context, and it use cache
 func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+	observation, ctx := beginDNSQueryObservation(ctx, "dns_exchange", "configured_resolver", m)
+	cacheState, cacheValidUntil := "not_checked", int64(0)
+	defer func() {
+		if observation == nil {
+			return
+		}
+		result := dnsQueryObservationResult(m, msg, err)
+		result.CacheState, result.CacheValidUntilUnixMS = cacheState, cacheValidUntil
+		observation.Complete(ctx, result)
+	}()
 	if len(m.Question) == 0 {
 		return nil, errors.New("should have one question at least")
 	}
@@ -157,7 +170,7 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 	defer func() {
 		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+				ctx, cancel := context.WithTimeout(resolver.CarryDNSObservationParent(context.Background(), ctx), resolver.DefaultDNSTimeout)
 				defer cancel()
 				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
 			}()
@@ -166,11 +179,16 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 
 	q := m.Question[0]
 	domain := msgToDomain(m)
+	r.cacheWriteMu.Lock()
 	msg, expireTime, hit := getMsgFromCache(r.cache, q)
+	r.cacheWriteMu.Unlock()
+	cacheState = "miss"
 	if hit {
+		cacheState, cacheValidUntil = "fresh", expireTime.UnixMilli()
 		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", domain, msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
 		now := time.Now()
 		if expireTime.Before(now) {
+			cacheState = "stale"
 			setMsgTTL(msg, uint32(1)) // Continue fetch
 			continueFetch = true
 		} else {
@@ -189,7 +207,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 	retryNum := 0
 	retryMax := 3
 	fn := func() (result *D.Msg, err error) {
-		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+		ctx, cancel := context.WithTimeout(resolver.CarryDNSObservationParent(context.Background(), ctx), resolver.DefaultDNSTimeout) // reset timeout in singleflight
 		defer cancel()
 		cache := false
 
@@ -202,7 +220,12 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 			}
 
 			if cache {
+				r.cacheWriteMu.Lock()
 				putMsgToCache(r.cache, q, result)
+				if r.cacheRevision != ^uint64(0) {
+					r.cacheRevision++
+				}
+				r.cacheWriteMu.Unlock()
 			}
 		}()
 
@@ -375,7 +398,14 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, dnsType uint16) (i
 
 func (r *Resolver) asyncExchange(ctx context.Context, client []dnsClient, msg *D.Msg) <-chan *result {
 	ch := make(chan *result, 1)
+	bounded, _ := ctx.Value(boundedRecoveryKey{}).(*boundedRecovery)
+	if bounded != nil {
+		bounded.work.Add(1)
+	}
 	go func() {
+		if bounded != nil {
+			defer bounded.work.Done()
+		}
 		res, _, err := batchExchange(ctx, client, msg)
 		ch <- &result{Msg: res, Error: err}
 	}()
@@ -392,6 +422,11 @@ func (r *Resolver) Invalid() bool {
 
 func (r *Resolver) ClearCache() {
 	if r != nil && r.cache != nil {
+		r.cacheWriteMu.Lock()
+		defer r.cacheWriteMu.Unlock()
+		if r.cacheRevision != ^uint64(0) {
+			r.cacheRevision++
+		}
 		r.cache.Clear()
 	}
 }

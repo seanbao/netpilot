@@ -183,6 +183,12 @@ internal data class AndroidHostCommandEffectProof(
      * The complete value is consumed by the SQLite transaction that settles this proof.
      */
     val nativeRuntimeFence: AndroidPlatformNativeRuntimeCommitFence? = null,
-)
+) {
+    /** Current owner absence can settle an interrupted user Start with its original receipt. */
+    fun confirmsInterruptedStart(): Boolean =
+        outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal &&
+            nativeOwnerObservation == AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied &&
+            nativeRuntimeFence?.confirmsInterruptedStart(claim.kind, claim.commandRef.operation) == true
+}
 
 internal class AndroidHostCommandEffectPolicyException(message: String) : IllegalStateException(message)

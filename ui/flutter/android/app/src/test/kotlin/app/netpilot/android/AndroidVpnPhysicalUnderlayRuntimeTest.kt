@@ -186,6 +186,91 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
     }
 
     @Test
+    fun stopAfterFailedNativeStartClearsDnsAndRegistrationForClosedExactTun() {
+        val frameworkRoutes = mutableListOf<List<String>?>()
+        val dnsPublications = mutableListOf<String>()
+        var dnsClearFails = true
+        val tun = FakeTun()
+        val fixture = Fixture(tun = tun, underlayEffects = AndroidVpnMihomoUnderlayEffects(
+            platformRouteReleased = { epoch -> tun.snapshot.confirmsClosed(epoch.tunGeneration) },
+            setUnderlyingNetworks = { networks ->
+                frameworkRoutes += networks
+                networks != null
+            },
+            updateSystemDns = { servers ->
+                dnsPublications += servers
+                check(servers.isNotEmpty() || !dnsClearFails) { "DNS clear failed" }
+            },
+        ))
+        fixture.startReadyAndOpen()
+        // Mihomo's failed Start first releases its exact descriptor, then stops the network monitor.
+        assertTrue(fixture.tun.close(REF))
+
+        val failure = assertThrows(AndroidPhysicalUnderlayCoordinatorException::class.java) {
+            fixture.runtime.stop()
+        }
+
+        assertTrue(failure.message.orEmpty().contains("DNS clear failed"))
+        assertTrue(fixture.runtime.snapshot().cleanupPending)
+        assertEquals(1, fixture.registration.unregisterCount)
+        assertFalse(fixture.runtime.protectSocket(10))
+
+        dnsClearFails = false
+        fixture.runtime.stop()
+
+        assertEquals(listOf(listOf("wifi")), frameworkRoutes)
+        assertEquals(listOf("192.0.2.53", "", ""), dnsPublications)
+        assertEquals(1, fixture.registration.unregisterCount)
+        assertFalse(fixture.runtime.snapshot().cleanupPending)
+        assertFalse(fixture.runtime.snapshot().running)
+    }
+
+    @Test
+    fun liveUncertainOrReplacementTunStillRequiresFrameworkReset() {
+        val varyTun: List<(FakeTun) -> Unit> = listOf(
+            {},
+            { tun ->
+                tun.snapshot = tun.snapshot.copy(closingOwner = REF, closingTunGeneration = 41L)
+            },
+            { tun ->
+                assertTrue(tun.close(REF))
+                tun.reserve()
+            },
+            { tun ->
+                assertTrue(tun.close(REF))
+                tun.replaceCurrent(FOREIGN_REF, 42L)
+                assertTrue(tun.close(FOREIGN_REF))
+            },
+        )
+        varyTun.forEach { vary ->
+            val frameworkRoutes = mutableListOf<List<String>?>()
+            val dnsPublications = mutableListOf<String>()
+            val tun = FakeTun()
+            val fixture = Fixture(tun = tun, underlayEffects = AndroidVpnMihomoUnderlayEffects(
+                platformRouteReleased = { epoch -> tun.snapshot.confirmsClosed(epoch.tunGeneration) },
+                setUnderlyingNetworks = { networks ->
+                    frameworkRoutes += networks
+                    networks != null
+                },
+                updateSystemDns = dnsPublications::add,
+            ))
+            fixture.startReadyAndOpen()
+            vary(fixture.tun)
+
+            val failure = assertThrows(AndroidPhysicalUnderlayCoordinatorException::class.java) {
+                fixture.runtime.stop()
+            }
+
+            assertTrue(failure.message.orEmpty().contains("VpnService rejected underlay reset"))
+            assertEquals(listOf(listOf("wifi"), null), frameworkRoutes)
+            assertEquals(listOf("192.0.2.53", ""), dnsPublications)
+            assertEquals(1, fixture.registration.unregisterCount)
+            assertTrue(fixture.runtime.snapshot().cleanupPending)
+            assertFalse(fixture.runtime.protectSocket(10))
+        }
+    }
+
+    @Test
     fun establishFailureCancelsReservationAndStopsRegistrationWithoutTunCleanup() {
         val fixture = Fixture()
         val establishFailure = IllegalStateException("establish failed")
@@ -476,13 +561,195 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
         assertEquals(202L, snapshot.networkHandle)
     }
 
-    private class Fixture {
+    @Test
+    fun replacementRuntimePublishesFreshNetworkIdentityAndRejectsOldOwnerCallbacks() {
+        // Cover replacement both while the old projection remains and after an actual loss
+        // cleared it. New Service-local callback revisions start at one in either case.
+        for (loseOldNetwork in listOf(false, true)) {
+            AndroidRoutingNetworkContextAuthority.resetForTest()
+            val allocator = AndroidPhysicalNetworkGenerationAllocator()
+            val tun = FakeTun()
+            val old = Fixture(
+                serviceGeneration = 3L,
+                tun = tun,
+                allocateMonitorGeneration = allocator::next,
+                routingContextSink = AndroidRoutingNetworkContextAuthority::publish,
+            )
+            val replacement = Fixture(
+                serviceGeneration = 4L,
+                tun = tun,
+                allocateMonitorGeneration = allocator::next,
+                routingContextSink = AndroidRoutingNetworkContextAuthority::publish,
+            )
+            try {
+                old.runtime.start()
+                val oldReady = old.ready(revision = 1L, handle = 101L, network = "wifi")
+                old.runtime.openTunAndCommit()
+                val oldContext = checkNotNull(AndroidRoutingNetworkContextAuthority.snapshot())
+                val oldLostUpdate = AndroidPhysicalNetworkInvalidated(
+                    ownerGeneration = oldReady.update.ownerGeneration,
+                    revision = 2L,
+                    evidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+                    previousNetworkHandle = 101L,
+                    candidateNetworkHandle = null,
+                    reason = AndroidPhysicalNetworkInvalidationReason.LOST,
+                )
+                val oldLost = AndroidPhysicalUnderlaySourceUpdate<String>(
+                    physicalEpoch = oldReady.physicalEpoch,
+                    update = oldLostUpdate,
+                )
+                if (loseOldNetwork) {
+                    checkNotNull(old.registration.publish).invoke(oldLost)
+                    assertNull(AndroidRoutingNetworkContextAuthority.snapshot())
+                }
+                old.runtime.stop()
+                tun.closeCurrent()
+
+                replacement.runtime.start()
+                replacement.ready(revision = 1L, handle = 101L, network = "wifi")
+                replacement.runtime.openTunAndCommit()
+                val fresh = checkNotNull(AndroidRoutingNetworkContextAuthority.snapshot())
+
+                assertEquals(1L, oldContext.androidNetworkGeneration)
+                assertEquals(2L, fresh.androidNetworkGeneration)
+                assertEquals(oldContext.copy(androidNetworkGeneration = 2L), fresh)
+                assertFalse(oldContext.toProto() == fresh.toProto())
+                assertEquals(4L, replacement.runtime.snapshot().physicalEpoch?.serviceGeneration)
+                assertEquals(42L, replacement.runtime.snapshot().physicalEpoch?.tunGeneration)
+                assertTrue(replacement.runtime.snapshot().readyForTun(tun.snapshot))
+
+                // Exercise the process authority directly as well as the retired coordinator's
+                // own callback fence: even arbitrarily high old revisions cannot take ownership.
+                val staleReady = oldReady.copy(
+                    update = (oldReady.update as AndroidPhysicalNetworkReady<String>).copy(revision = 99L),
+                )
+                val staleLost = oldLost.copy(update = oldLostUpdate.copy(revision = 100L))
+                AndroidRoutingNetworkContextAuthority.publish(staleReady)
+                AndroidRoutingNetworkContextAuthority.publish(staleLost)
+                checkNotNull(old.registration.publish).invoke(staleReady)
+                checkNotNull(old.registration.publish).invoke(staleLost)
+                assertEquals(fresh, AndroidRoutingNetworkContextAuthority.snapshot())
+                assertTrue(replacement.runtime.protectSocket(9))
+            } finally {
+                old.runtime.stop()
+                replacement.runtime.stop()
+                tun.closeCurrent()
+                AndroidRoutingNetworkContextAuthority.resetForTest()
+            }
+        }
+    }
+
+    @Test
+    fun allocationFailureDoesNotConsumeTunOrStartRegistration() {
+        val allocationFailure = IllegalStateException("allocator unavailable")
+        val fixture = Fixture(allocateMonitorGeneration = { throw allocationFailure })
+
+        assertSame(
+            allocationFailure,
+            assertThrows(IllegalStateException::class.java) { fixture.runtime.start() },
+        )
+
+        assertEquals(40L, fixture.tun.lastReservationGeneration)
+        assertNull(fixture.tun.pending)
+        assertEquals(0, fixture.registration.registerCount)
+        assertNull(fixture.registration.physicalEpoch)
+        assertEquals(AndroidVpnPhysicalUnderlayRuntimeSnapshot.EMPTY, fixture.runtime.snapshot())
+        assertTrue(fixture.effects.events.isEmpty())
+    }
+
+    @Test
+    fun nonMonotonicAllocationCannotReserveReplacementTun() {
+        for (invalidGeneration in listOf(-1L, 0L, 1L)) {
+            var allocatedGeneration = 1L
+            val fixture = Fixture(allocateMonitorGeneration = { allocatedGeneration })
+            fixture.runtime.start()
+            fixture.runtime.stop()
+            val before = fixture.runtime.snapshot()
+            allocatedGeneration = invalidGeneration
+
+            val failure = assertThrows(IllegalStateException::class.java) { fixture.runtime.start() }
+
+            assertTrue(failure.message.orEmpty().contains("generation must advance"))
+            assertEquals(41L, fixture.tun.lastReservationGeneration)
+            assertNull(fixture.tun.pending)
+            assertEquals(1, fixture.registration.registerCount)
+            assertEquals(before, fixture.runtime.snapshot())
+        }
+    }
+
+    @Test
+    fun exhaustedAllocatorFailsBeforeReplacementTunReservation() {
+        val allocator = AndroidPhysicalNetworkGenerationAllocator(Long.MAX_VALUE - 1L)
+        val fixture = Fixture(allocateMonitorGeneration = allocator::next)
+        fixture.runtime.start()
+        assertEquals(Long.MAX_VALUE, fixture.registration.ownerGeneration)
+        fixture.runtime.stop()
+        val before = fixture.runtime.snapshot()
+
+        val failure = assertThrows(IllegalStateException::class.java) { fixture.runtime.start() }
+
+        assertTrue(failure.message.orEmpty().contains("generation exhausted"))
+        assertEquals(41L, fixture.tun.lastReservationGeneration)
+        assertNull(fixture.tun.pending)
+        assertEquals(1, fixture.registration.registerCount)
+        assertEquals(before, fixture.runtime.snapshot())
+    }
+
+    @Test
+    fun failedSocketAdapterConstructionConsumesIdentityButNotTunReservation() {
+        val fixture = Fixture()
+        val adapterFailure = IllegalStateException("socket adapter unavailable")
+        fixture.socketProtectorFailure = adapterFailure
+        assertSame(
+            adapterFailure,
+            assertThrows(IllegalStateException::class.java) { fixture.runtime.start() },
+        )
+        assertEquals(40L, fixture.tun.lastReservationGeneration)
+        assertNull(fixture.tun.pending)
+        assertEquals(0, fixture.registration.registerCount)
+
+        fixture.socketProtectorFailure = null
+        fixture.runtime.start()
+        assertEquals(2L, fixture.registration.ownerGeneration)
+        assertEquals(41L, fixture.tun.pending?.tunGeneration)
+        fixture.runtime.stop()
+        assertNull(fixture.tun.pending)
+    }
+
+    @Test
+    fun registrationFailureRetainsCleanupFencesAndRetryUsesFreshIdentity() {
+        val fixture = Fixture()
+        fixture.registration.registerFailure = IllegalStateException("registration unavailable")
+
+        assertThrows(AndroidPhysicalUnderlayCoordinatorException::class.java) { fixture.runtime.start() }
+
+        assertEquals(1L, fixture.registration.ownerGeneration)
+        assertNull(fixture.tun.pending)
+        assertEquals(1, fixture.registration.unregisterCount)
+        assertFalse(fixture.runtime.snapshot().running)
+        assertFalse(fixture.runtime.snapshot().cleanupPending)
+
+        fixture.registration.registerFailure = null
+        fixture.runtime.start()
+        assertEquals(2L, fixture.registration.ownerGeneration)
+        assertEquals(42L, fixture.tun.pending?.tunGeneration)
+        fixture.runtime.stop()
+        assertNull(fixture.tun.pending)
+    }
+
+    private class Fixture(
+        serviceGeneration: Long = 3L,
+        val tun: FakeTun = FakeTun(),
+        allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAllocator()::next,
+        routingContextSink: (AndroidPhysicalUnderlaySourceUpdate<String>) -> Unit = {},
+        underlayEffects: AndroidUnderlayEffects<String>? = null,
+    ) {
         val registration = FakeRegistration()
         val effects = RecordingEffects()
-        val tun = FakeTun()
         val routeEvents = mutableListOf<String>()
+        var socketProtectorFailure: Throwable? = null
         val runtime = AndroidVpnPhysicalUnderlayRuntime(
-            serviceGeneration = { 3L },
+            serviceGeneration = { serviceGeneration },
             reserveTunGeneration = tun::reserve,
             cancelTunGeneration = tun::cancel,
             establishTun = tun::establish,
@@ -495,11 +762,14 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
                 registration.publish = publish
                 registration
             },
-            effects = effects,
+            effects = underlayEffects ?: effects,
             retryScheduler = AndroidUnderlayRetryScheduler { _, _ ->
                 AndroidUnderlayRetryCancellation {}
             },
+            routingContextSink = routingContextSink,
+            allocateMonitorGeneration = allocateMonitorGeneration,
             createSocketProtector = { gate, owner ->
+                socketProtectorFailure?.let { throw it }
                 AndroidExactSocketRouteBinder(
                     leaseGate = gate,
                     protectSocket = { fd ->
@@ -530,30 +800,28 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
             revision: Long,
             handle: Long,
             network: String,
-        ) {
+        ): AndroidPhysicalUnderlaySourceUpdate<String> {
             val physicalEpoch = checkNotNull(registration.physicalEpoch) {
                 "registration physical epoch was not captured"
             }
             val ownerGeneration = checkNotNull(registration.ownerGeneration) {
                 "registration owner generation was not captured"
             }
-            checkNotNull(registration.publish).invoke(
-                AndroidPhysicalUnderlaySourceUpdate(
-                    physicalEpoch = physicalEpoch,
-                    update = AndroidPhysicalNetworkReady(
-                        ownerGeneration = ownerGeneration,
-                        revision = revision,
-                        evidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
-                        network = network,
-                        networkHandle = handle,
-                        interfaceName = if (network == "wifi") "wlan0" else "rmnet0",
-                        interfaceIndex = 1,
-                        expensive = network != "wifi",
-                        constrained = false,
-                        dnsServers = listOf("192.0.2.53"),
-                    ),
+            return AndroidPhysicalUnderlaySourceUpdate(
+                physicalEpoch = physicalEpoch,
+                update = AndroidPhysicalNetworkReady(
+                    ownerGeneration = ownerGeneration,
+                    revision = revision,
+                    evidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+                    network = network,
+                    networkHandle = handle,
+                    interfaceName = if (network == "wifi") "wlan0" else "rmnet0",
+                    interfaceIndex = 1,
+                    expensive = network != "wifi",
+                    constrained = false,
+                    dnsServers = listOf("192.0.2.53"),
                 ),
-            )
+            ).also { checkNotNull(registration.publish).invoke(it) }
         }
     }
 
@@ -562,8 +830,13 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
         var physicalEpoch: AndroidVpnPhysicalEpoch? = null
         var ownerGeneration: Long? = null
         var unregisterCount = 0
+        var registerCount = 0
+        var registerFailure: Throwable? = null
 
-        override fun register() = Unit
+        override fun register() {
+            registerCount += 1
+            registerFailure?.let { throw it }
+        }
 
         override fun unregister() {
             unregisterCount += 1
@@ -663,6 +936,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
 
         fun closeCurrent() {
             snapshot = snapshot.copy(
+                lastClosedTunGeneration = snapshot.tunGeneration,
                 open = false,
                 owner = null,
                 selfExcluded = false,
@@ -698,7 +972,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
             return dnsFailure?.let(Result.Companion::failure) ?: Result.success(Unit)
         }
 
-        override fun clearAppliedRoute(): Result<Unit> {
+        override fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch): Result<Unit> {
             events += "clear"
             val failure = if (clearFailuresRemaining > 0) {
                 clearFailuresRemaining -= 1

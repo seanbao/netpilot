@@ -18,9 +18,9 @@ import 'support/runtime_evidence_fixtures.dart';
 
 void main() {
   for (final language in AppLanguage.values) {
-    for (final periodic in [false, true]) {
+    for (final idleBeforeRefresh in [false, true]) {
       testWidgets(
-          'diagnostics refresh preserves an expired rule: ${language.name} periodic=$periodic',
+          'explicit diagnostics refresh preserves an expired rule: ${language.name} idleBeforeRefresh=$idleBeforeRefresh',
           (tester) async {
         final t = AppStrings(language);
         MockBridge.reset();
@@ -82,11 +82,18 @@ void main() {
             find.byType(TextField).last, 'draft.example.com');
         final before = controller.state.runtimeConfig!;
         client.telemetryGeneration += 1;
-        if (periodic) {
+        expect(controller.isRuntimeRefreshPeriodicActive, isFalse);
+        if (idleBeforeRefresh) {
+          final readsBeforeIdle = client.runtimeConfigReads;
           await tester.pump(const Duration(seconds: 6));
-        } else {
-          await controller.refreshRuntimeData(force: true);
+          await tester.pumpAndSettle();
+          // Mere time passing no longer polls the page or silently replaces
+          // the editor's source. Explicit refresh below still fences stale edits.
+          expect(client.runtimeConfigReads, readsBeforeIdle);
+          expect(controller.state.runtimeConfig!.stateVersion,
+              before.stateVersion);
         }
+        await controller.refreshRuntimeData(force: true);
         await tester.pumpAndSettle();
         final after = controller.state.runtimeConfig!;
         expect(after.stateVersion, isNot(before.stateVersion));
@@ -103,11 +110,9 @@ void main() {
         expect(field.enableInteractiveSelection, isTrue);
         await tester.enterText(find.byType(TextField).last, 'copy.example.com');
         expect(find.text('copy.example.com'), findsOneWidget);
-        if (!periodic) {
-          await tester.tap(find.widgetWithText(TextButton, t.cancel));
-          await tester.pumpAndSettle();
-          expect(find.byType(RuleOverlayDialog), findsNothing);
-        }
+        await tester.tap(find.byTooltip(t.cancel));
+        await tester.pumpAndSettle();
+        expect(find.byType(RuleOverlayDialog), findsNothing);
         expect(controller.state.runtimeConfig!.ruleOverlays, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
         controller.dispose();
@@ -154,7 +159,7 @@ void main() {
           .singleWhere((p) => p.id == second.profileId));
       await tester.pumpAndSettle();
       await tester
-          .tap(find.widgetWithText(FilledButton, editing ? '编辑规则' : '添加规则'));
+          .tap(find.widgetWithText(FilledButton, editing ? '保存规则' : '添加规则'));
       await tester.pumpAndSettle();
       expect(find.byType(RuleOverlayDialog), findsOneWidget);
       expect(find.text('unsaved.example.com'), findsOneWidget);
@@ -163,7 +168,7 @@ void main() {
           findsOneWidget);
       expect(controller.state.profile!.id, second.profileId);
       expect(controller.state.runtimeConfig!.ruleOverlays, isEmpty);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(find.byTooltip('取消'));
       await tester.pumpAndSettle();
       await controller.selectProfile(controller.state.profiles
           .singleWhere((p) => p.id == first.profileId));
@@ -201,11 +206,11 @@ void main() {
       if (editing) {
         await controller.reviewAndEditRuleOverlay(
             controller.state.runtimeConfig!.ruleOverlays.single,
-            editRule: (_, __, {required isCurrent}) =>
+            editRule: (_, __, {required isCurrent, draftSession}) =>
                 completeReview(isCurrent));
       } else {
         await controller.reviewAndAddRuleOverlay(draft,
-            editRule: (_, __, {required isCurrent}) =>
+            editRule: (_, __, {required isCurrent, draftSession}) =>
                 completeReview(isCurrent));
       }
       expect(controller.state.runtimeConfig!.ruleOverlays.map((r) => r.value),
@@ -247,6 +252,7 @@ class _ObservationClient extends MockNetPilotControlV1Client {
   _ObservationClient() : super(hostBinding: testControlV1HostBinding());
 
   int telemetryGeneration = 0;
+  int runtimeConfigReads = 0;
   late RuntimeEvidenceOwner owner;
 
   @override
@@ -308,6 +314,7 @@ class _ObservationClient extends MockNetPilotControlV1Client {
     required int metricSampleLimit,
     required int changeHistoryLimit,
   }) async {
+    runtimeConfigReads += 1;
     final config = await super.getRuntimeConfig(
       profileId,
       observationLimit: observationLimit,

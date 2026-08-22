@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	maxRuntimeCommandPaths       = 256
+	maxRuntimeCommandPaths       = model.MaxRuntimePolicyPaths
 	maxRuntimeCommandText        = 512
 	maxRuntimeCacheTTLSeconds    = uint64(365 * 24 * 60 * 60)
 	maxRuntimeProbeTimeoutMS     = uint32(120_000)
@@ -102,14 +102,16 @@ type updateRuleOverlayMutationCommand struct {
 }
 
 type upsertRuleOverlayMutationPayload struct {
-	Create    *ruleOverlayMutationCommand       `json:"create,omitempty"`
-	ProfileID string                            `json:"profile_id"`
-	Update    *updateRuleOverlayMutationCommand `json:"update,omitempty"`
+	Create                        *ruleOverlayMutationCommand       `json:"create,omitempty"`
+	ExpectedConfigurationRevision string                            `json:"expected_configuration_revision,omitempty"`
+	ProfileID                     string                            `json:"profile_id"`
+	Update                        *updateRuleOverlayMutationCommand `json:"update,omitempty"`
 }
 
 type deleteRuleOverlayMutationPayload struct {
-	ProfileID string `json:"profile_id"`
-	RuleID    string `json:"rule_id"`
+	ExpectedConfigurationRevision string `json:"expected_configuration_revision,omitempty"`
+	ProfileID                     string `json:"profile_id"`
+	RuleID                        string `json:"rule_id"`
 }
 
 type clearAllDecisionCacheMutation struct{}
@@ -138,6 +140,15 @@ func canonicalRuntimeMutationPayload(
 	operation CoreMutationOperation,
 	raw json.RawMessage,
 ) (json.RawMessage, any, bool, error) {
+	if canonical, typed, handled, err := canonicalEnhancementGrantMutationPayload(operation, raw); handled {
+		return canonical, typed, handled, err
+	}
+	if canonical, typed, handled, err := canonicalRuntimePersistentRepairMutation(operation, raw); handled {
+		return canonical, typed, handled, err
+	}
+	if canonical, typed, handled, err := canonicalRuntimeTemporaryTargetMutation(operation, raw); handled {
+		return canonical, typed, handled, err
+	}
 	switch operation {
 	case CoreMutationUpsertRuntimePolicy:
 		var payload upsertRuntimePolicyMutationPayload
@@ -175,6 +186,9 @@ func canonicalRuntimeMutationPayload(
 		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
 			return nil, nil, true, err
 		}
+		if payload.ExpectedConfigurationRevision != "" && !validConfigurationRevision(payload.ExpectedConfigurationRevision) {
+			return nil, nil, true, errors.New("mutation request: invalid configuration revision")
+		}
 		if err := validateRuntimeProfileID(payload.ProfileID, operation); err != nil {
 			return nil, nil, true, err
 		}
@@ -198,6 +212,9 @@ func canonicalRuntimeMutationPayload(
 		var payload deleteRuleOverlayMutationPayload
 		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
 			return nil, nil, true, err
+		}
+		if payload.ExpectedConfigurationRevision != "" && !validConfigurationRevision(payload.ExpectedConfigurationRevision) {
+			return nil, nil, true, errors.New("mutation request: invalid configuration revision")
 		}
 		if err := validateRuntimeProfileID(payload.ProfileID, operation); err != nil {
 			return nil, nil, true, err
@@ -232,6 +249,24 @@ func canonicalRuntimeMutationPayload(
 			return nil, nil, true, err
 		}
 		if err := validateRuntimeIdentifier(payload.RuntimeChangeID, "restore_decision_cache runtime_change_id"); err != nil {
+			return nil, nil, true, err
+		}
+		return marshalCanonicalRuntimePayload(payload, operation)
+	case CoreMutationClearRuntimeTargetEvidence:
+		var payload clearRuntimeTargetMutationPayload
+		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
+			return nil, nil, true, err
+		}
+		if err := validateClearRuntimeTargetMutation(payload); err != nil {
+			return nil, nil, true, err
+		}
+		return marshalCanonicalRuntimePayload(payload, operation)
+	case CoreMutationSetRuntimeTargetTransferPaused:
+		var payload setRuntimeTargetTransferPausedPayload
+		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
+			return nil, nil, true, err
+		}
+		if err := validateSetRuntimeTargetTransferPaused(payload); err != nil {
 			return nil, nil, true, err
 		}
 		return marshalCanonicalRuntimePayload(payload, operation)
@@ -596,8 +631,9 @@ func applyRuntimeMutationToState(
 	state *stateFile,
 	validated validatedCoreMutation,
 	now time.Time,
+	currentVersion model.StateVersion,
 ) (json.RawMessage, *mutationRejection, bool) {
-	store := &stateStore{state: *state}
+	store := &stateStore{state: *state, version: currentVersion}
 	reject := func(code string, format string, args ...any) (json.RawMessage, *mutationRejection, bool) {
 		return nil, &mutationRejection{code: code, message: fmt.Sprintf(format, args...)}, true
 	}
@@ -611,6 +647,12 @@ func applyRuntimeMutationToState(
 	}
 
 	switch payload := validated.typedPayload.(type) {
+	case setRuntimeTargetTransferPausedPayload:
+		result, rejection := applySetRuntimeTargetTransferPaused(state, payload, currentVersion)
+		return result, rejection, true
+	case clearRuntimeTargetMutationPayload:
+		result, rejection := applyClearRuntimeTargetMutation(state, payload, now, currentVersion)
+		return result, rejection, true
 	case upsertRuntimePolicyMutationPayload:
 		stored, ok := store.state.Profiles[payload.ProfileID]
 		if !ok {
@@ -665,7 +707,7 @@ func applyRuntimeMutationToState(
 					policycatalog.ResolveOptions{SelectedProxyPath: selected},
 				)
 				if resolveErr != nil {
-					return reject("invalid_payload", resolveErr.Error())
+					return reject("invalid_payload", "%s", resolveErr.Error())
 				}
 				if resolution.Bundle == nil || resolution.Compatibility != model.RoutingPolicyCompatibilityApplicable {
 					return reject("failed_precondition", "built-in policy requires an applicable exact path selection")
@@ -675,7 +717,7 @@ func applyRuntimeMutationToState(
 			} else {
 				candidates, pathErr := runtimeMutationPaths(payload.Custom.RuntimePolicy.CandidatePaths)
 				if pathErr != nil {
-					return reject("invalid_payload", pathErr.Error())
+					return reject("invalid_payload", "%s", pathErr.Error())
 				}
 				known := knownPathMap(paths)
 				for _, candidate := range candidates {
@@ -743,6 +785,9 @@ func applyRuntimeMutationToState(
 		if !ok {
 			return reject("not_found", "profile %q not found", payload.ProfileID)
 		}
+		if !configurationRevisionMatches(store, payload.ProfileID, payload.ExpectedConfigurationRevision) {
+			return reject("conflict", "configuration changed; review the rule against the current configuration")
+		}
 		paths := availablePaths(stored.Profile)
 		rules := store.state.RuleOverlays[payload.ProfileID]
 		if payload.Create != nil {
@@ -807,6 +852,9 @@ func applyRuntimeMutationToState(
 	case deleteRuleOverlayMutationPayload:
 		if _, ok := store.state.Profiles[payload.ProfileID]; !ok {
 			return reject("not_found", "profile %q not found", payload.ProfileID)
+		}
+		if !configurationRevisionMatches(store, payload.ProfileID, payload.ExpectedConfigurationRevision) {
+			return reject("conflict", "configuration changed; review the rule against the current configuration")
 		}
 		rules := store.state.RuleOverlays[payload.ProfileID]
 		index := -1

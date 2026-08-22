@@ -1,5 +1,6 @@
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import 'connection_readiness.dart';
 import 'path_probe_coverage.dart';
 import 'runtime_session_scope.dart';
 import 'status_classifier.dart';
@@ -237,7 +238,9 @@ List<DiagnosticFinding> diagnosticFindings({
       severity: severity,
       title: t.diagnosticStatusCheck,
       detail: t.diagnosticStatusProblem(
-        t.statusLabel(_statusLabelKey(lifecycle.state)),
+        tunnelStopAwaitingReconciliation(tunnelStatus)
+            ? t.connectionStopAwaitingConfirmation
+            : t.statusLabel(_statusLabelKey(lifecycle.state)),
       ),
       action: action,
     ));
@@ -278,28 +281,38 @@ List<DiagnosticFinding> diagnosticFindings({
     final effectiveStallCount = stallCount <= 0 ? 1 : stallCount;
     final stallLag =
         lastStallLagMs > 0 ? lastStallLagMs : mainLooper.maxLagMs ?? 0;
+    final sessionStartedAt = mainLooper.sessionStartedAt ?? 0;
+    final lastStallAt = mainLooper.lastStallAt ?? 0;
+    final attributed = sessionStartedAt > 0 && lastStallAt > 0;
+    final historical = attributed && lastStallAt < sessionStartedAt;
     final teardownStall = watchdogStackLooksLikeWindowTeardown(
       mainLooper.lastStallStack ?? '',
     );
     findings.add(DiagnosticFinding(
-      key: teardownStall
-          ? 'android_main_thread_teardown_stall'
-          : 'android_main_thread_stalled',
-      severity:
-          teardownStall ? DiagnosticSeverity.info : DiagnosticSeverity.warning,
+      key: historical
+          ? 'android_main_thread_stall_history'
+          : !attributed
+              ? 'android_main_thread_stall_unattributed'
+              : teardownStall
+                  ? 'android_main_thread_teardown_stall'
+                  : 'android_main_thread_stalled',
+      severity: historical || !attributed || teardownStall
+          ? DiagnosticSeverity.info
+          : DiagnosticSeverity.warning,
       title: t.androidRuntime,
-      detail: teardownStall
-          ? t.diagnosticAndroidMainThreadTeardownStall(
-              effectiveStallCount,
-              stallLag,
-            )
-          : t.diagnosticAndroidMainThreadStalled(
-              effectiveStallCount,
-              stallLag,
-            ),
+      detail: historical || !attributed
+          ? t.diagnosticAndroidMainThreadStallHistory(
+              effectiveStallCount, stallLag, historical)
+          : teardownStall
+              ? t.diagnosticAndroidMainThreadTeardownStall(
+                  effectiveStallCount, stallLag)
+              : t.diagnosticAndroidMainThreadStalled(
+                  effectiveStallCount, stallLag),
       action: t.diagnosticExportAction,
     ));
-  } else if ((mainLooper?.pendingLagMs ?? 0) >= 5000) {
+  }
+  // A retained historical stall cannot hide a new, still-unacknowledged ping.
+  if ((mainLooper?.pendingLagMs ?? 0) >= 5000) {
     findings.add(DiagnosticFinding(
       key: 'android_main_thread_pending',
       severity: DiagnosticSeverity.warning,
@@ -540,6 +553,7 @@ List<DiagnosticFinding> diagnosticFindings({
           t,
           hasCurrentTunnelOwner: sessionScope.hasCurrentTunnelOwner,
           hasUnscopedRecords: sessionScope.hasUnscopedRecords,
+          hasIndependentCoreSnapshots: sessionScope.hasIndependentCoreSnapshots,
           observationCoverage: sessionScope.observationCoverage,
           metricSampleCoverage: sessionScope.metricSampleCoverage,
         ),
@@ -561,12 +575,16 @@ String _runtimeEvidenceInsufficientDetail(
   AppStrings t, {
   required bool hasCurrentTunnelOwner,
   required bool hasUnscopedRecords,
+  required bool hasIndependentCoreSnapshots,
   required RuntimeObservationCoverageView observationCoverage,
   required RuntimeMetricSampleCoverageView metricSampleCoverage,
 }) {
   if (t.isZh) {
     if (!hasCurrentTunnelOwner) {
       return '当前没有可确认的 VPN 会话标识，因此无法证明现有记录属于这次连接，也不能据此判定网络正常。';
+    }
+    if (hasIndependentCoreSnapshots) {
+      return '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。';
     }
     if (!observationCoverage.isExactOwnerSnapshot ||
         !observationCoverage.exactOwnerRetainedWindowComplete) {
@@ -595,6 +613,9 @@ String _runtimeEvidenceInsufficientDetail(
   }
   if (!hasCurrentTunnelOwner) {
     return 'No current VPN session identity can be confirmed, so existing records cannot be proven to belong to this connection or show that network access is healthy.';
+  }
+  if (hasIndependentCoreSnapshots) {
+    return 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.';
   }
   if (!observationCoverage.isExactOwnerSnapshot ||
       !observationCoverage.exactOwnerRetainedWindowComplete) {
@@ -630,9 +651,19 @@ void _addUiDiagnosticFindings({
   required bool processExitIsVendorStop,
 }) {
   final currentSession = ui?.currentSession;
-  if ((currentSession?.heartbeatCount ?? 0) <= 0) {
-    return;
-  }
+  final androidSessionStartedAt = android?.mainLooper?.sessionStartedAt ?? 0;
+  final uiSessionStartedAt = currentSession?.startedAt ?? 0;
+  final currentSessionId = currentSession?.sessionId ?? '';
+  final hasSamples = (currentSession?.heartbeatCount ?? 0) > 0;
+  final historicalSession = hasSamples &&
+      androidSessionStartedAt > 0 &&
+      uiSessionStartedAt > 0 &&
+      uiSessionStartedAt < androidSessionStartedAt;
+  final currentSessionAttributed = hasSamples &&
+      currentSessionId.isNotEmpty &&
+      androidSessionStartedAt > 0 &&
+      uiSessionStartedAt >= androidSessionStartedAt &&
+      (currentSession?.lastHeartbeatAt ?? 0) >= uiSessionStartedAt;
   final previousSession = ui?.previousSession;
   final previousFrames = ui?.previousFrames;
   final previousInput = ui?.previousInput;
@@ -726,7 +757,22 @@ void _addUiDiagnosticFindings({
   }
   final uiGap = currentSession?.maxForegroundGapMs ?? 0;
   final uiLag = currentSession?.maxEventLoopLagMs ?? 0;
-  if (uiGap >= 10000 || uiLag >= 5000) {
+  if (historicalSession) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_ui_heartbeat_history',
+      severity: DiagnosticSeverity.info,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiHeartbeatHistory(uiGap, uiLag),
+      action: t.diagnosticExportAction,
+    ));
+  } else if (!currentSessionAttributed) {
+    findings.add(DiagnosticFinding(
+      key: 'flutter_ui_heartbeat_unavailable',
+      severity: DiagnosticSeverity.info,
+      title: t.diagnosticUiCheck,
+      detail: t.diagnosticUiHeartbeatUnavailable,
+    ));
+  } else if (uiGap >= 10000 || uiLag >= 5000) {
     findings.add(DiagnosticFinding(
       key: 'flutter_ui_heartbeat_stalled',
       severity: DiagnosticSeverity.warning,
@@ -745,15 +791,41 @@ void _addUiDiagnosticFindings({
   final watchdog = ui?.watchdog;
   if ((watchdog?.stallCount ?? 0) > 0 ||
       (watchdog?.lastStallAgeMs ?? 0) >= 8000) {
+    final stallSessionId = watchdog?.lastStallSessionId ?? '';
+    final lastStallAt = watchdog?.lastStallAt ?? 0;
+    final beforeAndroidSession = androidSessionStartedAt > 0 &&
+        lastStallAt > 0 &&
+        lastStallAt < androidSessionStartedAt;
+    final beforeUiSession = uiSessionStartedAt > 0 &&
+        lastStallAt > 0 &&
+        lastStallAt < uiSessionStartedAt;
+    // A different ID alone cannot establish that a retained observation is
+    // older. Missing or conflicting ownership remains unattributed.
+    final historical = beforeAndroidSession || beforeUiSession;
+    final current = currentSessionAttributed &&
+        stallSessionId == currentSessionId &&
+        lastStallAt >= uiSessionStartedAt;
     findings.add(DiagnosticFinding(
-      key: 'flutter_heartbeat_watchdog_stalled',
-      severity: DiagnosticSeverity.warning,
+      key: historical
+          ? 'flutter_heartbeat_watchdog_history'
+          : current
+              ? 'flutter_heartbeat_watchdog_stalled'
+              : 'flutter_heartbeat_watchdog_unattributed',
+      severity: !historical && current
+          ? DiagnosticSeverity.warning
+          : DiagnosticSeverity.info,
       title: t.diagnosticUiCheck,
-      detail: t.diagnosticUiHeartbeatWatchdogStalled(
-        watchdog?.stallCount ?? 0,
-        watchdog?.lastStallAgeMs ?? 0,
-        watchdog?.lastStallTunnelState?.wireName ?? '',
-      ),
+      detail: historical || !current
+          ? t.diagnosticUiHeartbeatWatchdogHistory(
+              watchdog?.stallCount ?? 0,
+              watchdog?.lastStallAgeMs ?? 0,
+              historical,
+            )
+          : t.diagnosticUiHeartbeatWatchdogStalled(
+              watchdog?.stallCount ?? 0,
+              watchdog?.lastStallAgeMs ?? 0,
+              watchdog?.lastStallTunnelState?.wireName ?? '',
+            ),
       action: t.diagnosticExportAction,
     ));
   }
@@ -761,14 +833,24 @@ void _addUiDiagnosticFindings({
   if ((frames?.frozenFrameCount ?? 0) > 0 ||
       (frames?.maxTotalMs ?? 0) >= diagnosticFlutterFrozenFrameThresholdMs) {
     findings.add(DiagnosticFinding(
-      key: 'flutter_ui_long_frames',
-      severity: DiagnosticSeverity.warning,
+      key: currentSessionAttributed
+          ? 'flutter_ui_long_frames'
+          : 'flutter_ui_long_frames_retained',
+      severity: currentSessionAttributed
+          ? DiagnosticSeverity.warning
+          : DiagnosticSeverity.info,
       title: t.diagnosticUiCheck,
-      detail: t.diagnosticUiFrameJank(
-        frames?.slowFrameCount ?? 0,
-        frames?.frozenFrameCount ?? 0,
-        frames?.maxTotalMs ?? 0,
-      ),
+      detail: currentSessionAttributed
+          ? t.diagnosticUiFrameJank(
+              frames?.slowFrameCount ?? 0,
+              frames?.frozenFrameCount ?? 0,
+              frames?.maxTotalMs ?? 0,
+            )
+          : t.diagnosticUiRetainedFrameJank(
+              frames?.slowFrameCount ?? 0,
+              frames?.frozenFrameCount ?? 0,
+              frames?.maxTotalMs ?? 0,
+            ),
       action: t.diagnosticExportAction,
     ));
   }

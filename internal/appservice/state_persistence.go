@@ -42,8 +42,12 @@ const (
 	// metric samples, and runtime change history from the JSON snapshot. The
 	// envelope binds an indexed SQLite database by an opaque identity.
 	runtimeHistorySQLiteStateSchema = 11
-	currentStateSchema              = runtimeHistorySQLiteStateSchema
-	stateFileName                   = "netpilot-state.json"
+	// Tagged scoped persistent records require an explicit downgrade fence.
+	// Existing envelopes1..11 migrate without rewriting original records,
+	// source hashes, journal identities or granting compatible old authority.
+	scopedPersistentRepairStateSchema = 12
+	currentStateSchema                = scopedPersistentRepairStateSchema
+	stateFileName                     = "netpilot-state.json"
 	// maxStateSnapshotBytes is the complete on-disk envelope budget. It is
 	// intentionally twice the mutation journal's 64 MiB admission budget: the
 	// remaining half gives the maximum profile catalogue and bounded runtime
@@ -429,6 +433,9 @@ func validateRuntimeEvidenceState(
 		for index, observation := range observations {
 			if observation.ProfileID != profileID || !validRuntimeEvidenceID(observation.ID) {
 				return fmt.Errorf("state: observation %s[%d] identity is invalid", profileID, index)
+			}
+			if err := model.ValidateRuntimeTransfer(observation); err != nil {
+				return fmt.Errorf("state: observation %s[%d] transfer: %w", profileID, index, err)
 			}
 			if err := validateRuntimeEvidenceProvenance(
 				observation.Provenance,
@@ -833,9 +840,11 @@ func (s *stateStore) installSnapshot(state stateFile, version model.StateVersion
 	}
 	s.committedSnapshot = append(s.committedSnapshot[:0], content...)
 	s.durabilityUncertain = false
+	publishRuntimeEnhancementAuthorityLocked(s)
 }
 
 func (s *stateStore) hydrateRuntimeHistoryLocked(legacy bool) error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.backend == nil {
 		return nil
 	}
@@ -1128,11 +1137,18 @@ func (s *stateStore) writeLocked() error {
 }
 
 func (s *stateStore) writeLockedFrom(before *stateFile) error {
+	// Publish only the resulting committed generation/certainty. An enclosing
+	// authority mutation keeps the head unavailable until its rollback/terminal
+	// anchor boundary has completed; this adds no persistence operation.
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.coreState != nil {
 		return s.writeCoreStateLockedFrom(before)
 	}
 	if s.backend == nil {
 		return nil
+	}
+	if hasSubstantiveEnhancementGrantState(s.state.EnhancementGrants) {
+		return errors.New("state: legacy JSON writer cannot preserve enhancement grants; Core SQLite28 is required")
 	}
 	if s.runtimeHistory == nil {
 		s.runtimeHistory = newMemoryRuntimeHistoryStore()
@@ -1306,6 +1322,7 @@ func (s *stateStore) writeLockedFrom(before *stateFile) error {
 }
 
 func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.coreState == nil {
 		return errors.New("state: Core SQLite store is missing")
 	}

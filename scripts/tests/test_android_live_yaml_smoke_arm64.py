@@ -262,6 +262,7 @@ class AndroidLiveYamlSmokeArm64GateTest(unittest.TestCase):
             [
                 "bash",
                 str(gate),
+                "--allow-app-data-reset",
                 "--serial",
                 "physical-serial",
                 "--out",
@@ -484,7 +485,7 @@ class AndroidLiveYamlSmokeArm64GateTest(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 completed = subprocess.run(
-                    ["bash", str(gate), option],
+                    ["bash", str(gate), "--allow-app-data-reset", option],
                     cwd=ROOT,
                     text=True,
                     stdout=subprocess.PIPE,

@@ -1,0 +1,2415 @@
+import 'dart:convert';
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/config/config_widgets.dart';
+import 'package:netpilot/profile/profile_lifecycle_page.dart';
+
+import 'package:netpilot/bridge/mock_bridge.dart';
+import 'package:netpilot/home/home_controller.dart';
+import 'package:netpilot/home/home_page_presenter.dart';
+import 'package:netpilot/home/home_dialogs.dart';
+import 'package:netpilot/app_route.dart';
+import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
+import 'package:netpilot/bridge/mock_control_v1_client.dart';
+import 'package:netpilot/home/home_connection_controls.dart';
+import 'package:netpilot/fixtures/sample_config.dart';
+import 'support/control_v1_test_support.dart';
+import 'support/controller_owner.dart';
+import 'support/product_test_fonts.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadProductTestFonts);
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'first use reaches subscription import and returns with the saved profile $language',
+        (tester) async {
+      tester.view.physicalSize = const Size(393, 873);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      MockBridge.reset();
+      final client = _Client();
+      final bridge =
+          testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+      final controller = HomeController(bridge: bridge);
+      await controller.start();
+      client.applyCommit = () async {
+        final saved =
+            await bridge.saveProfile(sampleConfig, sourceName: 'Travel');
+        return RuntimeMutationCommit(
+            profileId: saved.profileId,
+            handle: saved.handle,
+            stateVersion: saved.stateVersion);
+      };
+      await tester.pumpWidget(TestControllerOwner(
+          controller: controller,
+          child: AppStringsScope(
+              language: language,
+              onLanguageChanged: (_) {},
+              child: RepaintBoundary(
+                  key: const Key('subscription-journey'),
+                  child: MaterialApp(
+                    debugShowCheckedModeBanner: false,
+                    theme: NetPilotTheme.data(),
+                    home: Scaffold(
+                        body: ListenableBuilder(
+                            listenable: controller,
+                            builder: (context, _) => HomePagePresenter(
+                                    controller: controller,
+                                    dialogs: HomeDialogs(context))
+                                .build(context))),
+                  )))));
+      await _frame(tester);
+      await _captureSubscription(tester, '${language.name}-first-use');
+      final subscription = find
+          .bySemanticsIdentifier('netpilot.home.profile.import_subscription');
+      expect(subscription.hitTestable(), findsOneWidget);
+      expect(find.bySemanticsIdentifier('netpilot.home.profile.restore_backup'),
+          findsOneWidget);
+      expect(client.downloads, isEmpty);
+      await tester.tap(
+          find.bySemanticsIdentifier('netpilot.home.profile.restore_backup'));
+      await _frame(tester);
+      expect(
+        tester
+            .widget<ProfileLifecyclePage>(find.byType(ProfileLifecyclePage))
+            .creationSource,
+        ProfileCreationSource.backup,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(controller.state.workspace.profiles, isEmpty);
+      expect(subscription.hitTestable(), findsOneWidget);
+      await tester.tap(subscription);
+      await _frame(tester);
+      expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+      expect(client.downloads, isEmpty);
+      await tester.enterText(
+          find.byKey(const Key('subscription-import-name')), 'Travel');
+      await tester.enterText(find.byKey(const Key('subscription-import-url')),
+          'https://example.com/feed');
+      tester.testTextInput.hide();
+      await _frame(tester);
+      await _captureSubscription(tester, '${language.name}-form');
+      await tester.tap(find.byKey(const Key('subscription-import-download')));
+      await _frame(tester);
+      expect(client.applies, isEmpty);
+      await _captureSubscription(tester, '${language.name}-preview');
+      await tester
+          .tap(find.text(language == AppLanguage.zh ? '保存配置' : 'Save profile'));
+      await _frame(tester);
+      expect(client.applies, hasLength(1));
+      expect(client.subscriptions, isEmpty);
+      expect(controller.state.workspace.profile?.sourceName, 'Travel');
+      expect(controller.contentController.text, sampleConfig);
+      await _captureSubscription(tester, '${language.name}-saved');
+      final connect = find.byKey(const Key('profile-creation-finish'));
+      expect(
+          find.descendant(
+              of: connect,
+              matching: find.text(language == AppLanguage.zh
+                  ? '连接此配置'
+                  : 'Connect this profile')),
+          findsOneWidget);
+      await tester.tap(connect);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.byType(ProfileLifecyclePage), findsNothing);
+      expect(controller.state.route, HomeRoute.home);
+      expect(client.downloads, hasLength(1));
+      await _captureSubscription(tester, '${language.name}-home');
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets(
+        'new subscription downloads only on request and cancels without saving $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      expect(h.client.downloads, isEmpty);
+      expect(h.client.previews, isEmpty);
+      await tester.enterText(
+          find.byKey(const Key('subscription-import-name')), 'Travel');
+      await tester.enterText(find.byKey(const Key('subscription-import-url')),
+          'https://example.com/feed?token=fixture');
+      await h.reveal(
+          tester, find.byKey(const Key('subscription-import-download')));
+      await tester.tap(find.byKey(const Key('subscription-import-download')));
+      await _frame(tester);
+      expect(h.client.downloads, hasLength(1));
+      final command = h.client.previews.single;
+      expect(command.profileId, isNull);
+      expect(command.configurationRevision, isEmpty);
+      expect(command.sourceName, 'Travel');
+      expect(command.newSubscriptionUrl, h.client.downloads.single.$1);
+      expect(command.subscriptionUrlSha256, h.client.downloads.single.$2);
+      expect(command.subscriptionUrlSha256,
+          matches(RegExp(r'^sha256:[0-9a-f]{64}$')));
+      expect(h.client.applies, isEmpty);
+      expect(h.client.subscriptions, isEmpty);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+      expect(h.saved, isEmpty);
+      expect(h.client.subscriptions, isEmpty);
+    });
+  }
+  testWidgets('trusted LAN consent binds to the entered subscription URL',
+      (tester) async {
+    final h = _Harness(language: AppLanguage.en);
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final url = find.byKey(const Key('subscription-import-url'));
+    final consent = find.byKey(const Key('subscription-trusted-lan'));
+    final download = find.byKey(const Key('subscription-import-download'));
+    await tester.enterText(url, 'https://first.example.net/config');
+    await h.reveal(tester, consent);
+    await tester.tap(consent);
+    await _frame(tester);
+    expect(tester.widget<CheckboxListTile>(consent).value, isTrue);
+
+    await tester.enterText(url, 'https://nas.example.net/config');
+    await _frame(tester);
+    expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+    expect(h.client.downloads, isEmpty);
+    await h.reveal(tester, consent);
+    await tester.tap(consent);
+    await h.reveal(tester, download);
+    await tester.tap(download);
+    await _frame(tester);
+
+    expect(h.client.downloadLanConsent, [true]);
+    expect(h.client.previews.single.newSubscriptionTrustedLanHttps, isTrue);
+    expect(h.client.previews.single.newSubscriptionUrl,
+        'https://nas.example.net/config');
+    expect(h.client.applies, isEmpty);
+  });
+  testWidgets(
+      'new subscription resumes the same atomic create and cannot create twice',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    await tester.enterText(
+        find.byKey(const Key('subscription-import-name')), 'Travel');
+    await tester.enterText(find.byKey(const Key('subscription-import-url')),
+        'https://example.com/feed?token=fixture');
+    await h.reveal(
+        tester, find.byKey(const Key('subscription-import-download')));
+    await tester.tap(find.byKey(const Key('subscription-import-download')));
+    await _frame(tester);
+    await tester.tap(find.text('Save profile'));
+    await _frame(tester);
+    expect(h.client.applies, hasLength(1));
+    expect(h.released, isEmpty);
+    expect(h.saved, isEmpty);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.byKey(const Key('subscription-import-download')))
+            .onPressed,
+        isNull);
+    await tester.tap(find.byKey(const Key('profile-maintenance-resume')));
+    await _frame(tester);
+    expect(h.client.applies, hasLength(2));
+    expect(h.client.applies.last.$1, same(h.client.applies.first.$1));
+    expect(h.client.applies.last.$2, same(_handle));
+    expect(h.client.downloads, hasLength(1));
+    expect(h.client.subscriptions, isEmpty);
+    expect(h.saved, ['profile-b']);
+    expect(h.released, [_lease]);
+    expect(find.byKey(const Key('subscription-import-download')), findsNothing);
+    expect(find.text('Profile saved'), findsOneWidget);
+  });
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'add from backup keeps the current profile and resumes one reviewed create $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      await h.mount(tester, creationSource: ProfileCreationSource.backup);
+      final choose = find.byKey(const Key('backup-import-pick'));
+      expect(h.client.previews, isEmpty);
+      expect(h.client.downloads, isEmpty);
+      await h.reveal(tester, choose);
+      await tester.tap(choose);
+      await _frame(tester);
+      // An existing selected profile must never turn this entry into replacement.
+      expect(find.text('Restore destination'), findsNothing);
+      expect(find.text('恢复到哪里？'), findsNothing);
+      final cancelled = h.client.previews.single;
+      expect(cancelled.kind, ProfileUpdateKindView.backup);
+      expect(cancelled.profileId, isNull);
+      expect(cancelled.configurationRevision, isEmpty);
+      expect(cancelled.repairStateRevision, isEmpty);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+
+      h.client.pendingOnce = true;
+      await tester.tap(choose);
+      await _frame(tester);
+      final reviewed = h.client.previews.last;
+      await tester
+          .tap(find.text(language == AppLanguage.zh ? '保存配置' : 'Save profile'));
+      await _frame(tester);
+      expect(h.client.applies.single.$1, same(reviewed));
+      expect(tester.widget<FilledButton>(choose).onPressed, isNull);
+      expect(h.released, [_lease]);
+      await tester.tap(find.byKey(const Key('profile-maintenance-resume')));
+      await _frame(tester);
+      expect(h.client.applies, hasLength(2));
+      expect(h.client.applies.last.$1, same(reviewed));
+      expect(h.client.applies.last.$2, same(_handle));
+      expect(h.client.applies.last.$1.profileId, isNull);
+      expect(h.saved, ['profile-b']);
+      expect(h.released, [_lease, _lease]);
+      expect(h.client.subscriptions, isEmpty);
+      expect(choose, findsNothing);
+      expect(find.text(language == AppLanguage.zh ? '配置已保存' : 'Profile saved'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets(
+      'invalid subscription URL and failed download never stage a create',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    await tester.enterText(find.byKey(const Key('subscription-import-url')),
+        'http://example.com/feed');
+    await h.reveal(
+        tester, find.byKey(const Key('subscription-import-download')));
+    await tester.tap(find.byKey(const Key('subscription-import-download')));
+    await _frame(tester);
+    expect(h.client.downloads, isEmpty);
+    final waiting = Completer<ProfileContentLeaseView>();
+    h.client.subscriptionContent = waiting.future;
+    await tester.enterText(find.byKey(const Key('subscription-import-url')),
+        'https://example.com/feed');
+    await tester.tap(find.byKey(const Key('subscription-import-download')));
+    await _frame(tester);
+    waiting.completeError(StateError('network unavailable'));
+    await _frame(tester);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+    expect(h.saved, isEmpty);
+    expect(h.client.subscriptions, isEmpty);
+  });
+  testWidgets(
+      'replace restore carries repair state and explains pending inputs and permissions',
+      (tester) async {
+    final h = _Harness();
+    h.client.restoredInputCount = 10;
+    h.client.previewWarnings = const [
+      'current_enhancement_grants_require_review'
+    ];
+    await h.mount(tester);
+    await h.openTask(tester, 'backups');
+    await h.reveal(tester, find.text('Restore backup'));
+    await tester.tap(find.text('Restore backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Replace current configuration'));
+    await _frame(tester);
+    final command = h.client.previews.single;
+    expect(command.repairStateRevision, 'sha256:${'e' * 64}');
+    expect(command.profileId, 'profile-a');
+    expect(
+        find.textContaining('Restore 10 access repair inputs'), findsOneWidget);
+    expect(
+        find.textContaining('Restoring pauses active enhancement permissions'),
+        findsOneWidget);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(h.client.applies.single.$1, same(command));
+  });
+  testWidgets(
+      'production maintenance refreshes workspace and routing opens scope for the current profile with live controls',
+      (tester) async {
+    MockBridge.reset();
+    final client = _Client();
+    final bridge =
+        testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final old =
+        await bridge.saveProfile(sampleConfig, sourceName: 'before-route.yaml');
+    MockBridge.startTunnelSnapshot(old.profileId);
+    final controller = HomeController(bridge: bridge);
+    await controller.start();
+    controller.selectRoute(HomeRoute.advancedProfiles);
+    final content =
+        sampleConfig.replaceFirst('demo-vmess-1', 'route-restored-vmess');
+    client.applyCommit = () async {
+      // The focused DailyUse Host fixture models its artifact replacement;
+      // UI code must only consume the commit and the resulting Host status.
+      MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
+      final saved =
+          await bridge.saveProfile(content, sourceName: 'restored.yaml');
+      final commit = await bridge.upsertRuleOverlay(
+          saved.profileId,
+          RuleOverlayDraft(
+              name: 'Restored route',
+              kind: 'DOMAIN',
+              value: 'restored.example',
+              strategy: 'manual_order',
+              candidatePaths: [PathRefView(type: 'direct', name: '')],
+              fixedPath: PathRefView(type: 'direct', name: '')));
+      MockBridge.startTunnelSnapshot(saved.profileId);
+      return commit;
+    };
+    await tester.pumpWidget(TestControllerOwner(
+        controller: controller,
+        child: AppStringsScope(
+            language: AppLanguage.en,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              home: Scaffold(
+                  body: ListenableBuilder(
+                      listenable: controller,
+                      builder: (context, _) => HomePagePresenter(
+                              controller: controller,
+                              dialogs: HomeDialogs(context))
+                          .build(context))),
+            ))));
+    await _frame(tester);
+    final maintenance =
+        find.bySemanticsIdentifier(configMaintainProfileSemanticsIdentifier);
+    await tester.ensureVisible(maintenance);
+    await tester.tap(maintenance);
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+    final h = _Harness();
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+        findsOneWidget);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(client.applies, hasLength(1));
+    expect(controller.state.workspace.profile!.id, isNot(old.profileId));
+    expect(controller.state.workspace.profile!.sourceName, 'restored.yaml');
+    expect(controller.contentController.text, content);
+    expect(controller.state.runtimeConfig!.ruleOverlays.single.value,
+        'restored.example');
+    final restoredId = controller.state.workspace.profile!.id;
+    await h.showIdentity(tester);
+    expect(find.text('restored'), findsOneWidget);
+    expect(find.text('Applications using VPN'), findsNothing);
+    await tester.tap(find.byTooltip('Back').hitTestable());
+    await _frame(tester);
+    controller.selectRoute(HomeRoute.advancedPolicy);
+    await _frame(tester);
+    final scopeEntry = find.byKey(const Key('routing-app-scope'));
+    await tester.ensureVisible(scopeEntry);
+    await tester.tap(scopeEntry);
+    await _frame(tester);
+    expect(
+        tester.widget<AppVpnScopePage>(find.byType(AppVpnScopePage)).profileId,
+        restoredId);
+    await tester
+        .tap(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable());
+    await _frame(tester);
+    expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopping);
+    await tester.tap(find.byTooltip('Back').hitTestable());
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsNothing);
+    expect(controller.state.route, HomeRoute.advancedPolicy);
+    expect(controller.state.workspace.profile!.id, restoredId);
+    expect(controller.state.runtimeConfig!.ruleOverlays.single.value,
+        'restored.example');
+    expect(client.applies, hasLength(1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'pending subscription URL save keeps exact owner and URL through Stop and query',
+      (tester) async {
+    final controller = await _runningController();
+    final h = _Harness(controller: controller);
+    h.client.pendingSubscriptionOnce = true;
+    await h.mount(tester);
+    await h.reveal(tester, find.text('Edit URL'));
+    await tester.tap(find.text('Edit URL'));
+    await _frame(tester);
+    await tester.enterText(
+        find.byType(TextField), 'https://example.com/updated');
+    await tester.tap(find.text('Save URL'));
+    await _frame(tester);
+    expect(h.client.subscriptions, hasLength(1));
+    expect(h.client.subscriptions.single.$1, 'profile-a');
+    expect(h.client.subscriptions.single.$2, 'revision-profile-a');
+    expect(h.client.subscriptions.single.$3, 'https://example.com/updated');
+    await tester
+        .tap(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable());
+    await _frame(tester);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopping);
+    expect(h.client.subscriptions, hasLength(1));
+    expect(h.client.applies, isEmpty);
+    await tester.tap(find.byKey(const Key('profile-maintenance-resume')));
+    await _frame(tester);
+    expect(h.client.subscriptions, hasLength(2));
+    expect(h.client.subscriptions.last.$1, h.client.subscriptions.first.$1);
+    expect(h.client.subscriptions.last.$2, h.client.subscriptions.first.$2);
+    expect(h.client.subscriptions.last.$3, h.client.subscriptions.first.$3);
+    expect(h.client.subscriptions.last.$4, same(_subscriptionHandle));
+    expect(h.saved, ['profile-a']);
+    expect(h.client.applies, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final waitForPicker in [false, true]) {
+    testWidgets(
+        'Stop remains independent while waiting for ${waitForPicker ? 'system picker return' : 'subscription network'}',
+        (tester) async {
+      final controller = await _runningController();
+      final h = _Harness(controller: controller);
+      final waiting = Completer<ProfileContentLeaseView>();
+      if (waitForPicker) {
+        h.pickedContent = waiting.future;
+      } else {
+        h.client.subscriptionContent = waiting.future;
+      }
+      await h.mount(tester, nested: true);
+      await tester.tap(find.text('Open page'));
+      await _frame(tester);
+      if (waitForPicker) await h.openTask(tester, 'backups');
+      final trigger =
+          find.text(waitForPicker ? 'Restore backup' : 'Check for updates');
+      await h.reveal(tester, trigger);
+      await tester.tap(trigger);
+      await _frame(tester);
+      controller.handleLifecycle('paused');
+      controller.handleLifecycle('resumed');
+      await _frame(tester);
+      await tester.pageBack();
+      await _frame(tester);
+      expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+      expect(waiting.isCompleted, isFalse);
+      await tester.tap(
+          find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable());
+      await _frame(tester);
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopping);
+      MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
+      await controller.syncTunnelStatus();
+      await tester.pump();
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopped);
+      expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
+      expect(waiting.isCompleted, isFalse);
+      expect(h.client.applies, isEmpty);
+      final start = find.descendant(
+          of: find.bySemanticsIdentifier('netpilot.start_tunnel'),
+          matching: find.byType(FilledButton));
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
+      waiting.complete(_lease);
+      await _frame(tester);
+      if (waitForPicker) {
+        await tester.tap(find.text('Create a new configuration'));
+        await _frame(tester);
+      }
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(h.client.applies, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await _frame(tester);
+      expect(h.released, [_lease]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'pending maintenance retains receipt and Stop at 2x with keyboard ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final controller = await _runningController();
+      final h = _Harness(language: language, controller: controller);
+      h.client.pendingOnce = true;
+      await h.mount(tester, scale: 2);
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+      await h.reveal(tester, restore);
+      await tester.tap(restore);
+      await _frame(tester);
+      final create = find.text(language == AppLanguage.en
+          ? 'Create a new configuration'
+          : '创建一份新配置');
+      await tester.ensureVisible(create);
+      await tester.tap(create);
+      await _frame(tester);
+      final apply = find.text(language == AppLanguage.en ? 'Apply' : '确认应用');
+      await tester.ensureVisible(apply);
+      await _frame(tester);
+      await tester.tap(apply);
+      await _frame(tester);
+      expect(h.client.applies, hasLength(1));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await _frame(tester);
+      final stop =
+          find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable();
+      final query =
+          find.byKey(const Key('profile-maintenance-resume')).hitTestable();
+      expect(stop, findsOneWidget);
+      expect(query, findsOneWidget);
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(420));
+      expect(tester.getRect(query).bottom, lessThanOrEqualTo(420));
+      await tester.tap(stop);
+      await _frame(tester);
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopping);
+      MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
+      await controller.syncTunnelStatus();
+      await tester.pump();
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopped);
+      expect(h.client.applies, hasLength(1));
+      expect(h.released, isEmpty);
+      await tester.tap(query);
+      await _frame(tester);
+      expect(h.client.applies, hasLength(2));
+      expect(h.client.applies.last.$1, same(h.client.applies.first.$1));
+      expect(h.client.applies.last.$2, same(_handle));
+      expect(h.released, [_lease]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('cancelled preview releases picked content and never applies',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.openBackupPreview(tester);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.client.applies, isEmpty);
+    expect(h.released, [_lease]);
+    await h.showIdentity(tester);
+    expect(find.text('original'), findsOneWidget);
+  });
+
+  testWidgets(
+      'pending save only resumes exact command and handle, then updates name and releases pinned content',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester);
+    await h.openBackupPreview(tester);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(h.released, isEmpty);
+    expect(h.client.applies, hasLength(1));
+    await h.reveal(tester, find.text('Restore backup'));
+    expect(
+        tester
+            .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'Restore backup'))
+            .onPressed,
+        isNull);
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(h.client.applies, hasLength(2));
+    expect(h.client.applies.last.$1, same(h.client.applies.first.$1));
+    expect(h.client.applies.last.$2, same(_handle));
+    expect(h.saved, ['profile-b']);
+    expect(h.released, [_lease]);
+    await h.showIdentity(tester);
+    expect(find.text('restored'), findsOneWidget);
+    expect(find.text('original'), findsNothing);
+    await h.openTask(tester, 'updates');
+    await tester.ensureVisible(find.text('Check for updates'));
+    await _frame(tester);
+    await tester.tap(find.text('Check for updates'));
+    await _frame(tester);
+    expect(h.client.previews.last.profileId, 'profile-b');
+    expect(h.client.previews.last.sourceName, 'restored.yaml');
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+  });
+
+  testWidgets(
+      'query failure retains pending handle and lease until definitive rejection',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester);
+    await h.openBackupPreview(tester);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    h.client.resumeError = StateError('temporary transport failure');
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(h.released, isEmpty);
+    expect(find.text('Check save outcome'), findsOneWidget);
+    h.client.resumeError = const NetPilotControlV1Exception(
+        'file failure reported during an unresolved save query',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+        retryable: true,
+        activityRequestBrokerCode: 'PROFILE_FILE_SOURCE_INVALID');
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(find.textContaining('query has not confirmed the save outcome'),
+        findsOneWidget);
+    expect(find.textContaining('selected file type'), findsNothing);
+    expect(h.released, isEmpty);
+    expect(find.text('Check save outcome'), findsOneWidget);
+    h.client.resumeError = const NetPilotControlV1Exception('revision changed',
+        code: common.ErrorCode.ERROR_CODE_CONFLICT);
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(
+        h.client.applies.skip(1).every((call) => identical(call.$2, _handle)),
+        isTrue);
+    expect(h.released, [_lease]);
+    expect(find.text('Check save outcome'), findsNothing);
+    expect(find.textContaining('configuration changed'), findsOneWidget);
+    await h.showIdentity(tester);
+    expect(find.text('original'), findsOneWidget);
+    expect(h.saved, isEmpty);
+  });
+
+  testWidgets(
+      'pending result blocks page dismissal and terminal rejection unlocks it',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester, nested: true);
+    await tester.tap(find.text('Open page'));
+    await _frame(tester);
+    await h.openBackupPreview(tester);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    await tester.pageBack();
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+    expect(find.textContaining('Check this operation before leaving'),
+        findsOneWidget);
+    expect(h.client.applies, hasLength(1));
+    h.client.resumeError = const NetPilotControlV1Exception('conflict',
+        code: common.ErrorCode.ERROR_CODE_CONFLICT);
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(h.released, [_lease]);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileLifecyclePage), findsNothing);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'pending profile replay unlocks only a definitive Core missing target ${language.name}',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.pendingOnce = true;
+      await h.mount(tester, nested: true);
+      await tester.tap(find.text('Open page'));
+      await _frame(tester);
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.zh ? '从备份恢复' : 'Restore backup');
+      await h.reveal(tester, restore);
+      await tester.tap(restore);
+      await _frame(tester);
+      await tester.tap(find.text(language == AppLanguage.zh
+          ? '替换当前配置'
+          : 'Replace current configuration'));
+      await _frame(tester);
+      await tester
+          .tap(find.text(language == AppLanguage.zh ? '确认应用' : 'Apply'));
+      await _frame(tester);
+      final query = find
+          .text(language == AppLanguage.zh ? '查询保存结果' : 'Check save outcome');
+      expect(h.client.applies, hasLength(1));
+      final originalCommand = h.client.applies.single.$1;
+      expect(originalCommand.profileId, 'profile-a');
+      for (final error in const [
+        NetPilotControlV1Exception('not found without authority',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND),
+        NetPilotControlV1Exception('Host lookup is not a Core terminal outcome',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST),
+        NetPilotControlV1Exception('retryable Core lookup',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+            retryable: true),
+      ]) {
+        h.client.resumeError = error;
+        await tester.tap(query);
+        await _frame(tester);
+        expect(query, findsOneWidget);
+        expect(h.released, isEmpty);
+        await tester.pageBack();
+        await _frame(tester);
+        expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+      }
+      h.client.resumeError = const NetPilotControlV1Exception(
+          'original command terminally rejected because its Profile was deleted',
+          code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+      await tester.tap(query);
+      await _frame(tester);
+      expect(query, findsNothing);
+      expect(h.released, [_lease]);
+      expect(h.saved, isEmpty);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '目标配置已不存在'
+              : 'The target configuration no longer exists'),
+          findsOneWidget);
+      expect(h.client.applies, hasLength(5));
+      expect(
+          h.client.applies.every((call) => identical(call.$1, originalCommand)),
+          isTrue);
+      expect(
+          h.client.applies.skip(1).every((call) => identical(call.$2, _handle)),
+          isTrue);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileLifecyclePage), findsNothing);
+    });
+  }
+
+  testWidgets('new-profile pending lookup cannot establish a deleted target',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester, nested: true);
+    await tester.tap(find.text('Open page'));
+    await _frame(tester);
+    await h.openBackupPreview(tester);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(h.client.applies.single.$1.profileId, isNull);
+    h.client.resumeError = const NetPilotControlV1Exception('missing resource',
+        code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+    await tester.tap(find.text('Check save outcome'));
+    await _frame(tester);
+    expect(find.text('Check save outcome'), findsOneWidget);
+    expect(find.textContaining('The target configuration no longer exists'),
+        findsNothing);
+    expect(h.released, isEmpty);
+    expect(h.saved, isEmpty);
+    await tester.pageBack();
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+    expect(h.client.applies.last.$2, same(_handle));
+  });
+
+  testWidgets(
+      'replacing widget profile while reviewing cannot apply previous owner',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.openBackupPreview(tester);
+    await h.mount(tester, profile: _profile('profile-c', 'switched.yaml'));
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(h.client.applies, isEmpty);
+    await h.showIdentity(tester);
+    expect(find.text('switched'), findsOneWidget);
+    expect(h.released, [_lease]);
+  });
+
+  for (final language in AppLanguage.values) {
+    for (final (field, zh, en) in [
+      ('profile_lifecycle.rules[0]', '主规则列表中的第 1 条规则', 'Check main rule 1.'),
+      (
+        'profile_lifecycle.sub-rules[1].rules[11]',
+        '第 2 个子规则块中的第 12 条规则',
+        'Check rule 12 in sub-rule block 2.'
+      ),
+      (
+        'profile_lifecycle.proxy-groups[2].proxies[3]',
+        '第 3 个代理组中 proxies 的第 4 项',
+        'Check proxies entry 4 in proxy group 3.'
+      ),
+      (
+        'profile_lifecycle.proxy-groups[0].use[1]',
+        '第 1 个代理组中 use 的第 2 项',
+        'Check use entry 2 in proxy group 1.'
+      ),
+      (
+        'profile_lifecycle.proxy-groups[0].empty-fallback',
+        '第 1 个代理组的 empty-fallback',
+        'Check empty-fallback in proxy group 1.'
+      ),
+      (
+        'profile_lifecycle.backup_size',
+        '合计超过 4 MiB 备份上限',
+        'retained settings exceed the 4 MiB backup limit'
+      ),
+      (
+        'profile_lifecycle.other',
+        '订阅地址或内容未通过检查',
+        'The subscription URL or content failed validation.'
+      )
+    ]) {
+      testWidgets('subscription configuration error $field $language',
+          (tester) async {
+        final h = _Harness(language: language);
+        h.client.previewError = NetPilotControlV1Exception.withFieldViolations(
+          'private rule source',
+          code: common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+          fieldViolations: {field: 'private outbound name'},
+        );
+        await h.mount(tester, profile: _profile('profile-a', 'before.yaml'));
+        final check = find
+            .text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+        await h.reveal(tester, check);
+        await tester.tap(check);
+        await _frame(tester);
+        await h.showIdentity(tester);
+        expect(find.textContaining(language == AppLanguage.zh ? zh : en),
+            findsOneWidget);
+        expect(find.textContaining('private rule source'), findsNothing);
+        expect(find.textContaining('private outbound name'), findsNothing);
+        expect(h.client.applies, isEmpty);
+        expect(h.released, [_lease]);
+      });
+    }
+    testWidgets('same-count metadata changes are reviewable $language',
+        (tester) async {
+      tester.view.physicalSize = const Size(393, 873);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final h = _Harness(language: language);
+      h.client.previewProfile = _metadataProfile(after: true);
+      await h.mount(tester, profile: _metadataProfile());
+      final check =
+          find.text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+      await h.reveal(tester, check);
+      await tester.tap(check);
+      await _frame(tester);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '节点: 1 → 1 · 新增 0, 移除 0, 修改 1'
+              : 'Nodes: 1 → 1 · added 0, removed 0, modified 1'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '代理组: 1 → 1'
+              : 'Proxy groups: 1 → 1'),
+          findsOneWidget);
+      final details = find.byKey(const Key('profile-update-metadata-details'));
+      await _captureSubscription(tester, '${language.name}-update-summary');
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await _frame(tester);
+      await _captureSubscription(tester, '${language.name}-update-details');
+      expect(
+          find.textContaining(
+              language == AppLanguage.zh ? '（端点变化）' : '(endpoint changed)'),
+          findsOneWidget);
+      expect(find.textContaining('AUTO (select) → AUTO (url-test)'),
+          findsOneWidget);
+      expect(find.textContaining('example.com → DIRECT'), findsOneWidget);
+      expect(find.textContaining('private-endpoint'), findsNothing);
+      expect(find.textContaining('raw-secret'), findsNothing);
+      expect(find.textContaining('https://'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+    });
+
+    testWidgets('restore-as-new never deletes current metadata $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewProfile = _profile('new-profile', 'backup.yaml');
+      await h.mount(tester, profile: _metadataProfile());
+      // The maintenance route also offers create, independently of the
+      // dedicated creation route tested above.
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.zh ? '从备份恢复' : 'Restore backup');
+      await h.reveal(tester, restore);
+      await tester.tap(restore);
+      await _frame(tester);
+      await tester.tap(find.text(language == AppLanguage.zh
+          ? '创建一份新配置'
+          : 'Create a new configuration'));
+      await _frame(tester);
+      final review = find.descendant(
+          of: find.byType(AlertDialog), matching: find.byType(Text));
+      final text = tester.widgetList<Text>(review).map((v) => v.data).join(' ');
+      expect(text, contains(language == AppLanguage.zh ? '节点: 0' : 'Nodes: 0'));
+      expect(
+          text, isNot(contains(language == AppLanguage.zh ? '移除' : 'removed')));
+      expect(text, isNot(contains('1 → 0')));
+      expect(h.client.previews.single.profileId, isNull);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+    });
+
+    testWidgets('unprojected content change requires source review $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewProfile = _profile('preview', 'after.yaml', sha: 'new');
+      await h.mount(tester,
+          profile: _profile('profile-a', 'before.yaml', sha: 'old'));
+      final check =
+          find.text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+      await h.reveal(tester, check);
+      await tester.tap(check);
+      await _frame(tester);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '其他配置内容已变化'
+              : 'other configuration content changed'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '上述元数据及配置内容相同'
+              : 'metadata above and configuration content are unchanged'),
+          findsNothing);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+    });
+
+    testWidgets(
+        'unchanged subscription skips applying and releases content $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewWarnings = ['subscription_content_unchanged'];
+      await h.mount(tester);
+      final check =
+          find.text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+      await h.reveal(tester, check);
+      await tester.tap(check);
+      await _frame(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '订阅内容与当前配置相同。'
+              : 'The subscription matches the current configuration.'),
+          findsOneWidget);
+      expect(h.client.previews, hasLength(1));
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+    });
+
+    testWidgets('subscription review locates blocked Android rules $language',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewProfile =
+          _profile('profile-a', 'changed.yaml', warnings: [
+        'profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution',
+        'owner-rule-locations-v1:1|UID@rules[1]@1',
+      ]);
+      await h.mount(tester);
+      final check =
+          find.text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+      await h.reveal(tester, check);
+      await tester.tap(check);
+      await _frame(tester);
+
+      expect(
+          find.text(language == AppLanguage.zh
+              ? '此配置无法在 Android 上连接 VPN'
+              : 'This profile cannot start the Android VPN'),
+          findsOneWidget);
+      expect(find.text('UID · rules[1]'), findsOneWidget);
+      await tester.tap(find.text(language == AppLanguage.zh ? '取消' : 'Cancel'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+    });
+  }
+
+  testWidgets('large metadata review stays bounded at enlarged phone text',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _Harness();
+    h.client.previewProfile = _profile('preview', 'large.yaml',
+        nodes: List.generate(
+            1000,
+            (i) => NodeView(
+                displayName: 'Node $i', type: 'ss', endpointHash: '$i')));
+    await h.mount(tester, scale: 2);
+    await h.openBackupPreview(tester);
+    final details = find.byKey(const Key('profile-update-metadata-details'));
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await _frame(tester);
+    expect(find.textContaining('997 more changed entries'), findsOneWidget);
+    expect(find.textContaining('Node 2 (ss)'), findsOneWidget);
+    expect(find.textContaining('Node 3 (ss)'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.client.applies, isEmpty);
+  });
+
+  for (final duringPreview in [true, false]) {
+    testWidgets(
+        'same-ID content change ${duringPreview ? 'during preview' : 'before confirmation'} cannot apply old review',
+        (tester) async {
+      final h = _Harness();
+      final waiting = Completer<ProfileUpdatePreviewView>();
+      if (duringPreview) h.client.previewResult = waiting.future;
+      await h.mount(tester,
+          profile: _profile('profile-a', 'before.yaml', sha: 'old'));
+      final check = find.text('Check for updates');
+      await h.reveal(tester, check);
+      await tester.tap(check);
+      await _frame(tester);
+      await h.mount(tester,
+          profile: _profile('profile-a', 'changed.yaml', sha: 'new'));
+      if (duringPreview) {
+        waiting.complete(ProfileUpdatePreviewView(
+            profile: _profile('preview', 'preview.yaml'),
+            configurationRevision: 'revision-profile-a',
+            preservesUserConfiguration: true,
+            restoredRuleCount: 0,
+            warnings: const []));
+      } else {
+        await tester.tap(find.text('Apply'));
+      }
+      await _frame(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+          find.textContaining('This preview was not applied'), findsOneWidget);
+      expect(h.client.applies, isEmpty);
+      expect(h.released, [_lease]);
+    });
+  }
+
+  testWidgets('own commit hydration after dispatch does not reject the save',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester,
+        profile: _profile('profile-a', 'before.yaml', sha: 'old'));
+    final waiting = Completer<RuntimeMutationCommit>();
+    h.client.applyCommit = () => waiting.future;
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    expect(h.client.applies, hasLength(1));
+    // Model Host readback reaching the widget before the RPC completion.
+    await h.mount(tester,
+        profile: _profile('profile-a', 'saved.yaml', sha: 'new'));
+    waiting.complete(RuntimeMutationCommit(
+        profileId: 'profile-a',
+        handle: _handle,
+        stateVersion: CoreStateVersionView(
+            lineage: 's1:11111111111111111111111111111111', generation: 3)));
+    await _frame(tester);
+    expect(h.saved, ['profile-a']);
+    expect(h.released, [_lease]);
+    expect(find.textContaining('Configuration saved.'), findsOneWidget);
+    expect(find.textContaining('This preview was not applied'), findsNothing);
+  });
+
+  testWidgets('same-ID hydration preserves unknown-save command and query',
+      (tester) async {
+    final h = _Harness();
+    h.client.pendingOnce = true;
+    await h.mount(tester,
+        profile: _profile('profile-a', 'before.yaml', sha: 'old'));
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    final reviewed = h.client.previews.single;
+    await tester.tap(find.text('Apply'));
+    await _frame(tester);
+    await h.mount(tester,
+        profile: _profile('profile-a', 'saved.yaml', sha: 'new'));
+    await tester.tap(find.byKey(const Key('profile-maintenance-resume')));
+    await _frame(tester);
+    expect(h.client.applies, hasLength(2));
+    expect(h.client.applies.last.$1, same(reviewed));
+    expect(h.client.applies.last.$2, same(_handle));
+    expect(h.released, [_lease]);
+    expect(h.saved, ['profile-b']);
+  });
+
+  testWidgets(
+      'backup cancel and export failure preserve current configuration and do not claim success',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.openTask(tester, 'backups');
+    await tester.ensureVisible(find.text('Export backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Export backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.client.backups, isEmpty);
+    expect(h.exported, isEmpty);
+    h.failExport = true;
+    await h.openTask(tester, 'backups');
+    await tester.ensureVisible(find.text('Export backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Export backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Choose location'));
+    await _frame(tester);
+    expect(h.client.backups, [('profile-a', 'revision-profile-a')]);
+    expect(find.text('Configuration backup exported.'), findsNothing);
+    await h.showIdentity(tester);
+    expect(find.text('original'), findsOneWidget);
+    expect(h.saved, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets(
+      'replacing the profile during backup read does not export the old owner and allows a fresh export',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<Uint8List>();
+    h.client.backupContent = waiting.future;
+    await h.mount(tester);
+    await h.openBackupExport(tester);
+    expect(h.client.backups, [('profile-a', 'revision-profile-a')]);
+    expect(h.exported, isEmpty);
+
+    await h.mount(tester, profile: _profile('profile-c', 'switched.yaml'));
+    waiting.complete(Uint8List.fromList(utf8.encode('{"old-owner":true}')));
+    await _frame(tester);
+    expect(h.exported, isEmpty);
+    expect(find.text('Configuration backup exported.'), findsNothing);
+    await h.showIdentity(tester);
+    expect(find.text('switched'), findsOneWidget);
+    expect(h.client.applies, isEmpty);
+    expect(h.saved, isEmpty);
+
+    h.client.backupContent = null;
+    await h.openBackupExport(tester);
+    expect(h.client.backups, [
+      ('profile-a', 'revision-profile-a'),
+      ('profile-c', 'revision-profile-c'),
+    ]);
+    expect(h.exported, ['{"backup":true}']);
+    await h.showIdentity(tester);
+    expect(find.text('Configuration backup exported.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'disposing the page during backup read does not open the exporter',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<Uint8List>();
+    h.client.backupContent = waiting.future;
+    await h.mount(tester);
+    await h.openBackupExport(tester);
+    expect(h.client.backups, [('profile-a', 'revision-profile-a')]);
+    expect(h.exported, isEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    waiting.complete(Uint8List.fromList(utf8.encode('{"old-owner":true}')));
+    await _frame(tester);
+    expect(h.exported, isEmpty);
+    expect(h.client.applies, isEmpty);
+    expect(h.saved, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'replacing the profile during system export does not publish old-owner success',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<ExportDiagnosticsResultView>();
+    h.exportResult = waiting.future;
+    await h.mount(tester);
+    await h.openBackupExport(tester);
+    expect(h.client.backups, [('profile-a', 'revision-profile-a')]);
+    expect(h.exported, ['{"backup":true}']);
+
+    await h.mount(tester, profile: _profile('profile-c', 'switched.yaml'));
+    waiting.complete(const ExportDiagnosticsResultView(
+        exported: true, fileName: 'backup.txt', uri: 'content://backup'));
+    await _frame(tester);
+    expect(h.client.backups, [('profile-a', 'revision-profile-a')]);
+    expect(h.exported, ['{"backup":true}']);
+    await h.showIdentity(tester);
+    expect(find.text('switched'), findsOneWidget);
+    expect(find.text('Configuration backup exported.'), findsNothing);
+    expect(find.byKey(const Key('profile-maintenance-outcome')), findsNothing);
+    expect(h.client.applies, isEmpty);
+    expect(h.saved, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final replaceClient in [false, true]) {
+    final owner = replaceClient ? 'client' : 'profile';
+    testWidgets(
+        'backup read failure after $owner replacement does not describe the current owner',
+        (tester) async {
+      final h = _Harness();
+      final originalClient = h.client;
+      final waiting = Completer<Uint8List>();
+      originalClient.backupContent = waiting.future;
+      await h.mount(tester);
+      await h.openBackupExport(tester);
+      expect(originalClient.backups, [('profile-a', 'revision-profile-a')]);
+      expect(h.exported, isEmpty);
+
+      if (replaceClient) h.client = _Client();
+      await h.mount(tester,
+          profile: replaceClient
+              ? _profile('profile-a', 'original.yaml')
+              : _profile('profile-c', 'switched.yaml'));
+      waiting.completeError(StateError('obsolete backup read failure'));
+      await _frame(tester);
+      await h.showIdentity(tester);
+      expect(
+          find.text(replaceClient ? 'original' : 'switched'), findsOneWidget);
+      expect(
+          find.byKey(const Key('profile-maintenance-outcome')), findsNothing);
+      expect(h.exported, isEmpty);
+      expect(originalClient.applies, isEmpty);
+      expect(h.client.applies, isEmpty);
+      expect(h.saved, isEmpty);
+      if (replaceClient) expect(h.client.backups, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'system export failure after $owner replacement does not describe the current owner',
+        (tester) async {
+      final h = _Harness();
+      final originalClient = h.client;
+      final waiting = Completer<ExportDiagnosticsResultView>();
+      h.exportResult = waiting.future;
+      await h.mount(tester);
+      await h.openBackupExport(tester);
+      expect(originalClient.backups, [('profile-a', 'revision-profile-a')]);
+      expect(h.exported, ['{"backup":true}']);
+
+      if (replaceClient) h.client = _Client();
+      await h.mount(tester,
+          profile: replaceClient
+              ? _profile('profile-a', 'original.yaml')
+              : _profile('profile-c', 'switched.yaml'));
+      waiting.completeError(StateError('obsolete system export failure'));
+      await _frame(tester);
+      await h.showIdentity(tester);
+      expect(
+          find.text(replaceClient ? 'original' : 'switched'), findsOneWidget);
+      expect(
+          find.byKey(const Key('profile-maintenance-outcome')), findsNothing);
+      expect(h.exported, ['{"backup":true}']);
+      expect(originalClient.applies, isEmpty);
+      expect(h.client.applies, isEmpty);
+      expect(h.saved, isEmpty);
+      if (replaceClient) expect(h.client.backups, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets('maintenance task navigation supports 2x ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final h = _Harness(language: language);
+      await h.mount(tester, scale: 2);
+      await h.openTask(tester, 'history');
+      await h.showIdentity(tester);
+      expect(find.text('original'), findsOneWidget);
+      await h.reveal(
+          tester,
+          find.text(language == AppLanguage.en
+              ? 'No versions to restore yet'
+              : '还没有可恢复的版本'));
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+      await h.reveal(tester, restore);
+      await tester.tap(restore);
+      await _frame(tester);
+      expect(find.byType(SimpleDialog), findsOneWidget);
+      expect(h.client.applies, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final failure in [
+      (
+        'PROFILE_FILE_TOO_LARGE',
+        common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        '所选备份超过 4 MiB，无法读取。请选择不超过 4 MiB 的 NetPilot 配置备份；当前配置未更改。',
+        'The selected backup exceeds 4 MiB and cannot be read. Select a NetPilot configuration backup no larger than 4 MiB; the current configuration is unchanged.'
+      ),
+      (
+        'PROFILE_FILE_SOURCE_INVALID',
+        common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        '所选文件类型或内容无法读取',
+        'selected file type or content'
+      ),
+      (
+        'PROFILE_FILE_READ_TIMEOUT',
+        common.ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
+        '读取所选文件超时',
+        'selected file timed out'
+      ),
+      (
+        'PROFILE_FILE_READ_FAILED',
+        common.ErrorCode.ERROR_CODE_UNAVAILABLE,
+        '未能读取所选文件',
+        'selected file could not be read'
+      ),
+    ]) {
+      testWidgets(
+          'file selection ${failure.$1} explains recovery ${language.name}',
+          (tester) async {
+        final h = _Harness(language: language)
+          ..pickError = NetPilotControlV1Exception(
+              'PROFILE_FILE_TOO_LARGE content://private-provider/secret-token',
+              code: failure.$2,
+              origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+              activityRequestBrokerCode: failure.$1);
+        await h.mount(tester);
+        await h.openTask(tester, 'backups');
+        final restore =
+            find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+        await tester.ensureVisible(restore);
+        await _frame(tester);
+        await tester.tap(restore);
+        await _frame(tester);
+        expect(
+            find.textContaining(
+                language == AppLanguage.zh ? failure.$3 : failure.$4),
+            findsOneWidget);
+        if (failure.$1 == 'PROFILE_FILE_TOO_LARGE') {
+          expect(
+              find.text(language == AppLanguage.zh ? failure.$3 : failure.$4),
+              findsOneWidget);
+        }
+        expect(
+            find.textContaining(language == AppLanguage.zh
+                ? '配置已发生变化'
+                : 'configuration changed'),
+            findsNothing);
+        expect(find.textContaining('PROFILE_FILE_TOO_LARGE'), findsNothing);
+        expect(find.textContaining('private-provider'), findsNothing);
+        expect(h.pickCalls, 1);
+        expect(h.client.previews, isEmpty);
+        expect(h.client.applies, isEmpty);
+        expect(h.saved, isEmpty);
+        expect(h.released, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+    for (final origin in [common.ErrorOrigin.ERROR_ORIGIN_CORE, null]) {
+      testWidgets(
+          'oversized backup broker code from $origin keeps prior failure path ${language.name}',
+          (tester) async {
+        final h = _Harness(language: language)
+          ..pickError = NetPilotControlV1Exception(
+              'PROFILE_FILE_TOO_LARGE content://private-provider/secret-token',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+              origin: origin,
+              activityRequestBrokerCode: 'PROFILE_FILE_TOO_LARGE');
+        await h.mount(tester);
+        await h.openTask(tester, 'backups');
+        final restore =
+            find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+        await tester.ensureVisible(restore);
+        await _frame(tester);
+        await tester.tap(restore);
+        await _frame(tester);
+        expect(
+            find.textContaining(language == AppLanguage.zh
+                ? '配置已发生变化或应用条件不满足'
+                : 'configuration changed or apply requirements were not met'),
+            findsOneWidget);
+        expect(find.textContaining('4 MiB'), findsNothing);
+        expect(find.textContaining('private-provider'), findsNothing);
+        expect(find.textContaining('PROFILE_FILE_TOO_LARGE'), findsNothing);
+        expect(h.pickCalls, 1);
+        expect(h.client.previews, isEmpty);
+        expect(h.client.applies, isEmpty);
+        expect(h.saved, isEmpty);
+        expect(h.released, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+    testWidgets(
+        'enhancement-only backup preview discloses fresh review ${language.name}',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewWarnings = ['restored_enhancement_inputs_require_review'];
+      await h.mount(tester);
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+      await tester.ensureVisible(restore);
+      await _frame(tester);
+      await tester.tap(restore);
+      await _frame(tester);
+      await tester.tap(find.text(language == AppLanguage.en
+          ? 'Create a new configuration'
+          : '创建一份新配置'));
+      await _frame(tester);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '历史增强来源仅作为待审阅记录保留'
+              : 'Historical enhancement records are retained for review'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '恢复备份不会自动授权'
+              : 'Restoring a backup does not grant permission'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '先到规则页明确结束此配置的待审阅状态'
+              : 'first explicitly end its local pending review in Rules'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '撤销历史会保留，来源配置的授权不受影响'
+              : 'Revocation history is retained and source-configuration permissions are unaffected'),
+          findsOneWidget);
+      expect(find.text('restored_enhancement_inputs_require_review'),
+          findsNothing);
+      expect(h.client.restoredInputCount, 0);
+      expect(h.client.applies, isEmpty);
+      await tester.tap(find.text(language == AppLanguage.en ? 'Cancel' : '取消'));
+      await _frame(tester);
+      expect(h.client.applies, isEmpty);
+      expect(h.saved, isEmpty);
+      expect(h.released, [_lease]);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('parse error explains safe recovery ${language.name}',
+        (tester) async {
+      final h = _Harness(language: language);
+      h.client.previewError = const FormatException('private parse detail');
+      await h.mount(tester);
+      await h.openTask(tester, 'backups');
+      final restore =
+          find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+      await tester.ensureVisible(restore);
+      await _frame(tester);
+      await tester.tap(restore);
+      await _frame(tester);
+      await tester.tap(find.text(language == AppLanguage.en
+          ? 'Create a new configuration'
+          : '创建一份新配置'));
+      await _frame(tester);
+      expect(
+          find.textContaining(
+              language == AppLanguage.en ? 'format or integrity' : '格式或完整性'),
+          findsOneWidget);
+      expect(find.textContaining('private parse detail'), findsNothing);
+      expect(h.released, [_lease]);
+      expect(h.saved, isEmpty);
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+      'history review shows same-YAML policy change before cancel $language',
+      (tester) async {
+        final h = _Harness(language: language);
+        h.client.revisions = [_historyRevision];
+        h.client.previewProfile = _profile(
+          'profile-a',
+          'owned-history.yaml',
+          sha: 'same-yaml',
+        );
+        h.client.currentSettings = _reviewSettings(preset: 'low-latency-v1');
+        h.client.candidateSettings = _reviewSettings();
+        h.client.previewRuleCount = 0;
+        await h.mount(
+          tester,
+          profile: _profile(
+            'profile-a',
+            'owned-history.yaml',
+            sha: 'same-yaml',
+          ),
+        );
+        await h.openTask(tester, 'history');
+        final restore = find.text(
+          language == AppLanguage.zh ? '预览并恢复' : 'Preview and restore',
+        );
+        await h.reveal(tester, restore);
+        await tester.tap(restore);
+        await _frame(tester);
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '策略: 低延迟 → 智能均衡（设置已变化）'
+                : 'Policy: Low latency → Smart balance (settings changed)',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '原始 YAML 内容相同'
+                : 'original YAML are unchanged',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '恢复历史版本中的策略'
+                : 'Restore the previous version’s policy',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '恢复备份中的策略'
+                : 'Restore the backup’s policy',
+          ),
+          findsNothing,
+        );
+        expect(h.client.applies, isEmpty);
+        await tester.tap(
+          find.text(language == AppLanguage.zh ? '取消' : 'Cancel'),
+        );
+        await _frame(tester);
+        expect(h.client.applies, isEmpty);
+        expect(h.saved, isEmpty);
+        expect(h.client.previews.single.revisionId, _historyRevision.id);
+      },
+    );
+
+    testWidgets(
+      'backup review flags same-count rule and app selections $language',
+      (tester) async {
+        final h = _Harness(language: language);
+        h.client.currentSettings = _reviewSettings(
+          overlays: 1,
+          mode: 'exclude',
+          packages: 1,
+        );
+        h.client.candidateSettings = _reviewSettings(
+          overlays: 1,
+          mode: 'exclude',
+          packages: 1,
+        );
+        h.client.overlayRulesChanged = true;
+        h.client.appScopeSelectionChanged = true;
+        await h.mount(tester);
+        await h.openTask(tester, 'backups');
+        final restore = find.text(
+          language == AppLanguage.zh ? '从备份恢复' : 'Restore backup',
+        );
+        await h.reveal(tester, restore);
+        await tester.tap(restore);
+        await _frame(tester);
+        await tester.tap(
+          find.text(
+            language == AppLanguage.zh
+                ? '替换当前配置'
+                : 'Replace current configuration',
+          ),
+        );
+        await _frame(tester);
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '附加规则: 1 → 1 条（设置已变化）'
+                : 'Extra rules: 1 → 1 (settings changed)',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '应用范围: 绕过选中的 1 个应用 → 绕过选中的 1 个应用（设置已变化）'
+                : 'Application scope: Bypass 1 selected application → Bypass 1 selected application (settings changed)',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '恢复备份中的策略'
+                : 'Restore the backup’s policy',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '恢复历史版本中的策略'
+                : 'Restore the previous version’s policy',
+          ),
+          findsNothing,
+        );
+        expect(find.textContaining('private-route-name'), findsNothing);
+        await tester.tap(
+          find.text(language == AppLanguage.zh ? '取消' : 'Cancel'),
+        );
+        await _frame(tester);
+        expect(h.client.applies, isEmpty);
+        expect(h.saved, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'identical settings do not claim a change from policy identity hash $language',
+      (tester) async {
+        final h = _Harness(language: language);
+        h.client.revisions = [_historyRevision];
+        h.client.currentSettings = _reviewSettings(hash: 'old-identity');
+        h.client.candidateSettings = _reviewSettings(hash: 'new-identity');
+        h.client.previewRuleCount = 0;
+        await h.mount(tester);
+        await h.openTask(tester, 'history');
+        final restore = find.text(
+          language == AppLanguage.zh ? '预览并恢复' : 'Preview and restore',
+        );
+        await h.reveal(tester, restore);
+        await tester.tap(restore);
+        await _frame(tester);
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '策略: 智能均衡 → 智能均衡（未变化）'
+                : 'Policy: Smart balance → Smart balance (unchanged)',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh
+                ? '附加规则: 0 → 0 条（未变化）'
+                : 'Extra rules: 0 → 0 (unchanged)',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh ? '（设置已变化）' : '(settings changed)',
+          ),
+          findsNothing,
+        );
+        await tester.tap(
+          find.text(language == AppLanguage.zh ? '取消' : 'Cancel'),
+        );
+        await _frame(tester);
+        expect(h.client.applies, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('custom policies with different parameters are reviewable', (
+    tester,
+  ) async {
+    final h = _Harness();
+    h.client.revisions = [_historyRevision];
+    h.client.currentSettings = _reviewSettings(
+      custom: true,
+      timeout: 5000,
+      expected: 'https://private-user:private-token@example.invalid/probe',
+    );
+    h.client.candidateSettings = _reviewSettings(
+        custom: true,
+        timeout: 9000,
+        expected:
+            'https://another-private-user:another-private-token@example.invalid/probe');
+    h.client.previewRuleCount = 0;
+    await h.mount(tester);
+    await h.openTask(tester, 'history');
+    final restore = find.text('Preview and restore');
+    await h.reveal(tester, restore);
+    await tester.tap(restore);
+    await _frame(tester);
+    expect(
+      find.textContaining(
+        'Policy: Custom policy → Custom policy (settings changed)',
+      ),
+      findsOneWidget,
+    );
+    final details = find.byKey(
+      const Key('profile-update-policy-settings-details'),
+    );
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await _frame(tester);
+    expect(
+      find.text('Probe timeout (milliseconds): 5000 → 9000'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Custom check condition changed.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('private-token'), findsNothing);
+    expect(find.textContaining('https://'), findsNothing);
+    expect(find.textContaining('private-route-name'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets('unchanged legacy settings still disclose required migration', (
+    tester,
+  ) async {
+    final h = _Harness();
+    h.client.revisions = [_historyRevision];
+    final legacy = _reviewSettings(
+      custom: true,
+      dynamicRules: null,
+      compatibility: RoutingPolicyCompatibilityView.migrationRequired,
+      migration: RoutingPolicyMigrationStateView.legacyHostPreferenceRequired,
+    );
+    h.client.currentSettings = legacy;
+    h.client.candidateSettings = legacy;
+    h.client.previewRuleCount = 0;
+    await h.mount(tester);
+    await h.openTask(tester, 'history');
+    final restore = find.text('Preview and restore');
+    await h.reveal(tester, restore);
+    await tester.tap(restore);
+    await _frame(tester);
+    expect(
+      find.textContaining('Policy: Custom policy → Custom policy (unchanged)'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('This policy needs review.'), findsOneWidget);
+    expect(
+      find.textContaining('Resolve compatibility or migration'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets('failed lifecycle load does not claim an empty history',
+      (tester) async {
+    final h = _Harness();
+    h.client.failLifecycle = true;
+    await h.mount(tester);
+    await h.openTask(tester, 'history');
+    expect(find.text('History is not loaded'), findsOneWidget);
+    expect(find.text('No versions to restore yet'), findsNothing);
+    await h.showIdentity(tester);
+    expect(find.text('original'), findsOneWidget);
+  });
+
+  testWidgets(
+      'background settings opt in explicitly and only open review on tap',
+      (tester) async {
+    final h = _Harness();
+    final client = _BackgroundCheckClient();
+    h.client = client;
+    await h.mount(tester);
+    final toggle = find.byKey(const Key('subscription-background-checks'));
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(client.changes, isEmpty);
+    expect(client.downloads, isEmpty);
+    await h.reveal(tester, toggle);
+    await tester.tap(toggle);
+    await _frame(tester);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(client.changes, [true]);
+    expect(client.downloads, isEmpty);
+    expect(client.applies, isEmpty);
+
+    final review = find.text('Review subscription update');
+    await h.reveal(tester, review);
+    await tester.tap(review);
+    await _frame(tester);
+    expect(client.downloads, hasLength(1));
+    expect(client.previews, hasLength(1));
+    expect(client.applies, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(h.released, [_lease]);
+    expect(client.applies, isEmpty);
+  });
+
+  testWidgets('lost background-check write reply is recovered by one read',
+      (tester) async {
+    final commit = Completer<void>();
+    final client = _BackgroundCheckClient()
+      ..saveGate = commit.future
+      ..loseWriteReply = true;
+    final h = _Harness()..client = client;
+    await h.mount(tester);
+    final toggle = find.byKey(const Key('subscription-background-checks'));
+    await h.reveal(tester, toggle);
+    await tester.tap(toggle);
+    await tester.pump();
+
+    final saving = tester.widget<SwitchListTile>(toggle);
+    expect(saving.value, isFalse);
+    expect(saving.onChanged, isNull);
+    expect(find.text('Confirming the change…'), findsOneWidget);
+
+    commit.complete();
+    await _frame(tester);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+    expect(client.changes, [true]);
+    expect(client.reads, 2);
+    expect(client.downloads, isEmpty);
+  });
+
+  testWidgets(
+      'unconfirmed background setting keeps its control and a local recheck',
+      (tester) async {
+    final client = _BackgroundCheckClient();
+    final h = _Harness()..client = client;
+    await h.mount(tester);
+    final toggle = find.byKey(const Key('subscription-background-checks'));
+    await h.reveal(tester, toggle);
+    client
+      ..loseWriteReply = true
+      ..failReads = true;
+    await tester.tap(toggle);
+    await _frame(tester);
+
+    final unresolved = tester.widget<SwitchListTile>(toggle);
+    expect(unresolved.value, isFalse);
+    expect(unresolved.onChanged, isNull);
+    expect(find.text('Showing the last confirmed setting.'), findsOneWidget);
+    final reread = find.byKey(const Key('subscription-background-recheck'));
+    expect(reread, findsOneWidget);
+    expect(client.changes, [true]);
+    client.failReads = false;
+    await h.reveal(tester, reread);
+    await tester.tap(reread);
+    await _frame(tester);
+
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+    expect(reread, findsNothing);
+    expect(client.changes, [true]);
+    expect(client.reads, 3);
+    expect(client.applies, isEmpty);
+  });
+}
+
+class _Harness {
+  _Harness({this.language = AppLanguage.en, this.controller});
+  final HomeController? controller;
+  Future<ProfileContentLeaseView>? pickedContent;
+  Object? pickError;
+  int pickCalls = 0;
+  final AppLanguage language;
+  _Client client = _Client();
+  final released = <ProfileContentLeaseView>[];
+  final saved = <String>[];
+  final exported = <String>[];
+  Future<ExportDiagnosticsResultView>? exportResult;
+  bool failExport = false;
+  Future<void> mount(WidgetTester tester,
+      {ProfileView? profile,
+      bool nested = false,
+      double scale = 1,
+      ProfileCreationSource? creationSource}) async {
+    final page = ProfileLifecyclePage(
+      key: const ValueKey('maintenance'),
+      creationSource: creationSource,
+      client: client,
+      connectionControlsBuilder: controller == null
+          ? null
+          : (context, {required localOperationInProgress, required compact}) =>
+              HomeConnectionControls(
+                  controller: controller!,
+                  localOperationInProgress: localOperationInProgress,
+                  compact: compact),
+      profile: profile ?? _profile('profile-a', 'original.yaml'),
+      pickFile: () async {
+        pickCalls++;
+        if (pickError case final error?) throw error;
+        return PickedProfileView(
+            sourceName: 'backup.txt',
+            contentLease: await (pickedContent ?? Future.value(_lease)));
+      },
+      releaseContent: (lease) async => released.add(lease),
+      exportBackup: (content, fileName) async {
+        exported.add(content);
+        if (failExport) throw StateError('save failed');
+        return await (exportResult ??
+            Future.value(ExportDiagnosticsResultView(
+                exported: true, fileName: fileName, uri: 'content://backup')));
+      },
+      onSaved: (commit) async => saved.add(commit.profileId),
+    );
+    await tester.pumpWidget(TestControllerOwner(
+        controller: controller,
+        child: AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: RepaintBoundary(
+                key: const Key('subscription-journey'),
+                child: MaterialApp(
+                  theme: NetPilotTheme.data(),
+                  builder: (context, child) => MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(scale),
+                          disableAnimations: true),
+                      child: child!),
+                  home: nested
+                      ? Scaffold(
+                          body: Builder(
+                              builder: (context) => TextButton(
+                                  onPressed: () => Navigator.of(context).push<
+                                          void>(
+                                      MaterialPageRoute(builder: (_) => page)),
+                                  child: const Text('Open page'))))
+                      : page,
+                )))));
+    await _frame(tester);
+  }
+
+  Future<void> showIdentity(WidgetTester tester) async {
+    final scroll = find
+        .descendant(
+            of: find.byKey(const Key('profile-maintenance-scroll')),
+            matching: find.byType(Scrollable))
+        .first;
+    tester.state<ScrollableState>(scroll).position.jumpTo(0);
+    await _frame(tester);
+  }
+
+  Future<void> reveal(WidgetTester tester, Finder target) async {
+    final scroll = find
+        .descendant(
+            of: find.byKey(const Key('profile-maintenance-scroll')),
+            matching: find.byType(Scrollable))
+        .first;
+    if (target.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(target, 180, scrollable: scroll);
+    } else {
+      await tester.ensureVisible(target);
+    }
+    await _frame(tester);
+  }
+
+  Future<void> openTask(WidgetTester tester, String section) async {
+    final tab = find.byKey(ValueKey('profile-maintenance-tab-$section'));
+    final scroll = find
+        .descendant(
+            of: find.byKey(const Key('profile-maintenance-scroll')),
+            matching: find.byType(Scrollable))
+        .first;
+    tester.state<ScrollableState>(scroll).position.jumpTo(0);
+    await _frame(tester);
+    if (tab.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(tab, 180, scrollable: scroll);
+    } else {
+      await tester.ensureVisible(tab);
+    }
+    await _frame(tester);
+    await tester.tap(tab);
+    await _frame(tester);
+  }
+
+  Future<void> openBackupPreview(WidgetTester tester) async {
+    await openTask(tester, 'backups');
+    await tester.ensureVisible(find.text('Restore backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Restore backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Create a new configuration'));
+    await _frame(tester);
+  }
+
+  Future<void> openBackupExport(WidgetTester tester) async {
+    await openTask(tester, 'backups');
+    await reveal(tester, find.text('Export backup'));
+    await tester.tap(find.text('Export backup'));
+    await _frame(tester);
+    await tester.tap(find.text('Choose location'));
+    await _frame(tester);
+  }
+}
+
+class _MaintenanceHost extends MockNetPilotControlV1Client {
+  _MaintenanceHost(this.dailyUse)
+      : super(hostBinding: testControlV1HostBinding());
+  @override
+  final DailyUseClientPort dailyUse;
+}
+
+class _BackgroundCheckClient extends _Client
+    implements ProfileSubscriptionCheckClientPort {
+  final changes = <bool>[];
+  int reads = 0;
+  Future<void>? saveGate;
+  bool loseWriteReply = false;
+  bool failReads = false;
+  bool enabled = false;
+  static final _source = 'sha256:${'b' * 64}';
+
+  @override
+  Future<ProfileLifecycleView> profileLifecycle(String id) async {
+    final lifecycle = await super.profileLifecycle(id);
+    final subscription = lifecycle.subscription!;
+    return ProfileLifecycleView(
+      profileId: lifecycle.profileId,
+      configurationRevision: lifecycle.configurationRevision,
+      repairStateRevision: lifecycle.repairStateRevision,
+      revisions: lifecycle.revisions,
+      subscription: ProfileSubscriptionView(
+        url: subscription.url,
+        displayUrl: subscription.displayUrl,
+        urlSha256: subscription.urlSha256,
+        lastAppliedAt: subscription.lastAppliedAt,
+        sourceId: _source,
+      ),
+    );
+  }
+
+  @override
+  Future<ProfileSubscriptionCheckSettingsView?> subscriptionCheckSettings(
+      String profileId, String urlSha256, String sourceId,
+      {bool? enabled}) async {
+    expect(profileId, 'profile-a');
+    expect(urlSha256, 'url-profile-a');
+    expect(sourceId, _source);
+    if (enabled != null) {
+      changes.add(enabled);
+      await saveGate;
+      this.enabled = enabled;
+      if (loseWriteReply) throw StateError('write reply lost');
+    } else {
+      reads++;
+      if (failReads) throw StateError('settings read failed');
+    }
+    return ProfileSubscriptionCheckSettingsView(
+      profileId: profileId,
+      urlSha256: urlSha256,
+      sourceId: sourceId,
+      enabled: this.enabled,
+      lastCheckedUnixMs: this.enabled ? 1800000000000 : 0,
+      status: this.enabled
+          ? SubscriptionCheckStatusView.updateAvailable
+          : SubscriptionCheckStatusView.notChecked,
+    );
+  }
+}
+
+class _Client implements DailyUseClientPort {
+  int restoredInputCount = 0;
+  @override
+  Future<AppVpnScopeView> appVpnScope(String profileId) async =>
+      AppVpnScopeView(
+          mode: 'all',
+          packages: const [],
+          configurationRevision: 'revision-$profileId');
+  @override
+  Future<List<InstalledAppView>> installedApps() async => const [];
+
+  final applies = <(ProfileUpdateView, NetPilotMutationHandle?)>[];
+  final previews = <ProfileUpdateView>[];
+  final backups = <(String, String)>[];
+  final subscriptions = <(String, String, String, NetPilotMutationHandle?)>[];
+  bool pendingSubscriptionOnce = false;
+  @override
+  Future<RuntimeMutationCommit> updateSubscription(
+      String profileId, String configurationRevision, String url,
+      {bool trustedLanHttps = false,
+      NetPilotMutationHandle? resumeHandle}) async {
+    subscriptions.add((profileId, configurationRevision, url, resumeHandle));
+    if (pendingSubscriptionOnce) {
+      pendingSubscriptionOnce = false;
+      throw NetPilotMutationPendingException(
+          handle: _subscriptionHandle, message: 'pending');
+    }
+    return RuntimeMutationCommit(
+        profileId: profileId,
+        handle: _subscriptionHandle,
+        stateVersion: CoreStateVersionView(
+            lineage: 's1:11111111111111111111111111111111', generation: 3));
+  }
+
+  Future<RuntimeMutationCommit> Function()? applyCommit;
+  Future<Uint8List>? backupContent;
+  Future<ProfileContentLeaseView>? subscriptionContent;
+  final downloads = <(String, String)>[];
+  final downloadLanConsent = <bool>[];
+  bool pendingOnce = false;
+  bool failLifecycle = false;
+  Object? resumeError;
+  Object? previewError;
+  ProfileView? previewProfile;
+  Future<ProfileUpdatePreviewView>? previewResult;
+  List<String> previewWarnings = const [];
+  List<ProfileRevisionView> revisions = const [];
+  ProfileUpdateSettingsSummaryView? currentSettings;
+  ProfileUpdateSettingsSummaryView? candidateSettings;
+  bool overlayRulesChanged = false;
+  bool appScopeSelectionChanged = false;
+  int previewRuleCount = 1;
+  @override
+  Future<ProfileLifecycleView> profileLifecycle(String id) async {
+    if (failLifecycle) throw StateError('not available');
+    return ProfileLifecycleView(
+        repairStateRevision: 'sha256:${'e' * 64}',
+        profileId: id,
+        configurationRevision: 'revision-$id',
+        revisions: revisions,
+        subscription: ProfileSubscriptionView(
+            url: 'https://example.com/$id',
+            displayUrl: 'example.com',
+            urlSha256: 'url-$id',
+            lastAppliedAt: 0));
+  }
+
+  @override
+  Future<ProfileUpdatePreviewView> previewProfileUpdate(
+      ProfileUpdateView update) async {
+    previews.add(update);
+    if (previewError case final error?) throw error;
+    if (previewResult != null) return await previewResult!;
+    return ProfileUpdatePreviewView(
+        repairStateRevision: update.repairStateRevision,
+        restoredRepairInputCount: restoredInputCount,
+        profile: previewProfile ??
+            _profile(
+                'preview-id',
+                update.newSubscriptionUrl.isNotEmpty
+                    ? update.sourceName
+                    : 'restored.yaml'),
+        configurationRevision: update.configurationRevision,
+        preservesUserConfiguration: update.kind == ProfileUpdateKindView.yaml &&
+            update.profileId != null,
+        restoredRuleCount: previewRuleCount,
+        currentSettings: update.profileId == null ? null : currentSettings,
+        candidateSettings: candidateSettings,
+        overlayRulesChanged: overlayRulesChanged,
+        appScopeSelectionChanged: appScopeSelectionChanged,
+        warnings: previewWarnings);
+  }
+
+  @override
+  Future<RuntimeMutationCommit> applyProfileUpdate(ProfileUpdateView update,
+      {NetPilotMutationHandle? resumeHandle}) async {
+    applies.add((update, resumeHandle));
+    if (resumeHandle == null && pendingOnce) {
+      pendingOnce = false;
+      throw NetPilotMutationPendingException(
+          handle: _handle, message: 'pending');
+    }
+    if (resumeHandle != null && resumeError != null) throw resumeError!;
+    if (applyCommit != null) return applyCommit!();
+    return RuntimeMutationCommit(
+        profileId: 'profile-b',
+        handle: _handle,
+        stateVersion: CoreStateVersionView(
+            lineage: 's1:11111111111111111111111111111111', generation: 3));
+  }
+
+  @override
+  Future<ProfileContentLeaseView> fetchSubscription(
+      String url, String urlSha256,
+      {bool trustedLanHttps = false}) async {
+    downloads.add((url, urlSha256));
+    downloadLanConsent.add(trustedLanHttps);
+    return await (subscriptionContent ?? Future.value(_lease));
+  }
+
+  @override
+  Future<Uint8List> profileBackup(
+      String profileId, String configurationRevision,
+      {String revisionId = ''}) async {
+    backups.add((profileId, configurationRevision));
+    return await (backupContent ??
+        Future.value(Uint8List.fromList(utf8.encode('{"backup":true}'))));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
+}
+
+ProfileView _profile(String id, String name,
+        {String sha = '',
+        List<NodeView> nodes = const [],
+        List<String> warnings = const []}) =>
+    ProfileView(
+      id: id,
+      sourceName: name,
+      configHash: 'hash-$id',
+      contentSha256: sha,
+      engine: 'mihomo',
+      nodes: nodes,
+      proxyGroups: const [],
+      rules: const [],
+      warnings: warnings,
+    );
+
+ProfileView _metadataProfile({bool after = false}) => ProfileView(
+      id: 'profile-a',
+      sourceName: 'Travel.yaml',
+      configHash: after ? 'new-config' : 'old-config',
+      contentSha256: after ? 'new-content' : 'old-content',
+      engine: 'mihomo',
+      nodes: [
+        NodeView(
+            displayName: 'Travel',
+            type: 'ss',
+            endpointHash:
+                after ? 'private-endpoint-new' : 'private-endpoint-old'),
+      ],
+      proxyGroups: [
+        ProxyGroupView(name: 'AUTO', type: after ? 'url-test' : 'select')
+      ],
+      rules: [
+        RouteRuleView(
+            raw: after ? 'raw-secret-new' : 'raw-secret-old',
+            kind: 'DOMAIN',
+            target: 'example.com',
+            policy: after ? 'DIRECT' : 'AUTO')
+      ],
+      warnings: const [],
+    );
+const _lease = ProfileContentLeaseView(
+    opaqueToken: 'lease:test',
+    descriptor: ProfileContentDescriptorView(
+        contentSizeBytes: 10,
+        contentSha256:
+            'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
+    createdUnixMs: 1,
+    expiresUnixMs: 100000);
+final _handle = NetPilotMutationHandle(common.MutationRef(
+    logicalId: 'm1:1000:2000:11111111111111111111111111111111',
+    operation: common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+    payloadFingerprint:
+        'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    createdUnixMs: Int64(1000),
+    expiresUnixMs: Int64(2000)));
+
+Future<void> _frame(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+Future<void> _captureSubscription(WidgetTester tester, String name) async {
+  final directory = Platform.environment['NETPILOT_SUBSCRIPTION_REVIEW_DIR'];
+  if (directory == null) return;
+  await tester.pump(const Duration(milliseconds: 300));
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const Key('subscription-journey')));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    await Directory(directory).create(recursive: true);
+    await File('$directory/$name.png').writeAsBytes(data!.buffer.asUint8List());
+    image.dispose();
+  });
+}
+
+Future<HomeController> _runningController() async {
+  MockBridge.reset();
+  final bridge = testNetPilotBridge();
+  final saved =
+      await bridge.saveProfile(sampleConfig, sourceName: 'running-owner.yaml');
+  MockBridge.startTunnelSnapshot(saved.profileId);
+  final controller = HomeController(bridge: bridge);
+  await controller.start();
+  return controller;
+}
+
+final _subscriptionHandle = NetPilotMutationHandle(common.MutationRef(
+    logicalId: 'm1:1000:2000:22222222222222222222222222222222',
+    operation: common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+    payloadFingerprint:
+        'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    createdUnixMs: Int64(1000),
+    expiresUnixMs: Int64(2000)));
+
+const _historyRevision = ProfileRevisionView(
+  id: 'stored-history',
+  sourceName: 'owned-history.yaml',
+  contentSha256: 'same-yaml',
+  savedAt: 1000,
+  nodeCount: 1,
+  ruleCount: 0,
+);
+
+ProfileUpdateSettingsSummaryView _reviewSettings({
+  String preset = 'smart-balanced-v1',
+  bool custom = false,
+  int overlays = 0,
+  String mode = 'all',
+  int packages = 0,
+  int timeout = 5000,
+  String expected = 'auto',
+  String hash = 'policy-identity',
+  bool? dynamicRules = true,
+  RoutingPolicyCompatibilityView compatibility =
+      RoutingPolicyCompatibilityView.applicable,
+  RoutingPolicyMigrationStateView migration =
+      RoutingPolicyMigrationStateView.adopted,
+}) =>
+    ProfileUpdateSettingsSummaryView(
+      routingPolicy: RoutingPolicyBundleView(
+        profileId: 'profile-a',
+        mode: custom
+            ? RoutingPolicyModeView.custom
+            : RoutingPolicyModeView.builtIn,
+        builtIn: custom ? null : BuiltInPolicyRefView(id: preset, version: 2),
+        runtimePolicy: RuntimePolicyView(
+          enabled: true,
+          candidatePaths: [
+            PathRefView(type: 'proxy', name: 'private-route-name')
+          ],
+          strategy: preset == 'low-latency-v1' ? 'latency_first' : 'balanced',
+          logLevel: 'info',
+          cacheTtlSeconds: 604800,
+          suspectThreshold: 2,
+          probeTimeoutMs: timeout,
+          probeExpected: expected,
+          bandwidthBytes: 524288,
+        ),
+        dynamicRulesEnabled: dynamicRules,
+        policySha256: hash,
+        resolvedProfileContentSha256: 'same-yaml',
+        compatibility: compatibility,
+        migrationState: migration,
+        issues: const [],
+      ),
+      overlayRuleCount: overlays,
+      appScopeMode: mode,
+      appScopePackageCount: packages,
+    );

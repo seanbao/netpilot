@@ -13,6 +13,7 @@ import android.database.sqlite.SQLiteDatabase
  */
 internal class AndroidPlatformStateAuthoritySqliteDataAccess(
     private val database: SQLiteDatabase,
+    private val hostGcWitnessClock: () -> Long = System::currentTimeMillis,
 ) {
     private val base = AndroidPlatformStateSqliteDataAccess(database)
     private val host = AndroidHostDurableSqliteDataAccess(database)
@@ -48,6 +49,10 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
 	): Boolean = base.completeRoutingPolicyHandoff(expected)
 
     fun readRows(): AndroidPlatformStateAuthoritySqlRows? = readRows(validateAggregate = true)
+
+    /** Read and validate one aggregate once when the caller needs the hydrated authority. */
+    fun readAuthority(): AndroidPlatformStateAuthority? =
+        readRows(validateAggregate = false)?.let(AndroidPlatformStateAuthoritySqlRowCodec::decode)
 
     private fun readRows(
         validateAggregate: Boolean,
@@ -162,7 +167,24 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         ) {
             return false
         }
-        if (!candidateHasRequiredDetachedRuntimeFence(rows, expectedNativeRuntimeDetachedFence)) {
+        // Both reverse gates consume the same transaction-local predecessor and candidate.
+        // Do not decode the complete retained history again for each gate.
+        val currentRows = readRows(validateAggregate = false) ?: return false
+        val currentAuthority = AndroidPlatformStateAuthoritySqlRowCodec.decode(currentRows)
+        val candidateAuthority = AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
+        // A valid isolated candidate is not proof of a valid history transition. Consume the
+        // already-read predecessor before deleting rows; no extra read, maintenance CAS or I/O.
+        if (!AndroidHostHistoryCompactionReverseGate.accepts(
+                current = currentAuthority.host,
+                candidate = candidateAuthority.host,
+            )
+        ) {
+            invalid("platform authority candidate has an unsafe Host history eviction")
+        }
+        if (!candidateHasRequiredDetachedRuntimeFence(
+                rows, expectedNativeRuntimeDetachedFence, currentAuthority,
+            )
+        ) {
             return false
         }
         if (
@@ -172,7 +194,12 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         ) {
             return false
         }
-        if (!candidateHasRequiredNativeRuntimeTopologyFence(rows, expectedNativeRuntimeTopologyFence)) {
+        if (!AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(
+                current = currentAuthority,
+                candidate = candidateAuthority,
+                fence = expectedNativeRuntimeTopologyFence,
+            )
+        ) {
             return false
         }
         if (
@@ -182,11 +209,16 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         ) {
             return false
         }
-        AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
-        requireCandidateRetainsInFlightEffects(rows)
+        requireCandidateRetainsInFlightEffects(currentRows.host.effects, rows)
         val completeArtifactWrites = completeArtifactWrites(rows, artifactWrites)
 
-        if (lifecycle.requiresArtifactReclaimBeforeWrites(completeArtifactWrites)) {
+        val reclaimArtifacts = lifecycle.requiresArtifactReclaimBeforeWrites(completeArtifactWrites)
+        AndroidHostHistoryGcWitnessSqliteDataAccess(database, hostGcWitnessClock).recordLogicalDeletion(
+            currentAuthority.host, candidateAuthority.host,
+        )
+        val replaceLifecycle = reclaimArtifacts || currentRows.artifactLifecycle != rows.artifactLifecycle
+        val changedHostCommands: Set<String>?
+        if (reclaimArtifacts) {
             // The replacement is one SQLite transaction: no cleared pin or transient absence can
             // commit unless the complete candidate below also commits.
             host.clearDependents()
@@ -194,22 +226,28 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
             clearSessionArtifactPinsForReplacement()
             lifecycle.deleteUnreferencedArtifactsPreserving(rows.artifactLifecycle)
             lifecycle.ensureArtifactWrites(completeArtifactWrites)
+            changedHostCommands = null
         } else {
             lifecycle.ensureArtifactWrites(completeArtifactWrites)
-            host.clearDependents()
-            lifecycle.clear()
+            changedHostCommands = host.clearChangedDependents(currentRows.host, rows.host)
+            if (replaceLifecycle) lifecycle.clear()
         }
         if (
-            !base.updateExpected(
+            !base.updateExpectedFromAggregateRead(
                 expected = expectedVersion,
+                currentRows = currentRows.base,
                 rows = rows.base,
                 garbageCollectArtifacts = false,
             )
         ) {
             return false
         }
-        lifecycle.insert(rows.artifactLifecycle)
-        host.insertValidatedByAggregate(rows.host)
+        if (replaceLifecycle) lifecycle.insert(rows.artifactLifecycle)
+        if (changedHostCommands == null) {
+            host.insertValidatedByAggregate(rows.host)
+        } else {
+            host.insertChangedDependents(rows.host, changedHostCommands)
+        }
         lifecycle.deleteUnreferencedArtifacts()
         requireExactRows(rows)
         host.sealMutationWitness()
@@ -248,6 +286,8 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
             expectedRows.base.meta.hostGeneration != expectedVersion.generation ||
             rows.base.meta.hostLineage != expectedVersion.lineage ||
             rows.base.meta.hostGeneration != expectedVersion.generation + 1 ||
+            rows.base.meta.dedupeFloorUnixMs != expectedRows.base.meta.dedupeFloorUnixMs ||
+            rows.base.meta.effectHistoryFloorUnixMs != expectedRows.base.meta.effectHistoryFloorUnixMs ||
             expectedRows.base.hostCommands.any {
                 it.logicalID == admission.commandLogicalID
             } ||
@@ -310,36 +350,21 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
      * after a proof transition first makes the same durable effect terminal or safely Ready.
      */
     private fun requireCandidateRetainsInFlightEffects(
+        currentEffects: List<AndroidHostDurableSqlEffectRow>,
         rows: AndroidPlatformStateAuthoritySqlRows,
     ) {
         val candidateEffects = rows.host.effects.associateBy(
             AndroidHostDurableSqlEffectRow::effectID,
             { effect -> effect.inFlightIdentity() },
         )
-        val removed = database.rawQuery(
-            "SELECT effect_id, command_logical_id, command_ordinal, command_operation, " +
-                "command_payload_fingerprint, command_created_unix_ms, " +
-                "command_expires_unix_ms, kind FROM host_command_effects " +
-                "WHERE state IN ('claimed', 'unknown') ORDER BY effect_id ASC",
-            null,
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    val effectID = cursor.getString(0)
-                    val identity = InFlightEffectIdentity(
-                        commandLogicalID = cursor.getString(1),
-                        ordinal = cursor.getLong(2),
-                        commandOperation = cursor.getString(3),
-                        commandPayloadFingerprint = cursor.getString(4),
-                        commandCreatedUnixMs = cursor.getLong(5),
-                        commandExpiresUnixMs = cursor.getLong(6),
-                        kind = cursor.getString(7),
-                    )
-                    if (candidateEffects[effectID] != identity) add(effectID)
-                }
+        // The complete predecessor was read and validated under this transaction before any
+        // dependent rows changed. Re-reading Claimed/Unknown rows cannot add another observation.
+        if (currentEffects.any { effect ->
+                (effect.state == AndroidHostCommandEffectState.Claimed.wireValue ||
+                    effect.state == AndroidHostCommandEffectState.Unknown.wireValue) &&
+                    candidateEffects[effect.effectID] != effect.inFlightIdentity()
             }
-        }
-        if (removed.isNotEmpty()) {
+        ) {
             invalid("platform authority candidate deletes an in-flight Host effect")
         }
     }
@@ -441,6 +466,7 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
     private fun candidateHasRequiredDetachedRuntimeFence(
         rows: AndroidPlatformStateAuthoritySqlRows,
         fence: AndroidPlatformNativeRuntimeDetachedFence?,
+        current: AndroidPlatformStateAuthority,
     ): Boolean {
         val currentRestoreIDs = database.rawQuery(
             "SELECT logical_id FROM host_commands WHERE operation = ?",
@@ -455,8 +481,6 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         if (inserted.isEmpty()) return fence == null
         if (inserted.size != 1 || fence == null) return false
         val record = inserted.single()
-        val currentRows = readRows() ?: return false
-        val current = AndroidPlatformStateAuthoritySqlRowCodec.decode(currentRows)
         val stableOwner = current.host.artifactLifecycle.applied ?: return false
         if (
             current.host.artifactLifecycle.phase != AndroidTunnelArtifactLifecyclePhase.Stable ||
@@ -501,26 +525,6 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
                 AndroidPlatformHostCommandIdentityPolicy.effectID(identity.ref, 1) &&
             effects.single().kind == AndroidHostCommandEffectKind.StartNativeTunnel.wireValue &&
             effects.single().state == AndroidHostCommandEffectState.Ready.wireValue
-    }
-
-    /**
-     * Reverse gate for the process-local topology observation consumed after Core-runtime
-     * preparation.
-     * The fence is transient, so the current and candidate Authorities must prove in this same
-     * transaction that exactly one claimed/unknown preparation crossed to one legal successor.
-     */
-    private fun candidateHasRequiredNativeRuntimeTopologyFence(
-        rows: AndroidPlatformStateAuthoritySqlRows,
-        fence: AndroidPlatformNativeRuntimeStableStateFence?,
-    ): Boolean {
-        val currentRows = readRows() ?: return false
-        val current = AndroidPlatformStateAuthoritySqlRowCodec.decode(currentRows)
-        val candidate = AndroidPlatformStateAuthoritySqlRowCodec.decode(rows)
-        return AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(
-            current = current,
-            candidate = candidate,
-            fence = fence,
-        )
     }
 
     fun updatePermissionResultExpected(
@@ -644,6 +648,32 @@ internal object AndroidPlatformStateAuthorityTopologyFenceReverseGate {
         candidate: AndroidPlatformStateAuthority,
         fence: AndroidPlatformNativeRuntimeStableStateFence?,
     ): Boolean {
+        // A pure preparing Start cancellation MUST carry native absence into this same SQL CAS.
+        // The original claim and full original payload are reverse-proved, never adopted by phase.
+        if (AndroidPreparingStartCancellation.capture(current) != null &&
+            (candidate.host.commands.keys - current.host.commands.keys).any { id ->
+                candidate.host.commands[id]?.ref?.operation == AndroidHostCommandOperation.StopTunnel
+            }) return AndroidExactHostAdmissionReverseGate.accepts(current, candidate, fence)
+        // A newly committed explicit Stop may consume stable owner-absence evidence to release
+        // an old stopped recovery projection. It is a separate exact route, not a blanket reason
+        // to admit a non-null topology fence on arbitrary Authority updates.
+        val oldSession = current.tunnelSession
+        val addedCommands = candidate.host.commands.keys - current.host.commands.keys
+        val stoppedRecoveryAttempt = oldSession?.phase == AndroidTunnelSessionPhase.Stopped &&
+            oldSession.runtimeApply.state == AndroidRuntimeApplyState.Failed &&
+            oldSession.runtimeApply.recoveryRequired &&
+            addedCommands.any { id ->
+                candidate.host.commands[id]?.ref?.operation == AndroidHostCommandOperation.StopTunnel
+            }
+        if (stoppedRecoveryAttempt) {
+            return acceptsStoppedRecovery(current, candidate, fence)
+        }
+        // A guarded new Start/active Stop has no consumed preparation effect yet.
+        // Prove precisely that ordinary single admission by rebuilding its pure
+        // production transition, not by admitting arbitrary non-null fences.
+        if (fence != null && addedCommands.isNotEmpty()) {
+            return AndroidExactHostAdmissionReverseGate.accepts(current, candidate, fence)
+        }
         val currentPreparations = current.host.effectHistories.values.asSequence()
             .flatten()
             .filter { effect ->
@@ -690,6 +720,73 @@ internal object AndroidPlatformStateAuthorityTopologyFenceReverseGate {
                 exactFence.state.observedOwner == consumption.appliedOwner &&
                 exactFence.state.detail == null
         }
+    }
+
+    /** Transaction-local reverse proof for precisely one explicit owner-free Stop consumption. */
+    private fun acceptsStoppedRecovery(
+        current: AndroidPlatformStateAuthority,
+        candidate: AndroidPlatformStateAuthority,
+        fence: AndroidPlatformNativeRuntimeStableStateFence?,
+    ): Boolean {
+        val exactFence = fence ?: return false
+        val session = current.tunnelSession ?: return false
+        val lifecycle = current.host.artifactLifecycle
+        val cursor = AndroidTunnelSessionCursor(session.ref, session.revision, session.updatedAt)
+        val additions = candidate.host.commands.keys - current.host.commands.keys
+        val commandID = additions.singleOrNull() ?: return false
+        val command = candidate.host.commands[commandID] ?: return false
+        val beforeRuntime = session.runtimeApply
+        if (
+            current.host.version.generation == Long.MAX_VALUE ||
+            candidate.host.version.lineage != current.host.version.lineage ||
+            candidate.host.version.generation != current.host.version.generation + 1 ||
+            current.corruptTunnelSnapshot != null || candidate.corruptTunnelSnapshot != null ||
+            session.phase != AndroidTunnelSessionPhase.Stopped ||
+            beforeRuntime.state != AndroidRuntimeApplyState.Failed ||
+            !beforeRuntime.recoveryRequired || beforeRuntime.targetCoreStateVersion == null ||
+            current.host.tunnelPhase != AndroidTunnelSessionPhase.Stopped ||
+            lifecycle.phase != AndroidTunnelArtifactLifecyclePhase.Stopped ||
+            lifecycle.durableCursor != cursor ||
+            lifecycle.operation != null || lifecycle.transitionBaseCursor != null ||
+            lifecycle.prepared != null || lifecycle.desired != null || lifecycle.applied != null ||
+            lifecycle.rollback != null || lifecycle.cleanupOwners.isNotEmpty() ||
+            current.host.lifecycleOwnership.executionOwner != null ||
+            current.host.lifecycleOwnership.reservedStop != null ||
+            current.permissionRequests.isNotEmpty() || candidate.permissionRequests.isNotEmpty() ||
+            current.host.commands.values.any { !it.state.terminal } ||
+            current.host.effectHistories.values.flatten().any { !it.state.terminal } ||
+            candidate.preferences != current.preferences ||
+            candidate.dedupeFloorUnixMs != current.dedupeFloorUnixMs ||
+            command.ref.logicalID != commandID ||
+            command.ref.operation != AndroidHostCommandOperation.StopTunnel ||
+            command.targetSession != cursor ||
+            command.state != AndroidHostCommandState.Committed ||
+            command.phase != AndroidHostCommandPhase.Settled ||
+            command.terminalUnixMs != command.updatedUnixMs ||
+            command.resultJSON != "{}" || command.error != null ||
+            exactFence.observedUnixMs < cursor.updatedUnixMs ||
+            exactFence.observedUnixMs > command.updatedUnixMs ||
+            exactFence.state.observedOwner != null || exactFence.state.detail != null ||
+            exactFence.state.lifecycle !in setOf(
+                AndroidPlatformNativeRuntimeDurableLifecycle.Detached,
+                AndroidPlatformNativeRuntimeDurableLifecycle.Attached,
+                AndroidPlatformNativeRuntimeDurableLifecycle.ForegroundReady,
+            )
+        ) return false
+        val expectedSession = session.copy(runtimeApply = beforeRuntime.copy(
+            appliedCoreStateVersion = null,
+            recoveryRequired = false,
+        ))
+        if (candidate.tunnelSession != expectedSession) return false
+        // This equality also protects every old command/effect, lifecycle owner, retained artifact,
+        // floor and other Host field. No history eviction, effect dispatch or extra write can hide
+        // behind the native fence. The only appended history is the new terminal Stop's empty list.
+        val expectedHost = current.host.copy(
+            version = candidate.host.version,
+            commands = current.host.commands + (commandID to command),
+            effectHistories = current.host.effectHistories + (commandID to emptyList()),
+        )
+        return candidate.host == expectedHost
     }
 
     private fun classifyConsumption(

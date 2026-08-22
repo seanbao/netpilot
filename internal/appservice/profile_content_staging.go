@@ -649,7 +649,7 @@ func activeMutationPinDescriptors(
 ) (map[string]model.ProfileContentDescriptor, error) {
 	active := make(map[string]model.ProfileContentDescriptor)
 	for logicalID, record := range state.MutationJournal {
-		if record.Operation != CoreMutationSaveProfile ||
+		if (record.Operation != CoreMutationSaveProfile && record.Operation != CoreMutationApplyProfileUpdate) ||
 			(record.State != MutationStateReserved &&
 				record.State != MutationStateRunning &&
 				record.State != MutationStateUnknown) {
@@ -663,11 +663,10 @@ func activeMutationPinDescriptors(
 		if err != nil {
 			return nil, fmt.Errorf("decode active mutation pin descriptor: %w", err)
 		}
-		payload, ok := typed.(model.SaveProfileMutationRequest)
-		if !ok {
-			return nil, errors.New("active save mutation has no content descriptor")
+		descriptor, _ := mutationProfileContentDescriptor(typed)
+		if descriptor != nil {
+			active[logicalID] = *descriptor
 		}
-		active[logicalID] = payload.ContentDescriptor
 	}
 	return active, nil
 }
@@ -703,8 +702,8 @@ func validateProfileContentLease(
 }
 
 func validateProfileContentDescriptor(descriptor model.ProfileContentDescriptor) error {
-	if descriptor.ContentSizeBytes == 0 || descriptor.ContentSizeBytes > MaxProfileContentBytes {
-		return fmt.Errorf("%w: content size must be between 1 and %d bytes", ErrProfileContentStageInvalid, MaxProfileContentBytes)
+	if descriptor.ContentSizeBytes == 0 || descriptor.ContentSizeBytes > MaxProfileTransferBytes {
+		return fmt.Errorf("%w: content size must be between 1 and %d bytes", ErrProfileContentStageInvalid, MaxProfileTransferBytes)
 	}
 	if !canonicalSHA256String(descriptor.ContentSHA256) {
 		return fmt.Errorf("%w: content_sha256 is invalid", ErrProfileContentStageInvalid)

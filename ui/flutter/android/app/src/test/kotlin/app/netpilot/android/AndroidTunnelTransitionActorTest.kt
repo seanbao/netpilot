@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,10 +51,14 @@ class AndroidTunnelTransitionActorTest {
 
     @Test
     fun queuePositionExtendsStartDeadlineAcrossAValidSlowPredecessor() {
-        val actor = actor(
+        val clock = AtomicLong(0)
+        val deadlines = AdvancingDeadlinePort(clock::get)
+        val actor = AndroidTunnelTransitionActor(
             capacity = 2,
             startGraceMs = 15,
             runningTimeoutMs = 180,
+            elapsedMs = clock::get,
+            deadlines = deadlines,
         )
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -67,7 +72,11 @@ class AndroidTunnelTransitionActorTest {
             assertTrue(entered.await(1, TimeUnit.SECONDS))
             assertTrue(actor.dispatch("queued", failures::add) { secondRan.countDown() })
 
-            Thread.sleep(70)
+            // Exercise deadlines at a known elapsed time. A loaded test host
+            // must not turn the intended 70 ms wait into a real 180 ms timeout.
+            clock.set(70)
+            deadlines.runDue()
+            assertTrue(actor.snapshot().pending.single().startDeadlineElapsedMs > 70)
             release.countDown()
 
             assertTrue(secondRan.await(1, TimeUnit.SECONDS))
@@ -241,18 +250,21 @@ class AndroidTunnelTransitionActorTest {
 
     @Test
     fun fastPredecessorDoesNotGiveRunningSuccessorItsWorstCaseAdmissionBudget() {
-        val actor = actor(
+        val clock = AtomicLong(0)
+        val deadlines = AdvancingDeadlinePort(clock::get)
+        val actor = AndroidTunnelTransitionActor(
             capacity = 2,
             startGraceMs = 20,
             runningTimeoutMs = 300,
+            elapsedMs = clock::get,
+            deadlines = deadlines,
         )
         val firstEntered = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val secondEntered = CountDownLatch(1)
         val releaseSecond = CountDownLatch(1)
         val secondTimedOut = CountDownLatch(1)
-        val admittedAt = System.nanoTime()
-        var timeoutElapsedMs = Long.MAX_VALUE
+        val terminals = Collections.synchronizedList(mutableListOf<AndroidTunnelTransitionTerminal>())
         try {
             assertTrue(actor.dispatch("first", noFailure) {
                 firstEntered.countDown()
@@ -260,20 +272,44 @@ class AndroidTunnelTransitionActorTest {
             })
             assertTrue(firstEntered.await(1, TimeUnit.SECONDS))
             assertTrue(actor.dispatch("second", {
-                timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - admittedAt)
+                terminals += it
                 secondTimedOut.countDown()
             }) {
                 secondEntered.countDown()
                 awaitIgnoringInterrupt(releaseSecond)
             })
-            Thread.sleep(50)
+            val queued = actor.snapshot().pending.single()
+            assertEquals(870L, queued.totalDeadlineElapsedMs)
+
+            // Advance product elapsed time independently of host scheduling. The old wall-clock
+            // assertion also charged dispatch, handoff and callback scheduling against 500 ms.
+            clock.set(50)
             releaseFirst.countDown()
             assertTrue(secondEntered.await(1, TimeUnit.SECONDS))
-            assertTrue(secondTimedOut.await(1, TimeUnit.SECONDS))
+            val running = actor.snapshot().running!!
+            assertEquals(queued.ticket, running.ticket)
+            assertEquals(350L, running.totalDeadlineElapsedMs)
 
-            // Admission worst-case is roughly 870 ms including handoff margin. Actual start +
-            // 300 ms must win with enough scheduling margin for hosted/GC variance.
-            assertTrue("timeout was $timeoutElapsedMs ms", timeoutElapsedMs < 500L)
+            clock.set(349)
+            deadlines.runDue()
+            assertEquals(1L, secondTimedOut.count)
+            assertTrue(terminals.isEmpty())
+            assertEquals(queued.ticket, actor.snapshot().running?.ticket)
+
+            clock.set(350)
+            deadlines.runDue()
+            assertEquals(0L, secondTimedOut.count)
+            val terminal = terminals.single()
+            assertEquals(queued.ticket, terminal.ticket)
+            assertEquals(AndroidTunnelTransitionTerminalKind.TotalTimedOutOutcomeUnknown, terminal.kind)
+            assertEquals(350L, terminal.terminalElapsedMs)
+            assertEquals(AndroidTunnelTransitionOwnerState.Poisoned, actor.snapshot().state)
+            assertEquals(1L, actor.snapshot().totalTimeoutCount)
+
+            clock.set(queued.totalDeadlineElapsedMs)
+            deadlines.runDue()
+            assertEquals(1, terminals.size)
+            assertEquals(1L, actor.snapshot().failureCallbackCount)
         } finally {
             releaseFirst.countDown()
             releaseSecond.countDown()
@@ -373,6 +409,32 @@ class AndroidTunnelTransitionActorTest {
         runningTimeoutMs = runningTimeoutMs,
         reportFailure = reportFailure,
     )
+
+    private class AdvancingDeadlinePort(private val now: () -> Long) : AndroidTunnelTransitionDeadlinePort {
+        private data class Entry(val at: Long, val cancelled: AtomicBoolean, val action: () -> Unit)
+        private val entries = mutableListOf<Entry>()
+
+        override fun schedule(delayMs: Long, action: () -> Unit): AndroidBoundedDeadlineHandle {
+            val cancelled = AtomicBoolean(false)
+            synchronized(entries) { entries += Entry(now() + delayMs, cancelled, action) }
+            return object : AndroidBoundedDeadlineHandle {
+                override fun cancelAndAwait(timeoutMs: Long): Boolean {
+                    cancelled.set(true)
+                    return true
+                }
+            }
+        }
+
+        fun runDue() {
+            val due = synchronized(entries) {
+                entries.filter { it.at <= now() }.also { entries.removeAll(it.toSet()) }
+            }
+            due.forEach { if (!it.cancelled.get()) it.action() }
+        }
+
+        override fun shutdownNow() { synchronized(entries) { entries.clear() } }
+        override fun awaitTermination(timeoutMs: Long): Boolean = true
+    }
 
     private class RecordingDeadlinePort : AndroidTunnelTransitionDeadlinePort {
         val delays = Collections.synchronizedList(mutableListOf<Long>())

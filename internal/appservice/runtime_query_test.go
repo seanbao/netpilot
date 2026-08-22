@@ -400,6 +400,9 @@ func TestRuntimeConfigDropsUninformativeSamplesWithoutRewritingCommittedCache(t 
 	if err != nil {
 		t.Fatalf("report initial metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "stale-drop.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN",
 		MatchValue: "stale-drop.example",
@@ -468,6 +471,9 @@ func TestRuntimeConfigNormalizesMetricSamplesWithoutPersistingRead(t *testing.T)
 	if err != nil {
 		t.Fatalf("report initial metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "persist-drop.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 
 	store.mu.Lock()
 	store.state.MetricSamples[profile.ID] = storedMetricSamplesForTest(profile.ID, store.versionLocked(), []model.MetricSample{
@@ -565,6 +571,9 @@ func TestRuntimeConfigDoesNotExtendDecisionCacheTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "ttl.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN",
 		MatchValue: "ttl.example",

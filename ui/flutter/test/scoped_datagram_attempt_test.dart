@@ -1,0 +1,200 @@
+import 'dart:io';
+
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/scoped_target_result_panel.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
+import 'package:netpilot/bridge/scoped_target_transfer_models.dart';
+
+import 'support/enhancement_cache_fixtures.dart';
+
+// Controlled detached read data, not Native/source authenticity proof.
+pb.RuntimeEnhancementTargetCacheEntry datagramEntry() {
+  final value = cacheEntry();
+  value.target.protocol = 'udp';
+  value.paths.single.level = 'bidirectional';
+  value.datagramAttemptLimit = 16;
+  value.datagramAttempts.add(pb.RuntimeEnhancementDatagramAttempt(
+      identityKind: 'scoped_branch',
+      stage: 'matched_bidirectional',
+      attemptId: 'original-attempt',
+      candidateIdentity: value.paths.single.candidateIdentity,
+      peerIp: '198.51.100.10',
+      peerPort: value.target.port,
+      sentBytes: Int64(-1),
+      receivedBytes: Int64(-1),
+      startedAtUnixMs: Int64(cacheNow - 1000),
+      observedAtUnixMs: Int64(cacheNow - 1),
+      validUntilUnixMs: Int64(cacheNow + 30000),
+      adapterChain: ['DIRECT']));
+  return value;
+}
+
+void main() {
+  final actualFolder =
+      Platform.environment['NETPILOT_SCOPED_DATAGRAM_RECEIPT_DIR'];
+  if (actualFolder != null) {
+    for (final family in ['udp4', 'udp6']) {
+      test('actual original $family whole wire crosses the strict reader',
+          () async {
+        final q = pb.RequestEnvelope.fromBuffer(
+            File('$actualFolder/$family.request.pb').readAsBytesSync());
+        final r = pb.ResponseEnvelope.fromBuffer(
+            File('$actualFolder/$family.response.pb').readAsBytesSync());
+        expect(q.schemaFingerprint, netPilotSchemaFingerprint);
+        expect(r.schemaFingerprint, netPilotSchemaFingerprint);
+        expect(r.requestId, q.requestId);
+        expect(r.hasError(), false);
+        final original = q.execute.readRuntimeEnhancementTargetCache.first;
+        var calls = 0;
+        final client = ControlV1EnhancementTargetCacheClient(
+            (operation, command, result,
+                {mutation = false,
+                timeout,
+                resumeHandle,
+                profileContentLease,
+                validateMutationResult}) async {
+          calls++;
+          expect(command, q.execute);
+          expect(mutation, false);
+          return r.execute.deepCopy();
+        },
+            prepareHandle: (_, __) =>
+                throw StateError('Frozen UDP read cannot create permission'),
+            nowMs: () => r.completedUnixMs.toInt());
+        final page = await client.read(original.profileId,
+            target: enhancementCacheTargetView(original.target),
+            limit: original.pageSize);
+        expect(calls, 1);
+        final actual = page.facts.entries.single;
+        final receipt = validateScopedDatagramAttempts(actual,
+                snapshotUnixMs: page.facts.snapshotUnixMs.toInt())
+            .single
+            .facts;
+        expect(receipt.peerIp,
+            family == 'udp4' ? '198.51.100.10' : '2001:db8::10');
+        expect(receipt.peerPort, 80);
+        expect(receipt.sentBytes.toStringUnsigned(), '36');
+        expect(receipt.receivedBytes.toStringUnsigned(), '38');
+        expect(actual.hasTransfer(), false);
+      });
+    }
+  }
+  test('matched UDP read is frozen and retains unsigned maximum/original time',
+      () {
+    final entry = datagramEntry();
+    final view =
+        validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow).single;
+    expect(view.facts.sentBytes.toStringUnsigned(), '18446744073709551615');
+    expect(view.facts.receivedBytes.toStringUnsigned(), '18446744073709551615');
+    expect(view.facts.validUntilUnixMs, Int64(cacheNow + 30000));
+    entry.datagramAttempts.single.adapterChain[0] = 'changed';
+    expect(view.facts.adapterChain, ['DIRECT']);
+    expect(() => view.facts.peerPort = 80, throwsUnsupportedError);
+  });
+  final corruptions =
+      <String, void Function(pb.RuntimeEnhancementTargetCacheEntry)>{
+    'private peer': (v) => v.datagramAttempts.single.peerIp = '127.0.0.1',
+    'zone': (v) => v.datagramAttempts.single.peerIp = '2001:db8::10%eth0',
+    'hostname': (v) => v.datagramAttempts.single.peerIp = 'peer.example',
+    'wrong port': (v) => v.datagramAttempts.single.peerPort = 0,
+    'unknown candidate': (v) =>
+        v.datagramAttempts.single.candidateIdentity = 'other',
+    'wrong stage': (v) =>
+        v.datagramAttempts.single.stage = 'application_success',
+    'zero bytes': (v) => v.datagramAttempts.single.receivedBytes = Int64.ZERO,
+    'future observation': (v) =>
+        v.datagramAttempts.single.observedAtUnixMs = Int64(cacheNow + 1),
+    'expired': (v) =>
+        v.datagramAttempts.single.validUntilUnixMs = Int64(cacheNow),
+    'duplicate': (v) =>
+        v.datagramAttempts.add(v.datagramAttempts.single.deepCopy()),
+    'TCP': (v) => v.target.protocol = 'tcp',
+    'transfer': (v) =>
+        v.transfer = pb.RuntimeEnhancementTargetTransferEvidence(),
+    'zero limit': (v) => v.datagramAttemptLimit = 0,
+    'wrong family': (v) => v.target.family = 'ipv6',
+    'mixed generation': (v) =>
+        v.paths.add(v.paths.single.deepCopy()..path.graphGeneration = Int64(2)),
+  };
+  for (final corruption in corruptions.entries) {
+    test('reject ${corruption.key} without granting another capability', () {
+      final entry = datagramEntry();
+      corruption.value(entry);
+      expect(
+          () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+          throwsA(isA<NetPilotControlV1Exception>()));
+    });
+  }
+  test('filtered truncated UDP coverage remains explicit; TCP cannot borrow it',
+      () {
+    final entry = datagramEntry()..datagramAttempts.clear();
+    entry.datagramAttemptsTruncated = true;
+    expect(validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+        isEmpty);
+    entry.target.protocol = 'tcp';
+    expect(
+        () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+        throwsA(isA<NetPilotControlV1Exception>()));
+  });
+  test('numeric peer shapes agree with Core without broadening route policy',
+      () {
+    for (final peer in ['0.1.1.1', '240.1.1.1', '198.51.100.10']) {
+      final entry = datagramEntry();
+      entry.datagramAttempts.single.peerIp = peer;
+      expect(validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+          hasLength(1));
+    }
+    for (final peer in [
+      '0.0.0.0',
+      '255.255.255.255',
+      '224.0.0.1',
+      '169.254.1.1'
+    ]) {
+      final entry = datagramEntry();
+      entry.datagramAttempts.single.peerIp = peer;
+      expect(
+          () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+          throwsA(isA<NetPilotControlV1Exception>()));
+    }
+  });
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'technical UDP details preserve application unknown ${language.name}',
+        (tester) async {
+      final entry = datagramEntry()..datagramAttemptsTruncated = true;
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: ScopedTargetResultPanel(
+                          record: ScopedTargetTransferRecordView(entry),
+                          readUnixMs: cacheNow,
+                          nowUnixMs: cacheNow))))));
+      await tester.tap(find.text(
+          language == AppLanguage.zh ? '记录来源与范围' : 'Record source and scope'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('scoped-datagram-attempts:${entry.id}')),
+          findsOneWidget);
+      expect(find.textContaining('18446744073709551615'), findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '不是 RTT、TLS、HTTP 或应用任务成功'
+              : 'not RTT, TLS, HTTP or application-task success'),
+          findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '不是完整访问历史'
+              : 'not the complete access history'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

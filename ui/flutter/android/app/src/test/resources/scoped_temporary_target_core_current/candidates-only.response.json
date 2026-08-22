@@ -1,0 +1,121 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "requestId":  "scoped-temporary-preview",
+  "completedUnixMs":  "1791362498029",
+  "execute":  {
+    "previewRuntimeTemporaryTargetRoute":  {
+      "profileId":  "profile_3e5eb772e33425a78749d21f2eaa5631",
+      "sourceStateVersion":  {
+        "lineage":  "s1:04264ede0e9b46c2c3880698a6878545",
+        "generation":  "4"
+      },
+      "slotRevision":  "sha256:eba308200f355481b2702bea2ec599f1deb6cf09f80dbdb7091c91122a53d0d8",
+      "durationSeconds":  900,
+      "appliesToNewConnections":  true,
+      "scoped":  {
+        "grant":  {
+          "profileId":  "profile_3e5eb772e33425a78749d21f2eaa5631",
+          "profileContentSha256":  "sha256:521165f42ebff7e5e03018b93a054755d2cf5a28dfbdfe6bfad0164b4797b4a7",
+          "configurationRevision":  "sha256:b2402d66a1c257ce0cf4cbfee0decd84f9ebd7b9c9d7546981634b17944a48f7",
+          "recordId":  "egr1:8896a4e79d513cda41d2ba94e1075547",
+          "recordRevision":  "3",
+          "recordSha256":  "sha256:a0c4ea8364438776989198b6fed13fbd490fd453827478fd9e64e8299eaa13e4",
+          "collectionRevision":  "sha256:2864423f173e9434cc5756f8d7919e2de3237fcd49046af8dc64826f1f6d9975",
+          "slotRevision":  "sha256:4be9909dfe44c968fbc3b80d1d604769ca6da8b32900e45769e8bd5acbe10fbc",
+          "scopeSha256":  "sha256:85e863a470b545fad7aa51a2e8645c5534990bb533bc99e76f5384769641f65f",
+          "catalogIdentitySha256":  "sha256:b2b79fb9f5cd263d8004bff95ce8b808145009f89e4689e28fc814fcf6f48aec",
+          "publication":  {
+            "ownerEpoch":  "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+            "artifactSha256":  "sha256:fe0d836704d8ad54ba59316271dc69a76b504d0c16e105231fc88f931584fa6e",
+            "nativeEpoch":  "1",
+            "ruleRevision":  "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "proxyRevision":  "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "issuedAtUnixMs":  "1791362498022",
+          "validUntilUnixMs":  "1791362528022"
+        },
+        "captureReference":  "fixture-native-prepared:temporary",
+        "observationReference":  "fixture-native-observed:temporary",
+        "target":  {
+          "kind":  "domain",
+          "value":  "temporary.example",
+          "port":  443,
+          "protocol":  "tcp",
+          "family":  "any"
+        },
+        "ruleSpace":  "main",
+        "bindingOrdinal":  2,
+        "actualRuleIndex":  2,
+        "ruleFingerprint":  "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "originalAdapter":  "AUTO",
+        "networkContextId":  "fixture-network:original",
+        "dnsContextId":  "fixture-dns:original",
+        "publication":  {
+          "ownerEpoch":  "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+          "artifactSha256":  "sha256:fe0d836704d8ad54ba59316271dc69a76b504d0c16e105231fc88f931584fa6e",
+          "nativeEpoch":  "1",
+          "ruleRevision":  "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proxyRevision":  "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "issuedAtUnixMs":  "1791362498028",
+        "validUntilUnixMs":  "1791362528022",
+        "candidates":  [
+          {
+            "candidateReference":  "fixture-branch:original",
+            "direction":  "direct",
+            "rootName":  "AUTO",
+            "rootRuntimeIdentity":  "rn1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "leafName":  "DIRECT",
+            "adapterChain":  [
+              "AUTO",
+              "DIRECT"
+            ],
+            "generations":  [
+              {
+                "objectIdentity":  "rn1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "childIdentity":  "rn1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "generation":  "1"
+              }
+            ]
+          },
+          {
+            "candidateReference":  "fixture-branch:selected",
+            "direction":  "proxy",
+            "rootName":  "AUTO",
+            "rootRuntimeIdentity":  "rn1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "leafName":  "demo",
+            "adapterChain":  [
+              "AUTO",
+              "demo"
+            ],
+            "generations":  [
+              {
+                "objectIdentity":  "rn1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "childIdentity":  "rn1:cccccccccccccccccccccccccccccccc",
+                "generation":  "1"
+              }
+            ]
+          }
+        ],
+        "observation":  {
+          "attemptReference":  "fixture-native-settled:temporary",
+          "startedAtUnixMs":  "1791362498028",
+          "settledAtUnixMs":  "1791362498028",
+          "dialOutcome":  "failed",
+          "originalDestinationIp":  "93.184.216.34",
+          "destinationIp":  "93.184.216.34"
+        },
+        "hostSource":  "explicit",
+        "hostConfidence":  "observed",
+        "schemaVersion":  1,
+        "originalCandidateReference":  "fixture-branch:original",
+        "originalDirection":  "direct",
+        "catalogCaptureId":  "11111111111111111111111111111111",
+        "enhancementCaptureId":  "22222222222222222222222222222222",
+        "originalObservedAtUnixMs":  "1791362498028",
+        "observationValidUntilUnixMs":  "1791362528028"
+      }
+    }
+  }
+}

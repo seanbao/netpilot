@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -89,16 +90,21 @@ def parse_requirement(value: str) -> tuple[str, float]:
 def run_coverage(package: str, repository: Path) -> CoverageResult:
     with tempfile.TemporaryDirectory(prefix="netpilot-go-coverage-") as directory:
         profile = Path(directory) / "coverage.out"
+        command = ["go", "test", "-count=1", "-covermode=atomic"]
+        # The real controller composition needs a host-only TUN/platform
+        # fixture. Keep it explicit and local to this package, never an AAR tag
+        # or an inherited GOFLAGS setting. All tests and thresholds stay intact.
+        if package == "./mobile/netpilot":
+            command.append("-tags=netpilot_native_composition")
+        command.extend([f"-coverprofile={profile}", package])
+        coverage_environment = os.environ.copy()
+        # A standalone gate must not inherit -run/-skip/-short or tags from
+        # GOFLAGS or the persisted Go environment and silently select cases.
+        coverage_environment.update(GOFLAGS="", GOENV="off")
         completed = subprocess.run(
-            [
-                "go",
-                "test",
-                "-count=1",
-                "-covermode=atomic",
-                f"-coverprofile={profile}",
-                package,
-            ],
+            command,
             cwd=repository,
+            env=coverage_environment,
             check=False,
             capture_output=True,
             text=True,

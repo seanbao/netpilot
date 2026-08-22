@@ -1,0 +1,29 @@
+{
+  "actual_baseline_connections": 4,
+  "actual_candidate_connections": 0,
+  "actual_http_requests": 4,
+  "files_sha256": {
+    "actual-native-outcome-trace.json": "7712fdd71e286328b64547b554245a8af1a876f60fd912ce6e64e48e0e5cb2ce",
+    "actual-stopped-restored-baseline.request.pb": "80ad1be9667a8c9b78cdb118694d3a545dc5b057731711af13551aac401851b6",
+    "actual-stopped-restored-baseline.response.json": "98379545a4319e0abe8c5b4fec117b5c00e42bf7b8b0fe9d1919b33934ecadcd",
+    "actual-stopped-restored-baseline.response.pb": "8e367da2349358da1c41b89dfe6fbcb0b0936b983e17ee951c948aba0137be47",
+    "before.request.pb": "40190df54e6e475120a907741d7e9422e8c219f3ac24ade5d3cf9dd5e077534e",
+    "before.response.json": "009dca363e3b1f7d8fa325a9b54e0a3e5b695909c525d5941c8a10de250e8818",
+    "before.response.pb": "e1070515903abe6e598aa2eb2b1422b76c48db0d9a3dc27dcd96f214b1aa9e1b",
+    "stopped-repeated-read.request.pb": "eec4336acde044a3bfb29e0b080720cf9c6ceac580c4a79d5693fd16cb413e27",
+    "stopped-repeated-read.response.json": "eabbf8583eaaabbc0ef75629532d55cfa9c3e7bf8c8314ac5e72c3bbee1b8ab6",
+    "stopped-repeated-read.response.pb": "7fe5d189ea3e3d17880b4d93ec8a4433d60960c4f81f6244360170700bf187ac"
+  },
+  "original_trial": {
+    "IdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c",
+    "BaselineIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "CandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:56b13145131f495382f2b0003aa5057a",
+    "IssuedAtUnixMS": 1790964357025,
+    "ValidUntilUnixMS": 1790964417025,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "proof_scope": "host actual scoped sockets/TUN lifecycle fixture; requested address not proven origin; not Android/direction matrix/ordinary review continuation/20 paired causal effect",
+  "schema_fingerprint": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a"
+}

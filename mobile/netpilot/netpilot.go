@@ -10,5 +10,12 @@ import (
 // Android and future desktop hosts forward protobuf envelopes without rebuilding
 // Core DTOs in platform code.
 func ExecuteCoreControlV1(input []byte) []byte {
-	return controlv1.DefaultExecutor().Execute(context.Background(), input)
+	executor := controlv1.DefaultExecutor()
+	executor.RuntimeCatalogReader = newNativeRuntimeCatalogReader()
+	executor.TemporaryTargetReader = newNativeTemporaryTargetReader()
+	executor.BeforeScopedEnhancementCatalogAdmission = productionScopedEnhancements.flush
+	executor.RefreshScopedEnhancements = productionScopedEnhancements.refresh
+	executor.RefreshScopedTemporaryTargets = productionTemporaryTargets.refresh
+	executor.RefreshScopedPersistentRepairs = productionPersistentRepairs.refresh
+	return executor.Execute(context.Background(), input)
 }

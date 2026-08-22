@@ -1,13 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/connection_controls.dart';
+import '../design/connection_choice_field.dart';
 import 'runtime_policy_editor.dart';
 
 const pathOrderSearchSemanticsIdentifier = 'netpilot.advanced.path_search';
 
 List<PathRefView> filterAvailablePaths(
-  List<PathRefView> paths,
+  Iterable<PathRefView> paths,
   String query, {
   int limit = 256,
 }) {
@@ -29,12 +33,18 @@ class PathOrderEditor extends StatefulWidget {
     required this.selectedPaths,
     required this.enabled,
     required this.onChanged,
+    this.connectionControlsBuilder,
+    this.selectionAuthority,
+    this.isSelectionCurrent,
   });
 
   final List<PathRefView> paths;
   final List<PathRefView> selectedPaths;
   final bool enabled;
   final ValueChanged<List<PathRefView>> onChanged;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final Object? selectionAuthority;
+  final bool Function()? isSelectionCurrent;
 
   @override
   State<PathOrderEditor> createState() => _PathOrderEditorState();
@@ -57,12 +67,16 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
       availablePaths: widget.paths,
     );
     final selectedKeys = selected.map((path) => path.key).toSet();
-    final filtered = filterAvailablePaths(widget.paths, _search.text);
-    final addable = filtered
-        .where((path) => !selectedKeys.contains(path.key))
-        .toList(growable: false);
-    final addableCount =
-        widget.paths.where((path) => !selectedKeys.contains(path.key)).length;
+    final selectionAuthority = (
+      widget.selectionAuthority,
+      jsonEncode(selected.map((path) => path.key).toList()),
+      jsonEncode(widget.paths.map((path) => path.key).toList()),
+    );
+    final unselected =
+        widget.paths.where((path) => !selectedKeys.contains(path.key));
+    final addable = filterAvailablePaths(unselected, _search.text);
+    final addableCount = unselected.length;
+    final atLimit = selected.length >= runtimePolicyPathLimit;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -76,10 +90,14 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
         else
           for (var index = 0; index < selected.length; index++)
             _PathOrderRow(
+              key: ValueKey(selected[index].key),
               path: selected[index],
               index: index,
               total: selected.length,
               enabled: widget.enabled,
+              connectionControlsBuilder: widget.connectionControlsBuilder,
+              selectionAuthority: selectionAuthority,
+              isSelectionCurrent: widget.isSelectionCurrent,
               onMoveUp: () =>
                   widget.onChanged(movePathSelection(selected, index, -1)),
               onMoveDown: () =>
@@ -96,7 +114,11 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
             style: Theme.of(context).textTheme.bodySmall,
           )
         else ...[
-          Text(t.availablePaths, style: Theme.of(context).textTheme.labelSmall),
+          Text(
+              atLimit
+                  ? t.candidatePathLimit(runtimePolicyPathLimit)
+                  : t.availablePaths,
+              style: Theme.of(context).textTheme.labelSmall),
           const SizedBox(height: 4),
         ],
         if (addableCount > 8) ...[
@@ -104,6 +126,8 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
             identifier: pathOrderSearchSemanticsIdentifier,
             textField: true,
             child: TextField(
+              // Keep text scroll offsets separate from an enclosing disclosure.
+              key: const PageStorageKey('path-order-search-scroll'),
               controller: _search,
               enabled: widget.enabled,
               decoration: InputDecoration(
@@ -124,7 +148,7 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
               for (final path in addable)
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 18),
-                  onPressed: widget.enabled
+                  onPressed: widget.enabled && !atLimit
                       ? () => widget.onChanged([...selected, path])
                       : null,
                   label: Text(path.label),
@@ -138,6 +162,7 @@ class _PathOrderEditorState extends State<PathOrderEditor> {
 
 class _PathOrderRow extends StatelessWidget {
   const _PathOrderRow({
+    super.key,
     required this.path,
     required this.index,
     required this.total,
@@ -145,6 +170,9 @@ class _PathOrderRow extends StatelessWidget {
     required this.onMoveUp,
     required this.onMoveDown,
     required this.onRemove,
+    this.connectionControlsBuilder,
+    required this.selectionAuthority,
+    this.isSelectionCurrent,
   });
 
   final PathRefView path;
@@ -154,6 +182,9 @@ class _PathOrderRow extends StatelessWidget {
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
   final VoidCallback onRemove;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final Object selectionAuthority;
+  final bool Function()? isSelectionCurrent;
 
   @override
   Widget build(BuildContext context) {
@@ -163,9 +194,12 @@ class _PathOrderRow extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.route_outlined),
       title: Text('${index + 1}. ${path.label}'),
-      trailing: PopupMenuButton<_PathOrderAction>(
+      trailing: ConnectionChoiceActionButton<_PathOrderAction>(
         tooltip: t.pathActions(path.label),
         enabled: enabled,
+        connectionControlsBuilder: connectionControlsBuilder,
+        selectionAuthority: (selectionAuthority, path.key, index, total),
+        isSelectionCurrent: isSelectionCurrent,
         onSelected: (action) {
           switch (action) {
             case _PathOrderAction.moveUp:
@@ -179,9 +213,9 @@ class _PathOrderRow extends StatelessWidget {
               break;
           }
         },
-        itemBuilder: (context) => [
+        items: [
           if (index > 0)
-            PopupMenuItem(
+            ConnectionChoiceOption(
               value: _PathOrderAction.moveUp,
               child: ListTile(
                 leading: const Icon(Icons.keyboard_arrow_up_outlined),
@@ -190,7 +224,7 @@ class _PathOrderRow extends StatelessWidget {
               ),
             ),
           if (index < total - 1)
-            PopupMenuItem(
+            ConnectionChoiceOption(
               value: _PathOrderAction.moveDown,
               child: ListTile(
                 leading: const Icon(Icons.keyboard_arrow_down_outlined),
@@ -198,7 +232,7 @@ class _PathOrderRow extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          PopupMenuItem(
+          ConnectionChoiceOption(
             value: _PathOrderAction.remove,
             child: ListTile(
               leading: const Icon(Icons.remove_circle_outline),

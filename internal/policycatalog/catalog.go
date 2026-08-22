@@ -398,7 +398,7 @@ func resolveTemplatePaths(
 		if selected != nil {
 			return nil, false, nil, fmt.Errorf("%w: template does not accept a proxy selection", ErrInvalidPath)
 		}
-		return append([]model.PathRef(nil), paths...), false, nil, nil
+		return append([]model.PathRef(nil), model.DefaultPolicyPaths(paths)...), false, nil, nil
 	}
 	nonDirect := make([]model.PathRef, 0, len(paths)-1)
 	for _, path := range paths {

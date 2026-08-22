@@ -1,0 +1,153 @@
+{
+  "producer_test": "TestPersistentRepairBinaryCoreNativeHTTPAndRevocation",
+  "captured_at": "2026-10-01T09:18:40.163Z",
+  "schema_fingerprint": "sha256:0230f65dafd7c8f35fb88d053730e174f4fbf7b42ef819463537d7af9e2fa635",
+  "producer_exit_code": 0,
+  "source_directory": "<capture-root>/target-aware-goal-20260908T023455Z/persistent_repair_core-schema0230-real-20261001-xS4bBk",
+  "raw_files_unchanged": true,
+  "root_independent_decode": "15 actual request-response pairs/current0230/protocol1/requestIDs matched before copying",
+  "producer_log": "<capture-root>/target-aware-goal-20260908T023455Z/persistent_repair_core-schema0230-real-20261001-xS4bBk/producer.log",
+  "producer_log_sha256": "c019e17eabde19d6c0a511d3cbc30392e19d0714aacaf290f6e1b085ee082c8a",
+  "producer_manifest": "tmp/target-aware-goal-20260908T023455Z/scoped-app-schema0230-real-fixture-provenance-final-r1-20261001.json",
+  "producer_manifest_sha256": "68b851f24b650660634f1384f76869e3bb531111d4b6c2a30de3319a1d18399f",
+  "producer_test_source_hashes": {
+    "mobile/mihomo/persistent_repair_control_pipeline_test.go": "469a7ad83463caf3fd14b7c9a47a64dd0490144e655e7d7495d66e59eb1e35cd",
+    "mobile/mihomo/target_verification_comparison_test.go": "e760823953ee4d5ba9f844dd459a31093584179eac19a306128941795d531a0d",
+    "mobile/mihomo/target_verification_catalog_test.go": "e9edc83697c8564f5172eeaadb69e60b4226bf45338793422190f6cb59de604c",
+    "mobile/mihomo/temporary_target_control_test.go": "8653cbf68c913600a8bb95fb5f0b8dc7f700aa1eb26898720cbee7f7d166b4e6",
+    "mobile/mihomo/temporary_target_authority_test.go": "997f6e94c499102b9594ff1a58a64d8edd083cafb05811fddbcef250ace80c9f",
+    "mobile/mihomo/route_catalog_pipeline_test.go": "1dcf3dde9a7e2640f8e6e8551deab23bd35c78ad2aa45302839ed746884e5b0a",
+    "mobile/mihomo/target_transfer_read_pipeline_test.go": "e16eaf1a0eec6815847cda7d4ca1a4fb972198a0cfbcae0d8344623e416260c2",
+    "internal/contract/gen/netpilot/v1/schema_metadata.go": "dfbbf2ab3f559c6ad883a5be254c95f2f7bacd6e6d4ce885a32f4ac9cd156ce5",
+    "contracts/netpilot/v1/control.proto": "42489cd15fd4422d08c3f6b9d19a974de3b912544c70e6afda5266a870e3e1c4",
+    "contracts/netpilot/v1/common.proto": "620bae9d12e9c00cc5ae84fc489856aebf9c86615284cc8a60aa8962f980120e",
+    "contracts/netpilot/v1/read_models.proto": "20eb1eb0f160e4f8cdd7d9e32e14c44bd89fa2b77d3507b5acba8a2b04d95122",
+    "go.mod": "bf5c936ca3117486f5a0fc404a06fec15745f48a51edfdc923e8848737bda9b8",
+    "go.sum": "49bcf13700254308fdbba37e2515b0d6e4a7efe7ef9bfaab6a521b69079a7e08"
+  },
+  "source_boundary": "Owner8named completeGo/C/moduletrees+13inputs09:14:58-09:18:40equal; not Android native1.26/JNI/physical acceptance.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/current-schema0230-fixture-refresh-r4-20261001T0920/historical/persistent_repair_core",
+  "scope": "Unedited actual Core/native persistent repair workflow bytes decoded by Kotlin/Dart; not scoped finite-trial transfer, Android physical VPN, public effect or cost acceptance.",
+  "files": {
+    "01.request.pb": {
+      "original": "01.request.pb",
+      "sha256": "a84a13cd38c4c677b4d31e5f7b65b814f1d1521fa195ae90469125870a60a226"
+    },
+    "01.response.pb": {
+      "original": "01.response.pb",
+      "sha256": "e979546020dea2a53e940e0696314e09555f80862000638b43680e3fa978a96f"
+    },
+    "02.request.pb": {
+      "original": "02.request.pb",
+      "sha256": "decf7ddefaf8031176dc62ab4319392cc7c3a14e7a3f8f34e8f5d9973fe71ab1"
+    },
+    "02.response.pb": {
+      "original": "02.response.pb",
+      "sha256": "75a64dcdc26ceb923cdfa24c75b5d9284af37ed9bb96de2044dbea6586f4ccc3"
+    },
+    "03.request.pb": {
+      "original": "03.request.pb",
+      "sha256": "cb3bacd68390fecc0caba52d4d1c2fcfc1cba0b5c62ff024760fba2274ff2300"
+    },
+    "03.response.pb": {
+      "original": "03.response.pb",
+      "sha256": "97d6822fded2575f92bb7b5c9a3e4935f00f40b6c5f5145aec6626a06bbfc384"
+    },
+    "04.request.pb": {
+      "original": "04.request.pb",
+      "sha256": "e96b07ee6a8181f01d7d1ca0dfe556a20b0e06902cf31a628d130e7363116a39"
+    },
+    "04.response.pb": {
+      "original": "04.response.pb",
+      "sha256": "5069afb52672e3582f68bd86f928dd32ffa64c601faee84ca686e8100e30538f"
+    },
+    "05.request.pb": {
+      "original": "05.request.pb",
+      "sha256": "a1bf7d418b5d532b74d73aaec0df927768d1ede5655ad57f85aa4d1596eba9fa"
+    },
+    "05.response.pb": {
+      "original": "05.response.pb",
+      "sha256": "97bfcd019ac07a55b4beaa2705cebecb85d01a2594b3e06623ef0be626ae90aa"
+    },
+    "06.request.pb": {
+      "original": "06.request.pb",
+      "sha256": "7d79fea89e9da35adb0eb7b649d78df3d227004d2bb87473a45d3ba05df34df9"
+    },
+    "06.response.pb": {
+      "original": "06.response.pb",
+      "sha256": "9666e3649b6236fb55eb2a12499ee555c0b042b77517ab6837ea5dc9be45f727"
+    },
+    "07.request.pb": {
+      "original": "07.request.pb",
+      "sha256": "f259a57e50baf34bfadc32b60d2c0801c9140640fa1a0f98c9b3e7885ffbe20e"
+    },
+    "07.response.pb": {
+      "original": "07.response.pb",
+      "sha256": "77a2d88647bd8131ded85a821d073c0c4f66dc5ff4ef446eddd55143bb55a95b"
+    },
+    "08.request.pb": {
+      "original": "08.request.pb",
+      "sha256": "dbd9f49ec61277907d8b6c44b12cea3a2aaaf28fb156a682213c3648188446d6"
+    },
+    "08.response.pb": {
+      "original": "08.response.pb",
+      "sha256": "a540ab74175ee5e025dc6c4df98e53e3b8e5e70d208a7d062fda42e6f42f0167"
+    },
+    "09.request.pb": {
+      "original": "09.request.pb",
+      "sha256": "ad12456a3ee4f08f149118c792b6957a9b27fe7b32ba75de761f080203246a3f"
+    },
+    "09.response.pb": {
+      "original": "09.response.pb",
+      "sha256": "170081f6ac6dbb2060aef3df1c172bdb36935cf58993d1d30bc3e9e9a384e4c8"
+    },
+    "10.request.pb": {
+      "original": "10.request.pb",
+      "sha256": "2739395067a5d4b209330c2dab371716c225acbfcd4d8d303449d737d193f6dd"
+    },
+    "10.response.pb": {
+      "original": "10.response.pb",
+      "sha256": "2710b24ee1f798e49a2330600899e837a6bb4992343b6bf2fbe08bff7055f432"
+    },
+    "11.request.pb": {
+      "original": "11.request.pb",
+      "sha256": "345752e7d42cb9083c187e82e8c338dd53d90c3ae5182d107a66417d96499e5a"
+    },
+    "11.response.pb": {
+      "original": "11.response.pb",
+      "sha256": "a450928b318510beb08452e410d9b428518a161d705c15dcbea4b9f83340b66b"
+    },
+    "12.request.pb": {
+      "original": "12.request.pb",
+      "sha256": "36964689165c60a1889fccadf4e95fd4600d08734c799035fc1e26b587eec5e9"
+    },
+    "12.response.pb": {
+      "original": "12.response.pb",
+      "sha256": "53bd042753e30cecdbd3bc6389206961832d0d439e7b378b5d5eca03983b7c9f"
+    },
+    "13.request.pb": {
+      "original": "13.request.pb",
+      "sha256": "d26c2563ba2ae932a36388552171cab8ab396693e116ae6abf6acda1880dc127"
+    },
+    "13.response.pb": {
+      "original": "13.response.pb",
+      "sha256": "984d2126f511f22fb6a9b82b990b0a7e8452ad083dc5ec7e0146317ac72eeea9"
+    },
+    "14.request.pb": {
+      "original": "14.request.pb",
+      "sha256": "a62384d5729cf7a328fee7ba24101a201814c2d021df0bb426976fddd0b6ab9f"
+    },
+    "14.response.pb": {
+      "original": "14.response.pb",
+      "sha256": "c0480a48e013bffc4410e8c07805315fe324fece1aaaebf5f6ff069dc55601ff"
+    },
+    "15.request.pb": {
+      "original": "15.request.pb",
+      "sha256": "d4641d8a131ad05cfbd43a38eced2d140bfb15836b130cef4422f0c8fb5638a6"
+    },
+    "15.response.pb": {
+      "original": "15.response.pb",
+      "sha256": "9369d237e31b5b05bb1e358ea9b63269db4e6142b3d4f569ea46bde3aa0356ce"
+    }
+  }
+}

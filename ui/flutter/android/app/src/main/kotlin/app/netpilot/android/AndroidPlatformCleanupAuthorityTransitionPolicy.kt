@@ -133,7 +133,7 @@ internal object AndroidPlatformCleanupAuthorityTransitionPolicy {
                 corruptTunnelSnapshot = current.corruptTunnelSnapshot,
             )
         }
-        val next = AndroidPlatformStateAuthority(
+        val retained = AndroidPlatformStateAuthority(
             host = candidate.next,
             tunnelSession = projection.tunnelSession,
             corruptTunnelSnapshot = projection.corruptTunnelSnapshot,
@@ -141,6 +141,11 @@ internal object AndroidPlatformCleanupAuthorityTransitionPolicy {
             permissionRequests = current.permissionRequests,
             dedupeFloorUnixMs = candidate.next.dedupeFloorUnixMs,
         )
+        val next = if (proof.outcome == AndroidHostCommandEffectProofOutcome.Succeeded) {
+            AndroidPlatformStoppedRuntimeRecoveryPolicy.settleSuccessfulCleanup(current, retained, proof)
+        } else {
+            retained
+        }
         requirePostState(current, next, located, owner, proof, nextSpec)
         val transaction = AndroidPlatformStateAuthorityCommit(
             expectedHostStateVersion = candidate.expectedVersion,
@@ -239,7 +244,20 @@ internal object AndroidPlatformCleanupAuthorityTransitionPolicy {
             }
             return
         }
-        if (after.tunnelSession != before.tunnelSession) {
+        val expectedSession = if (
+            nextSpec == null &&
+            AndroidPlatformStoppedRuntimeRecoveryPolicy.ownerFreeStopped(after) &&
+            before.tunnelSession?.runtimeApply?.state == AndroidRuntimeApplyState.Failed &&
+            before.tunnelSession.runtimeApply.recoveryRequired
+        ) {
+            before.tunnelSession.copy(runtimeApply = before.tunnelSession.runtimeApply.copy(
+                appliedCoreStateVersion = null,
+                recoveryRequired = false,
+            ))
+        } else {
+            before.tunnelSession
+        }
+        if (after.tunnelSession != expectedSession) {
             fail("successful Cleanup changed its stopped session fence")
         }
         if (effect.state != AndroidHostCommandEffectState.Succeeded) {

@@ -3,9 +3,12 @@ package dns
 import (
 	"errors"
 	"net/netip"
+	"strings"
+	"time"
 
 	"github.com/metacubex/mihomo/common/lru"
 	"github.com/metacubex/mihomo/component/fakeip"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -16,8 +19,131 @@ type ResolverEnhancer struct {
 	fakeIPPool6   *fakeip.Pool
 	fakeIPSkipper *fakeip.Skipper
 	fakeIPTTL     int
-	mapping       *lru.LruCache[netip.Addr, string]
+	mapping       *lru.LruCache[netip.Addr, hostMappingRecord]
 	useHosts      bool
+}
+
+type nativeFakeIPMappingObservation struct {
+	owner  *ResolverEnhancer
+	native *fakeip.MappingObservation
+}
+
+func (*nativeFakeIPMappingObservation) MarshalJSON() ([]byte, error) {
+	return nil, resolver.ErrFakeIPMappingCustody
+}
+func (*nativeFakeIPMappingObservation) UnmarshalJSON([]byte) error {
+	return resolver.ErrFakeIPMappingCustody
+}
+func (o *nativeFakeIPMappingObservation) Host() string {
+	if o == nil || o.native == nil {
+		return ""
+	}
+	return o.native.Host()
+}
+func (o *nativeFakeIPMappingObservation) IP() netip.Addr {
+	if o == nil || o.native == nil {
+		return netip.Addr{}
+	}
+	return o.native.IP()
+}
+func (o *nativeFakeIPMappingObservation) Current() bool {
+	return o != nil && o.owner != nil && o.native != nil && resolver.DefaultHostMapper == o.owner && o.native.Current()
+}
+func (o *nativeFakeIPMappingObservation) AcquirePin() (resolver.FakeIPMappingPin, error) {
+	if !o.Current() {
+		return nil, resolver.ErrFakeIPMappingCustody
+	}
+	pin, err := o.native.AcquirePin()
+	if err != nil {
+		return nil, err
+	}
+	if resolver.DefaultHostMapper != o.owner {
+		pin.Release()
+		return nil, resolver.ErrFakeIPMappingCustody
+	}
+	return pin, nil
+}
+func (h *ResolverEnhancer) ObserveFakeIPMapping(ip netip.Addr) (resolver.FakeIPMappingObservation, error) {
+	if h == nil || !h.IsFakeIP(ip) || resolver.DefaultHostMapper != h {
+		return nil, resolver.ErrFakeIPMappingCustody
+	}
+	for _, pool := range []*fakeip.Pool{h.fakeIPPool, h.fakeIPPool6} {
+		if pool != nil && pool.IPNet().Contains(ip) {
+			observation, err := pool.ObserveMapping(ip)
+			if err != nil {
+				return nil, err
+			}
+			return &nativeFakeIPMappingObservation{owner: h, native: observation}, nil
+		}
+	}
+	return nil, resolver.ErrFakeIPMappingCustody
+}
+
+// Native routing still uses the most recently written Host. The remaining
+// fields are evidence only: they do not expire/refresh the native reverse cache
+// or alter DNS replies. The bounded cache retains no list of queried names.
+type hostMappingRecord struct {
+	Host, Source          string
+	DNSValidUntilUnixMS   int64
+	ConflictedUntilUnixMS int64
+	UnboundedConflict     bool
+	Unverified            bool
+}
+
+func recordHostMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord], ip netip.Addr, host, source string, validUntil, now int64, unverified bool) {
+	if mapping == nil {
+		return
+	}
+	mapping.Compute(ip, func(old hostMappingRecord, loaded bool) (hostMappingRecord, bool) {
+		current := hostMappingRecord{Host: host, Source: source, DNSValidUntilUnixMS: validUntil, Unverified: unverified}
+		if loaded {
+			current.ConflictedUntilUnixMS, current.UnboundedConflict = old.ConflictedUntilUnixMS, old.UnboundedConflict
+			if !strings.EqualFold(strings.TrimSuffix(old.Host, "."), strings.TrimSuffix(host, ".")) {
+				if old.DNSValidUntilUnixMS == 0 {
+					current.UnboundedConflict = true
+				} else if old.DNSValidUntilUnixMS > now && old.DNSValidUntilUnixMS > current.ConflictedUntilUnixMS {
+					current.ConflictedUntilUnixMS = old.DNSValidUntilUnixMS
+				}
+			}
+		}
+		return current, false
+	})
+}
+
+// FindHostMappingByIP separates current mapping evidence from the legacy
+// host/bool lookup. Fake-IP answer TTL is deliberately never used as a lease.
+func (h *ResolverEnhancer) FindHostMappingByIP(ip netip.Addr) resolver.HostMappingEvidence {
+	if h.IsFakeIP(ip) {
+		evidence := resolver.HostMappingEvidence{Source: "fake_ip", Confidence: "missing", DestinationIsFakeIP: true}
+		for _, pool := range []*fakeip.Pool{h.fakeIPPool, h.fakeIPPool6} {
+			if pool != nil && pool.IPNet().Contains(ip) {
+				evidence.Host, evidence.Confidence = pool.LookBackVerified(ip)
+				return evidence
+			}
+		}
+		return evidence
+	}
+	if h.mapping != nil {
+		if record, exists := h.mapping.Get(ip); exists {
+			return mappingRecordEvidence(record, time.Now().UnixMilli())
+		}
+	}
+	return resolver.HostMappingEvidence{Source: "destination_ip", Confidence: "missing"}
+}
+
+func mappingRecordEvidence(record hostMappingRecord, now int64) resolver.HostMappingEvidence {
+	evidence := resolver.HostMappingEvidence{Host: record.Host, Source: record.Source, DNSValidUntilUnixMS: record.DNSValidUntilUnixMS, Confidence: "corroborated"}
+	switch {
+	case record.UnboundedConflict || record.ConflictedUntilUnixMS > now:
+		evidence.Confidence = "conflicted"
+	case record.Unverified:
+		evidence.Confidence = "unverified"
+	case record.DNSValidUntilUnixMS == 0:
+		evidence.Confidence = "current_mapping"
+	case record.DNSValidUntilUnixMS <= now:
+		evidence.Confidence = "expired"
+	}
+	return evidence
 }
 
 func (h *ResolverEnhancer) FakeIPEnabled() bool {
@@ -102,8 +228,8 @@ func (h *ResolverEnhancer) FindHostByIP(ip netip.Addr) (string, bool) {
 	}
 
 	if mapping := h.mapping; mapping != nil {
-		if host, existed := h.mapping.Get(ip); existed {
-			return host, true
+		if record, existed := h.mapping.Get(ip); existed {
+			return record.Host, true
 		}
 	}
 
@@ -112,7 +238,7 @@ func (h *ResolverEnhancer) FindHostByIP(ip netip.Addr) (string, bool) {
 
 func (h *ResolverEnhancer) InsertHostByIP(ip netip.Addr, host string) {
 	if mapping := h.mapping; mapping != nil {
-		h.mapping.Set(ip, host)
+		recordHostMapping(mapping, ip, host, "unknown", 0, time.Now().UnixMilli(), true)
 	}
 }
 
@@ -185,7 +311,7 @@ func NewEnhancer(cfg EnhancerConfig) *ResolverEnhancer {
 		if e.fakeIPTTL < 1 {
 			e.fakeIPTTL = 1
 		}
-		e.mapping = lru.New(lru.WithSize[netip.Addr, string](4096))
+		e.mapping = lru.New(lru.WithSize[netip.Addr, hostMappingRecord](4096))
 	}
 
 	return e

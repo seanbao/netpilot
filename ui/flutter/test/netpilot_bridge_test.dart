@@ -21,6 +21,92 @@ const _profileContentLease = ProfileContentLeaseView(
 );
 
 void main() {
+  test('in-flight Start coalesces only the original policy expectation',
+      () async {
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final typed = _RecordingControlV1Client()
+      ..hostSnapshotStarted = entered
+      ..hostSnapshotGate = release;
+    final bridge = testNetPilotBridge(controlV1Client: typed);
+    final policy = 'sha256:${'a' * 64}';
+    final first = bridge.startTunnel(
+      profileId: 'profile-1',
+      smartRouting: false,
+      expectedRoutingPolicySha256: policy,
+    );
+    final same = bridge.startTunnel(
+      profileId: 'profile-1',
+      smartRouting: false,
+      expectedRoutingPolicySha256: policy,
+    );
+    expect(identical(first, same), isTrue);
+    await entered.future;
+    for (final changed in <String?>[null, 'sha256:${'b' * 64}']) {
+      await expectLater(
+        bridge.startTunnel(
+          profileId: 'profile-1',
+          smartRouting: false,
+          expectedRoutingPolicySha256: changed,
+        ),
+        throwsA(isA<NetPilotControlV1Exception>()),
+      );
+    }
+    release.complete();
+    await first;
+    expect(typed.hostMutationCount, 1);
+    expect(typed.lastStartRoutingPolicySha256, policy);
+  });
+
+  test(
+      'pending Start retains policy expectation and queries its original handle',
+      () async {
+    final typed = _RecordingControlV1Client()..deferStartWitness = true;
+    final bridge = testNetPilotBridge(
+      controlV1Client: typed,
+      hostControlCoordinator:
+          HostControlCoordinator(client: typed, maxPollAttempts: 1),
+    );
+    final policy = 'sha256:${'a' * 64}';
+    HostControlCommandTimeoutException? pending;
+    try {
+      await bridge.startTunnel(
+        profileId: 'profile-1',
+        smartRouting: false,
+        expectedRoutingPolicySha256: policy,
+      );
+      fail('deferred Start unexpectedly completed');
+    } on HostControlCommandTimeoutException catch (error) {
+      pending = error;
+    }
+    expect(pending, isNotNull);
+    for (final changed in <String?>[null, 'sha256:${'b' * 64}']) {
+      await expectLater(
+        bridge.startTunnel(
+          profileId: 'profile-1',
+          smartRouting: false,
+          expectedRoutingPolicySha256: changed,
+        ),
+        throwsA(isA<NetPilotControlV1Exception>()),
+      );
+    }
+    expect(typed.hostMutationCount, 1);
+    typed.publishDeferredStartWitness();
+    await bridge.startTunnel(
+      profileId: 'profile-1',
+      smartRouting: false,
+      expectedRoutingPolicySha256: policy,
+    );
+    expect(typed.hostMutationCount, 1);
+    expect(typed.lastStartRoutingPolicySha256, policy);
+    expect(typed.startResumeHandles, [isNull]);
+    expect(typed.calls.where((call) => call.startsWith('queryHostCommand:')),
+        ['queryHostCommand:${pending.handle.logicalId}']);
+  });
+
   test('runtimeConfig caps typed request sizes', () async {
     final typed = _RecordingControlV1Client();
     final bridge = testNetPilotBridge(controlV1Client: typed);
@@ -342,6 +428,81 @@ void main() {
           .every((call) => call.endsWith(pendingStop.handle.logicalId)),
       isTrue,
     );
+  });
+
+  test('confirmed recovery cannot capture a new session after command recovery',
+      () async {
+    final confirmed = TunnelSessionCursorView(
+      opaqueId: 'session-confirmed',
+      generation: 3,
+      revision: 2,
+      updatedAt: 2400,
+    );
+    final fresh = TunnelSessionCursorView(
+      opaqueId: 'session-fresh',
+      generation: 4,
+      revision: 1,
+      updatedAt: 2500,
+    );
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    final typed = _RecordingControlV1Client()
+      .._tunnelSession = confirmed
+      .._tunnelPhase = 'failed'
+      ..hostSnapshotStarted = started
+      ..hostSnapshotGate = gate;
+    final bridge = testNetPilotBridge(controlV1Client: typed);
+    final rejected = expectLater(
+      bridge.stopTunnel(expectedSessionCursor: confirmed),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    await started.future;
+    typed._tunnelSession = fresh;
+    gate.complete();
+    await rejected;
+
+    expect(typed.hostMutationCount, 0);
+    expect(typed.stopResumeHandles, isEmpty);
+    expect(typed._tunnelSession, fresh);
+  });
+
+  test('in-flight confirmed Stop coalesces only its original exact target',
+      () async {
+    final confirmed = TunnelSessionCursorView(
+      opaqueId: 'session-confirmed',
+      generation: 3,
+      revision: 2,
+      updatedAt: 2400,
+    );
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    final typed = _RecordingControlV1Client()
+      .._tunnelSession = confirmed
+      .._tunnelPhase = 'failed'
+      ..hostSnapshotStarted = started
+      ..hostSnapshotGate = gate;
+    final bridge = testNetPilotBridge(controlV1Client: typed);
+    final first = bridge.stopTunnel(expectedSessionCursor: confirmed);
+    final duplicate = bridge.stopTunnel(expectedSessionCursor: confirmed);
+    expect(identical(first, duplicate), isTrue);
+    await started.future;
+    await expectLater(
+      bridge.stopTunnel(
+          expectedSessionCursor: TunnelSessionCursorView(
+        opaqueId: 'session-other',
+        generation: 4,
+        revision: 1,
+        updatedAt: 2500,
+      )),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    gate.complete();
+    await first;
+    await duplicate;
+
+    expect(typed.hostMutationCount, 1);
+    expect(typed.lastStoppedExpected, confirmed);
+    expect(typed.stopResumeHandles, [isNull]);
   });
 
   test(
@@ -2558,6 +2719,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
   String? lastLanguageTag;
   String? lastStartedProfileId;
   bool? lastStartSmartRouting;
+  String? lastStartRoutingPolicySha256;
   int hostMutationCount = 0;
   int hostQueryCount = 0;
   bool hostCommandsRemainPending = false;
@@ -2934,6 +3096,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
     calls.add('updateUiPreferences:$languageTag');
@@ -2948,6 +3111,8 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
       generation: _preferences.generation + 1,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           _preferences.quickSettingsHintAcknowledged,
+      profileIntroductionSha256:
+          profileIntroductionSha256 ?? _preferences.profileIntroductionSha256,
     );
     return UpdateUiPreferencesCommit(
       preferences: _preferences,
@@ -2974,6 +3139,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
       language: _preferences.language,
       smartRouting: smartRouting,
       generation: _preferences.generation + 1,
+      profileIntroductionSha256: _preferences.profileIntroductionSha256,
     );
     return ApplyTunnelPreferencesCommit(
       preferences: _preferences,
@@ -2986,6 +3152,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
   Future<HostTunnelCommandCommit> startTunnel(
     String profileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,
@@ -2995,6 +3162,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
     lastStartExpected = expectedTunnel;
     lastStartedProfileId = profileId;
     lastStartSmartRouting = smartRouting;
+    lastStartRoutingPolicySha256 = expectedRoutingPolicySha256;
     final initialCommand = _beginHostCommand(
       common.Operation.OPERATION_START_TUNNEL,
       target: _tunnelSession,

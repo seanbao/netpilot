@@ -8,26 +8,29 @@ import app.netpilot.contract.v1.TunnelArtifactOwnerRuleResolution
 import app.netpilot.contract.v1.TunnelArtifactRuleSetPolicy
 import app.netpilot.contract.v1.TunnelArtifactTunExecutionCapability
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
     @Test
-    fun `Android v5 execution capability is exact IPv4 baseline and presence complete`() {
+    fun `Android v6 execution capability captures both address families and is presence complete`() {
         val expected = TunnelArtifactHostExecutionCapability.newBuilder()
             .setCapabilityId("netpilot.android.mihomo")
-            .setRevision(5)
+            .setRevision(6)
             .setPlatform(Platform.PLATFORM_ANDROID)
             .setIngressMode(TunnelArtifactIngressMode.TUNNEL_ARTIFACT_INGRESS_MODE_TUN)
             .setTun(
                 TunnelArtifactTunExecutionCapability.newBuilder()
                     .addAddresses("172.19.0.1/30")
+                    .addAddresses("fdfe:dcba:9876::1/126")
                     .setMtu(9_000)
                     .setStack("system")
                     .setDnsCaptureMode(
                         TunnelArtifactDNSCaptureMode.TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
                     )
                     .addDnsAddresses("172.19.0.2")
+                    .addDnsAddresses("fdfe:dcba:9876::2")
                     .setAutoRoute(true)
                     .setStrictRoute(true),
             )
@@ -51,20 +54,40 @@ class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
     }
 
     @Test
-    fun `Android Mihomo TUN materialization does not force IPv6 into IPv4-only profiles`() {
+    fun `Android and native TUN materialization agree on both captured address families`() {
         val parameters = AndroidMihomoTunSpec.parameters()
         val plan = AndroidMihomoTunSpec.plan(
             sdkInt = 34,
             ownPackageName = "app.netpilot",
         )
 
-        assertEquals("172.19.0.1/30", parameters.gateway)
+        assertEquals("172.19.0.1/30,fdfe:dcba:9876::1/126", parameters.gateway)
         assertEquals("0.0.0.0", parameters.dnsHijack)
         assertEquals(
-            listOf(AndroidTunRoutePrefixSpec("172.19.0.1", 30)),
+            listOf(
+                AndroidTunRoutePrefixSpec("172.19.0.1", 30),
+                AndroidTunRoutePrefixSpec("fdfe:dcba:9876::1", 126),
+            ),
             plan.addresses,
         )
-        assertEquals(listOf("172.19.0.2"), plan.dnsServers)
-        assertEquals(listOf(AndroidTunRoutePrefixSpec("0.0.0.0", 0)), plan.routes)
+        assertEquals(listOf("172.19.0.2", "fdfe:dcba:9876::2"), plan.dnsServers)
+        assertEquals(
+            listOf(AndroidTunRoutePrefixSpec("0.0.0.0", 0), AndroidTunRoutePrefixSpec("::", 0)),
+            plan.routes,
+        )
+    }
+
+    @Test
+    fun `previous IPv4-only capability cannot authorize a dual-stack artifact`() {
+        val current = AndroidTunnelArtifactHostExecutionCapabilityProvider.capability
+        val previous = current.toBuilder().setRevision(5).setTun(
+            current.tun.toBuilder()
+                .clearAddresses().addAddresses("172.19.0.1/30")
+                .clearDnsAddresses().addDnsAddresses("172.19.0.2"),
+        ).build()
+        assertFalse(AndroidTunnelArtifactHostExecutionCapabilityProvider.isExact(previous))
+        assertFalse(AndroidTunnelArtifactHostExecutionCapabilityProvider.isExact(
+            previous.toBuilder().setRevision(current.revision).build(),
+        ))
     }
 }

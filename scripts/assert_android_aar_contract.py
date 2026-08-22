@@ -27,6 +27,7 @@ REQUIRED_CLASSES = frozenset(
         "go/Seq.class",
         "io/nekohasekai/mihomo/Mihomo.class",
         "io/nekohasekai/mihomo/Platform.class",
+        "io/nekohasekai/mihomo/ConnectionOwner.class",
         "io/nekohasekai/netpilot/Netpilot.class",
     }
 )
@@ -50,6 +51,8 @@ REQUIRED_CLASS_TOKENS: dict[str, frozenset[bytes]] = {
             b"stopTun",
             b"trafficJSON",
             b"routePlanSnapshotStatusJSON",
+            b"routeAuthorityOwnerJSON",
+            b"scopedEnhancementExecutionStatusJSON",
             b"clearRoutePlanSnapshot",
             b"updateSystemDNS",
             b"validateConfig",
@@ -65,7 +68,12 @@ REQUIRED_CLASS_TOKENS: dict[str, frozenset[bytes]] = {
         {
             b"protectSocket",
             b"(I)Z",
+            b"resolveConnectionOwner",
+            b"(ILjava/lang/String;ILjava/lang/String;I)Lio/nekohasekai/mihomo/ConnectionOwner;",
         }
+    ),
+    "io/nekohasekai/mihomo/ConnectionOwner.class": frozenset(
+        {b"getUID", b"setUID", b"getPackageName", b"setPackageName"}
     ),
 }
 

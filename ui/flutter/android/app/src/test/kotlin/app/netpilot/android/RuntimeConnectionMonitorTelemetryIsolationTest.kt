@@ -18,16 +18,16 @@ import java.util.concurrent.atomic.AtomicReference
 
 class RuntimeConnectionMonitorTelemetryIsolationTest {
     @Test
-    fun `disabled routing artifact clears native snapshot and never builds a replacement`() {
+    fun `global routing off still reads control source and clears unavailable publication without probes`() {
         val clearCalls = AtomicInteger(0)
         val buildCalls = AtomicInteger(0)
         val snapshotReads = AtomicInteger(0)
         val installed = AtomicReference(true)
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
-            override fun install(payload: String): String = error("disabled routing must not install")
+        val native = object : TestOwnerAwareRoutePlanNative() {
+            override fun install(payload: String): String = error("unavailable source must not install")
 
-            override fun status(): String = if (installed.get()) {
-                error("disabled routing must clear before reading native status")
+            override fun unownedStatus(): String = if (installed.get()) {
+                error("unavailable source must clear before reading native status")
             } else {
                 """{"installed":false}"""
             }
@@ -43,42 +43,43 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             connectProbe = { error("probe must not run") },
             runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider {
                 snapshotReads.incrementAndGet()
-                error("disabled routing must not read planning state")
+                error("injected current Core source unavailable")
             },
             routePlanSnapshotCore = AndroidRuntimeRoutePlanSnapshotPort {
                 buildCalls.incrementAndGet()
-                error("disabled routing must not build")
+                error("unavailable source must not build")
             },
             routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
         )
 
         fixture.monitor.start()
 
-        awaitCondition { clearCalls.get() == 1 }
+        awaitCondition { clearCalls.get() == 1 && snapshotReads.get() == 1 }
         assertEquals(0, buildCalls.get())
-        assertEquals(0, snapshotReads.get())
+        assertEquals(1, snapshotReads.get())
         assertEquals(false, fixture.monitor.statusSnapshot().adaptiveRoutePlan?.installed)
-        assertTrue(
+        org.junit.Assert.assertFalse(
             fixture.monitor.requestRoutePlanSnapshotRefresh(
                 AndroidCoreStateVersion("s1:${"8".repeat(32)}", 1L),
             ),
         )
-        assertEquals(1, clearCalls.get())
+        assertEquals(2, clearCalls.get())
         assertEquals(0, buildCalls.get())
-        assertEquals(0, snapshotReads.get())
+        assertEquals(2, snapshotReads.get())
+        assertEquals(0L, fixture.monitor.statusSnapshot().probeRun)
         fixture.monitor.stop()
     }
 
     @Test
     fun `observe snapshot installs after monitor connection without owning VPN failure`() {
         val installed = CountDownLatch(1)
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+        val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String {
                 installed.countDown()
                 return """{"content_sha256":"sha256:${"a".repeat(64)}","disposition":"installed","generation":1,"plan_count":1}"""
             }
 
-            override fun status(): String = """{
+            override fun unownedStatus(): String = """{
               "installed":true,
               "valid_until_unix_ms":4102444800000,
               "android_network_generation":0,
@@ -155,9 +156,9 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
 
     @Test
     fun `typed no eligible path remains a routing conclusion not a VPN failure`() {
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+        val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String = error("install must not run")
-            override fun status(): String = """{"installed":false}"""
+            override fun unownedStatus(): String = """{"installed":false}"""
             override fun clear() = Unit
         }
         val fixture = fixture(
@@ -192,6 +193,15 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
 
     @Test
     fun `accepted metric evidence installs the next route snapshot without YAML reload`() {
+        verifyEvidencePublication(activeTransfer = false)
+    }
+
+    @Test
+    fun `active transfer commit publishes before closure and repeated progress reuses the installed generation`() {
+        verifyEvidencePublication(activeTransfer = true)
+    }
+
+    private fun verifyEvidencePublication(activeTransfer: Boolean) {
         val profileID = "profile-telemetry-isolation"
         val lineage = "s1:${"8".repeat(32)}"
         val path = AndroidRuntimePath("proxy_group", "Proxy")
@@ -231,14 +241,14 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             )
         }
         val installed = AtomicReference<AndroidRoutePlanSnapshotExpectation?>()
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+        val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String {
                 val next = expectation(payload.toLong())
                 installed.set(next)
                 return """{"content_sha256":"${next.contentSHA256}","disposition":"installed","generation":${next.generation},"plan_count":1}"""
             }
 
-            override fun status(): String {
+            override fun unownedStatus(): String {
                 val value = installed.get() ?: return """{"installed":false}"""
                 return """{
                   "installed":true,
@@ -276,6 +286,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 provenance: AndroidRuntimeEvidenceProvenance,
                 samples: List<MetricSample>,
             ): AndroidMetricSampleReportReceipt {
+                check(!activeTransfer) { "active progress must not produce a closure metric" }
                 currentGeneration.set(2)
                 return AndroidMetricSampleReportReceipt(
                     batchID = "metrics-${samples.size}",
@@ -293,18 +304,23 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             override fun reportRuntimeObservations(
                 provenance: AndroidRuntimeEvidenceProvenance,
                 observations: List<RuntimeObservation>,
-            ) = AndroidRuntimeObservationReportReceipt(
-                batchID = "observations-${observations.size}",
-                counts = AndroidRuntimeEvidenceCounts(observations.size, 0, 0),
-                stateVersion = version(currentGeneration.get().toLong()),
-            )
+            ): AndroidRuntimeObservationReportReceipt {
+                if (activeTransfer) currentGeneration.set(2)
+                return AndroidRuntimeObservationReportReceipt(
+                    batchID = "observations-${observations.size}",
+                    counts = AndroidRuntimeEvidenceCounts(observations.size, 0, 0),
+                    stateVersion = version(currentGeneration.get().toLong()),
+                )
+            }
         }
+        val snapshotReadCount = AtomicInteger()
         val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
         val fixture = fixture(
             telemetry = telemetry,
             paths = listOf(path),
             runtimeEvidencePort = evidence,
             runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider {
+                snapshotReadCount.incrementAndGet()
                 snapshot(currentGeneration.get().toLong())
             },
             policyLogLevel = "info",
@@ -318,9 +334,10 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         awaitCondition {
             installed.get()?.generation == 1L && telemetry.snapshot().activeTasks.isEmpty()
         }
-        fixture.monitor.writeConnectionSnapshots(
-            listOf(nonSuspectClosure("cdn.example.com", "connection-success", 1_000L)),
-        )
+        val observed = nonSuspectClosure("cdn.example.com", "connection-success", 1_000L).let {
+            if (activeTransfer) it.copy(state = "active", closed = false, closedAt = 0L) else it
+        }
+        fixture.monitor.writeConnectionSnapshots(listOf(observed))
         awaitCondition(
             predicate = {
                 installed.get()?.generation == 2L && telemetry.snapshot().activeTasks.isEmpty()
@@ -333,7 +350,18 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         )
 
         assertEquals(listOf(1L, 2L), builtGenerations)
-        assertEquals(1L, fixture.monitor.statusSnapshot().metricReports)
+        assertEquals(if (activeTransfer) 0L else 1L, fixture.monitor.statusSnapshot().metricReports)
+        if (activeTransfer) {
+            val reads = snapshotReadCount.get()
+            val reports = fixture.monitor.statusSnapshot().observationReports
+            fixture.monitor.writeConnectionSnapshots(listOf(observed.copy(download = 4_096L)))
+            awaitCondition {
+                fixture.monitor.statusSnapshot().observationReports > reports &&
+                    telemetry.snapshot().activeTasks.isEmpty()
+            }
+            assertEquals(listOf(1L, 2L), builtGenerations)
+            assertEquals(reads, snapshotReadCount.get())
+        }
         assertEquals(0L, fixture.monitor.statusSnapshot().snapshotStages)
         assertEquals(0L, fixture.monitor.statusSnapshot().reportFailures)
         assertTrue(fixture.monitor.active)
@@ -448,9 +476,9 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
 
     @Test
     fun `snapshot build failure degrades telemetry without disconnecting VPN`() {
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+        val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String = error("install must not run")
-            override fun status(): String = """{"installed":false}"""
+            override fun unownedStatus(): String = """{"installed":false}"""
             override fun clear() = Unit
         }
         val fixture = fixture(
@@ -524,6 +552,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         )
         val fixture = fixture(
             telemetry = telemetry,
+            nativeProbeCustody = true,
             connectProbe = { request ->
                 probeEntered.countDown()
                 awaitIgnoringInterrupt(releaseProbe)
@@ -539,7 +568,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         )
 
         fixture.monitor.start()
-        fixture.monitor.writeConnectionSnapshots(suspectClosures())
+        publishNativeProbeClosures(fixture)
 
         assertTrue(probeEntered.await(5, TimeUnit.SECONDS))
         awaitCondition {
@@ -631,6 +660,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         )
         val fixture = fixture(
             telemetry = telemetry,
+            nativeProbeCustody = true,
             paths = (1..12).map { AndroidRuntimePath("proxy_group", "path-$it") },
             connectProbe = { request ->
                 requests += request
@@ -646,7 +676,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         )
 
         fixture.monitor.start()
-        fixture.monitor.writeConnectionSnapshots(suspectClosures())
+        publishNativeProbeClosures(fixture)
 
         awaitCondition {
                 fixture.monitor.statusSnapshot().probeRun == 1L &&
@@ -672,13 +702,13 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         val installs = AtomicInteger(0)
         val activeHash = AtomicReference("sha256:${"a".repeat(64)}")
         val validUntil = AtomicLong(100L)
-        val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
+        val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String {
                 activeHash.set(payload)
                 installs.incrementAndGet()
                 return """{"content_sha256":"$payload","disposition":"installed","generation":1,"plan_count":1}"""
             }
-            override fun status(): String = """{
+            override fun unownedStatus(): String = """{
                 "installed":true,"valid_until_unix_ms":${validUntil.get()},
                 "android_network_generation":0,"network_generation":1,"generation":1,
                 "content_sha256":"${activeHash.get()}",
@@ -757,6 +787,290 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         assertEquals(0, deadlines.pendingCount)
     }
 
+    @Test
+    fun `native failed dial without active connections reports a receipt and installs learned generation`() {
+        targetLearningFlow("")
+    }
+
+    @Test
+    fun `fresh configuration or network race prevents initial target snapshot install`() {
+        targetLearningFlow("configuration")
+        targetLearningFlow("network")
+    }
+
+    private fun targetLearningFlow(race: String) {
+        val version = AtomicLong(1)
+        val configuration = AtomicReference("sha256:" + "c".repeat(64))
+        val network = AtomicReference(AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1))
+        val paths = listOf(AndroidRuntimePath("direct"))
+        fun snapshot() = AndroidRuntimeSnapshot(
+            profileID = "profile-telemetry-isolation", stateVersion = testCoreStateVersion(version.get()),
+            policy = AndroidRuntimePolicySnapshot(true, paths, "balanced", "error", 60, 2, 5_000, "auto", 0),
+            availablePaths = paths, rules = emptyList(), decisionCaches = emptyList(), configurationRevision = configuration.get(),
+        )
+        fun expectation(generation: Long) = AndroidRoutePlanSnapshotExpectation(
+            androidNetworkGeneration = 1, networkGeneration = 1, generation = generation,
+            contentSHA256 = "sha256:" + "a".repeat(64), profileID = "profile-telemetry-isolation",
+            graphSHA256 = "sha256:" + "b".repeat(64), policySHA256 = "sha256:" + "c".repeat(64),
+            networkContextID = "network:test", planCount = 1, droppedPlanCount = 0,
+        )
+        val installedGeneration = AtomicLong(0)
+        val native = object : TestOwnerAwareRoutePlanNative() {
+            override fun install(payload: String): String {
+                installedGeneration.set(payload.toLong())
+                return """{"content_sha256":"sha256:${"a".repeat(64)}","disposition":"installed","generation":$payload,"plan_count":1}"""
+            }
+            override fun unownedStatus(): String {
+                val generation = installedGeneration.get()
+                if (generation == 0L) return """{"installed":false}"""
+                return """{
+                    "installed":true,"valid_until_unix_ms":4102444800000,
+                    "android_network_generation":1,"network_generation":1,"generation":$generation,
+                    "content_sha256":"sha256:${"a".repeat(64)}",
+                    "default_plan":{"confidence_bps":0,"constraint_class":"fallback","constraint_source":"profile_fallback","eligible_candidate_count":1,"enforcement_mode":"enforce","hedge_delay_ms":0,"primary":{"name":"","type":"direct"},"reason_code":"only_eligible_path","valid_until_unix_ms":4102444800000},
+                    "profile_id":"profile-telemetry-isolation","profile_content_sha256":"sha256:${"d".repeat(64)}",
+                    "graph_sha256":"sha256:${"b".repeat(64)}","policy_sha256":"sha256:${"c".repeat(64)}",
+                    "network_context_id":"network:test","plan_count":1,"dropped_plan_count":0,"source_plan_count":1
+                }"""
+            }
+            override fun clear() = Unit
+        }
+        val reports = AtomicInteger(0)
+        val acks = AtomicInteger(0)
+        val core = object : AndroidRuntimeRoutePlanSnapshotPort, AndroidRuntimeTargetEvidencePort {
+            override fun build(snapshot: AndroidRuntimeSnapshot): AndroidCoreRoutePlanSnapshot = error("artifact required")
+            override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String): AndroidCoreRoutePlanSnapshot {
+                assertEquals("sha256:" + "2".repeat(64), artifactSHA256)
+                if (version.get() == 1L) version.set(2L)
+                val built = AndroidCoreRoutePlanSnapshot(version.get().toString(), expectation(version.get()),
+                    testCoreStateVersion(version.get()), network.get(), snapshot.configurationRevision)
+                if (race == "configuration") configuration.set("sha256:" + "d".repeat(64))
+                if (race == "network") network.set(network.get().copy(revision = 2))
+                return built
+            }
+            override fun prepareTargetEvidence(provenance: AndroidRuntimeEvidenceProvenance, network: AndroidRoutingNetworkContext,
+                events: List<app.netpilot.contract.v1.RuntimeTargetEvent>, batchID: String): AndroidPreparedHostInternalCoreCall<AndroidRuntimeTargetEvidenceReceipt> {
+                assertEquals("${provenance.producer.opaqueID}:${provenance.producer.generation}", events.single().ownerEpoch)
+                assertEquals("failed", events.single().dialOutcome)
+                return AndroidPreparedHostInternalCoreCall { current ->
+                    check(current()); reports.incrementAndGet(); version.set(3)
+                    AndroidRuntimeTargetEvidenceReceipt(batchID, testCoreStateVersion(3), configuration.get(),
+                        "sha256:" + "e".repeat(64), 1, events.map { event ->
+                            app.netpilot.contract.v1.RuntimeTargetEventReceipt.newBuilder().setAttemptId(event.attemptId)
+                                .setStage(event.stage).setProducerTargetEpoch(event.targetEpoch).setDisposition("accepted")
+                                .setReasonCode("dial_layer_only").build()
+                        })
+                }
+            }
+        }
+        val epoch = "f".repeat(32)
+        val facts = object : AndroidNativeRouteAttemptPort {
+            override fun read(limit: Int): String {
+                val owner = org.json.JSONObject(native.status()).getString("owner_epoch")
+                return """{"buffer_epoch":"$epoch","batch_token":"$epoch:1:1","first_sequence":1,"last_sequence":1,
+                  "entries":[{"sequence":1,"observation":{"schema_version":1,"attempt_id":"failed-dial","stage":"settled",
+                  "host":"target.test","destination_port":443,"transport":"tcp","inbound_type":"TUN","plan_generation":2,
+                  "target_scope_epoch":1,"target_epoch":0,"candidate_adapter":"DIRECT","started_unix_ns":1800000000000000000,
+                  "observed_unix_ns":1800000000001000000,"dial_outcome":"failed","failure_kind":"connection_refused","owner_epoch":"$owner"}}],
+                  "status":{"buffer_epoch":"$epoch","capacity":512,"max_batch_bytes":262144,"retained":1,"acknowledged_through":0,
+                  "last_sequence":1,"offered":1,"pending_batch":true,"evidence_kind":"adapter_transport_facts_only",
+                  "dropped":{"capacity":0,"contended":0,"invalid":0,"sequence_exhausted":0}}}"""
+            }
+            override fun acknowledge(encoded: String): String {
+                assertEquals(1, reports.get()); acks.incrementAndGet()
+                return """{"buffer_epoch":"$epoch","acknowledged_through":1,"replayed":false}"""
+            }
+            override fun status(): String = org.json.JSONObject(read(128)).getJSONObject("status").toString()
+        }
+        val deadlines = TestRoutePlanSnapshotDeadlines()
+        val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
+        val fixture = fixture(telemetry = telemetry, connectProbe = { error("no probe") },
+            routePlanSnapshotCore = core, routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+            runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider { snapshot() },
+            routePlanNetworkContextProvider = network::get, nativeRouteAttempts = facts, routePlanDeadlines = deadlines)
+        fixture.monitor.start()
+        try {
+            awaitCondition { version.get() == 2L && telemetry.snapshot().activeTasks.isEmpty() }
+            if (race.isNotEmpty()) {
+                assertEquals(0L, installedGeneration.get())
+                return
+            }
+            assertEquals(2L, installedGeneration.get())
+            // No command-client connections or UI events: the independent timer must consume failures.
+            val wake = synchronized(deadlines.tasks) { deadlines.tasks.single { it.delayMs == 2_000L } }
+            wake.action()
+            awaitCondition { installedGeneration.get() == 3L && telemetry.snapshot().activeTasks.isEmpty() }
+            assertEquals(1, acks.get())
+            assertEquals(1L, fixture.monitor.targetEvidenceStatus()?.acknowledgedItems)
+            assertEquals(AndroidRoutePlanRefreshState.Ready, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+            fixture.monitor.stop()
+            wake.action()
+            assertEquals(1, acks.get())
+            assertEquals(3L, installedGeneration.get())
+        } finally { fixture.monitor.stop() }
+    }
+
+    @Test
+    fun `startup full event lane retries once with current configuration network and exact owner`() {
+        startupCapacityRecovery("recover")
+    }
+
+    @Test
+    fun `unavailable startup Core source enters the same bounded retry path`() {
+        startupCapacityRecovery("source")
+    }
+
+    @Test
+    fun `startup queued behind DNS builds from fresh state after DNS commits`() {
+        startupCapacityRecovery("queued")
+    }
+
+    @Test
+    fun `stop invalidates a pending startup retry before any Core build or native install`() {
+        startupCapacityRecovery("stop")
+    }
+
+    @Test
+    fun `exhausted startup retries remain visibly uninstalled and never create more timers`() {
+        startupCapacityRecovery("exhaust")
+    }
+
+    private fun startupCapacityRecovery(mode: String) {
+        // Keep the former one-claim limit to prove recovery independently of
+        // the production capacity correction. This is the real owner/lane.
+        val telemetry = AndroidRuntimeMonitorTelemetryOwner(maxEventClaims = if (mode == "queued") 4 else 1, poisonProcess = { error(it) })
+        val releaseDNS = CountDownLatch(1)
+        val blocked = object : AndroidRuntimeMonitorTelemetryOwnerPort by telemetry {
+            override fun attach(subject: AndroidRuntimeMonitorTelemetrySubject,
+                acceptLease: (AndroidRuntimeMonitorTelemetryLease) -> Boolean): AndroidRuntimeMonitorTelemetryAttachResult {
+                val attached = telemetry.attach(subject, acceptLease)
+                val lease = (attached as AndroidRuntimeMonitorTelemetryAttachResult.Attached).lease
+                assertTrue(telemetry.admit(lease, AndroidRuntimeMonitorTelemetryKind.Event,
+                    "native-dns-evidence", {}, { assertTrue(releaseDNS.await(5, TimeUnit.SECONDS)) }) is AndroidRuntimeMonitorTelemetryAdmission.Accepted)
+                return attached
+            }
+        }
+        val version = AtomicLong(1)
+        val configuration = AtomicReference("sha256:" + "c".repeat(64))
+        val network = AtomicReference(AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1))
+        val paths = listOf(AndroidRuntimePath("direct"))
+        fun current() = AndroidRuntimeSnapshot("profile-telemetry-isolation", testCoreStateVersion(version.get()),
+            AndroidRuntimePolicySnapshot(true, paths, "balanced", "error", 60, 2, 5_000, "auto", 0),
+            paths, emptyList(), emptyList(), configuration.get())
+        val buildInputs = java.util.Collections.synchronizedList(mutableListOf<Pair<Long, Long>>())
+        val installed = AtomicLong(0)
+        val installedNetwork = AtomicLong(0)
+        val installCalls = AtomicInteger(0)
+        val native = object : TestOwnerAwareRoutePlanNative() {
+            override fun install(payload: String): String {
+                val parts = payload.split(":")
+                installed.set(parts[0].toLong()); installedNetwork.set(parts[1].toLong()); installCalls.incrementAndGet()
+                return """{"content_sha256":"sha256:${"a".repeat(64)}","disposition":"installed","generation":${installed.get()},"plan_count":1}"""
+            }
+            override fun unownedStatus(): String {
+                if (installed.get() == 0L) return """{"installed":false}"""
+                return """{
+                  "installed":true,"valid_until_unix_ms":4102444800000,
+                  "android_network_generation":1,"network_generation":${installedNetwork.get()},"generation":${installed.get()},
+                  "content_sha256":"sha256:${"a".repeat(64)}",
+                  "default_plan":{"confidence_bps":0,"constraint_class":"fallback","constraint_source":"profile_fallback","eligible_candidate_count":1,"enforcement_mode":"enforce","hedge_delay_ms":0,"primary":{"name":"","type":"direct"},"reason_code":"only_eligible_path","valid_until_unix_ms":4102444800000},
+                  "profile_id":"profile-telemetry-isolation","profile_content_sha256":"sha256:${"d".repeat(64)}",
+                  "graph_sha256":"sha256:${"b".repeat(64)}","policy_sha256":"sha256:${"c".repeat(64)}",
+                  "network_context_id":"network:retry","plan_count":1,"dropped_plan_count":0,"source_plan_count":1
+                }"""
+            }
+            override fun clear() = Unit
+        }
+        val core = AndroidRuntimeRoutePlanSnapshotPort { source ->
+            val net = network.get()
+            buildInputs += source.stateVersion.generation to net.revision
+            AndroidCoreRoutePlanSnapshot("${source.stateVersion.generation}:${net.revision}",
+                AndroidRoutePlanSnapshotExpectation(1, net.revision, source.stateVersion.generation,
+                    "sha256:" + "a".repeat(64), source.profileID, "sha256:" + "b".repeat(64),
+                    "sha256:" + "c".repeat(64), "network:retry", 1, 0),
+                source.stateVersion, net, source.configurationRevision)
+        }
+        val deadlines = TestRoutePlanSnapshotDeadlines()
+        val reads = AtomicInteger(0)
+        val fixture = fixture(telemetry = blocked, connectProbe = { error("no probe") },
+            runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider {
+                if (mode == "source" && reads.getAndIncrement() == 0) error("startup Core source temporarily unavailable")
+                current()
+            },
+            routePlanSnapshotCore = core, routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+            routePlanNetworkContextProvider = network::get, routePlanDeadlines = deadlines)
+        fixture.monitor.start()
+        try {
+            assertEquals(0, buildInputs.size)
+            assertEquals(0, installCalls.get())
+            if (mode == "queued") {
+                assertEquals(0, deadlines.tasks.size)
+                version.set(3)
+                configuration.set("sha256:" + "e".repeat(64))
+                network.set(network.get().copy(revision = 2, dnsEpoch = 2, routeEpoch = 2))
+                releaseDNS.countDown()
+                awaitCondition { installCalls.get() == 1 && telemetry.snapshot().activeTasks.isEmpty() }
+                assertEquals(listOf(3L to 2L), buildInputs)
+                assertEquals(AndroidRoutePlanRefreshState.Ready, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+                return
+            }
+            assertTrue(fixture.monitor.statusSnapshot().lastError.contains(
+                if (mode == "source") "startup source is unavailable" else "capacity is exhausted"))
+            assertEquals(250L, deadlines.latest.delayMs)
+            val first = deadlines.latest
+            if (mode == "exhaust") {
+                repeat(AndroidRoutePlanSnapshotRetry.MAX_ATTEMPTS) { deadlines.latest.action() }
+                assertEquals(AndroidRoutePlanRefreshState.Failed, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+                assertEquals(0, deadlines.pendingCount)
+                assertEquals(6, deadlines.tasks.size)
+                assertEquals(0, installCalls.get())
+                assertEquals(false, fixture.monitor.statusSnapshot().adaptiveRoutePlan?.installed)
+                first.action()
+                assertEquals(6, deadlines.tasks.size)
+                return
+            }
+            // Backpressure remains on the first wake; no Core operation runs.
+            first.action()
+            val retry = deadlines.latest
+            assertEquals(500L, retry.delayMs)
+            assertEquals(0, buildInputs.size)
+            version.set(3)
+            configuration.set("sha256:" + "e".repeat(64))
+            network.set(network.get().copy(revision = 2, dnsEpoch = 2, routeEpoch = 2))
+            releaseDNS.countDown()
+            awaitCondition { telemetry.snapshot().activeTasks.isEmpty() }
+            if (mode == "stop") {
+                fixture.monitor.stop()
+                retry.action()
+                assertEquals(0, buildInputs.size)
+                assertEquals(0, installCalls.get())
+                assertEquals(0, deadlines.pendingCount)
+                return
+            }
+            retry.action()
+            awaitCondition { installCalls.get() == 1 && telemetry.snapshot().activeTasks.isEmpty() }
+            assertEquals(listOf(3L to 2L), buildInputs)
+            assertEquals(3L, installed.get())
+            val owner = org.json.JSONObject(native.status()).getString("owner_epoch")
+            assertTrue(Regex("rm1:[0-9a-f]{32}:1").matches(owner))
+            assertEquals(AndroidRoutePlanRefreshState.Ready, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
+            first.action(); retry.action()
+            assertEquals(1, installCalls.get())
+            // Snapshot recovery does not monopolize the event lane.
+            val drained = CountDownLatch(2)
+            val lease = checkNotNull(telemetry.snapshot().currentLease)
+            for (key in listOf("native-dns-evidence", "native-target-evidence")) {
+                assertTrue(telemetry.admit(lease, AndroidRuntimeMonitorTelemetryKind.Event, key,
+                    { drained.countDown() }, {}) is AndroidRuntimeMonitorTelemetryAdmission.Accepted)
+                awaitCondition { telemetry.snapshot().activeTasks.isEmpty() }
+            }
+            assertTrue(drained.await(1, TimeUnit.SECONDS))
+        } finally {
+            releaseDNS.countDown()
+            fixture.monitor.stop()
+        }
+    }
+
     private fun fixture(
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
         smartRouting: Boolean = true,
@@ -772,8 +1086,11 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         routePlanSnapshotCore: AndroidRuntimeRoutePlanSnapshotPort? = null,
         routePlanSnapshotInstaller: AndroidMihomoRoutePlanSnapshotInstaller? = null,
         runtimePathPlanner: AndroidRuntimePathPlanningPort? = null,
+        routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? = { null },
+        nativeRouteAttempts: AndroidNativeRouteAttemptPort = AndroidNativeRouteAttempts,
         routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = TestRoutePlanSnapshotDeadlines(),
         nowMs: () -> Long = System::currentTimeMillis,
+        nativeProbeCustody: Boolean = false,
     ): Fixture {
         val client = TelemetryIsolationCommandClient()
         val connectionFailures = Collections.synchronizedList(mutableListOf<String>())
@@ -796,6 +1113,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             dnsEpoch = 1L,
             routeEpoch = 1L,
         )
+        val probeCustody = if (nativeProbeCustody) TelemetryProbeNativeCustody(networkContext) else null
         val runtimeSnapshot = AndroidRuntimeSnapshot(
             profileID = profileID,
             stateVersion = version,
@@ -901,15 +1219,28 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 )
             },
             connectProbe = connectProbe,
-            routePlanSnapshotCore = routePlanSnapshotCore,
-            routePlanSnapshotInstaller = routePlanSnapshotInstaller,
-            routePlanNetworkContextProvider = { null },
+            routePlanSnapshotCore = routePlanSnapshotCore ?: probeCustody?.core,
+            routePlanSnapshotInstaller = routePlanSnapshotInstaller ?: probeCustody?.installer,
+            routeCatalogOwner = probeCustody,
+            routePlanNetworkContextProvider = if (probeCustody == null) routePlanNetworkContextProvider else ({ networkContext }),
+            nativeRouteAttempts = nativeRouteAttempts,
             routePlanDeadlines = routePlanDeadlines,
             nowMs = nowMs,
             logWarning = {},
             logError = { _, _ -> },
         )
-        return Fixture(monitor, client, connectionFailures)
+        return Fixture(monitor, client, connectionFailures, probeCustody)
+    }
+
+    private fun publishNativeProbeClosures(fixture: Fixture) {
+        awaitCondition { fixture.monitor.statusSnapshot().adaptiveRoutePlan?.installed == true }
+        val source = requireNotNull(fixture.probeCustody)
+        val flows = suspectClosures().map { old ->
+            custodyFlow(old.id, source.nativeRef()).copy(host = old.host, createdAt = old.createdAt,
+                destination = old.destination, rule = old.rule, upload = old.upload)
+        }
+        fixture.monitor.writeConnectionSnapshots(flows)
+        fixture.monitor.writeConnectionSnapshots(flows.map { it.copy(state = "closed", closed = true, closedAt = it.createdAt + 100L) })
     }
 
     private fun suspectClosures() = listOf(
@@ -1004,7 +1335,57 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         val monitor: RuntimeConnectionMonitor,
         val client: TelemetryIsolationCommandClient,
         val connectionFailures: List<String>,
+        val probeCustody: TelemetryProbeNativeCustody? = null,
     )
+}
+
+/** Exact installed-source positive controls for the two probe lane tests; still JVM fake ports. */
+private class TelemetryProbeNativeCustody(private val network: AndroidRoutingNetworkContext) : AndroidRuntimeRouteCatalogOwnerPort {
+    @Volatile private var ownerEpoch = ""
+    @Volatile private var built: AndroidCoreRoutePlanSnapshot? = null
+    private val deadline = System.currentTimeMillis() + 60_000L
+    override fun bind(ownerEpoch: String, artifactSHA256: String) { this.ownerEpoch = ownerEpoch }
+    override fun clear(ownerEpoch: String) = Unit
+    val core = AndroidRuntimeRoutePlanSnapshotPort { source ->
+        val next = custodyBuilt(owner = ownerEpoch, network = network, contextID = "network:test-context", deadline = deadline)
+        val root = org.json.JSONObject(next.canonicalPayload)
+        root.getJSONObject("learning_scope").getJSONObject("scope").getJSONObject("profile").put("id", source.profileID)
+        next.copy(canonicalPayload = root.toString(), expectation = next.expectation.copy(profileID = source.profileID),
+            sourceStateVersion = source.stateVersion, configurationRevision = source.configurationRevision).also { built = it }
+    }
+    val installer = AndroidMihomoRoutePlanSnapshotInstaller(object : AndroidMihomoRoutePlanSnapshotNativePort {
+        override fun install(payload: String): String = error("exact owner required")
+        override fun installForOwner(payload: String, ownerEpoch: String): String {
+            check(ownerEpoch == this@TelemetryProbeNativeCustody.ownerEpoch)
+            val installed = checkNotNull(built)
+            check(installed.canonicalPayload == payload)
+            return org.json.JSONObject().put("content_sha256", installed.expectation.contentSHA256)
+                .put("disposition", "installed").put("generation", installed.expectation.generation)
+                .put("plan_count", 1).put("owner_epoch", ownerEpoch).toString()
+        }
+        override fun status(): String {
+            val installed = built ?: return """{"installed":false}"""
+            val expected = installed.expectation
+            return org.json.JSONObject().put("installed", true).put("valid_until_unix_ms", deadline)
+                .put("android_network_generation", expected.androidNetworkGeneration).put("network_generation", expected.networkGeneration)
+                .put("generation", expected.generation).put("content_sha256", expected.contentSHA256)
+                .put("default_entry_absent", true).put("default_plan", org.json.JSONObject.NULL)
+                .put("catalog_identity_sha256", custodyHash('f')).put("template_count", 1).put("target_plan_count", 0)
+                .put("overlay_plan_count", 0).put("enforcement_mode", "observe").put("profile_id", expected.profileID)
+                .put("profile_content_sha256", custodyHash('e')).put("graph_sha256", expected.graphSHA256)
+                .put("policy_sha256", expected.policySHA256).put("network_context_id", expected.networkContextID)
+                .put("plan_count", 1).put("dropped_plan_count", 0).put("source_plan_count", 1).put("owner_epoch", ownerEpoch).toString()
+        }
+        override fun clear() { built = null }
+    })
+    fun nativeRef(): RuntimeNativePlanCustodyRef {
+        val installed = checkNotNull(built)
+        val root = org.json.JSONObject(installed.canonicalPayload)
+        val scope = root.getJSONObject("learning_scope")
+        val template = root.getJSONObject("catalog_execution").getJSONArray("templates").getJSONObject(0)
+        return RuntimeNativePlanCustodyRef(ownerEpoch, template.getString("identity_sha256"), root.getLong("generation"),
+            scope.getString("identity_sha256"), scope.getLong("epoch"), template.getLong("valid_until_unix_ms"))
+    }
 }
 
 private class TelemetryIsolationCommandClient {
@@ -1133,4 +1514,20 @@ private class PoisonedStopTelemetryIsolationOwner : AndroidRuntimeMonitorTelemet
         laneRotationCount = 0L,
         laneExhaustionCount = 1L,
     )
+}
+
+
+private abstract class TestOwnerAwareRoutePlanNative : AndroidMihomoRoutePlanSnapshotNativePort {
+    private var ownerEpoch = ""
+    abstract fun unownedStatus(): String
+    override fun installForOwner(payload: String, ownerEpoch: String): String {
+        val receipt = org.json.JSONObject(install(payload))
+        this.ownerEpoch = ownerEpoch
+        return receipt.put("owner_epoch", ownerEpoch).toString()
+    }
+    override fun status(): String {
+        val status = org.json.JSONObject(unownedStatus())
+        if (status.getBoolean("installed") && ownerEpoch.isNotEmpty()) status.put("owner_epoch", ownerEpoch)
+        return status.toString()
+    }
 }

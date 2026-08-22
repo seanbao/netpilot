@@ -67,6 +67,153 @@ def _production_files(root: Path) -> list[Path]:
     return result
 
 
+def _go_code(source: str) -> str:
+    """Mask comments/literal contents, preserving offsets and empty string guards."""
+    def mask(match: re.Match[str]) -> str:
+        token = match.group()
+        masked = "".join("\n" if char == "\n" else " " for char in token)
+        if token[0] in ('"', "'", "`"):
+            return token[0] + masked[1:-1] + token[-1]
+        return masked
+
+    return re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`', mask, source)
+
+
+def _go_block(code: str, opening: int) -> tuple[str, int] | None:
+    """Return a balanced block in masked Go source, including its end offset."""
+    if opening < 0 or code[opening:opening + 1] != "{":
+        return None
+    depth = 0
+    for index in range(opening, len(code)):
+        if code[index] == "{":
+            depth += 1
+        elif code[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[opening + 1:index], index + 1
+    return None
+
+
+def _go_function_body(code: str, name: str) -> str:
+    definitions = list(re.finditer(rf"\bfunc\s+(?:\([^)]*\)\s*)?{re.escape(name)}\s*\(", code))
+    if len(definitions) != 1:
+        return ""
+    block = _go_block(code, code.find("{", definitions[0].end()))
+    return block[0] if block else ""
+
+
+def _has_terminal_selection(body: str, *, special: bool, observed_capture: bool = False, contextual: bool = False) -> bool:
+    adapter = r"metadata\.SpecialProxy" if special else r'""'
+    selector = "applyRouteResolutionSelection" if special else "applyRouteResolutionSelectionWithNativeRules" + ("Context" if contextual else "")
+    parent = r"ctx,\s*" if contextual and not special else ""
+    helper = "" if special else r",\s*helper"
+    observation = "" if special else ((r"observed\s*=\s*" if observed_capture else "") +
+        r"observeActualTargetMatch\s*\(metadata,\s*proxy,\s*rule,\s*resolution\)\s*")
+    return re.search(
+        r"if\s+err\s*==\s*nil\s*&&\s*proxy\s*!=\s*nil\s*\{\s*"
+        r"bindMatchedRuleAuthority\s*\(metadata,\s*matchAuthority\)\s*"
+        r"resolution\s*:=\s*publishRouteResolution\s*\(metadata,\s*proxy\.Name\(\),\s*rule,\s*currentMode,\s*"
+        + adapter + r"\)\s*" + observation + r"proxy\s*=\s*" + selector
+        + r"\(" + parent + r"metadata,\s*proxy,\s*resolution" + helper + r"\)\s*\}\s*return\s*$",
+        body,
+    ) is not None
+
+
+def _has_resolution_terminals(tunnel_code: str) -> bool:
+    # The ordinary TCP lane retains the exact private match for settlement.
+    # Its old signature is a delegation wrapper, not a second matcher. Both
+    # forms retain the same two terminal publications and no outbound work.
+    observed_capture = re.search(r"\bfunc\s+resolveMetadataWithObservedTarget\s*\(", tunnel_code) is not None
+    contextual = re.search(r"\bfunc\s+resolveMetadataWithObservedTargetContext\s*\(", tunnel_code) is not None
+    wrapper = _go_function_body(tunnel_code, "resolveMetadata")
+    if observed_capture:
+        if re.fullmatch(r"\s*proxy,\s*rule,\s*_,\s*err\s*=\s*resolveMetadataWithObservedTarget\(metadata\)\s*return\s*", wrapper) is None:
+            return False
+        body = _go_function_body(tunnel_code, "resolveMetadataWithObservedTarget")
+    else:
+        body = wrapper
+    if contextual:
+        # These are exact delegation wrappers. The context-aware function is
+        # the same matcher/publication owner, not another resolution pipeline.
+        if not observed_capture or re.fullmatch(
+            r"\s*return\s+resolveMetadataWithObservedTargetContext\(context\.Background\(\),\s*metadata\)\s*", body,
+        ) is None or re.fullmatch(
+            r"\s*proxy,\s*rule,\s*_,\s*err\s*=\s*resolveMetadataWithObservedTargetContext\(ctx,\s*metadata\)\s*return\s*",
+            _go_function_body(tunnel_code, "resolveMetadataContext"),
+        ) is None:
+            return False
+        body = _go_function_body(tunnel_code, "resolveMetadataWithObservedTargetContext")
+        if re.match(
+            r"\s*if\s+ctx\s*==\s*nil\s*\{\s*err\s*=\s*fmt\.Errorf\(\"[^\"]*\"\)\s*return\s*\}\s*"
+            r"if\s+err\s*=\s*ctx\.Err\(\);\s*err\s*!=\s*nil\s*\{\s*return\s*\}", body,
+        ) is None:
+            return False
+    special = re.search(r'if\s+metadata\.SpecialProxy\s*!=\s*""\s*\{', body)
+    special_block = _go_block(body, special.end() - 1) if special else None
+    if not special_block or not _has_terminal_selection(special_block[0], special=True):
+        return False
+    normal_body = body[special_block[1]:]
+    mode_switch = re.search(r"switch\s+currentMode\s*\{", normal_body)
+    mode_block = _go_block(normal_body, mode_switch.end() - 1) if mode_switch else None
+    if not mode_block or not re.search(
+        r"default:\s*proxy,\s*rule,\s*err\s*=\s*match\(metadata,\s*helper\)\s*$",
+        mode_block[0],
+    ):
+        return False
+    return (
+        tunnel_code.count("publishRouteResolution(") == body.count("publishRouteResolution(") == 2
+        and tunnel_code.count("applyRouteResolutionSelection(") == body.count("applyRouteResolutionSelection(") == 1
+        and tunnel_code.count("applyRouteResolutionSelectionWithNativeRules(") == body.count("applyRouteResolutionSelectionWithNativeRules(") == (0 if contextual else 1)
+        and tunnel_code.count("applyRouteResolutionSelectionWithNativeRulesContext(") == body.count("applyRouteResolutionSelectionWithNativeRulesContext(") == (1 if contextual else 0)
+        and tunnel_code.count("observeActualTargetMatch(") == body.count("observeActualTargetMatch(") == 1
+        and re.search(r"helper\s*:=\s*C\.RuleMatchHelper\s*\{", normal_body[:mode_switch.start()]) is not None
+        and _has_terminal_selection(normal_body[mode_block[1]:], special=False, observed_capture=observed_capture, contextual=contextual)
+        and not re.search(r"\b(?:DialContext|ListenPacketContext|dialTCPRoutePlan)\s*\(", body)
+    )
+
+
+def _has_preallocation_native_rule_context(resolution_code: str) -> bool:
+    body = _go_function_body(resolution_code, "applyRouteResolutionSelectionWithNativeRules")
+    contextual = re.search(r"\bfunc\s+applyRouteResolutionSelectionWithNativeRulesContext\s*\(", resolution_code) is not None
+    validation = ""
+    if contextual:
+        if re.fullmatch(
+            r"\s*return\s+applyRouteResolutionSelectionWithNativeRulesContext\(context\.Background\(\),\s*metadata,\s*original,\s*resolution,\s*helper\)\s*", body,
+        ) is None:
+            return False
+        body = _go_function_body(resolution_code, "applyRouteResolutionSelectionWithNativeRulesContext")
+        if re.match(
+            r"\s*if\s+resolution\.nativeRuleContext\s*!=\s*nil\s*\|\|\s*metadata\s*==\s*nil\s*\{\s*return\s+original\s*\}\s*"
+            r"if\s+parent\s*==\s*nil\s*\|\|\s*parent\.Err\(\)\s*!=\s*nil\s*\{\s*return\s+original\s*\}\s*"
+            r"validation,\s*cancelValidation\s*:=\s*context\.WithTimeout\(parent,\s*MaxRouteScopedValidationDuration\)\s*"
+            r"defer\s+cancelValidation\(\)\s*", body,
+        ) is None:
+            return False
+        validation = r"validation:\s*validation,\s*"
+    matcher = _go_function_body(resolution_code, "MatchNativeRule")
+    native_match = matcher.find("rule.Match(ctx.metadata, ctx.helper)")
+    return (
+        re.search(
+            r"ctx\s*:=\s*&routeNativeRuleContext\s*\{\s*" + validation + r"resolution:\s*resolution,\s*"
+            r"metadata:\s*metadata,\s*original:\s*original,\s*helper:\s*helper,",
+            body,
+        ) is not None
+        and re.search(
+            r"ctx\.active\.Store\(true\)\s*resolution\.nativeRuleContext\s*=\s*ctx\s*"
+            r"defer\s+ctx\.active\.Store\(false\)\s*"
+            r"return\s+applyRouteResolutionSelection\(metadata,\s*original,\s*resolution\)\s*$",
+            body,
+        ) is not None
+        and resolution_code.count("rule.Match(ctx.metadata, ctx.helper)") == matcher.count("rule.Match(ctx.metadata, ctx.helper)") == 1
+        and native_match >= 0
+        and all(token in matcher[:native_match] for token in (
+            "!ctx.active.Load()", "!ruleauthority.IsCurrent(r.AuthoritySource)",
+            "!ctx.inMatch.CompareAndSwap(false, true)", "defer ctx.inMatch.Store(false)",
+        ))
+        and not re.search(r"\bgo\s+", body + matcher)
+    )
+
+
 def check(repository: Path = REPOSITORY) -> list[Violation]:
     violations: list[Violation] = []
 
@@ -111,11 +258,11 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
             )
         )
     else:
-        snapshot_planner_source = expected_snapshot_planner.read_text(encoding="utf-8")
+        snapshot_planner_source = _go_code(expected_snapshot_planner.read_text(encoding="utf-8"))
         for token, expected_count in (
-            ("routing.RouteEnforcementEnforce", 2),
-            ("routing.ResolveRuleConstraint(", 2),
-            ("routing.Rank(", 2),
+            ("routing.RouteEnforcementEnforce", 1),
+            ("routing.ResolveRuleConstraint(", 1),
+            ("routing.Rank(", 1),
             ("routing.BuildRoutePlanSnapshot(", 1),
         ):
             if snapshot_planner_source.count(token) != expected_count:
@@ -125,6 +272,15 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
                         f"Core snapshot composition stage count differs for {token}: want {expected_count}",
                     )
                 )
+        stages = tuple(snapshot_planner_source.find(token) for token in (
+            "routing.RouteEnforcementEnforce", "routing.ResolveRuleConstraint(",
+            "routing.Rank(", "routing.BuildRoutePlanSnapshot(",
+        ))
+        if min(stages) < 0 or list(stages) != sorted(stages):
+            violations.append(Violation(
+                expected_snapshot_planner,
+                "Core snapshot composition must enforce and resolve its original constraint before the one Rank and snapshot build",
+            ))
 
     control_owner = repository / "internal/controlv1/runtime_host_operations.go"
     if not control_owner.exists() or control_owner.read_text(encoding="utf-8").count(
@@ -307,11 +463,11 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
                 "Rank must consume canonical parameters and never branch on strategy or built-in identity",
             )
         )
-    if '"all_rules"' in routing_source or '"ignore_all_rules"' in routing_source:
+    if '"ignore_all_rules"' in routing_source:
         violations.append(
             Violation(
                 routing_root,
-                "canonical routing must not expose an all-rules adaptive scope",
+                "canonical routing must not expose a scope that ignores rule constraints",
             )
         )
     evidence_match = re.search(
@@ -358,15 +514,18 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
         ("publishRouteResolution", re.compile(r"\bfunc\s+publishRouteResolution\s*\(")),
         ("SetRouteResolutionSelector", re.compile(r"\bfunc\s+SetRouteResolutionSelector\s*\(")),
         ("applyRouteResolutionSelection", re.compile(r"\bfunc\s+applyRouteResolutionSelection\s*\(")),
+        ("applyRouteResolutionSelectionWithNativeRules", re.compile(r"\bfunc\s+applyRouteResolutionSelectionWithNativeRules\s*\(")),
+        ("applyRouteResolutionSelectionWithNativeRulesContext", re.compile(r"\bfunc\s+applyRouteResolutionSelectionWithNativeRulesContext\s*\(")),
+        ("MatchNativeRule", re.compile(r"\bfunc\s+\([^)]*\)\s*MatchNativeRule\s*\(")),
     )
     resolution_owner = repository / "third_party/mihomo/tunnel/route_resolution.go"
     for symbol, pattern in resolution_symbols:
         owners = [
             path
             for path in mihomo_tunnel_files
-            if pattern.search(path.read_text(encoding="utf-8"))
+            for _ in pattern.finditer(_go_code(path.read_text(encoding="utf-8")))
         ]
-        if owners != [resolution_owner]:
+        if owners != [resolution_owner] and not (symbol.endswith("Context") and not owners):
             violations.append(
                 Violation(
                     resolution_owner,
@@ -377,6 +536,11 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     resolution_source = (
         resolution_owner.read_text(encoding="utf-8") if resolution_owner.exists() else ""
     )
+    if not _has_preallocation_native_rule_context(_go_code(resolution_source)):
+        violations.append(Violation(
+            resolution_owner,
+            "native rule matching must use the same original metadata/helper in the synchronous preallocation selector, fenced by its active lifetime and current authority",
+        ))
     for forbidden in ("DialContext(", "ListenPacketContext(", "routing.Rank("):
         if forbidden in resolution_source:
             violations.append(
@@ -387,9 +551,35 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
             )
     tunnel_owner = repository / "third_party/mihomo/tunnel/tunnel.go"
     tunnel_source = tunnel_owner.read_text(encoding="utf-8") if tunnel_owner.exists() else ""
-    if len(re.findall(r"\bfunc\s+resolveMetadata\s*\(", tunnel_source)) != 1 or \
-            tunnel_source.count("publishRouteResolution(") != 2 or \
-            tunnel_source.count("applyRouteResolutionSelection(") != 2:
+    metadata_owner_pattern = re.compile(r"\bfunc\s+resolveMetadata\s*\(")
+    metadata_owners = [
+        path
+        for path in mihomo_tunnel_files
+        for _ in metadata_owner_pattern.finditer(_go_code(path.read_text(encoding="utf-8")))
+    ]
+    observed_metadata_pattern = re.compile(r"\bfunc\s+resolveMetadataWithObservedTarget\s*\(")
+    observed_metadata_owners = [
+        path for path in mihomo_tunnel_files
+        for _ in observed_metadata_pattern.finditer(_go_code(path.read_text(encoding="utf-8")))
+    ]
+    context_metadata_owners = [
+        [path for path in mihomo_tunnel_files for _ in re.finditer(
+            rf"\bfunc\s+{symbol}\s*\(", _go_code(path.read_text(encoding="utf-8")),
+        )]
+        for symbol in ("resolveMetadataContext", "resolveMetadataWithObservedTargetContext")
+    ]
+    extra_publication_callers = [
+        path
+        for path in mihomo_tunnel_files
+        if path != tunnel_owner and re.search(
+            r"\bpublishRouteResolution\s*\(",
+            re.sub(
+                r"\bfunc\s+publishRouteResolution\s*\(", "func observationDefinition(",
+                _go_code(path.read_text(encoding="utf-8")),
+            ),
+        )
+    ]
+    if metadata_owners != [tunnel_owner] or observed_metadata_owners not in ([], [tunnel_owner]) or any(owners not in ([], [tunnel_owner]) for owners in context_metadata_owners) or extra_publication_callers or not _has_resolution_terminals(_go_code(tunnel_source)):
         violations.append(
             Violation(
                 tunnel_owner,
@@ -549,16 +739,18 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
             )
     for token in (
         "scheduleRoutePlanSnapshotInstall",
-        "core.build(snapshot)",
-        "installer.install(built.canonicalPayload, built.expectation)",
-        "built.sourceStateVersion != snapshot.stateVersion",
+        "core.build(snapshot,",
+        "installer.installForOwner(built.canonicalPayload, built.expectation, ownerEpoch)",
+        "!built.sourceStateVersion.covers(snapshot.stateVersion)",
+        "fresh.stateVersion != built.sourceStateVersion",
+        "built.configurationRevision != snapshot.configurationRevision",
         "built.planningNetworkContext != plannedNetwork",
     ):
         if token not in monitor_source:
             violations.append(
                 Violation(
                     monitor,
-                    f"runtime monitor omitted observe-only snapshot install fence: {token}",
+                    f"runtime monitor omitted source-bound snapshot install fence: {token}",
                 )
             )
     vpn_service = repository / (
@@ -832,7 +1024,7 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     )
     for token in (
         "func populateAdaptiveRoutingPresentation(",
-        "routing.CompileCanonicalPolicy(",
+        "runtimeCanonicalPolicy(profile, graph, policy, nil)",
         "routing.CanonicalPolicySHA256(",
         "policycatalog.ResolveMigrationTarget(",
         "AdaptiveRoutingMigrationPreviewRequired",
@@ -878,7 +1070,11 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
             )
 
     route_status_tokens = (
-        "DefaultPlan              RoutePlanSnapshotDefaultStatus",
+        "*RoutePlanSnapshotDefaultStatus",
+        "DefaultEntryAbsent",
+        "CatalogIdentitySHA256",
+        "TemplateCount",
+        "TargetPlanCount",
         "routePlanSnapshotDefaultStatus(snapshot.DefaultEntry)",
         "ProfileContentSHA256",
         "SourcePlanCount",

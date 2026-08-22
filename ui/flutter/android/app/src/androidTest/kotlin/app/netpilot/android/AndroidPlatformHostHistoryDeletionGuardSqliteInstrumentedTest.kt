@@ -55,7 +55,9 @@ class AndroidPlatformHostHistoryDeletionGuardSqliteInstrumentedTest {
                     store.commit(commit)
                 }
                 assertEquals(
-                    "platform authority candidate deletes an in-flight Host effect",
+                    // The earlier transaction-local reverse gate now rejects
+                    // this transition before the lower-level deletion guard.
+                    "platform authority candidate has an unsafe Host history eviction",
                     rejected.message,
                 )
                 assertEquals(current, store.load())
@@ -78,6 +80,7 @@ class AndroidPlatformHostHistoryDeletionGuardSqliteInstrumentedTest {
                 assertEquals(1L, scalarLong(db, "SELECT count(*) FROM host_commands"))
                 assertEquals(1L, scalarLong(db, "SELECT count(*) FROM host_command_effect_manifests"))
                 assertEquals(1L, scalarLong(db, "SELECT count(*) FROM host_command_effects"))
+                assertEquals(0L, scalarLong(db, "SELECT count(*) FROM host_history_gc_witnesses"))
                 assertEquals(
                     state.wireValue,
                     scalarString(db, "SELECT state FROM host_command_effects"),

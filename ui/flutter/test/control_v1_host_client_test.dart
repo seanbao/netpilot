@@ -15,6 +15,102 @@ import 'package:netpilot/bridge/models.dart';
 import 'support/control_v1_test_support.dart';
 
 void main() {
+  test('Start policy null and empty retain the exact legacy fingerprint',
+      () async {
+    final canonicalLegacy = jsonEncode({
+      'expected_host_state_version': {
+        'generation': 10,
+        'lineage': _hostLineage,
+      },
+      'expected_tunnel': {'absent': true},
+      'profile_id': 'profile-1',
+      'smart_routing': false,
+    });
+    final legacyFingerprint =
+        'sha256:${sha256.convert(utf8.encode(canonicalLegacy))}';
+    for (final expectation in <String?>[null, '']) {
+      final host = _HostControlV1Fake();
+      final client = _client(host);
+      await client.startTunnel(
+        'profile-1',
+        smartRouting: false,
+        expectedRoutingPolicySha256: expectation,
+        expectedTunnel: const TunnelSessionExpectationView.absent(),
+        expectedHostStateVersion: _hostVersion(10),
+      );
+      final request = host.requests.singleWhere((request) =>
+          request.whichRequest() == control.RequestEnvelope_Request.execute &&
+          request.execute.hasStartTunnel());
+      expect(request.execute.startTunnel.hasExpectedRoutingPolicySha256(),
+          isFalse);
+      expect(request.mutationRef.payloadFingerprint, legacyFingerprint);
+    }
+  });
+
+  test('Start policy expectation is typed and fingerprint bound', () async {
+    final host = _HostControlV1Fake();
+    final client = _client(host);
+    final policy = 'sha256:${'a' * 64}';
+    final first = await client.startTunnel(
+      'profile-1',
+      smartRouting: false,
+      expectedRoutingPolicySha256: policy,
+      expectedTunnel: const TunnelSessionExpectationView.absent(),
+      expectedHostStateVersion: _hostVersion(10),
+    );
+    final request = host.requests.singleWhere((request) =>
+        request.whichRequest() == control.RequestEnvelope_Request.execute &&
+        request.execute.hasStartTunnel());
+    final canonical = jsonEncode({
+      'expected_host_state_version': {
+        'generation': 10,
+        'lineage': _hostLineage,
+      },
+      'expected_routing_policy_sha256': policy,
+      'expected_tunnel': {'absent': true},
+      'profile_id': 'profile-1',
+      'smart_routing': false,
+    });
+    expect(request.execute.startTunnel.expectedRoutingPolicySha256, policy);
+    expect(request.mutationRef.payloadFingerprint,
+        'sha256:${sha256.convert(utf8.encode(canonical))}');
+    final count = host.requests.length;
+    await expectLater(
+      client.startTunnel(
+        'profile-1',
+        smartRouting: false,
+        expectedRoutingPolicySha256: 'sha256:${'b' * 64}',
+        expectedTunnel: const TunnelSessionExpectationView.absent(),
+        expectedHostStateVersion: _hostVersion(10),
+        resumeHandle: first.command.handle,
+      ),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    expect(host.requests, hasLength(count),
+        reason: 'changed payload is not sent');
+  });
+
+  for (final invalid in [
+    'invalid',
+    'sha256:${'A' * 64}',
+    ' sha256:${'a' * 64}'
+  ]) {
+    test('Start rejects malformed policy expectation before dispatch: $invalid',
+        () async {
+      final host = _HostControlV1Fake();
+      await expectLater(
+        _client(host).startTunnel(
+          'profile-1',
+          expectedRoutingPolicySha256: invalid,
+          expectedTunnel: const TunnelSessionExpectationView.absent(),
+          expectedHostStateVersion: _hostVersion(10),
+        ),
+        throwsA(isA<NetPilotControlV1Exception>()),
+      );
+      expect(host.requests, isEmpty);
+    });
+  }
+
   test(
       'reserved Host control rejects a feature without enabled recovery capabilities',
       () async {
@@ -1178,6 +1274,14 @@ const _hostMutationCases = <control.ExecuteRequest_Operation>{
 };
 
 const _durableOperations = <common.Operation>{
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+  common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+  common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
   common.Operation.OPERATION_SAVE_PROFILE,
   common.Operation.OPERATION_ACTIVATE_PROFILE,
   common.Operation.OPERATION_RENAME_PROFILE,
@@ -1188,6 +1292,13 @@ const _durableOperations = <common.Operation>{
   common.Operation.OPERATION_CLEAR_DECISION_CACHE,
   common.Operation.OPERATION_RESTORE_DECISION_CACHE,
   common.Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
   common.Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
   common.Operation.OPERATION_START_TUNNEL,

@@ -1,8 +1,10 @@
 package app.netpilot.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidPlatformNativeRuntimeProofStoreTest {
@@ -72,6 +74,25 @@ class AndroidPlatformNativeRuntimeProofStoreTest {
             fence.fingerprint(),
             fence.copy(receiptRecordedUnixMs = 1_150).fingerprint(),
         )
+    }
+
+    @Test
+    fun `a superseded Start needs a stable owner-free checkpoint even with the same receipt`() {
+        val currentEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"b".repeat(64)}")
+        val checkpoint = fence().copy(processEpoch = currentEpoch)
+        val receipt = AndroidPlatformNativeRuntimeReceipt(
+            key = checkpoint.receiptKey,
+            phase = checkpoint.receiptPhase,
+            resourceRevision = 8,
+            recordedUnixMs = checkpoint.receiptRecordedUnixMs,
+            externalWitnessID = checkpoint.externalWitnessID,
+        )
+        val current = state(checkpoint.runtimeLifecycle, checkpoint.resourceRevision, null)
+            .copy(processEpoch = currentEpoch, updatedUnixMs = checkpoint.runtimeUpdatedUnixMs)
+        val observed = AndroidPlatformNativeRuntimeProofSnapshot(current, receipt, checkpoint)
+        assertTrue(observed.matches(checkpoint))
+        assertFalse(observed.copy(state = current.copy(observedOwner = owner("2"))).matches(checkpoint))
+        assertFalse(observed.matches(checkpoint.copy(resourceRevision = 12)))
     }
 
     @Test

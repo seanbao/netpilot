@@ -541,7 +541,7 @@ class AndroidUnderlayTransactionTest {
             }
         }
 
-        override fun clearAppliedRoute(): Result<Unit> {
+        override fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch): Result<Unit> {
             events += "clear"
             onClear()
             if (clearResults.isNotEmpty()) {

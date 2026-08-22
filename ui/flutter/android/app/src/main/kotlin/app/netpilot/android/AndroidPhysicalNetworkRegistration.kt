@@ -142,7 +142,10 @@ internal class AndroidPhysicalNetworkRegistration(
     private val listener: AndroidPhysicalNetworkListener,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val logFailure: (String, Throwable) -> Unit = { _, _ -> },
+    readBootIdentity: () -> String? = { null },
 ) : AutoCloseable {
+    // Boot cannot change without this process dying; denial remains unknown for this registration.
+    private val bootIdentity = runCatching(readBootIdentity).getOrNull()
     private val mode = AndroidPhysicalNetworkRegistrationPlanner.mode(sdkInt)
     private val reducer = AndroidPhysicalNetworkReducer<Network>(
         ownerGeneration = ownerGeneration,
@@ -191,7 +194,11 @@ internal class AndroidPhysicalNetworkRegistration(
         ) {
             val event = AndroidPhysicalNetworkLinkPropertiesChanged(
                 networkHandle = network.networkHandle,
-                linkProperties = linkProperties.toPhysicalNetworkLinkProperties(),
+                linkProperties = linkProperties.toPhysicalNetworkLinkProperties(
+                    bootIdentity = bootIdentity,
+                    networkHandle = network.networkHandle,
+                    sdkInt = sdkInt,
+                ),
             )
             postEvent(event)
         }
@@ -440,7 +447,11 @@ private fun NetworkCapabilities.toPhysicalNetworkCapabilities(
     },
 )
 
-private fun LinkProperties.toPhysicalNetworkLinkProperties():
+private fun LinkProperties.toPhysicalNetworkLinkProperties(
+    bootIdentity: String?,
+    networkHandle: Long,
+    sdkInt: Int,
+):
     AndroidPhysicalNetworkLinkProperties = AndroidPhysicalNetworkLinkProperties(
         interfaceName = interfaceName?.trim().orEmpty(),
         // Interface lookup is deliberately absent here: callback conversion must remain local to
@@ -452,4 +463,5 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties():
             .distinct(),
         ipv4Available = linkAddresses.any { it.address is Inet4Address },
         ipv6Available = linkAddresses.any { it.address is Inet6Address },
+        stableUnderlaySHA256 = stableUnderlayProof(bootIdentity, networkHandle, sdkInt),
     )

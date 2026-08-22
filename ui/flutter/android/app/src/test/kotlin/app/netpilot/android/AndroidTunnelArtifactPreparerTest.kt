@@ -22,6 +22,78 @@ import org.junit.Test
 
 class AndroidTunnelArtifactPreparerTest {
     @Test
+    fun `explicit Start policy accepts only the same runtime and OP109 evidence`() {
+        val source = testCoreStateVersion(41)
+        val other = "sha256:" + "f".repeat(64)
+        for ((runtimeHash, evidenceHash) in listOf(POLICY_SHA256 to POLICY_SHA256, other to other, POLICY_SHA256 to other)) {
+            val operations = mutableListOf<ExecuteRequest.OperationCase>()
+            val core = object : AndroidControlV1CoreRuntimeOperations {
+                override fun execute(request: RequestEnvelope): ExecuteResponse {
+                    operations += request.execute.operationCase
+                    return when (request.execute.operationCase) {
+                        ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> adoptedRuntime(source, runtimeHash)
+                        ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT -> {
+                            assertEquals(POLICY_SHA256, request.execute.prepareTunnelArtifact.expectedPolicySha256)
+                            ExecuteResponse.newBuilder().setPrepareTunnelArtifact(
+                                preparedArtifact(source, "route: {}\n").setRoutingPolicyEvidence(
+                                    RoutingPolicyEvidence.newBuilder().setPolicySha256(evidenceHash)
+                                        .setDynamicRulesEnabled(true),
+                                ),
+                            ).build()
+                        }
+                        else -> error("unexpected ${request.execute.operationCase}")
+                    }
+                }
+            }
+            val preparer = AndroidTunnelArtifactPreparer(core, nowMs = { NOW_MS }, routingPolicyAuthorityAdopted = { true })
+            val request = AndroidTunnelArtifactRequest(PROFILE_ID, smartRouting = false, clashPort = 0,
+                expectedRoutingPolicySHA256 = POLICY_SHA256)
+            if (runtimeHash == POLICY_SHA256 && evidenceHash == POLICY_SHA256) {
+                assertEquals(POLICY_SHA256, preparer.prepare(request).routingPolicySHA256)
+            } else {
+                assertThrows(AndroidTunnelArtifactPolicyExpectationException::class.java) { preparer.prepare(request) }
+            }
+            assertEquals(if (runtimeHash == POLICY_SHA256) 2 else 1, operations.size)
+        }
+    }
+
+    @Test
+    fun `expiry reconciliation never refreshes an original Start policy expectation`() {
+        var source = testCoreStateVersion(41)
+        var policyHash = POLICY_SHA256
+        val operations = mutableListOf<ExecuteRequest.OperationCase>()
+        val core = object : AndroidControlV1CoreRuntimeOperations {
+            override fun execute(request: RequestEnvelope): ExecuteResponse {
+                operations += request.execute.operationCase
+                return when (request.execute.operationCase) {
+                    ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> adoptedRuntime(source, policyHash)
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT -> {
+                        assertEquals(POLICY_SHA256, request.execute.prepareTunnelArtifact.expectedPolicySha256)
+                        throw expiryRequired()
+                    }
+                    else -> error("unexpected ${request.execute.operationCase}")
+                }
+            }
+        }
+        var reconciliations = 0
+        val preparer = AndroidTunnelArtifactPreparer(core,
+            expiryCore = AndroidDecisionCacheExpiryCorePort { profileID ->
+                reconciliations += 1
+                source = testCoreStateVersion(42)
+                policyHash = "sha256:" + "f".repeat(64)
+                expiryEvidence(profileID, source)
+            }, nowMs = { NOW_MS }, routingPolicyAuthorityAdopted = { true })
+        assertThrows(AndroidTunnelArtifactPolicyExpectationException::class.java) {
+            preparer.prepare(AndroidTunnelArtifactRequest(PROFILE_ID, smartRouting = false, clashPort = 0,
+                expectedRoutingPolicySHA256 = POLICY_SHA256))
+        }
+        assertEquals(1, reconciliations)
+        assertEquals(listOf(ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+            ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+            ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG), operations)
+    }
+
+    @Test
     fun `enabled Mihomo controller carries the exact Host session secret`() {
         val source = testCoreStateVersion(41)
         val config = "external-controller: 127.0.0.1:39100\nsecret: $TEST_MIHOMO_CONTROLLER_SECRET\n"
@@ -33,6 +105,8 @@ class AndroidTunnelArtifactPreparerTest {
                     .setPrepareTunnelArtifact(
                         PrepareTunnelArtifactResponse.newBuilder()
                             .setProfileId(PROFILE_ID)
+                            .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                            .setConfigurationRevision(CONFIGURATION_REVISION)
                             .setSourceStateVersion(source.toProto())
                             .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
                             .setConfigYaml(config)
@@ -86,25 +160,27 @@ class AndroidTunnelArtifactPreparerTest {
     }
 
     @Test
-    fun `adopted policy reads OP110 and sends its exact hash fence to OP109`() {
-        val source = testCoreStateVersion(41)
+    fun `adopted start reads OP110 once and reobserves policy for the next start`() {
+        var source = testCoreStateVersion(41)
+        var policyHash = POLICY_SHA256
         val config = "route:\n  auto_detect_interface: true\n"
         val operations = mutableListOf<ExecuteRequest.OperationCase>()
         val core = object : AndroidControlV1CoreRuntimeOperations {
             override fun execute(request: RequestEnvelope): ExecuteResponse {
                 operations += request.execute.operationCase
                 return when (request.execute.operationCase) {
-                    ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> adoptedRuntime(source)
+                    ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> adoptedRuntime(source, policyHash)
                     ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT -> {
                         val prepare = request.execute.prepareTunnelArtifact
                         assertFalse(prepare.hasSmartRouting())
-                        assertEquals(POLICY_SHA256, prepare.expectedPolicySha256)
+                        assertEquals(source.toProto(), prepare.minimumStateVersion)
+                        assertEquals(policyHash, prepare.expectedPolicySha256)
                         ExecuteResponse.newBuilder()
                             .setPrepareTunnelArtifact(
                                 preparedArtifact(source, config)
                                     .setRoutingPolicyEvidence(
                                         RoutingPolicyEvidence.newBuilder()
-                                            .setPolicySha256(POLICY_SHA256)
+                                            .setPolicySha256(policyHash)
                                             .setMode(RoutingPolicyMode.ROUTING_POLICY_MODE_BUILT_IN)
                                             .setBuiltIn(
                                                 BuiltInPolicyRef.newBuilder()
@@ -122,19 +198,19 @@ class AndroidTunnelArtifactPreparerTest {
             }
         }
 
-        val prepared = AndroidTunnelArtifactPreparer(
+        val preparer = AndroidTunnelArtifactPreparer(
             core = core,
             nowMs = { NOW_MS },
             requestID = { "artifact-policy-fence" },
             routingPolicyAuthorityAdopted = { true },
-        ).prepare(
-            AndroidTunnelArtifactRequest(
-                profileID = PROFILE_ID,
-                minimumStateVersion = source,
-                smartRouting = false,
-                clashPort = 0,
-            ),
         )
+        // Match the ordinary Start worker: it has no previously supplied Core minimum.
+        val request = AndroidTunnelArtifactRequest(
+            profileID = PROFILE_ID,
+            smartRouting = false,
+            clashPort = 0,
+        )
+        val prepared = preparer.prepare(request)
 
         assertEquals(
             listOf(
@@ -145,17 +221,64 @@ class AndroidTunnelArtifactPreparerTest {
         )
         assertEquals(POLICY_SHA256, prepared.routingPolicySHA256)
         assertEquals(true, prepared.effectiveSmartRouting)
+
+        source = testCoreStateVersion(42)
+        policyHash = "sha256:${"f".repeat(64)}"
+        val next = preparer.prepare(request)
+        assertEquals(source, next.sourceStateVersion)
+        assertEquals(policyHash, next.routingPolicySHA256)
+        assertEquals(
+            listOf(
+                ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+                ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+                ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+            ),
+            operations,
+        )
+    }
+
+    @Test
+    fun `adopted preparation rejects an OP110 snapshot below its supplied minimum`() {
+        val minimum = testCoreStateVersion(42)
+        val stale = testCoreStateVersion(41)
+        val operations = mutableListOf<ExecuteRequest.OperationCase>()
+        val core = object : AndroidControlV1CoreRuntimeOperations {
+            override fun execute(request: RequestEnvelope): ExecuteResponse {
+                operations += request.execute.operationCase
+                check(request.execute.operationCase == ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG)
+                return adoptedRuntime(stale)
+            }
+        }
+
+        assertThrows(AndroidTunnelArtifactRetryableException::class.java) {
+            AndroidTunnelArtifactPreparer(
+                core = core,
+                routingPolicyAuthorityAdopted = { true },
+            ).prepare(
+                AndroidTunnelArtifactRequest(
+                    profileID = PROFILE_ID,
+                    minimumStateVersion = minimum,
+                    smartRouting = true,
+                    clashPort = 0,
+                ),
+            )
+        }
+        assertEquals(listOf(ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG), operations)
     }
 
     @Test
     fun `adopted policy rejects OP109 evidence that differs from OP110`() {
         val source = testCoreStateVersion(41)
         val config = "route:\n  auto_detect_interface: true\n"
+        val operations = mutableListOf<ExecuteRequest.OperationCase>()
         val core = object : AndroidControlV1CoreRuntimeOperations {
-            override fun execute(request: RequestEnvelope): ExecuteResponse =
-                when (request.execute.operationCase) {
+            override fun execute(request: RequestEnvelope): ExecuteResponse {
+                operations += request.execute.operationCase
+                return when (request.execute.operationCase) {
                     ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> adoptedRuntime(source)
-                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT ->
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT -> {
+                        assertEquals(POLICY_SHA256, request.execute.prepareTunnelArtifact.expectedPolicySha256)
                         ExecuteResponse.newBuilder()
                             .setPrepareTunnelArtifact(
                                 preparedArtifact(source, config)
@@ -173,8 +296,10 @@ class AndroidTunnelArtifactPreparerTest {
                                     ),
                             )
                             .build()
+                    }
                     else -> error("unexpected operation ${request.execute.operationCase}")
                 }
+            }
         }
 
         val error = assertThrows(AndroidTunnelArtifactProofException::class.java) {
@@ -186,7 +311,6 @@ class AndroidTunnelArtifactPreparerTest {
             ).prepare(
                 AndroidTunnelArtifactRequest(
                     profileID = PROFILE_ID,
-                    minimumStateVersion = source,
                     smartRouting = true,
                     clashPort = 0,
                 ),
@@ -194,6 +318,13 @@ class AndroidTunnelArtifactPreparerTest {
         }
 
         assertTrue(error.message.orEmpty().contains("differs from OP110"))
+        assertEquals(
+            listOf(
+                ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+                ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+            ),
+            operations,
+        )
     }
 
     @Test
@@ -215,6 +346,8 @@ class AndroidTunnelArtifactPreparerTest {
                         .setPrepareTunnelArtifact(
                             PrepareTunnelArtifactResponse.newBuilder()
                                 .setProfileId(PROFILE_ID)
+                                .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                                .setConfigurationRevision(CONFIGURATION_REVISION)
                                 .setSourceStateVersion(source.toProto())
                                 .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
                                 .setConfigYaml(config)
@@ -248,67 +381,103 @@ class AndroidTunnelArtifactPreparerTest {
 
     @Test
     fun `expired cache is reconciled once before artifact preparation retries at latest state`() {
-        val before = testCoreStateVersion(41)
-        val after = testCoreStateVersion(42)
-        val requests = mutableListOf<AndroidCoreStateVersion>()
-        val config = "route:\n  auto_detect_interface: true\n"
-        val core = object : AndroidControlV1CoreRuntimeOperations {
-            override fun execute(request: RequestEnvelope): ExecuteResponse {
-                assertEquals(
-                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
-                    request.execute.operationCase,
-                )
-                assertEquals(
-                    AndroidTunnelArtifactHostExecutionCapabilityProvider.capability,
-                    request.execute.prepareTunnelArtifact.hostExecutionCapability,
-                )
-                val minimum = AndroidCoreStateVersion.fromProto(
-                    request.execute.prepareTunnelArtifact.minimumStateVersion,
-                    "test.minimum_state_version",
-                )
-                requests += minimum
-                if (requests.size == 1) {
-                    throw expiryRequired()
-                }
-                return ExecuteResponse.newBuilder()
-                    .setPrepareTunnelArtifact(
-                        PrepareTunnelArtifactResponse.newBuilder()
-                            .setProfileId(PROFILE_ID)
-                            .setSourceStateVersion(after.toProto())
-                            .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
-                            .setConfigYaml(config)
-                            .setConfigHash(AndroidTunnelSessionCanonicalPolicy.configHash(config))
-                            .setHostExecutionCapability(
-                                AndroidTunnelArtifactHostExecutionCapabilityProvider.capability,
-                            )
-                            .setValidUntilUnixSeconds(1_735_689_900L),
+        for (adopted in listOf(false, true)) {
+            val before = testCoreStateVersion(41)
+            val after = testCoreStateVersion(42)
+            var runtimeVersion = before
+            var policyHash = POLICY_SHA256
+            val afterPolicyHash = "sha256:${"f".repeat(64)}"
+            val requests = mutableListOf<AndroidCoreStateVersion>()
+            val operations = mutableListOf<ExecuteRequest.OperationCase>()
+            val policyFences = mutableListOf<String>()
+            val config = "route:\n  auto_detect_interface: true\n"
+            val core = object : AndroidControlV1CoreRuntimeOperations {
+                override fun execute(request: RequestEnvelope): ExecuteResponse {
+                    operations += request.execute.operationCase
+                    if (request.execute.operationCase == ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG) {
+                        assertTrue(adopted)
+                        return adoptedRuntime(runtimeVersion, policyHash)
+                    }
+                    assertEquals(
+                        ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                        request.execute.operationCase,
                     )
-                    .build()
+                    val artifact = request.execute.prepareTunnelArtifact
+                    assertEquals(
+                        AndroidTunnelArtifactHostExecutionCapabilityProvider.capability,
+                        artifact.hostExecutionCapability,
+                    )
+                    requests += AndroidCoreStateVersion.fromProto(
+                        artifact.minimumStateVersion,
+                        "test.minimum_state_version",
+                    )
+                    if (adopted) {
+                        assertFalse(artifact.hasSmartRouting())
+                        policyFences += artifact.expectedPolicySha256
+                    }
+                    if (requests.size == 1) throw expiryRequired()
+                    val response = preparedArtifact(after, config)
+                        .setValidUntilUnixSeconds(1_735_689_900L)
+                    if (adopted) {
+                        response.setRoutingPolicyEvidence(
+                            RoutingPolicyEvidence.newBuilder()
+                                .setPolicySha256(afterPolicyHash)
+                                .setMode(RoutingPolicyMode.ROUTING_POLICY_MODE_BUILT_IN)
+                                .setBuiltIn(
+                                    BuiltInPolicyRef.newBuilder()
+                                        .setId("smart-balanced-v1")
+                                        .setVersion(1),
+                                )
+                                .setDynamicRulesEnabled(true)
+                                .setProfileContentSha256(PROFILE_CONTENT_SHA256),
+                        )
+                    }
+                    return ExecuteResponse.newBuilder().setPrepareTunnelArtifact(response).build()
+                }
+            }
+            val reconciledProfiles = mutableListOf<String>()
+
+            val prepared = AndroidTunnelArtifactPreparer(
+                core = core,
+                expiryCore = AndroidDecisionCacheExpiryCorePort { profileID ->
+                    reconciledProfiles += profileID
+                    runtimeVersion = after
+                    policyHash = afterPolicyHash
+                    expiryEvidence(profileID, after)
+                },
+                nowMs = { NOW_MS },
+                requestID = { "artifact-expiry-reconcile" },
+                routingPolicyAuthorityAdopted = { adopted },
+            ).prepare(
+                AndroidTunnelArtifactRequest(
+                    profileID = PROFILE_ID,
+                    minimumStateVersion = if (adopted) null else before,
+                    smartRouting = true,
+                    clashPort = 0,
+                ),
+            )
+
+            assertEquals(listOf(before, after), requests)
+            assertEquals(listOf(PROFILE_ID), reconciledProfiles)
+            assertEquals(after, prepared.sourceStateVersion)
+            assertEquals(1_735_689_900L, prepared.validUntilUnixSeconds)
+            assertEquals(
+                if (adopted) listOf(
+                    ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                    ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG,
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                ) else listOf(
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                    ExecuteRequest.OperationCase.PREPARE_TUNNEL_ARTIFACT,
+                ),
+                operations,
+            )
+            if (adopted) {
+                assertEquals(listOf(POLICY_SHA256, afterPolicyHash), policyFences)
+                assertEquals(afterPolicyHash, prepared.routingPolicySHA256)
             }
         }
-        val reconciledProfiles = mutableListOf<String>()
-
-        val prepared = AndroidTunnelArtifactPreparer(
-            core = core,
-            expiryCore = AndroidDecisionCacheExpiryCorePort { profileID ->
-                reconciledProfiles += profileID
-                expiryEvidence(profileID, after)
-            },
-            nowMs = { NOW_MS },
-            requestID = { "artifact-expiry-reconcile" },
-        ).prepare(
-            AndroidTunnelArtifactRequest(
-                profileID = PROFILE_ID,
-                minimumStateVersion = before,
-                smartRouting = true,
-                clashPort = 0,
-            ),
-        )
-
-        assertEquals(listOf(before, after), requests)
-        assertEquals(listOf(PROFILE_ID), reconciledProfiles)
-        assertEquals(after, prepared.sourceStateVersion)
-        assertEquals(1_735_689_900L, prepared.validUntilUnixSeconds)
     }
 
     @Test
@@ -390,6 +559,8 @@ class AndroidTunnelArtifactPreparerTest {
                     .setPrepareTunnelArtifact(
                         PrepareTunnelArtifactResponse.newBuilder()
                             .setProfileId(PROFILE_ID)
+                            .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                            .setConfigurationRevision(CONFIGURATION_REVISION)
                             .setSourceStateVersion(source.toProto())
                             .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
                             .setConfigYaml(config)
@@ -447,11 +618,16 @@ class AndroidTunnelArtifactPreparerTest {
         nextDecisionExpiryUnixSeconds = null,
     )
 
-    private fun adoptedRuntime(source: AndroidCoreStateVersion): ExecuteResponse =
+    private fun adoptedRuntime(
+        source: AndroidCoreStateVersion,
+        policyHash: String = POLICY_SHA256,
+    ): ExecuteResponse =
         ExecuteResponse.newBuilder()
             .setGetRuntimeConfig(
                 RuntimeConfigResponse.newBuilder()
                     .setProfileId(PROFILE_ID)
+                    .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                    .setConfigurationRevision(CONFIGURATION_REVISION)
                     .setStateVersion(source.toProto())
                     .setRoutingPolicy(
                         RoutingPolicyBundle.newBuilder()
@@ -468,7 +644,7 @@ class AndroidTunnelArtifactPreparerTest {
                                     .setEnabled(true),
                             )
                             .setDynamicRulesEnabled(true)
-                            .setPolicySha256(POLICY_SHA256)
+                            .setPolicySha256(policyHash)
                             .setResolvedProfileContentSha256(PROFILE_CONTENT_SHA256),
                     ),
             )
@@ -479,6 +655,8 @@ class AndroidTunnelArtifactPreparerTest {
         config: String,
     ): PrepareTunnelArtifactResponse.Builder = PrepareTunnelArtifactResponse.newBuilder()
         .setProfileId(PROFILE_ID)
+        .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+        .setConfigurationRevision(CONFIGURATION_REVISION)
         .setSourceStateVersion(source.toProto())
         .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
         .setConfigYaml(config)
@@ -494,5 +672,7 @@ class AndroidTunnelArtifactPreparerTest {
             "sha256:1111111111111111111111111111111111111111111111111111111111111111"
         const val PROFILE_CONTENT_SHA256 =
             "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        const val CONFIGURATION_REVISION =
+            "sha256:3333333333333333333333333333333333333333333333333333333333333333"
     }
 }

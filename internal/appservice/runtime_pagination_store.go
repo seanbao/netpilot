@@ -25,6 +25,9 @@ const (
 	runtimePageKindObservation runtimePageKind = iota + 1
 	runtimePageKindMetricSample
 	runtimePageKindChange
+	runtimePageKindTargetEvidence
+	runtimePageKindDNSEvidence
+	runtimePageKindEnhancementTargetCache
 )
 
 type runtimePageStoreSpec struct {

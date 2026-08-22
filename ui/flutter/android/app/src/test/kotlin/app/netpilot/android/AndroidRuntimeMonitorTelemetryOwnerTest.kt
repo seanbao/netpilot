@@ -11,6 +11,43 @@ import java.util.concurrent.atomic.AtomicReference
 
 class AndroidRuntimeMonitorTelemetryOwnerTest {
     @Test
+    fun `production event capacity admits all four work families serially and remains bounded`() {
+        val owner = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = { error(it) })
+        val lease = attach(owner, "profile-four-families")
+        val release = CountDownLatch(1)
+        val done = CountDownLatch(4)
+        val running = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+        val completed = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val keys = listOf("route-plan-snapshot-install", "native-dns-evidence", "native-target-evidence", "connection-events")
+        try {
+            keys.forEachIndexed { index, key ->
+                val admission = owner.admit(lease, AndroidRuntimeMonitorTelemetryKind.Event, key, { done.countDown() }) {
+                    val count = running.incrementAndGet()
+                    peak.updateAndGet { maxOf(it, count) }
+                    try {
+                        if (index == 0) assertTrue(release.await(5, TimeUnit.SECONDS))
+                        completed += key
+                    } finally { running.decrementAndGet() }
+                }
+                assertTrue(admission is AndroidRuntimeMonitorTelemetryAdmission.Accepted)
+            }
+            assertEquals(4, owner.snapshot().activeTasks.size)
+            assertTrue(owner.admit(lease, AndroidRuntimeMonitorTelemetryKind.Event, keys[1], {}, {}) is AndroidRuntimeMonitorTelemetryAdmission.Coalesced)
+            val extra = owner.admit(lease, AndroidRuntimeMonitorTelemetryKind.Event, "unbounded-extra", {}, {})
+            assertEquals(AndroidRuntimeMonitorTelemetryTerminalKind.RejectedCapacity,
+                (extra as AndroidRuntimeMonitorTelemetryAdmission.Rejected).kind)
+            release.countDown()
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(keys, completed)
+            assertEquals(1, peak.get())
+        } finally {
+            release.countDown()
+            owner.stop(lease, 500L)
+        }
+    }
+
+    @Test
     fun `event and probe admissions coalesce by exact key and enforce hard capacity`() {
         val owner = owner(maxEventClaims = 1, maxProbeClaims = 1)
         val lease = attach(owner, "profile-capacity")

@@ -83,7 +83,7 @@ func TestBuildRuntimeRoutePlanSnapshotUsesDirectForProvablyUnmatchedProfile(t *t
 	}
 }
 
-func TestBuildRuntimeRoutePlanSnapshotIncludesFixedAndCandidateOverlayEntries(t *testing.T) {
+func TestLegacyRuntimeRoutePlanSnapshotDoesNotInventOriginalFixedOrCandidateRules(t *testing.T) {
 	direct := model.PathRef{Type: "direct"}
 	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
 	config := runtimePlanConfig(
@@ -104,6 +104,7 @@ func TestBuildRuntimeRoutePlanSnapshotIncludesFixedAndCandidateOverlayEntries(t 
 	)
 	config.Profile.ProxyGroups = []model.ProxyGroup{{Name: "AUTO"}}
 	config.Profile.Rules = []model.RouteRule{{Raw: "MATCH,DIRECT", Kind: "MATCH", Policy: "DIRECT"}}
+	before := cloneRuleOverlays(config.RuleOverlays)
 	result, err := BuildRuntimeRoutePlanSnapshot(model.RuntimePathPlanRequest{
 		RuntimeConfig: config,
 		NowUnixMS:     1_000_000,
@@ -111,25 +112,12 @@ func TestBuildRuntimeRoutePlanSnapshotIncludesFixedAndCandidateOverlayEntries(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Snapshot.SourcePlanCount != 3 || len(result.Snapshot.Entries) != 2 {
+	if result.Snapshot.SourcePlanCount != 1 || len(result.Snapshot.Entries) != 0 || !reflect.DeepEqual(before, config.RuleOverlays) {
 		t.Fatalf("overlay snapshot counts = %#v", result.Snapshot)
-	}
-	fixed := result.Snapshot.Entries[0]
-	adaptive := result.Snapshot.Entries[1]
-	if fixed.Plan.MatchKey.Kind != "DOMAIN" || fixed.Constraint.Class != routing.RuleConstraintFixed ||
-		fixed.Plan.Primary.Type != routing.PathTypeDirect || fixed.Plan.Secondary != nil ||
-		fixed.BuildPolicy != nil {
-		t.Fatalf("fixed entry = %#v", fixed)
-	}
-	if adaptive.Plan.MatchKey.Kind != "DOMAIN-SUFFIX" ||
-		adaptive.Constraint.Class != routing.RuleConstraintAdaptive ||
-		adaptive.Constraint.Source != routing.RuleConstraintSourceSelectedRule ||
-		adaptive.BuildPolicy != nil || adaptive.Plan.PolicySHA256 == result.Snapshot.PolicySHA256 {
-		t.Fatalf("adaptive entry = %#v", adaptive)
 	}
 }
 
-func TestBuildRuntimeRoutePlanSnapshotKeepsFirstDuplicateOverlay(t *testing.T) {
+func TestLegacyRuntimeRoutePlanSnapshotPreservesDuplicateDesiredControlsWithoutFabricatingRules(t *testing.T) {
 	direct := model.PathRef{Type: "direct"}
 	config := runtimePlanConfig(
 		model.RuntimePolicy{Enabled: true, CandidatePaths: []model.PathRef{direct}},
@@ -146,6 +134,7 @@ func TestBuildRuntimeRoutePlanSnapshotKeepsFirstDuplicateOverlay(t *testing.T) {
 		[]model.PathRef{direct},
 	)
 	config.Profile.Rules = []model.RouteRule{{Raw: "MATCH,DIRECT", Kind: "MATCH", Policy: "DIRECT"}}
+	before := cloneRuleOverlays(config.RuleOverlays)
 	result, err := BuildRuntimeRoutePlanSnapshot(model.RuntimePathPlanRequest{
 		RuntimeConfig: config,
 		NowUnixMS:     1_000_000,
@@ -153,10 +142,7 @@ func TestBuildRuntimeRoutePlanSnapshotKeepsFirstDuplicateOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Snapshot.SourcePlanCount != 2 || len(result.Snapshot.Entries) != 1 ||
-		result.Snapshot.Entries[0].Plan.MatchKey != (routing.RouteMatchKey{
-			Kind: "DOMAIN", Value: "same.example.com",
-		}) {
+	if result.Snapshot.SourcePlanCount != 1 || len(result.Snapshot.Entries) != 0 || !reflect.DeepEqual(before, config.RuleOverlays) {
 		t.Fatalf("first-match overlay snapshot = %#v", result.Snapshot)
 	}
 }

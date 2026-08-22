@@ -20,6 +20,8 @@ internal enum class AndroidActivityRequestOperation(
 /** One typed source of truth for Activity-request lifetime and OP211 read bounds. */
 internal object AndroidActivityRequestLimits {
     const val INTERACTIVE_TTL_MS = 120L * 1_000
+    // SAF document selection is independent of permission/settings interaction.
+    const val DIAGNOSTICS_EXPORT_TTL_MS = 300L * 1_000
     const val PROFILE_FILE_TTL_MS = 300L * 1_000
     const val EXPIRED_RECEIPT_RETENTION_MS = 30L * 1_000
     const val PROFILE_FILE_READ_TIMEOUT_MS = 30L * 1_000
@@ -562,7 +564,9 @@ internal data class AndroidStagedProfileFileActivityResult(
     }
 
     companion object {
-        const val MAX_CONTENT_BYTES = 1 * 1_024 * 1_024
+        // File transport accepts portable configuration backups. YAML import
+        // and compilation continue to enforce Core's independent 1 MiB limit.
+        const val MAX_CONTENT_BYTES = 4 * 1_024 * 1_024
         const val MAX_SOURCE_NAME_BYTES = 255
     }
 }

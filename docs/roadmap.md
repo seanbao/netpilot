@@ -4,13 +4,14 @@
 
 ## 1. 当前产品目标
 
-把已经形成的 Android 产品主链收敛成可重复验证、可升级、可分发的成熟软件。短期不扩张到第二
+让所有网络请求走最合适的路径，获得最好的网络体验。当前工作把 Android 产品主链收敛成可重复验证、可升级、可分发的成熟软件。短期不扩张到第二
 数据面引擎、节点服务、云账号或桌面产品。
 
 ## 2. 当前技术基线
 
 - Android 生产路径统一为 Mihomo；
 - 普通/高级 UI 共享 Core policy、Profile 和 Tunnel Authority；
+- 连接、访问、配置为唯一主导航；预设调整、增强授权和主动检查各自表达意图，不互相授予权限；
 - CanonicalPolicySpec、RuleConstraint、PathHealth 和 RoutePlanSnapshot 形成统一选路模型；
 - 路径学习退出 YAML/DecisionCache 可执行规则栈；
 - TCP 有界 fallback 进入连接建立阶段；
@@ -77,10 +78,12 @@
 
 只有 Preview/Beta 发布基础稳定后再评估：
 
-- 订阅保存、更新预览和失败回滚；
+- 扩大订阅后台检查在不同 Android 系统调度条件下的验证；
 - 更广的低打扰健康检查；
 - 长期趋势与可选跨设备能力；
 - macOS、Linux 和 Windows 产品；
 - 其他数据面需求。
 
 功能优先级不能绕过[验证契约](verification-contract.md)和[第三方发布门禁](third-party-release-gate.md)。
+
+日常使用能力的范围与完成标准见[验收合同](product-daily-use-implementation.md)。按 App 功能仅为纳入/绕过整个 VPN，独立出口仍不在当前能力中。

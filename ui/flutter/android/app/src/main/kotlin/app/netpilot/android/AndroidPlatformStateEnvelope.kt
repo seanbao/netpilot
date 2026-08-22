@@ -52,16 +52,23 @@ internal data class AndroidPlatformPreferences(
     val smartRouting: Boolean,
     val generation: Long,
     val quickSettingsHintAcknowledged: Boolean = false,
+    val profileIntroductionSha256: String = "",
 ) {
     init {
         require(languageTag.isNotBlank()) { "platform language tag is blank" }
         require(languageTag.length <= MAX_LANGUAGE_TAG_LENGTH) { "platform language tag is too long" }
         require(languageTag.none(Char::isISOControl)) { "platform language tag contains control characters" }
         require(generation > 0) { "platform preferences generation must be positive" }
+        require(validProfileIntroductionSha256(profileIntroductionSha256)) {
+            "platform profile introduction fingerprint is invalid"
+        }
     }
 
     companion object {
         const val MAX_LANGUAGE_TAG_LENGTH = 64
+
+        fun validProfileIntroductionSha256(value: String): Boolean =
+            value.isEmpty() || value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
     }
 }
 

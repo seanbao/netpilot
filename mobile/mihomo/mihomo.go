@@ -47,6 +47,14 @@ import (
 // by excluding NetPilot's whole UID from the VPN.
 type Platform interface {
 	ProtectSocket(fd int32) bool
+	ResolveConnectionOwner(protocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) *ConnectionOwner
+}
+
+// ConnectionOwner carries an Android framework UID and, when verifiable, its
+// unique installed application package. It never carries a process path.
+type ConnectionOwner struct {
+	UID         int32
+	PackageName string
 }
 
 type runtimeState struct {
@@ -86,6 +94,7 @@ var (
 	parseResetConfig       = func() (*config.Config, error) { return config.Parse(nil) }
 	awaitControllerReady   = waitControllerReady
 	awaitControllerStopped = waitControllerStopped
+	reclaimStartupMemory   = debug.FreeOSMemory
 )
 
 const (
@@ -140,6 +149,9 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 		return nil
 	}
 	clearInstalledRoutePlanSnapshot()
+	invalidateDNSCaptureLocked()
+	dnsLoadedArtifactSHA256 = ""
+	dnsSystemDNSPublicationToken = ""
 
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return fmt.Errorf("create mihomo home directory: %w", err)
@@ -168,6 +180,9 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 	// the lock-protected Platform value below is the only mutable part.
 	socketHookOnce.Do(func() {
 		dialer.DefaultSocketHook = protectSocket
+		if runtime.GOOS == "android" {
+			tunnel.SetAndroidConnectionOwnerResolver(resolveAndroidConnectionOwner)
+		}
 	})
 	return nil
 }
@@ -232,6 +247,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 	previousRouteConfig := state.routeConfig
 	state.mu.RUnlock()
 	var postPublishErr error
+	invalidateDNSCaptureLocked()
 	if requireExisting && previousRouteConfig == routeConfig {
 		// hub.ApplyConfig always restarts the controller asynchronously. Keep an
 		// unchanged Host-owned controller alive and apply only the engine state.
@@ -243,6 +259,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 			postPublishErr = wrappedErr
 		}
 		clearInstalledRoutePlanSnapshot()
+		noteDNSLoadedArtifact(yaml)
 	} else {
 		if err := applyRouteAndEngine(cfg); err != nil {
 			wrappedErr := fmt.Errorf("apply Mihomo route configuration: %w", err)
@@ -252,6 +269,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 			postPublishErr = wrappedErr
 		}
 		clearInstalledRoutePlanSnapshot()
+		noteDNSLoadedArtifact(yaml)
 		// Provider preparation and engine publication have succeeded, and hub.ApplyConfig has now
 		// requested the controller replacement. Publish that attempted route before readiness
 		// polling so Shutdown can still stop a controller whose asynchronous bind later fails.
@@ -328,6 +346,10 @@ func validateEmbeddedController(cfg *config.Config) error {
 func StartTun(fd int32, stack string, gateway string, dnsHijack string, mtu int32) error {
 	operations.Lock()
 	defer operations.Unlock()
+	return startTunLocked(fd, stack, gateway, dnsHijack, mtu, newTunListener)
+}
+
+func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, create func(LC.Tun) (tunListenerStartResult, error)) error {
 
 	state.mu.RLock()
 	initialized := state.initialized
@@ -356,7 +378,7 @@ func StartTun(fd int32, stack string, gateway string, dnsHijack string, mtu int3
 		return fmt.Errorf("duplicate borrowed TUN file descriptor: %w", err)
 	}
 	options.FileDescriptor = ownedFD
-	result, err := newTunListener(options)
+	result, err := create(options)
 	if !result.descriptorOwnershipTransferred {
 		closeErr := closeFileDescriptor(ownedFD)
 		if err != nil {
@@ -384,6 +406,11 @@ func StartTun(fd int32, stack string, gateway string, dnsHijack string, mtu int3
 	state.mu.Lock()
 	state.tun = result.listener
 	state.mu.Unlock()
+	// Config parsing and sing-tun startup create sizeable short-lived native
+	// allocations on Android. Reclaim them before StartTun returns and the Host
+	// publishes the running session, so ordinary traffic never pays a later
+	// asynchronous GC/reclaim race and repeated idle polling adds no work.
+	reclaimStartupMemory()
 	return nil
 }
 
@@ -472,12 +499,30 @@ func StopTun() {
 }
 
 func stopTunLocked() {
+	// Retire dispatch before withdrawing any exact source. Release and Abort
+	// share the gate's linearization point; a concurrent startup can never
+	// open dispatch after Stop has withdrawn its owner/DNS/binding.
+	state.mu.RLock()
+	startingListener := state.tun
+	state.mu.RUnlock()
+	if gated, ok := startingListener.(interface{ AbortStartupDispatch() }); ok {
+		gated.AbortStartupDispatch()
+	}
 	clearInstalledRoutePlanSnapshot()
 	state.mu.Lock()
 	listener := state.tun
 	state.tun = nil
 	state.mu.Unlock()
 	if listener != nil {
+		if owner := currentRouteAuthorityOwner.Load(); owner != nil && owner.tun == listener {
+			currentRouteAuthorityOwner.CompareAndSwap(owner, nil)
+			if binding := currentOrdinaryCoreObservationBinding.Load(); binding != nil && binding.owner == owner {
+				currentOrdinaryCoreObservationBinding.CompareAndSwap(binding, nil)
+			}
+			if dnsCapture != nil && dnsCapture.source.OwnerEpoch == owner.OwnerEpoch {
+				invalidateDNSCaptureLocked()
+			}
+		}
 		_ = listener.Close()
 	}
 	closeAllConnections()
@@ -490,6 +535,9 @@ func stopTunLocked() {
 func Shutdown() error {
 	operations.Lock()
 	defer operations.Unlock()
+	invalidateDNSCaptureLocked()
+	dnsLoadedArtifactSHA256 = ""
+	dnsSystemDNSPublicationToken = ""
 
 	state.mu.RLock()
 	initialized := state.initialized
@@ -546,28 +594,42 @@ func Shutdown() error {
 func UpdateSystemDNS(servers string) error {
 	operations.Lock()
 	defer operations.Unlock()
+	return updateSystemDNSLocked(servers)
+}
 
+// UpdateSystemDNSForObservation returns the exact successful DNS publication
+// token while still holding the native lifecycle lock. The Host associates it
+// with the applied underlay key; merely observing a network is insufficient.
+func UpdateSystemDNSForObservation(servers string) (string, error) {
+	operations.Lock()
+	defer operations.Unlock()
+	if err := updateSystemDNSLocked(servers); err != nil {
+		return "", err
+	}
+	return dnsSystemDNSPublicationToken, nil
+}
+
+func updateSystemDNSLocked(servers string) error {
 	addresses, err := systemDNSAddresses(servers)
 	if err != nil {
 		return err
 	}
-	// Clearing the Android DNS publication is an idempotent teardown operation.
-	// A failed LoadConfig may already have shut Mihomo down before the network
-	// monitor releases its listener; still clear the process-wide CMFA resolver
-	// instead of turning that valid cleanup ordering into a noisy failure.
-	if len(addresses) == 0 {
-		err := applySystemDNSUpdate(nil)
-		if err == nil {
-			clearInstalledRoutePlanSnapshot()
+	if len(addresses) != 0 {
+		if err := requireInitialized(); err != nil {
+			return err
 		}
-		return err
 	}
-	if err := requireInitialized(); err != nil {
-		return err
-	}
+	// Retire the old DNS/network capture, not the unchanged TUN/configuration
+	// parent. Old flows still fail their revoked capture and network fences.
+	revokeDNSObservationCaptureLocked()
+	// An uncertain/failed publication has no usable source receipt.
+	dnsSystemDNSPublicationToken = ""
 	err = applySystemDNSUpdate(addresses)
 	if err == nil {
 		clearInstalledRoutePlanSnapshot()
+		if len(addresses) != 0 {
+			dnsSystemDNSPublicationToken = freshDNSRuntimeToken()
+		}
 	}
 	return err
 }

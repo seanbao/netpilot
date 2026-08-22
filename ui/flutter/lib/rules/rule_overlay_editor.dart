@@ -12,6 +12,7 @@ const ruleCacheTtlOptions = <int>[
 enum RuleOverlayEditorError {
   value('value'),
   paths('paths'),
+  pathLimit('path_limit'),
   fixedPath('fixed_path');
 
   const RuleOverlayEditorError(this.validationKey);
@@ -67,6 +68,7 @@ PathRefView? pathRefForKey(String? key, List<PathRefView> availablePaths) {
 
 RuleOverlayBuildResult buildRuleOverlayDraft({
   String id = '',
+  String name = '',
   bool enabled = true,
   required String kind,
   required String value,
@@ -91,11 +93,14 @@ RuleOverlayBuildResult buildRuleOverlayDraft({
     }
   } else if (candidatePaths.isEmpty) {
     return RuleOverlayBuildResult.failure(RuleOverlayEditorError.paths);
+  } else if (candidatePaths.length > runtimePolicyPathLimit) {
+    return RuleOverlayBuildResult.failure(RuleOverlayEditorError.pathLimit);
   }
 
   return RuleOverlayBuildResult.success(
     RuleOverlayDraft(
       id: id,
+      name: name,
       enabled: enabled,
       kind: kind,
       value: normalizedValue,

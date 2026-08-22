@@ -17,6 +17,8 @@ public  final class PrepareTunnelArtifactResponse extends
     configHash_ = "";
     warnings_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
     runtimeRulesApplied_ = emptyProtobufList();
+    profileContentSha256_ = "";
+    configurationRevision_ = "";
   }
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
   private java.lang.String profileId_;
@@ -655,6 +657,171 @@ public  final class PrepareTunnelArtifactResponse extends
    * <code>.netpilot.v1.RoutingPolicyEvidence routing_policy_evidence = 11;</code>
    */
   private void clearRoutingPolicyEvidence() {  routingPolicyEvidence_ = null;
+    
+  }
+
+  public static final int APP_SCOPE_FIELD_NUMBER = 12;
+  private app.netpilot.contract.v1.AppVpnScope appScope_;
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   */
+  @java.lang.Override
+  public boolean hasAppScope() {
+    return appScope_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.AppVpnScope getAppScope() {
+    return appScope_ == null ? app.netpilot.contract.v1.AppVpnScope.getDefaultInstance() : appScope_;
+  }
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   */
+  private void setAppScope(app.netpilot.contract.v1.AppVpnScope value) {
+    value.getClass();
+  appScope_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeAppScope(app.netpilot.contract.v1.AppVpnScope value) {
+    value.getClass();
+  if (appScope_ != null &&
+        appScope_ != app.netpilot.contract.v1.AppVpnScope.getDefaultInstance()) {
+      appScope_ =
+        app.netpilot.contract.v1.AppVpnScope.newBuilder(appScope_).mergeFrom(value).buildPartial();
+    } else {
+      appScope_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   */
+  private void clearAppScope() {  appScope_ = null;
+    
+  }
+
+  public static final int PROFILE_CONTENT_SHA256_FIELD_NUMBER = 13;
+  private java.lang.String profileContentSha256_;
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @return The profileContentSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getProfileContentSha256() {
+    return profileContentSha256_;
+  }
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @return The bytes for profileContentSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileContentSha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profileContentSha256_);
+  }
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @param value The profileContentSha256 to set.
+   */
+  private void setProfileContentSha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    profileContentSha256_ = value;
+  }
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   */
+  private void clearProfileContentSha256() {
+    
+    profileContentSha256_ = getDefaultInstance().getProfileContentSha256();
+  }
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @param value The bytes for profileContentSha256 to set.
+   */
+  private void setProfileContentSha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profileContentSha256_ = value.toStringUtf8();
+    
+  }
+
+  public static final int CONFIGURATION_REVISION_FIELD_NUMBER = 14;
+  private java.lang.String configurationRevision_;
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @return The configurationRevision.
+   */
+  @java.lang.Override
+  public java.lang.String getConfigurationRevision() {
+    return configurationRevision_;
+  }
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @return The bytes for configurationRevision.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getConfigurationRevisionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(configurationRevision_);
+  }
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @param value The configurationRevision to set.
+   */
+  private void setConfigurationRevision(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    configurationRevision_ = value;
+  }
+  /**
+   * <code>string configuration_revision = 14;</code>
+   */
+  private void clearConfigurationRevision() {
+    
+    configurationRevision_ = getDefaultInstance().getConfigurationRevision();
+  }
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @param value The bytes for configurationRevision to set.
+   */
+  private void setConfigurationRevisionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    configurationRevision_ = value.toStringUtf8();
     
   }
 
@@ -1425,6 +1592,176 @@ public  final class PrepareTunnelArtifactResponse extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    @java.lang.Override
+    public boolean hasAppScope() {
+      return instance.hasAppScope();
+    }
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.AppVpnScope getAppScope() {
+      return instance.getAppScope();
+    }
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    public Builder setAppScope(app.netpilot.contract.v1.AppVpnScope value) {
+      copyOnWrite();
+      instance.setAppScope(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    public Builder setAppScope(
+        app.netpilot.contract.v1.AppVpnScope.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAppScope(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    public Builder mergeAppScope(app.netpilot.contract.v1.AppVpnScope value) {
+      copyOnWrite();
+      instance.mergeAppScope(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+     */
+    public Builder clearAppScope() {  copyOnWrite();
+      instance.clearAppScope();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Original source identity from the exact compilation snapshot, not a
+     * later runtime read and not the compiled config_hash.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 13;</code>
+     * @return The profileContentSha256.
+     */
+    @java.lang.Override
+    public java.lang.String getProfileContentSha256() {
+      return instance.getProfileContentSha256();
+    }
+    /**
+     * <pre>
+     * Original source identity from the exact compilation snapshot, not a
+     * later runtime read and not the compiled config_hash.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 13;</code>
+     * @return The bytes for profileContentSha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileContentSha256Bytes() {
+      return instance.getProfileContentSha256Bytes();
+    }
+    /**
+     * <pre>
+     * Original source identity from the exact compilation snapshot, not a
+     * later runtime read and not the compiled config_hash.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 13;</code>
+     * @param value The profileContentSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileContentSha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfileContentSha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Original source identity from the exact compilation snapshot, not a
+     * later runtime read and not the compiled config_hash.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 13;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfileContentSha256() {
+      copyOnWrite();
+      instance.clearProfileContentSha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * Original source identity from the exact compilation snapshot, not a
+     * later runtime read and not the compiled config_hash.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 13;</code>
+     * @param value The bytes for profileContentSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileContentSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileContentSha256Bytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string configuration_revision = 14;</code>
+     * @return The configurationRevision.
+     */
+    @java.lang.Override
+    public java.lang.String getConfigurationRevision() {
+      return instance.getConfigurationRevision();
+    }
+    /**
+     * <code>string configuration_revision = 14;</code>
+     * @return The bytes for configurationRevision.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getConfigurationRevisionBytes() {
+      return instance.getConfigurationRevisionBytes();
+    }
+    /**
+     * <code>string configuration_revision = 14;</code>
+     * @param value The configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevision(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setConfigurationRevision(value);
+      return this;
+    }
+    /**
+     * <code>string configuration_revision = 14;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearConfigurationRevision() {
+      copyOnWrite();
+      instance.clearConfigurationRevision();
+      return this;
+    }
+    /**
+     * <code>string configuration_revision = 14;</code>
+     * @param value The bytes for configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevisionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setConfigurationRevisionBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.PrepareTunnelArtifactResponse)
   }
   @java.lang.Override
@@ -1453,11 +1790,14 @@ public  final class PrepareTunnelArtifactResponse extends
             "hostExecutionCapability_",
             "executionSummary_",
             "routingPolicyEvidence_",
+            "appScope_",
+            "profileContentSha256_",
+            "configurationRevision_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0000\u0001\u000b\u000b\u0000\u0002\u0000\u0001\u0208\u0002\t" +
+              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0002\u0000\u0001\u0208\u0002\t" +
               "\u0003\f\u0004\u0208\u0005\u0208\u0006\u021a\u0007\u001b\b\u0002\t\t\n\t\u000b\t" +
-              "";
+              "\f\t\r\u0208\u000e\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

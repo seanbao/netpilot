@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/component/ca"
@@ -44,6 +45,10 @@ type Socks5Option struct {
 
 // StreamConnContext implements C.ProxyAdapter
 func (ss *Socks5) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (net.Conn, error) {
+	return ss.streamConnContext(ctx, c, metadata, nil)
+}
+
+func (ss *Socks5) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata, observe proxySetupObservation) (net.Conn, error) {
 	if ss.tls {
 		cc := tls.Client(c, ss.tlsConfig)
 		err := cc.HandshakeContext(ctx)
@@ -60,7 +65,14 @@ func (ss *Socks5) StreamConnContext(ctx context.Context, c net.Conn, metadata *C
 			Password: ss.pass,
 		}
 	}
-	if _, err := ss.clientHandshakeContext(ctx, c, serializesSocksAddr(metadata), socks5.CmdConnect, user); err != nil {
+	requested := socks5.Addr(serializesSocksAddr(metadata))
+	var connectObserver func(time.Time, time.Time)
+	if observe != nil {
+		connectObserver = func(started, finished time.Time) {
+			observeProxySetup(observe, c, requested.String(), started, finished)
+		}
+	}
+	if _, err := ss.clientHandshakeContextObserved(ctx, c, requested, socks5.CmdConnect, user, connectObserver); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -68,7 +80,7 @@ func (ss *Socks5) StreamConnContext(ctx context.Context, c net.Conn, metadata *C
 
 // DialContext implements C.ProxyAdapter
 func (ss *Socks5) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
-	c, err := ss.dialer.DialContext(ctx, "tcp", ss.addr)
+	c, relay, err := dialProxySetupRelay(ctx, metadata, ss.dialer, ss.addr, ss.option.DialerForAPI == nil && ss.option.DialerProxy == "")
 	if err != nil {
 		return nil, fmt.Errorf("%s connect error: %w", ss.addr, err)
 	}
@@ -77,10 +89,19 @@ func (ss *Socks5) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Co
 		safeConnClose(c, err)
 	}(c)
 
-	c, err = ss.StreamConnContext(ctx, c, metadata)
+	var receipt *ProxySetupReceipt
+	raw := c
+	var observe proxySetupObservation
+	if relay != nil {
+		observe = func(stream net.Conn, requested string, started, finished time.Time) {
+			receipt = newProxySetupReceipt(raw, relay, stream, requested, ProxySetupSocks5Connect, started, finished)
+		}
+	}
+	c, err = ss.streamConnContext(ctx, c, metadata, observe)
 	if err != nil {
 		return nil, err
 	}
+	C.ObserveScopedProxySetup(ctx, metadata, c, receipt)
 
 	return NewConn(c, ss), nil
 }
@@ -162,11 +183,15 @@ func (ss *Socks5) ProxyInfo() C.ProxyInfo {
 }
 
 func (ss *Socks5) clientHandshakeContext(ctx context.Context, c net.Conn, addr socks5.Addr, command socks5.Command, user *socks5.User) (_ socks5.Addr, err error) {
+	return ss.clientHandshakeContextObserved(ctx, c, addr, command, user, nil)
+}
+
+func (ss *Socks5) clientHandshakeContextObserved(ctx context.Context, c net.Conn, addr socks5.Addr, command socks5.Command, user *socks5.User, observe func(time.Time, time.Time)) (_ socks5.Addr, err error) {
 	if ctx.Done() != nil {
 		done := N.SetupContextForConn(ctx, c)
 		defer done(&err)
 	}
-	return socks5.ClientHandshake(c, addr, command, user)
+	return socks5.ClientHandshakeWithConnectObserver(c, addr, command, user, observe)
 }
 
 func NewSocks5(option Socks5Option) (*Socks5, error) {

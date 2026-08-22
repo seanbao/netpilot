@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import io.nekohasekai.mihomo.Platform
+import io.nekohasekai.mihomo.ConnectionOwner
 import java.util.concurrent.atomic.AtomicLong
 
 internal data class AndroidMihomoSocketProtectionSnapshot(
@@ -22,6 +23,7 @@ internal object AndroidMihomoPlatformBridge : Platform {
     private data class Owner(
         val token: Any,
         val protect: (Int) -> Boolean,
+        val resolveOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)?,
         val generation: Long,
     )
 
@@ -47,7 +49,13 @@ internal object AndroidMihomoPlatformBridge : Platform {
      * old Owner across detach and a later attach; its terminal result must remain observable
      * without being able to replace or invoke the new active Owner.
      */
-    fun attach(token: Any, protect: (Int) -> Boolean) {
+    fun attach(token: Any, protect: (Int) -> Boolean) = attach(token, protect, null)
+
+    fun attach(
+        token: Any,
+        protect: (Int) -> Boolean,
+        resolveOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)?,
+    ) {
         synchronized(stateLock) {
             val current = state
             check(current.active == null || current.active.token === token) {
@@ -57,6 +65,7 @@ internal object AndroidMihomoPlatformBridge : Platform {
                 active = Owner(
                     token = token,
                     protect = protect,
+                    resolveOwner = resolveOwner,
                     generation = generation.incrementAndGet(),
                 ),
             )
@@ -92,6 +101,29 @@ internal object AndroidMihomoPlatformBridge : Platform {
                 failureCount.incrementAndGet()
                 throw failure
             }
+        }
+    }
+
+    override fun resolveConnectionOwner(
+        protocol: Int,
+        sourceAddress: String,
+        sourcePort: Int,
+        destinationAddress: String,
+        destinationPort: Int,
+    ): ConnectionOwner? {
+        val owner = synchronized(stateLock) { state.active } ?: return null
+        val resolve = owner.resolveOwner ?: return null
+        // Binder lookup must not hold the socket-protection lock. An old
+        // Service may finish after detach, but its answer cannot cross owners.
+        val result = runCatching {
+            resolve(AndroidConnectionOwnerQuery(protocol, sourceAddress, sourcePort, destinationAddress, destinationPort))
+        }.getOrNull() ?: return null
+        val candidate = ConnectionOwner().apply {
+            setUID(result.uid)
+            setPackageName(result.userName)
+        }
+        return synchronized(stateLock) {
+            candidate.takeIf { state.active === owner }
         }
     }
 

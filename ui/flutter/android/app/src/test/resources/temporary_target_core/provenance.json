@@ -1,0 +1,119 @@
+{
+  "producer_test": "TestCatalogPipelineRealCoreControlInstallsConcreteRulesWithRejectDefault",
+  "captured_at": "2026-09-27T08:38:44.090633+00:00",
+  "schema_fingerprint": "sha256:d079edeb772dd84c24d18ebffa71b828fa72eac2a05bbf7beb5cbda7d52954c0",
+  "producer_source_manifest": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/producer-source.json",
+  "producer_source_manifest_sha256": "20d6e3630189ab641e7b0c66fe7945bdef8961b34db92280bac51f94a688ff98",
+  "producer_source_sha256": "83d1a376e4a1525cf3c85e795cff2dce48b578049a075d3fe556137a6dbcf49d",
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/temporary_target_core.log",
+  "producer_log_sha256": "6018fd6226eacbce9d8f56a69e6d029194275845456784a9789f95d022162fc8",
+  "scope": "Fresh unedited output from passing actual Core/native producer under current schema. Controlled Linux integration only, not Android physical or public-network acceptance.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/historical/temporary_target_core",
+  "raw_files_unchanged": true,
+  "files": {
+    "01.request.pb": {
+      "original": "01.request.pb",
+      "sha256": "a56461915e359c31a7fe135607955d524ee014dfbeaa22632e01c94ca1ea32e8"
+    },
+    "01.response.pb": {
+      "original": "01.response.pb",
+      "sha256": "3aeaf48a24aab6721ba6417ae3d33bb40ed5d2e005bf000555ef91291ddeccf9"
+    },
+    "02.request.pb": {
+      "original": "02.request.pb",
+      "sha256": "29246e3e3b76dd5f8b5e73cd17fcc010437803a6b6522c0f42f03443a788f995"
+    },
+    "02.response.pb": {
+      "original": "02.response.pb",
+      "sha256": "d02e4e7380888c38e14deae8e902ee47795b5a4879d3ce437e94246f354ec394"
+    },
+    "03.request.pb": {
+      "original": "03.request.pb",
+      "sha256": "b777d0adf7406e6371e53ab1facd39553d973b1d8b36c1f49de322ccddea3c28"
+    },
+    "03.response.pb": {
+      "original": "03.response.pb",
+      "sha256": "7f86973b94eca97d748c9ab2a86205acbd2fb7a0bac6eb73e36389e8ed14e487"
+    },
+    "04.request.pb": {
+      "original": "04.request.pb",
+      "sha256": "791539fd5a8a95da0ecf69b5da6b0382ac8ff788de65b96ad7e6307711a1457d"
+    },
+    "04.response.pb": {
+      "original": "04.response.pb",
+      "sha256": "84312e8e3089344a9c238aefcf4a6697c08e204f4e26e4ed2c2d9afe9d28062b"
+    },
+    "05.request.pb": {
+      "original": "05.request.pb",
+      "sha256": "1b94b94639cdaa0fe5f210445c188521dbb5eaec953518bb4da7d0fa9716a21f"
+    },
+    "05.response.pb": {
+      "original": "05.response.pb",
+      "sha256": "dc7db23e628163441fcc5ea2855e9a55e7617e9c3755e7ed490c8c09e4f45261"
+    },
+    "06.request.pb": {
+      "original": "06.request.pb",
+      "sha256": "00bb8ea31ba5a9c9a4ed185a32e587816cb8af7f5d520d0f468fa4c4c6ec73e4"
+    },
+    "06.response.pb": {
+      "original": "06.response.pb",
+      "sha256": "d64c2d16c6d4c5f3070934a699f41fc1a2b7a06e7bec84cc4c9d2fa8c417ae60"
+    },
+    "07.request.pb": {
+      "original": "07.request.pb",
+      "sha256": "97e03d38f8b239791f4864e17e8c9abab14c3547f36abd3c8ff5294b0c9ba5f8"
+    },
+    "07.response.pb": {
+      "original": "07.response.pb",
+      "sha256": "fb06fa3a6c27e649e870362a92cd9b22df72f5d6364e19d55435a4db603b3b74"
+    },
+    "08.request.pb": {
+      "original": "08.request.pb",
+      "sha256": "406f817f609c0661a698249a6f4bb8d59b40fd77847ddc9ef3a483b3a29d273f"
+    },
+    "08.response.pb": {
+      "original": "08.response.pb",
+      "sha256": "93559f5d34ee7f6154fe49267cdabb6a5cc0211266f0f8888b47ce2a03804bfb"
+    },
+    "09.request.pb": {
+      "original": "09.request.pb",
+      "sha256": "b3dbe613a272446c0c999955121022990ae2ff438ef1fcd71c321dc682581f50"
+    },
+    "09.response.pb": {
+      "original": "09.response.pb",
+      "sha256": "7205d85db4deacc89a9010222decb121f63d7080f895cda55582d60279993999"
+    },
+    "10.request.pb": {
+      "original": "10.request.pb",
+      "sha256": "a9f341969f5e670d45cca19534165e6e6cbb05d31b6ad141c0268a7101dbb0dd"
+    },
+    "10.response.pb": {
+      "original": "10.response.pb",
+      "sha256": "b3b45832d312017980176a829d7b50e1e3c31c972779bb52ad9cbee54408e46c"
+    },
+    "11.request.pb": {
+      "original": "11.request.pb",
+      "sha256": "03130e19594b61a58b8f8e07d6ce700499ae82e87ae28f2ef5e5480883efe5e1"
+    },
+    "11.response.pb": {
+      "original": "11.response.pb",
+      "sha256": "3e7be5cb57be886f37a3bf99865de382a5d9c87d04230ef5bc50a12e4246ce36"
+    },
+    "12.request.pb": {
+      "original": "12.request.pb",
+      "sha256": "fa8cda6974bbb3a27336cb608a7780cf3ed15c6432798d989d8295bf868d7cd1"
+    },
+    "12.response.pb": {
+      "original": "12.response.pb",
+      "sha256": "0052d4ccd35da181f5c5a52d86ecff531964ed883bb5539781c7c0728777611e"
+    },
+    "13.request.pb": {
+      "original": "13.request.pb",
+      "sha256": "2a0ecee6c1fe087139046a3befee32d7851012cc62b2babb11eed6d831a4de56"
+    },
+    "13.response.pb": {
+      "original": "13.response.pb",
+      "sha256": "6d6e86e4b0b668e917216d86b7dcd9646fbbb9d4e4e9692a4a625bc1eb323d28"
+    }
+  }
+}

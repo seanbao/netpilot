@@ -1,0 +1,28 @@
+{
+  "actual_baseline_connections": 4,
+  "actual_candidate_connections": 5,
+  "actual_http_requests": 9,
+  "files_sha256": {
+    "automatic-qualified-comparison.request.pb": "e22712293e9a5158ba53eb1f9e4e63db9c0591d334b16675a3660834c6d80c1b",
+    "automatic-qualified-comparison.response.json": "4354af2f26100cc70b83d9efb0cbb4d30277db93192874a8c4cdc65f3dc2e8db",
+    "automatic-qualified-comparison.response.pb": "e5f2a8d28c8e0bcf1ffcd358cf26251d76325c3e33fb8689e55992287cfa3b16",
+    "automatic-retired-settled.request.pb": "9401a6817b9d704ed9e044abe79f97805235a0fa19b11872ef31de22d935c8de",
+    "automatic-retired-settled.response.json": "d212a406a92c9b1f7543711a1de63c679896e10a30cdf90e8233df43465babf7",
+    "automatic-retired-settled.response.pb": "153fb5abb34709ec51115ebc9cede911dfb5991644191c5342c6190c7c510334",
+    "automatic-returned-original-still-retired.request.pb": "9a2d3b831b104cacec238312067f9f112b626bed662f162720e28b38cdf7289c",
+    "automatic-returned-original-still-retired.response.json": "253d851263afc855d77120df942bc806308ef40375a7680ff93483eaf16eb5b1",
+    "automatic-returned-original-still-retired.response.pb": "3719f0343644038e9cebc12e3d25962aadef1b281b20123b6d642f0a2b0e5e7a"
+  },
+  "original_trial": {
+    "IdentitySHA256": "sha256:86f6f3a475ad4144066377b8b8170c3c08cb9d9f02d50177c80c5aca6afe3d8f",
+    "BaselineIdentity": "rn1:94271058089e45928cde2fe8e1346a4b/rn1:571692615b374b1d8cf9171431bb388f",
+    "CandidateIdentity": "rn1:94271058089e45928cde2fe8e1346a4b/rn1:78e3a72075774de9ba497c8c833addf7",
+    "IssuedAtUnixMS": 1790856563070,
+    "ValidUntilUnixMS": 1790856623070,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "proof_scope": "host actual scoped sockets/TUN lifecycle fixture; requested address not proven origin; not Android/direction matrix/ordinary review continuation/20 paired causal effect",
+  "schema_fingerprint": "sha256:05c3baff325aa3e80c03fba55d24a5dc862504180290a46123d29d0fc3654f8f"
+}

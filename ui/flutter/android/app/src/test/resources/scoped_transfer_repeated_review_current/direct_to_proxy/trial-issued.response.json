@@ -1,0 +1,223 @@
+{
+  "protocol_version":  1,
+  "schema_fingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "request_id":  "scoped-repeated-trial-issued",
+  "completed_unix_ms":  "1791367317764",
+  "execute":  {
+    "read_runtime_enhancement_target_cache":  {
+      "profile_id":  "profile_fff0929c79e4aa6dc5bdf90f77aa3138",
+      "source_state_version":  {
+        "lineage":  "s1:ea3ab1da7c32a22616c7596ad429f657",
+        "generation":  "42"
+      },
+      "cache_revision":  "sha256:d7ecf491dda588c1b8527d29916ec671013a396fd25c0ce9e1f0b859fc276a74",
+      "entries":  [
+        {
+          "id":  "sha256:5f1bc5d183e287b2e6e96239e6175f7dd72933ffc3db9ed6dcfa8a269dfe0947",
+          "record_id":  "egr1:62d4829fa3cab61ffc6aa9e78256b19e",
+          "target":  {
+            "kind":  "domain",
+            "value":  "download.example",
+            "port":  443,
+            "protocol":  "tcp",
+            "family":  "any"
+          },
+          "observed_at_unix_ms":  "1791367317758",
+          "valid_until_unix_ms":  "1791367617757",
+          "paths":  [
+            {
+              "path":  {
+                "type":  "direct",
+                "graph_generation":  "12181980707702628129"
+              },
+              "level":  "bidirectional",
+              "summary":  {
+                "state":  "available",
+                "success_count":  14,
+                "confidence_bps":  8500,
+                "last_observed_unix_ms":  "1791367317757",
+                "valid_until_unix_ms":  "1791367323270"
+              },
+              "retained_event_count":  14,
+              "identity_kind":  "scoped_branch",
+              "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+            },
+            {
+              "path":  {
+                "type":  "direct",
+                "graph_generation":  "12181980707702628129"
+              },
+              "level":  "dial",
+              "summary":  {
+                "state":  "available",
+                "success_count":  1,
+                "unknown_count":  1,
+                "confidence_bps":  10000,
+                "latency_p50_ms":  1,
+                "last_observed_unix_ms":  "1791367309601",
+                "valid_until_unix_ms":  "1791367323270"
+              },
+              "retained_event_count":  2,
+              "identity_kind":  "scoped_branch",
+              "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+            }
+          ],
+          "source":  {
+            "configuration_revision":  "sha256:4edf1d86508b476a95957863af8fc1230aaab34864cdf628bf5aef4eb3e23a01",
+            "catalog_identity_sha256":  "sha256:360eb6620bde5e708e418e8e173f2f1297191874f58e74cc5d4c068bd5a55438",
+            "record_sha256":  "sha256:dc9b795cdc17b7e75895aa486c3044fb5502153ab86e2ecabbf56084fe4c3619",
+            "scope_sha256":  "sha256:9c5695f0dc632ea27293afde03a3abc13c655218cdf24bd2b72b27c8e1304f85",
+            "rule_space":  "main",
+            "rule_fingerprint":  "sha256:edefd694926daf44312cba4e360135bf3a1985c768a3c5ef56d63ff6ca5b2a0e",
+            "original_adapter":  "DIRECT",
+            "network_context_id":  "network:7694b57df3b73b8fe94b8c3942999fd9",
+            "dns_context_id":  "dns-network-v1:7:3:dns:2",
+            "publication":  {
+              "owner_epoch":  "rm1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1",
+              "artifact_sha256":  "sha256:7d8eac8dc813c29dc76bd6f80b5e9ed1b5cf7df44e7ef1f5d34c76074f192b7f",
+              "native_epoch":  "11",
+              "rule_revision":  "sha256:c8928be5bffa04526852bf74b1613f1fd8bdbeb70ad38be9735eee2b4e2160a8",
+              "proxy_revision":  "sha256:754e20551add152009b70b617d2da302f22628dbe378263e0138a547e3e16376"
+            }
+          },
+          "transfer":  {
+            "state":  "trial_issued",
+            "created_at_unix_ms":  "1791367296291",
+            "valid_until_unix_ms":  "1791367596291",
+            "historical_only":  true,
+            "paths":  [
+              {
+                "identity_kind":  "scoped_branch",
+                "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+                "direction":  "direct",
+                "sample_count":  3,
+                "lower_bytes_per_second":  "136909",
+                "upper_bytes_per_second":  "136942",
+                "first_observed_unix_ms":  "1791367296291",
+                "last_observed_unix_ms":  "1791367312613",
+                "min_sample_duration_ms":  "3011",
+                "max_sample_duration_ms":  "3012",
+                "consistent_identity":  true,
+                "adapter_chain":  [
+                  "DIRECT"
+                ],
+                "requested_address":  "198.51.100.10"
+              }
+            ],
+            "trial":  {
+              "identity_sha256":  "sha256:0241a6f474cf15a58ef03a1421c4de0cc46363926ca47afa19dd5a3d99ff4522",
+              "decision_trial_identity_sha256":  "sha256:d7abfd2badde36202fcd63956babdf9723635d94b1218a2216c555191d48d549",
+              "baseline_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+              "candidate_identity":  "rn1:8bb92f6df9314dacb9579155fff1135e/rn1:9c8e1b2e9de348248f6695c0a9ae86df",
+              "issued_at_unix_ms":  "1791367312613",
+              "valid_until_unix_ms":  "1791367372613",
+              "max_new_connections":  3,
+              "max_concurrent_connections":  1,
+              "dial_timeout_ms":  1000
+            },
+            "current":  {
+              "source_current":  true,
+              "permission_current":  true,
+              "receipt_custody_current":  true,
+              "observed_at_unix_ms":  "1791367317762"
+            },
+            "adoptions":  [
+              {
+                "attempt_id":  "native-scoped-tcp-v1:1",
+                "stage":  "adapter_return",
+                "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+                "observed_at_unix_ms":  "1791367293275",
+                "selection":  {
+                  "rank_basis":  "original_rule_preferred",
+                  "actual_attempt_lane":  "rank_selected",
+                  "selected_candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+                },
+                "adapter_chain":  [
+                  "DIRECT"
+                ]
+              },
+              {
+                "attempt_id":  "native-scoped-tcp-v1:2",
+                "stage":  "transport_closed",
+                "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+                "observed_at_unix_ms":  "1791367301436",
+                "selection":  {
+                  "rank_basis":  "highest_weighted_score",
+                  "actual_attempt_lane":  "rank_selected",
+                  "selected_candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+                },
+                "adapter_chain":  [
+                  "DIRECT"
+                ],
+                "upload_bytes":  "1714",
+                "download_bytes":  "1085109"
+              },
+              {
+                "attempt_id":  "native-scoped-tcp-v1:3",
+                "stage":  "transport_closed",
+                "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+                "observed_at_unix_ms":  "1791367309597",
+                "selection":  {
+                  "rank_basis":  "transfer_baseline_collecting",
+                  "actual_attempt_lane":  "rank_selected",
+                  "selected_candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+                },
+                "adapter_chain":  [
+                  "DIRECT"
+                ],
+                "upload_bytes":  "1714",
+                "download_bytes":  "1085110"
+              },
+              {
+                "attempt_id":  "native-scoped-tcp-v1:4",
+                "stage":  "transport_closed",
+                "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+                "observed_at_unix_ms":  "1791367317757",
+                "selection":  {
+                  "rank_basis":  "transfer_baseline_collecting",
+                  "actual_attempt_lane":  "rank_selected",
+                  "selected_candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311"
+                },
+                "adapter_chain":  [
+                  "DIRECT"
+                ],
+                "upload_bytes":  "1714",
+                "download_bytes":  "1085109"
+              }
+            ]
+          },
+          "response_start_priors":  [
+            {
+              "identity_kind":  "scoped_branch",
+              "candidate_identity":  "rn1:f82c014ce2394b0dba75c10406c15311/rn1:f82c014ce2394b0dba75c10406c15311",
+              "measurement_kind":  "dial_to_first_down",
+              "sample_count":  3,
+              "waiting_p50_ms":  1,
+              "first_observed_unix_ms":  "1791367293279",
+              "last_observed_unix_ms":  "1791367309601",
+              "valid_until_unix_ms":  "1791367323270",
+              "state":  "waiting_prior_current",
+              "source_current":  true,
+              "permission_current":  true,
+              "eligible_for_rank":  true
+            }
+          ],
+          "datagram_attempt_limit":  16
+        }
+      ],
+      "total_entries":  1,
+      "next_offset":  1,
+      "read_revision":  "sha256:a72c0252d6683d739f0df3d88d6fa4923f1e0fa3d8c7269cde24008a424b9e11",
+      "snapshot_id":  "recps1_1JPm0Pp_LObTCaqwpDRIJyFcPX8i1Rdg",
+      "snapshot_unix_ms":  "1791367317762",
+      "complete":  true,
+      "selected_target":  {
+        "kind":  "domain",
+        "value":  "download.example",
+        "port":  443,
+        "protocol":  "tcp",
+        "family":  "any"
+      }
+    }
+  }
+}

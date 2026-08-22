@@ -131,4 +131,24 @@ public interface BuildRoutePlanSnapshotResponseOrBuilder extends
    * @return The networkGeneration.
    */
   long getNetworkGeneration();
+
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The configurationRevision.
+   */
+  java.lang.String getConfigurationRevision();
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The bytes for configurationRevision.
+   */
+  com.google.protobuf.ByteString
+      getConfigurationRevisionBytes();
 }

@@ -33,6 +33,10 @@ internal data class AndroidControlV1ReadProviders(
     val uiTelemetryOperations: AndroidControlV1UiTelemetryOperations? = null,
     val pathProbeOperations: AndroidControlV1PathProbeOperations? = null,
     val activityRequestOperations: AndroidControlV1ActivityRequestOperations? = null,
+    val dnsRecoveryOperations: AndroidControlV1DNSRecoveryOperations? = null,
+    val targetVerificationOperations: AndroidControlV1TargetVerificationOperations? = null,
+    val targetOperationIntents: AndroidControlV1TargetOperationIntentOperations? = null,
+    val dailyUseOperations: AndroidControlV1DailyUseOperations? = null,
     val platformState: AndroidControlV1PlatformStateProviderBundle? = null,
 ) {
     val platformStateEnabled: Boolean
@@ -80,6 +84,14 @@ internal object AndroidControlV1ReadMapper {
                 "UI language tag is missing or invalid",
             )
         }
+        val checkpointKey = "profile_introduction_sha256"
+        val checkpoint = if (source[checkpointKey] == null) "" else source.string(checkpointKey)
+        if (!AndroidPlatformPreferences.validProfileIntroductionSha256(checkpoint)) {
+            throw AndroidControlV1ProviderDataException(
+                "load_ui_preferences.preferences.$checkpointKey",
+                "Profile introduction fingerprint is invalid",
+            )
+        }
         return LoadUiPreferencesResponse.newBuilder()
             .setPreferences(
                 UiPreferences.newBuilder()
@@ -88,7 +100,10 @@ internal object AndroidControlV1ReadMapper {
                     .setGeneration(source.optionalUnsignedLong("generation") ?: 0L)
                     .setQuickSettingsHintAcknowledged(
                         source.optionalBoolean("quick_settings_hint_acknowledged") ?: false,
-                    ),
+                    )
+                    .apply {
+                        if (checkpoint.isNotEmpty()) setProfileIntroductionSha256(checkpoint)
+                    },
             )
             .build()
     }

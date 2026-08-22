@@ -22,6 +22,7 @@ public  final class AdaptiveRoutePlanStatus extends
     profileContentSha256_ = "";
     canonicalPolicySha256_ = "";
     networkContextId_ = "";
+    catalogIdentitySha256_ = "";
   }
   private int bitField0_;
   public static final int INSTALLED_FIELD_NUMBER = 1;
@@ -686,6 +687,247 @@ public  final class AdaptiveRoutePlanStatus extends
   private void clearReason() {
     
     reason_ = 0;
+  }
+
+  public static final int DEFAULT_ENTRY_ABSENT_FIELD_NUMBER = 19;
+  private boolean defaultEntryAbsent_;
+  /**
+   * <pre>
+   * A catalog-only snapshot selects per actual rule; it has no global primary.
+   * </pre>
+   *
+   * <code>bool default_entry_absent = 19;</code>
+   * @return The defaultEntryAbsent.
+   */
+  @java.lang.Override
+  public boolean getDefaultEntryAbsent() {
+    return defaultEntryAbsent_;
+  }
+  /**
+   * <pre>
+   * A catalog-only snapshot selects per actual rule; it has no global primary.
+   * </pre>
+   *
+   * <code>bool default_entry_absent = 19;</code>
+   * @param value The defaultEntryAbsent to set.
+   */
+  private void setDefaultEntryAbsent(boolean value) {
+    
+    defaultEntryAbsent_ = value;
+  }
+  /**
+   * <pre>
+   * A catalog-only snapshot selects per actual rule; it has no global primary.
+   * </pre>
+   *
+   * <code>bool default_entry_absent = 19;</code>
+   */
+  private void clearDefaultEntryAbsent() {
+    
+    defaultEntryAbsent_ = false;
+  }
+
+  public static final int CATALOG_IDENTITY_SHA256_FIELD_NUMBER = 20;
+  private java.lang.String catalogIdentitySha256_;
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @return The catalogIdentitySha256.
+   */
+  @java.lang.Override
+  public java.lang.String getCatalogIdentitySha256() {
+    return catalogIdentitySha256_;
+  }
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @return The bytes for catalogIdentitySha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCatalogIdentitySha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(catalogIdentitySha256_);
+  }
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @param value The catalogIdentitySha256 to set.
+   */
+  private void setCatalogIdentitySha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    catalogIdentitySha256_ = value;
+  }
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   */
+  private void clearCatalogIdentitySha256() {
+    
+    catalogIdentitySha256_ = getDefaultInstance().getCatalogIdentitySha256();
+  }
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @param value The bytes for catalogIdentitySha256 to set.
+   */
+  private void setCatalogIdentitySha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    catalogIdentitySha256_ = value.toStringUtf8();
+    
+  }
+
+  public static final int TEMPLATE_COUNT_FIELD_NUMBER = 21;
+  private int templateCount_;
+  /**
+   * <code>uint32 template_count = 21;</code>
+   * @return The templateCount.
+   */
+  @java.lang.Override
+  public int getTemplateCount() {
+    return templateCount_;
+  }
+  /**
+   * <code>uint32 template_count = 21;</code>
+   * @param value The templateCount to set.
+   */
+  private void setTemplateCount(int value) {
+    
+    templateCount_ = value;
+  }
+  /**
+   * <code>uint32 template_count = 21;</code>
+   */
+  private void clearTemplateCount() {
+    
+    templateCount_ = 0;
+  }
+
+  public static final int TARGET_PLAN_COUNT_FIELD_NUMBER = 22;
+  private int targetPlanCount_;
+  /**
+   * <code>uint32 target_plan_count = 22;</code>
+   * @return The targetPlanCount.
+   */
+  @java.lang.Override
+  public int getTargetPlanCount() {
+    return targetPlanCount_;
+  }
+  /**
+   * <code>uint32 target_plan_count = 22;</code>
+   * @param value The targetPlanCount to set.
+   */
+  private void setTargetPlanCount(int value) {
+    
+    targetPlanCount_ = value;
+  }
+  /**
+   * <code>uint32 target_plan_count = 22;</code>
+   */
+  private void clearTargetPlanCount() {
+    
+    targetPlanCount_ = 0;
+  }
+
+  public static final int OVERLAY_PLAN_COUNT_FIELD_NUMBER = 23;
+  private int overlayPlanCount_;
+  /**
+   * <code>uint32 overlay_plan_count = 23;</code>
+   * @return The overlayPlanCount.
+   */
+  @java.lang.Override
+  public int getOverlayPlanCount() {
+    return overlayPlanCount_;
+  }
+  /**
+   * <code>uint32 overlay_plan_count = 23;</code>
+   * @param value The overlayPlanCount to set.
+   */
+  private void setOverlayPlanCount(int value) {
+    
+    overlayPlanCount_ = value;
+  }
+  /**
+   * <code>uint32 overlay_plan_count = 23;</code>
+   */
+  private void clearOverlayPlanCount() {
+    
+    overlayPlanCount_ = 0;
+  }
+
+  public static final int TEMPORARY_PLAN_COUNT_FIELD_NUMBER = 24;
+  private int temporaryPlanCount_;
+  /**
+   * <code>uint32 temporary_plan_count = 24;</code>
+   * @return The temporaryPlanCount.
+   */
+  @java.lang.Override
+  public int getTemporaryPlanCount() {
+    return temporaryPlanCount_;
+  }
+  /**
+   * <code>uint32 temporary_plan_count = 24;</code>
+   * @param value The temporaryPlanCount to set.
+   */
+  private void setTemporaryPlanCount(int value) {
+    
+    temporaryPlanCount_ = value;
+  }
+  /**
+   * <code>uint32 temporary_plan_count = 24;</code>
+   */
+  private void clearTemporaryPlanCount() {
+    
+    temporaryPlanCount_ = 0;
+  }
+
+  public static final int PERSISTENT_PLAN_COUNT_FIELD_NUMBER = 25;
+  private int persistentPlanCount_;
+  /**
+   * <code>uint32 persistent_plan_count = 25;</code>
+   * @return The persistentPlanCount.
+   */
+  @java.lang.Override
+  public int getPersistentPlanCount() {
+    return persistentPlanCount_;
+  }
+  /**
+   * <code>uint32 persistent_plan_count = 25;</code>
+   * @param value The persistentPlanCount to set.
+   */
+  private void setPersistentPlanCount(int value) {
+    
+    persistentPlanCount_ = value;
+  }
+  /**
+   * <code>uint32 persistent_plan_count = 25;</code>
+   */
+  private void clearPersistentPlanCount() {
+    
+    persistentPlanCount_ = 0;
+  }
+
+  public static final int FIXED_OPERATION_COUNT_FIELD_NUMBER = 26;
+  private int fixedOperationCount_;
+  /**
+   * <code>uint32 fixed_operation_count = 26;</code>
+   * @return The fixedOperationCount.
+   */
+  @java.lang.Override
+  public int getFixedOperationCount() {
+    return fixedOperationCount_;
+  }
+  /**
+   * <code>uint32 fixed_operation_count = 26;</code>
+   * @param value The fixedOperationCount to set.
+   */
+  private void setFixedOperationCount(int value) {
+    
+    fixedOperationCount_ = value;
+  }
+  /**
+   * <code>uint32 fixed_operation_count = 26;</code>
+   */
+  private void clearFixedOperationCount() {
+    
+    fixedOperationCount_ = 0;
   }
 
   public static app.netpilot.contract.v1.AdaptiveRoutePlanStatus parseFrom(
@@ -1495,6 +1737,263 @@ public  final class AdaptiveRoutePlanStatus extends
       return this;
     }
 
+    /**
+     * <pre>
+     * A catalog-only snapshot selects per actual rule; it has no global primary.
+     * </pre>
+     *
+     * <code>bool default_entry_absent = 19;</code>
+     * @return The defaultEntryAbsent.
+     */
+    @java.lang.Override
+    public boolean getDefaultEntryAbsent() {
+      return instance.getDefaultEntryAbsent();
+    }
+    /**
+     * <pre>
+     * A catalog-only snapshot selects per actual rule; it has no global primary.
+     * </pre>
+     *
+     * <code>bool default_entry_absent = 19;</code>
+     * @param value The defaultEntryAbsent to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDefaultEntryAbsent(boolean value) {
+      copyOnWrite();
+      instance.setDefaultEntryAbsent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * A catalog-only snapshot selects per actual rule; it has no global primary.
+     * </pre>
+     *
+     * <code>bool default_entry_absent = 19;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDefaultEntryAbsent() {
+      copyOnWrite();
+      instance.clearDefaultEntryAbsent();
+      return this;
+    }
+
+    /**
+     * <code>string catalog_identity_sha256 = 20;</code>
+     * @return The catalogIdentitySha256.
+     */
+    @java.lang.Override
+    public java.lang.String getCatalogIdentitySha256() {
+      return instance.getCatalogIdentitySha256();
+    }
+    /**
+     * <code>string catalog_identity_sha256 = 20;</code>
+     * @return The bytes for catalogIdentitySha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getCatalogIdentitySha256Bytes() {
+      return instance.getCatalogIdentitySha256Bytes();
+    }
+    /**
+     * <code>string catalog_identity_sha256 = 20;</code>
+     * @param value The catalogIdentitySha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCatalogIdentitySha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setCatalogIdentitySha256(value);
+      return this;
+    }
+    /**
+     * <code>string catalog_identity_sha256 = 20;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCatalogIdentitySha256() {
+      copyOnWrite();
+      instance.clearCatalogIdentitySha256();
+      return this;
+    }
+    /**
+     * <code>string catalog_identity_sha256 = 20;</code>
+     * @param value The bytes for catalogIdentitySha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCatalogIdentitySha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setCatalogIdentitySha256Bytes(value);
+      return this;
+    }
+
+    /**
+     * <code>uint32 template_count = 21;</code>
+     * @return The templateCount.
+     */
+    @java.lang.Override
+    public int getTemplateCount() {
+      return instance.getTemplateCount();
+    }
+    /**
+     * <code>uint32 template_count = 21;</code>
+     * @param value The templateCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTemplateCount(int value) {
+      copyOnWrite();
+      instance.setTemplateCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 template_count = 21;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTemplateCount() {
+      copyOnWrite();
+      instance.clearTemplateCount();
+      return this;
+    }
+
+    /**
+     * <code>uint32 target_plan_count = 22;</code>
+     * @return The targetPlanCount.
+     */
+    @java.lang.Override
+    public int getTargetPlanCount() {
+      return instance.getTargetPlanCount();
+    }
+    /**
+     * <code>uint32 target_plan_count = 22;</code>
+     * @param value The targetPlanCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetPlanCount(int value) {
+      copyOnWrite();
+      instance.setTargetPlanCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 target_plan_count = 22;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTargetPlanCount() {
+      copyOnWrite();
+      instance.clearTargetPlanCount();
+      return this;
+    }
+
+    /**
+     * <code>uint32 overlay_plan_count = 23;</code>
+     * @return The overlayPlanCount.
+     */
+    @java.lang.Override
+    public int getOverlayPlanCount() {
+      return instance.getOverlayPlanCount();
+    }
+    /**
+     * <code>uint32 overlay_plan_count = 23;</code>
+     * @param value The overlayPlanCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOverlayPlanCount(int value) {
+      copyOnWrite();
+      instance.setOverlayPlanCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 overlay_plan_count = 23;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOverlayPlanCount() {
+      copyOnWrite();
+      instance.clearOverlayPlanCount();
+      return this;
+    }
+
+    /**
+     * <code>uint32 temporary_plan_count = 24;</code>
+     * @return The temporaryPlanCount.
+     */
+    @java.lang.Override
+    public int getTemporaryPlanCount() {
+      return instance.getTemporaryPlanCount();
+    }
+    /**
+     * <code>uint32 temporary_plan_count = 24;</code>
+     * @param value The temporaryPlanCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTemporaryPlanCount(int value) {
+      copyOnWrite();
+      instance.setTemporaryPlanCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 temporary_plan_count = 24;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTemporaryPlanCount() {
+      copyOnWrite();
+      instance.clearTemporaryPlanCount();
+      return this;
+    }
+
+    /**
+     * <code>uint32 persistent_plan_count = 25;</code>
+     * @return The persistentPlanCount.
+     */
+    @java.lang.Override
+    public int getPersistentPlanCount() {
+      return instance.getPersistentPlanCount();
+    }
+    /**
+     * <code>uint32 persistent_plan_count = 25;</code>
+     * @param value The persistentPlanCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPersistentPlanCount(int value) {
+      copyOnWrite();
+      instance.setPersistentPlanCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 persistent_plan_count = 25;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPersistentPlanCount() {
+      copyOnWrite();
+      instance.clearPersistentPlanCount();
+      return this;
+    }
+
+    /**
+     * <code>uint32 fixed_operation_count = 26;</code>
+     * @return The fixedOperationCount.
+     */
+    @java.lang.Override
+    public int getFixedOperationCount() {
+      return instance.getFixedOperationCount();
+    }
+    /**
+     * <code>uint32 fixed_operation_count = 26;</code>
+     * @param value The fixedOperationCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFixedOperationCount(int value) {
+      copyOnWrite();
+      instance.setFixedOperationCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 fixed_operation_count = 26;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearFixedOperationCount() {
+      copyOnWrite();
+      instance.clearFixedOperationCount();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.AdaptiveRoutePlanStatus)
   }
   @java.lang.Override
@@ -1530,11 +2029,21 @@ public  final class AdaptiveRoutePlanStatus extends
             "constraintSource_",
             "enforcementMode_",
             "reason_",
+            "defaultEntryAbsent_",
+            "catalogIdentitySha256_",
+            "templateCount_",
+            "targetPlanCount_",
+            "overlayPlanCount_",
+            "temporaryPlanCount_",
+            "persistentPlanCount_",
+            "fixedOperationCount_",
           };
           java.lang.String info =
-              "\u0000\u0012\u0000\u0001\u0001\u0012\u0012\u0000\u0000\u0000\u0001\u1007\u0000\u0002" +
+              "\u0000\u001a\u0000\u0001\u0001\u001a\u001a\u0000\u0000\u0000\u0001\u1007\u0000\u0002" +
               "\u0208\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0003\u0007\u000b\b\u000b\t\t\n" +
-              "\t\u000b\u000b\f\u0002\r\u000b\u000e\u000b\u000f\f\u0010\f\u0011\f\u0012\f";
+              "\t\u000b\u000b\f\u0002\r\u000b\u000e\u000b\u000f\f\u0010\f\u0011\f\u0012\f\u0013" +
+              "\u0007\u0014\u0208\u0015\u000b\u0016\u000b\u0017\u000b\u0018\u000b\u0019\u000b\u001a" +
+              "\u000b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

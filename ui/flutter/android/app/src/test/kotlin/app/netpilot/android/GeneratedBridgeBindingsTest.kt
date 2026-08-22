@@ -1,5 +1,7 @@
 package app.netpilot.android
 
+import java.io.File
+import java.security.MessageDigest
 import app.netpilot.contract.v1.CancelRequest
 import app.netpilot.contract.v1.ExecuteRequest
 import app.netpilot.contract.v1.ExecuteResponse
@@ -28,8 +30,11 @@ import org.junit.Test
 class GeneratedBridgeBindingsTest {
     @Test
     fun `Java lite bindings preserve fingerprint optional enum and oneof semantics`() {
-        val expectedFingerprint =
-            "sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f"
+        val descriptor = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
+            .map { File(it, "contracts/netpilot/v1/schema.pb") }.firstOrNull(File::isFile)
+            ?: error("shared protobuf descriptor is unavailable")
+        val expectedFingerprint = "sha256:" + MessageDigest.getInstance("SHA-256").digest(descriptor.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertEquals(expectedFingerprint, SchemaMetadata.SCHEMA_FINGERPRINT)
         assertEquals(1, SchemaMetadata.PROTOCOL_VERSION)
         val absentSave = SaveProfileRequest.getDefaultInstance()

@@ -1,0 +1,50 @@
+{
+  "completedUnixMs": "1710000000001",
+  "execute": {
+    "previewEnhancementGrant": {
+      "review": {
+        "collectionRevision": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "configurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "originalGroup": {
+          "effectiveMemberCount": 2,
+          "kind": "Selector",
+          "name": "AUTO",
+          "rawSelected": "DIRECT",
+          "selectionMode": "selector"
+        },
+        "permissions": {
+          "activeProbe": false,
+          "directToProxy": false,
+          "hedge": false,
+          "proxyToDirect": false,
+          "withinOriginalGroup": true
+        },
+        "profileId": "profile_fixture",
+        "reviewId": "egrp1:22222222222222222222222222222222",
+        "reviewSha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "scope": {
+          "rule": {
+            "bindingOrdinal": 2,
+            "kind": "Match",
+            "originalAdapter": "AUTO",
+            "originalAdapterSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalAdapterType": "group",
+            "originalGroup": {
+              "memberSetSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "name": "AUTO",
+              "semanticSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "ruleFingerprint": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ruleSpace": "main"
+          }
+        },
+        "scopeSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "slotRevision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "validUntilUnixMs": "1710000030000"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-158",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

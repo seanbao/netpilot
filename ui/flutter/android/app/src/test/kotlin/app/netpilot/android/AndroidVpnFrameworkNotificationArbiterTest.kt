@@ -6,6 +6,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -313,6 +316,109 @@ class AndroidVpnFrameworkNotificationArbiterTest {
             ),
         )
         assertEquals(fresh, published.last())
+    }
+
+    @Test
+    fun `actual bootstrap factory failure is reported before publication and releases acknowledgement fence`() {
+        for (failure in listOf(SecurityException("channel denied"), IllegalStateException("notification unavailable"))) {
+            val arbiter = AndroidVpnFrameworkNotificationArbiter<Publication>()
+            val failures = mutableListOf<Throwable>()
+            val published = mutableListOf<Publication>()
+            var scheduled = 0
+            val acknowledged = arbiter.acknowledge(
+                createBootstrap = { throw failure },
+                publish = { published += it; true },
+                scheduleStabilization = { scheduled += 1; true },
+                onBootstrapFailure = failures::add,
+            )
+
+            assertFalse(acknowledged)
+            assertEquals(1, failures.size)
+            assertSame(failure, failures.single())
+            assertTrue(published.isEmpty())
+            assertEquals(0, scheduled)
+            assertNull(forgetWithDeadline(arbiter))
+
+            val fresh = Publication("fresh-after-failed-factory")
+            assertTrue(arbiter.acknowledge(
+                createBootstrap = { fresh },
+                publish = { published += it; true },
+                scheduleStabilization = { false },
+                onBootstrapFailure = { error("successful factory cannot report failure") },
+            ))
+            assertEquals(listOf(fresh), published)
+            assertSame(fresh, forgetWithDeadline(arbiter))
+        }
+    }
+
+    @Test
+    fun `durable publication installed during failing bootstrap is retained for the next acknowledgement`() {
+        val arbiter = AndroidVpnFrameworkNotificationArbiter<Publication>()
+        val durable = Publication("durable-during-bootstrap")
+        val failure = SecurityException("bootstrap channel denied")
+        var reported: Throwable? = null
+        var published = 0
+        assertFalse(arbiter.acknowledge(
+            createBootstrap = {
+                // Exact writer-before-factory-failure ordering; this public
+                // atomic publication must survive the failed acknowledgement.
+                arbiter.prepareForPublication(durable)
+                throw failure
+            },
+            publish = { published += 1; true },
+            scheduleStabilization = { error("failed factory cannot schedule replay") },
+            onBootstrapFailure = { reported = it },
+        ))
+        assertSame(failure, reported)
+        assertEquals(0, published)
+
+        val values = mutableListOf<Publication>()
+        assertTrue(arbiter.acknowledge(
+            createBootstrap = { error("retained durable value must suppress factory") },
+            publish = { values += it; true },
+            scheduleStabilization = { false },
+            onBootstrapFailure = { error("existing durable value cannot fail its suppressed factory") },
+        ))
+        assertEquals(listOf(durable), values)
+        assertSame(durable, forgetWithDeadline(arbiter))
+    }
+
+    @Test
+    fun `publication and later stabilization failures are not relabeled as bootstrap failure`() {
+        for (duringPublish in listOf(true, false)) {
+            val arbiter = AndroidVpnFrameworkNotificationArbiter<Publication>()
+            val failure = IllegalStateException("failure after entering publication")
+            var bootstrapFailures = 0
+            var publishCalls = 0
+            val escaped = assertThrows(IllegalStateException::class.java) {
+                arbiter.acknowledge(
+                    createBootstrap = { Publication("bootstrap") },
+                    publish = {
+                        publishCalls += 1
+                        if (duringPublish) throw failure
+                        arbiter.prepareForPublication(Publication("durable-$publishCalls"))
+                        true
+                    },
+                    scheduleStabilization = { throw failure },
+                    onBootstrapFailure = { bootstrapFailures += 1 },
+                )
+            }
+            assertSame(failure, escaped)
+            assertEquals(0, bootstrapFailures)
+            assertEquals(if (duringPublish) 1 else 2, publishCalls)
+            assertTrue(forgetWithDeadline(arbiter) != null)
+        }
+    }
+
+    private fun forgetWithDeadline(arbiter: AndroidVpnFrameworkNotificationArbiter<Publication>): Publication? {
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "notification-ack-fence-test").apply { isDaemon = true }
+        }
+        return try {
+            executor.submit<Publication?> { arbiter.forgetLatest() }.get(1, TimeUnit.SECONDS)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     private data class Publication(val name: String)

@@ -83,10 +83,12 @@ internal class MihomoRuntimeCommandClientConnection(
 internal class MihomoConnectionSnapshotDiffer(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val activeHeartbeatIntervalMs: Long = ACTIVE_HEARTBEAT_INTERVAL_MS,
+    private val parseTimestamp: (String, Long) -> Long = MihomoConnectionTimestampCache()::parse,
 ) {
     private var active = emptyMap<String, RuntimeConnectionSnapshot>()
     private var retainedClosedIDs = emptySet<String>()
     private val lastEmittedAtByID = mutableMapOf<String, Long>()
+    private val lastEmittedTransferSequenceByID = mutableMapOf<String, Long>()
 
     init {
         require(activeHeartbeatIntervalMs > 0L) {
@@ -96,7 +98,7 @@ internal class MihomoConnectionSnapshotDiffer(
 
     fun accept(json: String): List<RuntimeConnectionSnapshot> {
         val now = nowMs().coerceAtLeast(1L)
-        val parsed = parseMihomoConnections(json, now)
+        val parsed = parseMihomoConnections(json, now, parseTimestamp)
         val current = parsed
             .asSequence()
             .filterNot(RuntimeConnectionSnapshot::closed)
@@ -115,13 +117,27 @@ internal class MihomoConnectionSnapshotDiffer(
             val heartbeatDue = lastEmittedAt != null && (
                 now < lastEmittedAt || now - lastEmittedAt >= activeHeartbeatIntervalMs
                 )
+            val sequence = snapshot.transferWindows.lastOrNull()?.sequence
+            val lastSequence = lastEmittedTransferSequenceByID[id] ?: 0L
+            // The native ring retains eight one-second windows. Waiting for the
+            // ordinary ten-second heartbeat can evict an idle trial's evidence.
+            // Flush four new windows together during its bounded lifetime; do
+            // not add polls, probes, or per-second full telemetry for idle flows.
+            val trialProgressDue = snapshot.routeTransferTrialIdentitySHA256.isNotEmpty() &&
+                snapshot.routeAttemptBinding != null && snapshot.routeAttemptBindingIssue.isEmpty() &&
+                snapshot.transferWindowIssue.isEmpty() && now >= snapshot.createdAt &&
+                now - snapshot.createdAt < MAX_TRIAL_PROGRESS_AGE_MS && sequence != null &&
+                sequence >= lastSequence && sequence - lastSequence >= TRIAL_PROGRESS_WINDOW_BATCH
             if (
                 previous == null ||
-                previous != snapshot.copy(state = previous.state) ||
-                heartbeatDue
+                // Idle sampling alone must not turn the existing heartbeat into
+                // a per-second full Core/report refresh. Byte changes still emit.
+                previous != snapshot.copy(state = previous.state, transferWindows = previous.transferWindows) ||
+                heartbeatDue || trialProgressDue
             ) {
                 events += snapshot.copy(state = state, closed = false, closedAt = 0L)
                 lastEmittedAtByID[id] = now
+                lastEmittedTransferSequenceByID[id] = sequence ?: 0L
             }
         }
         retainedClosed.toSortedMap().forEach { (id, snapshot) ->
@@ -129,11 +145,13 @@ internal class MihomoConnectionSnapshotDiffer(
                 events += snapshot.copy(state = "closed", closed = true)
             }
             lastEmittedAtByID.remove(id)
+            lastEmittedTransferSequenceByID.remove(id)
         }
         active.toSortedMap().forEach { (id, previous) ->
             if (id !in current && id !in retainedClosed) {
                 events += previous.copy(state = "closed", closed = true, closedAt = now)
                 lastEmittedAtByID.remove(id)
+                lastEmittedTransferSequenceByID.remove(id)
             }
         }
         active = current
@@ -143,10 +161,29 @@ internal class MihomoConnectionSnapshotDiffer(
 
     private companion object {
         const val ACTIVE_HEARTBEAT_INTERVAL_MS = 10_000L
+        const val TRIAL_PROGRESS_WINDOW_BATCH = 4L
+        const val MAX_TRIAL_PROGRESS_AGE_MS = 60_000L
     }
 }
 
-internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConnectionSnapshot> {
+/** Logical target evidence; the native dialing Host and destination stay separate. */
+internal fun nativeObservedTargetHost(metadata: JSONObject): String {
+    if (
+        metadata.optString("network") == "tcp" &&
+        metadata.optString("routeTargetHostSource") == "sniffed" &&
+        metadata.optString("routeTargetHostConfidence") == "observed"
+    ) {
+        val sniffHost = (metadata.opt("sniffHost") as? String)?.trim().orEmpty()
+        if (sniffHost.isNotEmpty()) return sniffHost
+    }
+    return metadata.optString("host")
+}
+
+internal fun parseMihomoConnections(
+    json: String,
+    nowMs: Long,
+    parseTimestamp: (String, Long) -> Long = ::parseMihomoTimestamp,
+): List<RuntimeConnectionSnapshot> {
     val root = JSONObject(json)
     val connections = root.optJSONArray("connections") ?: JSONArray()
     return buildList(connections.length()) {
@@ -156,7 +193,8 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
             if (id.isEmpty()) continue
             val metadata = value.optJSONObject("metadata") ?: JSONObject()
             val chain = value.optJSONArray("chains").toStringList()
-            val host = metadata.optString("host").trim().ifBlank {
+            val nativeHost = metadata.optString("host").trim()
+            val host = nativeObservedTargetHost(metadata).trim().ifBlank {
                 metadata.optString("destinationIP").trim()
             }
             // RuntimeObservation.destination is the destination requested by the
@@ -165,7 +203,7 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
             // requested port, which makes both the realtime UI and probe matching
             // attribute traffic to the proxy server instead of the browser target.
             val destination = joinMihomoDestination(
-                metadata.optString("destinationIP").trim().ifBlank { host },
+                metadata.optString("destinationIP").trim().ifBlank { nativeHost },
                 metadata.optString("destinationPort").trim(),
             )
             val destinationPort = metadata.optString("destinationPort").trim()
@@ -179,6 +217,8 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
             val outbound = chain.lastOrNull().orEmpty()
             val closedAtText = value.optString("closedAt").trim()
             val closed = closedAtText.isNotEmpty()
+            val transfer = parseRuntimeTransferWindows(value, closed)
+            val attempt = parseRuntimeRouteAttemptBinding(metadata)
             add(
                 RuntimeConnectionSnapshot(
                     id = id,
@@ -196,8 +236,8 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
                     chain = chain,
                     upload = value.optLong("upload", 0L).coerceAtLeast(0L),
                     download = value.optLong("download", 0L).coerceAtLeast(0L),
-                    createdAt = parseMihomoStart(value.optString("start"), nowMs),
-                    closedAt = if (closed) parseMihomoTimestamp(closedAtText, nowMs) else 0L,
+                    createdAt = parseTimestamp(value.optString("start"), nowMs),
+                    closedAt = if (closed) parseTimestamp(closedAtText, nowMs) else 0L,
                     destinationPort = destinationPort,
                     routeResolutionKind = metadata.optString("routeResolutionKind").trim(),
                     routeResolutionMode = metadata.optString("routeResolutionMode").trim(),
@@ -215,11 +255,21 @@ internal fun parseMihomoConnections(json: String, nowMs: Long): List<RuntimeConn
                     routePlanApplied = metadata.optBoolean("routePlanApplied", false),
                     routePlanHedged = metadata.optBoolean("routePlanHedged", false),
                     network = metadata.optString("network").trim().lowercase(),
+                    transferWindows = transfer.windows,
+                    transferWindowIssue = transfer.issueCode,
+                    routeAttemptBinding = attempt.binding,
+                    routeAttemptBindingIssue = attempt.issueCode,
+                    nativePlanCustody = parseRuntimeNativePlanCustody(metadata, attempt.binding),
+                    routeTransferTrialIdentitySHA256 =
+                        (metadata.opt("routeTransferTrialIdentitySha256") as? String)
+                            ?.takeIf { TRANSFER_TRIAL_IDENTITY_PATTERN.matches(it) }.orEmpty(),
                 ),
             )
         }
     }
 }
+
+private val TRANSFER_TRIAL_IDENTITY_PATTERN = Regex("sha256:[0-9a-f]{64}")
 
 private fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()
@@ -236,18 +286,50 @@ private fun joinMihomoDestination(host: String, port: String): String {
     return if (host.contains(':') && !host.startsWith('[')) "[$host]:$port" else "$host:$port"
 }
 
-private fun parseMihomoStart(value: String, fallbackMs: Long): Long =
-    parseMihomoTimestamp(value, fallbackMs)
+/**
+ * One snapshot poller owns this cache until disconnect; it shares the differ's single-thread scope.
+ * Two timestamps for each of the monitor's 512 tracked connections fit without eviction. Native
+ * bursts can exceed that count, so the capacity is still a hard bound. Failed parses always keep
+ * the current poll's fallback, including after wall-clock changes.
+ */
+internal class MihomoConnectionTimestampCache(
+    private val maxEntries: Int = 1_024,
+    private val parseValidTimestamp: (String) -> Long? = ::parseValidMihomoTimestamp,
+) {
+    private val parsedByTimestamp = LinkedHashMap<String, Long>(16, 0.75f, true)
 
-private fun parseMihomoTimestamp(value: String, fallbackMs: Long): Long {
-    val normalized = value.trim()
-    if (normalized.isBlank()) return fallbackMs
-    val compact = normalized.replace(Regex("(\\.\\d{3})\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)"), "\$1")
-    val patterns = listOf(
-        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
-        "yyyy-MM-dd'T'HH:mm:ssXXX",
-    )
-    for (pattern in patterns) {
+    init {
+        require(maxEntries > 0) { "Mihomo timestamp cache capacity must be positive" }
+    }
+
+    fun parse(value: String, fallbackMs: Long): Long {
+        val normalized = value.trim()
+        if (normalized.isEmpty()) return fallbackMs
+        parsedByTimestamp[normalized]?.let { return it }
+        val parsed = parseValidTimestamp(normalized)?.takeIf { it > 0L } ?: return fallbackMs
+        if (parsedByTimestamp.size >= maxEntries) {
+            val eldest = parsedByTimestamp.entries.iterator()
+            eldest.next()
+            eldest.remove()
+        }
+        parsedByTimestamp[normalized] = parsed
+        return parsed
+    }
+}
+
+private fun parseMihomoTimestamp(value: String, fallbackMs: Long): Long =
+    parseValidMihomoTimestamp(value.trim()) ?: fallbackMs
+
+private val MIHOMO_SUB_MILLISECOND_DIGITS = Regex("(\\.\\d{3})\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)")
+private val MIHOMO_TIMESTAMP_PATTERNS = listOf(
+    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+    "yyyy-MM-dd'T'HH:mm:ssXXX",
+)
+
+private fun parseValidMihomoTimestamp(normalized: String): Long? {
+    if (normalized.isBlank()) return null
+    val compact = normalized.replace(MIHOMO_SUB_MILLISECOND_DIGITS, "\$1")
+    for (pattern in MIHOMO_TIMESTAMP_PATTERNS) {
         val parsed = runCatching {
             SimpleDateFormat(pattern, Locale.ROOT).apply {
                 isLenient = false
@@ -256,5 +338,5 @@ private fun parseMihomoTimestamp(value: String, fallbackMs: Long): Long {
         }.getOrNull()
         if (parsed != null && parsed > 0L) return parsed
     }
-    return fallbackMs
+    return null
 }

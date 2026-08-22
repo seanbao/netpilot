@@ -119,9 +119,16 @@ class UiTelemetrySinkTest {
             delegate.releaseHeartbeat.countDown()
 
             assertTrue(delegate.endCompleted.await(1, TimeUnit.SECONDS))
+            // The delegate latch precedes publication of the lane receipt. A
+            // concurrent retry may join that same completion and return Ended.
+            // Wait through the real receipt before asserting a completed replay.
+            val settled = lane.submitSessionEnd(sessionEnd("s1", 2L, 2_300L))
+            assertTrue(settled.disposition == UiTelemetryDisposition.Ended ||
+                settled.disposition == UiTelemetryDisposition.AlreadyEnded)
+            assertEquals(2L, settled.sequence)
             assertEquals(
                 UiTelemetryDisposition.AlreadyEnded,
-                lane.submitSessionEnd(sessionEnd("s1", 2L, 2_300L)).disposition,
+                lane.submitSessionEnd(sessionEnd("s1", 2L, 2_400L)).disposition,
             )
         } finally {
             delegate.releaseHeartbeat.countDown()

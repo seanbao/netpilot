@@ -1,0 +1,34 @@
+{
+  "protocol_version":  1,
+  "schema_fingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "request_id":  "scoped-repeated-public-independent-rule-confirm",
+  "completed_unix_ms":  "1791367293271",
+  "execute":  {
+    "confirm_enhancement_grant":  {
+      "mutation":  {
+        "ref":  {
+          "logical_id":  "m1:1791367233271:1791370893271:000000000000000000000000000ed8c9",
+          "operation":  "OPERATION_CONFIRM_ENHANCEMENT_GRANT",
+          "payload_fingerprint":  "sha256:614eabadfcc7148057dc5261216240ab70dbdd01d7eb437f14b781e7e2179d61",
+          "created_unix_ms":  "1791367233271",
+          "expires_unix_ms":  "1791370893271"
+        },
+        "state":  "MUTATION_STATE_COMMITTED",
+        "state_version":  {
+          "lineage":  "s1:a033fb7d0beb95cb0952c57bfd44abe7",
+          "generation":  "7"
+        },
+        "terminal_unix_ms":  "1791367293271"
+      },
+      "result":  {
+        "profile_id":  "profile_d3cf121f6c8ea65c16b45b380604e4a6",
+        "record_id":  "egr1:c4cf553bd467007d6bb14548687de7c0",
+        "revision":  "3",
+        "record_sha256":  "sha256:52eebe70ce08714cf0317739f3d4f5f16fbac6561f22a12310b92778329df242",
+        "slot_revision":  "sha256:efffd0a485fc4e44fcdac1f7319aeaf6d81a213a2fe3b11c840fcad8c3cb8849",
+        "collection_epoch":  "3",
+        "desired_state":  "active"
+      }
+    }
+  }
+}

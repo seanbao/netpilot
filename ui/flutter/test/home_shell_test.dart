@@ -7,14 +7,271 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/tunnel_status_refresh_coordinator.dart';
 import 'package:netpilot/help/netpilot_help_center.dart';
+import 'package:netpilot/home/advanced_workspace.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_shell.dart';
+import 'package:netpilot/design/experience_navigation.dart';
+
+import 'support/tunnel_status_fixtures.dart';
 
 void main() {
-  testWidgets('HomeShell renders one page and a two-destination authority',
+  testWidgets(
+      'bottom marker retargets mid-flight and settles immediately with reduced motion',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    var route = HomeRoute.home;
+    var presses = 0;
+    await tester.pumpWidget(_wrap(
+      language: AppLanguage.zh,
+      child: StatefulBuilder(
+          builder: (context, update) => HomeShell(
+                route: route,
+                page: Center(
+                    child: TextButton(
+                  key: const Key('current-page-action'),
+                  onPressed: () => presses++,
+                  child: Text(route.name),
+                )),
+                operation: const UiOperationState.idle(),
+                onRouteSelected: (next) => update(() => route = next),
+              )),
+    ));
+    final marker = find.byKey(const ValueKey('primary-destination-marker'));
+    final home = find.bySemanticsIdentifier(connectionDestinationIdentifier);
+    final activity = find.bySemanticsIdentifier(activityDestinationIdentifier);
+    final profiles = find.bySemanticsIdentifier(profilesDestinationIdentifier);
+    double position(Finder item) => tester.getCenter(item).dx;
+    expect(position(marker), closeTo(position(home), .1));
+    await tester.tap(profiles);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final beforeRetarget = position(marker);
+    expect(
+        beforeRetarget, inExclusiveRange(position(home), position(profiles)));
+    await tester.tap(activity);
+    await tester.pump();
+    expect(position(marker), closeTo(beforeRetarget, .1));
+    await tester.tap(find.byKey(const Key('current-page-action')));
+    expect(presses, 1);
+    await tester.pumpAndSettle();
+    expect(position(marker), closeTo(position(activity), .1));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pump();
+    await tester.tap(home);
+    await tester.pump();
+    expect(position(marker), closeTo(position(home), .1));
+    expect(find.text(HomeRoute.home.name), findsOneWidget);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'advanced connection bar keeps stale status distinct ${language.name}',
+        (tester) async {
+      var stops = 0;
+      final t = AppStrings(language);
+      await tester.pumpWidget(_wrap(
+          language: language,
+          child: Scaffold(
+              body: AdvancedWorkspace(
+                  route: HomeRoute.advancedDiagnostics,
+                  profile: null,
+                  tunnelStatus: tunnelStatusFixture(
+                      state: TunnelLifecycleStateView.running,
+                      ingressActive: true,
+                      controlEndpointActive: true),
+                  statusReadUnconfirmed: true,
+                  busy: true,
+                  stopInProgress: false,
+                  failureResolutionInProgress: false,
+                  onStartTunnel: () => fail('stale read cannot start'),
+                  onRunSecondaryTunnelAction: () => stops++,
+                  child: const SizedBox()))));
+      expect(find.text(t.connectionStatusUnconfirmed), findsOneWidget);
+      expect(find.text(t.connectionRunning), findsNothing);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      await tester.tap(find.bySemanticsIdentifier('netpilot.stop_tunnel'));
+      expect(stops, 1);
+    });
+    testWidgets(
+        'stale established authority exposes explicit read-only recheck ${language.name}',
+        (tester) async {
+      var retries = 0;
+      final t = AppStrings(language);
+      await tester.pumpWidget(_wrap(
+        language: language,
+        child: HomeShell(
+          route: HomeRoute.home,
+          page: const SizedBox(),
+          operation: const UiOperationState.idle().withTunnelReadWarning(
+              const TunnelStatusReadWarning(generation: 7)),
+          tunnelAuthorityState: TunnelAuthoritySyncState.ready,
+          onRetryTunnelAuthority: () => retries++,
+          onRouteSelected: (_) {},
+        ),
+      ));
+      expect(find.text(t.tunnelStatusReadWarning), findsOneWidget);
+      expect(find.text(t.tunnelAuthorityUnavailable), findsNothing);
+      await tester
+          .ensureVisible(find.byKey(const Key('tunnel-read-warning-recheck')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tunnel-read-warning-recheck')));
+      expect(retries, 1);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('detached Stop offers a status check ${language.name}',
+        (tester) async {
+      var reads = 0;
+      final t = AppStrings(language);
+      await tester.pumpWidget(_wrap(
+        language: language,
+        child: HomeShell(
+          route: HomeRoute.home,
+          page: const SizedBox(),
+          operation: const UiOperationState.idle(),
+          stopAwaitingConfirmation: true,
+          onRetryTunnelAuthority: () => reads++,
+          onRouteSelected: (_) {},
+        ),
+      ));
+      expect(
+          find.text(t.connectionStopAwaitingConfirmationBody), findsOneWidget);
+      final recheck = find.text(t.recheckStatus);
+      await tester.ensureVisible(recheck);
+      await tester.tap(recheck);
+      expect(reads, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  for (final language in AppLanguage.values) {
+    for (final running in [true, false]) {
+      testWidgets(
+          'diagnostic ${running ? 'Stop' : 'Start'} stays at the same touch target '
+          'when export feedback appears and expires ${language.name}',
+          (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final semantics = tester.ensureSemantics();
+        try {
+          var starts = 0;
+          var stops = 0;
+          final profile = ProfileView(
+            id: 'profile-a',
+            sourceName: 'home.yaml',
+            configHash: 'config',
+            engine: 'mihomo',
+            nodes: const [],
+            proxyGroups: const [],
+            rules: const [],
+            warnings: const [],
+          );
+          final status = tunnelStatusFixture(
+            state: running
+                ? TunnelLifecycleStateView.running
+                : TunnelLifecycleStateView.stopped,
+            ingressActive: running,
+            controlEndpointActive: running,
+          );
+          Future<void> showFeedback(bool visible) => tester.pumpWidget(_wrap(
+                language: language,
+                child: HomeShell(
+                  route: HomeRoute.advancedDiagnostics,
+                  operation: visible
+                      ? const UiOperationState.idle().showNotice(
+                          const UiMessage(UiMessageKind.diagnosticsExported))
+                      : const UiOperationState.idle(),
+                  onRouteSelected: (_) {},
+                  page: AdvancedWorkspace(
+                    route: HomeRoute.advancedDiagnostics,
+                    profile: profile,
+                    tunnelStatus: status,
+                    busy: false,
+                    stopInProgress: false,
+                    failureResolutionInProgress: false,
+                    onStartTunnel: () => starts++,
+                    onRunSecondaryTunnelAction: () => stops++,
+                    child: const SingleChildScrollView(
+                      child: SizedBox(height: 1200, child: Text('Diagnostics')),
+                    ),
+                  ),
+                ),
+              ));
+          final action = find.bySemanticsIdentifier(
+              running ? 'netpilot.stop_tunnel' : 'netpilot.start_tunnel');
+          final connectionStatus =
+              find.bySemanticsIdentifier('netpilot.connection.status');
+
+          await showFeedback(false);
+          final actionBefore = tester.getRect(action);
+          final statusBefore = tester.getRect(connectionStatus);
+          final originalTouch = actionBefore.center;
+          await tester.tapAt(originalTouch);
+
+          await showFeedback(true);
+          expect(find.text(AppStrings(language).diagnosticsExported),
+              findsOneWidget);
+          expect(tester.getRect(action), actionBefore);
+          expect(tester.getRect(connectionStatus), statusBefore);
+          final notice = tester.getSemantics(
+              find.text(AppStrings(language).diagnosticsExported));
+          expect(
+              notice.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+          await tester.tapAt(originalTouch);
+
+          await showFeedback(false);
+          expect(find.text(AppStrings(language).diagnosticsExported),
+              findsNothing);
+          expect(tester.getRect(action), actionBefore);
+          expect(tester.getRect(connectionStatus), statusBefore);
+          await tester.tapAt(originalTouch);
+          expect(starts, running ? 0 : 3);
+          expect(stops, running ? 3 : 0);
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      });
+    }
+  }
+
+  testWidgets('read warning remains separate from a true operation failure',
+      (tester) async {
+    final operation = const UiOperationState.idle()
+        .showError(const UiMessage(UiMessageKind.profileTextRequired))
+        .withTunnelReadWarning(const TunnelStatusReadWarning(generation: 8));
+    await tester.pumpWidget(_wrap(
+        language: AppLanguage.en,
+        child: HomeShell(
+          route: HomeRoute.home,
+          page: const Text('last confirmed running display'),
+          operation: operation,
+          onRouteSelected: (_) {},
+          onPointerDown: () {},
+          onPointerUp: () {},
+          onPointerCancel: () {},
+        )));
+    expect(find.textContaining('Connection status could not be read yet'),
+        findsOneWidget);
+    expect(find.textContaining('this does not mean the operation failed'),
+        findsOneWidget);
+    expect(find.textContaining('Choose a YAML file'), findsOneWidget);
+    expect(find.text('last confirmed running display'), findsOneWidget);
+    expect(find.bySemanticsIdentifier('netpilot.tunnel_status_read_warning'),
+        findsOneWidget);
+    expect(find.bySemanticsIdentifier(homeOperationErrorSemanticsIdentifier),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('HomeShell renders one page and three task destinations',
       (tester) async {
     var language = AppLanguage.zh;
-    var primaryIndex = -1;
+    HomeRoute? selectedRoute;
     var pointerDown = 0;
     var pointerUp = 0;
     var pointerCancel = 0;
@@ -26,7 +283,7 @@ void main() {
             route: route,
             page: Text('page-${route.name}'),
             operation: const UiOperationState.idle(),
-            onPrimaryDestinationSelected: (index) => primaryIndex = index,
+            onRouteSelected: (route) => selectedRoute = route,
             onPointerDown: () => pointerDown += 1,
             onPointerUp: () => pointerUp += 1,
             onPointerCancel: () => pointerCancel += 1,
@@ -46,19 +303,19 @@ void main() {
       find.bySemanticsIdentifier(homeHelpSemanticsIdentifier),
       findsOneWidget,
     );
-    expect(find.text('首页'), findsOneWidget);
-    expect(find.text('高级'), findsOneWidget);
+    expect(find.text('连接'), findsOneWidget);
+    expect(find.text('访问'), findsOneWidget);
     expect(find.text('控制'), findsNothing);
     expect(find.text('规则'), findsNothing);
     expect(find.text('诊断'), findsNothing);
-    expect(find.text('配置'), findsNothing);
+    expect(find.text('配置'), findsOneWidget);
     expect(find.text('page-home'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(homePrimaryHomeSemanticsIdentifier),
       findsOneWidget,
     );
     expect(
-      find.bySemanticsIdentifier(homePrimaryAdvancedSemanticsIdentifier),
+      find.bySemanticsIdentifier(profilesDestinationIdentifier),
       findsOneWidget,
     );
     expect(find.byIcon(Icons.arrow_back), findsNothing);
@@ -70,11 +327,19 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('使用帮助'), findsOneWidget);
-    expect(find.textContaining('选择本地 Clash/mihomo YAML'), findsOneWidget);
-    expect(find.textContaining('选路方案只会在候选规则'), findsNothing);
-    await tester.tap(find.text('YAML 与 NetPilot 选路'));
+    expect(find.textContaining('在“配置”中添加 Clash/mihomo YAML'), findsOneWidget);
+    expect(find.textContaining('只有明确授权的规则、目标或策略组'), findsNothing);
+    expect(find.textContaining('跨组与直连/代理互切需独立授权'), findsNothing);
+    expect(find.textContaining('所有普通规则的新连接都可参与选路'), findsNothing);
+    await tester.ensureVisible(find.text('YAML 与 NetPilot 选路'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('选路方案只会在候选规则'), findsOneWidget);
+    await tester.tap(find.text('YAML 与 NetPilot 选路').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原配置默认决定出口'), findsOneWidget);
+    expect(find.textContaining('只有明确授权的规则、目标或策略组'), findsOneWidget);
+    expect(find.textContaining('跨组与直连/代理互切需独立授权'), findsOneWidget);
+    expect(find.textContaining('拒绝、固定路径和本地访问边界始终有效'), findsOneWidget);
+    expect(find.textContaining('所有普通规则的新连接都可参与选路'), findsNothing);
     await tester.tap(
       find.bySemanticsIdentifier(netPilotHelpCenterCloseSemanticsIdentifier),
     );
@@ -102,7 +367,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('NetPilot 不提供节点、订阅市场或代理服务'), findsOneWidget);
     expect(find.textContaining('测试覆盖仍不全面'), findsOneWidget);
-    expect(find.textContaining('保留原配置的静态规则'), findsOneWidget);
+    expect(find.textContaining('让所有网络请求走最合适的路径'), findsOneWidget);
+    expect(find.textContaining('获得最好的网络体验'), findsOneWidget);
     expect(find.text('开源许可证'), findsOneWidget);
     expect(find.textContaining('GPL-3.0-only'), findsOneWidget);
     expect(
@@ -116,8 +382,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(closeSettings);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('高级'));
-    expect(primaryIndex, 1);
+    await tester.tap(find.bySemanticsIdentifier(profilesDestinationIdentifier));
+    expect(selectedRoute, HomeRoute.advancedProfiles);
     expect(pointerDown, greaterThan(0));
     expect(pointerUp, greaterThan(0));
 
@@ -132,14 +398,67 @@ void main() {
     await tester.tap(find.byTooltip('关闭设置'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(buildShell(HomeRoute.advancedPolicy));
-    expect(find.text('Preview'), findsOneWidget);
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Advanced'), findsOneWidget);
+    expect(find.text('Strategy and app scope'), findsOneWidget);
+    expect(find.text('Connect'), findsOneWidget);
+    expect(find.text('Setup'), findsOneWidget);
 
     final gesture = await tester.startGesture(const Offset(20, 20));
     await gesture.cancel();
     await tester.pump();
     expect(pointerCancel, greaterThan(0));
+  });
+
+  testWidgets('all setup and diagnostic routes select their parent destination',
+      (tester) async {
+    for (final route in HomeRoute.values) {
+      HomeRoute? selected;
+      await tester.pumpWidget(_wrap(
+          language: AppLanguage.zh,
+          child: ExperienceNavigation(
+              route: route, onSelected: (r) => selected = r)));
+      final expected = switch (route) {
+        HomeRoute.home => connectionDestinationIdentifier,
+        HomeRoute.activity ||
+        HomeRoute.advancedDiagnostics =>
+          activityDestinationIdentifier,
+        _ => profilesDestinationIdentifier,
+      };
+      for (final identifier in [
+        connectionDestinationIdentifier,
+        activityDestinationIdentifier,
+        profilesDestinationIdentifier
+      ]) {
+        final destination = find.bySemanticsIdentifier(identifier);
+        expect(destination, findsOneWidget);
+        expect(tester.widget<Semantics>(destination).properties.selected,
+            identifier == expected);
+      }
+      await tester
+          .tap(find.bySemanticsIdentifier(profilesDestinationIdentifier));
+      expect(selected, HomeRoute.advancedProfiles,
+          reason: 'Setup always opens its root, including from a child page');
+    }
+  });
+
+  testWidgets('secondary page has a titled, explicit back action',
+      (tester) async {
+    var backs = 0;
+    await tester.pumpWidget(_wrap(
+      language: AppLanguage.zh,
+      child: HomeShell(
+        route: HomeRoute.advancedRules,
+        page: const Text('rules body'),
+        operation: const UiOperationState.idle(),
+        onRouteSelected: (_) {},
+        onBack: () => backs++,
+        onPointerDown: () {},
+        onPointerUp: () {},
+        onPointerCancel: () {},
+      ),
+    ));
+    expect(find.text('规则与增强授权'), findsOneWidget);
+    await tester.tap(find.bySemanticsIdentifier(homeBackSemanticsIdentifier));
+    expect(backs, 1);
   });
 
   testWidgets('HomeShell renders localized operation banners and progress',
@@ -153,7 +472,7 @@ void main() {
           operation: const UiOperationState.idle()
               .begin(busyPhase: 'probe')
               .showNotice(const UiMessage(UiMessageKind.routingReloaded)),
-          onPrimaryDestinationSelected: (_) {},
+          onRouteSelected: (_) {},
           onPointerDown: () {},
           onPointerUp: () {},
           onPointerCancel: () {},
@@ -178,7 +497,7 @@ void main() {
             versionName: '0.1.1',
             versionCode: 2,
           ),
-          onPrimaryDestinationSelected: (_) {},
+          onRouteSelected: (_) {},
           onPointerDown: () {},
           onPointerUp: () {},
           onPointerCancel: () {},
@@ -195,6 +514,67 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final language in AppLanguage.values) {
+    testWidgets('Settings opens diagnostics only on shortcut ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final t = AppStrings(language);
+      var diagnosticsOpens = 0;
+      await tester.pumpWidget(_wrap(
+        language: language,
+        child: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: HomeShell(
+            route: HomeRoute.home,
+            page: const SizedBox(),
+            operation: const UiOperationState.idle(),
+            onRouteSelected: (_) =>
+                fail('Settings must not select a primary destination'),
+            onOpenDiagnostics: () => diagnosticsOpens++,
+          ),
+        ),
+      ));
+
+      final shortcut = find
+          .bySemanticsIdentifier(appSettingsOpenDiagnosticsSemanticsIdentifier);
+      Future<void> openExpandedDiagnostics() async {
+        await tester
+            .tap(find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier));
+        await tester.pumpAndSettle();
+        expect(shortcut, findsNothing);
+        final scroll = find.descendant(
+            of: find.byType(AppSettingsSheet),
+            matching: find.byType(Scrollable));
+        final row = find.text(t.diagnosticsData);
+        await tester.scrollUntilVisible(row, 140, scrollable: scroll);
+        await tester.pumpAndSettle();
+        await tester.tap(row.hitTestable());
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(shortcut, 140, scrollable: scroll);
+        await tester.pumpAndSettle();
+        expect(find.text(t.diagnosticsDataSettingsBody), findsOneWidget);
+        expect(find.text(t.openConnectionDiagnostics), findsOneWidget);
+      }
+
+      await openExpandedDiagnostics();
+      expect(diagnosticsOpens, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSettingsSheet), findsNothing);
+      expect(diagnosticsOpens, 0);
+
+      await openExpandedDiagnostics();
+      await tester.tap(shortcut.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSettingsSheet), findsNothing);
+      expect(diagnosticsOpens, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Settings stays scrollable at compact width and 2x text', (
     tester,
@@ -250,7 +630,7 @@ void main() {
             route: HomeRoute.home,
             page: const SizedBox(),
             operation: const UiOperationState.idle(),
-            onPrimaryDestinationSelected: (_) {},
+            onRouteSelected: (_) {},
             onPointerDown: () {},
             onPointerUp: () {},
             onPointerCancel: () {},
@@ -287,7 +667,7 @@ void main() {
           operation: const UiOperationState.idle().showError(
             const UiMessage(UiMessageKind.profileTextRequired),
           ),
-          onPrimaryDestinationSelected: (_) {},
+          onRouteSelected: (_) {},
           onPointerDown: () {},
           onPointerUp: () {},
           onPointerCancel: () {},
@@ -303,6 +683,113 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
+  testWidgets('HomeShell keeps a critical error fully visible at 2x text',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const message = '操作未完成，NetPilot 未将其视为成功。请重试；若仍失败，请导出诊断日志。';
+
+    await tester.pumpWidget(
+      _wrap(
+        language: AppLanguage.zh,
+        child: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: HomeShell(
+            route: HomeRoute.home,
+            page: const SizedBox(),
+            operation: const UiOperationState.idle()
+                .showError(UiMessage.text(message)),
+            onRouteSelected: (_) {},
+            onPointerDown: () {},
+            onPointerUp: () {},
+            onPointerCancel: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final viewport = tester.getRect(
+      find.byKey(const Key('home-status-notices')),
+    );
+    final messageBounds = tester.getRect(find.text(message));
+    expect(messageBounds.top, greaterThanOrEqualTo(viewport.top));
+    expect(messageBounds.bottom, lessThanOrEqualTo(viewport.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(320, 640), const Size(360, 800)]) {
+    for (final language in AppLanguage.values) {
+      testWidgets(
+          'HomeShell keeps error, recovery and primary action reachable at 2x on $size ${language.name}',
+          (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final t = AppStrings(language);
+        var retries = 0;
+        var primaryActions = 0;
+
+        await tester.pumpWidget(_wrap(
+          language: language,
+          child: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: HomeShell(
+              route: HomeRoute.home,
+              pendingTargetOperation: const SizedBox(
+                  height: 88, child: Center(child: Text('Pending target'))),
+              page: Column(children: [
+                TextButton(
+                  key: const Key('primary-connection-action'),
+                  onPressed: () => primaryActions++,
+                  child: Text(t.startVpn),
+                ),
+                const Expanded(child: SizedBox()),
+              ]),
+              operation: const UiOperationState.idle()
+                  .showError(UiMessage.text(t.operationFailedWithDiagnostics)),
+              tunnelAuthorityState: TunnelAuthoritySyncState.failed,
+              onRetryTunnelAuthority: () => retries++,
+              onRouteSelected: (_) {},
+              onPointerDown: () {},
+              onPointerUp: () {},
+              onPointerCancel: () {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final viewport =
+            tester.getRect(find.byKey(const Key('home-status-notices')));
+        final error = find.text(t.operationFailedWithDiagnostics);
+        final authority = find.text(t.tunnelAuthorityUnavailable);
+        expect(
+            tester.getRect(error).top, lessThan(tester.getRect(authority).top));
+        expect(tester.getRect(error).top, lessThan(viewport.bottom));
+        expect(find.byKey(const Key('primary-connection-action')).hitTestable(),
+            findsOneWidget);
+        await tester.tap(find.byKey(const Key('primary-connection-action')));
+        expect(primaryActions, 1);
+
+        await tester.scrollUntilVisible(
+          find.text(t.retry),
+          80,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('home-status-notices')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(t.retry));
+        expect(retries, 1);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('HomeShell exposes unknown and failed tunnel authority',
       (tester) async {
     var retries = 0;
@@ -316,7 +803,7 @@ void main() {
             operation: const UiOperationState.idle(),
             tunnelAuthorityState: authorityState,
             onRetryTunnelAuthority: () => retries += 1,
-            onPrimaryDestinationSelected: (_) {},
+            onRouteSelected: (_) {},
             onPointerDown: () {},
             onPointerUp: () {},
             onPointerCancel: () {},

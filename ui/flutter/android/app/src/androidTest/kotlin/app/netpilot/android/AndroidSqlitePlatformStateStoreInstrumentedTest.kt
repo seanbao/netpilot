@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -20,6 +21,192 @@ class AndroidSqlitePlatformStateStoreInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val databaseName = "platform-state-test-${UUID.randomUUID()}.db"
     private var store: AndroidSqlitePlatformStateStore? = null
+
+    @Test
+    fun legacyCompletedStoppedRecoveryConvergesInActualStoreAndReopens() {
+        val opened = openStore()
+        val active = activeAuthority(generation = 1, revision = 1, epoch = 1)
+        val target = requireNotNull(active.tunnelSession).cursor()
+        val command = admissionCommand(AndroidHostCommandOperation.StopTunnel, target, NOW + 10, "d")
+        val effectID = AndroidPlatformHostCommandIdentityPolicy.effectID(command.ref, 1)
+        val reserved = (AndroidPlatformStopAuthorityTransitionPolicy.reserveActiveStop(
+            active, command, effectID,
+            AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(command.ref, target, NOW + 11),
+            NOW + 11,
+        ) as AndroidPlatformStateAuthorityTransition.Commit).transaction.authority
+        val claimed = AndroidHostDurableAggregatePolicy.claimEffect(
+            reserved.host, effectID, "legacy-store-stop-worker", NOW + 1_000, NOW + 12,
+        )
+        val claim = requireNotNull(claimed.claim)
+        val completed = (AndroidPlatformStopAuthorityTransitionPolicy.completeNativeStopSuccess(
+            reserved.copy(host = claimed.next),
+            AndroidHostCommandEffectProof(
+                proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(claim, AndroidHostCommandEffectProofOutcome.Succeeded),
+                claim = claim,
+                outcome = AndroidHostCommandEffectProofOutcome.Succeeded,
+                observedUnixMs = NOW + 13,
+                cleanupTarget = target,
+                externalWitnessID = "test:legacy-native-stop-completed",
+            ),
+            reserved.host.commands.getValue(command.ref.logicalID), NOW + 14,
+        ) as AndroidPlatformStateAuthorityTransition.Commit).transaction.authority
+        val legacy = completed.copy(
+            host = completed.host.copy(artifactLifecycle = completed.host.artifactLifecycle.copy(
+                retainedArtifacts = setOf(descriptor()),
+            )),
+            tunnelSession = requireNotNull(completed.tunnelSession).copy(
+                runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                    AndroidCoreStateVersion(CORE_LINEAGE, 1), AndroidCoreStateVersion(CORE_LINEAGE, 1),
+                    "historical native apply error", recoveryRequired = true,
+                ),
+            ),
+        )
+        assertEquals(AndroidPlatformStateInstallResult.Installed(legacy),
+            opened.installIfAbsent(AndroidPlatformStateAuthorityInstall(
+                legacy,
+                listOf(AndroidPlatformArtifactContentWrite(descriptor().content, CONFIG.toByteArray())),
+            )))
+        val before = requireNotNull(opened.load())
+        val transition = AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(before)
+            as AndroidPlatformStateAuthorityTransition.Commit
+        assertEquals(AndroidPlatformStateCommitResult.Committed(transition.transaction.authority.host.version),
+            opened.commit(transition.transaction))
+        val durable = requireNotNull(opened.load())
+        assertFalse(requireNotNull(durable.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(null, durable.tunnelSession?.runtimeApply?.appliedCoreStateVersion)
+        assertEquals("historical native apply error", durable.tunnelSession?.runtimeApply?.error)
+        assertEquals(before.host.commands, durable.host.commands)
+        assertEquals(before.host.effectHistories, durable.host.effectHistories)
+        assertEquals(before.host.artifactLifecycle, durable.host.artifactLifecycle)
+        assertEquals(before.preferences, durable.preferences)
+        opened.close()
+        store = null
+        val reopened = openStore()
+        assertEquals(durable, reopened.load())
+        assertEquals(CONFIG, String(requireNotNull(reopened.readArtifact(descriptor().content))))
+        assertTrue(AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(requireNotNull(reopened.load()))
+            is AndroidPlatformStateAuthorityTransition.Replay)
+    }
+
+    /** Actual SQLite Store/table round trip in this test's UUID database, never the real Host DB. */
+    @Test
+    fun explicitStoppedRecoveryCommitsExactTopologyConsumptionAndReopensWithoutDataLoss() {
+        val opened = openStore()
+        val initial = stoppedRecoveryAuthority()
+        assertEquals(AndroidPlatformStateInstallResult.Installed(initial),
+            opened.installIfAbsent(AndroidPlatformStateAuthorityInstall(initial)))
+        val fence = stoppedRecoveryFence(opened)
+        val commit = explicitStoppedRecovery(initial, fence)
+
+        // The real SQL reverse gate must require the fence, not merely accept the pure candidate.
+        assertEquals(AndroidPlatformStateCommitResult.Conflict(initial.host.version),
+            opened.commit(commit.copy(nativeRuntimeTopologyFence = null)))
+        assertEquals(initial, opened.load())
+        assertEquals(AndroidPlatformStateCommitResult.Committed(commit.authority.host.version),
+            opened.commit(commit))
+        val durable = requireNotNull(opened.load())
+        assertEquals(commit.authority, durable)
+        assertFalse(requireNotNull(durable.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(AndroidRuntimeApplyState.Failed, durable.tunnelSession?.runtimeApply?.state)
+        assertEquals("historical native apply error", durable.tunnelSession?.runtimeApply?.error)
+        assertEquals(initial.tunnelSession?.runtimeApply?.targetCoreStateVersion,
+            durable.tunnelSession?.runtimeApply?.targetCoreStateVersion)
+        assertEquals(null, durable.tunnelSession?.runtimeApply?.appliedCoreStateVersion)
+        assertEquals(initial.tunnelSession?.cursor(), durable.tunnelSession?.cursor())
+        assertEquals(initial.preferences, durable.preferences)
+        initial.host.commands.forEach { (id, command) -> assertEquals(command, durable.host.commands[id]) }
+        initial.host.effectHistories.forEach { (id, history) -> assertEquals(history, durable.host.effectHistories[id]) }
+        assertEquals(fence.state, opened.readRuntime())
+
+        opened.close()
+        store = null
+        val reopened = openStore()
+        assertEquals(durable, reopened.load())
+        assertEquals(fence.state, reopened.readRuntime())
+    }
+
+    @Test
+    fun explicitStoppedRecoveryRejectsChangedNativeRowInsideActualStoreCas() {
+        val opened = openStore()
+        val initial = stoppedRecoveryAuthority()
+        opened.installIfAbsent(AndroidPlatformStateAuthorityInstall(initial))
+        val fence = stoppedRecoveryFence(opened)
+        val commit = explicitStoppedRecovery(initial, fence)
+        val attached = opened.attachService(
+            identity = AndroidPlatformNativeRuntimeServiceIdentity(fence.state.processEpoch, 1),
+            expectedRevision = fence.state.resourceRevision,
+            nowUnixMs = NOW + 200_002,
+            externalWitnessID = "test:recovery-native-row-changed",
+        ) as AndroidPlatformNativeRuntimeStoreWriteResult.Applied
+
+        assertEquals(AndroidPlatformStateCommitResult.Conflict(initial.host.version), opened.commit(commit))
+        assertEquals(initial, opened.load())
+        assertTrue(requireNotNull(opened.load()?.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(attached.value, opened.readRuntime())
+        assertEquals(initial.host.commands.keys, opened.load()?.host?.commands?.keys)
+    }
+
+    @Test
+    fun explicitStoppedRecoveryRejectsForgedFenceAndUnrelatedMutationInActualStore() {
+        val opened = openStore()
+        val initial = stoppedRecoveryAuthority()
+        opened.installIfAbsent(AndroidPlatformStateAuthorityInstall(initial))
+        val fence = stoppedRecoveryFence(opened)
+        val commit = explicitStoppedRecovery(initial, fence)
+        val forgedFence = fence.copy(
+            state = fence.state.copy(resourceRevision = fence.state.resourceRevision + 2,
+                updatedUnixMs = fence.state.updatedUnixMs + 1),
+            observedUnixMs = fence.observedUnixMs + 1,
+        )
+        val unrelatedPreferences = commit.authority.copy(preferences =
+            requireNotNull(initial.preferences).copy(languageTag = "en-US", generation = 2))
+        for (rejected in listOf(
+            commit.copy(nativeRuntimeTopologyFence = forgedFence),
+            commit.copy(authority = unrelatedPreferences),
+        )) {
+            assertEquals(AndroidPlatformStateCommitResult.Conflict(initial.host.version), opened.commit(rejected))
+            assertEquals(initial, opened.load())
+            assertEquals(fence.state, opened.readRuntime())
+        }
+    }
+
+    private fun stoppedRecoveryAuthority(): AndroidPlatformStateAuthority {
+        val stopped = stoppedAuthority(HOST_LINEAGE)
+        val session = requireNotNull(stopped.tunnelSession)
+        return withRetainedNotificationHistory(stopped.copy(tunnelSession = session.copy(
+            runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                AndroidCoreStateVersion(CORE_LINEAGE, 1),
+                AndroidCoreStateVersion(CORE_LINEAGE, 1),
+                "historical native apply error",
+                recoveryRequired = true,
+            ),
+        )))
+    }
+
+    private fun stoppedRecoveryFence(opened: AndroidSqlitePlatformStateStore):
+        AndroidPlatformNativeRuntimeStableStateFence {
+        val activation = opened.activateProcess(
+            AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"c".repeat(64)}"),
+            NOW + 200_000,
+            "test:stopped-recovery-activation",
+        )
+        return AndroidPlatformNativeRuntimeStableStateFence(
+            activation.state, NOW + 200_001, "test:stopped-recovery-owner-absence",
+        )
+    }
+
+    private fun explicitStoppedRecovery(
+        initial: AndroidPlatformStateAuthority,
+        fence: AndroidPlatformNativeRuntimeStableStateFence,
+    ): AndroidPlatformStateAuthorityCommit {
+        val target = requireNotNull(initial.tunnelSession).cursor()
+        val command = admissionCommand(AndroidHostCommandOperation.StopTunnel, target,
+            NOW + 300_000, "c")
+        return (AndroidPlatformStopAuthorityTransitionPolicy.completeAlreadyStoppedStopWithRecovery(
+            initial, command, nowUnixMs = NOW + 300_001,
+            ownerFreeRecovery = AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner(fence),
+        ) as AndroidPlatformStateAuthorityTransition.Commit).transaction
+    }
 
     @Test
     fun currentSchemaAllowsAbsentPreferencesWithoutFabricatingRoutingPolicyHandoff() {

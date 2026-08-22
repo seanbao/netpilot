@@ -48,6 +48,69 @@ func TestRouteResolutionClassifiesRealRuleBoundaryWithoutRawPayload(t *testing.T
 	}
 }
 
+// Logical ProviderNames are dependency unions, not the rule-set branch
+// that actually matched. Only a directly matched RuleSet can name a provider.
+func TestRouteResolutionRetainsOnlyDirectMatchedRuleProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      C.RuleType
+		providers []string
+		want      string
+	}{
+		{"direct rule-set", C.RuleSet, []string{"historical-domain-provider"}, "historical-domain-provider"},
+		{"missing rule-set name", C.RuleSet, nil, ""},
+		{"provider URL", C.RuleSet, []string{"https://private.example/?token=secret"}, ""},
+		{"provider path", C.RuleSet, []string{"/home/private/rules.yaml"}, ""},
+		{"credential assignment", C.RuleSet, []string{"token=secret"}, ""},
+		{"control in label", C.RuleSet, []string{"rules\nsecret"}, ""},
+		{"non-UTF8 label", C.RuleSet, []string{string([]byte{0xff})}, ""},
+		{"space-padded label", C.RuleSet, []string{" rules "}, ""},
+		{"parent path label", C.RuleSet, []string{".."}, ""},
+		{"overlong label", C.RuleSet, []string{strings.Repeat("a", 257)}, ""},
+		{"ambiguous rule-set names", C.RuleSet, []string{"first", "second"}, ""},
+		{"domain", C.Domain, []string{"not-the-matched-provider"}, ""},
+		{"and dependencies", C.AND, []string{"first", "second"}, ""},
+		{"or dependency", C.OR, []string{"not-necessarily-matched"}, ""},
+		{"not dependency", C.NOT, []string{"not-matched"}, ""},
+		{"sub-rule dependency", C.SubRules, []string{"not-the-inner-match"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := routeResolutionTestRule{ruleType: tc.kind, payload: "private-rule-payload", adapter: "DIRECT", providers: tc.providers}
+			resolution := newRouteResolution(&C.Metadata{NetWork: C.TCP, Host: "actual.example", DstPort: 443}, "DIRECT", rule, Rule, "")
+			if resolution.RuleType != tc.kind.String() || resolution.RuleProviderName != tc.want {
+				t.Fatalf("lost actual match-time type/provider: %+v", resolution)
+			}
+			if len(tc.providers) != 0 {
+				tc.providers[0] = "changed-after-match"
+				if resolution.RuleProviderName != tc.want {
+					t.Fatal("historical provider aliases mutable rule dependencies")
+				}
+			}
+		})
+	}
+}
+
+func TestPublishRouteResolutionPreservesDomainOriginForNativeDialFacts(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, confidence, wantSource, wantConfidence string
+		mode                                                 C.DNSMode
+	}{
+		{"explicit", "", "", "explicit", "observed", C.DNSNormal},
+		{"mapped", "dns", "conflicted", "dns", "conflicted", C.DNSMapping},
+		{"sniffed", "sniffed", "observed", "sniffed", "observed", C.DNSNormal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metadata := &C.Metadata{Host: "origin.example", DstPort: 443, NetWork: C.TCP,
+				DNSMode: tc.mode, RouteTargetHostSource: tc.source, RouteTargetHostConfidence: tc.confidence}
+			resolution := publishRouteResolution(metadata, "DIRECT", nil, Rule, "")
+			if resolution.HostSource != tc.wantSource || metadata.RouteTargetHostSource != tc.wantSource ||
+				resolution.HostConfidence != tc.wantConfidence || metadata.RouteTargetHostConfidence != tc.wantConfidence {
+				t.Fatalf("selector and dial facts lost origin: resolution=%#v metadata=%#v", resolution, metadata)
+			}
+		})
+	}
+}
+
 func TestRouteResolutionFingerprintMatchesCoreGoldenVectors(t *testing.T) {
 	tests := []struct {
 		adapter string
@@ -237,18 +300,21 @@ func TestRouteResolutionSelectorObservesThenEnforcesOnlyExistingAdapter(t *testi
 }
 
 type routeResolutionTestRule struct {
-	ruleType C.RuleType
-	payload  string
-	adapter  string
+	ruleType  C.RuleType
+	payload   string
+	adapter   string
+	providers []string
 }
 
 func (r routeResolutionTestRule) RuleType() C.RuleType { return r.ruleType }
 func (r routeResolutionTestRule) Match(*C.Metadata, C.RuleMatchHelper) (bool, string) {
 	return true, r.adapter
 }
-func (r routeResolutionTestRule) Adapter() string         { return r.adapter }
-func (r routeResolutionTestRule) Payload() string         { return r.payload }
-func (r routeResolutionTestRule) ProviderNames() []string { return nil }
+func (r routeResolutionTestRule) Adapter() string { return r.adapter }
+func (r routeResolutionTestRule) Payload() string { return r.payload }
+func (r routeResolutionTestRule) ProviderNames() []string {
+	return append([]string(nil), r.providers...)
+}
 
 type routeResolutionTestProxy struct {
 	C.Proxy

@@ -125,6 +125,8 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
               ],
               if (advanced) ...[
                 const Divider(height: 24),
+                _RoutingEvent(presentation: presentation),
+                const Divider(height: 24),
                 Semantics(
                   identifier: adaptiveRoutingDetailsSemanticsIdentifier,
                   container: true,
@@ -157,7 +159,53 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
         AdaptiveRoutingConclusion.usingAvailablePath => Icons.alt_route,
         AdaptiveRoutingConclusion.noEligiblePath => Icons.signal_wifi_bad,
         AdaptiveRoutingConclusion.retainedPlan => Icons.history,
+        AdaptiveRoutingConclusion.ruleRouting => Icons.alt_route,
       };
+}
+
+class _RoutingEvent extends StatelessWidget {
+  const _RoutingEvent({required this.presentation});
+  final AdaptiveRoutingPresentation presentation;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final plan = presentation.routePlan;
+    final outcome = presentation.lastOutcome;
+    // Same-generation matching is essential: an outcome has no separate
+    // Profile identity and cannot authorize a cross-profile historical claim.
+    final matched = presentation.desiredMatchesInstalled &&
+        plan?.installed == true &&
+        outcome != null &&
+        outcome.generation == plan!.generation;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(t.routingLatestEvent, style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
+      if (!matched)
+        Text(t.routingEventUnavailable)
+      else ...[
+        Text(t.routingEventPaths(
+            outcome.recommendedAdapter, outcome.winnerAdapter)),
+        Text(t.routingEventAttempts(
+            outcome.failedCandidateCount, outcome.hedged)),
+        ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(t.routingEventTrace),
+            children: [
+              Align(
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText([
+                    '${t.observedAt}: ${DateTime.fromMillisecondsSinceEpoch(outcome.observedUnixMs).toLocal()}',
+                    '${t.profile}: ${plan.profileId}',
+                    '${t.policy}: ${plan.canonicalPolicySha256}',
+                    '${t.routePlanGeneration}: ${outcome.generation}',
+                  ].join('\n'))),
+            ]),
+      ],
+      Text(t.routingEventBoundary,
+          style: Theme.of(context).textTheme.bodySmall),
+    ]);
+  }
 }
 
 class _AdaptiveRoutingDetails extends StatelessWidget {
@@ -191,10 +239,13 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
             children: [
               _DetailChip(
                 label: t.adaptiveScope,
-                value: policy.adaptiveScope ==
-                        AdaptiveRoutingScopeView.fallbackOnly
-                    ? t.fallbackOnlyScope
-                    : t.selectedRulesScope,
+                value: switch (policy.adaptiveScope) {
+                  AdaptiveRoutingScopeView.fallbackOnly => t.fallbackOnlyScope,
+                  AdaptiveRoutingScopeView.selectedRules =>
+                    t.selectedRulesScope,
+                  AdaptiveRoutingScopeView.allRules =>
+                    t.isZh ? '全部普通规则' : 'All ordinary rules',
+                },
               ),
               _DetailChip(
                 label: t.routingExecution,
@@ -229,6 +280,19 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
         const SizedBox(height: 8),
         if (plan?.installed != true || !presentation.desiredMatchesInstalled)
           Text(t.adaptiveRoutingLearningBody)
+        else if (plan!.defaultEntryAbsent)
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            _DetailChip(
+                value: t.isZh ? '按目标选择路径' : 'Choose a path per destination'),
+            _DetailChip(
+                label: t.isZh ? '原出口方案' : 'Baseline plans',
+                value: '${plan.templateCount}'),
+            _DetailChip(
+                label: t.isZh ? '目标方案' : 'Destination plans',
+                value: '${plan.targetPlanCount}'),
+            _DetailChip(
+                label: t.validUntil, value: _timeLabel(plan.validUntilUnixMs)),
+          ])
         else
           Wrap(
             spacing: 8,
@@ -236,7 +300,7 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
             children: [
               _DetailChip(
                 label: t.primaryPath,
-                value: _pathLabel(t, plan!.primary),
+                value: _pathLabel(t, plan.primary),
               ),
               _DetailChip(
                 label: t.secondaryPath,
@@ -305,6 +369,9 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
         AdaptiveRoutePlanReasonView.previousPlanHysteresis => t.isZh
             ? '保留上一方案，避免频繁切换'
             : 'Kept the previous plan to avoid frequent switching',
+        AdaptiveRoutePlanReasonView.targetTransferPreferred => t.isZh
+            ? '根据这个目标的持续传输表现选择路径'
+            : 'Selected using sustained transfer observations for this target',
         null => '—',
       };
 

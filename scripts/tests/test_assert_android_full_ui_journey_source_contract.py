@@ -585,6 +585,62 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             completed.stderr,
         )
 
+    def test_observation_evidence_structure_accepts_formatting_and_comments(self) -> None:
+        _, repo = self._copied_repo()
+        panel = repo / RUNTIME_OBSERVATIONS_PANEL_RELATIVE
+        source = panel.read_text(encoding="utf-8")
+        mutations = (
+            ("final identifier = _runtimeObservationSemanticsIdentifier(observation);", "final identifier /* owner */ =\n _runtimeObservationSemanticsIdentifier ( observation );"),
+            ("label: [\n            title,\n            summarySemantics,\n            if (observation.suspect) t.suspectConnections,\n          ].join('\\n')", "label /* summary */ : [ title , summarySemantics , if ( observation.suspect ) t.suspectConnections , ]\n .join ( '\\n' )"),
+            ("SelectableText(details.join('\\n'))", "SelectableText ( details . join ( '\\n' ) )"),
+            ("final title = observation.host.isNotEmpty\n        ? observation.host", "final title = observation . host . isNotEmpty /* host first */\n ? observation . host"),
+        )
+        for original, replacement in mutations:
+            self.assertIn(original, source)
+            source = source.replace(original, replacement, 1)
+        panel.write_text(source, encoding="utf-8")
+        completed = self._run(repo)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+
+    def test_observation_evidence_cannot_borrow_owner_from_comments_or_siblings(self) -> None:
+        for replacement in (
+            "container: false, // container: true",
+            "container: false, child: Semantics(container: true),",
+        ):
+            with self.subTest(replacement=replacement):
+                _, repo = self._copied_repo()
+                panel = repo / RUNTIME_OBSERVATIONS_PANEL_RELATIVE
+                source = panel.read_text(encoding="utf-8")
+                start = source.index("class _RuntimeObservationTile")
+                before, tile = source[:start], source[start:]
+                self.assertIn("container: true,", tile)
+                tile = tile.replace("container: true,", replacement, 1)
+                panel.write_text(before + tile, encoding="utf-8")
+                completed = self._run(repo)
+                self.assertEqual(2, completed.returncode)
+                self.assertIn("exact Android accessibility title boundary", completed.stderr)
+
+    def test_disclosure_requires_real_toggle_and_accessible_independent_details(self) -> None:
+        mutations = (
+            ("expanded: _expanded,", "expanded: false,"),
+            ("onTap: _toggle,\n              leading:", "onTap: null,\n              leading:"),
+            ("identifier: detailsIdentifier,", "identifier: detailsIdentifier, excludeSemantics: true,"),
+            ("if (_expanded)\n          Semantics(", "if (!_expanded)\n          Semantics("),
+            ("SelectableText(details.join('\\n'))", "ExcludeSemantics(child: SelectableText(details.join('\\n')))"),
+            ("SelectableText(details.join('\\n'))", "Offstage(offstage: true, child: SelectableText(details.join('\\n')))"),
+            ("onPressed: () => widget.onReviewAndAddRule(ruleDraft)", "onPressed: null"),
+        )
+        for original, replacement in mutations:
+            with self.subTest(original=original, replacement=replacement):
+                _, repo = self._copied_repo()
+                panel = repo / RUNTIME_OBSERVATIONS_PANEL_RELATIVE
+                source = panel.read_text(encoding="utf-8")
+                self.assertIn(original, source)
+                panel.write_text(source.replace(original, replacement, 1), encoding="utf-8")
+                completed = self._run(repo)
+                self.assertEqual(2, completed.returncode)
+                self.assertIn("RuntimeObservation exact Android accessibility title boundary", completed.stderr)
+
     def test_rejects_disconnected_observation_titles_and_resolved_route_details(self) -> None:
         mutations = (
             (
@@ -595,14 +651,14 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             ),
             (
                 RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "label: [\n            title,\n            summarySemantics,\n            if (observation.suspect) t.suspectConnections,\n          ].join('\\n')",
                 "label: ([title, ...details]).join('\\n')",
-                "label: ([...details, title]).join('\\n')",
                 "exact Android accessibility title boundary",
             ),
             (
                 RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
-                "subtitle: Text(details.join(' · '))",
-                "subtitle: Text(observation.outbound)",
+                "SelectableText(details.join('\\n'))",
+                "SelectableText(observation.outbound)",
                 "exact Android accessibility title boundary",
             ),
             (
@@ -2330,6 +2386,7 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             "netpilot.diagnostics.runtime_filter_results",
             "netpilot.diagnostics.runtime_filter_summary",
             "netpilot.diagnostics.runtime_filter_observation",
+            "netpilot.diagnostics.runtime_observation_details",
         )
         for identifier in panel_mutations:
             with self.subTest(identifier=identifier):
@@ -2358,21 +2415,11 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         _, repo = self._copied_repo()
         panel = repo / RUNTIME_OBSERVATIONS_PANEL_RELATIVE
         source = panel.read_text(encoding="utf-8")
-        observation_boundary = (
-            "identifier: _runtimeObservationSemanticsIdentifier(observation),\n"
-            "          container: true,\n"
-            "          excludeSemantics: true,"
-        )
+        observation_boundary = "onTap: _toggle,\n          onTapHint: _expanded"
         self.assertIn(observation_boundary, source)
         panel.write_text(
-            source.replace(
-                observation_boundary,
-                observation_boundary.replace(
-                    "excludeSemantics: true",
-                    "excludeSemantics: false",
-                ),
-                1,
-            ),
+            source.replace(observation_boundary,
+                           "onTap: null,\n          onTapHint: _expanded", 1),
             encoding="utf-8",
         )
 

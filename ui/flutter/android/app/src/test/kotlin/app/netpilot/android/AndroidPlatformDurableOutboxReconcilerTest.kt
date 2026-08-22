@@ -141,6 +141,83 @@ class AndroidPlatformDurableOutboxReconcilerTest {
     }
 
     @Test
+    fun `owner-free new process settles lost Start and reserved Stop before or after lease expiry`() {
+        for (leaseUntil in listOf(NOW + 1_000, NOW)) {
+            val fixture = claimedNativeStart(OLD_EPOCH, leaseUntil)
+            val stop = nativeStopCommand()
+            val reserved = AndroidPlatformStopAuthorityTransitionPolicy.reserveActiveStop(
+                current = fixture.authority,
+                command = stop,
+                stopEffectID = NATIVE_STOP_EFFECT_ID,
+                stoppedCursor = AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(
+                    stop.ref, NATIVE_DESIRED_CURSOR, NOW - 10,
+                ),
+                nowUnixMs = NOW - 10,
+            ) as AndroidPlatformStateAuthorityTransition.Commit
+            val store = FakeStore(reserved.transaction.authority, artifacts = fixture.artifacts)
+            val fence = supersedingRuntimeFence(fixture.claim).copy(
+                receiptPhase = AndroidPlatformNativeRuntimeReceiptPhase.Unknown,
+            )
+            val receipt = AndroidPlatformNativeRuntimeReceipt(
+                key = fence.receiptKey,
+                phase = fence.receiptPhase,
+                resourceRevision = fence.resourceRevision - 2,
+                recordedUnixMs = fence.receiptRecordedUnixMs,
+                externalWitnessID = fence.externalWitnessID,
+                detail = "old native Start ended without complete cleanup evidence",
+            )
+            val live = AndroidPlatformNativeRuntimeLiveSnapshot(
+                currentProcessEpoch = CURRENT_EPOCH,
+                serviceIdentityBefore = null,
+                serviceIdentityAfter = null,
+                resourceRevisionBefore = fence.resourceRevision,
+                resourceRevisionAfter = fence.resourceRevision,
+                resources = AndroidPlatformNativeRuntimeResourceVector.noService(),
+                observedUnixMs = NOW,
+                externalWitnessID = "resource-observation:current-process-empty",
+            )
+            val observer = AndroidPlatformNineKindOutboxAuthoritativeObserver(
+                AndroidPlatformOutboxAuthoritativeObservationPorts.failClosed().withNativeRuntime(
+                    AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort {
+                        AndroidPlatformNativeRuntimeProofPolicy.observe(
+                            claim = fixture.claim,
+                            rollbackPredecessorArtifact = null,
+                            receipt = receipt,
+                            live = live,
+                            commitFence = fence,
+                        )
+                    },
+                ),
+            )
+            val report = reconciler(
+                store = store,
+                observer = observer,
+                resolver = AndroidPlatformPolicyOutboxAuthoritativeResolver(AndroidPlatformStateRepository(store)),
+                scheduler = AndroidPlatformOutboxReconciliationPostCommitScheduler {
+                    error("no native work may be reissued after this Stop")
+                },
+                claimSupersessionPolicy = AndroidPlatformNativeRuntimeProcessClaimSupersessionPolicy(CURRENT_EPOCH),
+            ).reconcileOnce(NOW)
+
+            val leaseExpired = leaseUntil == NOW
+            val expectedDispositions = buildList {
+                if (leaseExpired) add(AndroidPlatformOutboxReconciliationDisposition.ExpiredToUnknown)
+                add(AndroidPlatformOutboxReconciliationDisposition.ResolvedFailedTerminal)
+            }
+            assertFalse(report.events.toString(), report.aborted)
+            assertEquals(expectedDispositions, report.events.map { it.disposition })
+            assertEquals(if (leaseExpired) 2 else 1, store.successfulCommits)
+            assertEquals(fence, store.commitCandidates.last().nativeRuntimeFence)
+            assertEquals(AndroidTunnelSessionPhase.Stopped, store.current.tunnelSession?.phase)
+            assertEquals(null, store.current.host.lifecycleOwnership.reservedStop)
+            assertEquals(null, store.current.host.lifecycleOwnership.executionOwner)
+            assertEquals(AndroidHostCommandState.Committed, store.current.host.commands.getValue(stop.ref.logicalID).state)
+            assertEquals(AndroidHostCommandEffectState.FailedTerminal, store.current.effect(fixture.claim.effectID).state)
+            assertEquals(fixture.authority.preferences, store.current.preferences)
+        }
+    }
+
+    @Test
     fun `same process active native claim remains leased and is never observed`() {
         val fixture = claimedNativeStart(CURRENT_EPOCH, NOW + 1_000)
         val store = FakeStore(fixture.authority, artifacts = fixture.artifacts)

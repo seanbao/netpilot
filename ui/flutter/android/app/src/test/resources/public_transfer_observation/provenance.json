@@ -1,0 +1,26 @@
+{
+  "at": "2026-09-27T17:37:53.739214+00:00",
+  "scope": "Unedited real client/manifest observations for validator regression, not new device results. Three resource outcomes remain distinct.",
+  "files": {
+    "complete.json": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/public-transfer-4048-20260927/public-transfer-runs/35246a78f2dd3b83/client-0.json",
+      "sha256": "6c4c03caf39d4f673d08155391a8388df1c98d54e18558862a94e9c912eee4b6"
+    },
+    "no-response.json": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/public-transfer-4048-20260927/public-transfer-runs/35246a78f2dd3b83/client-3.json",
+      "sha256": "88f37c81c569132fbef53b7c9b788c1ed4c1b1053368426b2326bd7555c8445b"
+    },
+    "response-manifest.json": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/public-transfer-4048-20260927/public-transfer-runs/35246a78f2dd3b83/manifest.json",
+      "sha256": "e7ee30533ec4725289263339cff1f43732c2856028c32d0e7fd5cf06a2b457db"
+    },
+    "partial.json": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/public-transfer-4047-20260927/public-transfer-runs/f698a50d019b9454/client-4.json",
+      "sha256": "e16f19930d88edeee54fa74292f4779397dc083bccef4acd4c27c32237e668a5"
+    },
+    "partial-manifest.json": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/public-transfer-4047-20260927/public-transfer-runs/f698a50d019b9454/manifest.json",
+      "sha256": "d7192bebcdced527d6af1c2b521a83247f735a4dcef2a4d78455891baaa23749"
+    }
+  }
+}

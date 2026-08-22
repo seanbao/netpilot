@@ -13,6 +13,9 @@ import 'control_v1_activity_request_adapter.dart'
 import 'models.dart';
 
 const int controlV1ProfileContentMaxBytes = 1024 * 1024;
+// The file picker also stages portable backups; Core YAML parsing retains its
+// separate 1 MiB input limit.
+const int controlV1ProfileTransferMaxBytes = 4 * 1024 * 1024;
 const int controlV1ProfileFileMaxTtlMs = 300000;
 const int controlV1ProfileFileDefaultMaxQueries = 300;
 const int controlV1ProfileFileHardMaxQueries = 300;
@@ -340,16 +343,17 @@ ControlV1PickedProfileFile _parseCompleted(
   _validateSourceName(value.sourceName);
   return ControlV1PickedProfileFile(
     sourceName: value.sourceName,
-    contentLease: _parseContentLease(
+    contentLease: controlV1ProfileContentLease(
       value.contentLease,
       nowUnixMs: nowUnixMs,
     ),
   );
 }
 
-ProfileContentLeaseView _parseContentLease(
+ProfileContentLeaseView controlV1ProfileContentLease(
   pb.ProfileContentLease value, {
   required int nowUnixMs,
+  int maxContentBytes = controlV1ProfileTransferMaxBytes,
 }) {
   if (!value.hasOpaqueToken() ||
       !value.hasDescriptor() ||
@@ -379,7 +383,7 @@ ProfileContentLeaseView _parseContentLease(
         tokenBytes.length > _maximumLeaseTokenBytes ||
         _controlCharacters.hasMatch(value.opaqueToken) ||
         contentSizeBytes <= 0 ||
-        contentSizeBytes > controlV1ProfileContentMaxBytes ||
+        contentSizeBytes > maxContentBytes ||
         !_fingerprintPattern.hasMatch(descriptor.contentSha256) ||
         createdUnixMs <= 0 ||
         expiresUnixMs <= nowUnixMs ||

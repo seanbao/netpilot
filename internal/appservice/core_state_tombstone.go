@@ -56,7 +56,10 @@ func inspectCoreStateTombstone(dataDir string) (*coreStateTombstone, error) {
 	if encoded, ok := fields["schema_version"]; !ok || json.Unmarshal(encoded, &schemaVersion) != nil {
 		return nil, nil
 	}
-	if schemaVersion < coreStateSQLiteStorageSchema {
+	// Schema 13 introduced the one-way SQLite witness. An older supported
+	// witness must remain authoritative during upgrade, especially if its DB
+	// has gone missing; treating it as legacy JSON could resurrect stale data.
+	if schemaVersion < previousCoreStateSQLiteStorageSchema {
 		return nil, nil
 	}
 	if schemaVersion > coreStateSQLiteStorageSchema {
@@ -102,10 +105,12 @@ func ensureCoreStateTombstone(
 		Storage:       coreStateTombstoneStorage,
 		DatabaseID:    reference.DatabaseID,
 	}
-	if existing != nil && *existing != want {
+	if existing != nil && (existing.DatabaseID != want.DatabaseID ||
+		existing.Storage != want.Storage || existing.SchemaVersion < previousCoreStateSQLiteStorageSchema ||
+		existing.SchemaVersion > want.SchemaVersion) {
 		return errors.New("initialize: Core state tombstone names a different database")
 	}
-	if existing == nil {
+	if existing == nil || existing.SchemaVersion < want.SchemaVersion {
 		raw, err := json.Marshal(want)
 		if err != nil {
 			return fmt.Errorf("initialize: encode Core state tombstone: %w", err)

@@ -5,6 +5,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkRequest
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -1159,25 +1160,114 @@ class AndroidPlatformDurableRecoveryWakeTest {
     @Test
     fun `post-pass owner-free wake retries until every native obligation is terminal`() {
         val target = AndroidPlatformDurableRecoveryWakeTarget.AllNativeEffects
-        val nonTerminal = obligation(
-            state = AndroidHostCommandEffectState.Unknown,
-            attempt = 2,
-        )
-
-        assertEquals(
-            AndroidPlatformDurableRecoveryWakePostPassDecision.Retry,
-            AndroidPlatformDurableRecoveryWakePostPassPolicy.decide(
-                target,
-                listOf(nonTerminal),
-            ),
-        )
+        listOf(AndroidHostCommandEffectState.Ready, AndroidHostCommandEffectState.Claimed,
+            AndroidHostCommandEffectState.Unknown).forEach { state ->
+            assertEquals(
+                AndroidPlatformDurableRecoveryWakePostPassDecision.Retry,
+                AndroidPlatformDurableRecoveryWakePostPassPolicy.decide(
+                    target,
+                    listOf(obligation(state = state, attempt = 2)),
+                ),
+            )
+        }
         assertEquals(
             AndroidPlatformDurableRecoveryWakePostPassDecision.Converged,
             AndroidPlatformDurableRecoveryWakePostPassPolicy.decide(
                 target,
-                listOf(nonTerminal.copy(state = AndroidHostCommandEffectState.Succeeded)),
+                listOf(obligation(state = AndroidHostCommandEffectState.Succeeded, attempt = 2)),
             ),
         )
+    }
+
+    @Test
+    fun `completed owner-free wake requires two stable stopped and detached observations`() {
+        val authority = stoppedWakeAuthority()
+        val runtime = detachedWakeRuntime()
+        val authorityReads = AtomicInteger()
+        val runtimeReads = AtomicInteger()
+        assertTrue(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+            currentProcessEpoch = runtime.processEpoch,
+            readAuthority = { authorityReads.incrementAndGet(); authority },
+            readRuntime = { runtimeReads.incrementAndGet(); runtime },
+        ))
+        assertEquals(2, authorityReads.get())
+        assertEquals(2, runtimeReads.get())
+        assertTrue(authority.host.commands.isEmpty())
+        assertTrue(authority.host.effectHistories.isEmpty())
+        assertEquals(AndroidPlatformNativeRuntimeDurableLifecycle.Detached, runtime.lifecycle)
+        assertEquals(6L, runtime.resourceRevision)
+    }
+
+    @Test
+    fun `owner-free preflight retains recovery for Active authority with detached native owner`() {
+        val runtime = detachedWakeRuntime()
+        val authority = activeWakeAuthority()
+        assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+            runtime.processEpoch, { authority }, { runtime },
+        ))
+        assertEquals(AndroidTunnelSessionPhase.Active, authority.tunnelSession?.phase)
+        assertTrue(authority.host.artifactLifecycle.applied != null)
+    }
+
+    @Test
+    fun `owner-free preflight refuses missing foreign attached and Retired native proof`() {
+        val runtime = detachedWakeRuntime()
+        val candidates = listOf(null,
+            runtime.copy(processEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:" + "b".repeat(64))),
+            runtime.copy(serviceGeneration = 1, lifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.Attached),
+            runtime.copy(serviceGeneration = 1, lifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.Retired,
+                detail = "physical abandonment is not yet confirmed"),
+        )
+        candidates.forEach { candidate ->
+            assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                runtime.processEpoch, ::stoppedWakeAuthority, { candidate },
+            ))
+        }
+    }
+
+    @Test
+    fun `owner-free preflight rejects changed Host version content or detached fence`() {
+        val authority = stoppedWakeAuthority()
+        val runtime = detachedWakeRuntime()
+        val changedVersion = authority.copy(host = authority.host.copy(
+            version = authority.hostStateVersion.copy(generation = 2),
+        ))
+        val changedContent = authority.copy(preferences = AndroidPlatformPreferences("zh-CN", false, 2))
+        listOf(changedVersion, changedContent).forEach { changed ->
+            var reads = 0
+            assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                runtime.processEpoch, { if (reads++ == 0) authority else changed }, { runtime },
+            ))
+        }
+        listOf(runtime.copy(resourceRevision = 8),
+            runtime.copy(externalWitnessID = "runtime:later-detached-checkpoint"), null).forEach { changed ->
+            var reads = 0
+            assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                runtime.processEpoch, { authority }, { if (reads++ == 0) runtime else changed },
+            ))
+        }
+    }
+
+    @Test
+    fun `owner-free preflight keeps cold and read-failed evidence on recovery path`() {
+        assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+            null, { error("cold preflight read Authority") }, { error("cold preflight read native proof") },
+        ))
+        val runtime = detachedWakeRuntime()
+        for (failedRead in 1..4) {
+            var reads = 0
+            fun read() { if (++reads == failedRead) throw IOException("unavailable observation") }
+            assertFalse(AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                runtime.processEpoch,
+                { read(); stoppedWakeAuthority() },
+                { read(); runtime },
+            ))
+        }
+        assertThrows(LinkageError::class.java) {
+            AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                runtime.processEpoch, { throw LinkageError("fatal observation failure") }, { runtime },
+            )
+        }
     }
 
     @Test
@@ -1214,6 +1304,49 @@ class AndroidPlatformDurableRecoveryWakeTest {
             AndroidPlatformDurableRecoveryWakeFailurePolicy.decide(IOException(), -1)
         }
     }
+
+    private fun stoppedWakeAuthority(): AndroidPlatformStateAuthority =
+        AndroidPlatformStateAuthorityPolicy.fromBootstrapEnvelope(AndroidPlatformStateEnvelope(
+            hostStateVersion = AndroidHostStateVersion("h1:" + "1".repeat(32), 1),
+            tunnelSession = AndroidTunnelSession(
+                phase = AndroidTunnelSessionPhase.Stopped,
+                ref = AndroidTunnelSessionRef("3".repeat(64), 1), revision = 1,
+                config = null, configHash = null, profileID = null, smartRouting = null,
+                clashPort = null, updatedAt = 10_000,
+            ),
+            corruptTunnelSnapshot = null,
+            preferences = AndroidPlatformPreferences("en", false, 1),
+            permissionRequests = emptyList(), hostCommands = emptyMap(), dedupeFloorUnixMs = 1,
+        ))
+
+    private fun activeWakeAuthority(): AndroidPlatformStateAuthority {
+        val stopped = stoppedWakeAuthority()
+        val session = requireNotNull(stopped.tunnelSession)
+        val cursor = AndroidTunnelSessionCursor(session.ref, session.revision, session.updatedAt)
+        val config = "mode: rule\n"
+        val hash = MessageDigest.getInstance("SHA-256").digest(config.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val version = AndroidCoreStateVersion("s1:" + "2".repeat(32), 1)
+        val descriptor = AndroidTunnelArtifactDescriptor(
+            AndroidTunnelArtifactContentIdentity(hash, config.toByteArray().size.toLong()),
+            AndroidTunnelArtifactProvenance(version, false),
+        )
+        return stopped.copy(
+            host = stopped.host.copy(tunnelPhase = AndroidTunnelSessionPhase.Active,
+                artifactLifecycle = AndroidTunnelArtifactLifecycle.restoreStable(AndroidTunnelArtifactOwner(cursor, descriptor))),
+            tunnelSession = session.copy(phase = AndroidTunnelSessionPhase.Active, config = config,
+                configHash = hash, profileID = "profile-a", smartRouting = false, clashPort = 17_890,
+                runtimeApply = AndroidRuntimeApplyOutcome.applied(version), configCoreStateVersion = version),
+        )
+    }
+
+    private fun detachedWakeRuntime() = AndroidPlatformNativeRuntimeDurableState(
+        processEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:" + "a".repeat(64)),
+        processStartedUnixMs = 9_000, serviceGeneration = null,
+        lifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.Detached, resourceRevision = 6,
+        activeReceiptKey = null, observedOwner = null, updatedUnixMs = 10_001,
+        externalWitnessID = "runtime:physical-resources-abandoned",
+    )
 
     private fun armRequest() = AndroidPlatformDurableRecoveryWakeArmRequest(
         effectID = EFFECT_ID,

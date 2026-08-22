@@ -189,10 +189,18 @@ internal class AndroidVpnFrameworkNotificationArbiter<Value : Any> {
         createBootstrap: () -> Value,
         publish: (Value) -> Boolean,
         scheduleStabilization: (() -> Unit) -> Boolean,
+        onBootstrapFailure: (Throwable) -> Unit = {},
     ): Boolean = withAcknowledgement {
         var candidate = latest.get()
         if (candidate == null) {
-            val bootstrap = createBootstrap()
+            val bootstrap = try {
+                createBootstrap()
+            } catch (failure: Throwable) {
+                // Nothing has been published by this acknowledgement yet. Keep
+                // later publish/replay failures outside this pre-publication boundary.
+                onBootstrapFailure(failure)
+                return@withAcknowledgement false
+            }
             if (latest.compareAndSet(null, bootstrap)) {
                 candidate = bootstrap
             } else {
@@ -286,6 +294,7 @@ internal class AndroidVpnNotificationController(
     private val createStopIntent: (AndroidVpnNotificationStopTarget) -> Intent,
     private val languageProvider: () -> String?,
     private val onFailure: (Throwable) -> Unit,
+    private val currentStopTarget: () -> AndroidVpnNotificationStopTarget? = { null },
 ) {
     private val publicationLock = Any()
     private val retainedDurableStamp = AtomicReference<AndroidPlatformNotificationReceiptStamp?>(null)
@@ -378,10 +387,12 @@ internal class AndroidVpnNotificationController(
         text: String,
         publish: (Notification) -> Boolean,
         scheduleStabilization: (() -> Unit) -> Boolean,
+        onBootstrapFailure: (Throwable) -> Unit,
     ): Boolean = frameworkNotifications.acknowledge(
         createBootstrap = { bootstrapNotification(title, text) },
         publish = publish,
         scheduleStabilization = scheduleStabilization,
+        onBootstrapFailure = onBootstrapFailure,
     )
 
     fun prepareFrameworkNotification(notification: Notification) {
@@ -389,6 +400,78 @@ internal class AndroidVpnNotificationController(
     }
 
     fun <Result> serialized(block: () -> Result): Result = synchronized(publicationLock, block)
+
+    /** Repairs only the consumed Stop action whose exact foreground owner is still current. */
+    fun rearmFailedStop(
+        expectedTarget: AndroidVpnNotificationStopTarget,
+        currentTarget: () -> AndroidVpnNotificationStopTarget?,
+    ): AndroidVpnNotificationStopRearmResult = synchronized(publicationLock) {
+        var originalContent: AndroidPlatformNotificationContent.Active? = null
+        var originalStamp: AndroidPlatformNotificationReceiptStamp? = null
+        rearmFailedAndroidVpnNotificationStop(
+            expectedTarget = expectedTarget,
+            currentTarget = currentTarget,
+            notificationTarget = {
+                val active = notificationManager().activeNotifications
+                    .filter { it.id == notificationID }.singleOrNull()?.notification
+                val stamp = receiptStamp(active?.extras)
+                val title = active?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+                val body = active?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                val content = if (title != null && body != null) {
+                    AndroidPlatformNotificationContent.Active(title, body)
+                } else {
+                    null
+                }
+                val actionTarget = stamp?.stopTarget ?: standaloneStopTarget(active?.extras)
+                if (
+                    actionTarget != expectedTarget ||
+                    content == null ||
+                    active?.actions?.size != 1 ||
+                    (stamp != null && AndroidPlatformNotificationReceiptPolicy.contentHash(content) != stamp.contentHash)
+                ) {
+                    null
+                } else {
+                    originalContent = content
+                    originalStamp = stamp
+                    actionTarget
+                }
+            },
+            publishSameTarget = {
+                val content = checkNotNull(originalContent)
+                val stamp = originalStamp
+                // Preserve the rendered receipt, if any, and exact target. Creating the same immutable
+                // ONE_SHOT identity replaces the action consumed by the failed handoff.
+                val notification = notification(
+                    title = content.title,
+                    text = content.body,
+                    language = languageProvider(),
+                    explicitStamp = stamp,
+                    preserveExistingStamp = false,
+                    explicitStopTarget = expectedTarget,
+                )
+                frameworkNotifications.prepareForPublication(notification)
+                notificationManager().notify(notificationID, notification)
+                if (stamp != null) {
+                    check(
+                        observeActiveNotification(
+                            context,
+                            notificationID,
+                            AndroidPlatformNotificationReceiptPolicy.receiptHash(stamp),
+                        ) is AndroidPlatformActiveNotificationObservation.Exact,
+                    ) { "notification Stop rearm was not observed at its original receipt" }
+                } else {
+                    val observed = notificationManager().activeNotifications
+                        .filter { it.id == notificationID }.singleOrNull()?.notification
+                    check(observed != null && receiptStamp(observed.extras) == null &&
+                        standaloneStopTarget(observed.extras) == expectedTarget &&
+                        observed.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == content.title &&
+                        observed.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == content.body &&
+                        stopActionMatchesTarget(context, observed.actions?.singleOrNull()?.actionIntent, expectedTarget)
+                    ) { "notification Stop rearm was not observed at its original active target" }
+                }
+            },
+        )
+    }
 
     /** Publishes once and verifies exact stamp plus rendered content through activeNotifications. */
     fun publishDurable(
@@ -495,6 +578,7 @@ internal class AndroidVpnNotificationController(
         language: String?,
         explicitStamp: AndroidPlatformNotificationReceiptStamp?,
         preserveExistingStamp: Boolean,
+        explicitStopTarget: AndroidVpnNotificationStopTarget? = null,
     ): Notification {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -526,7 +610,11 @@ internal class AndroidVpnNotificationController(
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .setContentIntent(openIntent)
-        stamp?.stopTarget?.let { stopTarget ->
+        // A normal Start has no UpdateUiPreferences publication claim. Its
+        // current logical tunnel still needs Stop; this locator is revalidated
+        // by the receiver and is deliberately separate from durable receipts.
+        val actionTarget = stamp?.stopTarget ?: explicitStopTarget ?: currentStopTarget()
+        actionTarget?.let { stopTarget ->
             val stopCommand = createStopIntent(stopTarget)
             val stopFlags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
             val stopIntent = PendingIntent.getBroadcast(
@@ -545,6 +633,9 @@ internal class AndroidVpnNotificationController(
                     stopIntent,
                 ).build(),
             )
+        }
+        actionTarget?.let { target ->
+            builder.addExtras(Bundle().apply { putString(EXTRA_ACTION_STOP_TARGET, target.value) })
         }
         stamp?.let { builder.addExtras(receiptExtras(it)) }
         return builder.build()
@@ -614,6 +705,7 @@ internal class AndroidVpnNotificationController(
     }
 
     companion object {
+        internal const val EXTRA_ACTION_STOP_TARGET = "app.netpilot.notification.stop.target"
         internal const val EXTRA_RECEIPT_EFFECT_ID =
             "app.netpilot.notification.receipt.effect_id"
         internal const val EXTRA_RECEIPT_CLAIM_FINGERPRINT =
@@ -683,7 +775,20 @@ internal class AndroidVpnNotificationController(
             action: PendingIntent?,
             stamp: AndroidPlatformNotificationReceiptStamp?,
         ): Boolean {
-            val target = stamp?.stopTarget ?: return false
+            return stopActionMatchesTarget(context, action, stamp?.stopTarget)
+        }
+
+        private fun standaloneStopTarget(extras: Bundle?): AndroidVpnNotificationStopTarget? =
+            extras?.getString(EXTRA_ACTION_STOP_TARGET)?.let { value ->
+                runCatching { AndroidVpnNotificationStopTarget(value) }.getOrNull()
+            }
+
+        private fun stopActionMatchesTarget(
+            context: Context,
+            action: PendingIntent?,
+            target: AndroidVpnNotificationStopTarget?,
+        ): Boolean {
+            target ?: return false
             val expected = runCatching {
                 PendingIntent.getBroadcast(
                     context,

@@ -7,6 +7,7 @@ import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/runtime_observation_snapshot.dart';
 import 'package:netpilot/diagnostics/runtime_refresh_action_coordinator.dart';
 import 'package:netpilot/diagnostics/runtime_refresh_coordinator.dart';
+import 'package:netpilot/diagnostics/runtime_session_scope.dart';
 import 'package:netpilot/profile/profile_workspace_state.dart';
 
 void main() {
@@ -44,6 +45,84 @@ void main() {
             .having((error) => error.snapshot, 'snapshot', _version(2)),
       ),
     );
+  });
+
+  test('independent assembly preserves baseline and original stream coverage',
+      () {
+    final owner = _owner(revision: 1);
+    final baseline = _runtimeConfig('balanced', generation: 100);
+    final observations = _observationSnapshotAt(owner, _version(101));
+    final metrics = _metricSampleSnapshotAt(owner, _version(102));
+    final changes = _changeSnapshotAt('profile-a', _version(103));
+    final shown = assembleIndependentRuntimeChangeSnapshot(
+      config: assembleIndependentRuntimeEvidenceSnapshots(
+        config: baseline,
+        owner: owner,
+        observationSnapshot: observations,
+        metricSampleSnapshot: metrics,
+      ),
+      snapshot: changes,
+    );
+    expect(shown.stateVersion, _version(100));
+    expect(shown.routingPolicy, same(baseline.routingPolicy));
+    expect(shown.observationCoverage, same(observations.coverage));
+    expect(shown.metricSampleCoverage, same(metrics.coverage));
+    expect(shown.changeHistoryCoverage, same(changes.coverage));
+  });
+
+  test('independent assembly refuses foreign owner old version and lineage',
+      () {
+    final owner = _owner(revision: 1);
+    final baseline = _runtimeConfig('balanced', generation: 100);
+    final observations = _observationSnapshotAt(owner, _version(101));
+    final metrics = _metricSampleSnapshotAt(owner, _version(102));
+    final foreignVersion = CoreStateVersionView(
+      lineage: 's1:22222222222222222222222222222222',
+      generation: 200,
+    );
+    for (final invalid in [
+      _observationSnapshotAt(_owner(revision: 2), _version(101)),
+      _observationSnapshotAt(owner, _version(99)),
+      _observationSnapshotAt(owner, foreignVersion),
+    ]) {
+      expect(
+        () => assembleIndependentRuntimeEvidenceSnapshots(
+          config: baseline,
+          owner: owner,
+          observationSnapshot: invalid,
+          metricSampleSnapshot: metrics,
+        ),
+        throwsFormatException,
+      );
+    }
+    for (final invalid in [
+      _metricSampleSnapshotAt(_owner(revision: 2), _version(102)),
+      _metricSampleSnapshotAt(owner, _version(99)),
+      _metricSampleSnapshotAt(owner, foreignVersion),
+    ]) {
+      expect(
+        () => assembleIndependentRuntimeEvidenceSnapshots(
+          config: baseline,
+          owner: owner,
+          observationSnapshot: observations,
+          metricSampleSnapshot: invalid,
+        ),
+        throwsFormatException,
+      );
+    }
+    for (final invalid in [
+      _changeSnapshotAt('profile-b', _version(103)),
+      _changeSnapshotAt('profile-a', _version(99)),
+      _changeSnapshotAt('profile-a', foreignVersion),
+    ]) {
+      expect(
+        () => assembleIndependentRuntimeChangeSnapshot(
+          config: baseline,
+          snapshot: invalid,
+        ),
+        throwsFormatException,
+      );
+    }
   });
 
   test('forced refresh loads preview config, applies workspace, and repaints',
@@ -86,6 +165,57 @@ void main() {
       'notify',
     ]);
     expect(appliedAt, refreshedAt);
+  });
+
+  test('full refresh never adopts foreign owner old or different-lineage pages',
+      () async {
+    final owner = _owner(revision: 1);
+    final otherLineage = CoreStateVersionView(
+      lineage: 's1:22222222222222222222222222222222',
+      generation: 200,
+    );
+    for (final invalid in [
+      _observationSnapshotAt(_owner(revision: 2), _version(101)),
+      _observationSnapshotAt(owner, _version(99)),
+      _observationSnapshotAt(owner, otherLineage),
+    ]) {
+      var operation = const UiOperationState.idle();
+      final original = _runtimeConfig('balanced', generation: 99);
+      var workspace = _workspace('profile-a', runtimeConfig: original);
+      var reads = 0;
+      final coordinator = RuntimeRefreshActionCoordinator(
+        refresh: RuntimeRefreshCoordinator(),
+        currentEvidenceOwner: () => owner,
+        loadRuntimeConfig: (profileId, {required preview}) async {
+          reads += 1;
+          return _runtimeConfig('balanced', generation: 100);
+        },
+        loadRuntimeObservationSnapshot: (
+          requestedOwner, {
+          required minimumStateVersion,
+        }) async =>
+            invalid,
+        loadRuntimeMetricSampleSnapshot: _emptyMetricSampleSnapshot,
+        loadRuntimeChangeSnapshot: _emptyChangeSnapshot,
+      );
+      await coordinator.refresh(
+        force: true,
+        full: true,
+        currentProfile: () => workspace.profile,
+        lifecycleState: () => 'resumed',
+        tabIndex: () => HomeRoute.advancedDiagnostics.index,
+        tunnelState: () => TunnelLifecycleStateView.running,
+        isActive: () => true,
+        currentWorkspace: () => workspace,
+        currentOperation: () => operation,
+        applyWorkspace: (next, _) => workspace = next,
+        applyOperation: (next) => operation = next,
+        notifyUi: () {},
+      );
+      expect(reads, inInclusiveRange(1, 2));
+      expect(workspace.runtimeConfig, same(original));
+      expect(operation.error, isNotNull);
+    }
   });
 
   test('workspace publication failure is not mapped as runtime read failure',
@@ -406,39 +536,40 @@ void main() {
     );
   });
 
-  test('full refresh never combines V1 V2 V3 V4 after retry exhaustion',
+  test('full refresh preserves independent versions after the original retry',
       () async {
     final calls = <String>[];
     final owner = _owner(revision: 1);
     var operation = const UiOperationState.idle();
     final original = _runtimeConfig('original', generation: 5);
     var workspace = _workspace('profile-a', runtimeConfig: original);
+    var generation = 5;
     final coordinator = RuntimeRefreshActionCoordinator(
       refresh: RuntimeRefreshCoordinator(),
       loadRuntimeConfig: (profileId, {required preview}) async {
         calls.add('config');
-        return _runtimeConfig('V1', generation: 1);
+        return _runtimeConfig('balanced', generation: ++generation);
       },
       loadRuntimeObservationSnapshot: (
         requestedOwner, {
         required minimumStateVersion,
       }) async {
         calls.add('observations');
-        return _observationSnapshotAt(requestedOwner, _version(2));
+        return _observationSnapshotAt(requestedOwner, _version(++generation));
       },
       loadRuntimeMetricSampleSnapshot: (
         requestedOwner, {
         required minimumStateVersion,
       }) async {
         calls.add('metrics');
-        return _metricSampleSnapshotAt(requestedOwner, _version(3));
+        return _metricSampleSnapshotAt(requestedOwner, _version(++generation));
       },
       loadRuntimeChangeSnapshot: (
         profileId, {
         required minimumStateVersion,
       }) async {
         calls.add('changes');
-        return _changeSnapshotAt(profileId, _version(4));
+        return _changeSnapshotAt(profileId, _version(++generation));
       },
       currentEvidenceOwner: () => owner,
     );
@@ -468,13 +599,20 @@ void main() {
     expect(calls.where((call) => call == 'observations'), hasLength(2));
     expect(calls.where((call) => call == 'metrics'), hasLength(2));
     expect(calls.where((call) => call == 'changes'), hasLength(2));
-    expect(calls, isNot(contains('apply')));
-    expect(workspace.runtimeConfig, same(original));
-    expect(operation.error?.detail, contains('OP127='));
-    expect(operation.error?.detail, contains('OP110='));
+    expect(calls.where((call) => call == 'apply'), hasLength(1));
+    expect(workspace.runtimeConfig?.stateVersion, _version(10));
+    expect(workspace.runtimeConfig?.routingPolicy?.runtimePolicy.strategy,
+        'balanced');
+    expect(workspace.runtimeConfig?.observationCoverage.snapshotStateVersion,
+        _version(11));
+    expect(workspace.runtimeConfig?.metricSampleCoverage.snapshotStateVersion,
+        _version(12));
+    expect(workspace.runtimeConfig?.changeHistoryCoverage.snapshotStateVersion,
+        _version(13));
+    expect(operation.error, isNull);
   });
 
-  test('OP129 mismatch falls back independently after one group retry',
+  test('OP129 retains independent complete history after one group retry',
       () async {
     final calls = <String>[];
     final owner = _owner(revision: 1);
@@ -547,8 +685,11 @@ void main() {
     );
     expect(
       workspace.runtimeConfig?.changeHistoryCoverage.isExactProfileSnapshot,
-      isFalse,
+      isTrue,
     );
+    expect(workspace.runtimeConfig?.stateVersion, _version(1));
+    expect(workspace.runtimeConfig?.changeHistoryCoverage.snapshotStateVersion,
+        _version(2));
   });
 
   test('full refresh never publishes bounded data when exact drain fails',
@@ -1256,6 +1397,204 @@ void main() {
 
     expect(calls, isEmpty);
     expect(refresh.inProgress, isFalse);
+  });
+
+  test(
+      'same-owner telemetry drift retains independent reads without joint health',
+      () async {
+    final owner = _owner(revision: 7);
+    var operation = const UiOperationState.idle();
+    var workspace = _workspace(
+      'profile-a',
+      runtimeConfig: _runtimeConfig('balanced', generation: 99),
+    );
+    var generation = 99;
+    var baselineReads = 0;
+    var publications = 0;
+    RuntimeConfigView? lastBaseline;
+    RuntimeObservationSnapshotView? lastObservations;
+    RuntimeMetricSampleSnapshotView? lastMetrics;
+    RuntimeChangeSnapshotView? lastChanges;
+    final versions = <String>[];
+    final provenance = RuntimeEvidenceProvenanceView(
+      profileId: owner.profileId,
+      tunnelSession: owner.session,
+      tunnelArtifact: owner.artifact,
+      producerOpaqueId: 'rm1:dddddddddddddddddddddddddddddddd',
+      producerGeneration: 1,
+      producerKind: 'connection_monitor',
+    );
+    final coordinator = RuntimeRefreshActionCoordinator(
+      refresh: RuntimeRefreshCoordinator(),
+      currentEvidenceOwner: () => owner,
+      loadRuntimeConfig: (profileId, {required preview}) async {
+        expect(preview, isFalse);
+        baselineReads += 1;
+        generation += 1;
+        versions.add('OP110:$generation');
+        return lastBaseline =
+            _runtimeConfig('balanced', generation: generation);
+      },
+      loadRuntimeObservationSnapshot: (
+        requestedOwner, {
+        required minimumStateVersion,
+      }) async {
+        expect(requestedOwner, owner);
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        versions.add('OP127:$generation');
+        return lastObservations = RuntimeObservationSnapshotView(
+          owner: owner,
+          observations: [
+            RuntimeObservationView(
+              id: 'observation-$generation',
+              profileId: owner.profileId,
+              state: 'closed',
+              network: 'tcp',
+              host: 'unit.invalid',
+              destination: 'unit.invalid:443',
+              rule: 'MATCH',
+              outbound: 'DIRECT',
+              outboundType: 'direct',
+              chain: const ['DIRECT'],
+              uploadBytes: 1,
+              downloadBytes: 1,
+              createdAt: generation,
+              observedAt: generation,
+              closedAt: generation,
+              suspect: false,
+              reason: '',
+              provenance: provenance,
+            ),
+          ],
+          coverage: RuntimeObservationCoverageView.exactOwnerSnapshot(
+            owner: owner,
+            returnedCount: 1,
+            sourceTotal: 1,
+            matchedRetainedTotal: 1,
+            drainComplete: true,
+            retentionSaturated: false,
+            snapshotStateVersion: version,
+            snapshotId: 'ros1_${generation.toString().padLeft(32, 'A')}',
+            snapshotAt: generation * 1000,
+            pageCount: 1,
+          ),
+        );
+      },
+      loadRuntimeMetricSampleSnapshot: (
+        requestedOwner, {
+        required minimumStateVersion,
+      }) async {
+        expect(requestedOwner, owner);
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        versions.add('OP128:$generation');
+        return lastMetrics = RuntimeMetricSampleSnapshotView(
+          owner: owner,
+          samples: [
+            MetricSampleView(
+              id: 'sample-$generation',
+              profileId: owner.profileId,
+              matchKind: 'DOMAIN',
+              matchValue: 'unit.invalid',
+              path: PathRefView(type: 'direct', name: ''),
+              success: true,
+              latencyMs: 1,
+              throughputBps: 1,
+              transferBytes: 1,
+              failureReason: '',
+              recordedAt: generation,
+              provenance: provenance,
+            ),
+          ],
+          coverage: RuntimeMetricSampleCoverageView.exactOwnerSnapshot(
+            owner: owner,
+            returnedCount: 1,
+            sourceTotal: 1,
+            matchedRetainedTotal: 1,
+            drainComplete: true,
+            retentionSaturated: false,
+            snapshotStateVersion: version,
+            snapshotId: 'rms1_${generation.toString().padLeft(32, 'A')}',
+            snapshotAt: generation * 1000,
+            pageCount: 1,
+          ),
+        );
+      },
+      loadRuntimeChangeSnapshot: (
+        profileId, {
+        required minimumStateVersion,
+      }) async {
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        versions.add('OP129:$generation');
+        return lastChanges = _changeSnapshotAt(profileId, version);
+      },
+    );
+    await coordinator.refresh(
+      force: true,
+      full: true,
+      currentProfile: () => workspace.profile,
+      lifecycleState: () => 'resumed',
+      tabIndex: () => HomeRoute.advancedDiagnostics.index,
+      tunnelState: () => TunnelLifecycleStateView.running,
+      isActive: () => true,
+      currentWorkspace: () => workspace,
+      currentOperation: () => operation,
+      applyWorkspace: (next, _) {
+        publications += 1;
+        workspace = next;
+      },
+      applyOperation: (next) => operation = next,
+      notifyUi: () {},
+    );
+
+    // Complete independent pages stay visible without a joint health claim.
+    expect(baselineReads, inInclusiveRange(1, 2));
+    expect(publications, 1);
+    expect(operation.error, isNull);
+    final shown = workspace.runtimeConfig!;
+    expect(shown.stateVersion, lastBaseline!.stateVersion);
+    expect(shown.routingPolicy, same(lastBaseline!.routingPolicy));
+    expect(
+        shown.observations.single, same(lastObservations!.observations.single));
+    expect(shown.observationCoverage, same(lastObservations!.coverage));
+    expect(shown.metricSamples.single, same(lastMetrics!.samples.single));
+    expect(shown.metricSampleCoverage, same(lastMetrics!.coverage));
+    expect(shown.changeHistoryCoverage, same(lastChanges!.coverage));
+    expect(shown.observationCoverage.snapshotStateVersion,
+        isNot(shown.stateVersion));
+    expect(shown.metricSampleCoverage.snapshotStateVersion,
+        isNot(shown.observationCoverage.snapshotStateVersion));
+    expect(
+        versions.take(4), ['OP110:100', 'OP127:101', 'OP128:102', 'OP129:103']);
+
+    final status = TunnelStatusView(
+      lifecycle: TunnelLifecycleView(
+        state: TunnelLifecycleStateView.running,
+        session: TunnelSessionIdentityView.session(owner.session),
+        profileId: owner.profileId,
+        artifactApply: TunnelArtifactApplyView.checked(
+          state: TunnelArtifactApplyStateView.applied,
+          targetCoreStateVersion: owner.artifact.sourceStateVersion,
+          appliedCoreStateVersion: owner.artifact.sourceStateVersion,
+          desiredArtifact: owner.artifact,
+          appliedArtifact: owner.artifact,
+        ),
+      ),
+      runtime: const TunnelRuntimeView(
+        transition: TunnelTransitionView(phase: TunnelTransitionPhaseView.idle),
+      ),
+    );
+    final scope = scopeRuntimeEvidenceToCurrentTunnelSession(
+      config: shown,
+      tunnelStatus: status,
+    );
+    expect(scope.hasExactSessionReference, isTrue);
+    expect(scope.observationCoverage.exactOwnerRetainedWindowComplete, isTrue);
+    expect(scope.metricSampleCoverage.exactOwnerRetainedWindowComplete, isTrue);
+    // Independent captures cannot support a joint healthy conclusion.
+    expect(scope.canConcludeHealthy, isFalse);
   });
 }
 

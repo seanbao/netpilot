@@ -20,7 +20,7 @@ func TestReconcileExpiredDecisionCachesCommitsRemovalAndNextDeadline(t *testing.
 	svc := newServiceWithStore(store)
 	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
 	now := time.Unix(1_700_000_000, 0)
-	seedExpiryStateForTest(t, store, profile.ID, now.Unix())
+	seededSamples := seedExpiryStateForTest(t, store, profile.ID, now.Unix())
 	before := stateVersionForExpiryTest(store)
 
 	result, err := svc.reconcileExpiredDecisionCachesAt(
@@ -45,12 +45,12 @@ func TestReconcileExpiredDecisionCachesCommitsRemovalAndNextDeadline(t *testing.
 		t.Fatalf("next expiry = %d, want %d", result.NextDecisionExpiryUnixSeconds, now.Unix()+60)
 	}
 
-	assertExpiryStateForTest(t, store, profile.ID, now.Unix())
+	assertExpiryStateForTest(t, store, profile.ID, now.Unix(), seededSamples[1])
 	reloaded, err := newFileStore(dataDir)
 	if err != nil {
 		t.Fatalf("reload file store: %v", err)
 	}
-	assertExpiryStateForTest(t, reloaded, profile.ID, now.Unix())
+	assertExpiryStateForTest(t, reloaded, profile.ID, now.Unix(), seededSamples[1])
 	if got := stateVersionForExpiryTest(reloaded); got != result.CommittedStateVersion {
 		t.Fatalf("reloaded StateVersion = %#v, want %#v", got, result.CommittedStateVersion)
 	}
@@ -75,6 +75,9 @@ func TestFilterMetricSamplesForDecisionCachesRemovesAllNormalizedExpiredMatches(
 		{MatchKind: "domain", MatchValue: " expired.example ", FailureReason: "first"},
 		{MatchKind: "DOMAIN-SUFFIX", MatchValue: "example.org", FailureReason: "second"},
 		{MatchKind: "DOMAIN", MatchValue: "future.example", FailureReason: "retained"},
+		{MatchKind: "DOMAIN", MatchValue: "expired.example", FailureReason: "point-probe", Provenance: &model.RuntimeEvidenceProvenance{Producer: model.RuntimeEvidenceProducerRef{Kind: model.RuntimeEvidenceProducerManualProbe}}},
+		{MatchKind: "DOMAIN-SUFFIX", MatchValue: "example.org", Success: true, AttemptSource: "warm_probe"},
+		{MatchKind: "DOMAIN", MatchValue: "expired.example", FailureReason: "canceled"},
 	}
 	caches := []model.DecisionCache{
 		{MatchKind: " DOMAIN ", MatchValue: "expired.example"},
@@ -83,8 +86,8 @@ func TestFilterMetricSamplesForDecisionCachesRemovesAllNormalizedExpiredMatches(
 	}
 
 	filtered := filterMetricSamplesForDecisionCaches(samples, caches)
-	if len(filtered) != 1 || filtered[0].FailureReason != "retained" {
-		t.Fatalf("filtered metric samples = %#v, want only retained sample", filtered)
+	if len(filtered) != 4 || filtered[0].FailureReason != "retained" || filtered[1].FailureReason != "point-probe" || !filtered[2].Success || filtered[3].FailureReason != "canceled" {
+		t.Fatalf("filtered metric samples = %#v, want unrelated sample and all diagnostic-only samples", filtered)
 	}
 	if filtered[0].MatchValue != "future.example" {
 		t.Fatalf("retained metric sample was mutated: %#v", filtered[0])
@@ -221,7 +224,7 @@ func TestReconcileExpiredDecisionCachesReportsInstalledUncertainCommit(t *testin
 	svc, store, backend := newTransactionalServiceForTest()
 	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
 	now := time.Unix(1_700_000_000, 0)
-	seedExpiryStateForTest(t, store, profile.ID, now.Unix())
+	seededSamples := seedExpiryStateForTest(t, store, profile.ID, now.Unix())
 	before := stateVersionForExpiryTest(store)
 	backend.failNext(&snapshotCommitError{err: errors.New("injected expiry directory sync failure")})
 
@@ -234,7 +237,7 @@ func TestReconcileExpiredDecisionCachesReportsInstalledUncertainCommit(t *testin
 		!errors.Is(err, ErrDecisionCacheExpiryPersistence) || !snapshotWasReplaced(err) {
 		t.Fatalf("uncertain expiry = result %#v error %v", result, err)
 	}
-	assertExpiryStateForTest(t, store, profile.ID, now.Unix())
+	assertExpiryStateForTest(t, store, profile.ID, now.Unix(), seededSamples[1])
 	installed := stateVersionForExpiryTest(store)
 	if installed.Generation != before.Generation+1 {
 		t.Fatalf("installed uncertain version = %#v, want successor of %#v", installed, before)
@@ -254,12 +257,26 @@ func TestReconcileExpiredDecisionCachesReportsInstalledUncertainCommit(t *testin
 	}
 }
 
-func seedExpiryStateForTest(t *testing.T, store *stateStore, profileID string, nowUnixSeconds int64) {
+func seedExpiryStateForTest(t *testing.T, store *stateStore, profileID string, nowUnixSeconds int64) []model.MetricSample {
 	t.Helper()
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	version := store.versionLocked()
-	err := store.mutateAndSaveLocked(func() {
+	request := model.ListRuntimeConfigRequest{ProfileID: profileID}
+	snapshot, err := captureRuntimeConfigSnapshotAtLocked(store, request, time.Unix(nowUnixSeconds, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := projectRuntimeConfigSnapshot(snapshot, request)
+	// Derive the historical tuple through the real Core OP123 composition and
+	// an explicit test underlay observation. It is not native match-time custody
+	// attestation, but does not invent tags or turn unknown closes into evidence.
+	plan, err := PlanRuntimePath(model.RuntimePathPlanRequest{RuntimeConfig: config, Host: "expired.example", NowUnixMS: nowUnixSeconds * 1_000,
+		NetworkContext: &model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 1, Revision: 1, Transport: "wifi", IPv4Available: true, DNSEpoch: 1, RouteEpoch: 1}})
+	if err != nil || plan.RoutePlan == nil {
+		t.Fatalf("derive historical cache fixture context: %+v %v", plan, err)
+	}
+	err = store.mutateAndSaveLocked(func() {
 		store.state.DecisionCache[profileID] = []model.DecisionCache{
 			{
 				ID:           "cache-expired",
@@ -280,17 +297,21 @@ func seedExpiryStateForTest(t *testing.T, store *stateStore, profileID string, n
 				ExpiresAt:    nowUnixSeconds + 60,
 			},
 		}
+		// Explicit historical state for cache-lifecycle testing, not an endpoint
+		// probe relabeled as global evidence through the reporting boundary.
+		passive := runtimeEvidenceProvenanceForVersionTest(profileID, version, model.RuntimeEvidenceProducerConnectionMonitor)
 		store.state.MetricSamples[profileID] = storedMetricSamplesForTest(profileID, version, []model.MetricSample{
-			{ProfileID: profileID, MatchKind: "DOMAIN", MatchValue: "expired.example", Path: model.PathRef{Type: "direct"}, Success: true},
-			{ProfileID: profileID, MatchKind: "DOMAIN", MatchValue: "future.example", Path: model.PathRef{Type: "direct"}, Success: true},
+			{ProfileID: profileID, MatchKind: "DOMAIN", MatchValue: "expired.example", Path: model.PathRef{Type: "direct"}, Success: true, AttemptSource: "passive", TransferBytes: 128, Provenance: passive, NetworkContextID: plan.RoutePlan.NetworkContextID, RoutePlanGeneration: plan.RoutePlan.Generation},
+			{ProfileID: profileID, MatchKind: "DOMAIN", MatchValue: "future.example", Path: model.PathRef{Type: "direct"}, Success: true, AttemptSource: "passive", TransferBytes: 128, Provenance: passive, NetworkContextID: plan.RoutePlan.NetworkContextID, RoutePlanGeneration: plan.RoutePlan.Generation},
 		})
 	})
 	if err != nil {
 		t.Fatalf("seed expiry state: %v", err)
 	}
+	return cloneMetricSamples(store.state.MetricSamples[profileID])
 }
 
-func assertExpiryStateForTest(t *testing.T, store *stateStore, profileID string, nowUnixSeconds int64) {
+func assertExpiryStateForTest(t *testing.T, store *stateStore, profileID string, nowUnixSeconds int64, wantRetained model.MetricSample) {
 	t.Helper()
 	store.mu.Lock()
 	caches := cloneDecisionCaches(store.state.DecisionCache[profileID])
@@ -300,14 +321,7 @@ func assertExpiryStateForTest(t *testing.T, store *stateStore, profileID string,
 	if len(caches) != 1 || caches[0].ID != "cache-future" {
 		t.Fatalf("retained expiry caches = %#v", caches)
 	}
-	wantSamples := storedMetricSamplesForTest(profileID, stateVersionForExpiryTest(store), []model.MetricSample{{
-		ID:         "test-state-metric-2",
-		ProfileID:  profileID,
-		MatchKind:  "DOMAIN",
-		MatchValue: "future.example",
-		Path:       model.PathRef{Type: "direct"},
-		Success:    true,
-	}})
+	wantSamples := []model.MetricSample{wantRetained}
 	if !reflect.DeepEqual(samples, wantSamples) {
 		t.Fatalf("retained expiry samples = %#v, want %#v", samples, wantSamples)
 	}

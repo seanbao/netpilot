@@ -9,6 +9,7 @@ import android.service.quicksettings.TileService
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,7 +17,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class QuickSettingsTileManifestInstrumentedTest {
     @Test
-    fun tileIsAnExportedSystemBoundActiveToggle() {
+    fun tileLongPressResolvesToTheApp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+            .setPackage(context.packageName)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.resolveActivity(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        assertEquals(context.packageName, resolved?.activityInfo?.packageName)
+        assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
+        assertTrue(resolved?.activityInfo?.exported == true)
+    }
+
+    @Test
+    fun tileIsAnExportedSystemBoundVisibleToggle() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val component = ComponentName(context, NetpilotQuickSettingsTileService::class.java)
         val service = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -32,7 +52,7 @@ class QuickSettingsTileManifestInstrumentedTest {
         assertTrue(service.exported)
         assertEquals(Manifest.permission.BIND_QUICK_SETTINGS_TILE, service.permission)
         assertTrue(service.icon != 0)
-        assertTrue(service.metaData.getBoolean(TileService.META_DATA_ACTIVE_TILE))
+        assertFalse(service.metaData.getBoolean(TileService.META_DATA_ACTIVE_TILE))
         assertTrue(
             service.metaData.getBoolean("android.service.quicksettings.TOGGLEABLE_TILE"),
         )

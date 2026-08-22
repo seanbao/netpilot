@@ -35,7 +35,11 @@ extension HomeRuntimeActions on HomeController {
       clearRuntimeDiagnostics: _bridge.clearRuntimeDiagnostics,
     );
     final diagnosticExport = DiagnosticExportCoordinator(
-      sendHeartbeat: (reason) => _uiSession.sendHeartbeat(reason: reason),
+      // A manual export does not start a continuous heartbeat monitor. Sparse
+      // samples would make time spent idle or in a system picker look like lag.
+      sendHeartbeat: (reason) => _uiSession.heartbeatActive
+          ? _uiSession.sendHeartbeat(reason: reason)
+          : Future<void>.value(),
       loadTunnelStatus: _bridge.tunnelStatus,
       loadHostDiagnostics: _bridge.hostDiagnostics,
       loadUiPreferences: _bridge.loadUiPreferences,
@@ -450,6 +454,8 @@ extension HomeRuntimeActions on HomeController {
       isActive: () => isActive,
       editRule: editRule,
       onExpired: _showRuleReviewExpired,
+      draftStore: ruleDraftStore,
+      onDraftCleanupError: _showRuleDraftCleanupFailed,
       commands: _runtimeRuleCommand,
       saveMutation: _saveRuntimeConfigChange,
     );
@@ -466,9 +472,17 @@ extension HomeRuntimeActions on HomeController {
       isActive: () => isActive,
       editRule: editRule,
       onExpired: _showRuleReviewExpired,
+      draftStore: ruleDraftStore,
+      onDraftCleanupError: _showRuleDraftCleanupFailed,
       commands: _runtimeRuleCommand,
       saveMutation: _saveRuntimeConfigChange,
     );
+  }
+
+  void _showRuleDraftCleanupFailed() {
+    if (!isActive) return;
+    _commit(() => _operation = _operation
+        .showNotice(const UiMessage(UiMessageKind.ruleDraftCleanupFailed)));
   }
 
   void _showRuleReviewExpired() {
@@ -646,8 +660,11 @@ extension HomeRuntimeActions on HomeController {
         _operation = update.operation;
       }),
       scheduleNoticeDismiss: _scheduleNoticeDismiss,
-      notifyExportEnd: () =>
-          unawaited(_uiSession.sendHeartbeat(reason: 'export_end')),
+      notifyExportEnd: () {
+        if (_uiSession.heartbeatActive) {
+          unawaited(_uiSession.sendHeartbeat(reason: 'export_end'));
+        }
+      },
     );
   }
 

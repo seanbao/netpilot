@@ -18,6 +18,7 @@ import app.netpilot.contract.v1.RuntimeLogLevel
 import app.netpilot.contract.v1.RuntimeMatchKind
 import app.netpilot.contract.v1.RuntimeNetworkTransport
 import app.netpilot.contract.v1.RuntimeObservation
+import app.netpilot.contract.v1.RuntimeObservationReportReceipt
 import app.netpilot.contract.v1.RuntimePathMatchKey
 import app.netpilot.contract.v1.RuntimePathPlanSource
 import app.netpilot.contract.v1.RuntimeProbePolicySnapshot
@@ -82,7 +83,7 @@ class AndroidHostInternalRuntimeCoreTest {
 
         assertThrows(IllegalStateException::class.java) {
             ports.reportRuntimeObservations(
-                exactRuntimeTestProvenance("profile-1"),
+                observationProvenance(),
                 listOf(observation("observation-0001")),
             )
         }
@@ -104,7 +105,7 @@ class AndroidHostInternalRuntimeCoreTest {
 
         val failure = assertThrows(AndroidControlV1OperationException::class.java) {
             ports.reportRuntimeObservations(
-                exactRuntimeTestProvenance("profile-1"),
+                observationProvenance(),
                 listOf(observation("observation-0001")),
             )
         }
@@ -128,7 +129,7 @@ class AndroidHostInternalRuntimeCoreTest {
         })
 
         val receipt = ports.reportRuntimeObservations(
-            exactRuntimeTestProvenance("profile-1"),
+            observationProvenance(),
             listOf(observation("observation-0001")),
         )
 
@@ -195,17 +196,50 @@ class AndroidHostInternalRuntimeCoreTest {
     fun `observation response validates batch counts profile and StateVersion`() {
         val ports = ports(exchange = { raw ->
             val request = RequestEnvelope.parseFrom(raw)
+            assertTrue(request.execute.reportRuntimeObservations.hasReceiptOnly())
+            assertTrue(request.execute.reportRuntimeObservations.receiptOnly)
             success(request, observationResponse(request)).toByteArray()
         })
 
         val receipt = ports.reportRuntimeObservations(
-            exactRuntimeTestProvenance("profile-1"),
+            observationProvenance(),
             listOf(observation("observation-0001")),
         )
 
         assertEquals("batch-observation-test", receipt.batchID)
         assertEquals(AndroidRuntimeEvidenceCounts(0, 0, 1), receipt.counts)
         assertEquals(testCoreStateVersion(9), receipt.stateVersion)
+    }
+
+    @Test
+    fun `observation receipt rejects malformed authority counts version and projection without retry`() {
+        val corruptions = listOf<(ReportRuntimeObservationsResponse.Builder) -> Unit>(
+            { it.evidenceBatchId = "batch-other" },
+            { it.clearProvenance() },
+            { it.provenance = it.provenance.toBuilder().setProfileId("profile-other").build() },
+            { it.duplicateCount = 0 },
+            { it.receipt = it.receipt.toBuilder().setProfileId("profile-other").build() },
+            { it.receipt = it.receipt.toBuilder().clearCommittedStateVersion().build() },
+            { it.receipt = it.receipt.toBuilder().setCommittedStateVersion(testCoreStateVersionProto(0)).build() },
+            { it.receipt = it.receipt.toBuilder().setCommittedStateVersion(testCoreStateVersionProto(9, TEST_OTHER_CORE_LINEAGE)).build() },
+            { it.receipt = it.receipt.toBuilder().setCommittedStateVersion(testCoreStateVersionProto(1)).build() },
+            { it.clearReceipt() },
+            { it.runtimeConfig = runtimeConfig("profile-1") },
+            { it.clearReceipt(); it.runtimeConfig = runtimeConfig("profile-1") },
+        )
+        corruptions.forEachIndexed { index, corrupt ->
+            var calls = 0
+            val ports = ports(exchange = { raw ->
+                calls += 1
+                val request = RequestEnvelope.parseFrom(raw)
+                val response = observationResponse(request).toBuilder().also(corrupt).build()
+                success(request, response).toByteArray()
+            }, maxAttempts = 3)
+            assertThrows("corruption $index must not produce an acknowledgement", RuntimeException::class.java) {
+                ports.reportRuntimeObservations(observationProvenance(), listOf(observation("receipt-$index")))
+            }
+            assertEquals("corruption $index must be definitive", 1, calls)
+        }
     }
 
     @Test
@@ -269,7 +303,7 @@ class AndroidHostInternalRuntimeCoreTest {
             },
         )
 
-        val built = snapshotBuilder.build(snapshot())
+        val built = snapshotBuilder.build(snapshot(), "sha256:" + "8".repeat(64))
 
         assertEquals("sha256:" + "5".repeat(64), built.expectation.graphSHA256)
     }
@@ -312,7 +346,7 @@ class AndroidHostInternalRuntimeCoreTest {
             maxAttempts = 1,
         )
         assertThrows(RuntimeException::class.java) {
-            snapshotBuilder.build(snapshot())
+            snapshotBuilder.build(snapshot(), "sha256:" + "8".repeat(64))
         }
     }
 
@@ -512,11 +546,12 @@ class AndroidHostInternalRuntimeCoreTest {
                 assertTrue(request.execute.buildRoutePlanSnapshot.hasContext())
                 assertEquals("profile-1", request.execute.buildRoutePlanSnapshot.context.profileId)
                 assertTrue(request.execute.buildRoutePlanSnapshot.context.hasNetworkContext())
+                assertEquals("sha256:" + "8".repeat(64), request.execute.buildRoutePlanSnapshot.artifactSha256)
                 success(request, snapshotResponse(request)).toByteArray()
             },
         )
 
-        val result = ports.build(snapshot())
+        val result = ports.build(snapshot(), "sha256:" + "8".repeat(64))
 
         assertEquals("{}", result.canonicalPayload)
         assertEquals(testCoreStateVersion(7), result.sourceStateVersion)
@@ -527,6 +562,94 @@ class AndroidHostInternalRuntimeCoreTest {
         assertEquals("profile-1", result.expectation.profileID)
         assertEquals(1, result.expectation.planCount)
         assertEquals(0, result.expectation.droppedPlanCount)
+    }
+
+    @Test
+    fun `snapshot build accepts current Core schema five with exact fences`() {
+        val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        val source = snapshot()
+        val builder = ports(networkContextProvider = { network }, exchange = { raw ->
+            val request = RequestEnvelope.parseFrom(raw)
+            assertEquals(133, request.execute.operationCase.number)
+            val response = snapshotResponse(request).toBuilder().setSchemaVersion(5).build()
+            success(request, response).toByteArray()
+        })
+
+        val result = builder.build(source, "sha256:" + "8".repeat(64))
+
+        assertEquals(source.stateVersion, result.sourceStateVersion)
+        assertEquals(source.configurationRevision, result.configurationRevision)
+        assertEquals(network, result.planningNetworkContext)
+        assertEquals(source.stateVersion.generation, result.expectation.generation)
+        assertEquals("sha256:" + "4".repeat(64), result.expectation.contentSHA256)
+        assertEquals("sha256:" + "5".repeat(64), result.expectation.graphSHA256)
+        assertEquals("sha256:" + "6".repeat(64), result.expectation.policySHA256)
+    }
+
+    @Test
+    fun `snapshot scope initialization may advance version but configuration must remain exact`() {
+        val context = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        val advanced = ports(networkContextProvider = { context }, exchange = { raw ->
+            val request = RequestEnvelope.parseFrom(raw)
+            val response = snapshotResponse(request).toBuilder()
+                .setGeneration(8).setSourceStateVersion(testCoreStateVersionProto(8)).build()
+            success(request, response).toByteArray()
+        }).build(snapshot(), "sha256:" + "8".repeat(64))
+        assertEquals(testCoreStateVersion(8), advanced.sourceStateVersion)
+        assertEquals(snapshot().configurationRevision, advanced.configurationRevision)
+        for (revision in listOf("", "sha256:" + "1".repeat(64))) {
+            val changed = ports(networkContextProvider = { context }, exchange = { raw ->
+                val request = RequestEnvelope.parseFrom(raw)
+                success(request, snapshotResponse(request).toBuilder().setConfigurationRevision(revision).build()).toByteArray()
+            })
+            assertThrows(IllegalArgumentException::class.java) { changed.build(snapshot(), "sha256:" + "8".repeat(64)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { advanced.let { ports(exchange = { error("no transport") }).build(snapshot()) } }
+    }
+
+    @Test
+    fun `snapshot network change during initialization rejects before binary Core delivery`() {
+        val original = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        var current: AndroidRoutingNetworkContext? = original
+        var deliveries = 0
+        val builder = ports(networkContextProvider = { current }, initialized = { current = null },
+            exchange = { deliveries++; error("stale network must never reach Core") })
+        assertThrows(IllegalStateException::class.java) {
+            builder.build(snapshot(), "sha256:" + "8".repeat(64))
+        }
+        assertEquals(0, deliveries)
+    }
+
+    @Test
+    fun `snapshot network change during Core exchange rejects even a correlated valid result`() {
+        val original = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        var current = original
+        var deliveries = 0
+        val builder = ports(networkContextProvider = { current }, exchange = { raw ->
+            deliveries++
+            val request = RequestEnvelope.parseFrom(raw)
+            current = original.copy(revision = 2, dnsEpoch = 2, routeEpoch = 2)
+            success(request, snapshotResponse(request)).toByteArray()
+        })
+        assertThrows(IllegalStateException::class.java) {
+            builder.build(snapshot(), "sha256:" + "8".repeat(64))
+        }
+        assertEquals(1, deliveries) // A received result is definitive, not a stale retry.
+    }
+
+    @Test
+    fun `snapshot versions without the bounded trial contract are rejected`() {
+        val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        for (schema in listOf(0, 3, 4, 6)) {
+            val builder = ports(networkContextProvider = { network }, exchange = { raw ->
+                val request = RequestEnvelope.parseFrom(raw)
+                val response = snapshotResponse(request).toBuilder().setSchemaVersion(schema).build()
+                success(request, response).toByteArray()
+            })
+            assertThrows(IllegalArgumentException::class.java) {
+                builder.build(snapshot(), "sha256:" + "8".repeat(64))
+            }
+        }
     }
 
     private fun ports(
@@ -584,11 +707,18 @@ class AndroidHostInternalRuntimeCoreTest {
             .build()
     }
 
+    private fun observationProvenance() = exactRuntimeTestProvenance(
+        "profile-1",
+        owner = exactRuntimeTestOwner(sourceStateVersion = testCoreStateVersion(7)),
+    )
+
     private fun observationResponse(request: RequestEnvelope): ReportRuntimeObservationsResponse {
         val batch = request.execute.reportRuntimeObservations
         return ReportRuntimeObservationsResponse.newBuilder()
             .setEvidenceBatchId(batch.evidenceBatchId)
-            .setRuntimeConfig(runtimeConfig(batch.profileId))
+            .setReceipt(RuntimeObservationReportReceipt.newBuilder()
+                .setProfileId(batch.profileId)
+                .setCommittedStateVersion(testCoreStateVersionProto(9)))
             .setDuplicateCount(batch.observationsCount)
             .setProvenance(batch.provenance)
             .build()
@@ -640,7 +770,8 @@ class AndroidHostInternalRuntimeCoreTest {
             .setPlanCount(1)
             .setSourcePlanCount(1)
             .setDroppedPlanCount(0)
-            .setSchemaVersion(1)
+            .setSchemaVersion(5)
+            .setConfigurationRevision("sha256:" + "9".repeat(64))
             .setGraphGeneration(9)
             .setAndroidNetworkGeneration(context.networkContext.androidNetworkGeneration)
             .setNetworkGeneration(context.networkContext.revision)
@@ -651,6 +782,7 @@ class AndroidHostInternalRuntimeCoreTest {
         val direct = AndroidRuntimePath("direct")
         return AndroidRuntimeSnapshot(
             profileID = "profile-1",
+            configurationRevision = "sha256:" + "9".repeat(64),
             stateVersion = testCoreStateVersion(7),
             policy = AndroidRuntimePolicySnapshot(
                 enabled = true,

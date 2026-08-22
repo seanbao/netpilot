@@ -8,6 +8,8 @@ package routing
 
 import (
 	"errors"
+
+	"github.com/seanbao/netpilot/internal/model"
 )
 
 const (
@@ -17,7 +19,7 @@ const (
 	MaxPathGraphRoots          = 8_193
 	MaxPathGraphMembers        = 16_384
 	MaxPathNameBytes           = 512
-	MaxPolicyPaths             = 256
+	MaxPolicyPaths             = model.MaxRuntimePolicyPaths
 	MaxCanonicalPathGraphBytes = 4 * 1024 * 1024
 	MaxCanonicalPolicyBytes    = 1024 * 1024
 	PolicyWeightScale          = 10_000

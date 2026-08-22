@@ -12,6 +12,7 @@ import (
 // installed, the new state must remain installed even when durability is
 // uncertain.
 func (s *stateStore) mutateAndSaveLocked(mutate func()) error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if err := s.ensureWritableLocked(); err != nil {
 		return err
 	}
@@ -20,7 +21,14 @@ func (s *stateStore) mutateAndSaveLocked(mutate func()) error {
 		if err != nil {
 			return err
 		}
+		before := cloneStateFile(s.state)
 		mutate()
+		if err := prepareStateSave(before, &s.state, s.version.Lineage, time.Now()); err != nil {
+			s.state = before
+			return err
+		}
+		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
+		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 		s.version = nextVersion
 		return nil
 	}
@@ -29,13 +37,31 @@ func (s *stateStore) mutateAndSaveLocked(mutate func()) error {
 	}
 	before := cloneStateFile(s.state)
 	mutate()
+	if err := prepareStateSave(before, &s.state, s.version.Lineage, time.Now()); err != nil {
+		s.state = before
+		return err
+	}
 	return s.commitMutationLocked(before)
+}
+
+func prepareStateSave(before stateFile, candidate *stateFile, lineage string, now time.Time) error {
+	if err := reconcileEnhancementGrantLifecycle(before, candidate, lineage); err != nil {
+		return err
+	}
+	invalidateRuntimeTargetConfiguration(candidate, lineage)
+	invalidateRuntimeDNSDeletedProfiles(candidate)
+	invalidateRuntimeEnhancementTargetDeletedProfiles(candidate)
+	if err := invalidateRuntimeTargetDirectives(candidate, lineage); err != nil {
+		return err
+	}
+	return recordProfileRevisionTransitions(before, candidate, now)
 }
 
 // mutateAndSaveIfChangedLocked is for normalization paths where a read may be
 // a no-op. The callback must return true whenever it makes a semantic state
 // change that belongs in the durable snapshot.
 func (s *stateStore) mutateAndSaveIfChangedLocked(mutate func() bool) error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if err := s.ensureWritableLocked(); err != nil {
 		return err
 	}
@@ -44,11 +70,24 @@ func (s *stateStore) mutateAndSaveIfChangedLocked(mutate func() bool) error {
 		if !mutate() {
 			return nil
 		}
+		if err := reconcileEnhancementGrantLifecycle(before, &s.state, s.version.Lineage); err != nil {
+			s.state = before
+			return err
+		}
+		invalidateRuntimeTargetConfiguration(&s.state, s.version.Lineage)
+		invalidateRuntimeDNSDeletedProfiles(&s.state)
+		invalidateRuntimeEnhancementTargetDeletedProfiles(&s.state)
+		if err := invalidateRuntimeTargetDirectives(&s.state, s.version.Lineage); err != nil {
+			s.state = before
+			return err
+		}
 		nextVersion, err := s.nextVersionLocked()
 		if err != nil {
 			s.state = before
 			return err
 		}
+		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
+		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 		s.version = nextVersion
 		return nil
 	}
@@ -59,6 +98,17 @@ func (s *stateStore) mutateAndSaveIfChangedLocked(mutate func() bool) error {
 	if !mutate() {
 		return nil
 	}
+	if err := reconcileEnhancementGrantLifecycle(before, &s.state, s.version.Lineage); err != nil {
+		s.state = before
+		return err
+	}
+	invalidateRuntimeTargetConfiguration(&s.state, s.version.Lineage)
+	invalidateRuntimeDNSDeletedProfiles(&s.state)
+	invalidateRuntimeEnhancementTargetDeletedProfiles(&s.state)
+	if err := invalidateRuntimeTargetDirectives(&s.state, s.version.Lineage); err != nil {
+		s.state = before
+		return err
+	}
 	return s.commitMutationLocked(before)
 }
 
@@ -67,6 +117,9 @@ func (s *stateStore) mutateAndSaveIfChangedLocked(mutate func() bool) error {
 // before the first update in the batch, so an asynchronous commit failure can
 // restore memory to the last state accepted by the persistence backend.
 func (s *stateStore) mutateAndSaveRuntimeLocked(mutate func()) error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
+	evidenceMutation := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(s)
+	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(s, evidenceMutation)
 	if err := s.ensureWritableLocked(); err != nil {
 		return err
 	}
@@ -76,7 +129,13 @@ func (s *stateStore) mutateAndSaveRuntimeLocked(mutate func()) error {
 			return err
 		}
 		mutate()
+		invalidateRuntimeTargetConfiguration(&s.state, s.version.Lineage)
+		invalidateRuntimeDNSDeletedProfiles(&s.state)
+		invalidateRuntimeEnhancementTargetDeletedProfiles(&s.state)
+		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
+		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 		s.version = nextVersion
+		publishRuntimeEnhancementAuthorityLocked(s)
 		return nil
 	}
 	if err := s.takeRuntimeSaveErrorLocked(); err != nil {
@@ -93,6 +152,9 @@ func (s *stateStore) mutateAndSaveRuntimeLocked(mutate func()) error {
 		before = cloneStateFile(s.state)
 	}
 	mutate()
+	invalidateRuntimeTargetConfiguration(&s.state, s.version.Lineage)
+	invalidateRuntimeDNSDeletedProfiles(&s.state)
+	invalidateRuntimeEnhancementTargetDeletedProfiles(&s.state)
 	if immediate {
 		return s.commitMutationLocked(before)
 	}
@@ -113,10 +175,16 @@ func (s *stateStore) ensureGenerationAvailableLocked() error {
 }
 
 func (s *stateStore) commitMutationLocked(before stateFile) error {
+	// Candidate construction/validation is not publication. Close an old
+	// allocating head only for an actual compact authority delta before I/O;
+	// telemetry/cache-only writes leave the committed permission head usable.
+	authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
+	defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 	err := s.saveLockedFrom(&before)
 	if err != nil && !persistenceWasInstalled(err) {
 		s.state = before
 	}
+	publishRuntimeEnhancementAuthorityLocked(s)
 	return err
 }
 
@@ -131,10 +199,16 @@ func (s *stateStore) takeRuntimeSaveErrorLocked() error {
 
 func cloneStateFile(state stateFile) stateFile {
 	clone := stateFile{
-		RuntimeHistoryRef:         state.RuntimeHistoryRef,
-		LastProfileID:             state.LastProfileID,
-		MutationJournalGeneration: state.MutationJournalGeneration,
-		MutationDedupeFloorUnixMS: state.MutationDedupeFloorUnixMS,
+		EnhancementGrants:            cloneEnhancementGrants(state.EnhancementGrants),
+		RuntimeScopedTargetCache:     cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache),
+		RuntimePersistentRepairs:     cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs),
+		RuntimeTemporaryTargetRoutes: cloneRuntimeTemporaryTargetRoutes(state.RuntimeTemporaryTargetRoutes),
+		RuntimeTargetLearning:        cloneRuntimeTargetLearning(state.RuntimeTargetLearning),
+		RuntimeDNSEvidence:           cloneRuntimeDNSEvidence(state.RuntimeDNSEvidence),
+		RuntimeHistoryRef:            state.RuntimeHistoryRef,
+		LastProfileID:                state.LastProfileID,
+		MutationJournalGeneration:    state.MutationJournalGeneration,
+		MutationDedupeFloorUnixMS:    state.MutationDedupeFloorUnixMS,
 	}
 	if state.Profiles != nil {
 		clone.Profiles = make(map[string]storedProfile, len(state.Profiles))
@@ -163,6 +237,12 @@ func cloneStateFile(state stateFile) stateFile {
 		clone.RuleOverlays = make(map[string][]model.RuleOverlay, len(state.RuleOverlays))
 		for id, overlays := range state.RuleOverlays {
 			clone.RuleOverlays[id] = cloneStateRuleOverlays(overlays)
+		}
+	}
+	if state.AppVpnScopes != nil {
+		clone.AppVpnScopes = make(map[string]model.AppVpnScope, len(state.AppVpnScopes))
+		for id, scope := range state.AppVpnScopes {
+			clone.AppVpnScopes[id] = scope.Clone()
 		}
 	}
 	if state.DecisionCache != nil {
@@ -213,7 +293,14 @@ func cloneStateFile(state stateFile) stateFile {
 
 func cloneStoredProfile(stored storedProfile) storedProfile {
 	clone := stored
+	clone.TransferControls = cloneTargetTransferControls(stored.TransferControls)
+	clone.RepairInputs = cloneProfileRepairInputs(stored.RepairInputs)
 	clone.Profile = cloneProfile(stored.Profile)
+	clone.History = append([]storedProfileRevision(nil), stored.History...)
+	if stored.Subscription != nil {
+		value := *stored.Subscription
+		clone.Subscription = &value
+	}
 	return clone
 }
 
@@ -269,6 +356,7 @@ func cloneRuntimeObservations(observations []model.RuntimeObservation) []model.R
 	for index := range clone {
 		clone[index].Chain = cloneStateSlice(observations[index].Chain)
 		clone[index].Provenance = cloneRuntimeEvidenceProvenance(observations[index].Provenance)
+		clone[index].Transfer = model.CloneRuntimeTransferObservation(observations[index].Transfer)
 	}
 	return clone
 }

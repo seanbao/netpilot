@@ -11,8 +11,12 @@ import 'control_v1_activity_request_adapter.dart'
     show
         ControlV1ActivityRequestClock,
         ControlV1ActivityRequestNonce,
-        ControlV1ActivityRequestState,
-        controlV1ActivityRequestMaxTtlMs;
+        ControlV1ActivityRequestState;
+
+// Document selection has its own bounded lifetime; permission/settings remain at 120s.
+const int controlV1DiagnosticsExportMaxTtlMs = 300000;
+const int controlV1DiagnosticsExportDefaultMaxQueries = 300;
+const int controlV1DiagnosticsExportHardMaxQueries = 300;
 
 const int controlV1DiagnosticsExportMaxBytes = 4 * 1024 * 1024;
 const int controlV1DiagnosticsExportChunkBytes = 48 * 1024;
@@ -270,7 +274,7 @@ final class ControlV1DiagnosticsExportAdapter {
   ControlV1DiagnosticsExportAdapter({
     required ControlV1ActivityRequestClock clock,
     required ControlV1ActivityRequestNonce nonce,
-    this.defaultTtlMs = controlV1ActivityRequestMaxTtlMs,
+    this.defaultTtlMs = controlV1DiagnosticsExportMaxTtlMs,
   })  : _clock = clock,
         _nonce = nonce {
     _requireTtl(defaultTtlMs);
@@ -628,7 +632,7 @@ void _validateRef(
       ref.payloadFingerprint != _manifestFingerprint(manifest) ||
       created <= 0 ||
       expires <= created ||
-      expires - created > controlV1ActivityRequestMaxTtlMs ||
+      expires - created > controlV1DiagnosticsExportMaxTtlMs ||
       match == null ||
       int.tryParse(match.group(1)!) != created ||
       int.tryParse(match.group(2)!) != expires ||
@@ -726,11 +730,11 @@ bool _isSafeDocumentFileName(String value) =>
     !_unsafeFileName.hasMatch(value);
 
 void _requireTtl(int ttlMs) {
-  if (ttlMs < 1 || ttlMs > controlV1ActivityRequestMaxTtlMs) {
+  if (ttlMs < 1 || ttlMs > controlV1DiagnosticsExportMaxTtlMs) {
     throw RangeError.range(
       ttlMs,
       1,
-      controlV1ActivityRequestMaxTtlMs,
+      controlV1DiagnosticsExportMaxTtlMs,
       'ttlMs',
     );
   }

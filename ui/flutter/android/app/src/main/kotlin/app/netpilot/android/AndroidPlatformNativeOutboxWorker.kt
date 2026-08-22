@@ -42,6 +42,7 @@ internal sealed interface AndroidPlatformNativeEffectRequest {
         val desiredArtifact: AndroidPlatformNativeArtifact,
         val profileID: String,
         val clashPort: Int,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformNativeEffectRequest
 
     data class Reload(
@@ -54,6 +55,7 @@ internal sealed interface AndroidPlatformNativeEffectRequest {
         val clashPort: Int,
         val recoveryAuthorization: AndroidPlatformNativeRuntimeRecoveryAuthorization? = null,
         val verifiedRecovery: AndroidPlatformNativeRuntimeVerifiedRecovery? = null,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformNativeEffectRequest
 
     data class Rollback(
@@ -66,6 +68,7 @@ internal sealed interface AndroidPlatformNativeEffectRequest {
         val clashPort: Int,
         val recoveryAuthorization: AndroidPlatformNativeRuntimeRecoveryAuthorization? = null,
         val verifiedRecovery: AndroidPlatformNativeRuntimeVerifiedRecovery? = null,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformNativeEffectRequest
 
     data class Stop(
@@ -195,6 +198,7 @@ internal class AndroidPlatformNativeOutboxWorker(
     private val retryScheduler: AndroidPlatformNativeRetryScheduler,
     private val timeSource: AndroidPlatformNativeTimeSource,
     private val postCommitLifecycleScan: () -> Unit = {},
+    private val artifactReissuer: AndroidPlatformNativeArtifactReissuer? = null,
 ) {
     @Synchronized
     fun execute(claim: AndroidHostCommandEffectClaim): AndroidPlatformNativeOutboxWorkerResult {
@@ -209,6 +213,78 @@ internal class AndroidPlatformNativeOutboxWorker(
         }
         requireExactClaimedContext(initial, claim, clock.now())
         val prepared = prepareRequest(claim, clock)
+        // Prepared/Ready recovery may skip the original Prepare effect in a new Core process.
+        // Recompile the exact artifact that will run before releasing any native work. Rollback
+        // must reissue the restored artifact, never the failed newer artifact's ticket.
+        val executingArtifact = when (prepared.request) {
+            is AndroidPlatformNativeEffectRequest.Start,
+            is AndroidPlatformNativeEffectRequest.Reload,
+            -> prepared.desired
+            is AndroidPlatformNativeEffectRequest.Rollback -> prepared.applied
+            is AndroidPlatformNativeEffectRequest.Stop,
+            is AndroidPlatformNativeEffectRequest.Cleanup,
+            -> null
+        }
+        val expectedStartPolicy = try {
+            if (claim.kind == AndroidHostCommandEffectKind.StartNativeTunnel && executingArtifact != null) {
+                AndroidStartRoutingPolicyExpectation.fromCommand(initial.command)
+            } else null
+        } catch (failure: IllegalArgumentException) {
+            // The persisted original intent is not replaced by today's policy.
+            // Existing receipts/reconciliation, not an invented no-owner fact,
+            // must settle any previous native outcome for this claim.
+            throw AndroidPlatformNativeOutcomeUncertainException(
+                "persisted Start routing-policy expectation needs authoritative reconciliation",
+                failure,
+            )
+        }
+        val appliedSourceReceipt = if (executingArtifact != null) {
+            try {
+                if (expectedStartPolicy != null && artifactReissuer == null) {
+                    throw AndroidPlatformNativeArtifactReissueException(
+                        "explicit Start routing-policy expectation has no Core proof port",
+                    )
+                }
+                artifactReissuer?.reissueWithSource(executingArtifact, expectedStartPolicy)
+            } catch (rejected: AndroidPlatformNativeArtifactReissueException) {
+                if (expectedStartPolicy != null) {
+                    // No native call is issued here. A previous attempt may
+                    // already have applied A: keep its exact claim/receipt
+                    // queryable; never declare no-owner or rebase it to B.
+                    throw AndroidPlatformNativeOutcomeUncertainException(
+                        "original Start routing-policy proof is unavailable; preserve the exact native claim for reconciliation",
+                        rejected,
+                    )
+                }
+                // The native adapter was never invoked. Preserve that exact negative fact and
+                // release the claim for the existing bounded-backoff recovery/Stop path.
+                val proof = AndroidHostCommandEffectProof(
+                    proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(
+                        claim,
+                        AndroidHostCommandEffectProofOutcome.NotApplied,
+                    ),
+                    claim = claim,
+                    outcome = AndroidHostCommandEffectProofOutcome.NotApplied,
+                    observedUnixMs = clock.now(),
+                    externalWitnessID = "core-artifact:reissue-not-applied",
+                )
+                return finish(
+                    commitNotAppliedRelease(
+                        claim,
+                        proof,
+                        canonicalDetail(rejected.message.orEmpty(), "Core artifact reissue rejected native dispatch"),
+                        clock,
+                    ),
+                )
+            }
+        } else null
+        val dispatchRequest = when (val request = prepared.request) {
+            is AndroidPlatformNativeEffectRequest.Start -> request.copy(appliedSourceReceipt = appliedSourceReceipt)
+            is AndroidPlatformNativeEffectRequest.Reload -> request.copy(appliedSourceReceipt = appliedSourceReceipt)
+            is AndroidPlatformNativeEffectRequest.Rollback -> request.copy(appliedSourceReceipt = appliedSourceReceipt)
+            is AndroidPlatformNativeEffectRequest.Stop,
+            is AndroidPlatformNativeEffectRequest.Cleanup -> request
+        }
         // The artifact Store may have raced after its read. Re-read the exact claim and lease at
         // the last possible point before releasing work to the native adapter.
         requireExactClaimedContext(
@@ -217,7 +293,7 @@ internal class AndroidPlatformNativeOutboxWorker(
             clock.now(),
         )
         val outcome = try {
-            native.execute(prepared.request)
+            native.execute(dispatchRequest)
         } catch (failure: Throwable) {
             throw AndroidPlatformNativeOutcomeUncertainException(
                 "native effect outcome is uncertain; the durable claim must be reconciled",

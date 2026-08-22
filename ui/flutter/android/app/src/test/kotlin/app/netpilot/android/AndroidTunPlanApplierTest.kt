@@ -7,6 +7,27 @@ import org.junit.Test
 
 class AndroidTunPlanApplierTest {
     @Test
+    fun productionCapabilityInstallsBothDefaultRoutesWithoutBypassingTheApp() {
+        val target = RecordingTunPlanTarget()
+        val result = AndroidTunPlanApplier.apply(
+            AndroidMihomoTunSpec.plan(sdkInt = 29, ownPackageName = "app.netpilot.android"),
+            target,
+        )
+        assertEquals(
+            listOf(
+                "address:172.19.0.1/30",
+                "address:fdfe:dcba:9876::1/126",
+                "dns:172.19.0.2",
+                "dns:fdfe:dcba:9876::2",
+                "route:0.0.0.0/0",
+                "route:::/0",
+            ),
+            target.calls,
+        )
+        assertFalse(result.selfExcluded)
+    }
+
+    @Test
     fun appliesAddressesDnsRoutesAndPackagesInOrder() {
         val target = RecordingTunPlanTarget()
         val result = AndroidTunPlanApplier.apply(

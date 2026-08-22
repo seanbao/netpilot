@@ -1,0 +1,30 @@
+{
+  "producer_test": "TestDefaultTransferNativeMeasuredDownload/{proxy_to_direct,direct_to_proxy}_progress_budget",
+  "captured_at": "2026-09-27T17:28:17.463616+00:00",
+  "producer_exit_code": 0,
+  "schema_fingerprint": "sha256:d079edeb772dd84c24d18ebffa71b828fa72eac2a05bbf7beb5cbda7d52954c0",
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/native-final.log",
+  "producer_log_sha256": "a5fb621765dcc2d6aed12ddd287a1946ee23d7da71ae7b828bb2bbf1d7e21a5e",
+  "producer_inputs": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/inputs-before-final-checks.json",
+  "producer_inputs_sha256": "d234f087aa3a756e7e5bf6f3e92c004d3f3ffde2dec2ac8014bd2eeb9e65709a",
+  "scope": "Unedited outputs of passing isolated Linux TCP/TLS/HTTP and Core tests; not Android device, power or full E4e acceptance. Schema metadata refreshed afterward for an intentional comment change; descriptor fingerprint unchanged.",
+  "raw_files_unchanged": true,
+  "files": {
+    "proxy_to_direct_progress_budget.request.pb": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/native-final/proxy_to_direct_progress_budget.request.pb",
+      "sha256": "f5ca46232eb088b02f47a232ebf832e02161ce5d725e5e054a8fdb1d73cf73d1"
+    },
+    "proxy_to_direct_progress_budget.response.pb": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/native-final/proxy_to_direct_progress_budget.response.pb",
+      "sha256": "588c88992d7394f120598c4b5894662ef6f15065eff530d30758d96e0c1b0db5"
+    },
+    "direct_to_proxy_progress_budget.request.pb": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/native-final/direct_to_proxy_progress_budget.request.pb",
+      "sha256": "e65f3420f8898677c7c6782659cfc90ac34f68741cfa49d635ab5f9d8882896c"
+    },
+    "direct_to_proxy_progress_budget.response.pb": {
+      "source": "tmp/target-aware-goal-20260908T023455Z/trial-progress-budget-20260928/native-final/direct_to_proxy_progress_budget.response.pb",
+      "sha256": "74741ca19c6279830c15d552edaa0d6bec38ad1df88ebb7501eeb242060a7930"
+    }
+  }
+}

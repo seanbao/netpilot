@@ -1,0 +1,402 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'package:netpilot/home/ordinary_traffic_entry.dart';
+import 'package:netpilot/rules/ordinary_traffic_scope.dart';
+import 'enhancement_grants_page_test.dart'
+    show Grants, GrantSourceAuthority, show, h, version;
+
+const rules = pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_RULE;
+const groups =
+    pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_GROUP;
+
+pb.EnhancementGrantRuleChoice rule(int ordinal,
+        {String kind = 'Domain',
+        String space = 'main',
+        String exit = 'Review',
+        bool disabled = false}) =>
+    pb.EnhancementGrantRuleChoice(
+        bindingOrdinal: ordinal,
+        ruleIndex: ordinal,
+        ruleSpace: space,
+        kind: kind,
+        value: kind == 'Match' ? '' : 'site$ordinal.example',
+        ruleFingerprint: h(),
+        descriptorKnown: true,
+        originalAdapter: exit,
+        adapterKind: exit == 'DIRECT' ? 'Direct' : 'Selector',
+        adapterIsGroup: exit == 'Review',
+        disposition: exit == 'REJECT' ? 'reject' : 'route',
+        disabled: disabled);
+
+class OrdinaryHost extends Grants {
+  OrdinaryHost(this.rows);
+  final List<pb.EnhancementGrantRuleChoice> rows;
+  bool changeBetweenPages = false, customPermission = false;
+  Completer<void>? desiredGate;
+  final offsets = <int>[];
+  @override
+  Future<pb.ReadEnhancementGrantChoicesResponse> choices(
+      pb.ReadEnhancementGrantChoicesRequest q) async {
+    if (q.kind == groups) {
+      final all = await super.choices(q);
+      final end = math.min(q.offset + q.limit, all.groups.length);
+      return all.deepCopy()
+        ..groups.clear()
+        ..groups.addAll(all.groups.sublist(q.offset, end))
+        ..nextOffset = end;
+    }
+    offsets.add(q.offset);
+    final end = math.min(q.offset + q.limit, rows.length);
+    return pb.ReadEnhancementGrantChoicesResponse(
+        profileId: 'p',
+        configurationRevision: h(),
+        sourceStateVersion: q.expectedStateVersion,
+        kind: rules,
+        totalChoices: rows.length,
+        nextOffset: end,
+        catalogIdentitySha256:
+            changeBetweenPages && q.offset > 0 ? h('c') : h(),
+        rules: rows.sublist(q.offset, end));
+  }
+
+  pb.EnhancementGrantRuleBinding binding(pb.EnhancementGrantRuleChoice r) =>
+      pb.EnhancementGrantRuleBinding(
+          ruleSpace: r.ruleSpace,
+          bindingOrdinal: r.bindingOrdinal,
+          ruleFingerprint: r.ruleFingerprint,
+          kind: r.kind,
+          value: r.value,
+          originalAdapter: r.originalAdapter,
+          originalAdapterType:
+              r.originalAdapter == 'DIRECT' ? 'direct' : 'group',
+          originalAdapterSha256: h());
+  @override
+  Future<pb.EnhancementGrantReview> preview(
+      pb.PreviewEnhancementGrantRequest q) async {
+    final v = await super.preview(q);
+    v.scope =
+        pb.EnhancementGrantScope(rule: binding(rows[q.rule.bindingOrdinal]));
+    v.permissions = pb.EnhancementGrantPermissions(
+        withinOriginalGroup: q.permissions.withinOriginalGroup,
+        directToProxy: q.permissions.directToProxy,
+        proxyToDirect: q.permissions.proxyToDirect,
+        activeProbe: false,
+        hedge: false,
+        otherGroups: q.permissions.otherGroupNames.map((n) =>
+            pb.EnhancementGrantGroupBinding(
+                name: n, semanticSha256: h(), memberSetSha256: h())));
+    return v;
+  }
+
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profile) async {
+    await desiredGate?.future;
+    final v = await super.read(profile);
+    if (v.slots.isNotEmpty) {
+      final r = v.slots.single.record;
+      r.origin = 'explicit_review_confirm';
+      r.source.configurationRevision = v.configurationRevision;
+      r.scope = pb.EnhancementGrantScope(
+          rule: binding(rows.lastWhere((r) => r.ruleSpace == 'main')));
+      r.permissions = lastReview?.permissions.deepCopy() ??
+          pb.EnhancementGrantPermissions(
+              withinOriginalGroup: customPermission,
+              proxyToDirect: true,
+              directToProxy: false,
+              activeProbe: false,
+              hedge: false);
+    }
+    return v;
+  }
+}
+
+class _GuidedMatchHost extends OrdinaryHost {
+  _GuidedMatchHost(super.rows);
+
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profile) async {
+    final response = await super.read(profile);
+    if (saved) {
+      response.collectionRevision = h('c');
+      response.slots.single.scopeSha256 = h();
+    }
+    return response;
+  }
+}
+
+void main() {
+  final source = pb.ReadEnhancementGrantChoicesRequest(
+      profileId: 'p',
+      expectedStateVersion: version(),
+      expectedConfigurationRevision: h());
+  test('finds the terminal main rule across pages and ignores sub-rules',
+      () async {
+    final host = OrdinaryHost([
+      for (var i = 0; i < 173; i++) rule(i),
+      rule(173, kind: 'Match'),
+      rule(174, kind: 'Match', space: 'sub:work')
+    ]);
+    final page = await ordinaryTrafficRulePage(host, source, () => true);
+    expect(host.offsets, [0, 128]);
+    expect(page!.rules.first.bindingOrdinal, 128);
+    host.changeBetweenPages = true;
+    await expectLater(ordinaryTrafficRulePage(host, source, () => true),
+        throwsFormatException);
+  });
+  test(
+      'unreachable, ambiguous, disabled, rejecting and absent defaults are not offered',
+      () async {
+    for (final rows in [
+      [rule(0)],
+      [rule(0, kind: 'Match'), rule(1)],
+      [rule(0, kind: 'Match'), rule(1, kind: 'Match')],
+      [rule(0, kind: 'Match', exit: 'REJECT')],
+      [rule(0, kind: 'Match')..adapterKind = 'Direct'],
+      [rule(0, kind: 'Match', disabled: true)],
+      [rule(0, kind: 'Match', space: 'sub:only')]
+    ]) {
+      expect(
+          await ordinaryTrafficRulePage(OrdinaryHost(rows), source, () => true),
+          isNull);
+    }
+  });
+  test('all backup groups including later pages belong to the same catalog',
+      () async {
+    final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+      ..additionalGroupNames.addAll(List.generate(143, (i) => 'group-$i'));
+    final request = source.deepCopy()
+      ..kind = groups
+      ..limit = 128;
+    final result = await ordinaryTrafficGroups(host, request, h(), () => true);
+    expect(result.groups.length, 144);
+    expect(result.groups.last.name, 'group-142');
+    host.refreshedCatalogIdentity = h('c');
+    await expectLater(ordinaryTrafficGroups(host, request, h(), () => true),
+        throwsFormatException);
+  });
+  testWidgets(
+      'connection arriving during offline read offers setup without saving',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')])
+      ..desiredGate = Completer<void>();
+    final authority = GrantSourceAuthority()..authorityReady = false;
+    await show(t, host,
+        ordinaryTraffic: true, sourceAuthority: authority, settle: false);
+    expect(host.previews, 0);
+    authority.authorityReady = true;
+    authority.publish();
+    host.desiredGate!.complete();
+    await t.pumpAndSettle();
+    expect(host.previews, 1);
+    expect(host.sends, 0);
+    expect(
+        t
+            .widget<FilledButton>(
+                find.byKey(const Key('ordinary-routing-enable')))
+            .onPressed,
+        isNotNull);
+    await t.pumpWidget(const SizedBox());
+    authority.dispose();
+  });
+  testWidgets('home rereads the exact saved profile when returning from setup',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')]);
+    await t.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            home: Builder(
+                builder: (context) => Scaffold(
+                        body: OrdinaryTrafficEntry(
+                      client: host,
+                      profileId: 'p',
+                      configurationRevision: h(),
+                      connected: true,
+                      onOpen: () =>
+                          Navigator.of(context).push<void>(MaterialPageRoute(
+                              builder: (context) => Scaffold(
+                                  body: TextButton(
+                                      onPressed: () {
+                                        host.saved = true;
+                                        Navigator.pop(context);
+                                      },
+                                      child: const Text('返回'))))),
+                    ))))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('按原配置连接'), findsOneWidget);
+    await t.tap(find.byKey(const Key('home-ordinary-routing')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('返回'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('已允许 1 个范围自动选路'), findsOneWidget);
+    expect(host.sends, 0);
+  });
+  testWidgets(
+      'one explicit confirmation covers only MATCH, reopens saved and disables precisely',
+      (t) async {
+    final host =
+        OrdinaryHost([rule(0, exit: 'Fixed-US'), rule(1, kind: 'Match')]);
+    await show(t, host, ordinaryTraffic: true);
+    expect(host.previews, 1);
+    expect(host.sends, 0);
+    expect(find.textContaining('公网 IP'), findsOneWidget);
+    final q = host.lastPreview!;
+    expect(q.rule.bindingOrdinal, 1);
+    expect(q.permissions.proxyToDirect, true);
+    expect(
+        q.permissions.directToProxy ||
+            q.permissions.withinOriginalGroup ||
+            q.permissions.hedge ||
+            q.permissions.activeProbe,
+        false);
+    expect(q.permissions.otherGroupNames, isEmpty);
+    await t.tap(find.byKey(const Key('ordinary-routing-enable')));
+    await t.pumpAndSettle();
+    expect(host.sends, 1);
+    expect(host.lastPreparedCommand!.hasConfirmEnhancementGrant(), true);
+    expect(find.text('自动选路授权已保存'), findsOneWidget);
+    await t.tap(find.byKey(const Key('ordinary-routing-refresh')));
+    await t.pumpAndSettle();
+    expect(host.previews, 1);
+    expect(host.sends, 1);
+    await t.tap(find.byKey(const Key('ordinary-routing-disable')));
+    await t.pumpAndSettle();
+    expect(host.sends, 2);
+    expect(host.lastPreparedCommand!.revokeEnhancementGrant.recordId,
+        'egr1:${'b' * 32}');
+    expect(find.byKey(const Key('ordinary-routing-enable')), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('direct default waits for the selected actual group', (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+      ..includeOtherGroup = true;
+    await show(t, host, ordinaryTraffic: true);
+    expect(host.previews, 0);
+    await t.tap(find.byKey(const Key('ordinary-routing-backup')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Other').last);
+    await t.pumpAndSettle();
+    expect(host.sends, 0);
+    expect(host.lastPreview!.permissions.otherGroupNames, ['Other']);
+    expect(host.lastPreview!.permissions.directToProxy, true);
+    expect(host.lastPreview!.permissions.proxyToDirect, false);
+    await t.tap(find.byKey(const Key('ordinary-routing-enable')));
+    await t.pumpAndSettle();
+    expect(host.sends, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('setup leaves YAML active when the user skips confirmation',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')]);
+    var finished = false;
+    await show(t, host,
+        ordinaryTraffic: true, onOrdinarySetupFinished: () => finished = true);
+    expect(find.text('第 3 步 · 选择并确认'), findsOneWidget);
+    expect(find.text('之后可在首页「自动换线」中设置。'), findsOneWidget);
+    final keepYaml = find.text('暂按 YAML 使用');
+    await t.ensureVisible(keepYaml);
+    await t.tap(keepYaml);
+    await t.pumpAndSettle();
+    expect(finished, isTrue);
+    expect(host.sends, 0);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('setup shows the map action after the grant is saved', (t) async {
+    final host = _GuidedMatchHost([rule(0, kind: 'Match')]);
+    var finished = 0;
+    await show(t, host,
+        ordinaryTraffic: true, onOrdinarySetupFinished: () => finished++);
+    expect(find.byKey(const Key('ordinary-guide-finish')), findsNothing);
+    expect(host.sends, 0);
+    await t.tap(find.byKey(const Key('daily-rule-0')));
+    await t.pumpAndSettle();
+    final save = find.byKey(const Key('daily-save'));
+    await t.ensureVisible(save);
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(host.sends, 1);
+    expect(finished, 1);
+    expect(find.text('已保存自动换线规则'), findsOneWidget);
+    expect(find.textContaining('符合已授权规则的新 TCP 连接'), findsOneWidget);
+    await t.tap(find.byKey(const Key('ordinary-guide-finish')));
+    await t.pumpAndSettle();
+    expect(finished, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('guided default keeps the chosen backup after a long pause',
+      (t) async {
+    var now = DateTime.now().millisecondsSinceEpoch;
+    final host = _GuidedMatchHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+      ..includeOtherGroup = true
+      ..reviewDeadlineUnixMs = now + 30000;
+    await show(t, host,
+        ordinaryTraffic: true,
+        onOrdinarySetupFinished: () {},
+        nowMs: () => now);
+
+    await t.tap(find.byKey(const Key('daily-rule-0')));
+    await t.pumpAndSettle();
+    final save = find.byKey(const Key('daily-save'));
+    expect(t.widget<FilledButton>(save).onPressed, isNotNull);
+    final backup = find.byKey(const Key('daily-backup'));
+    await t.tap(backup);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('backup-group-Other')));
+    await t.pumpAndSettle();
+    expect(find.descendant(of: backup, matching: find.textContaining('Other')),
+        findsOneWidget);
+
+    now += 45000;
+    await t.pump(const Duration(seconds: 45));
+    expect(find.descendant(of: backup, matching: find.textContaining('Other')),
+        findsOneWidget);
+    expect(t.widget<FilledButton>(save).onPressed, isNotNull);
+    expect(host.sends, 0);
+    host.reviewDeadlineUnixMs = now + 30000;
+    await t.ensureVisible(save);
+    await t.tap(save);
+    await t.pumpAndSettle();
+
+    expect(host.sends, 1);
+    expect(host.lastPreview!.permissions.otherGroupNames, ['Other']);
+    expect(find.byKey(const Key('ordinary-guide-finish')), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'custom permissions are retained and changed source invalidates consent',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')])
+      ..saved = true
+      ..customPermission = true;
+    final authority = GrantSourceAuthority();
+    await show(t, host, ordinaryTraffic: true, sourceAuthority: authority);
+    expect(host.previews, 0);
+    expect(find.byKey(const Key('ordinary-routing-disable')), findsNothing);
+    host.saved = false;
+    await t.tap(find.byKey(const Key('ordinary-routing-refresh')));
+    await t.pumpAndSettle();
+    expect(host.previews, 1);
+    final oldConfirm = t
+        .widget<FilledButton>(find.byKey(const Key('ordinary-routing-enable')))
+        .onPressed!;
+    authority.stopInProgress = true;
+    authority.publish();
+    await t.pumpAndSettle();
+    expect(find.text('重新读取线路'), findsOneWidget);
+    expect(find.textContaining('线路信息需要更新'), findsOneWidget);
+    oldConfirm();
+    await t.pump();
+    expect(host.sends, 0);
+    await t.pumpWidget(const SizedBox());
+    authority.dispose();
+  });
+}

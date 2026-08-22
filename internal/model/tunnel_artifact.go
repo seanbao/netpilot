@@ -22,8 +22,11 @@ type PrepareTunnelArtifactRequest struct {
 // PrepareTunnelArtifactResult is compiled from exactly SourceStateVersion.
 // Generation comparisons are meaningful only inside its lineage.
 type PrepareTunnelArtifactResult struct {
+	AppScope                AppVpnScope                            `json:"app_scope"`
 	ProfileID               string                                 `json:"profile_id"`
 	SourceStateVersion      StateVersion                           `json:"source_state_version"`
+	ProfileContentSHA256    string                                 `json:"profile_content_sha256"`
+	ConfigurationRevision   string                                 `json:"configuration_revision"`
 	Target                  string                                 `json:"target"`
 	ConfigYAML              string                                 `json:"config_yaml"`
 	ConfigHash              string                                 `json:"config_hash"`

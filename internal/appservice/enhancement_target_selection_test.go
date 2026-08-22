@@ -1,0 +1,666 @@
+package appservice
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/seanbao/netpilot/internal/routing"
+)
+
+type selectionTestAdmission struct {
+	lease   *RuntimeEnhancementExecutionLease
+	facts   RuntimeEnhancementTargetSelectionAdmissionFacts
+	current atomic.Bool
+}
+
+func (w *selectionTestAdmission) NativeCurrent() bool                      { return w != nil && w.current.Load() }
+func (w *selectionTestAdmission) Lease() *RuntimeEnhancementExecutionLease { return w.lease }
+func (w *selectionTestAdmission) Facts() RuntimeEnhancementTargetSelectionAdmissionFacts {
+	return cloneSelectionAdmission(w.facts)
+}
+
+type selectionTestAdoption struct {
+	ticket    *RuntimeEnhancementTargetSelectionTicket
+	flow      *RuntimeEnhancementTargetFlow
+	current   atomic.Bool
+	onCurrent func()
+}
+
+func (w *selectionTestAdoption) NativeCurrent() bool {
+	if w != nil && w.onCurrent != nil {
+		w.onCurrent()
+	}
+	return w != nil && w.current.Load()
+}
+func (w *selectionTestAdoption) Ticket() *RuntimeEnhancementTargetSelectionTicket { return w.ticket }
+func (w *selectionTestAdoption) Flow() *RuntimeEnhancementTargetFlow              { return w.flow }
+
+type selectionFixture struct {
+	svc       *Service
+	learner   *RuntimeEnhancementTargetLearner
+	lease     *RuntimeEnhancementExecutionLease
+	query     RuntimeEnhancementTargetQuery
+	reader    *enhancementExecutionTestReader
+	clock     *atomic.Int64
+	admission *selectionTestAdmission
+	chains    map[string]*scopedChainTestCustody
+}
+
+type selectionDeniedPromotedTicket struct {
+	*RuntimeEnhancementTargetSelectionTicket
+}
+
+func (*selectionDeniedPromotedTicket) Current() bool { return false }
+
+type selectionContextNativeOwner struct{ contextual atomic.Int32 }
+
+func (*selectionContextNativeOwner) NativeCurrent() bool { return true }
+func (w *selectionContextNativeOwner) NativeCurrentWithContextFor(ctx context.Context, original interface{ NativeCurrent() bool }) bool {
+	if original != w {
+		return original.NativeCurrent()
+	}
+	w.contextual.Add(1)
+	return ctx.Err() == nil
+}
+
+type selectionDeniedPromotedNative struct{ *selectionContextNativeOwner }
+
+func (*selectionDeniedPromotedNative) NativeCurrent() bool { return false }
+
+func TestScopedSelectionContextFacetPreservesOriginalWrapperDenial(t *testing.T) {
+	f := newSelectionFixture(t)
+	_, ticket := f.prepare(t)
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeEnhancementExecutionCheckBudget)
+	defer cancel()
+	denied := &selectionDeniedPromotedTicket{ticket}
+	if denied.CurrentWithContextFor(ctx, denied) {
+		t.Fatal("promoted ticket facet bypassed overridden Current=false")
+	}
+	owner := &selectionContextNativeOwner{}
+	if scopedNativeCurrentWithContext(ctx, &selectionDeniedPromotedNative{owner}) || owner.contextual.Load() != 0 {
+		t.Fatal("promoted native facet bypassed overridden NativeCurrent=false")
+	}
+	if !scopedNativeCurrentWithContext(ctx, owner) || owner.contextual.Load() != 1 {
+		t.Fatal("exact contextual native owner was not used once")
+	}
+}
+
+func TestScopedSelectionRevokeAndChangedNativeSourceDoNotBorrowOldHistory(t *testing.T) {
+	for _, reason := range []string{"revoke", "changed-publication", "changed-rule", "changed-target-port", "changed-target-family"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			f.sample(t, 0, "actual-a", "transport_closed", 30)
+			f.sample(t, 1, "actual-b", "transport_closed", 40)
+			ranked, ticket := f.prepare(t)
+			f.adopt(t, ranked, ticket, 1)
+			prior := ticket.private.store.priors[ticket.private.key]
+			switch reason {
+			case "revoke":
+				b := f.lease.Binding()
+				command := mutationRequestForTest(t, time.UnixMilli(f.clock.Load()), 927010, CoreMutationRevokeEnhancementGrant, revokeEnhancementGrantMutationPayload{ProfileID: b.ProfileID, RecordID: b.RecordID,
+					ExpectedRecordRevision: b.RecordRevision, ExpectedRecordSHA256: b.RecordSHA256, ExpectedCollectionRevision: b.CollectionRevision, ExpectedSlotRevision: b.SlotRevision})
+				out, err := f.svc.executeCoreMutationWithClock(context.Background(), command, func() time.Time { return time.UnixMilli(f.clock.Load()) })
+				if err != nil || out.State != MutationStateCommitted {
+					t.Fatal("normal public command revoke", out, err)
+				}
+			case "changed-publication":
+				f.reader.graph.Publication.NativeEpoch++
+			case "changed-rule":
+				f.admission.facts.Query.RuleFingerprint = "sha256:" + strings.Repeat("b", 64)
+			case "changed-target-port":
+				f.admission.facts.Query.Target.Identity.Port++
+			case "changed-target-family":
+				f.admission.facts.Query.Target.Identity.Family = routing.TargetFamilyIPv4
+			}
+			if reason == "revoke" || reason == "changed-publication" {
+				if selectionPriorCurrent(prior, f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+					t.Fatal("changed owner/source retained prior", reason)
+				}
+				if reason == "changed-publication" {
+					f.reader.graph.Publication.NativeEpoch--
+					if f.lease.Current() || ticket.Current() {
+						t.Fatal("source ABA revived original ticket")
+					}
+				}
+			} else {
+				_, fresh := f.prepare(t)
+				if fresh.private.key == ticket.private.key {
+					t.Fatal("different full target/rule borrowed prior key")
+				}
+			}
+		})
+	}
+}
+
+func newSelectionFixture(t *testing.T) selectionFixture {
+	return newSelectionFixtureWithStore(t, nil)
+}
+
+func newSelectionFixtureWithStore(t *testing.T, store *stateStore) selectionFixture {
+	return newSelectionFixtureWithPolicy(t, store, "")
+}
+
+func newSelectionFixtureWithPolicy(t *testing.T, store *stateStore, strategy string) selectionFixture {
+	t.Helper()
+	var svc *Service
+	var l *RuntimeEnhancementTargetLearner
+	var lease *RuntimeEnhancementExecutionLease
+	var q RuntimeEnhancementTargetQuery
+	var reader *enhancementExecutionTestReader
+	var clock *atomic.Int64
+	if strategy == "" {
+		svc, l, lease, q, reader, clock = enhancementLearningFixtureWithStore(t, store)
+	} else {
+		var request EnhancementGroupGrantReviewRequest
+		svc, request, reader, _ = enhancementExecutionFixture(t, store)
+		config := runtimeConfigForMutationTest(t, svc, request.ProfileID)
+		policy := config.RuntimePolicy
+		policy.Strategy = strategy
+		upsertRuntimePolicyForTest(t, svc, request.ProfileID, policy)
+		config = runtimeConfigForMutationTest(t, svc, request.ProfileID)
+		artifact := prepareTunnelArtifactForTest(t, svc, request.ProfileID, config.StateVersion)
+		reader.capture.Publication.ArtifactSHA256 = "sha256:" + artifact.ConfigHash
+		reader.graph.Publication = reader.capture.Publication
+		admitted, err := svc.AdmitRuntimeRouteCatalog(context.Background(), RuntimeCatalogAdmissionRequest{ProfileID: request.ProfileID, ExpectedStateVersion: config.StateVersion,
+			ExpectedConfigurationRevision: config.ConfigurationRevision, ExpectedOwnerEpoch: reader.capture.Publication.OwnerEpoch, ExpectedArtifactSHA256: reader.capture.Publication.ArtifactSHA256, NowUnixMS: time.Now().UnixMilli()}, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.ExpectedStateVersion, request.ExpectedConfigurationRevision, request.CatalogIdentitySHA256 = admitted.SourceStateVersion, config.ConfigurationRevision, admitted.Catalog.IdentitySHA256
+		review, err := svc.PreviewEnhancementGroupGrant(context.Background(), request)
+		if err != nil {
+			t.Fatal("public sticky scope review", err)
+		}
+		command := mutationRequestForTest(t, time.Now(), 927001, CoreMutationConfirmEnhancementGrant, confirmEnhancementGrantMutationPayload{ProfileID: request.ProfileID, ReviewID: review.ReviewID,
+			ReviewSHA256: review.ReviewSHA256, ExpectedCollectionRevision: review.CollectionRevision, ExpectedSlotRevision: review.SlotRevision})
+		outcome, err := svc.ExecuteCoreMutation(context.Background(), command)
+		if err != nil || outcome.State != MutationStateCommitted {
+			t.Fatal("public sticky consent", outcome, err)
+		}
+		clock = &atomic.Int64{}
+		clock.Store(time.Now().Add(5 * time.Millisecond).UnixMilli())
+		collection := enhancementCollectionPrepare(t, svc, request.ProfileID, func() time.Time { return time.UnixMilli(clock.Load()) })
+		l, err = svc.PrepareRuntimeEnhancementTargetLearning(context.Background(), collection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease = collection.Leases()[0]
+		q = RuntimeEnhancementTargetQuery{Target: routing.TargetDescriptor{Identity: routing.TargetIdentity{Kind: routing.TargetDomain, Value: "same.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, Source: routing.TargetSourceExplicit, Confidence: routing.TargetConfidenceObserved},
+			DNSContextID: "native-dns-context-1", RuleSpace: "main", RuleFingerprint: "sha256:" + strings.Repeat("a", 64), OriginalAdapter: "AUTO", BindingOrdinal: 1,
+			Candidates: []routing.ScopedNativeRankCandidate{{Identity: "actual-root/actual-original", Direction: "proxy"}, {Identity: "actual-root/actual-alternate", Direction: "proxy"}}}
+	}
+	q.OriginalCandidateIdentity = q.Candidates[0].Identity
+	a := &selectionTestAdmission{lease: lease, facts: RuntimeEnhancementTargetSelectionAdmissionFacts{Query: q}}
+	a.current.Store(true)
+	f := selectionFixture{svc: svc, learner: l, lease: lease, query: q, reader: reader, clock: clock, admission: a, chains: map[string]*scopedChainTestCustody{}}
+	for _, c := range q.Candidates {
+		chain := scopedChainCustodyForTest(c.Identity, 1)
+		f.chains[c.Identity] = chain
+		a.facts.CandidateChains = append(a.facts.CandidateChains, RuntimeEnhancementTargetSelectionCandidate{CandidateIdentity: c.Identity, NativeChain: chain})
+	}
+	return f
+}
+
+func TestScopedSelectionStickyPublicPolicyRetainsActualPathUntilFailureOrOriginalExpiry(t *testing.T) {
+	f := newSelectionFixtureWithPolicy(t, nil, "sticky")
+	behavior := f.learner.private.collection.private.planning.Behavior
+	if behavior.HysteresisBPS != 1500 || behavior.SwitchPenaltyBPS != 2500 {
+		t.Fatal("fixture did not use actual public sticky behavior")
+	}
+	f.sample(t, 0, "sticky-a-real", "transport_closed", 30)
+	f.sample(t, 1, "sticky-b-real", "transport_closed", 40)
+	ranked, ticket := f.prepare(t)
+	f.adopt(t, ranked, ticket, 1)
+	actual := ranked.OrderedCandidateIdentities[1]
+	before := ticket.private.store.priors[ticket.private.key]
+	f.sample(t, 0, "sticky-unconfirmed", "adapter_return", 1)
+	retained, _ := f.prepare(t)
+	if retained.OrderedCandidateIdentities[0] != actual || retained.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis ||
+		ticket.private.store.priors[ticket.private.key].issued != before.issued || ticket.private.store.priors[ticket.private.key].until != before.until {
+		t.Fatal("sticky actual selection/window changed on unknown lazy connection", retained)
+	}
+	index := 0
+	if actual == f.query.Candidates[1].Identity {
+		index = 1
+	}
+	f.sample(t, index, "sticky-refused-1", "adapter_error", 5)
+	f.sample(t, index, "sticky-refused-2", "adapter_error", 5)
+	failed, _ := f.prepare(t)
+	if failed.OrderedCandidateIdentities[0] == actual {
+		t.Fatal("sticky refused to leave genuinely cooling actor", failed)
+	}
+	f.clock.Store(before.until)
+	if selectionPriorCurrent(before, f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+		t.Fatal("sticky original deadline was renewed")
+	}
+}
+
+func TestScopedSelectionEquivalentRecaptureKeepsOriginalActualPriorWindow(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.sample(t, 0, "same-source-a", "transport_closed", 30)
+	f.sample(t, 1, "same-source-b", "transport_closed", 40)
+	ranked, ticket := f.prepare(t)
+	f.adopt(t, ranked, ticket, 1)
+	prior := ticket.private.store.priors[ticket.private.key]
+	originalUntil, originalIssued := prior.until, prior.issued
+	f.reader.capture.CaptureID = strings.Repeat("7", 32)
+	f.reader.graph.CatalogCaptureID = f.reader.capture.CaptureID
+	f.reader.graph.CaptureID = strings.Repeat("8", 32)
+	config := runtimeConfigForMutationTest(t, f.svc, f.lease.Binding().ProfileID)
+	admitted, err := f.svc.AdmitRuntimeRouteCatalog(context.Background(), RuntimeCatalogAdmissionRequest{ProfileID: config.ProfileID, ExpectedStateVersion: config.StateVersion,
+		ExpectedConfigurationRevision: config.ConfigurationRevision, ExpectedOwnerEpoch: f.reader.capture.Publication.OwnerEpoch, ExpectedArtifactSHA256: f.reader.capture.Publication.ArtifactSHA256, NowUnixMS: f.clock.Load()}, f.reader)
+	if err != nil {
+		t.Fatal("genuine same-publication recapture", admitted, err)
+	}
+	collection := enhancementCollectionPrepare(t, f.svc, config.ProfileID, func() time.Time { return time.UnixMilli(f.clock.Load()) })
+	learner, err := f.svc.PrepareRuntimeEnhancementTargetLearning(context.Background(), collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.learner, f.lease = learner, collection.Leases()[0]
+	f.admission.lease = f.lease
+	after, newTicket := f.prepare(t)
+	if newTicket.private.key != ticket.private.key || after.OrderedCandidateIdentities[0] != prior.actual || after.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis ||
+		ticket.private.store.priors[ticket.private.key] != prior || prior.until != originalUntil || prior.issued != originalIssued {
+		t.Fatal("equivalent metadata read erased real adoption or renewed its original deadline", after)
+	}
+}
+
+func TestScopedSelectionRestartLoadsHistoryWithoutAnyActualPriorCustody(t *testing.T) {
+	dir := t.TempDir()
+	store, err := newFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSelectionFixtureWithStore(t, store)
+	f.sample(t, 0, "saved-a", "transport_closed", 30)
+	f.sample(t, 1, "saved-b", "transport_closed", 40)
+	ranked, ticket := f.prepare(t)
+	f.adopt(t, ranked, ticket, 1)
+	before := cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
+	if err := f.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := newServiceWithStore(reopened)
+	t.Cleanup(func() { _ = fresh.Close() })
+	if !reflect.DeepEqual(before, reopened.state.RuntimeScopedTargetCache) || reopened.scopedEnhancementLearning != nil && reopened.scopedEnhancementLearning.selection.Load() != nil ||
+		len(reopened.enhancementGrantCommitted) != 0 || ticket.Current() {
+		t.Fatal("restart lost raw history or restored actual prior/opaque confirmation")
+	}
+}
+
+func TestScopedSelectionFailedActualAdmissionAndBoundedIntentHaveNoPrior(t *testing.T) {
+	f := newSelectionFixture(t)
+	before := cloneStateFile(f.svc.stateStore().state)
+	first, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxRuntimeEnhancementTargetPairs; i++ {
+		f.prepare(t)
+	}
+	if _, ticket, err := f.learner.PrepareSelection(context.Background(), f.admission); err == nil || ticket != nil {
+		t.Fatal("unbounded pending selection ticket")
+	}
+	state := f.learner.private.selectionStore()
+	if len(state.tickets) != maxRuntimeEnhancementTargetPairs || len(state.priors) != 0 {
+		t.Fatal("intent minted prior or escaped bounded memory")
+	}
+	after, _ := json.Marshal(f.svc.stateStore().state)
+	if string(first) != string(after) {
+		t.Fatal("preallocation intent persisted selection data or changed user state")
+	}
+	f.clock.Store(f.lease.Binding().ValidUntilUnixMS)
+	state.mu.Lock()
+	state.prune(f.clock.Load())
+	state.mu.Unlock()
+	if len(state.tickets) != 0 || len(state.priors) != 0 {
+		t.Fatal("original expiry retained abandoned intents")
+	}
+}
+
+func (f selectionFixture) sample(t *testing.T, candidate int, id, kind string, latency int64) {
+	t.Helper()
+	now := f.clock.Add(10)
+	facts := RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: f.query.Candidates[candidate].Identity, AttemptID: id, Kind: kind,
+		StartedAtUnixMS: now - latency, ObservedAtUnixMS: now, ElapsedMS: latency, NativeChain: f.chains[f.query.Candidates[candidate].Identity]}
+	if kind == "transport_closed" {
+		facts.UploadBytes, facts.DownloadBytes = 7, 11
+	}
+	if kind == "adapter_error" {
+		facts.ErrorKind = "connection_refused"
+	}
+	result, err := f.learner.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}})
+	if err != nil || result.Accepted != 1 {
+		t.Fatal("actual scoped native sample", result, err)
+	}
+}
+
+func (f selectionFixture) prepare(t *testing.T) (routing.ScopedNativeRankResult, *RuntimeEnhancementTargetSelectionTicket) {
+	t.Helper()
+	result, ticket, err := f.learner.PrepareSelection(context.Background(), f.admission)
+	if err != nil || ticket == nil || !ticket.Current() {
+		t.Fatal("actual qualified preallocation ticket", result, ticket, err)
+	}
+	return result, ticket
+}
+
+func (f selectionFixture) adopt(t *testing.T, ranked routing.ScopedNativeRankResult, ticket *RuntimeEnhancementTargetSelectionTicket, index int) *selectionTestAdoption {
+	t.Helper()
+	id := ranked.OrderedCandidateIdentities[index]
+	lane := "rank_selected"
+	if index > 0 {
+		lane = "ordered_prebusiness_fallback"
+	}
+	now := f.clock.Add(1)
+	chain := f.chains[id]
+	native := &scopedTransferTestAdmission{lease: f.lease, live: true, facts: RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: id,
+		AttemptID: "actual-selection:" + time.Duration(now).String(), Kind: "transport_opened", StartedAtUnixMS: now, ObservedAtUnixMS: now,
+		StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000, AdapterChain: slices.Clone(chain.metadata.AdapterChain), RequestedAddress: "203.0.113.20", NativeChain: chain,
+		Selection: &RuntimeEnhancementTargetSelectionFacts{RankBasis: string(ranked.Plan.ReasonCode), ActualAttemptLane: lane, SelectedCandidateIdentity: ranked.OrderedCandidateIdentities[0]}}}
+	flow, err := f.learner.AdmitEstablishedFlow(native)
+	if err != nil || flow == nil {
+		t.Fatal("genuine original flow admission", flow, err)
+	}
+	adopt := &selectionTestAdoption{ticket: ticket, flow: flow}
+	adopt.current.Store(true)
+	if ok, err := f.learner.AdoptSelection(context.Background(), adopt); err != nil || !ok {
+		t.Fatal("actual flow/ticket/actor join", ok, err)
+	}
+	return adopt
+}
+
+func TestScopedSelectionOnlyActualAdoptionProvidesCanonicalHysteresis(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.sample(t, 0, "original-available", "transport_closed", 40)
+	f.sample(t, 1, "alternate-available", "transport_closed", 42)
+	first, ticket := f.prepare(t)
+	// Real pre-business fallback adopted another returned actor. Recording the
+	// Rank intention would incorrectly remember first[0], rather than this path.
+	selected := first.OrderedCandidateIdentities[1]
+	if len(f.learner.private.selectionStore().priors) != 0 {
+		t.Fatal("rank intent minted history")
+	}
+	adopt := f.adopt(t, first, ticket, 1)
+	prior := f.learner.private.selectionStore().priors[ticket.private.key]
+	until, issued := prior.until, prior.issued
+	// Both branches retain real two-way availability; the deterministic current
+	// score tie normally favors first[0]. Actual adopted history must retain the
+	// returned fallback. Small health-score changes are separately verified by
+	// the canonical routing tests, without claiming business elapsed is latency.
+	other := 1
+	if selected == f.query.Candidates[1].Identity {
+		other = 0
+	}
+	f.sample(t, other, "small-change", "transport_closed", 39)
+	next, nextTicket := f.prepare(t)
+	if next.OrderedCandidateIdentities[0] != selected || next.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis {
+		t.Fatal("small change displaced actual prior", first, next)
+	}
+	health, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok {
+		t.Fatal("qualified actual target health missing")
+	}
+	ranker, err := routing.PrepareScopedNativeRank(f.learner.private.profile, f.learner.private.generation, f.learner.private.collection.private.planning.Behavior, f.query.Candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	match, _ := routing.RoutePlanTargetMatchKey(f.query.Target.Identity)
+	without, err := ranker.Rank(routing.ScopedNativeRankInput{NowUnixMS: f.clock.Load(), ValidUntilUnixMS: f.lease.Binding().ValidUntilUnixMS, Network: f.learner.private.network, MatchKey: match,
+		Health: health.Health, HealthObservedAtUnixMS: health.ObservedAtUnixMS, HealthValidUntilUnixMS: health.ValidUntilUnixMS})
+	if err != nil || without.OrderedCandidateIdentities[0] == selected {
+		t.Fatal("test did not require actual adopted history", without, err)
+	}
+	f.adopt(t, next, nextTicket, 0)
+	retained := f.learner.private.selectionStore().priors[ticket.private.key]
+	if retained != prior || retained.until != until || retained.issued != issued {
+		t.Fatal("ordinary repeated adoption slid original history window")
+	}
+	if ok, err := f.learner.AdoptSelection(context.Background(), adopt); err == nil || ok {
+		t.Fatal("consumed ticket admitted another prior")
+	}
+	for _, value := range []any{ticket, RuntimeEnhancementTargetSelectionTicket{}} {
+		if _, err := json.Marshal(value); err == nil {
+			t.Fatal("opaque ticket became JSON authority")
+		}
+	}
+}
+
+func TestScopedSelectionCurrentFiltersExitAfterConfirmedFailureAndExpiry(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.sample(t, 0, "a-success", "transport_closed", 30)
+	f.sample(t, 1, "b-success", "transport_closed", 40)
+	ranked, ticket := f.prepare(t)
+	selected := ranked.OrderedCandidateIdentities[0]
+	f.adopt(t, ranked, ticket, 0)
+	index := 0
+	if selected == f.query.Candidates[1].Identity {
+		index = 1
+	}
+	f.sample(t, index, "one-unknown", "adapter_return", 0)
+	unknown, _ := f.prepare(t)
+	if unknown.OrderedCandidateIdentities[0] != selected {
+		t.Fatal("unknown lazy adapter result displaced actual selection", unknown)
+	}
+	f.sample(t, index, "failed-1", "adapter_error", 5)
+	f.sample(t, index, "failed-2", "adapter_error", 5)
+	failed, _ := f.prepare(t)
+	if failed.OrderedCandidateIdentities[0] == selected {
+		t.Fatal("confirmed cooling retained old selection", failed)
+	}
+	f.clock.Store(ticket.private.until)
+	if ticket.Current() {
+		t.Fatal("original ticket remained current at exact expiry")
+	}
+	if prior := ticket.private.store.priors[ticket.private.key]; prior != nil && selectionPriorCurrent(prior, f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+		t.Fatal("prior outlived its original window")
+	}
+}
+
+func TestScopedSelectionRejectsLiteralForeignFlowChainAndWrongLane(t *testing.T) {
+	for _, reason := range []string{"literal-ticket", "foreign-flow", "foreign-chain", "trial-lane", "rank-dto-only", "before-ticket"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			f.sample(t, 0, "healthy", "transport_closed", 30)
+			ranked, ticket := f.prepare(t)
+			now := f.clock.Add(1)
+			id := ranked.OrderedCandidateIdentities[0]
+			chain := f.chains[id]
+			native := &scopedTransferTestAdmission{lease: f.lease, live: true, facts: RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: id, AttemptID: "negative-actual-flow", Kind: "transport_opened",
+				StartedAtUnixMS: now, ObservedAtUnixMS: now, StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000, AdapterChain: slices.Clone(chain.metadata.AdapterChain), NativeChain: chain,
+				Selection: &RuntimeEnhancementTargetSelectionFacts{RankBasis: string(ranked.Plan.ReasonCode), ActualAttemptLane: "rank_selected", SelectedCandidateIdentity: id}}}
+			flow, err := f.learner.AdmitEstablishedFlow(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &selectionTestAdoption{ticket: ticket, flow: flow}
+			w.current.Store(true)
+			switch reason {
+			case "literal-ticket":
+				w.ticket = &RuntimeEnhancementTargetSelectionTicket{}
+			case "foreign-flow":
+				w.flow = &RuntimeEnhancementTargetFlow{}
+			case "foreign-chain":
+				flow.private.facts.NativeChain = scopedChainCustodyForTest(id, 1)
+			case "trial-lane":
+				flow.private.facts.Selection.ActualAttemptLane = "trial_candidate"
+			case "rank-dto-only":
+				w.flow = nil
+			case "before-ticket":
+				flow.private.facts.ObservedAtUnixMS = ticket.private.issued - 1
+			}
+			if ok, err := f.learner.AdoptSelection(context.Background(), w); err == nil || ok {
+				t.Fatal("unjoined intent invented actual selection", reason, ok, err)
+			}
+			if len(f.learner.private.selectionStore().priors) != 0 {
+				t.Fatal("failed adoption left prior")
+			}
+		})
+	}
+}
+
+func TestScopedSelectionClearAndActualGenerationChangeCannotRevive(t *testing.T) {
+	for _, reason := range []string{"clear-restore", "chain-aba", "different-target", "different-dns", "clock-rollback"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			f.sample(t, 0, "healthy-a", "transport_closed", 30)
+			f.sample(t, 1, "healthy-b", "transport_closed", 40)
+			ranked, ticket := f.prepare(t)
+			f.adopt(t, ranked, ticket, 0)
+			before := cloneStateFile(f.svc.stateStore().state)
+			switch reason {
+			case "clear-restore":
+				f.clock.Add(5)
+				clear, err := f.svc.ClearRuntimeEnhancementTargetCache(context.Background(), RuntimeEnhancementTargetCacheRequest{ProfileID: f.lease.Binding().ProfileID, NowUnixMS: f.clock.Load()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.clock.Add(5)
+				if _, err := f.svc.RestoreRuntimeEnhancementTargetCache(context.Background(), RuntimeEnhancementTargetCacheRequest{ProfileID: f.lease.Binding().ProfileID, NowUnixMS: f.clock.Load(), SnapshotID: clear.SnapshotID}); err != nil {
+					t.Fatal(err)
+				}
+			case "chain-aba":
+				chain := f.chains[ranked.OrderedCandidateIdentities[0]]
+				chain.metadata.Generations[0].Generation++
+				if selectionPriorCurrent(ticket.private.store.priors[ticket.private.key], f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+					t.Fatal("changed generation retained prior")
+				}
+				chain.metadata.Generations[0].Generation--
+			case "different-target":
+				f.admission.facts.Query.Target.Identity.Value = "other.example"
+			case "different-dns":
+				f.admission.facts.Query.DNSContextID = "other-native-dns"
+			case "clock-rollback":
+				f.clock.Store(ticket.private.issued - 1)
+			}
+			if reason == "chain-aba" || reason == "clear-restore" || reason == "clock-rollback" {
+				if selectionPriorCurrent(ticket.private.store.priors[ticket.private.key], f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+					t.Fatal("retired history revived", reason)
+				}
+			} else {
+				_, newTicket := f.prepare(t)
+				if newTicket.private.key == ticket.private.key {
+					t.Fatal("another exact target/DNS reused prior key")
+				}
+			}
+			if !reflect.DeepEqual(before.Profiles, f.svc.stateStore().state.Profiles) {
+				t.Fatal("history changed original profile")
+			}
+		})
+	}
+}
+
+func TestScopedSelectionGenuineLeafNeedsNoInventedGeneration(t *testing.T) {
+	leaf := &scopedChainTestCustody{metadata: RuntimeEnhancementTargetNativeChainMetadata{AdapterChain: []string{"DIRECT"}}}
+	leaf.current.Store(true)
+	if _, ok := scopedNativeChainCapture(leaf); !ok {
+		t.Fatal("actual single leaf required fake group generation")
+	}
+	for _, metadata := range []RuntimeEnhancementTargetNativeChainMetadata{{AdapterChain: []string{"leaf", "group"}}, {AdapterChain: []string{"leaf", "inner", "outer"}},
+		{AdapterChain: []string{"leaf", "inner", "outer"}, Generations: []RuntimeEnhancementNativeChainGeneration{{ObjectIdentity: "outer", ChildIdentity: "inner", Generation: 1}}}} {
+		if scopedNativeChainMetadataValid(metadata) {
+			t.Fatal("multilayer group missing generations accepted")
+		}
+	}
+}
+
+// Trusted-port scheduling only. The mobile fixture below separately exercises
+// actual native locks and sockets; this checks the complete original ticket.
+func TestScopedSelectionTicketContextKeepsOneShotDefaultAndAuthorityFences(t *testing.T) {
+	for _, mode := range []string{"released", "deadline", "revoked", "source_changed", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			_, ticket := f.prepare(t)
+			var ordinaryCalls atomic.Int32
+			f.reader.onSource = func(ctx context.Context) {
+				ordinaryCalls.Add(1)
+				if RuntimeEnhancementExecutionSourceMayWait(ctx) {
+					t.Error("ordinary ticket Current acquired wait intent from a synthetic deadline")
+				}
+			}
+			f.reader.sourceErr = context.DeadlineExceeded
+			if ticket.Current() || ordinaryCalls.Load() != 1 || f.lease.private.retired.Load() || ticket.private.retired.Load() {
+				t.Fatal("ordinary busy ticket changed its one-shot nonretiring fence")
+			}
+			f.reader.sourceErr = nil
+			entered := make(chan context.Context, 1)
+			release := make(chan struct{})
+			f.reader.onSource = func(ctx context.Context) {
+				if !RuntimeEnhancementExecutionSourceMayWait(ctx) {
+					t.Error("bounded ticket source lost explicit wait intent")
+				}
+				select {
+				case entered <- ctx:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			parent, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			done := make(chan bool, 1)
+			go func() { done <- ticket.CurrentWithContext(parent) }()
+			var check context.Context
+			select {
+			case check = <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("original ticket never entered source validation")
+			}
+			deadline, bounded := check.Deadline()
+			parentDeadline, _ := parent.Deadline()
+			if !bounded || deadline.After(parentDeadline) || time.Until(deadline) > runtimeEnhancementExecutionCheckBudget {
+				t.Fatal("ticket subcheck renewed Core or caller deadline")
+			}
+			if mode != "deadline" {
+				switch mode {
+				case "released":
+					time.Sleep(2 * time.Millisecond)
+				case "revoked":
+					b := f.lease.Binding()
+					command := mutationRequestForTest(t, time.UnixMilli(f.clock.Load()), 927090, CoreMutationRevokeEnhancementGrant,
+						revokeEnhancementGrantMutationPayload{ProfileID: b.ProfileID, RecordID: b.RecordID,
+							ExpectedRecordRevision: b.RecordRevision, ExpectedRecordSHA256: b.RecordSHA256,
+							ExpectedCollectionRevision: b.CollectionRevision, ExpectedSlotRevision: b.SlotRevision})
+					result, err := f.svc.executeCoreMutationWithClock(context.Background(), command, func() time.Time { return time.UnixMilli(f.clock.Load()) })
+					if err != nil || result.State != MutationStateCommitted {
+						t.Fatal("public revoke during original source check", result, err)
+					}
+				case "source_changed":
+					f.reader.sourceErr = ErrRuntimeCatalogSource
+				case "cancelled":
+					cancel()
+				}
+				close(release)
+			}
+			var current bool
+			select {
+			case current = <-done:
+			case <-time.After(time.Second):
+				t.Fatal("ticket exceeded its existing bounded check")
+			}
+			f.reader.onSource = nil
+			f.reader.sourceErr = nil
+			if current != (mode == "released") {
+				t.Fatal("transient recovery or withdrawal fence changed", mode, current)
+			}
+			if (mode == "released" || mode == "deadline" || mode == "cancelled") && !ticket.Current() {
+				t.Fatal("transient/caller deadline retired an otherwise current original ticket")
+			}
+			if mode == "source_changed" && ticket.Current() {
+				t.Fatal("source ABA revived the original lease")
+			}
+		})
+	}
+}

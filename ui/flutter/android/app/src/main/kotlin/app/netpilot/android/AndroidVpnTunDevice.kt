@@ -35,7 +35,7 @@ internal object AndroidMihomoTunSpec {
         )
     }
 
-    fun plan(sdkInt: Int, ownPackageName: String): AndroidTunPlan {
+    fun plan(sdkInt: Int, ownPackageName: String, appScope: AndroidAppVpnScope = AndroidAppVpnScope()): AndroidTunPlan {
         val tun = AndroidTunnelArtifactHostExecutionCapabilityProvider.capability.tun
         val addresses = tun.addressesList.map(::parsePrefix)
         return AndroidTunPlanner.plan(
@@ -49,8 +49,8 @@ internal object AndroidMihomoTunSpec {
             inet6RouteAddresses = emptyList(),
             inet4RouteRanges = emptyList(),
             inet6RouteRanges = emptyList(),
-            includedPackages = emptyList(),
-            excludedPackages = emptyList(),
+            includedPackages = appScope.includedPackages,
+            excludedPackages = appScope.excludedPackages,
         )
     }
 
@@ -82,7 +82,20 @@ internal data class AndroidVpnTunResourceSnapshot(
     val closingTunGeneration: Long? = null,
     /** True only while one caller is executing the close side effect for the receipt. */
     val closeAttemptInProgress: Boolean = false,
-)
+    /** Last descriptor whose owner successfully completed close in this VpnService instance. */
+    val lastClosedTunGeneration: Long? = null,
+) {
+    fun hasClosingReceipt(): Boolean =
+        closingOwner != null || closingTunGeneration != null || closeAttemptInProgress
+
+    fun isDescriptorReleased(): Boolean =
+        !open && owner == null && tunGeneration == null && !hasClosingReceipt()
+
+    fun isFullyReleased(): Boolean = isDescriptorReleased() && pendingTunGeneration == null
+
+    fun confirmsClosed(generation: Long): Boolean =
+        lastClosedTunGeneration == generation && lastTunGeneration == generation && isFullyReleased()
+}
 
 /** Single-use identity ticket allocated before one Android VPN establish attempt. */
 internal class AndroidVpnTunGenerationReservation internal constructor(
@@ -129,6 +142,7 @@ internal class AndroidVpnTunResource<Descriptor : Any>(
     private var selfExcluded = false
     private var tunGeneration: Long? = null
     private var lastTunGeneration = 0L
+    private var lastClosedTunGeneration: Long? = null
     private var pendingReservation: AndroidVpnTunGenerationReservation? = null
     private var closingReceipt: ClosingReceipt<Descriptor>? = null
 
@@ -144,6 +158,7 @@ internal class AndroidVpnTunResource<Descriptor : Any>(
             closingOwner = receipt?.owner,
             closingTunGeneration = receipt?.tunGeneration,
             closeAttemptInProgress = receipt?.attemptInProgress == true,
+            lastClosedTunGeneration = lastClosedTunGeneration,
         )
     }
 
@@ -307,6 +322,7 @@ internal class AndroidVpnTunResource<Descriptor : Any>(
                     "Android TUN ownership changed while committing a successful close",
                 )
             } else {
+                lastClosedTunGeneration = receipt.tunGeneration
                 descriptor = null
                 owner = null
                 selfExcluded = false
@@ -342,6 +358,15 @@ internal class AndroidVpnTunDevice(
     private val androidQ: Int = Build.VERSION_CODES.Q,
 ) {
     private val resource = AndroidVpnTunResource<ParcelFileDescriptor> { it.close() }
+
+    @Volatile
+    var appScope: AndroidAppVpnScope = AndroidAppVpnScope()
+        private set
+
+    fun prepareAppScope(scope: AndroidAppVpnScope) {
+        check(!isOpen) { "application selection requires re-establishing the VPN" }
+        appScope = scope
+    }
 
     val isOpen: Boolean
         get() = resource.snapshot().open
@@ -381,7 +406,7 @@ internal class AndroidVpnTunDevice(
                 underlyingNetwork = underlyingNetwork,
                 logWarning = logWarning,
             )
-            val plan = AndroidMihomoTunSpec.plan(sdkInt, service.packageName)
+            val plan = AndroidMihomoTunSpec.plan(sdkInt, service.packageName, appScope)
             val application = AndroidTunPlanApplier.apply(
                 plan = plan,
                 target = AndroidVpnBuilderTunPlanTarget(builder),

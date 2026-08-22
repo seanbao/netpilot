@@ -87,7 +87,14 @@ void main() {
 
   test('routing copy states the YAML boundary and avoids success overclaim',
       () {
-    expect(zh.adaptiveRoutingInactiveBody, contains('最后 MATCH 兜底'));
+    expect(zh.adaptiveRoutingInactiveBody, contains('先按原配置运行'));
+    expect(zh.adaptiveRoutingInactiveBody, contains('明确授权'));
+    expect(zh.adaptiveRoutingInactiveBody, contains('拒绝、固定路径和本地访问边界不会被覆盖'));
+    expect(en.adaptiveRoutingInactiveBody, contains('destination evidence'));
+    expect(
+        en.adaptiveRoutingInactiveBody,
+        contains(
+            'Rejection, fixed paths and local access boundaries remain enforced'));
     expect(zh.adaptiveRoutingInactiveBody, contains('新连接'));
     expect(zh.adaptiveRoutingOptimized, isNot(contains('已自动优化')));
     expect(zh.adaptiveRoutingOptimizedBody, contains('仍以实际连接结果为准'));
@@ -103,7 +110,8 @@ void main() {
   test('privacy copy names each surface instead of hiding visible evidence',
       () {
     expect(zh.privacyRedactionBoundary, contains('原始 YAML'));
-    expect(zh.privacyRedactionBoundary, contains('高级诊断页面'));
+    expect(zh.privacyRedactionBoundary, contains('访问记录'));
+    expect(zh.privacyRedactionBoundary, contains('系统诊断'));
     expect(zh.privacyRedactionBoundary, contains('完整诊断导出'));
     expect(zh.privacyRedactionBoundary, contains('摘要导出'));
     expect(zh.diagnosticExportFullEvidenceBody, isNot(contains('opaque')));
@@ -137,6 +145,28 @@ void main() {
       zh.runtimeChangeSummary(internalValue),
       isNot(contains(internalValue)),
     );
+  });
+
+  test('retained transfer baseline copy is localized without a speed claim',
+      () {
+    expect(
+      zh.cacheReason('transfer_baseline_retained'),
+      '未证实下载更快，保持现有路径',
+    );
+    expect(
+      en.cacheReason('transfer_baseline_retained'),
+      'No confirmed transfer improvement; keeping the established path',
+    );
+    for (final strings in [zh, en]) {
+      expect(
+        strings.cacheReason('transfer_baseline_retained'),
+        isNot(contains('transfer_baseline_retained')),
+      );
+      expect(
+        strings.cacheReason('transfer_baseline_retained'),
+        isNot(strings.cacheReason('target_transfer_preferred')),
+      );
+    }
   });
 
   test('relative expiry uses the selected language', () {

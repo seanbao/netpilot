@@ -46,12 +46,19 @@ func runtimeConfigResponse(config *model.RuntimeConfig) (*contractv1.RuntimeConf
 		return nil, fmt.Errorf("runtime config totals are smaller than their projections")
 	}
 	response := &contractv1.RuntimeConfigResponse{
-		ProfileId:          profileID,
-		RuntimePolicy:      policy,
-		ObservationTotal:   observationTotal,
-		MetricSampleTotal:  metricTotal,
-		ChangeHistoryTotal: changeTotal,
-		StateVersion:       stateVersion,
+		ProfileId:             profileID,
+		RuntimePolicy:         policy,
+		ObservationTotal:      observationTotal,
+		MetricSampleTotal:     metricTotal,
+		ChangeHistoryTotal:    changeTotal,
+		StateVersion:          stateVersion,
+		ConfigurationRevision: config.ConfigurationRevision,
+	}
+	if config.Profile != nil {
+		if config.Profile.ID != profileID || !contentSHA256Pattern.MatchString(config.Profile.ContentSHA256) {
+			return nil, fmt.Errorf("runtime config source profile identity is invalid")
+		}
+		response.ProfileContentSha256 = config.Profile.ContentSHA256
 	}
 	if config.RoutingPolicy != nil {
 		response.RoutingPolicy, err = routingPolicyBundleMessage(*config.RoutingPolicy, profileID)
@@ -139,6 +146,8 @@ func adaptiveRoutingPolicySummaryMessage(
 		scope = contractv1.AdaptiveRoutingScope_ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY
 	case "selected_rules":
 		scope = contractv1.AdaptiveRoutingScope_ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES
+	case "all_rules":
+		scope = contractv1.AdaptiveRoutingScope_ADAPTIVE_ROUTING_SCOPE_ALL_RULES
 	default:
 		return nil, fmt.Errorf("summary adaptive scope is invalid")
 	}
@@ -370,6 +379,9 @@ func decisionCacheMessage(cache model.DecisionCache, profileID string) (*contrac
 }
 
 func runtimeObservationMessage(observation model.RuntimeObservation, profileID string) (*contractv1.RuntimeObservation, error) {
+	if err := model.ValidateRuntimeTransfer(observation); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(observation.ID) == "" || observation.ProfileID != profileID {
 		return nil, fmt.Errorf("runtime observation identity is invalid")
 	}
@@ -400,6 +412,7 @@ func runtimeObservationMessage(observation model.RuntimeObservation, profileID s
 		Suspect:             observation.Suspect,
 		Reason:              observation.Reason,
 		Provenance:          provenance,
+		Transfer:            runtimeTransferMessage(observation.Transfer),
 	}, nil
 }
 

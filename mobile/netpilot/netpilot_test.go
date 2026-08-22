@@ -292,6 +292,12 @@ func mobileExecuteRequest(t *testing.T, payload proto.Message) *contractv1.Execu
 		request.Operation = &contractv1.ExecuteRequest_ClearDecisionCache{ClearDecisionCache: value}
 	case *contractv1.RestoreDecisionCacheRequest:
 		request.Operation = &contractv1.ExecuteRequest_RestoreDecisionCache{RestoreDecisionCache: value}
+	case *contractv1.ConfirmEnhancementGrantRequest:
+		request.Operation = &contractv1.ExecuteRequest_ConfirmEnhancementGrant{ConfirmEnhancementGrant: value}
+	case *contractv1.ClearRuntimeEnhancementTargetCacheRequest:
+		request.Operation = &contractv1.ExecuteRequest_ClearRuntimeEnhancementTargetCache{ClearRuntimeEnhancementTargetCache: value}
+	case *contractv1.RestoreRuntimeEnhancementTargetCacheRequest:
+		request.Operation = &contractv1.ExecuteRequest_RestoreRuntimeEnhancementTargetCache{RestoreRuntimeEnhancementTargetCache: value}
 	case *contractv1.ClearRuntimeDiagnosticsRequest:
 		request.Operation = &contractv1.ExecuteRequest_ClearRuntimeDiagnostics{ClearRuntimeDiagnostics: value}
 	default:
@@ -649,21 +655,45 @@ func TestMobileBridgeFullStatefulContract(t *testing.T) {
 		metricEvidence.GetExecutableRouteChanged() ||
 		!proto.Equal(metricEvidence.GetCommittedStateVersion(), metricEvidence.GetRuntimeConfig().GetStateVersion()) ||
 		metricEvidence.CommittedUnixSeconds != nil ||
-		metricEvidence.NextDecisionExpiryUnixSeconds == nil ||
-		metricEvidence.GetNextDecisionExpiryUnixSeconds() <= time.Now().Unix() {
+		metricEvidence.NextDecisionExpiryUnixSeconds != nil {
 		t.Fatalf("typed OP117 durable evidence = %#v", metricEvidence)
+	}
+	// Accepted observations are durable evidence, not a scope grant. This
+	// stateful bridge fixture has no confirmed enhancement permission, so it
+	// must not manufacture an executable decision or its expiry timer.
+	// OP117 may accept evidence into the deferred runtime partition while its
+	// response names the previously committed baseline. Cross a real OP101
+	// durability barrier before treating that sample as a committed read fence.
+	metricFlush := executeMobileRead(t, "mobile-flush-metric-evidence", &contractv1.ExecuteRequest{
+		Operation: &contractv1.ExecuteRequest_FlushCore{FlushCore: &contractv1.FlushCoreRequest{}},
+	})
+	if metricFlush.GetError() != nil || metricFlush.GetExecute().GetFlushCore().GetState() !=
+		contractv1.CoreLifecycleState_CORE_LIFECYCLE_STATE_FLUSHED {
+		t.Fatalf("typed OP101 metric evidence flush = %#v", metricFlush)
+	}
+	committedMetricRuntime := executeMobileRuntimeRead(t, profileID)
+	if committedMetricRuntime.GetProfileId() != profileID ||
+		!validMobileStateVersion(committedMetricRuntime.GetStateVersion()) ||
+		committedMetricRuntime.GetStateVersion().GetLineage() != metricEvidence.GetCommittedStateVersion().GetLineage() ||
+		committedMetricRuntime.GetStateVersion().GetGeneration() < metricEvidence.GetCommittedStateVersion().GetGeneration() ||
+		committedMetricRuntime.GetConfigurationRevision() != runtimeAfterRule.GetConfigurationRevision() ||
+		committedMetricRuntime.GetMetricSampleTotal() != 1 || len(committedMetricRuntime.GetMetricSamples()) != 1 ||
+		committedMetricRuntime.GetMetricSamples()[0].GetId() != "metric-mobile-contract-1" ||
+		len(committedMetricRuntime.GetDecisionCache()) != 0 {
+		t.Fatalf("OP101 did not commit diagnostic evidence without route authority: %#v", committedMetricRuntime)
 	}
 
 	expiryEvidence := executeMobileDecisionCacheExpiry(t, profileID)
 	if expiryEvidence.GetChanged() || expiryEvidence.GetExpiredDecisionCount() != 0 ||
-		!proto.Equal(expiryEvidence.GetStateVersion(), metricEvidence.GetCommittedStateVersion()) ||
+		!proto.Equal(expiryEvidence.GetStateVersion(), committedMetricRuntime.GetStateVersion()) ||
 		expiryEvidence.CommittedUnixSeconds != nil ||
+		expiryEvidence.NextDecisionExpiryUnixSeconds != nil ||
 		expiryEvidence.GetNextDecisionExpiryUnixSeconds() != metricEvidence.GetNextDecisionExpiryUnixSeconds() {
 		t.Fatalf("non-expired reconciliation evidence = %#v, metric evidence %#v", expiryEvidence, metricEvidence)
 	}
 
-	preparedEvidence := executeMobileTunnelArtifact(t, profileID, metricEvidence.GetCommittedStateVersion())
-	if !proto.Equal(preparedEvidence.GetSourceStateVersion(), metricEvidence.GetCommittedStateVersion()) ||
+	preparedEvidence := executeMobileTunnelArtifact(t, profileID, committedMetricRuntime.GetStateVersion())
+	if !proto.Equal(preparedEvidence.GetSourceStateVersion(), committedMetricRuntime.GetStateVersion()) ||
 		preparedEvidence.GetValidUntilUnixSeconds() != 0 ||
 		preparedEvidence.GetConfigYaml() == "" {
 		t.Fatalf("typed OP116 artifact evidence = %#v", preparedEvidence)
@@ -744,44 +774,10 @@ func TestMobileBridgeFullStatefulContract(t *testing.T) {
 		t.Fatalf("typed OP123 runtime path plan = %#v", runtimePlan)
 	}
 
-	executeMobileRuntimeMutation(
-		t,
-		profileID,
-		contractv1.Operation_OPERATION_CLEAR_DECISION_CACHE,
-		&contractv1.ClearDecisionCacheRequest{
-			ProfileId: profileID,
-			Scope: &contractv1.ClearDecisionCacheRequest_Match{Match: &contractv1.DecisionCacheMatch{
-				MatchKind:  contractv1.RuntimeMatchKind_RUNTIME_MATCH_KIND_DOMAIN,
-				MatchValue: ruleValue,
-			}},
-		},
-		3,
-	)
-	afterClear := executeMobileRuntimeRead(t, profileID)
-	var clearChangeID string
-	for _, change := range afterClear.GetChangeHistory() {
-		if change.GetKind() == "decision_cache" && change.GetAction() == "clear_match" &&
-			change.GetMatchValue() == ruleValue {
-			clearChangeID = change.GetId()
-		}
-	}
-	if clearChangeID == "" {
-		t.Fatalf("typed cache clear omitted rollback history: %#v", afterClear.GetChangeHistory())
-	}
-	executeMobileRuntimeMutation(
-		t,
-		profileID,
-		contractv1.Operation_OPERATION_RESTORE_DECISION_CACHE,
-		&contractv1.RestoreDecisionCacheRequest{
-			ProfileId:       profileID,
-			RuntimeChangeId: clearChangeID,
-		},
-		4,
-	)
-	afterRestore := executeMobileRuntimeRead(t, profileID)
-	if len(afterRestore.GetDecisionCache()) == 0 {
-		t.Fatalf("typed cache restore produced no cache: %#v", afterRestore)
-	}
+	// Automatic-probe diagnostics cannot seed implicit routing health. Preserve
+	// the positive durable clear/restore contract using a freshly confirmed scope
+	// and actual opaque Core learner, over this same binary mobile bridge/store.
+	assertMobileScopedCacheClearRestore(t, profileID, artifact)
 
 	executeMobileRuntimeMutation(
 		t,

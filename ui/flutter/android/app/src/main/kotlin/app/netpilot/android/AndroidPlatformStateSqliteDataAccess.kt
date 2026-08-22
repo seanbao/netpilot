@@ -155,21 +155,21 @@ internal class AndroidPlatformStateSqliteDataAccess(
             rows.meta.values(includeEffectHistoryFloor = includeEffectHistoryFloor),
         )
         rows.preferences?.let { insertOrThrow("platform_preferences", it.values()) }
-		rows.preferences?.takeIf {
-			db.version >= AndroidPlatformStateSqliteSchema.DATABASE_VERSION
-		}?.let { preferences ->
-			insertOrThrow(
-				"routing_policy_handoff",
-				ContentValues().apply {
-					put("singleton", 1)
-					put("state", "legacy")
-					put("legacy_smart_routing", if (preferences.smartRouting) 1 else 0)
-					put("legacy_preferences_generation", preferences.generation)
-					put("legacy_host_lineage", rows.meta.hostLineage)
-					put("legacy_host_generation", rows.meta.hostGeneration)
-				},
-			)
-		}
+        rows.preferences?.takeIf {
+            db.version >= AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION
+        }?.let { preferences ->
+            insertOrThrow(
+                "routing_policy_handoff",
+                ContentValues().apply {
+                    put("singleton", 1)
+                    put("state", "legacy")
+                    put("legacy_smart_routing", if (preferences.smartRouting) 1 else 0)
+                    put("legacy_preferences_generation", preferences.generation)
+                    put("legacy_host_lineage", rows.meta.hostLineage)
+                    put("legacy_host_generation", rows.meta.hostGeneration)
+                },
+            )
+        }
         rows.artifact?.let(::ensureArtifact)
         rows.session?.let { insertOrThrow("tunnel_session", it.values()) }
         rows.permissions.forEach { insertOrThrow("vpn_permission_requests", it.values()) }
@@ -185,6 +185,37 @@ internal class AndroidPlatformStateSqliteDataAccess(
         expected: AndroidHostStateVersion,
         rows: AndroidPlatformStateRows,
         garbageCollectArtifacts: Boolean = true,
+    ): Boolean = updateExpectedRows(
+        expected, rows, garbageCollectArtifacts, currentHostCommands = null,
+    )
+
+    /**
+     * The Authority DAO has read and validated [currentRows] in this same transaction. Its
+     * intervening dependent/artifact cleanup cannot change host_commands, so reuse that projection
+     * while retaining both the live HostVersion check and final SQL CAS. This is not a cache for
+     * another transaction; ordinary base callers still use [updateExpected] and read their rows.
+     */
+    fun updateExpectedFromAggregateRead(
+        expected: AndroidHostStateVersion,
+        currentRows: AndroidPlatformStateRows,
+        rows: AndroidPlatformStateRows,
+        garbageCollectArtifacts: Boolean = true,
+    ): Boolean {
+        check(db.inTransaction()) { "aggregate predecessor reuse requires a caller transaction" }
+        check(
+            currentRows.meta.hostLineage == expected.lineage &&
+                currentRows.meta.hostGeneration == expected.generation,
+        ) { "aggregate predecessor must bind the expected HostVersion" }
+        return updateExpectedRows(
+            expected, rows, garbageCollectArtifacts, currentRows.hostCommands,
+        )
+    }
+
+    private fun updateExpectedRows(
+        expected: AndroidHostStateVersion,
+        rows: AndroidPlatformStateRows,
+        garbageCollectArtifacts: Boolean,
+        currentHostCommands: List<AndroidPlatformHostCommandRow>?,
     ): Boolean {
         val current = readHostStateVersion() ?: return false
         if (current != expected) return false
@@ -197,7 +228,7 @@ internal class AndroidPlatformStateSqliteDataAccess(
         syncSession(rows.session)
         syncCorruptSnapshot(rows.corruptSnapshot)
         syncPermissions(rows.permissions, deleteOnly = false)
-        syncCommands(rows.hostCommands)
+        syncCommands(rows.hostCommands, currentHostCommands ?: readCommands())
 
         val changed = db.update(
             "platform_meta",
@@ -408,7 +439,9 @@ internal class AndroidPlatformStateSqliteDataAccess(
 
     private fun readPreferences(): AndroidPlatformPreferencesRow? {
         val hasQuickSettingsAcknowledgement =
-            db.version >= AndroidPlatformStateSqliteSchema.DATABASE_VERSION
+            db.version >= AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION
+        val hasProfileIntroduction =
+            db.version >= AndroidPlatformStateSqliteSchema.PROFILE_INTRODUCTION_DATABASE_VERSION
         val columns = mutableListOf(
             "language_tag",
             "smart_routing",
@@ -417,6 +450,7 @@ internal class AndroidPlatformStateSqliteDataAccess(
             if (hasQuickSettingsAcknowledgement) {
                 add("quick_settings_hint_acknowledged")
             }
+            if (hasProfileIntroduction) add("profile_introduction_sha256")
         }.toTypedArray()
         return single(
             table = "platform_preferences",
@@ -430,6 +464,11 @@ internal class AndroidPlatformStateSqliteDataAccess(
                     cursor.requiredBoolean("quick_settings_hint_acknowledged")
                 } else {
                     false
+                },
+                profileIntroductionSha256 = if (hasProfileIntroduction) {
+                    cursor.requiredString("profile_introduction_sha256")
+                } else {
+                    ""
                 },
             )
         }
@@ -580,9 +619,12 @@ internal class AndroidPlatformStateSqliteDataAccess(
         }
     }
 
-    private fun syncCommands(next: List<AndroidPlatformHostCommandRow>) {
+    private fun syncCommands(
+        next: List<AndroidPlatformHostCommandRow>,
+        currentRows: List<AndroidPlatformHostCommandRow>,
+    ) {
         val desired = next.associateBy(AndroidPlatformHostCommandRow::logicalID)
-        val current = readCommands().associateBy(AndroidPlatformHostCommandRow::logicalID)
+        val current = currentRows.associateBy(AndroidPlatformHostCommandRow::logicalID)
         (current.keys - desired.keys).forEach { logicalID ->
             db.delete("host_commands", "logical_id = ?", arrayOf(logicalID))
         }
@@ -819,11 +861,14 @@ internal class AndroidPlatformStateSqliteDataAccess(
             put("language_tag", languageTag)
             put("smart_routing", smartRouting.sqlite())
             put("generation", generation)
-            if (db.version >= AndroidPlatformStateSqliteSchema.DATABASE_VERSION) {
+            if (db.version >= AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION) {
                 put(
                     "quick_settings_hint_acknowledged",
                     quickSettingsHintAcknowledged.sqlite(),
                 )
+            }
+            if (db.version >= AndroidPlatformStateSqliteSchema.PROFILE_INTRODUCTION_DATABASE_VERSION) {
+                put("profile_introduction_sha256", profileIntroductionSha256)
             }
         }
 

@@ -17,4 +17,24 @@ public interface BuildRoutePlanSnapshotRequestOrBuilder extends
    * @return The context.
    */
   app.netpilot.contract.v1.RuntimePathPlanningContext getContext();
+
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @return The artifactSha256.
+   */
+  java.lang.String getArtifactSha256();
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @return The bytes for artifactSha256.
+   */
+  com.google.protobuf.ByteString
+      getArtifactSha256Bytes();
 }

@@ -1,0 +1,23 @@
+{
+  "deadlineUnixMs": "1710000060000",
+  "execute": {
+    "revokeEnhancementGrant": {
+      "expectedCollectionRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expectedRecordRevision": "1",
+      "expectedRecordSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "expectedSlotRevision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "profileId": "profile_fixture",
+      "recordId": "egr1:44444444444444444444444444444444"
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1709999940000",
+    "expiresUnixMs": "1710003600000",
+    "logicalId": "m1:1709999940000:1710003600000:000000000000000000000000000000a0",
+    "operation": "OPERATION_REVOKE_ENHANCEMENT_GRANT",
+    "payloadFingerprint": "sha256:7d39a5cace58b00e14e59cabbc7f54ca1ccdcbf52cb47a9818ee62ccf203f5fa"
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-160",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

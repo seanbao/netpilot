@@ -25,8 +25,9 @@ void main() {
     );
 
     expect(find.text('先导入一个配置'), findsOneWidget);
-    expect(find.textContaining('选择 Clash/mihomo YAML'), findsOneWidget);
-    expect(find.textContaining('如果企业内部服务质量下降'), findsOneWidget);
+    expect(find.textContaining('在“配置”中导入 YAML、HTTPS 订阅或备份'), findsOneWidget);
+    expect(find.textContaining('原配置决定默认选路'), findsOneWidget);
+    expect(find.textContaining('访问记录帮助检查具体目标'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(
         connectionPickProfileFileSemanticsIdentifier,

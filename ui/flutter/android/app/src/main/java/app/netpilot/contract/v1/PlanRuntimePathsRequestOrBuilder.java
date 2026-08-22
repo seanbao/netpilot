@@ -10,14 +10,14 @@ public interface PlanRuntimePathsRequestOrBuilder extends
   /**
    * <code>optional .netpilot.v1.RuntimePathPlanningSnapshot snapshot = 1 [deprecated = true];</code>
    * @deprecated netpilot.v1.PlanRuntimePathsRequest.snapshot is deprecated.
-   *     See netpilot/v1/control.proto;l=248
+   *     See netpilot/v1/control.proto;l=270
    * @return Whether the snapshot field is set.
    */
   @java.lang.Deprecated boolean hasSnapshot();
   /**
    * <code>optional .netpilot.v1.RuntimePathPlanningSnapshot snapshot = 1 [deprecated = true];</code>
    * @deprecated netpilot.v1.PlanRuntimePathsRequest.snapshot is deprecated.
-   *     See netpilot/v1/control.proto;l=248
+   *     See netpilot/v1/control.proto;l=270
    * @return The snapshot.
    */
   @java.lang.Deprecated app.netpilot.contract.v1.RuntimePathPlanningSnapshot getSnapshot();

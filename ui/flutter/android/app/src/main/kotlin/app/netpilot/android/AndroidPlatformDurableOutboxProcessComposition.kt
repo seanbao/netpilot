@@ -44,6 +44,18 @@ internal class AndroidPlatformDurableOutboxProviderBoundary internal constructor
         nativeRuntimeConfirmed: (AndroidTunnelSessionRef) -> Boolean,
         clock: () -> Long = System::currentTimeMillis,
         initialSmartRouting: Boolean = true,
+    ): AndroidControlV1PlatformStateProviderBundle = controlV1PlatformStateBundleWithNativeTopology(
+        runtimeTunnelStatus, nativeRuntimeConfirmed, clock, initialSmartRouting,
+        nativeRuntimeTopology = null,
+    )
+
+    /** Optional one-attempt admission; existing provider entry points retain their exact defaults. */
+    fun controlV1PlatformStateBundleWithExactAdmission(
+        runtimeTunnelStatus: () -> AndroidTunnelRuntimeSnapshot,
+        nativeRuntimeConfirmed: (AndroidTunnelSessionRef) -> Boolean,
+        exactAdmissionGuard: AndroidExactHostAdmissionGuard,
+        clock: () -> Long = System::currentTimeMillis,
+        initialSmartRouting: Boolean = true,
     ): AndroidControlV1PlatformStateProviderBundle =
         AndroidControlV1PlatformStateProviderBundle.repositoryBacked(
             repository = repository,
@@ -52,6 +64,25 @@ internal class AndroidPlatformDurableOutboxProviderBoundary internal constructor
             nativeRuntimeConfirmed = nativeRuntimeConfirmed,
             clock = clock,
             initialSmartRouting = initialSmartRouting,
+            exactAdmissionGuard = exactAdmissionGuard,
+        )
+
+    /** Preserves the original connected-test ABI while production adds the typed recovery port. */
+    fun controlV1PlatformStateBundleWithNativeTopology(
+        runtimeTunnelStatus: () -> AndroidTunnelRuntimeSnapshot,
+        nativeRuntimeConfirmed: (AndroidTunnelSessionRef) -> Boolean,
+        clock: () -> Long = System::currentTimeMillis,
+        initialSmartRouting: Boolean = true,
+        nativeRuntimeTopology: AndroidPlatformNativeRuntimeTopologyObservationPort?,
+    ): AndroidControlV1PlatformStateProviderBundle =
+        AndroidControlV1PlatformStateProviderBundle.repositoryBacked(
+            repository = repository,
+            outboxScheduler = outboxScheduler,
+            runtimeTunnelStatus = runtimeTunnelStatus,
+            nativeRuntimeConfirmed = nativeRuntimeConfirmed,
+            clock = clock,
+            initialSmartRouting = initialSmartRouting,
+            nativeRuntimeTopology = nativeRuntimeTopology,
         )
 }
 

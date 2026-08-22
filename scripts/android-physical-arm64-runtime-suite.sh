@@ -5,8 +5,6 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# shellcheck source=env.sh
-source "$REPO_ROOT/scripts/env.sh"
 
 PACKAGE_NAME="app.netpilot.android"
 TEST_PACKAGE_NAME="app.netpilot.android.test"
@@ -32,6 +30,7 @@ NATIVE_RECOVERY_TIMEOUT_SECONDS=180
 REQUIRED_PHYSICAL_DEVICE_API=29
 EXIT_CLEANUP_ADB_TIMEOUT_SECONDS="${ANDROID_PHYSICAL_ARM64_EXIT_CLEANUP_ADB_TIMEOUT_SECONDS:-5}"
 
+ALLOW_APP_DATA_RESET=0
 ADB_BIN="${ADB_BIN:-adb}"
 ADB_SERIAL="${ANDROID_SERIAL:-}"
 PRIVATE_YAML_DEVICE_PATH="${ANDROID_PHYSICAL_ARM64_PRIVATE_YAML_DEVICE_PATH:-}"
@@ -65,7 +64,7 @@ declare -A STAGE_STATUS=(
 usage() {
     cat <<'EOF'
 Usage: scripts/android-physical-arm64-runtime-suite.sh \
-  --serial SERIAL --private-yaml-device-path PATH [--out DIR]
+  --serial SERIAL --private-yaml-device-path PATH --allow-app-data-reset [--out DIR]
 
 Build and install one exact ARM64 debug app/test pair, then run the mandatory physical-device
 direct-deadline native runtime process-death path, strict but non-blocking WorkManager and
@@ -74,7 +73,13 @@ private-YAML data-plane gates without rebuilding or replacing those APK bytes. T
 autonomous-recovery path and the compatibility probes run first so later UI/data-plane soak cannot
 invalidate their environment.
 
-The suite is destructive only to app.netpilot.android and app.netpilot.android.test.
+This suite is for a disposable test device and deletes ALL app.netpilot.android and
+app.netpilot.android.test data, including saved profiles, settings, and history.
+--allow-app-data-reset explicitly authorizes this invocation's data deletion, APK
+reinstall, force-stops, and app permission changes; it is required before any work.
+It is forwarded to the live YAML child gate only after this explicit opt-in.
+Stop permission alone does not authorize this suite. The separate workflow that
+preserves saved configuration/history must not use it.
 It requires the current Xiaomi physical arm64-v8a API 29 baseline and a readable private YAML
 fixture. The required physical baseline is the Xiaomi API 29 reference device; latest-Android
 compatibility remains a build/API-branch contract plus an external release matrix.
@@ -84,6 +89,10 @@ EOF
 
 while (($#)); do
     case "$1" in
+        --allow-app-data-reset)
+            ALLOW_APP_DATA_RESET=1
+            shift
+            ;;
         --serial)
             [[ $# -ge 2 && -n "$2" ]] || {
                 echo "--serial requires a value." >&2
@@ -119,6 +128,16 @@ while (($#)); do
             ;;
     esac
 done
+
+if ((!ALLOW_APP_DATA_RESET)); then
+    echo "This disposable-test-device gate deletes ALL saved app.netpilot.android and app.netpilot.android.test data (including profiles, settings, and history), reinstalls APKs, and changes app permissions. Re-run with --allow-app-data-reset only for this invocation if you authorize those changes." >&2
+    exit 2
+fi
+
+# Load toolchain settings only after this invocation explicitly permits app data reset.
+# shellcheck source=env.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/scripts/env.sh"
 
 if [[ -z "$ADB_SERIAL" ]]; then
     echo "--serial or ANDROID_SERIAL is required; implicit device selection is forbidden." >&2
@@ -888,6 +907,7 @@ run_stage \
     "android_live_yaml_smoke_arm64=passed" \
     "" \
     "$LIVE_YAML_GATE" \
+    --allow-app-data-reset \
     --serial "$ADB_SERIAL" \
     --out "$OUT_DIR/06-live-yaml" \
     --skip-build \

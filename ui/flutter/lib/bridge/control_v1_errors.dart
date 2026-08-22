@@ -8,6 +8,7 @@ class NetPilotControlV1Exception implements Exception {
     this.code,
     this.origin,
     this.retryable = false,
+    this.activityRequestBrokerCode,
   }) : fieldViolations = const {};
 
   NetPilotControlV1Exception.withFieldViolations(
@@ -15,6 +16,7 @@ class NetPilotControlV1Exception implements Exception {
     this.code,
     this.origin,
     this.retryable = false,
+    this.activityRequestBrokerCode,
     required Map<String, String> fieldViolations,
   }) : fieldViolations = Map<String, String>.unmodifiable(fieldViolations);
 
@@ -22,10 +24,27 @@ class NetPilotControlV1Exception implements Exception {
   final common.ErrorCode? code;
   final common.ErrorOrigin? origin;
   final bool retryable;
+
+  /// Stable Host Activity failure code, preserved independently of display text.
+  final String? activityRequestBrokerCode;
   final Map<String, String> fieldViolations;
 
   @override
   String toString() => message;
+}
+
+final class NotificationPermissionRequestCancelled
+    extends NetPilotControlV1Exception {
+  const NotificationPermissionRequestCancelled()
+      : super('notification permission request was cancelled', retryable: true);
+}
+
+final class NotificationPermissionRequestTimedOut
+    extends NetPilotControlV1Exception {
+  const NotificationPermissionRequestTimedOut()
+      : super('notification permission request expired',
+            code: common.ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
+            retryable: true);
 }
 
 /// Stable reference for one logical mutation across request retries and

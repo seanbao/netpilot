@@ -1,0 +1,14 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "readRuntimeEnhancementTargetCache": {
+      "first": {
+        "pageSize": 8,
+        "profileId": "profile-home"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-read_runtime_enhancement_target_cache-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

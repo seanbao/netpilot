@@ -1,0 +1,29 @@
+{
+  "completedUnixMs": "1735689600014",
+  "execute": {
+    "clearRuntimeEnhancementTargetCache": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:abababababababababababababababab",
+          "operation": "OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE",
+          "payloadFingerprint": "sha256:cd239875b606b3480abac9320a7757080052574342a04cbdb6368bb9ad07ad60"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "12",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600014"
+      },
+      "result": {
+        "affectedTargets": 0,
+        "profileId": "profile-home"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-clear_runtime_enhancement_target_cache-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

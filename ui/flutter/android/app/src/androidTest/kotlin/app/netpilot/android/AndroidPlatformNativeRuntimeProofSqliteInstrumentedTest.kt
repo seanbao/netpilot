@@ -63,6 +63,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -109,6 +112,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -278,6 +284,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
 
             assertEquals(
@@ -357,6 +366,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                    assertEquals(11, db.version)
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -387,6 +399,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
             assertEquals(256L, count(db, "host_commands"))
@@ -449,6 +464,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV5MigrationCheckpoint.entries, checkpoints)
@@ -529,6 +547,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                    assertEquals(11, db.version)
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(
@@ -577,6 +598,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV6MigrationCheckpoint.entries, checkpoints)
@@ -720,6 +744,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(7, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV7MigrationCheckpoint.entries, checkpoints)
@@ -811,6 +838,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                    assertEquals(11, db.version)
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -871,6 +901,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
 
             transaction(db) {
                 AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                assertEquals(11, db.version)
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -937,6 +970,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 transaction(db) {
                     AndroidPlatformStateSqliteSchema.migrateV7ToV8(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                    assertEquals(11, db.version)
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -996,6 +1032,11 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 )
             }
             assertEquals(AndroidPlatformStateV11MigrationCheckpoint.entries, v11Checkpoints)
+            assertEquals(11, db.version)
+            transaction(db) {
+                AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+            }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
             assertEquals(
@@ -1077,6 +1118,9 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
 
                 transaction(db) {
                     AndroidPlatformStateSqliteSchema.migrateV8ToV9(db, canonical)
+                    assertEquals(11, db.version)
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -1236,6 +1280,11 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
 
                 transaction(db) {
                     AndroidPlatformStateSqliteSchema.migrateV10ToV11(db, canonical)
+                }
+                assertEquals(11, db.version)
+                transaction(db) {
+                    AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(
@@ -1496,6 +1545,144 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
             )
 
             assertFalse(ledger.matchesStableStateFence(fence))
+        }
+
+    @Test
+    fun processActivationReturnsExactTransactionPredecessorAndReplayIsNotFresh() =
+        withCurrentAuthority { db, _ ->
+            val ledger = AndroidPlatformNativeRuntimeProofSqliteDataAccess(db)
+            assertNull(ledger.readRuntime())
+            val first = transaction(db) {
+                ledger.activateProcess(EPOCH, NOW + 20, "process:first-provenance")
+            }
+            assertTrue(first.changed)
+            assertNull(first.previousState)
+            assertEquals(0, first.runtimeLostReceipts)
+            val originalRows = rawTableSnapshots(
+                db,
+                listOf("native_runtime_state", "native_runtime_receipts"),
+            )
+            val replay = transaction(db) {
+                ledger.activateProcess(EPOCH, NOW + 200, "process:not-a-fresh-epoch")
+            }
+            assertFalse(replay.changed)
+            assertEquals(first.state, replay.state)
+            assertEquals(first.state, replay.previousState)
+            assertEquals(
+                originalRows,
+                rawTableSnapshots(db, listOf("native_runtime_state", "native_runtime_receipts")),
+            )
+
+            val replacement = transaction(db) {
+                ledger.activateProcess(OTHER_EPOCH, NOW + 21, "process:replacement-provenance")
+            }
+            assertTrue(replacement.changed)
+            assertEquals(first.state, replacement.previousState)
+            assertEquals(OTHER_EPOCH, replacement.state.processEpoch)
+            assertEquals(
+                AndroidPlatformNativeRuntimeDurableLifecycle.Detached,
+                replacement.state.lifecycle,
+            )
+            assertTrue(replacement.state.stable)
+            assertNull(replacement.state.activeReceiptKey)
+            assertNull(replacement.state.observedOwner)
+            assertEquals(0, replacement.runtimeLostReceipts)
+            val attached = applied(
+                transaction(db) {
+                    ledger.attachService(
+                        AndroidPlatformNativeRuntimeServiceIdentity(OTHER_EPOCH, 1),
+                        replacement.state.resourceRevision,
+                        NOW + 22,
+                        "process:later-service-attach",
+                    )
+                },
+            )
+            assertEquals(attached, ledger.readRuntime())
+            // A later read now sees an attached row. The returned predecessor remains the exact
+            // row from the activation transaction, including its original epoch/time/witness.
+            assertEquals(first.state, replacement.previousState)
+            assertFalse(attached == replacement.previousState)
+        }
+
+    @Test
+    fun processActivationRetainsOpenClaimPredecessorAndRuntimeLostCount() =
+        withCurrentAuthority { db, fixture ->
+            val ledger = AndroidPlatformNativeRuntimeProofSqliteDataAccess(db)
+            val first = transaction(db) {
+                ledger.activateProcess(EPOCH, NOW + 20, "process:claim-provenance")
+            }
+            val attached = applied(
+                transaction(db) {
+                    ledger.attachService(SERVICE, first.state.resourceRevision, NOW + 21, "service:attached")
+                },
+            )
+            val ready = applied(
+                transaction(db) {
+                    ledger.publishForeground(
+                        SERVICE,
+                        true,
+                        attached.resourceRevision,
+                        NOW + 22,
+                        "service:ready",
+                    )
+                },
+            )
+            val key = AndroidPlatformNativeRuntimeReceiptKey.forClaim(fixture.claim, EPOCH, 1)
+            val registered = AndroidPlatformNativeRuntimeReceipt(
+                key = key,
+                phase = AndroidPlatformNativeRuntimeReceiptPhase.Registered,
+                resourceRevision = ready.resourceRevision,
+                recordedUnixMs = NOW + 23,
+                externalWitnessID = "receipt:original-claim",
+            )
+            applied(transaction(db) { ledger.register(fixture.claim, registered, ready.resourceRevision) })
+            val dispatching = applied(
+                transaction(db) {
+                    ledger.beginDispatch(key, ready.resourceRevision, NOW + 24, "receipt:dispatching")
+                },
+            )
+            val replacement = transaction(db) {
+                ledger.activateProcess(OTHER_EPOCH, NOW + 25, "process:after-open-claim")
+            }
+
+            assertTrue(replacement.changed)
+            assertEquals(dispatching.state, replacement.previousState)
+            assertEquals(key, requireNotNull(replacement.previousState).activeReceiptKey)
+            assertFalse(requireNotNull(replacement.previousState).stable)
+            assertEquals(1, replacement.runtimeLostReceipts)
+            assertEquals(
+                AndroidPlatformNativeRuntimeReceiptPhase.RuntimeLost,
+                requireNotNull(ledger.readReceipt(key)).receipt.phase,
+            )
+            assertTrue(replacement.state.stable)
+            assertNull(replacement.state.activeReceiptKey)
+            assertNull(replacement.state.observedOwner)
+            // An empty new row is not proof that the previous row was owner/claim-free.
+            assertFalse(replacement.previousState == replacement.state)
+        }
+
+    @Test
+    fun rolledBackActivationDoesNotReplaceTheDurablePredecessor() =
+        withCurrentAuthority { db, _ ->
+            val ledger = AndroidPlatformNativeRuntimeProofSqliteDataAccess(db)
+            val first = transaction(db) {
+                ledger.activateProcess(EPOCH, NOW + 20, "process:before-rollback")
+            }
+            val before = rawTableSnapshots(db, listOf("native_runtime_state", "native_runtime_receipts"))
+            db.beginTransaction()
+            val uncommitted = try {
+                ledger.activateProcess(OTHER_EPOCH, NOW + 21, "process:uncommitted-replacement")
+            } finally {
+                // The DataAccess result is not a substitute for its caller's successful commit.
+                db.endTransaction()
+            }
+            assertEquals(first.state, uncommitted.previousState)
+            assertTrue(uncommitted.changed)
+            assertEquals(first.state, ledger.readRuntime())
+            assertEquals(
+                before,
+                rawTableSnapshots(db, listOf("native_runtime_state", "native_runtime_receipts")),
+            )
         }
 
     @Test
@@ -1795,6 +1982,42 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
             assertEquals(activated.resourceRevision + 2L, sealed.state.resourceRevision)
             assertTrue(ledger.matchesFence(sealed.commitFence))
         }
+
+    @Test
+    fun ownerFreeStopSealAcceptsExpiredUnknownAcrossProcessEpoch() {
+        val claimed = claimedStopAuthority()
+        val now = claimed.claim.leaseUntilUnixMs + 1
+        val unknown = AndroidHostDurableAggregatePolicy.expireEffectToUnknown(
+            claimed.authority.host, claimed.claim.effectID,
+            AndroidHostCommandEffectProof(
+                proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(
+                    claimed.claim, AndroidHostCommandEffectProofOutcome.Unknown),
+                claim = claimed.claim, outcome = AndroidHostCommandEffectProofOutcome.Unknown,
+                observedUnixMs = now, externalWitnessID = "test:expired-stop",
+                detail = "test Stop claim expired before process replacement",
+            ), now,
+        )
+        val fixture = claimed.copy(authority = claimed.authority.copy(host = unknown.next))
+        withCurrentAuthority(fixture) { db, retained ->
+            val ledger = AndroidPlatformNativeRuntimeProofSqliteDataAccess(db)
+            val activated = transaction(db) {
+                ledger.activateProcess(OTHER_EPOCH, now + 1, "process:expired-stop")
+            }.state
+            val fence = requireNotNull(AndroidPlatformNativeRuntimeDetachedFence.from(activated, OTHER_EPOCH))
+            assertTrue(transaction(db) {
+                ledger.sealOwnerFreeStopNotObserved(retained.claim,
+                    fence.copy(resourceRevision = fence.resourceRevision + 2), now + 2, "test:stale-fence")
+            } is AndroidPlatformNativeRuntimeStoreWriteResult.Conflict)
+            val sealed = applied(transaction(db) {
+                ledger.sealOwnerFreeStopNotObserved(retained.claim, fence, now + 2, "test:expired-stop-sealed")
+            })
+            assertEquals(EPOCH, sealed.receipt.key.processEpoch)
+            assertEquals(OTHER_EPOCH, sealed.commitFence.processEpoch)
+            assertEquals(AndroidPlatformNativeRuntimeReceiptPhase.NotObserved, sealed.receipt.phase)
+            assertEquals(AndroidPlatformNativeRuntimeDurableLifecycle.Detached, sealed.state.lifecycle)
+            assertTrue(ledger.matchesFence(sealed.commitFence))
+        }
+    }
 
     @Test
     fun ownerFreeStopConvergenceSealCrossesSupersededClaimEpoch() =

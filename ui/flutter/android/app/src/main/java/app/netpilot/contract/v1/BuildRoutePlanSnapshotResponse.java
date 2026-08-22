@@ -18,6 +18,7 @@ public  final class BuildRoutePlanSnapshotResponse extends
     graphSha256_ = "";
     policySha256_ = "";
     networkContextId_ = "";
+    configurationRevision_ = "";
   }
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
   private java.lang.String profileId_;
@@ -533,6 +534,73 @@ public  final class BuildRoutePlanSnapshotResponse extends
   private void clearNetworkGeneration() {
     
     networkGeneration_ = 0L;
+  }
+
+  public static final int CONFIGURATION_REVISION_FIELD_NUMBER = 16;
+  private java.lang.String configurationRevision_;
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The configurationRevision.
+   */
+  @java.lang.Override
+  public java.lang.String getConfigurationRevision() {
+    return configurationRevision_;
+  }
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The bytes for configurationRevision.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getConfigurationRevisionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(configurationRevision_);
+  }
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @param value The configurationRevision to set.
+   */
+  private void setConfigurationRevision(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    configurationRevision_ = value;
+  }
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   */
+  private void clearConfigurationRevision() {
+    
+    configurationRevision_ = getDefaultInstance().getConfigurationRevision();
+  }
+  /**
+   * <pre>
+   * Stable business configuration identity; learning may advance StateVersion.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @param value The bytes for configurationRevision to set.
+   */
+  private void setConfigurationRevisionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    configurationRevision_ = value.toStringUtf8();
+    
   }
 
   public static app.netpilot.contract.v1.BuildRoutePlanSnapshotResponse parseFrom(
@@ -1174,6 +1242,75 @@ public  final class BuildRoutePlanSnapshotResponse extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Stable business configuration identity; learning may advance StateVersion.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return The configurationRevision.
+     */
+    @java.lang.Override
+    public java.lang.String getConfigurationRevision() {
+      return instance.getConfigurationRevision();
+    }
+    /**
+     * <pre>
+     * Stable business configuration identity; learning may advance StateVersion.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return The bytes for configurationRevision.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getConfigurationRevisionBytes() {
+      return instance.getConfigurationRevisionBytes();
+    }
+    /**
+     * <pre>
+     * Stable business configuration identity; learning may advance StateVersion.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @param value The configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevision(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setConfigurationRevision(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Stable business configuration identity; learning may advance StateVersion.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearConfigurationRevision() {
+      copyOnWrite();
+      instance.clearConfigurationRevision();
+      return this;
+    }
+    /**
+     * <pre>
+     * Stable business configuration identity; learning may advance StateVersion.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @param value The bytes for configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevisionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setConfigurationRevisionBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.BuildRoutePlanSnapshotResponse)
   }
   @java.lang.Override
@@ -1205,11 +1342,12 @@ public  final class BuildRoutePlanSnapshotResponse extends
             "graphGeneration_",
             "androidNetworkGeneration_",
             "networkGeneration_",
+            "configurationRevision_",
           };
           java.lang.String info =
-              "\u0000\u000f\u0000\u0000\u0001\u000f\u000f\u0000\u0000\u0000\u0001\u0208\u0002\t" +
+              "\u0000\u0010\u0000\u0000\u0001\u0010\u0010\u0000\u0000\u0000\u0001\u0208\u0002\t" +
               "\u0003\n\u0004\u0003\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u000b\n\u000b" +
-              "\u000b\u000b\f\u000b\r\u0003\u000e\u0003\u000f\u0003";
+              "\u000b\u000b\f\u000b\r\u0003\u000e\u0003\u000f\u0003\u0010\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

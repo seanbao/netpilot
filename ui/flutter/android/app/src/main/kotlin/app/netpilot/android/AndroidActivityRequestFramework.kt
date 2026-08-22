@@ -116,6 +116,12 @@ internal class AndroidProfileFileSourceInvalidException(
     cause: Throwable? = null,
 ) : IllegalArgumentException(message, cause)
 
+private const val PROFILE_FILE_TOO_LARGE_MESSAGE =
+    "selected profile file exceeds ${AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES} byte transfer limit"
+
+/** A file exceeds the shared transfer budget before Core receives its contents. */
+internal class AndroidProfileFileTooLargeException : IllegalArgumentException(PROFILE_FILE_TOO_LARGE_MESSAGE)
+
 internal fun interface AndroidProfileContentUploader {
     fun upload(staged: AndroidStagedProfileFileActivityResult): AndroidPickedProfileFileActivityResult
 
@@ -155,6 +161,7 @@ internal class AndroidProfileFileReadIoCoordinator(
             }
         }
         fun failureFor(error: Throwable): AndroidActivityRequestFailure = when (error) {
+            is AndroidProfileFileTooLargeException -> TOO_LARGE_FAILURE
             is CharacterCodingException,
             is AndroidProfileFileSourceInvalidException,
             -> SOURCE_INVALID_FAILURE
@@ -210,6 +217,11 @@ internal class AndroidProfileFileReadIoCoordinator(
     private companion object {
         const val DEFAULT_READ_TIMEOUT_MS = AndroidActivityRequestLimits.PROFILE_FILE_READ_TIMEOUT_MS
         const val MAX_READ_TIMEOUT_MS = AndroidActivityRequestLimits.MAX_PROFILE_FILE_READ_TIMEOUT_MS
+        val TOO_LARGE_FAILURE = AndroidActivityRequestFailure(
+            code = "PROFILE_FILE_TOO_LARGE",
+            message = PROFILE_FILE_TOO_LARGE_MESSAGE,
+            retryable = false,
+        )
         val SOURCE_INVALID_FAILURE = AndroidActivityRequestFailure(
             code = "PROFILE_FILE_SOURCE_INVALID",
             message = "selected profile file is invalid",
@@ -398,9 +410,7 @@ internal class AndroidProfileFileDocumentDecoder(
                     }
                     size = Math.addExact(size, actualRead.toLong())
                     if (size > AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES) {
-                        throw AndroidProfileFileSourceInvalidException(
-                            "selected profile file exceeds 1 MiB",
-                        )
+                        throw AndroidProfileFileTooLargeException()
                     }
                     digest.update(buffer, 0, actualRead)
                     output.write(buffer, 0, actualRead)
@@ -478,7 +488,7 @@ internal class AndroidProfileFileDocumentDecoder(
     }
 }
 
-/** Pure OP211 provider metadata policy; generic provider MIME requires a YAML file name. */
+/** OP211 stages YAML or portable JSON backups; Core still validates the selected content. */
 internal object AndroidProfileFileSourceMetadataPolicy {
     private const val FALLBACK_NAME = "profile.yaml"
     private const val GENERIC_BINARY_MIME_TYPE = "application/octet-stream"
@@ -501,6 +511,7 @@ internal object AndroidProfileFileSourceMetadataPolicy {
             .orEmpty()
         return normalized.isEmpty() ||
             normalized.startsWith("text/") ||
+            normalized == "application/json" ||
             normalized in YAML_APPLICATION_MIME_TYPES ||
             (normalized == GENERIC_BINARY_MIME_TYPE && hasYamlExtension(rawDisplayName))
     }
@@ -785,13 +796,13 @@ internal class AndroidActivityRequestLifecycleAdapter(
 
     fun onRequestPermissionsResult(
         requestCode: Int,
-        granted: Boolean,
+        granted: Boolean?,
     ): AndroidActivityRequestCallbackResult {
         val callbackFence = session.callbackOwner(requestCode)
             ?: return AndroidActivityRequestCallbackResult.Rejected(
                 AndroidActivityRequestCallbackRejection.NoMatchingRequest,
             )
-        val permanentlyDenied = !granted &&
+        val permanentlyDenied = granted == false &&
             !framework.shouldShowNotificationPermissionRationale()
         val result = broker.onRequestPermissionsResult(
             callbackFence = callbackFence,
@@ -803,6 +814,9 @@ internal class AndroidActivityRequestLifecycleAdapter(
                 session.clearCallbackOwner(requestCode, callbackFence)
             is AndroidActivityRequestCallbackResult.Rejected -> if (
                 result.reason in setOf(
+                    // The framework has returned this exact callback, even if the broker's
+                    // bounded expired receipt was already reclaimed. Its request code is free.
+                    AndroidActivityRequestCallbackRejection.NoMatchingRequest,
                     AndroidActivityRequestCallbackRejection.RequestAlreadyTerminal,
                     AndroidActivityRequestCallbackRejection.RequestExpired,
                 )
@@ -839,6 +853,7 @@ internal class AndroidActivityRequestLifecycleAdapter(
             -> session.clearCallbackOwner(requestCode, callbackFence)
             is AndroidDiagnosticsExportWriteClaimResult.Rejected -> if (
                 result.reason in setOf(
+                    AndroidActivityRequestCallbackRejection.NoMatchingRequest,
                     AndroidActivityRequestCallbackRejection.CallbackAlreadyClaimed,
                     AndroidActivityRequestCallbackRejection.RequestAlreadyTerminal,
                     AndroidActivityRequestCallbackRejection.RequestExpired,
@@ -876,6 +891,7 @@ internal class AndroidActivityRequestLifecycleAdapter(
             -> session.clearCallbackOwner(requestCode, callbackFence)
             is AndroidProfileFileReadClaimResult.Rejected -> if (
                 result.reason in setOf(
+                    AndroidActivityRequestCallbackRejection.NoMatchingRequest,
                     AndroidActivityRequestCallbackRejection.CallbackAlreadyClaimed,
                     AndroidActivityRequestCallbackRejection.RequestAlreadyTerminal,
                     AndroidActivityRequestCallbackRejection.RequestExpired,

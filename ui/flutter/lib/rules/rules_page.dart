@@ -1,10 +1,20 @@
 import 'package:flutter/material.dart';
+import '../app_strings.dart';
 
 import '../bridge/models.dart';
 import '../control/control_widgets.dart';
 import '../profile/profile_hydration_state.dart';
 import '../profile/profile_widgets.dart';
 import 'runtime_config_panel.dart';
+import 'routing_policy_workspace.dart';
+import 'rule_draft_store.dart';
+import 'rule_drafts_card.dart';
+import '../bridge/persistent_repair_models.dart';
+import 'persistent_repairs_panel.dart';
+import '../activity/target_operation_coordinator.dart';
+import '../design/connection_controls.dart';
+import 'persistent_repair_draft_store.dart';
+import 'repair_drafts_section.dart';
 
 const rulesPageScrollSemanticsIdentifier = 'netpilot.rules.scroll';
 const rulesPageScrollKey = ValueKey<String>('netpilot.rules.scroll.view');
@@ -27,8 +37,15 @@ class RulesPage extends StatelessWidget {
     required this.onPolicyChanged,
     this.onSmartRoutingChanged,
     this.onReviewRoutingMigration,
+    this.onOpenEnhancementLearning,
     required this.onAddRule,
     required this.onReviewAndAddRule,
+    this.ruleDraftStore,
+    this.persistentRepairs,
+    this.targetOperations,
+    this.connectionControlsBuilder,
+    this.onResumeRuleDraft,
+    this.onContinueRepairDraft,
     required this.onEditRule,
     required this.onReviewRule,
     required this.onDeleteRule,
@@ -44,6 +61,9 @@ class RulesPage extends StatelessWidget {
     this.onRetryProfileHydration,
     this.section = RuntimeConfigSection.combined,
     this.showReadiness = true,
+    this.policyOverviewBuilder,
+    this.onOpenCustomPolicy,
+    this.onOpenEnhancementGrants,
     super.key,
   });
 
@@ -65,6 +85,13 @@ class RulesPage extends StatelessWidget {
   final VoidCallback? onReviewRoutingMigration;
   final ValueChanged<RuleOverlayDraft> onAddRule;
   final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
+  final RuleDraftStore? ruleDraftStore;
+  final PersistentRepairClientPort? persistentRepairs;
+  final TargetOperationCoordinator? targetOperations;
+  final VoidCallback? onOpenEnhancementLearning;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final Future<void> Function(RuleOverlayDraft)? onResumeRuleDraft;
+  final ValueChanged<PersistentRepairDraft>? onContinueRepairDraft;
   final ValueChanged<RuleOverlayDraft> onEditRule;
   final ValueChanged<RuleOverlayView> onReviewRule;
   final ValueChanged<RuleOverlayView> onDeleteRule;
@@ -80,10 +107,51 @@ class RulesPage extends StatelessWidget {
   final VoidCallback? onRetryProfileHydration;
   final RuntimeConfigSection section;
   final bool showReadiness;
+  final WidgetBuilder? policyOverviewBuilder;
+  final VoidCallback? onOpenCustomPolicy;
+  final VoidCallback? onOpenEnhancementGrants;
 
   @override
   Widget build(BuildContext context) {
     final config = runtimeConfig;
+    Widget runtimePanel() => RuntimeConfigPanel(
+          profile: profile,
+          config: config!,
+          smartRouting: smartRouting,
+          busy: busy,
+          stopInProgress: tunnelStopInProgress,
+          failureResolutionInProgress: tunnelFailureResolutionInProgress,
+          tunnelStatus: tunnelStatus,
+          hostDiagnostics: hostDiagnostics,
+          onPolicyChanged: onPolicyChanged,
+          onSmartRoutingChanged: onSmartRoutingChanged,
+          onReviewRoutingMigration: onReviewRoutingMigration,
+          onAddRule: onAddRule,
+          onReviewAndAddRule: onReviewAndAddRule,
+          onEditRule: onEditRule,
+          onReviewRule: onReviewRule,
+          onDeleteRule: onDeleteRule,
+          onClearCache: onClearCache,
+          onClearCacheEntry: onClearCacheEntry,
+          onRestoreDecisionCache: onRestoreDecisionCache,
+          onStartTunnel: onStartTunnel,
+          onStopTunnel: onStopTunnel,
+          onOpenDiagnostics: onOpenDiagnostics,
+          onExportDiagnostics: onExportDiagnostics,
+          onOpenAppSettings: onOpenAppSettings,
+          onOpenBatterySettings: onOpenBatterySettings,
+          section: section,
+        );
+    if (section == RuntimeConfigSection.policy &&
+        config != null &&
+        profile != null &&
+        policyOverviewBuilder != null) {
+      return RoutingPolicyWorkspace(
+        key: ValueKey('routing:${profile!.id}:${profile!.contentSha256}'),
+        overview: policyOverviewBuilder!(context),
+        onOpenCustom: onOpenCustomPolicy,
+      );
+    }
     return Semantics(
       identifier: rulesPageScrollSemanticsIdentifier,
       child: ListView(
@@ -108,6 +176,20 @@ class RulesPage extends StatelessWidget {
                 onRetry: onRetryProfileHydration,
               )
           ] else ...[
+            if (onOpenEnhancementGrants != null)
+              Card(
+                  child: ListTile(
+                key: const Key('original-rule-enhancement-entry'),
+                leading: const Icon(Icons.route_outlined),
+                title: Text(context.appLanguage == AppLanguage.zh
+                    ? '增强授权'
+                    : 'Enhancement permissions'),
+                subtitle: Text(context.appLanguage == AppLanguage.zh
+                    ? '按实际规则或策略组预览，确认后保存；原配置默认不变'
+                    : 'Preview an actual rule or group, then confirm and save; native defaults stay unchanged'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: busy ? null : onOpenEnhancementGrants,
+              )),
             if (showReadiness) ...[
               ReadinessCard(
                 profile: profile,
@@ -118,34 +200,64 @@ class RulesPage extends StatelessWidget {
               ),
               const SizedBox(height: 12),
             ],
-            RuntimeConfigPanel(
-              profile: profile,
-              config: config,
-              smartRouting: smartRouting,
-              busy: busy,
-              stopInProgress: tunnelStopInProgress,
-              failureResolutionInProgress: tunnelFailureResolutionInProgress,
-              tunnelStatus: tunnelStatus,
-              hostDiagnostics: hostDiagnostics,
-              onPolicyChanged: onPolicyChanged,
-              onSmartRoutingChanged: onSmartRoutingChanged,
-              onReviewRoutingMigration: onReviewRoutingMigration,
-              onAddRule: onAddRule,
-              onReviewAndAddRule: onReviewAndAddRule,
-              onEditRule: onEditRule,
-              onReviewRule: onReviewRule,
-              onDeleteRule: onDeleteRule,
-              onClearCache: onClearCache,
-              onClearCacheEntry: onClearCacheEntry,
-              onRestoreDecisionCache: onRestoreDecisionCache,
-              onStartTunnel: onStartTunnel,
-              onStopTunnel: onStopTunnel,
-              onOpenDiagnostics: onOpenDiagnostics,
-              onExportDiagnostics: onExportDiagnostics,
-              onOpenAppSettings: onOpenAppSettings,
-              onOpenBatterySettings: onOpenBatterySettings,
-              section: section,
-            ),
+            runtimePanel(),
+            const SizedBox(height: 12),
+            if (profile != null && onOpenEnhancementLearning != null)
+              Card(
+                  child: ListTile(
+                      key: const Key('rules-enhancement-learning'),
+                      leading: const Icon(Icons.manage_history),
+                      title: Text(context.appLanguage == AppLanguage.zh
+                          ? '增强学习记录'
+                          : 'Enhancement learning'),
+                      subtitle: Text(context.appLanguage == AppLanguage.zh
+                          ? '按精确目标查看、清除或恢复原快照历史；不改规则和权限'
+                          : 'Review exact targets, clear learning or restore original history; rules and permissions stay unchanged'),
+                      onTap: busy ? null : onOpenEnhancementLearning,
+                      trailing: const Icon(Icons.chevron_right))),
+            if (section != RuntimeConfigSection.policy &&
+                profile != null &&
+                persistentRepairs != null)
+              PersistentRepairsPanel(
+                  hideWhenEmpty: true,
+                  showPendingOperation: false,
+                  operations: targetOperations,
+                  connectionControlsBuilder: connectionControlsBuilder,
+                  profileDisplayName: profile!.sourceName,
+                  key: ValueKey('repairs:${config.profileId}'),
+                  client: persistentRepairs!,
+                  profileId: config.profileId),
+            if (section != RuntimeConfigSection.policy &&
+                !(targetOperations?.persistentDrafts != null &&
+                    connectionControlsBuilder != null &&
+                    onContinueRepairDraft != null) &&
+                ruleDraftStore != null &&
+                onResumeRuleDraft != null)
+              RuleDraftsCard(
+                hideWhenEmpty: true,
+                key: ValueKey('drafts:${config.profileId}'),
+                store: ruleDraftStore!,
+                profileId: config.profileId,
+                configurationRevision: config.configurationRevision,
+                busy: busy,
+                onResume: onResumeRuleDraft!,
+              ),
+            if (section != RuntimeConfigSection.policy &&
+                targetOperations?.persistentDrafts != null &&
+                connectionControlsBuilder != null &&
+                onContinueRepairDraft != null)
+              RepairDraftsSection(
+                  hideEmptyDrafts: true,
+                  key: ValueKey('repair-draft-section:${config.profileId}'),
+                  ruleDraftStore: ruleDraftStore,
+                  onResumeRule: onResumeRuleDraft,
+                  busy: busy,
+                  profileId: config.profileId,
+                  profile: profile,
+                  configurationRevision: config.configurationRevision,
+                  operations: targetOperations!,
+                  connectionControlsBuilder: connectionControlsBuilder!,
+                  onContinue: onContinueRepairDraft!),
           ],
         ],
       ),

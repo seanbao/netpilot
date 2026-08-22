@@ -183,46 +183,104 @@ func (t Type) MarshalJSON() ([]byte, error) {
 
 // Metadata is used to store connection address
 type Metadata struct {
-	NetWork      NetWork    `json:"network"`
-	Type         Type       `json:"type"`
-	SrcIP        netip.Addr `json:"sourceIP"`
-	DstIP        netip.Addr `json:"destinationIP"`
-	SrcGeoIP     []string   `json:"sourceGeoIP"`      // can be nil if never queried, empty slice if got no result
-	DstGeoIP     []string   `json:"destinationGeoIP"` // can be nil if never queried, empty slice if got no result
-	SrcIPASN     string     `json:"sourceIPASN"`
-	DstIPASN     string     `json:"destinationIPASN"`
-	SrcPort      uint16     `json:"sourcePort,string"`      // `,string` is used to compatible with old version json output
-	DstPort      uint16     `json:"destinationPort,string"` // `,string` is used to compatible with old version json output
-	InIP         netip.Addr `json:"inboundIP"`
-	InPort       uint16     `json:"inboundPort,string"` // `,string` is used to compatible with old version json output
-	InName       string     `json:"inboundName"`
-	InUser       string     `json:"inboundUser"`
-	RematchName  string     `json:"rematchName"`
-	Host         string     `json:"host"`
-	DNSMode      DNSMode    `json:"dnsMode"`
-	Uid          uint32     `json:"uid"`
-	Process      string     `json:"process"`
-	ProcessPath  string     `json:"processPath"`
-	SpecialProxy string     `json:"specialProxy"`
-	SpecialRules string     `json:"specialRules"`
-	RemoteDst    string     `json:"remoteDestination"`
-	DSCP         uint8      `json:"dscp"`
+	NetWork              NetWork    `json:"network"`
+	Type                 Type       `json:"type"`
+	SrcIP                netip.Addr `json:"sourceIP"`
+	DstIP                netip.Addr `json:"destinationIP"`
+	SrcGeoIP             []string   `json:"sourceGeoIP"`      // can be nil if never queried, empty slice if got no result
+	DstGeoIP             []string   `json:"destinationGeoIP"` // can be nil if never queried, empty slice if got no result
+	SrcIPASN             string     `json:"sourceIPASN"`
+	DstIPASN             string     `json:"destinationIPASN"`
+	SrcPort              uint16     `json:"sourcePort,string"`      // `,string` is used to compatible with old version json output
+	DstPort              uint16     `json:"destinationPort,string"` // `,string` is used to compatible with old version json output
+	InIP                 netip.Addr `json:"inboundIP"`
+	InPort               uint16     `json:"inboundPort,string"` // `,string` is used to compatible with old version json output
+	InName               string     `json:"inboundName"`
+	InUser               string     `json:"inboundUser"`
+	RematchName          string     `json:"rematchName"`
+	Host                 string     `json:"host"`
+	DNSMode              DNSMode    `json:"dnsMode"`
+	Uid                  uint32     `json:"uid"`
+	Process              string     `json:"process"`
+	ProcessPath          string     `json:"processPath"`
+	AndroidOwnerVerified bool       `json:"-"`
+	SpecialProxy         string     `json:"specialProxy"`
+	SpecialRules         string     `json:"specialRules"`
+	RemoteDst            string     `json:"remoteDestination"`
+	DSCP                 uint8      `json:"dscp"`
 	// Route-resolution evidence is written only after the real Mihomo rule match
 	// and before outbound dial. It intentionally omits the raw rule payload.
-	RouteResolutionKind         string   `json:"routeResolutionKind,omitempty"`
-	RouteResolutionMode         string   `json:"routeResolutionMode,omitempty"`
-	RouteOriginalAdapter        string   `json:"routeOriginalAdapter,omitempty"`
-	RouteRuleFingerprint        string   `json:"routeRuleFingerprint,omitempty"`
-	RoutePlanRecommendedAdapter string   `json:"routePlanRecommendedAdapter,omitempty"`
-	RoutePlanSecondaryAdapter   string   `json:"routePlanSecondaryAdapter,omitempty"`
-	RoutePlanFallbackAdapters   []string `json:"routePlanFallbackAdapters,omitempty"`
-	RoutePlanWinnerAdapter      string   `json:"routePlanWinnerAdapter,omitempty"`
-	RoutePlanFailedAdapters     []string `json:"routePlanFailedAdapters,omitempty"`
-	RoutePlanIdentity           string   `json:"routePlanIdentity,omitempty"`
-	RoutePlanGeneration         uint64   `json:"routePlanGeneration,omitempty"`
-	RoutePlanHedgeDelayMS       uint32   `json:"routePlanHedgeDelayMs,omitempty"`
-	RoutePlanApplied            bool     `json:"routePlanApplied,omitempty"`
-	RoutePlanHedged             bool     `json:"routePlanHedged,omitempty"`
+	RouteResolutionKind  string `json:"routeResolutionKind,omitempty"`
+	RouteResolutionMode  string `json:"routeResolutionMode,omitempty"`
+	RouteOriginalAdapter string `json:"routeOriginalAdapter,omitempty"`
+	RouteRuleFingerprint string `json:"routeRuleFingerprint,omitempty"`
+	// Structural authority is captured across the real match, never supplied by
+	// an observer after matching. Zero means a publication overlapped the match.
+	RouteAuthorityEpoch         uint64 `json:"routeAuthorityEpoch,omitempty"`
+	RouteAuthorityRuleRevision  string `json:"routeAuthorityRuleRevision,omitempty"`
+	RouteAuthorityProxyRevision string `json:"routeAuthorityProxyRevision,omitempty"`
+	RouteRuleSpace              string `json:"routeRuleSpace,omitempty"`
+	RouteRuleIndex              uint32 `json:"routeRuleIndex,omitempty"`
+	RouteRuleIndexKnown         bool   `json:"routeRuleIndexKnown,omitempty"`
+	// These describe the existing match-time Unwrap traversal, not a frozen
+	// final dial node. Dynamic groups may choose differently at dial time.
+	RouteMatchedAdapter               string                   `json:"routeMatchedAdapter,omitempty"`
+	RouteMatchedAdapterKind           string                   `json:"routeMatchedAdapterKind,omitempty"`
+	RouteMatchedAdapterDisposition    string                   `json:"routeMatchedAdapterDisposition,omitempty"`
+	RoutePlanRecommendedAdapter       string                   `json:"routePlanRecommendedAdapter,omitempty"`
+	RoutePlanSecondaryAdapter         string                   `json:"routePlanSecondaryAdapter,omitempty"`
+	RoutePlanFallbackAdapters         []string                 `json:"routePlanFallbackAdapters,omitempty"`
+	RoutePlanWinnerAdapter            string                   `json:"routePlanWinnerAdapter,omitempty"`
+	RoutePlanFailedAdapters           []string                 `json:"routePlanFailedAdapters,omitempty"`
+	RoutePlanIdentity                 string                   `json:"routePlanIdentity,omitempty"`
+	RoutePlanValidUntilUnixMS         int64                    `json:"routePlanValidUntilUnixMs,omitempty"`
+	RoutePlanEnforced                 bool                     `json:"routePlanEnforced,omitempty"`
+	RoutePlanSourceBound              bool                     `json:"routePlanSourceBound,omitempty"`
+	RouteCatalogIdentitySHA256        string                   `json:"routeCatalogIdentitySha256,omitempty"`
+	RouteTemplateIdentitySHA256       string                   `json:"routeTemplateIdentitySha256,omitempty"`
+	RoutePersistentRecordID           string                   `json:"routePersistentRecordId,omitempty"`
+	RoutePersistentRecordRevision     uint64                   `json:"routePersistentRecordRevision,omitempty"`
+	RoutePersistentExecutionSHA256    string                   `json:"routePersistentExecutionSha256,omitempty"`
+	RoutePersistentRoutesEpoch        uint64                   `json:"routePersistentRoutesEpoch,omitempty"`
+	RoutePersistentAdmission          PersistentRouteAdmission `json:"-"`
+	RouteTransferTrialAdmission       TransferTrialAdmission   `json:"-"`
+	RouteTransferPathAdmission        TransferPathAdmission    `json:"-"`
+	RouteTransferTrialIdentitySHA256  string                   `json:"routeTransferTrialIdentitySha256,omitempty"`
+	RouteSelectionKind                string                   `json:"routeSelectionKind,omitempty"`
+	RouteTemporaryRecordID            string                   `json:"routeTemporaryRecordId,omitempty"`
+	RouteTemporaryRecordRevision      uint64                   `json:"routeTemporaryRecordRevision,omitempty"`
+	RouteTemporaryExecutionSHA256     string                   `json:"routeTemporaryExecutionSha256,omitempty"`
+	RouteTemporaryRoutesEpoch         uint64                   `json:"routeTemporaryRoutesEpoch,omitempty"`
+	RouteTemporaryAdmission           TemporaryRouteAdmission  `json:"-"`
+	RouteFixedRecordID                string                   `json:"routeFixedRecordId,omitempty"`
+	RouteFixedExecutionIdentitySHA256 string                   `json:"routeFixedExecutionIdentitySha256,omitempty"`
+	RouteFixedOperationIdentitySHA256 string                   `json:"routeFixedOperationIdentitySha256,omitempty"`
+	RouteFixedAdmission               FixedRouteAdmission      `json:"-"`
+	RouteScopedExecution              ScopedExecutionGuard     `json:"-"`
+	RoutePlanGeneration               uint64                   `json:"routePlanGeneration,omitempty"`
+	RouteOwnerEpoch                   string                   `json:"routeOwnerEpoch,omitempty"`
+	RouteAttemptID                    string                   `json:"routeAttemptId,omitempty"`
+	RouteAttemptOwnerEpoch            string                   `json:"routeAttemptOwnerEpoch,omitempty"`
+	RouteTargetScopeIdentity          string                   `json:"routeTargetScopeIdentity,omitempty"`
+	RouteTargetScopeEpoch             uint64                   `json:"routeTargetScopeEpoch,omitempty"`
+	RouteTargetEpoch                  uint64                   `json:"routeTargetEpoch,omitempty"`
+	RouteTargetHostSource             string                   `json:"routeTargetHostSource,omitempty"`
+	RouteTargetHostConfidence         string                   `json:"routeTargetHostConfidence,omitempty"`
+	RouteTargetDNSValidUntilUnixMS    int64                    `json:"routeTargetDnsValidUntilUnixMs,omitempty"`
+	RouteTargetOriginalIP             string                   `json:"routeTargetOriginalIP,omitempty"`
+	RouteTargetDestinationIsFakeIP    bool                     `json:"routeTargetDestinationIsFakeIP,omitempty"`
+	RoutePlanHedgeDelayMS             uint32                   `json:"routePlanHedgeDelayMs,omitempty"`
+	RoutePlanApplied                  bool                     `json:"routePlanApplied,omitempty"`
+	RoutePlanHedged                   bool                     `json:"routePlanHedged,omitempty"`
+
+	// Pure removes the dialing host for address-pinned routes. Keep the
+	// target evidence as a separate value so candidate clones cannot turn a
+	// domain observation into an IP observation or borrow later DNS facts.
+	routeTargetIdentity         RouteTargetIdentity
+	routeTargetIdentityCaptured bool
+	// Fixed-address diagnostics retain the original group-selection key even
+	// though leaf adapters must receive an IP destination instead of a hostname.
+	dialSelectionHost string
 
 	RawSrcAddr net.Addr `json:"-"`
 	RawDstAddr net.Addr `json:"-"`
@@ -232,6 +290,26 @@ type Metadata struct {
 
 func (m *Metadata) RemoteAddress() string {
 	return net.JoinHostPort(m.String(), strconv.FormatUint(uint64(m.DstPort), 10))
+}
+
+// WithFixedDialAddress freezes only the outbound destination. It grants no
+// routing permission; the caller must validate the address and current rules.
+func (m *Metadata) WithFixedDialAddress(address netip.Addr) *Metadata {
+	copyM := *m
+	copyM.dialSelectionHost = m.DialSelectionHost()
+	copyM.routeTargetIdentity = m.RouteTargetIdentity()
+	copyM.routeTargetIdentityCaptured = true
+	copyM.Host, copyM.SniffHost, copyM.DstIP = "", "", address
+	return &copyM
+}
+
+// DialSelectionHost preserves configured group hashing for fixed-address
+// diagnostics. Ordinary traffic continues to use the original Host field.
+func (m *Metadata) DialSelectionHost() string {
+	if m.dialSelectionHost != "" {
+		return m.dialSelectionHost
+	}
+	return m.Host
 }
 
 func (m *Metadata) SourceAddress() string {
@@ -291,11 +369,40 @@ func (m *Metadata) RuleHost() string {
 func (m *Metadata) Pure() *Metadata {
 	if (m.DNSMode == DNSMapping || m.DNSMode == DNSHosts) && m.DstIP.IsValid() {
 		copyM := *m
+		copyM.routeTargetIdentity = m.RouteTargetIdentity()
+		copyM.routeTargetIdentityCaptured = true
 		copyM.Host = ""
 		return &copyM
 	}
 
 	return m
+}
+
+// RouteTargetIdentity is observation provenance, never a dialing address.
+// DestinationIP deliberately remains on Metadata: only the actual candidate
+// address may establish where an attempt is being sent.
+type RouteTargetIdentity struct {
+	Host                string
+	HostSource          string
+	HostConfidence      string
+	DNSValidUntilUnixMS int64
+	OriginalIP          string
+	DestinationIsFakeIP bool
+}
+
+func (m *Metadata) RouteTargetIdentity() RouteTargetIdentity {
+	if m.routeTargetIdentityCaptured {
+		return m.routeTargetIdentity
+	}
+	host := m.Host
+	// Native successful TCP sniffing annotates this occurrence separately
+	// from its dialing Host. An unverified SniffHost alone is not evidence.
+	if m.NetWork == TCP && m.RouteTargetHostSource == "sniffed" && m.RouteTargetHostConfidence == "observed" && m.SniffHost != "" {
+		host = m.SniffHost
+	}
+	return RouteTargetIdentity{Host: host, HostSource: m.RouteTargetHostSource,
+		HostConfidence: m.RouteTargetHostConfidence, DNSValidUntilUnixMS: m.RouteTargetDNSValidUntilUnixMS,
+		OriginalIP: m.RouteTargetOriginalIP, DestinationIsFakeIP: m.RouteTargetDestinationIsFakeIP}
 }
 
 func (m *Metadata) Clone() *Metadata {

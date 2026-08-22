@@ -59,4 +59,26 @@ public interface RuntimeNetworkContextSnapshotOrBuilder extends
    * @return The routeEpoch.
    */
   long getRouteEpoch();
+
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @return The stableUnderlaySha256.
+   */
+  java.lang.String getStableUnderlaySha256();
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @return The bytes for stableUnderlaySha256.
+   */
+  com.google.protobuf.ByteString
+      getStableUnderlaySha256Bytes();
 }

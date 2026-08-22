@@ -32,6 +32,39 @@ void main() {
     expect(heartbeats, hasLength(2));
   });
 
+  test(
+      'explicit active monitor retains real lag around diagnostic export markers',
+      () async {
+    var now = _atMs(3000);
+    final heartbeats = <UiHeartbeatSnapshot>[];
+    final timers = <_FakeTimer>[];
+    final coordinator = _coordinator(
+      heartbeats: heartbeats,
+      reportNow: () => now,
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.startHeartbeat();
+    await _flush();
+    now = _atMs(11000);
+    await coordinator.sendHeartbeat(reason: 'export_start');
+    expect(coordinator.heartbeatActive, isTrue);
+    expect(heartbeats.last.eventLoopLagMs, 6000);
+    now = _atMs(13000);
+    timers.single.fire();
+    await _flush();
+    now = _atMs(14000);
+    await coordinator.sendHeartbeat(reason: 'export_end');
+    expect(heartbeats.last.eventLoopLagMs, 0);
+    expect(heartbeats.last.maxEventLoopLagMs, 6000);
+    expect(heartbeats.map((sample) => sample.reason),
+        ['timer', 'export_start', 'timer', 'export_end']);
+    coordinator.dispose();
+  });
+
   test('input events send throttled input heartbeats', () async {
     final heartbeats = <UiHeartbeatSnapshot>[];
     final times = _NowMs([5000, 5200, 6100]);
@@ -56,6 +89,152 @@ void main() {
     expect(heartbeats.last.inputPointerUpCount, 1);
     expect(heartbeats.last.inputPointerCancelCount, 1);
     expect(heartbeats.last.inputLastPointerKind, 'cancel');
+  });
+
+  test('background suspends timer and resume excludes background time from lag',
+      () async {
+    var lifecycle = 'resumed';
+    var now = _atMs(3000);
+    final heartbeats = <UiHeartbeatSnapshot>[];
+    final timers = <_FakeTimer>[];
+    final coordinator = _coordinator(
+      heartbeats: heartbeats,
+      context: () => _contextFor(lifecycle),
+      reportNow: () => now,
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.startHeartbeat();
+    await _flush();
+    now = _atMs(8000);
+    timers.single.fire();
+    await _flush();
+    expect(heartbeats.last.eventLoopLagMs, 3000);
+    for (final state in ['inactive', 'hidden', 'paused']) {
+      lifecycle = state;
+      await coordinator.sendHeartbeat(reason: 'lifecycle');
+      expect(heartbeats.last.lifecycle, state);
+      expect(coordinator.heartbeatActive, isFalse);
+    }
+    final count = heartbeats.length;
+    now = _atMs(603000);
+    timers.single.fire();
+    await coordinator.sendHeartbeat();
+    expect(heartbeats, hasLength(count));
+    lifecycle = 'resumed';
+    await coordinator.sendHeartbeat(reason: 'lifecycle');
+    expect(coordinator.heartbeatActive, isTrue);
+    expect(timers, hasLength(2));
+    expect(heartbeats.last.eventLoopLagMs, 0);
+    expect(heartbeats.last.maxEventLoopLagMs, 3000);
+    now = _atMs(606000);
+    timers.last.fire();
+    await _flush();
+    expect(heartbeats.last.eventLoopLagMs, 1000);
+    coordinator.dispose();
+  });
+
+  test('initial background session never starts a periodic heartbeat',
+      () async {
+    final timers = <_FakeTimer>[];
+    final heartbeats = <UiHeartbeatSnapshot>[];
+    final coordinator = _coordinator(
+      heartbeats: heartbeats,
+      context: () => _contextFor('paused'),
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.startHeartbeat();
+    await _flush();
+    expect(timers, isEmpty);
+    expect(heartbeats, isEmpty);
+    coordinator.dispose();
+  });
+
+  test('latest lifecycle waits for a slow heartbeat without background polling',
+      () async {
+    var lifecycle = 'resumed';
+    final sent = <UiHeartbeatSnapshot>[];
+    final first = Completer<void>();
+    final diagnostics = UiSessionDiagnostics(
+      sessionId: 'slow-heartbeat',
+      startedAt: _atMs(1000),
+    );
+    final timers = <_FakeTimer>[];
+    final coordinator = UiSessionCoordinator(
+      diagnostics: diagnostics,
+      reporter: UiSessionReporter(
+        diagnostics: diagnostics,
+        sendHeartbeat: (snapshot) async {
+          sent.add(snapshot);
+          if (sent.length == 1) await first.future;
+        },
+        sendSessionEnd: (_) async {},
+      ),
+      context: () => _contextFor(lifecycle),
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.startHeartbeat();
+    await _flush();
+    lifecycle = 'hidden';
+    final hidden = coordinator.sendHeartbeat(reason: 'lifecycle');
+    lifecycle = 'resumed';
+    final resumed = coordinator.sendHeartbeat(reason: 'lifecycle');
+    lifecycle = 'paused';
+    final paused = coordinator.sendHeartbeat(reason: 'lifecycle');
+    first.complete();
+    await Future.wait([hidden, resumed, paused]);
+    expect(sent.map((s) => s.lifecycle), ['resumed', 'paused']);
+    expect(coordinator.heartbeatActive, isFalse);
+    expect(timers, hasLength(1));
+    coordinator.dispose();
+  });
+
+  test('dispose during a queued lifecycle report cannot restart diagnostics',
+      () async {
+    final first = Completer<void>();
+    final sent = <UiHeartbeatSnapshot>[];
+    final timers = <_FakeTimer>[];
+    final diagnostics = UiSessionDiagnostics(
+      sessionId: 'disposed-heartbeat',
+      startedAt: _atMs(1000),
+    );
+    final coordinator = UiSessionCoordinator(
+      diagnostics: diagnostics,
+      reporter: UiSessionReporter(
+        diagnostics: diagnostics,
+        sendHeartbeat: (snapshot) async {
+          sent.add(snapshot);
+          await first.future;
+        },
+        sendSessionEnd: (_) async {},
+      ),
+      context: () => _baseContext,
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.startHeartbeat();
+    final pending = coordinator.sendHeartbeat(reason: 'lifecycle');
+    coordinator.dispose();
+    first.complete();
+    await pending;
+    expect(sent, hasLength(1));
+    expect(timers, hasLength(1));
+    expect(timers.single.isActive, isFalse);
+    expect(coordinator.heartbeatActive, isFalse);
   });
 
   test('frame durations are included in the next heartbeat snapshot', () async {
@@ -148,6 +327,7 @@ UiSessionCoordinator _coordinator({
   UiSessionReportContext Function()? context,
   UiSessionPeriodicTimerFactory? periodicTimerFactory,
   int Function()? nowMs,
+  DateTime Function()? reportNow,
 }) {
   final diagnostics = UiSessionDiagnostics(
     sessionId: 'session-1',
@@ -155,7 +335,7 @@ UiSessionCoordinator _coordinator({
   );
   final reporter = UiSessionReporter(
     diagnostics: diagnostics,
-    now: () => _atMs(3000),
+    now: reportNow ?? () => _atMs(3000),
     sendHeartbeat: (snapshot) async {
       heartbeats?.add(snapshot);
     },
@@ -188,6 +368,17 @@ const _baseContext = UiSessionReportContext(
   lifecycle: 'resumed',
   tunnelStatus: 'running',
 );
+
+UiSessionReportContext _contextFor(String lifecycle) => UiSessionReportContext(
+      tabIndex: 1,
+      busy: false,
+      busyPhase: '',
+      runtimeRefreshInProgress: false,
+      startupSelfTestInProgress: false,
+      exportDiagnosticsInProgress: false,
+      lifecycle: lifecycle,
+      tunnelStatus: 'running',
+    );
 
 class _NowMs {
   _NowMs(this.values);

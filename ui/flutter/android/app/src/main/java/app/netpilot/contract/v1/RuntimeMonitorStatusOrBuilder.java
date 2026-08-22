@@ -134,4 +134,46 @@ public interface RuntimeMonitorStatusOrBuilder extends
    * @return The adaptiveRoutePlanRefreshState.
    */
   app.netpilot.contract.v1.AdaptiveRoutePlanRefreshState getAdaptiveRoutePlanRefreshState();
+
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   * @return Whether the scopedEnhancement field is set.
+   */
+  boolean hasScopedEnhancement();
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   * @return The scopedEnhancement.
+   */
+  app.netpilot.contract.v1.ScopedEnhancementExecutionStatus getScopedEnhancement();
+
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   * @return Whether the routeAuthoritySource field is set.
+   */
+  boolean hasRouteAuthoritySource();
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   * @return The routeAuthoritySource.
+   */
+  app.netpilot.contract.v1.RouteAuthoritySource getRouteAuthoritySource();
 }

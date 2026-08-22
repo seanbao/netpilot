@@ -5,6 +5,7 @@ import app.netpilot.contract.v1.ExecuteRequest
 import app.netpilot.contract.v1.PrepareTunnelArtifactRequest
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.RuntimeConfigRequest
+import app.netpilot.contract.v1.RuntimeConfigResponse
 import app.netpilot.contract.v1.SchemaMetadata
 import app.netpilot.contract.v1.TunnelArtifactClashAPI
 import app.netpilot.contract.v1.TunnelArtifactTarget
@@ -16,6 +17,7 @@ internal data class AndroidTunnelArtifactRequest(
     val smartRouting: Boolean,
     val clashPort: Int,
     val controllerSecret: String = "",
+    val expectedRoutingPolicySHA256: String? = null,
 ) {
     override fun toString(): String =
         "AndroidTunnelArtifactRequest(profileID=$profileID, minimumStateVersion=$minimumStateVersion, " +
@@ -28,8 +30,10 @@ internal data class AndroidPreparedTunnelArtifact(
     val config: String,
     val configHash: String,
     val validUntilUnixSeconds: Long = 0,
-	val effectiveSmartRouting: Boolean? = null,
-	val routingPolicySHA256: String? = null,
+    val effectiveSmartRouting: Boolean? = null,
+    val routingPolicySHA256: String? = null,
+    val profileContentSHA256: String = "",
+    val configurationRevision: String = "",
 ) {
     init {
         require(validUntilUnixSeconds >= 0) {
@@ -61,6 +65,10 @@ internal class AndroidTunnelArtifactProofException(
 internal class AndroidTunnelArtifactRetryableException(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
+/** Original Start intent must not be refreshed to a newer policy during recovery. */
+internal class AndroidTunnelArtifactPolicyExpectationException(message: String) :
+    AndroidTunnelArtifactRejectedException(message)
+
 /** Typed OP110 + OP109 client shared by initial start, durable recovery, and runtime reload. */
 internal class AndroidTunnelArtifactPreparer(
     private val core: AndroidControlV1CoreRuntimeOperations,
@@ -70,14 +78,19 @@ internal class AndroidTunnelArtifactPreparer(
     private val requestID: () -> String = {
         "tunnel-artifact-${UUID.randomUUID().toString().replace("-", "")}".take(64)
     },
-	private val routingPolicyAuthorityAdopted: () -> Boolean = { false },
+    private val routingPolicyAuthorityAdopted: () -> Boolean = { false },
 ) {
     fun currentStateVersion(profileID: String): AndroidCoreStateVersion {
-        val response = execute(
-            ExecuteRequest.newBuilder()
-                .setGetRuntimeConfig(RuntimeConfigRequest.newBuilder().setProfileId(profileID))
-                .build(),
-        ).getRuntimeConfig
+        return runtimeStateVersion(readRuntimeConfig(profileID))
+    }
+
+    private fun readRuntimeConfig(profileID: String): RuntimeConfigResponse = execute(
+        ExecuteRequest.newBuilder()
+            .setGetRuntimeConfig(RuntimeConfigRequest.newBuilder().setProfileId(profileID))
+            .build(),
+    ).getRuntimeConfig
+
+    private fun runtimeStateVersion(response: RuntimeConfigResponse): AndroidCoreStateVersion {
         if (!response.hasStateVersion()) {
             throw AndroidTunnelArtifactProofException("Core runtime snapshot omitted StateVersion")
         }
@@ -92,6 +105,9 @@ internal class AndroidTunnelArtifactPreparer(
     }
 
     fun prepare(request: AndroidTunnelArtifactRequest): AndroidPreparedTunnelArtifact {
+        require(request.expectedRoutingPolicySHA256 == null || POLICY_SHA256.matches(request.expectedRoutingPolicySHA256)) {
+            "artifact routing-policy expectation must be a canonical sha256 reference"
+        }
         require(request.profileID.isNotBlank()) { "artifact profile ID is required" }
         require(request.clashPort in 0..65535) { "artifact Clash API port is invalid" }
         if (request.clashPort > 0) {
@@ -103,8 +119,15 @@ internal class AndroidTunnelArtifactPreparer(
                 "disabled artifact Clash API cannot carry a controller secret"
             }
         }
+        // Keep this response only for this preparation attempt. Its version and policy hash
+        // describe one Core observation; independently reading the complete runtime again adds
+        // no stronger fence to OP109, which still checks the exact policy hash and minimum.
+        var initialRuntime: RuntimeConfigResponse? = null
         val minimum = request.minimumStateVersion ?: try {
-            currentStateVersion(request.profileID)
+            readRuntimeConfig(request.profileID).let { runtime ->
+                initialRuntime = runtime
+                runtimeStateVersion(runtime)
+            }
         } catch (error: AndroidControlV1OperationException) {
             if (error.retryable) {
                 throw AndroidTunnelArtifactRetryableException(error.message, error)
@@ -120,6 +143,7 @@ internal class AndroidTunnelArtifactPreparer(
             request = request,
             minimum = minimum,
             allowExpiryReconciliation = true,
+            initialRuntime = initialRuntime,
         )
     }
 
@@ -127,39 +151,42 @@ internal class AndroidTunnelArtifactPreparer(
         request: AndroidTunnelArtifactRequest,
         minimum: AndroidCoreStateVersion,
         allowExpiryReconciliation: Boolean,
+        initialRuntime: RuntimeConfigResponse? = null,
     ): AndroidPreparedTunnelArtifact {
-		val policyHash = if (routingPolicyAuthorityAdopted()) {
-			val runtime = execute(
-				ExecuteRequest.newBuilder()
-					.setGetRuntimeConfig(RuntimeConfigRequest.newBuilder().setProfileId(request.profileID))
-					.build(),
-			).getRuntimeConfig
-			if (!runtime.hasStateVersion()) {
-				throw AndroidTunnelArtifactProofException("Core runtime snapshot omitted StateVersion", minimum)
-			}
-			val runtimeVersion = AndroidCoreStateVersion.fromProto(
-				runtime.stateVersion,
-				"get_runtime_config.state_version",
-			)
-			if (!runtimeVersion.covers(minimum)) {
-				throw AndroidTunnelArtifactRetryableException(
-					"Core runtime snapshot does not cover the requested StateVersion",
-				)
-			}
-			val routingPolicy = runtime.takeIf { it.hasRoutingPolicy() }?.routingPolicy
-			routingPolicy
-				?.takeIf {
-					POLICY_SHA256.matches(it.policySha256) && it.hasDynamicRulesEnabled()
-				}
-				?.policySha256
-				?: throw AndroidTunnelArtifactProofException(
-					"adopted Core runtime snapshot omitted routing-policy authority",
-					minimum,
-				)
-		} else {
-			null
-		}
-		val artifactBuilder = PrepareTunnelArtifactRequest.newBuilder()
+        val policyHash = if (routingPolicyAuthorityAdopted()) {
+            val runtime = initialRuntime ?: readRuntimeConfig(request.profileID)
+            if (!runtime.hasStateVersion()) {
+                throw AndroidTunnelArtifactProofException("Core runtime snapshot omitted StateVersion", minimum)
+            }
+            val runtimeVersion = AndroidCoreStateVersion.fromProto(
+                runtime.stateVersion,
+                "get_runtime_config.state_version",
+            )
+            if (!runtimeVersion.covers(minimum)) {
+                throw AndroidTunnelArtifactRetryableException(
+                    "Core runtime snapshot does not cover the requested StateVersion",
+                )
+            }
+            val routingPolicy = runtime.takeIf { it.hasRoutingPolicy() }?.routingPolicy
+            routingPolicy
+                ?.takeIf {
+                    POLICY_SHA256.matches(it.policySha256) && it.hasDynamicRulesEnabled()
+                }
+                ?.policySha256
+                ?: throw AndroidTunnelArtifactProofException(
+                    "adopted Core runtime snapshot omitted routing-policy authority",
+                    minimum,
+                )
+        } else {
+            if (request.expectedRoutingPolicySHA256 != null) {
+                throw AndroidTunnelArtifactPolicyExpectationException("Start routing-policy authority is not adopted")
+            }
+            null
+        }
+        if (request.expectedRoutingPolicySHA256 != null && policyHash != request.expectedRoutingPolicySHA256) {
+            throw AndroidTunnelArtifactPolicyExpectationException("Start routing-policy expectation differs from current Core authority")
+        }
+        val artifactBuilder = PrepareTunnelArtifactRequest.newBuilder()
             .setProfileId(request.profileID)
             .setMinimumStateVersion(minimum.toProto())
             .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
@@ -174,12 +201,12 @@ internal class AndroidTunnelArtifactPreparer(
                     )
                     .setSecret(request.controllerSecret),
             )
-		if (policyHash == null) {
-			artifactBuilder.setSmartRouting(request.smartRouting)
-		} else {
-			artifactBuilder.setExpectedPolicySha256(policyHash)
-		}
-		val artifactRequest = artifactBuilder.build()
+        if (policyHash == null) {
+            artifactBuilder.setSmartRouting(request.smartRouting)
+        } else {
+            artifactBuilder.setExpectedPolicySha256(policyHash)
+        }
+        val artifactRequest = artifactBuilder.build()
         val response = try {
             execute(
                 ExecuteRequest.newBuilder()
@@ -187,6 +214,11 @@ internal class AndroidTunnelArtifactPreparer(
                     .build(),
             ).prepareTunnelArtifact
         } catch (error: AndroidControlV1OperationException) {
+            if (request.expectedRoutingPolicySHA256 != null &&
+                error.violations.any { it.field == "prepare_tunnel_artifact.expected_policy_sha256" }
+            ) {
+                throw AndroidTunnelArtifactPolicyExpectationException("Core rejected the original Start routing-policy expectation")
+            }
             val lineageMismatch =
                 error.code == ErrorCode.ERROR_CODE_FAILED_PRECONDITION &&
                     error.violations.any {
@@ -212,6 +244,9 @@ internal class AndroidTunnelArtifactPreparer(
                         request = request,
                         minimum = evidence.stateVersion,
                         allowExpiryReconciliation = false,
+                        // Expiry reconciliation may change both version and policy. Never carry
+                        // the first attempt's response across this committed mutation.
+                        initialRuntime = null,
                     )
                 }
                 expiryReconciliationRequired -> throw AndroidTunnelArtifactRetryableException(
@@ -268,34 +303,45 @@ internal class AndroidTunnelArtifactPreparer(
                 minimum,
             )
         }
-		val effectiveSmartRouting = if (policyHash == null) {
-			if (response.hasRoutingPolicyEvidence()) {
-				throw AndroidTunnelArtifactProofException(
-					"legacy Core artifact unexpectedly returned routing-policy evidence",
-					minimum,
-				)
-			}
-			request.smartRouting
-		} else {
-			if (!response.hasRoutingPolicyEvidence() ||
-				response.routingPolicyEvidence.policySha256 != policyHash ||
-				!response.routingPolicyEvidence.hasDynamicRulesEnabled()
-			) {
-				throw AndroidTunnelArtifactProofException(
-					"Core artifact routing-policy evidence differs from OP110",
-					minimum,
-				)
-			}
-			response.routingPolicyEvidence.dynamicRulesEnabled
-		}
+        // Original compilation identity comes from this exact OP109 result.
+        // Compiled YAML bytes or a later RuntimeConfig read cannot fill it.
+        val originalHash = Regex("sha256:[0-9a-f]{64}")
+        if (!originalHash.matches(response.profileContentSha256) || !originalHash.matches(response.configurationRevision)) {
+            throw AndroidTunnelArtifactProofException("Core artifact omitted or malformed its original profile/configuration identity", minimum)
+        }
+        val effectiveSmartRouting = if (policyHash == null) {
+            if (response.hasRoutingPolicyEvidence()) {
+                throw AndroidTunnelArtifactProofException(
+                    "legacy Core artifact unexpectedly returned routing-policy evidence",
+                    minimum,
+                )
+            }
+            request.smartRouting
+        } else {
+            if (!response.hasRoutingPolicyEvidence() ||
+                response.routingPolicyEvidence.policySha256 != policyHash ||
+                !response.routingPolicyEvidence.hasDynamicRulesEnabled()
+            ) {
+                if (request.expectedRoutingPolicySHA256 != null) {
+                    throw AndroidTunnelArtifactPolicyExpectationException("Core artifact omitted or changed the original Start routing-policy proof")
+                }
+                throw AndroidTunnelArtifactProofException(
+                    "Core artifact routing-policy evidence differs from OP110",
+                    minimum,
+                )
+            }
+            response.routingPolicyEvidence.dynamicRulesEnabled
+        }
         return AndroidPreparedTunnelArtifact(
             profileID = response.profileId,
             sourceStateVersion = source,
+            profileContentSHA256 = response.profileContentSha256,
+            configurationRevision = response.configurationRevision,
             config = response.configYaml,
             configHash = response.configHash,
             validUntilUnixSeconds = response.validUntilUnixSeconds,
-			effectiveSmartRouting = effectiveSmartRouting,
-			routingPolicySHA256 = policyHash,
+            effectiveSmartRouting = effectiveSmartRouting,
+            routingPolicySHA256 = policyHash,
         )
     }
 
@@ -327,6 +373,6 @@ internal class AndroidTunnelArtifactPreparer(
     private companion object {
         const val REQUEST_DEADLINE_MS = 30_000L
         val CONTROLLER_SECRET_PATTERN = Regex("[0-9a-f]{64}")
-		val POLICY_SHA256 = Regex("sha256:[0-9a-f]{64}")
+        val POLICY_SHA256 = Regex("sha256:[0-9a-f]{64}")
     }
 }

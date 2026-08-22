@@ -207,6 +207,20 @@ internal data class AndroidPlatformNativeRuntimeCommitFence(
         }
     }
 
+    private val supersedesNativeStart: Boolean
+        get() = receiptKey.kind == AndroidHostCommandEffectKind.StartNativeTunnel &&
+            receiptKey.processEpoch != processEpoch
+
+    /** A retired Service can still owe cleanup. Observe and commit against the same owner rule. */
+    fun acceptsObservedOwner(owner: AndroidTunnelArtifactOwner?): Boolean =
+        !supersedesNativeStart ||
+            (owner == null && runtimeLifecycle != AndroidPlatformNativeRuntimeDurableLifecycle.Retired)
+
+    /** A replaced user Start ends at a checked process boundary. Internal restores can retry. */
+    fun confirmsInterruptedStart(kind: AndroidHostCommandEffectKind, operation: AndroidHostCommandOperation): Boolean =
+        supersedesNativeStart && receiptKey.kind == kind && operation == AndroidHostCommandOperation.StartTunnel &&
+            acceptsObservedOwner(null)
+
     /** Domain-separated canonical identity retained by the Host proof audit row. */
     fun fingerprint(): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -276,6 +290,10 @@ internal data class AndroidPlatformNativeRuntimeProofSnapshot(
             "native runtime proof snapshot witness differs from its fence"
         }
     }
+
+    /** Checked inside the same transaction that settles the Host command. */
+    fun matches(expected: AndroidPlatformNativeRuntimeCommitFence): Boolean =
+        commitFence == expected && expected.acceptsObservedOwner(state.observedOwner)
 }
 
 /** Host-retained authorization for rebuilding an owner lost with an older process epoch. */
@@ -318,6 +336,10 @@ internal data class AndroidPlatformNativeRuntimeActivation(
     val state: AndroidPlatformNativeRuntimeDurableState,
     val runtimeLostReceipts: Int,
     val changed: Boolean,
+    // This is the exact row read by activateProcess in its write transaction. A legacy/fake
+    // implementation may omit it; null alone never proves an earlier owner was absent. Rebuilding
+    // the same process returns changed=false and previousState=state, rather than a fresh epoch.
+    val previousState: AndroidPlatformNativeRuntimeDurableState? = null,
 )
 
 internal data class AndroidPlatformNativeRuntimeReceiptWrite(

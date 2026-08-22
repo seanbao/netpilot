@@ -1,6 +1,8 @@
 package mihomo
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -196,36 +198,33 @@ func TestExportedSnapshotInstallDoesNotReloadOrChangeEngineState(t *testing.T) {
 }
 
 func TestInstalledSnapshotSelectorObservesThenEnforcesFallbackOnly(t *testing.T) {
-	clearInstalledRoutePlanSnapshot()
-	t.Cleanup(clearInstalledRoutePlanSnapshot)
-	resolution := tunnel.RouteResolution{
-		Kind:            tunnel.RouteResolutionProfileFallback,
-		OriginalAdapter: "AUTO",
-		RuleFingerprint: "sha256:" + strings.Repeat("f", 64),
+	drainScopedTCPQueueForTest()
+	f, socks, planning := scopedSocketFixture(t)
+	// Without explicit scope consent, observation keeps the real matched
+	// original and cannot use a legacy snapshot's recommended global names.
+	if body, _, err := scopedTCPExchange(t, "scope.example"); err == nil || len(body) != 0 || socks.tcpConnects.Load() != 0 {
+		t.Fatal("observation changed original routing before Confirm", err)
 	}
-	observe := mobileSelectorSnapshot(t, 1, routing.RouteEnforcementObserve)
-	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, observe)); err != nil {
+	lease := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46911)
+	if err := InstallScopedEnhancementExecution(context.Background(), lease, planning); err != nil {
 		t.Fatal(err)
 	}
-	selected := selectInstalledRoutePlan(resolution)
-	if selected.Adapter != "DIRECT" || selected.Enforce || selected.SecondaryAdapter != "" ||
-		!strings.HasPrefix(selected.PlanIdentitySHA256, "sha256:") {
-		t.Fatalf("observe selection = %#v", selected)
+	body, _, err := scopedTCPExchange(t, "scope.example")
+	if err != nil || !bytes.Equal(body, socks.body) || socks.tcpConnects.Load() != 1 {
+		t.Fatal("confirmed actual native fallback did not complete full body", err)
 	}
-
-	enforce := mobileSelectorSnapshot(t, 2, routing.RouteEnforcementEnforce)
-	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, enforce)); err != nil {
-		t.Fatal(err)
+	rows := DrainScopedEnhancementTCPOutcomes(64)
+	if len(rows) != 3 || rows[0].Facts().Kind != "adapter_error" || rows[1].Facts().Kind != "adapter_return" || rows[2].Facts().Kind != "transport_closed" {
+		t.Fatal("bounded original-first fallback stages lost", len(rows))
 	}
-	selected = selectInstalledRoutePlan(resolution)
-	if selected.Adapter != "DIRECT" || !selected.Enforce || selected.SnapshotGeneration != 2 ||
-		selected.SecondaryAdapter != "AUTO" || selected.HedgeDelayMS == 0 ||
-		!reflect.DeepEqual(selected.FallbackAdapters, []string{"NODE"}) {
-		t.Fatalf("enforce selection = %#v", selected)
+	if rows[0].Facts().CandidateIdentity == rows[1].Facts().CandidateIdentity || rows[1].Facts().CandidateIdentity != rows[2].Facts().CandidateIdentity {
+		t.Fatal("authorized original and alternate native identities conflated")
 	}
-	resolution.Kind = tunnel.RouteResolutionEngineMode
-	if selected = selectInstalledRoutePlan(resolution); selected.Adapter != "" || selected.Enforce {
-		t.Fatalf("engine mode escaped fixed boundary: %#v", selected)
+	if rows[2].Facts().UploadBytes == 0 || rows[2].Facts().DownloadBytes < uint64(len(body)) || f.outer.Now() != "Inner" || f.inner.Now() != "local-proxy" {
+		t.Fatal("business replay or manual native mutation")
+	}
+	if selected := selectInstalledRoutePlan(tunnel.RouteResolution{Kind: tunnel.RouteResolutionEngineMode, Mode: "direct", Network: "tcp", OriginalAdapter: "DIRECT"}); selected.ScopedExecution != nil || selected.Adapter != "" || selected.Enforce {
+		t.Fatal("engine mode escaped actual scoped occurrence boundary")
 	}
 }
 
@@ -524,5 +523,79 @@ func TestRoutePlanSnapshotRenewsOnlyExpiredIdenticalAuthority(t *testing.T) {
 	}
 	if got := installedRoutePlanSnapshot.Load(); got.snapshot.ContentSHA256 != fresh.ContentSHA256 {
 		t.Fatal("rejected callback changed the installed renewal")
+	}
+}
+
+func TestRoutePlanSelectorDiagnosticReasonsDoNotCreateSelectionAuthority(t *testing.T) {
+	clearInstalledRoutePlanSnapshot()
+	t.Cleanup(clearInstalledRoutePlanSnapshot)
+	resolution := tunnel.RouteResolution{Kind: tunnel.RouteResolutionProfileFallback, OriginalAdapter: "AUTO", RuleFingerprint: "sha256:" + strings.Repeat("f", 64)}
+	assertSkipped := func(want string) {
+		t.Helper()
+		selected := selectInstalledRoutePlan(resolution)
+		if selected.DiagnosticReason != want || selected.Adapter != "" || selected.Enforce || selected.SnapshotGeneration != 0 || selected.OwnerEpoch != "" || selected.TargetScopeEpoch != 0 {
+			t.Fatalf("reason %s changed skip authority: %+v", want, selected)
+		}
+	}
+	assertSkipped("snapshot_missing")
+	snapshot := mobileSelectorSnapshot(t, 1, routing.RouteEnforcementEnforce)
+	if _, err := installRoutePlanSnapshot(mobileRoutePlanSnapshotPayload(t, snapshot)); err != nil {
+		t.Fatal(err)
+	}
+	assertSkipped("scope_grant_required")
+	resolution.Kind = tunnel.RouteResolutionConcreteRule
+	assertSkipped("no_authorized_entry")
+	resolution.Kind = tunnel.RouteResolutionEngineMode
+	assertSkipped("no_authorized_entry")
+	resolution.Kind = tunnel.RouteResolutionSpecialProxy
+	assertSkipped("no_authorized_entry")
+	resolution.Kind = tunnel.RouteResolutionProfileFallback
+	resolution.OriginalAdapter = "REJECT"
+	assertSkipped("original_adapter_mismatch")
+	resolution.OriginalAdapter = "AUTO"
+	current := *installedRoutePlanSnapshot.Load()
+	current.defaultEntry.Plan.ValidUntilUnixMS = time.Now().UnixMilli() - 1
+	installedRoutePlanSnapshot.Store(&current)
+	assertSkipped("snapshot_expired")
+	// A genuine current scope is the positive control. Its reason accompanies
+	// an opaque actual-match selection, never becomes a name/JSON capability.
+	drainScopedTCPQueueForTest()
+	f, socks, planning := scopedSocketFixture(t)
+	lease := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46912)
+	if err := InstallScopedEnhancementExecution(context.Background(), lease, planning); err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	retainedDeclines := 0
+	tunnel.SetRouteResolutionSelector(func(actual tunnel.RouteResolution) tunnel.RouteResolutionSelection {
+		// Public source facts remain a receipt, even while a current scoped
+		// grant is installed. JSON cannot retain Native's occurrence context.
+		payload, err := json.Marshal(actual)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var retained tunnel.RouteResolution
+		if err := json.Unmarshal(payload, &retained); err != nil {
+			t.Fatal(err)
+		}
+		baseline := selectInstalledRoutePlanBaseline(retained)
+		declined := selectInstalledRoutePlan(retained)
+		if retained.ScopedValidationContext() != nil || declined.ScopedExecution != nil ||
+			!reflect.DeepEqual(declined, baseline) {
+			t.Fatalf("retained receipt changed baseline or acquired scoped authority: %+v baseline=%+v", declined, baseline)
+		}
+		retainedDeclines++
+		value := selectInstalledRoutePlan(actual)
+		if value.ScopedExecution != nil {
+			reasons = append(reasons, value.DiagnosticReason)
+		}
+		return value
+	})
+	body, _, err := scopedTCPExchange(t, "scope.example")
+	if err != nil || !bytes.Equal(body, socks.body) || retainedDeclines != 1 || len(reasons) != 1 || reasons[0] != "confirmed_scoped_native_rank" {
+		t.Fatal("actual authorized positive reason/complete body missing", reasons, err)
+	}
+	if len(DrainScopedEnhancementTCPOutcomes(64)) != 3 {
+		t.Fatal("diagnostic positive omitted actual branch custody")
 	}
 }

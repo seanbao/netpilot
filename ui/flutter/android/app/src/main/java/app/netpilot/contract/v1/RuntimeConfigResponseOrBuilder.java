@@ -175,4 +175,44 @@ public interface RuntimeConfigResponseOrBuilder extends
    * @return The adaptiveRoutingMigration.
    */
   app.netpilot.contract.v1.AdaptiveRoutingMigrationPreview getAdaptiveRoutingMigration();
+
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The configurationRevision.
+   */
+  java.lang.String getConfigurationRevision();
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The bytes for configurationRevision.
+   */
+  com.google.protobuf.ByteString
+      getConfigurationRevisionBytes();
+
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @return The profileContentSha256.
+   */
+  java.lang.String getProfileContentSha256();
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @return The bytes for profileContentSha256.
+   */
+  com.google.protobuf.ByteString
+      getProfileContentSha256Bytes();
 }

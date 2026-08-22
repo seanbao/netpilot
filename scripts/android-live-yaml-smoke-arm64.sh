@@ -4,9 +4,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# shellcheck source=env.sh
-# shellcheck disable=SC1091
-source "$REPO_ROOT/scripts/env.sh"
 
 PACKAGE_NAME="app.netpilot.android"
 TEST_PACKAGE_NAME="app.netpilot.android.test"
@@ -45,6 +42,7 @@ INSTRUMENTATION_CONTRACT="$REPO_ROOT/scripts/assert_android_instrumentation_one_
 LIVE_YAML_ASSET_CONTRACT="$REPO_ROOT/scripts/assert_android_live_yaml_test_asset.py"
 RETIREMENT_LOGCAT_CONTRACT="$REPO_ROOT/scripts/assert_android_live_yaml_retirement_logcat.py"
 RUNTIME_LOG_REDACTOR="$REPO_ROOT/scripts/redact_android_runtime_log.py"
+ALLOW_APP_DATA_RESET=0
 ADB_BIN="${ADB_BIN:-adb}"
 ADB_SERIAL="${ANDROID_SERIAL:-}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/tmp/android-live-yaml-arm64/$(date +%Y%m%d-%H%M%S)}"
@@ -59,13 +57,21 @@ CONTINUOUS_LOGCAT_PGID=""
 
 usage() {
     cat <<'EOF'
-Usage: scripts/android-live-yaml-smoke-arm64.sh --serial SERIAL [options]
+Usage: scripts/android-live-yaml-smoke-arm64.sh --serial SERIAL --allow-app-data-reset [options]
 
 Build and install the current arm64 app and androidTest APKs, then run the private
 Clash Meta YAML data-plane smoke on one explicitly selected physical device.
 The private YAML is packaged as a test asset and is never printed by this gate.
 
+This gate is for a disposable test device. It deletes ALL main app and androidTest
+app data, including saved profiles, settings, and history; it also reinstalls APKs
+and changes notification/VPN permissions. --skip-build and --already-reinstalled
+still clear both apps. Stop permission alone does not authorize this gate.
+The separate workflow that preserves saved configuration/history must not use it.
+
 Options:
+  --allow-app-data-reset Explicitly authorize this invocation's app/test data deletion,
+                        reinstall, force-stops, and app permission changes.
   --out DIR             Evidence directory.
   --skip-build          Reuse only when source, AAR, app APK, and test APK match
                         current build evidence; reinstall both APKs by default.
@@ -83,6 +89,10 @@ EOF
 
 while (($#)); do
     case "$1" in
+        --allow-app-data-reset)
+            ALLOW_APP_DATA_RESET=1
+            shift
+            ;;
         --serial)
             [[ $# -ge 2 && -n "$2" ]] || { echo "--serial requires a value" >&2; exit 2; }
             ADB_SERIAL="$2"
@@ -120,6 +130,16 @@ while (($#)); do
             ;;
     esac
 done
+
+if ((!ALLOW_APP_DATA_RESET)); then
+    echo "This disposable-test-device gate deletes ALL saved app.netpilot.android and app.netpilot.android.test data (including profiles, settings, and history), reinstalls APKs, and changes app permissions. Re-run with --allow-app-data-reset only for this invocation if you authorize those changes." >&2
+    exit 2
+fi
+
+# Load toolchain settings only after this invocation explicitly permits app data reset.
+# shellcheck source=env.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/scripts/env.sh"
 
 if ((APKS_ALREADY_REINSTALLED && RUN_BUILD)); then
     echo "--already-reinstalled requires --skip-build." >&2

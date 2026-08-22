@@ -1,19 +1,124 @@
 from pathlib import Path
+import hashlib
+import io
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.android_debug_build_evidence import (
     BuildEvidenceError,
     SOURCE_INPUTS,
+    archived_manifest,
+    archived_source_identity,
     canonical_source_identity,
     current_manifest,
     read_evidence,
     verify_evidence,
     write_evidence,
+    parse_args,
 )
 
 
 class AndroidDebugBuildEvidenceTest(unittest.TestCase):
+    def archive(self, root: Path, names: list[str], filename: str = "source.tar.gz") -> tuple[Path, str]:
+        path = root / filename
+        with tarfile.open(path, "w:gz") as archive:
+            for name in names:
+                archive.add(root / name, arcname=name, recursive=False)
+        return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_archived_identity_matches_original_bytes_modes_and_never_executes_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_inputs, _, _, _ = self.make_inputs(root)
+            script = root / "source/never_execute.py"
+            marker = root / "executed"
+            script.write_text(f"open({str(marker)!r}, 'w').write('unexpected')\n")
+            script.chmod(0o755)
+            original = canonical_source_identity(root, source_inputs + ("source/never_execute.py",))
+            archive, pinned = self.archive(root, ["source/nested/beta.bin", "source/never_execute.py", "source/alpha.txt"])
+            self.assertEqual(original, archived_source_identity(archive, pinned))
+            self.assertFalse(marker.exists())
+            with self.assertRaisesRegex(BuildEvidenceError, "differs from the pinned"):
+                archived_source_identity(archive, "0" * 64)
+
+    def test_archived_verification_preserves_artifact_identity_after_tool_checkout_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_inputs, aar, app, test = self.make_inputs(root)
+            evidence = root / "evidence.txt"
+            write_evidence(evidence, self.manifest(root, source_inputs, aar, app, test))
+            original_bytes = evidence.read_bytes()
+            archive, pinned = self.archive(root, ["source/alpha.txt", "source/nested/beta.bin"])
+            (root / "source/alpha.txt").write_text("new validation tool source\n")
+            with self.assertRaisesRegex(BuildEvidenceError, "does not match current"):
+                verify_evidence(evidence, self.manifest(root, source_inputs, aar, app, test))
+            def original_artifacts():
+                return archived_manifest(root=root, source_archive=archive, source_archive_sha256=pinned,
+                    aar_abi="x86_64", target_platform="android-x64", split_per_abi=False,
+                    aar=aar, app_apk=app, test_apk=test)
+            verify_evidence(evidence, original_artifacts())
+            self.assertEqual(original_bytes, evidence.read_bytes())
+            for artifact in (aar, app, test):
+                with self.subTest(artifact=artifact.name):
+                    before = artifact.read_bytes()
+                    artifact.write_bytes(before + b"changed")
+                    with self.assertRaises(BuildEvidenceError):
+                        verify_evidence(evidence, original_artifacts())
+                    artifact.write_bytes(before)
+
+    def test_archived_verification_rejects_changed_source_content_and_modes(self) -> None:
+        for mutation in ("content", "mode"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source_inputs, aar, app, test = self.make_inputs(root)
+                evidence = root / "evidence.txt"
+                write_evidence(evidence, self.manifest(root, source_inputs, aar, app, test))
+                source = root / "source/alpha.txt"
+                if mutation == "content":
+                    source.write_text("different original source\n")
+                else:
+                    source.chmod(source.stat().st_mode ^ 0o111)
+                archive, pinned = self.archive(root, ["source/alpha.txt", "source/nested/beta.bin"])
+                changed = archived_manifest(root=root, source_archive=archive, source_archive_sha256=pinned,
+                    aar_abi="x86_64", target_platform="android-x64", split_per_abi=False,
+                    aar=aar, app_apk=app, test_apk=test)
+                with self.assertRaises(BuildEvidenceError):
+                    verify_evidence(evidence, changed)
+
+    def test_archived_source_rejects_duplicates_unsafe_paths_and_links(self) -> None:
+        for variant in ("duplicate", "parent", "absolute", "noncanonical", "symlink", "hardlink", "directory"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                archive_path = Path(directory) / "bad.tar"
+                with tarfile.open(archive_path, "w") as archive:
+                    item = tarfile.TarInfo({"parent": "../outside", "absolute": "/outside",
+                        "noncanonical": "a/../outside"}.get(variant, "source/a"))
+                    item.size = 1
+                    if variant in ("symlink", "hardlink", "directory"):
+                        item.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "directory": tarfile.DIRTYPE}[variant]
+                        item.linkname = "/outside"
+                        item.size = 0
+                    archive.addfile(item, io.BytesIO(b"x") if item.isfile() else None)
+                    if variant == "duplicate":
+                        archive.addfile(item, io.BytesIO(b"x"))
+                with self.assertRaises(BuildEvidenceError):
+                    archived_source_identity(archive_path, hashlib.sha256(archive_path.read_bytes()).hexdigest())
+
+    def test_archive_mode_is_explicit_and_cannot_write_or_substitute_current_source_check(self) -> None:
+        common = ["--repo-root", ".", "--evidence", "evidence", "--aar-abi", "x86_64",
+            "--target-platform", "android-x64", "--aar", "core.aar", "--app-apk", "app.apk", "--test-apk", "test.apk"]
+        archive_args = ["--source-archive", "snapshot.tar", "--source-archive-sha256", "0" * 64]
+        for action in ("write", "verify"):
+            with self.subTest(action=action), patch("sys.argv", ["evidence.py", action, *common, *archive_args]), patch("sys.stderr", new=io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    parse_args()
+        with patch("sys.argv", ["evidence.py", "verify-archived", *common]), patch("sys.stderr", new=io.StringIO()):
+            with self.assertRaises(SystemExit):
+                parse_args()
+        with patch("sys.argv", ["evidence.py", "verify-archived", *common, *archive_args]):
+            self.assertEqual("verify-archived", parse_args().action)
+
     def test_production_source_inputs_exclude_private_fixture_and_cover_android_sources(self) -> None:
         self.assertNotIn(".base/clash-meta-android.yaml", SOURCE_INPUTS)
         self.assertFalse(any(value.startswith(".private") for value in SOURCE_INPUTS))

@@ -7,6 +7,9 @@ go 1.25.5
 // version pinned while carrying the narrow synchronization fix locally.
 replace github.com/metacubex/mihomo => ./third_party/mihomo
 
+// Preserve sing-tun v0.4.21 while closing rejected system-stack accepted sockets.
+replace github.com/metacubex/sing-tun => ./third_party/mihomo/third_party/sing-tun
+
 require (
 	github.com/metacubex/mihomo v1.19.28
 	github.com/ncruces/go-sqlite3 v0.34.3

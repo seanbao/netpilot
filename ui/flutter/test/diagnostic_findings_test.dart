@@ -6,6 +6,315 @@ import 'package:netpilot/diagnostics/diagnostic_findings.dart';
 void main() {
   const strings = AppStrings(AppLanguage.zh);
 
+  test('complete independent streams explain unknown instead of missing pages',
+      () {
+    final session = _session();
+    final artifact = _artifact();
+    final owner = RuntimeEvidenceOwner(
+      profileId: 'profile',
+      session: session,
+      artifact: artifact,
+    );
+    final config = runtimeConfig(
+      observations: [
+        observation(
+          host: 'visible.example',
+          observedAt: 100,
+          provenance: _runtimeProvenance(session: session, artifact: artifact),
+        ),
+      ],
+    ).copyWith(
+      stateVersion: _version(100),
+      observationCoverage: RuntimeObservationCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 1,
+        sourceTotal: 1,
+        matchedRetainedTotal: 1,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: _version(101),
+        snapshotId: 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1000,
+        pageCount: 1,
+      ),
+      metricSampleCoverage: RuntimeMetricSampleCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 0,
+        sourceTotal: 0,
+        matchedRetainedTotal: 0,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: _version(102),
+        snapshotId: 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1001,
+        pageCount: 1,
+      ),
+    );
+    for (final language in AppLanguage.values) {
+      final findings = diagnosticFindings(
+        t: AppStrings(language),
+        profile: profile(),
+        runtimeConfig: config,
+        smartRouting: true,
+        compileWarningCount: 0,
+        tunnelStatus: runningStatus(
+          tunnelSession: session,
+          artifactApply: _appliedArtifact(artifact),
+        ),
+        hostDiagnostics: null,
+        notificationPermission: null,
+        pathProbeResult: null,
+        nowSeconds: 101,
+      );
+      expect(findings.where((v) => v.key == 'runtime_ok'), isEmpty);
+      final detail = finding(findings, 'runtime_evidence_incomplete').detail;
+      expect(
+        detail,
+        language == AppLanguage.zh
+            ? '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。'
+            : 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.',
+      );
+      expect(detail, isNot(contains('尚未全部读取')));
+      expect(detail, isNot(contains('have not been fully loaded')));
+    }
+  });
+
+  List<DiagnosticFinding> inspectDiagnostics(HostDiagnosticsView value,
+          {AppLanguage language = AppLanguage.zh}) =>
+      diagnosticFindings(
+        t: AppStrings(language),
+        profile: profile(),
+        runtimeConfig: runtimeConfig(),
+        smartRouting: true,
+        compileWarningCount: 0,
+        tunnelStatus: stoppedStatus(),
+        hostDiagnostics: value,
+        notificationPermission: null,
+        pathProbeResult: null,
+      );
+
+  test(
+      'historical Android stalls remain visible without claiming current stall',
+      () {
+    const looper = AndroidMainLooperDiagnosticsView(
+      sessionStartedAt: 20000,
+      lastAckAt: 24001,
+      lastLagMs: 1,
+      stallCount: 26,
+      lastStallAt: 10000,
+      lastStallLagMs: 5036,
+    );
+    final value = HostDiagnosticsView(
+      platform: AndroidHostDiagnosticsView(mainLooper: looper),
+    );
+    for (final language in AppLanguage.values) {
+      final results = inspectDiagnostics(value, language: language);
+      final retained = finding(results, 'android_main_thread_stall_history');
+      expect(retained.severity, DiagnosticSeverity.info);
+      expect(retained.detail, contains('26'));
+      expect(retained.detail,
+          contains(language == AppLanguage.zh ? '早于本次' : 'predates'));
+      expect(results.map((item) => item.key),
+          isNot(contains('android_main_thread_stalled')));
+      expect(results.map((item) => item.key),
+          isNot(contains('flutter_ui_heartbeat_ok')));
+    }
+    expect(value.android?.mainLooper?.stallCount, 26);
+    expect(value.android?.mainLooper?.lastStallAt, 10000);
+    expect(value.android?.mainLooper?.lastLagMs, 1);
+  });
+
+  test('current pending ping is independent of retained Android history', () {
+    final results = inspectDiagnostics(HostDiagnosticsView(
+      platform: AndroidHostDiagnosticsView(
+        mainLooper: const AndroidMainLooperDiagnosticsView(
+          sessionStartedAt: 20000,
+          stallCount: 26,
+          lastStallAt: 10000,
+          lastStallLagMs: 5036,
+          pending: true,
+          pendingLagMs: 6000,
+        ),
+      ),
+    ));
+    expect(finding(results, 'android_main_thread_stall_history').severity,
+        DiagnosticSeverity.info);
+    expect(finding(results, 'android_main_thread_pending').severity,
+        DiagnosticSeverity.warning);
+  });
+
+  test(
+      'current Android stall stays warning and missing attribution stays unknown',
+      () {
+    for (final attributed in [true, false]) {
+      final results = inspectDiagnostics(HostDiagnosticsView(
+        platform: AndroidHostDiagnosticsView(
+          mainLooper: AndroidMainLooperDiagnosticsView(
+            sessionStartedAt: 20000,
+            stallCount: 2,
+            lastStallAt: attributed ? 21000 : null,
+            lastStallLagMs: 6000,
+          ),
+        ),
+      ));
+      expect(
+          finding(
+                  results,
+                  attributed
+                      ? 'android_main_thread_stalled'
+                      : 'android_main_thread_stall_unattributed')
+              .severity,
+          attributed ? DiagnosticSeverity.warning : DiagnosticSeverity.info);
+    }
+  });
+
+  test('retained UI samples and watchdog cannot become current health or stall',
+      () {
+    final value = HostDiagnosticsView(
+      platform: AndroidHostDiagnosticsView(
+        mainLooper:
+            const AndroidMainLooperDiagnosticsView(sessionStartedAt: 20000),
+      ),
+      ui: const UiHostDiagnosticsView(
+        currentSession: UiSessionDiagnosticsView(
+          sessionId: 'retained-session',
+          startedAt: 1000,
+          lastHeartbeatAt: 10000,
+          heartbeatCount: 2,
+          maxForegroundGapMs: 357488,
+          maxEventLoopLagMs: 403223,
+        ),
+        watchdog: UiWatchdogDiagnosticsView(
+          stallCount: 44,
+          lastStallAt: 9000,
+          lastStallAgeMs: 354212,
+          lastStallSessionId: 'retained-session',
+        ),
+        currentFrames:
+            UiFrameDiagnosticsView(frozenFrameCount: 1, maxTotalMs: 900),
+      ),
+    );
+    final results = inspectDiagnostics(value);
+    expect(finding(results, 'flutter_ui_heartbeat_history').severity,
+        DiagnosticSeverity.info);
+    expect(finding(results, 'flutter_heartbeat_watchdog_history').severity,
+        DiagnosticSeverity.info);
+    expect(finding(results, 'flutter_ui_long_frames_retained').severity,
+        DiagnosticSeverity.info);
+    expect(results.map((item) => item.key),
+        isNot(contains('flutter_ui_heartbeat_ok')));
+    expect(results.map((item) => item.key),
+        isNot(contains('flutter_ui_heartbeat_stalled')));
+    expect(value.ui?.watchdog?.stallCount, 44);
+    expect(value.ui?.currentSession?.maxEventLoopLagMs, 403223);
+  });
+
+  test(
+      'watchdog session and time fences distinguish current history and unknown',
+      () {
+    for (final language in AppLanguage.values) {
+      for (final kind in [
+        'current',
+        'different',
+        'unknown',
+        'old-time',
+        'different-old'
+      ]) {
+        final results = inspectDiagnostics(
+            HostDiagnosticsView(
+              platform: AndroidHostDiagnosticsView(
+                mainLooper: const AndroidMainLooperDiagnosticsView(
+                    sessionStartedAt: 1000),
+              ),
+              ui: UiHostDiagnosticsView(
+                currentSession: const UiSessionDiagnosticsView(
+                  sessionId: 'current',
+                  startedAt: 2000,
+                  lastHeartbeatAt: 3000,
+                  heartbeatCount: 3,
+                  maxForegroundGapMs: 2000,
+                  maxEventLoopLagMs: 0,
+                ),
+                watchdog: UiWatchdogDiagnosticsView(
+                  stallCount: 2,
+                  lastStallAt: kind == 'old-time'
+                      ? 500
+                      : kind == 'different-old'
+                          ? 1500
+                          : 2500,
+                  lastStallAgeMs: 12000,
+                  lastStallSessionId: kind == 'unknown'
+                      ? null
+                      : (kind == 'different' || kind == 'different-old')
+                          ? 'earlier'
+                          : 'current',
+                ),
+              ),
+            ),
+            language: language);
+        final key = kind == 'current'
+            ? 'flutter_heartbeat_watchdog_stalled'
+            : (kind == 'unknown' || kind == 'different')
+                ? 'flutter_heartbeat_watchdog_unattributed'
+                : 'flutter_heartbeat_watchdog_history';
+        final record = finding(results, key);
+        expect(
+            record.severity,
+            kind == 'current'
+                ? DiagnosticSeverity.warning
+                : DiagnosticSeverity.info);
+        expect(record.detail,
+            contains(language == AppLanguage.zh ? '不能' : 'does not prove'));
+        expect(record.detail, isNot(contains('这更像')));
+        expect(record.detail, isNot(contains('This points to')));
+      }
+    }
+  });
+
+  test('attributed current foreground lag and frozen frames remain warnings',
+      () {
+    final results = inspectDiagnostics(HostDiagnosticsView(
+      platform: AndroidHostDiagnosticsView(
+        mainLooper:
+            const AndroidMainLooperDiagnosticsView(sessionStartedAt: 1000),
+      ),
+      ui: const UiHostDiagnosticsView(
+        currentSession: UiSessionDiagnosticsView(
+            sessionId: 'current',
+            startedAt: 2000,
+            lastHeartbeatAt: 12000,
+            heartbeatCount: 2,
+            maxForegroundGapMs: 10000,
+            maxEventLoopLagMs: 6000),
+        currentFrames:
+            UiFrameDiagnosticsView(frozenFrameCount: 1, maxTotalMs: 900),
+      ),
+    ));
+    expect(finding(results, 'flutter_ui_heartbeat_stalled').severity,
+        DiagnosticSeverity.warning);
+    expect(finding(results, 'flutter_ui_long_frames').severity,
+        DiagnosticSeverity.warning);
+    expect(results.map((item) => item.key),
+        isNot(contains('flutter_ui_heartbeat_ok')));
+    expect(results.map((item) => item.key),
+        isNot(contains('flutter_ui_heartbeat_unavailable')));
+  });
+
+  test('missing UI heartbeat and missing ownership cannot imply healthy UI',
+      () {
+    for (final session in [
+      null,
+      const UiSessionDiagnosticsView(heartbeatCount: 2)
+    ]) {
+      final results = inspectDiagnostics(HostDiagnosticsView(
+          ui: UiHostDiagnosticsView(currentSession: session)));
+      expect(finding(results, 'flutter_ui_heartbeat_unavailable').severity,
+          DiagnosticSeverity.info);
+      expect(results.map((item) => item.key),
+          isNot(contains('flutter_ui_heartbeat_ok')));
+    }
+  });
+
   test('keeps a delivered host-runtime request in the starting state', () {
     const status = TunnelStatusView(
       lifecycle: TunnelLifecycleView(
@@ -1178,6 +1487,9 @@ HostDiagnosticsView hostDiagnostics({
   return HostDiagnosticsView(
     ui: UiHostDiagnosticsView(
       currentSession: UiSessionDiagnosticsView(
+        sessionId: 'current',
+        startedAt: 1000,
+        lastHeartbeatAt: 2000,
         heartbeatCount: heartbeatCount,
       ),
       previousSession: previousSessionId == null
@@ -1200,6 +1512,8 @@ HostDiagnosticsView hostDiagnostics({
                 ),
     ),
     platform: AndroidHostDiagnosticsView(
+      mainLooper:
+          const AndroidMainLooperDiagnosticsView(sessionStartedAt: 1000),
       previousNativeInput: previousNativeInput,
       recentApplicationExits: applicationExits,
     ),

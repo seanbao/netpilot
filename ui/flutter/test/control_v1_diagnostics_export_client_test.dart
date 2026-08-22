@@ -4,6 +4,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
 import 'package:netpilot/bridge/control_v1_diagnostics_export_adapter.dart';
+import 'package:netpilot/bridge/diagnostics_export_failure.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as pb;
@@ -21,7 +22,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21011111111111111111111111111111',
       activityRequestPollInterval: const Duration(milliseconds: 7),
-      activityRequestMaxQueries: 3,
+      diagnosticsExportMaxQueries: 3,
       activityRequestDelay: (delay) async => delays.add(delay),
     );
     final text = 'x' * (controlV1DiagnosticsExportChunkBytes + 17);
@@ -52,6 +53,127 @@ void main() {
     );
   });
 
+  test('document export completes beyond the old 120-query window with one ref',
+      () async {
+    final host = _DiagnosticsExportHost(completeAfterQueries: 180);
+    final client = testControlV1Client(
+      exchange: host.exchange,
+      nowMs: () => _now,
+      activityRequestDelay: (_) async {},
+    );
+    final result =
+        await client.exportDiagnostics('bounded report', fileName: 'long.txt');
+    expect(result.exported, isTrue);
+    expect(host._ref!.expiresUnixMs.toInt() - host._ref!.createdUnixMs.toInt(),
+        300000);
+    expect(
+        host.actions
+            .where((a) => a == pb.ExportDiagnosticsRequest_Action.begin),
+        hasLength(1));
+    expect(
+        host.actions
+            .where((a) => a == pb.ExportDiagnosticsRequest_Action.query),
+        hasLength(180));
+    expect(host.logicalIds.toSet(), hasLength(1));
+    expect(host.uploadRequestBuffers, everyElement(everyElement(0)));
+  });
+
+  test('export query policy is independently bounded at 300', () {
+    for (final queries in [0, 301]) {
+      expect(
+          () => testControlV1Client(
+                exchange: _DiagnosticsExportHost().exchange,
+                diagnosticsExportMaxQueries: queries,
+              ),
+          throwsArgumentError);
+    }
+    expect(
+        () => testControlV1Client(
+              exchange: _DiagnosticsExportHost().exchange,
+              activityRequestPollInterval: const Duration(milliseconds: 1001),
+              activityRequestMaxQueries: 1,
+              profileFileMaxQueries: 1,
+            ),
+        throwsArgumentError);
+  });
+
+  test('expired result is typed and never replays a new export', () async {
+    final host = _DiagnosticsExportHost(expireOnFirstQuery: true);
+    final client = testControlV1Client(
+        exchange: host.exchange,
+        nowMs: () => _now,
+        activityRequestDelay: (_) async {});
+    await expectLater(
+        client.exportDiagnostics('data', fileName: 'expired.txt'),
+        throwsA(isA<NetPilotDiagnosticsExportException>().having(
+            (e) => e.reason,
+            'reason',
+            DiagnosticsExportFailureReason.expired)));
+    expect(host.actions, [
+      pb.ExportDiagnosticsRequest_Action.begin,
+      pb.ExportDiagnosticsRequest_Action.query
+    ]);
+    expect(host.logicalIds.toSet(), hasLength(1));
+  });
+
+  for (final brokerCode in [
+    'DIAGNOSTICS_EXPORT_IO_FAILED',
+    'DIAGNOSTICS_EXPORT_IO_OUTCOME_UNKNOWN',
+  ]) {
+    for (final envelope in [false, true]) {
+      test(
+          'preserves $brokerCode through ${envelope ? 'envelope' : 'receipt'} without replay',
+          () async {
+        final host = _DiagnosticsExportHost(
+            failureCode: brokerCode, failureInEnvelope: envelope);
+        final client = testControlV1Client(
+            exchange: host.exchange,
+            nowMs: () => _now,
+            activityRequestDelay: (_) async {});
+        await expectLater(
+            client.exportDiagnostics('data', fileName: 'failed.txt'),
+            throwsA(isA<NetPilotDiagnosticsExportException>()
+                .having((e) => e.activityRequestBrokerCode, 'broker code',
+                    brokerCode)
+                .having((e) => e.origin, 'origin',
+                    common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST)
+                .having((e) => e.fieldViolations, 'violations', {
+              'export_diagnostics': 'controlled failure'
+            }).having(
+                    (e) => e.reason,
+                    'reason',
+                    brokerCode.endsWith('OUTCOME_UNKNOWN')
+                        ? DiagnosticsExportFailureReason.outcomeUnknown
+                        : DiagnosticsExportFailureReason.writeFailed)));
+        expect(host.actions, [
+          pb.ExportDiagnosticsRequest_Action.begin,
+          pb.ExportDiagnosticsRequest_Action.query
+        ]);
+        expect(host.logicalIds.toSet(), hasLength(1));
+      });
+    }
+  }
+
+  test(
+      'reclaimed receipt is unavailable rather than assumed expired or written',
+      () async {
+    final host = _DiagnosticsExportHost(notFoundOnFirstQuery: true);
+    final client = testControlV1Client(
+        exchange: host.exchange,
+        nowMs: () => _now,
+        activityRequestDelay: (_) async {});
+    await expectLater(
+        client.exportDiagnostics('data', fileName: 'unknown.txt'),
+        throwsA(isA<NetPilotDiagnosticsExportException>().having(
+            (e) => e.reason,
+            'reason',
+            DiagnosticsExportFailureReason.statusUnavailable)));
+    expect(host.actions, [
+      pb.ExportDiagnosticsRequest_Action.begin,
+      pb.ExportDiagnosticsRequest_Action.query
+    ]);
+  });
+
   test('client maps typed cancellation without another transport fallback',
       () async {
     final host = _DiagnosticsExportHost(cancelOnFirstQuery: true);
@@ -60,7 +182,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21022222222222222222222222222222',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 2,
+      diagnosticsExportMaxQueries: 2,
       activityRequestDelay: (_) async {},
     );
 
@@ -85,7 +207,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21077777777777777777777777777777',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 1,
+      diagnosticsExportMaxQueries: 1,
       activityRequestDelay: (_) async {},
     );
 
@@ -107,7 +229,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21055555555555555555555555555555',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 1,
+      diagnosticsExportMaxQueries: 1,
       activityRequestDelay: (_) async {},
     );
 
@@ -131,7 +253,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21066666666666666666666666666666',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 1,
+      diagnosticsExportMaxQueries: 1,
       activityRequestDelay: (_) async {},
     );
 
@@ -159,7 +281,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21033333333333333333333333333333',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 1,
+      diagnosticsExportMaxQueries: 1,
       activityRequestDelay: (_) async {},
     );
     await expectLater(
@@ -175,7 +297,7 @@ void main() {
       nowMs: () => _now,
       activityRequestNonce: () => '21044444444444444444444444444444',
       activityRequestPollInterval: const Duration(milliseconds: 1),
-      activityRequestMaxQueries: 1,
+      diagnosticsExportMaxQueries: 1,
       activityRequestDelay: (_) async => delays += 1,
     );
     await expectLater(
@@ -184,7 +306,7 @@ void main() {
         isA<NetPilotControlV1Exception>().having(
           (error) => error.retryable,
           'retryable',
-          isTrue,
+          isFalse,
         ),
       ),
     );
@@ -208,6 +330,10 @@ final class _DiagnosticsExportHost {
     this.failOnAppend = false,
     this.omitOperation = false,
     this.completedFileName,
+    this.expireOnFirstQuery = false,
+    this.failureCode,
+    this.failureInEnvelope = false,
+    this.notFoundOnFirstQuery = false,
   });
 
   final int completeAfterQueries;
@@ -216,6 +342,10 @@ final class _DiagnosticsExportHost {
   final bool failOnAppend;
   final bool omitOperation;
   final String? completedFileName;
+  final bool expireOnFirstQuery;
+  final String? failureCode;
+  final bool failureInEnvelope;
+  final bool notFoundOnFirstQuery;
   final List<pb.ExportDiagnosticsRequest_Action> actions = [];
   final List<int> chunkSizes = [];
   final List<String> logicalIds = [];
@@ -322,16 +452,42 @@ final class _DiagnosticsExportHost {
       case pb.ExportDiagnosticsRequest_Action.notSet:
         throw StateError('OP210 request omitted its action');
     }
+    final failed = failureCode != null && _queries >= 1;
+    final expired = expireOnFirstQuery && _queries >= 1;
+    final failure = common.StructuredError(
+      code: notFoundOnFirstQuery
+          ? common.ErrorCode.ERROR_CODE_NOT_FOUND
+          : common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+      origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+      message: 'controlled export failure',
+      retryable: false,
+      metadata: failureCode == null
+          ? const <MapEntry<String, String>>[]
+          : <MapEntry<String, String>>[MapEntry('broker_code', failureCode!)],
+      fieldViolations: [
+        common.FieldViolation(
+            field_1: 'export_diagnostics', description: 'controlled failure')
+      ],
+    );
+    if (_queries >= 1 &&
+        (notFoundOnFirstQuery || failed && failureInEnvelope)) {
+      return _envelope(request, error: failure);
+    }
     final cancelled = cancelOnBegin &&
             export.whichAction() == pb.ExportDiagnosticsRequest_Action.begin ||
         cancelOnFirstQuery && _queries >= 1;
-    final completed = !cancelled && _queries >= completeAfterQueries;
-    final state = cancelled
-        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
-        : completed
-            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
-            : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
-    final updated = _now + _sequence;
+    final completed =
+        !cancelled && !failed && !expired && _queries >= completeAfterQueries;
+    final state = expired
+        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_EXPIRED
+        : failed
+            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_FAILED
+            : cancelled
+                ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
+                : completed
+                    ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
+                    : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
+    final updated = expired ? _ref!.expiresUnixMs.toInt() : _now + _sequence;
     final manifest = _manifest!;
     final ref = _ref!;
     final bytesReceived = _chunks.values.fold<int>(
@@ -346,6 +502,7 @@ final class _DiagnosticsExportHost {
             ref: ref.clone(),
             state: state,
             replayed: false,
+            terminalError: failed ? failure : null,
             updatedUnixMs: Int64(updated),
             terminalUnixMs:
                 state == pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING
@@ -357,6 +514,9 @@ final class _DiagnosticsExportHost {
             chunksReceived: _chunks.length,
             bytesReceived: Int64(bytesReceived),
           ),
+          expired: expired
+              ? pb.ActivityRequestExpired(expiredUnixMs: ref.expiresUnixMs)
+              : null,
           completed: completed
               ? pb.DiagnosticsExportCompleted(
                   fileName: completedFileName ?? manifest.fileName,
@@ -389,6 +549,7 @@ final class _DiagnosticsExportHost {
     control.RequestEnvelope request, {
     common.NegotiateResponse? negotiate,
     control.ExecuteResponse? execute,
+    common.StructuredError? error,
   }) =>
       control.ResponseEnvelope(
         protocolVersion: 1,
@@ -397,12 +558,22 @@ final class _DiagnosticsExportHost {
         completedUnixMs: Int64(_now + 1),
         negotiate: negotiate,
         execute: execute,
+        error: error,
       );
 }
 
 const int _now = 1735689600000;
 
 const Set<common.Operation> _mutationOperations = {
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
+  common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+  common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+  common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
   common.Operation.OPERATION_SAVE_PROFILE,
   common.Operation.OPERATION_ACTIVATE_PROFILE,
   common.Operation.OPERATION_RENAME_PROFILE,
@@ -413,6 +584,13 @@ const Set<common.Operation> _mutationOperations = {
   common.Operation.OPERATION_CLEAR_DECISION_CACHE,
   common.Operation.OPERATION_RESTORE_DECISION_CACHE,
   common.Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
   common.Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
   common.Operation.OPERATION_START_TUNNEL,

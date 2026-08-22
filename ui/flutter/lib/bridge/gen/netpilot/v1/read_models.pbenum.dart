@@ -219,11 +219,15 @@ class AdaptiveRoutingScope extends $pb.ProtobufEnum {
   static const AdaptiveRoutingScope ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES =
       AdaptiveRoutingScope._(
           2, _omitEnumNames ? '' : 'ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES');
+  static const AdaptiveRoutingScope ADAPTIVE_ROUTING_SCOPE_ALL_RULES =
+      AdaptiveRoutingScope._(
+          3, _omitEnumNames ? '' : 'ADAPTIVE_ROUTING_SCOPE_ALL_RULES');
 
   static const $core.List<AdaptiveRoutingScope> values = <AdaptiveRoutingScope>[
     ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED,
     ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY,
     ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES,
+    ADAPTIVE_ROUTING_SCOPE_ALL_RULES,
   ];
 
   static final $core.Map<$core.int, AdaptiveRoutingScope> _byValue =
@@ -339,6 +343,13 @@ class AdaptiveRoutePlanReason extends $pb.ProtobufEnum {
           _omitEnumNames
               ? ''
               : 'ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS');
+  static const AdaptiveRoutePlanReason
+      ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED =
+      AdaptiveRoutePlanReason._(
+          6,
+          _omitEnumNames
+              ? ''
+              : 'ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED');
 
   static const $core.List<AdaptiveRoutePlanReason> values =
       <AdaptiveRoutePlanReason>[
@@ -348,6 +359,7 @@ class AdaptiveRoutePlanReason extends $pb.ProtobufEnum {
     ADAPTIVE_ROUTE_PLAN_REASON_HIGHEST_WEIGHTED_SCORE,
     ADAPTIVE_ROUTE_PLAN_REASON_PREFERENCE_TIE_BREAK,
     ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS,
+    ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED,
   ];
 
   static final $core.Map<$core.int, AdaptiveRoutePlanReason> _byValue =
@@ -608,6 +620,87 @@ class PutProfileContentState extends $pb.ProtobufEnum {
   static PutProfileContentState? valueOf($core.int value) => _byValue[value];
 
   const PutProfileContentState._(super.v, super.n);
+}
+
+class ProfileUpdateKind extends $pb.ProtobufEnum {
+  static const ProfileUpdateKind PROFILE_UPDATE_KIND_UNSPECIFIED =
+      ProfileUpdateKind._(
+          0, _omitEnumNames ? '' : 'PROFILE_UPDATE_KIND_UNSPECIFIED');
+  static const ProfileUpdateKind PROFILE_UPDATE_KIND_YAML =
+      ProfileUpdateKind._(1, _omitEnumNames ? '' : 'PROFILE_UPDATE_KIND_YAML');
+  static const ProfileUpdateKind PROFILE_UPDATE_KIND_BACKUP =
+      ProfileUpdateKind._(
+          2, _omitEnumNames ? '' : 'PROFILE_UPDATE_KIND_BACKUP');
+  static const ProfileUpdateKind PROFILE_UPDATE_KIND_REVISION =
+      ProfileUpdateKind._(
+          3, _omitEnumNames ? '' : 'PROFILE_UPDATE_KIND_REVISION');
+
+  static const $core.List<ProfileUpdateKind> values = <ProfileUpdateKind>[
+    PROFILE_UPDATE_KIND_UNSPECIFIED,
+    PROFILE_UPDATE_KIND_YAML,
+    PROFILE_UPDATE_KIND_BACKUP,
+    PROFILE_UPDATE_KIND_REVISION,
+  ];
+
+  static final $core.Map<$core.int, ProfileUpdateKind> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static ProfileUpdateKind? valueOf($core.int value) => _byValue[value];
+
+  const ProfileUpdateKind._(super.v, super.n);
+}
+
+class AppVpnScopeMode extends $pb.ProtobufEnum {
+  static const AppVpnScopeMode APP_VPN_SCOPE_MODE_UNSPECIFIED =
+      AppVpnScopeMode._(
+          0, _omitEnumNames ? '' : 'APP_VPN_SCOPE_MODE_UNSPECIFIED');
+  static const AppVpnScopeMode APP_VPN_SCOPE_MODE_ALL =
+      AppVpnScopeMode._(1, _omitEnumNames ? '' : 'APP_VPN_SCOPE_MODE_ALL');
+  static const AppVpnScopeMode APP_VPN_SCOPE_MODE_INCLUDE =
+      AppVpnScopeMode._(2, _omitEnumNames ? '' : 'APP_VPN_SCOPE_MODE_INCLUDE');
+  static const AppVpnScopeMode APP_VPN_SCOPE_MODE_EXCLUDE =
+      AppVpnScopeMode._(3, _omitEnumNames ? '' : 'APP_VPN_SCOPE_MODE_EXCLUDE');
+
+  static const $core.List<AppVpnScopeMode> values = <AppVpnScopeMode>[
+    APP_VPN_SCOPE_MODE_UNSPECIFIED,
+    APP_VPN_SCOPE_MODE_ALL,
+    APP_VPN_SCOPE_MODE_INCLUDE,
+    APP_VPN_SCOPE_MODE_EXCLUDE,
+  ];
+
+  static final $core.Map<$core.int, AppVpnScopeMode> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static AppVpnScopeMode? valueOf($core.int value) => _byValue[value];
+
+  const AppVpnScopeMode._(super.v, super.n);
+}
+
+class SubscriptionCheckStatus extends $pb.ProtobufEnum {
+  static const SubscriptionCheckStatus SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED =
+      SubscriptionCheckStatus._(
+          0, _omitEnumNames ? '' : 'SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED');
+  static const SubscriptionCheckStatus SUBSCRIPTION_CHECK_STATUS_UNCHANGED =
+      SubscriptionCheckStatus._(
+          1, _omitEnumNames ? '' : 'SUBSCRIPTION_CHECK_STATUS_UNCHANGED');
+  static const SubscriptionCheckStatus
+      SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE = SubscriptionCheckStatus._(2,
+          _omitEnumNames ? '' : 'SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE');
+  static const SubscriptionCheckStatus SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED =
+      SubscriptionCheckStatus._(
+          3, _omitEnumNames ? '' : 'SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED');
+
+  static const $core.List<SubscriptionCheckStatus> values =
+      <SubscriptionCheckStatus>[
+    SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED,
+    SUBSCRIPTION_CHECK_STATUS_UNCHANGED,
+    SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE,
+    SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED,
+  ];
+
+  static final $core.Map<$core.int, SubscriptionCheckStatus> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static SubscriptionCheckStatus? valueOf($core.int value) => _byValue[value];
+
+  const SubscriptionCheckStatus._(super.v, super.n);
 }
 
 class FlowAttemptSource extends $pb.ProtobufEnum {

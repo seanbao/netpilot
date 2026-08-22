@@ -1334,7 +1334,20 @@ internal object AndroidHostDurableAggregatePolicy {
             ?: fail("Stop takeover omitted its exact stopped artifact cursor")
         val cancelledPermission = plan.effectCancellation?.effect
             ?.takeIf { it.kind == AndroidHostCommandEffectKind.RequestVpnPermission }
-        val artifact = if (cancelledPermission != null) {
+        val cancelledPurePrepare = plan.effectCancellation?.effect?.takeIf { effect ->
+            effect.kind == AndroidHostCommandEffectKind.PrepareStartArtifact &&
+                plan.displacedOwner.command.ref.operation == AndroidHostCommandOperation.StartTunnel &&
+                plan.displacedOwner.command.phase == AndroidHostCommandPhase.Preparing &&
+                plan.displacedOwner.effects.singleOrNull() == effect && effect.ordinal == 1L &&
+                effect.targetSession == aggregate.artifactLifecycle.durableCursor &&
+                effect.desiredSession == null && effect.desiredArtifact == null &&
+                effect.appliedArtifact == null && effect.cleanupTarget == null
+        }
+        val artifact = if (cancelledPurePrepare != null &&
+            aggregate.artifactLifecycle.phase == AndroidTunnelArtifactLifecyclePhase.Stopped) {
+            AndroidTunnelArtifactLifecycle.cancelStoppedPreparation(aggregate.artifactLifecycle,
+                requireNotNull(cancelledPurePrepare.targetSession), exactStopped)
+        } else if (cancelledPermission != null) {
             // PendingPermission names the prepared Start's desired cursor, while the artifact
             // ledger still carries its pre-Start durable baseline. Fence the pending generation
             // explicitly instead of asking generic beginStop to infer it from that older baseline.

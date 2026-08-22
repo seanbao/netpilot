@@ -7,6 +7,7 @@ class ProfileRestorePlan {
     required this.workspace,
     required this.smartRouting,
     this.quickSettingsHintAcknowledged = false,
+    this.profileIntroductionSha256 = '',
     this.activeSummary,
     this.catalogStateVersion,
   });
@@ -14,6 +15,7 @@ class ProfileRestorePlan {
   final ProfileWorkspaceSnapshot workspace;
   final bool smartRouting;
   final bool quickSettingsHintAcknowledged;
+  final String profileIntroductionSha256;
   final ProfileSummaryView? activeSummary;
   final CoreStateVersionView? catalogStateVersion;
 
@@ -50,6 +52,7 @@ ProfileRestorePlan profileRestorePlan({
     workspace: current.updateProfiles(profileList),
     smartRouting: preferences.smartRouting,
     quickSettingsHintAcknowledged: preferences.quickSettingsHintAcknowledged,
+    profileIntroductionSha256: preferences.profileIntroductionSha256,
     activeSummary: profileList.activeSummary,
     catalogStateVersion: profileList.stateVersion,
   );

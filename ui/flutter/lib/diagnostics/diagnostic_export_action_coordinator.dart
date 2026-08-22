@@ -8,6 +8,7 @@ import 'diagnostic_export_state.dart';
 typedef DiagnosticExportRunner = Future<DiagnosticExportCoordinatorResult>
     Function({
   required UiOperationState current,
+  required DiagnosticExportContinuationGuard canContinue,
   required DiagnosticFlutterProfileCandidateV1? profile,
   required DiagnosticFlutterPathProbeCandidateV1? pathProbe,
   required DiagnosticFlutterCompiledPreviewCandidateV1? compiledPreview,
@@ -41,11 +42,12 @@ typedef DiagnosticExportNoticeDismissScheduler = void Function();
 typedef DiagnosticExportEndNotifier = void Function();
 
 class DiagnosticExportActionCoordinator {
-  const DiagnosticExportActionCoordinator({
+  DiagnosticExportActionCoordinator({
     required DiagnosticExportRunner exportDiagnostics,
   }) : _exportDiagnostics = exportDiagnostics;
 
   final DiagnosticExportRunner _exportDiagnostics;
+  Object? _activeExport;
 
   Future<void> export({
     required DiagnosticExportProgressProvider isExportInProgress,
@@ -91,7 +93,13 @@ class DiagnosticExportActionCoordinator {
     cancelNoticeDismiss();
     final startUpdate = diagnosticExportStartUpdate(currentOperation());
     final operationOwner = startUpdate.operation;
+    final exportOwner = Object();
+    _activeExport = exportOwner;
     var startAttempted = false;
+    bool canContinue() =>
+        identical(_activeExport, exportOwner) &&
+        isActive() &&
+        identical(currentOperation(), operationOwner);
 
     try {
       // Claim cleanup before invoking the callback: it may publish the busy
@@ -101,6 +109,7 @@ class DiagnosticExportActionCoordinator {
       applyStart(startUpdate);
       final result = await _exportDiagnostics(
         current: operationOwner,
+        canContinue: canContinue,
         profile: profileSnapshot,
         pathProbe: pathProbeSnapshot,
         compiledPreview: compiledPreviewSnapshot,
@@ -110,19 +119,37 @@ class DiagnosticExportActionCoordinator {
         maxObservations: maxObservations,
         maxMetricSamples: maxMetricSamples,
       );
-      if (!isActive() || !identical(currentOperation(), operationOwner)) {
+      if (!canContinue() || result.isCancelled) {
         return;
       }
       applyResult(result);
-      if (result.shouldDismissNotice) {
+      if (result.shouldDismissNotice &&
+          identical(_activeExport, exportOwner) &&
+          isActive() &&
+          identical(currentOperation(), result.uiUpdate.operation)) {
         scheduleNoticeDismiss();
       }
     } finally {
-      if (startAttempted && isActive()) {
+      if (startAttempted && identical(_activeExport, exportOwner)) {
         try {
-          applyFinished(diagnosticExportFinishedUpdate(currentOperation()));
+          if (isActive()) {
+            try {
+              // An unrelated UI operation may replace the export message
+              // while this export still owns the busy lease. Preserve that
+              // operation, but never settle a newer export's lease.
+              applyFinished(
+                diagnosticExportFinishedUpdate(currentOperation()),
+              );
+            } finally {
+              if (identical(_activeExport, exportOwner)) {
+                notifyExportEnd();
+              }
+            }
+          }
         } finally {
-          notifyExportEnd();
+          if (identical(_activeExport, exportOwner)) {
+            _activeExport = null;
+          }
         }
       }
     }

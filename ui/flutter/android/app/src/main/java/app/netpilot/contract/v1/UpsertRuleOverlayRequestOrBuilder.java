@@ -41,5 +41,22 @@ public interface UpsertRuleOverlayRequestOrBuilder extends
    */
   app.netpilot.contract.v1.UpdateRuleOverlayCommand getUpdate();
 
+  /**
+   * <code>optional string expected_configuration_revision = 4;</code>
+   * @return Whether the expectedConfigurationRevision field is set.
+   */
+  boolean hasExpectedConfigurationRevision();
+  /**
+   * <code>optional string expected_configuration_revision = 4;</code>
+   * @return The expectedConfigurationRevision.
+   */
+  java.lang.String getExpectedConfigurationRevision();
+  /**
+   * <code>optional string expected_configuration_revision = 4;</code>
+   * @return The bytes for expectedConfigurationRevision.
+   */
+  com.google.protobuf.ByteString
+      getExpectedConfigurationRevisionBytes();
+
   public app.netpilot.contract.v1.UpsertRuleOverlayRequest.ActionCase getActionCase();
 }

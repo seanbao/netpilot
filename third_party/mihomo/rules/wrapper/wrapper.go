@@ -4,6 +4,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -21,6 +22,8 @@ func (r *RuleWrapper) IsDisabled() bool {
 }
 
 func (r *RuleWrapper) SetDisabled(v bool) {
+	endAuthorityChange := ruleauthority.Begin(ruleauthority.Rules)
+	defer endAuthorityChange()
 	r.disabled.Store(v)
 }
 

@@ -13,8 +13,32 @@ import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:protobuf/protobuf.dart' as protobuf;
 
 import 'control_v1_adapters.dart';
+import 'control_v1_enhancement_grants.dart';
+import 'control_v1_enhancement_target_cache.dart';
+import 'control_v1_target_transfer_control.dart';
+import 'control_v1_go_json.dart';
+import 'control_v1_temporary_target_contract.dart';
+import 'control_v1_temporary_target_mutations.dart';
+import 'control_v1_temporary_target_routes.dart';
+import 'temporary_target_route_models.dart';
+import 'persistent_repair_models.dart';
+import 'control_v1_persistent_repairs.dart';
+import 'control_v1_persistent_repair_contract.dart';
+import 'control_v1_persistent_repair_mutations.dart';
+import 'profile_repair_input_models.dart';
+import 'control_v1_daily_use.dart';
+import 'control_v1_target_evidence.dart';
+import 'target_evidence_models.dart';
+import 'target_verification_models.dart';
+import 'runtime_dns_models.dart';
+import 'control_v1_runtime_dns.dart';
+import 'control_v1_target_verification.dart';
+import 'target_operation_intent_models.dart';
+import 'control_v1_target_operation_intent.dart';
+import 'daily_use_models.dart';
 import 'control_v1_activity_request_adapter.dart';
 import 'control_v1_diagnostics_export_adapter.dart';
+import 'diagnostics_export_failure.dart';
 import 'control_v1_errors.dart';
 import 'control_v1_host_binding.dart';
 import 'control_v1_host_commands.dart';
@@ -124,6 +148,7 @@ abstract interface class NetPilotControlV1ClientPort {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   });
 
@@ -138,6 +163,7 @@ abstract interface class NetPilotControlV1ClientPort {
   Future<HostTunnelCommandCommit> startTunnel(
     String profileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,
@@ -458,6 +484,7 @@ abstract class NetPilotControlV1ClientPortStub
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) =>
       _unsupportedProfileOperation();
@@ -476,6 +503,7 @@ abstract class NetPilotControlV1ClientPortStub
   Future<HostTunnelCommandCommit> startTunnel(
     String profileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,
@@ -746,7 +774,80 @@ abstract class NetPilotControlV1ClientPortStub
       _unsupportedProfileOperation();
 }
 
-class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
+class NetPilotControlV1Client
+    implements
+        NetPilotControlV1ClientPort,
+        DailyUseClientProvider,
+        TargetEvidenceClientProvider,
+        TargetVerificationClientProvider,
+        DnsDiagnosticsClientProvider,
+        TargetOperationIntentClientProvider,
+        TemporaryTargetMutationClientProvider,
+        TemporaryTargetRouteClientProvider,
+        PersistentRepairClientProvider,
+        PersistentRepairMutationClientProvider,
+        EnhancementGrantClientProvider,
+        EnhancementTargetCacheClientProvider,
+        TargetTransferControlClientProvider,
+        ProfileRepairInputClientProvider {
+  @override
+  late final TargetTransferControlClientPort targetTransferControl =
+      ControlV1TargetTransferControlClient(_execute,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final EnhancementTargetCacheClientPort enhancementTargetCache =
+      ControlV1EnhancementTargetCacheClient(_execute,
+          nowMs: _nowMs,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final EnhancementGrantClientPort enhancementGrants =
+      ControlV1EnhancementGrantClient(_execute,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final ProfileRepairInputClientPort profileRepairInputs =
+      ControlV1ProfileRepairInputClient(_execute,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final PersistentRepairMutationClientPort persistentRepairMutations =
+      ControlV1PersistentRepairMutationClient(_execute,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final PersistentRepairClientPort persistentRepairs =
+      ControlV1PersistentRepairClient(_execute);
+  @override
+  late final TemporaryTargetRouteClientPort temporaryTargetRoutes =
+      ControlV1TemporaryTargetRouteClient(_execute);
+  @override
+  late final TemporaryTargetMutationClientPort temporaryTargetMutations =
+      ControlV1TemporaryTargetMutationClient(_execute,
+          prepareHandle: (operation, fingerprint) =>
+              NetPilotMutationHandle(_newMutationRef(operation, fingerprint)));
+  @override
+  late final TargetOperationIntentClientPort targetOperationIntentClient =
+      ControlV1TargetOperationIntentClient(_execute);
+  @override
+  late final DnsDiagnosticsClientPort? dnsDiagnosticsClient =
+      ControlV1DnsDiagnosticsClient(_execute, nowMs: _nowMs);
+  @override
+  late final TargetVerificationClientPort? targetVerificationClient =
+      ControlV1TargetVerificationClient(_execute, nowMs: _nowMs);
+  @override
+  late final TargetEvidenceClientPort? targetEvidenceClient =
+      ControlV1TargetEvidenceClient(_execute,
+          prepareClearHandle: (fingerprint) => NetPilotMutationHandle(
+              _newMutationRef(
+                  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+                  fingerprint)));
+  @override
+  late final DailyUseClientPort? dailyUse = ControlV1DailyUseClient(_execute,
+      nowMs: _nowMs,
+      supportsOperation: (operation) async =>
+          (await _ensureNegotiated()).capabilities[operation]?.enabled == true);
   NetPilotControlV1Client({
     required ControlV1HostBinding hostBinding,
     String clientName = 'netpilot-flutter',
@@ -758,6 +859,8 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     Duration activityRequestPollInterval = const Duration(seconds: 1),
     int activityRequestMaxQueries = controlV1ActivityRequestDefaultMaxQueries,
     int profileFileMaxQueries = controlV1ProfileFileDefaultMaxQueries,
+    int diagnosticsExportMaxQueries =
+        controlV1DiagnosticsExportDefaultMaxQueries,
     int profileCatalogPageSize = ProfileCatalogLoader.defaultPageSize,
   })  : _exchange = hostBinding.exchange,
         _platform = hostBinding.platform,
@@ -775,6 +878,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         _activityRequestPollInterval = activityRequestPollInterval,
         _activityRequestMaxQueries = activityRequestMaxQueries,
         _profileFileMaxQueries = profileFileMaxQueries,
+        _diagnosticsExportMaxQueries = diagnosticsExportMaxQueries,
         _profileCatalogPageSize = profileCatalogPageSize {
     final pollWindowMs =
         activityRequestPollInterval.inMilliseconds * activityRequestMaxQueries;
@@ -791,6 +895,16 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         profileFileMaxQueries > controlV1ProfileFileHardMaxQueries ||
         profileFilePollWindowMs > controlV1ProfileFileMaxTtlMs) {
       throw ArgumentError('profile file polling policy is outside its bounds');
+    }
+    final diagnosticsExportPollWindowMs =
+        activityRequestPollInterval.inMilliseconds *
+            diagnosticsExportMaxQueries;
+    if (diagnosticsExportMaxQueries <= 0 ||
+        diagnosticsExportMaxQueries >
+            controlV1DiagnosticsExportHardMaxQueries ||
+        diagnosticsExportPollWindowMs > controlV1DiagnosticsExportMaxTtlMs) {
+      throw ArgumentError(
+          'diagnostics export polling policy is outside its bounds');
     }
     if (profileCatalogPageSize <= 0 ||
         profileCatalogPageSize > ProfileCatalogLoader.defaultPageSize) {
@@ -855,6 +969,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   final Duration _activityRequestPollInterval;
   final int _activityRequestMaxQueries;
   final int _profileFileMaxQueries;
+  final int _diagnosticsExportMaxQueries;
   final int _profileCatalogPageSize;
   final Random _random = Random.secure();
   final LinkedHashSet<String> _recentRequestIds = LinkedHashSet<String>();
@@ -864,6 +979,9 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   ].join();
   int _requestSequence = 0;
   Future<_NegotiatedControlV1>? _negotiation;
+  bool _androidConnectionOwnerRulesAvailable = false;
+  bool get androidConnectionOwnerRulesAvailable =>
+      _androidConnectionOwnerRulesAvailable;
   late final ControlV1ActivityRequestAdapter _activityRequests =
       ControlV1ActivityRequestAdapter(
     clock: _nowMs,
@@ -901,9 +1019,16 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
     _validateLanguageTag(languageTag);
+    if (profileIntroductionSha256 != null &&
+        !validProfileIntroductionSha256(profileIntroductionSha256)) {
+      throw const NetPilotControlV1Exception(
+        'profile introduction checkpoint must be empty or a SHA-256 digest',
+      );
+    }
     _validateNonNegativeInt64(expectedGeneration, 'preference generation');
     _validateHostVersionInput(expectedHostStateVersion);
     final execution = await _executeHostMutation(
@@ -915,6 +1040,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
           expectedHostStateVersion:
               _hostStateVersionProto(expectedHostStateVersion),
           quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
+          profileIntroductionSha256: profileIntroductionSha256,
         ),
       ),
       control.ExecuteResponse_Result.updateUiPreferences,
@@ -943,7 +1069,10 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         (preferences.language != languageTag ||
             quickSettingsHintAcknowledged != null &&
                 preferences.quickSettingsHintAcknowledged !=
-                    quickSettingsHintAcknowledged)) {
+                    quickSettingsHintAcknowledged ||
+            profileIntroductionSha256 != null &&
+                preferences.profileIntroductionSha256 !=
+                    profileIntroductionSha256)) {
       throw const NetPilotControlV1Exception(
         'update UI preferences response did not apply the typed patch',
       );
@@ -1020,12 +1149,21 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   Future<HostTunnelCommandCommit> startTunnel(
     String profileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,
   }) async {
     _validateProfileId(profileId);
     _validateHostVersionInput(expectedHostStateVersion);
+    if (expectedRoutingPolicySha256 != null &&
+        expectedRoutingPolicySha256.isNotEmpty &&
+        !_payloadFingerprintPattern.hasMatch(expectedRoutingPolicySha256)) {
+      throw const NetPilotControlV1Exception(
+        'StartTunnel routing-policy expectation is invalid',
+        code: common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+      );
+    }
     final expectedTarget = _expectedTunnelTarget(expectedTunnel);
     final execution = await _executeHostMutation(
       common.Operation.OPERATION_START_TUNNEL,
@@ -1033,6 +1171,10 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         startTunnel: reads.StartTunnelRequest(
           profileId: profileId,
           smartRouting: smartRouting,
+          expectedRoutingPolicySha256:
+              expectedRoutingPolicySha256?.isEmpty == true
+                  ? null
+                  : expectedRoutingPolicySha256,
           expectedTunnel: _tunnelExpectationProto(expectedTunnel),
           expectedHostStateVersion:
               _hostStateVersionProto(expectedHostStateVersion),
@@ -1297,6 +1439,27 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   @override
   Future<NotificationPermissionView> ensureNotificationPermission() async {
     final begin = _activityRequests.beginEnsureNotificationPermission();
+    // Apply the broker's lifetime to elapsed time, including queue and
+    // transport delays, in addition to the existing query count limit.
+    final lifetime = Duration(
+      milliseconds: begin.handle.expiresUnixMs - begin.handle.createdUnixMs,
+    );
+    var expired = false;
+    return _awaitNotificationPermission(begin, isExpired: () => expired)
+        .timeout(
+      lifetime,
+      onTimeout: () {
+        expired = true;
+        throw const NotificationPermissionRequestTimedOut();
+      },
+    );
+  }
+
+  Future<NotificationPermissionView> _awaitNotificationPermission(
+    ControlV1ActivityRequestBegin<reads.EnsureNotificationPermissionRequest>
+        begin, {
+    required bool Function() isExpired,
+  }) async {
     var result = _activityRequests.parseEnsureNotificationPermissionResponse(
       (await _execute(
         common.Operation.OPERATION_ENSURE_NOTIFICATION_PERMISSION,
@@ -1312,6 +1475,9 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     );
     while (polling.canQuery) {
       await _activityRequestDelay(_activityRequestPollInterval);
+      if (isExpired()) {
+        throw const NotificationPermissionRequestTimedOut();
+      }
       result = _activityRequests.parseEnsureNotificationPermissionResponse(
         (await _execute(
           common.Operation.OPERATION_ENSURE_NOTIFICATION_PERMISSION,
@@ -1326,20 +1492,20 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
       );
       polling = polling.afterQuery(result);
     }
-    if (polling.exhausted) {
-      throw const NetPilotControlV1Exception(
-        'notification permission request exceeded its bounded query budget',
-        retryable: true,
-      );
-    }
     final terminal = polling.last;
+    if (polling.exhausted ||
+        terminal.receipt.state == ControlV1ActivityRequestState.expired) {
+      throw const NotificationPermissionRequestTimedOut();
+    }
     if (terminal.receipt.state == ControlV1ActivityRequestState.completed &&
         terminal.permission != null) {
       return terminal.permission!.toNotificationPermissionView();
     }
+    if (terminal.receipt.state == ControlV1ActivityRequestState.cancelled) {
+      throw const NotificationPermissionRequestCancelled();
+    }
     throw _activityRequestTerminalException(
       terminal.receipt,
-      cancellationReason: terminal.cancellationReason,
       operation: 'notification permission request',
     );
   }
@@ -1454,7 +1620,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
       }
       var queries = 0;
       while (!progress.last.receipt.isTerminal &&
-          queries < _activityRequestMaxQueries) {
+          queries < _diagnosticsExportMaxQueries) {
         await _activityRequestDelay(_activityRequestPollInterval);
         result = _diagnosticsExports.parseResponse(
           (await _execute(
@@ -1473,7 +1639,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
       if (!progress.last.receipt.isTerminal) {
         throw const NetPilotControlV1Exception(
           'diagnostics export exceeded its bounded query budget',
-          retryable: true,
+          retryable: false,
         );
       }
       final terminal = progress.last;
@@ -1498,6 +1664,17 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         );
       }
       throw _diagnosticsExportTerminalException(terminal.receipt);
+    } on NetPilotDiagnosticsExportException {
+      rethrow;
+    } on NetPilotControlV1Exception catch (error) {
+      // Preserve OP210 context and structured failure metadata. A missing receipt or
+      // transport failure never starts a replacement export automatically.
+      throw NetPilotDiagnosticsExportException.fromControl(error);
+    } catch (error) {
+      throw NetPilotDiagnosticsExportException(
+        reason: DiagnosticsExportFailureReason.outcomeUnknown,
+        message: error.toString(),
+      );
     } finally {
       begin.releaseSensitiveBytes();
     }
@@ -1569,6 +1746,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         code: error.code,
         origin: error.origin,
         retryable: error.retryable,
+        activityRequestBrokerCode: error.metadata['broker_code'],
         fieldViolations: {
           for (final violation in error.fieldViolations)
             violation.field_1: violation.description,
@@ -1584,24 +1762,33 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     );
   }
 
-  NetPilotControlV1Exception _diagnosticsExportTerminalException(
+  NetPilotDiagnosticsExportException _diagnosticsExportTerminalException(
     ControlV1DiagnosticsExportReceiptView receipt,
   ) {
     final error = receipt.terminalError;
     if (error != null) {
-      return NetPilotControlV1Exception.withFieldViolations(
-        error.message,
-        code: error.code,
-        origin: error.origin,
-        retryable: error.retryable,
-        fieldViolations: {
-          for (final violation in error.fieldViolations)
-            violation.field_1: violation.description,
-        },
+      return NetPilotDiagnosticsExportException.fromControl(
+        NetPilotControlV1Exception.withFieldViolations(
+          error.message,
+          code: error.code,
+          origin: error.origin,
+          retryable: error.retryable,
+          activityRequestBrokerCode: error.metadata['broker_code'],
+          fieldViolations: {
+            for (final violation in error.fieldViolations)
+              violation.field_1: violation.description,
+          },
+        ),
       );
     }
-    return NetPilotControlV1Exception(
-      'diagnostics export ended as ${receipt.state.name}',
+    return NetPilotDiagnosticsExportException(
+      reason: receipt.state == ControlV1ActivityRequestState.expired
+          ? DiagnosticsExportFailureReason.expired
+          : DiagnosticsExportFailureReason.outcomeUnknown,
+      message: 'diagnostics export ended as ${receipt.state.name}',
+      code: receipt.state == ControlV1ActivityRequestState.expired
+          ? common.ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED
+          : null,
     );
   }
 
@@ -2622,9 +2809,17 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         ? reads.UpsertRuleOverlayRequest(
             profileId: profileId,
             create_2: command,
+            expectedConfigurationRevision:
+                draft.expectedConfigurationRevision.isEmpty
+                    ? null
+                    : draft.expectedConfigurationRevision,
           )
         : reads.UpsertRuleOverlayRequest(
             profileId: profileId,
+            expectedConfigurationRevision:
+                draft.expectedConfigurationRevision.isEmpty
+                    ? null
+                    : draft.expectedConfigurationRevision,
             update: reads.UpdateRuleOverlayCommand(
               ruleId: draft.id,
               rule: command,
@@ -3205,10 +3400,10 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     final contentBytes = Uint8List.fromList(utf8.encode(content));
     if (content.trim().isEmpty ||
         contentBytes.isEmpty ||
-        contentBytes.length > _profileContentMaxBytes) {
+        contentBytes.length > _profileTransferMaxBytes) {
       contentBytes.fillRange(0, contentBytes.length, 0);
       throw const NetPilotControlV1Exception(
-        'profile content is outside the 1 MiB staging bound',
+        'profile content is outside the 4 MiB staging bound',
       );
     }
     final createdUnixMs = _nowMs();
@@ -3599,6 +3794,8 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         'query mutation response does not match the requested mutation',
       );
     }
+    validateTemporaryTargetQuery(query);
+    validatePersistentRepairQuery(query);
     final status = _mutationStatus(query.receipt);
     final rejected =
         status.state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL;
@@ -4392,16 +4589,26 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     final savesProfile = operation == common.Operation.OPERATION_SAVE_PROFILE;
     final previewsProfile =
         operation == common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT;
+    final updatesProfile =
+        operation == common.Operation.OPERATION_APPLY_PROFILE_UPDATE;
+    final previewsUpdate =
+        operation == common.Operation.OPERATION_PREVIEW_PROFILE_UPDATE;
     final hasProfileContentLease = profileContentLease != null;
-    final validProfileContentLeaseUse = importsProfile
-        ? hasProfileContentLease
-        : savesProfile
-            ? resumeHandle == null
-                ? hasProfileContentLease
-                : !hasProfileContentLease
-            : previewsProfile
-                ? hasProfileContentLease
-                : !hasProfileContentLease;
+    final updateHasContent = updatesProfile
+        ? execute.applyProfileUpdate.command.hasContentDescriptor()
+        : previewsUpdate &&
+            execute.previewProfileUpdate.command.hasContentDescriptor();
+    final validProfileContentLeaseUse = updatesProfile || previewsUpdate
+        ? (resumeHandle == null && updateHasContent) == hasProfileContentLease
+        : importsProfile
+            ? hasProfileContentLease
+            : savesProfile
+                ? resumeHandle == null
+                    ? hasProfileContentLease
+                    : !hasProfileContentLease
+                : previewsProfile
+                    ? hasProfileContentLease
+                    : !hasProfileContentLease;
     if (!validProfileContentLeaseUse) {
       throw const NetPilotControlV1Exception(
         'profile content lease does not match the typed operation',
@@ -4543,7 +4750,15 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     required _MutationTransmission transmission,
   }) async {
     NetPilotControlV1Exception? firstFailure;
-    for (var attempt = 0; attempt < 2; attempt += 1) {
+    // Scoped cache tasks persist their exact intent first. After an uncertain
+    // first send only Query may recover it; never replay a mutation transport.
+    final attempts = isEnhancementCacheMutation(execute) ||
+            execute.hasSetRuntimeTargetTransferPaused() ||
+            execute.hasConfirmEnhancementGrant() ||
+            execute.hasRevokeEnhancementGrant()
+        ? 1
+        : 2;
+    for (var attempt = 0; attempt < attempts; attempt += 1) {
       try {
         final response = await negotiated.executionGate.run(() {
           final request = _envelope(
@@ -4626,7 +4841,12 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
 
   Future<_NegotiatedControlV1> _negotiateWithFailureReset() async {
     try {
-      return await _negotiate();
+      final negotiated = await _negotiate();
+      final capability = negotiated.tunnelArtifactHostExecutionCapability;
+      _androidConnectionOwnerRulesAvailable = capability.ownerRuleResolution ==
+          common.TunnelArtifactOwnerRuleResolution
+              .TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_PROCESS_AND_UID;
+      return negotiated;
     } catch (_) {
       _negotiation = null;
       rethrow;
@@ -4765,14 +4985,16 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
               capability.maxResponseBytes > 0 &&
               capability.maxResponseBytes <= limits.maxResponseBytes
           : capability.maxRequestBytes == 0 && capability.maxResponseBytes == 0;
-      if (capability.owner !=
-              common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST ||
+      final expectedOwner = operation.value >= 100 && operation.value < 200
+          ? common.OperationOwner.OPERATION_OWNER_CORE
+          : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST;
+      if (capability.owner != expectedOwner ||
           capability.cancellable ||
           capability.mutationRefRequired !=
-              _hostMutationOperations.contains(operation) ||
+              _durableMutationOperations.contains(operation) ||
           !enabledLimitsValid) {
         throw NetPilotControlV1Exception(
-          'optional Host capability is untruthful: ${operation.name}',
+          'optional capability is untruthful: ${operation.name}',
         );
       }
     }
@@ -4898,12 +5120,38 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   }
 
   String _mutationPayloadFingerprint(control.ExecuteRequest execute) {
+    if (execute.hasSetRuntimeTargetTransferPaused()) {
+      return targetTransferControlFingerprint(execute);
+    }
+    if (isEnhancementCacheMutation(execute)) {
+      return enhancementCacheMutationFingerprint(execute);
+    }
+    if (execute.hasConfirmEnhancementGrant() ||
+        execute.hasRevokeEnhancementGrant()) {
+      return enhancementGrantMutationFingerprint(execute);
+    }
+    if (execute.hasDeleteProfileRepairInput()) {
+      return profileRepairInputDeletionFingerprint(
+          execute.deleteProfileRepairInput);
+    }
+    if (isPersistentRepairMutation(execute)) {
+      return persistentRepairMutationFingerprint(execute);
+    }
+    if (isTemporaryTargetMutation(execute)) {
+      return temporaryTargetMutationFingerprint(execute);
+    }
     final message = switch (execute.whichOperation()) {
       control.ExecuteRequest_Operation.saveProfile => execute.saveProfile,
       control.ExecuteRequest_Operation.activateProfile =>
         execute.activateProfile,
       control.ExecuteRequest_Operation.renameProfile => execute.renameProfile,
       control.ExecuteRequest_Operation.deleteProfile => execute.deleteProfile,
+      control.ExecuteRequest_Operation.applyProfileUpdate =>
+        execute.applyProfileUpdate,
+      control.ExecuteRequest_Operation.updateProfileSubscription =>
+        execute.updateProfileSubscription,
+      control.ExecuteRequest_Operation.updateAppVpnScope =>
+        execute.updateAppVpnScope,
       control.ExecuteRequest_Operation.upsertRuntimePolicy =>
         execute.upsertRuntimePolicy,
       control.ExecuteRequest_Operation.upsertRuleOverlay =>
@@ -4914,6 +5162,8 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         execute.clearDecisionCache,
       control.ExecuteRequest_Operation.restoreDecisionCache =>
         execute.restoreDecisionCache,
+      control.ExecuteRequest_Operation.clearRuntimeTargetEvidence =>
+        execute.clearRuntimeTargetEvidence,
       control.ExecuteRequest_Operation.clearRuntimeDiagnostics =>
         execute.clearRuntimeDiagnostics,
       control.ExecuteRequest_Operation.updateUiPreferences =>
@@ -4942,6 +5192,13 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     final fields = message.info_.fieldInfo.values;
     for (final field in fields) {
       final value = message.getField(field.tagNumber);
+      // Field 5 is an optional Start fence. Empty retains the original
+      // canonical payload even when an empty scalar was explicitly set.
+      if (message is reads.StartTunnelRequest &&
+          field.tagNumber == 5 &&
+          value == '') {
+        continue;
+      }
       if (field.isRepeated) {
         final values = value as List;
         if (values.isNotEmpty) {
@@ -5002,66 +5259,23 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     );
   }
 
-  String _goJsonString(String value) {
-    final encoded = StringBuffer('"');
-    var index = 0;
-    while (index < value.length) {
-      final code = value.codeUnitAt(index);
-      switch (code) {
-        case 0x22:
-          encoded.write(r'\"');
-        case 0x5c:
-          encoded.write(r'\\');
-        case 0x08:
-          encoded.write(r'\b');
-        case 0x0c:
-          encoded.write(r'\f');
-        case 0x0a:
-          encoded.write(r'\n');
-        case 0x0d:
-          encoded.write(r'\r');
-        case 0x09:
-          encoded.write(r'\t');
-        case 0x3c:
-          encoded.write(r'\u003c');
-        case 0x3e:
-          encoded.write(r'\u003e');
-        case 0x26:
-          encoded.write(r'\u0026');
-        case 0x2028:
-          encoded.write(r'\u2028');
-        case 0x2029:
-          encoded.write(r'\u2029');
-        default:
-          if (code < 0x20) {
-            encoded.write('\\u00${code.toRadixString(16).padLeft(2, '0')}');
-          } else if (code >= 0xd800 && code <= 0xdbff) {
-            final low =
-                index + 1 < value.length ? value.codeUnitAt(index + 1) : -1;
-            if (low >= 0xdc00 && low <= 0xdfff) {
-              encoded.writeCharCode(code);
-              encoded.writeCharCode(low);
-              index += 1;
-            } else {
-              encoded.writeCharCode(0xfffd);
-            }
-          } else if (code >= 0xdc00 && code <= 0xdfff) {
-            encoded.writeCharCode(0xfffd);
-          } else {
-            encoded.writeCharCode(code);
-          }
-      }
-      index += 1;
-    }
-    encoded.write('"');
-    return encoded.toString();
-  }
+  String _goJsonString(String value) => goControlV1JsonString(value);
 
   common.MutationReceipt _mutationReceipt(
     control.ExecuteResponse response,
     control.ExecuteResponse_Result result,
   ) {
     switch (result) {
+      case control.ExecuteResponse_Result.setRuntimeTargetTransferPaused:
+        return response.setRuntimeTargetTransferPaused.mutation;
+      case control.ExecuteResponse_Result.clearRuntimeEnhancementTargetCache:
+        return response.clearRuntimeEnhancementTargetCache.mutation;
+      case control.ExecuteResponse_Result.restoreRuntimeEnhancementTargetCache:
+        return response.restoreRuntimeEnhancementTargetCache.mutation;
+      case control.ExecuteResponse_Result.confirmEnhancementGrant:
+        return response.confirmEnhancementGrant.mutation;
+      case control.ExecuteResponse_Result.revokeEnhancementGrant:
+        return response.revokeEnhancementGrant.mutation;
       case control.ExecuteResponse_Result.saveProfile:
         return response.saveProfile.mutation;
       case control.ExecuteResponse_Result.activateProfile:
@@ -5070,6 +5284,14 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         return response.renameProfile.mutation;
       case control.ExecuteResponse_Result.deleteProfile:
         return response.deleteProfile.mutation;
+      case control.ExecuteResponse_Result.applyProfileUpdate:
+        return response.applyProfileUpdate.mutation;
+      case control.ExecuteResponse_Result.deleteProfileRepairInput:
+        return response.deleteProfileRepairInput.mutation;
+      case control.ExecuteResponse_Result.updateProfileSubscription:
+        return response.updateProfileSubscription.mutation;
+      case control.ExecuteResponse_Result.updateAppVpnScope:
+        return response.updateAppVpnScope.mutation;
       case control.ExecuteResponse_Result.upsertRuntimePolicy:
         return response.upsertRuntimePolicy.mutation;
       case control.ExecuteResponse_Result.upsertRuleOverlay:
@@ -5080,6 +5302,18 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         return response.clearDecisionCache.mutation;
       case control.ExecuteResponse_Result.restoreDecisionCache:
         return response.restoreDecisionCache.mutation;
+      case control.ExecuteResponse_Result.applyRuntimePersistentRepair:
+        return response.applyRuntimePersistentRepair.mutation;
+      case control.ExecuteResponse_Result.revokeRuntimePersistentRepair:
+        return response.revokeRuntimePersistentRepair.mutation;
+      case control.ExecuteResponse_Result.setRuntimePersistentRepairEnabled:
+        return response.setRuntimePersistentRepairEnabled.mutation;
+      case control.ExecuteResponse_Result.applyRuntimeTemporaryTargetRoute:
+        return response.applyRuntimeTemporaryTargetRoute.mutation;
+      case control.ExecuteResponse_Result.revokeRuntimeTemporaryTargetRoute:
+        return response.revokeRuntimeTemporaryTargetRoute.mutation;
+      case control.ExecuteResponse_Result.clearRuntimeTargetEvidence:
+        return response.clearRuntimeTargetEvidence.mutation;
       case control.ExecuteResponse_Result.clearRuntimeDiagnostics:
         return response.clearRuntimeDiagnostics.mutation;
       default:
@@ -5338,7 +5572,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     ProfileContentDescriptorView descriptor,
   ) {
     if (descriptor.contentSizeBytes <= 0 ||
-        descriptor.contentSizeBytes > _profileContentMaxBytes ||
+        descriptor.contentSizeBytes > _profileTransferMaxBytes ||
         !_profileContentSha256Pattern.hasMatch(descriptor.contentSha256)) {
       throw const NetPilotControlV1Exception(
         'profile content descriptor is invalid',
@@ -5450,18 +5684,31 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
         generation: Int64(owner.catalogStateVersion.generation),
       ),
       catalogActiveProfileId: owner.catalogActiveProfileId,
+      // ProfileSummary has implicit proto3 scalar presence. Dart retains a
+      // setter's false/zero/empty value in hasField(), unlike Go and Android;
+      // omit those defaults so the owner fingerprint agrees across hosts.
       summary: reads.ProfileSummary(
         id: owner.summary.id,
         sourceName: owner.summary.sourceName,
         engine: owner.summary.engine,
-        configHash: owner.summary.configHash,
-        importedUnixSeconds: Int64(owner.summary.importedAt),
-        updatedUnixSeconds: Int64(owner.summary.updatedAt),
-        nodeCount: owner.summary.nodeCount,
-        proxyGroupCount: owner.summary.proxyGroupCount,
-        ruleCount: owner.summary.ruleCount,
-        warningCount: owner.summary.warningCount,
-        active: owner.summary.active,
+        configHash:
+            owner.summary.configHash.isEmpty ? null : owner.summary.configHash,
+        importedUnixSeconds: owner.summary.importedAt == 0
+            ? null
+            : Int64(owner.summary.importedAt),
+        updatedUnixSeconds: owner.summary.updatedAt == 0
+            ? null
+            : Int64(owner.summary.updatedAt),
+        nodeCount:
+            owner.summary.nodeCount == 0 ? null : owner.summary.nodeCount,
+        proxyGroupCount: owner.summary.proxyGroupCount == 0
+            ? null
+            : owner.summary.proxyGroupCount,
+        ruleCount:
+            owner.summary.ruleCount == 0 ? null : owner.summary.ruleCount,
+        warningCount:
+            owner.summary.warningCount == 0 ? null : owner.summary.warningCount,
+        active: owner.summary.active ? true : null,
         contentSizeBytes: Int64(owner.summary.contentSizeBytes),
         contentSha256: owner.summary.contentSha256,
       ),
@@ -5745,6 +5992,7 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
             code: error.code,
             origin: error.origin,
             retryable: error.retryable,
+            activityRequestBrokerCode: error.metadata['broker_code'],
             fieldViolations: {
               for (final violation in error.fieldViolations)
                 violation.field_1: violation.description,
@@ -5821,8 +6069,9 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   static const _runtimeObservationLimit = 200;
   static const _runtimeMetricSampleLimit = 200;
   static const _runtimeChangeHistoryLimit = 50;
-  static const _runtimeCommandPathLimit = 256;
+  static const _runtimeCommandPathLimit = runtimePolicyPathLimit;
   static const _profileContentMaxBytes = 1024 * 1024;
+  static const _profileTransferMaxBytes = 4 * 1024 * 1024;
   static const _profileContentChunkMaxBytes = 48 * 1024;
   static const _profileContentLeaseTokenMaxBytes = 256;
   static const _profileContentLeaseLifetimeMs = 10 * 60 * 1000;
@@ -5835,6 +6084,13 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
   static final _payloadFingerprintPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
   static final _profileContentSha256Pattern = RegExp(r'^sha256:[0-9a-f]{64}$');
   static const _coreMutationOperations = <common.Operation>{
+    common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+    common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+    common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+    common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+    common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+    common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+    common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
     common.Operation.OPERATION_SAVE_PROFILE,
     common.Operation.OPERATION_ACTIVATE_PROFILE,
     common.Operation.OPERATION_RENAME_PROFILE,
@@ -5845,6 +6101,14 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     common.Operation.OPERATION_CLEAR_DECISION_CACHE,
     common.Operation.OPERATION_RESTORE_DECISION_CACHE,
     common.Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+    common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+    common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+    common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+    common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+    common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+    common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
     common.Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
   };
   static const _hostMutationOperations = <common.Operation>{
@@ -5870,6 +6134,12 @@ class NetPilotControlV1Client implements NetPilotControlV1ClientPort {
     common.Operation.OPERATION_LIST_BUILT_IN_POLICIES,
     common.Operation.OPERATION_GET_RUNTIME_CONFIG,
     common.Operation.OPERATION_LIST_RUNTIME_OBSERVATIONS,
+    common.Operation.OPERATION_READ_RUNTIME_TARGET_EVIDENCE,
+    common.Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS,
+    common.Operation.OPERATION_READ_ENHANCEMENT_GRANTS,
+    common.Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
+    common.Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+    common.Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
     common.Operation.OPERATION_LIST_RUNTIME_METRIC_SAMPLES,
     common.Operation.OPERATION_LIST_RUNTIME_CHANGES,
     common.Operation.OPERATION_QUERY_MUTATION,

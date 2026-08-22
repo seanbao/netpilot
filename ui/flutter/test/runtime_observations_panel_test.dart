@@ -1,7 +1,8 @@
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/runtime_observations_panel.dart';
@@ -161,6 +162,173 @@ void main() {
     );
   });
 
+  testWidgets(
+      'RuntimeObservationsPanel keeps complete independent connections visible without joint health',
+      (tester) async {
+    CoreStateVersionView version(int generation) => CoreStateVersionView(
+          lineage: 's1:11111111111111111111111111111111',
+          generation: generation,
+        );
+    final owner = RuntimeEvidenceOwner(
+      profileId: 'profile-1',
+      session: TunnelSessionCursorView(
+        opaqueId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        generation: 7,
+        revision: 1,
+        updatedAt: 7,
+      ),
+      artifact: TunnelArtifactIdentityView(
+        configSha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        sourceStateVersion: version(7),
+        smartRouting: true,
+      ),
+    );
+    final provenance = RuntimeEvidenceProvenanceView(
+      profileId: owner.profileId,
+      tunnelSession: owner.session,
+      tunnelArtifact: owner.artifact,
+      producerOpaqueId: 'rm1:dddddddddddddddddddddddddddddddd',
+      producerGeneration: 1,
+      producerKind: 'connection_monitor',
+    );
+    final config = _runtimeConfig(
+      profileId: owner.profileId,
+      stateVersion: version(104),
+      observations: [
+        RuntimeObservationView(
+          id: 'independent-connection',
+          profileId: owner.profileId,
+          state: 'closed',
+          network: 'tcp',
+          host: 'complete-connection.example',
+          destination: '203.0.113.1:443',
+          rule: 'MATCH',
+          outbound: 'DIRECT',
+          outboundType: 'direct',
+          chain: const ['DIRECT'],
+          uploadBytes: 128,
+          downloadBytes: 512,
+          createdAt: 104,
+          observedAt: 105,
+          closedAt: 105,
+          suspect: false,
+          reason: '',
+          provenance: provenance,
+        ),
+      ],
+      metricSamples: [
+        MetricSampleView(
+          id: 'independent-sample',
+          profileId: owner.profileId,
+          matchKind: 'DOMAIN',
+          matchValue: 'sample.example',
+          path: _path(type: 'direct', name: ''),
+          success: true,
+          latencyMs: 50,
+          throughputBps: 4096,
+          transferBytes: 8192,
+          failureReason: '',
+          recordedAt: 106,
+          provenance: provenance,
+        ),
+      ],
+      observationCoverage: RuntimeObservationCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 1,
+        sourceTotal: 1,
+        matchedRetainedTotal: 1,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: version(105),
+        snapshotId: 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 105000,
+        pageCount: 1,
+      ),
+      metricSampleCoverage: RuntimeMetricSampleCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 1,
+        sourceTotal: 1,
+        matchedRetainedTotal: 1,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: version(106),
+        snapshotId: 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 106000,
+        pageCount: 1,
+      ),
+    );
+    final status = TunnelStatusView(
+      lifecycle: TunnelLifecycleView(
+        state: TunnelLifecycleStateView.running,
+        session: TunnelSessionIdentityView.session(owner.session),
+        profileId: owner.profileId,
+        artifactApply: TunnelArtifactApplyView.checked(
+          state: TunnelArtifactApplyStateView.applied,
+          targetCoreStateVersion: owner.artifact.sourceStateVersion,
+          appliedCoreStateVersion: owner.artifact.sourceStateVersion,
+          desiredArtifact: owner.artifact,
+          appliedArtifact: owner.artifact,
+        ),
+      ),
+      runtime: const TunnelRuntimeView(
+        transition: TunnelTransitionView(phase: TunnelTransitionPhaseView.idle),
+      ),
+    );
+    final scope = scopeRuntimeEvidenceToCurrentTunnelSession(
+      config: config,
+      tunnelStatus: status,
+    );
+
+    expect(scope.hasExactSessionReference, isTrue);
+    expect(scope.observationCoverage.exactOwnerRetainedWindowComplete, isTrue);
+    expect(scope.metricSampleCoverage.exactOwnerRetainedWindowComplete, isTrue);
+    expect(scope.hasIndependentCoreSnapshots, isTrue);
+    expect(scope.canConcludeHealthy, isFalse);
+    expect(scope.healthConclusionReason,
+        'insufficient_independent_core_snapshots');
+    expect(scope.config.observationCoverage, same(config.observationCoverage));
+    expect(
+        scope.config.metricSampleCoverage, same(config.metricSampleCoverage));
+
+    for (final language in [AppLanguage.zh, AppLanguage.en]) {
+      await tester.pumpWidget(
+        _wrap(
+          RuntimeObservationsPanel(
+            config: scope.config,
+            evidenceScope: scope,
+            smartRouting: true,
+            pathProbeResult: null,
+            refreshedAt: null,
+            refreshInProgress: false,
+            onRefresh: () {},
+            onClear: () {},
+            onReviewAndAddRule: (_) {},
+            onReviewAndEditRule: (_) {},
+            onClearCacheEntry: (_) {},
+          ),
+          language: language,
+        ),
+      );
+
+      expect(find.text('complete-connection.example'), findsOneWidget);
+      expect(_runtimeObservationSemanticsFinder(), findsOneWidget);
+      expect(
+        find.text(language == AppLanguage.zh
+            ? '当前连接已完整读取：1 条连接记录、1 条测试样本。'
+            : 'Current connection fully loaded: 1 connection records and 1 test samples.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(language == AppLanguage.zh
+            ? '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。'
+            : 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.'),
+        findsOneWidget,
+      );
+    }
+  });
+
   testWidgets('RuntimeObservationsPanel keeps filter visible without data',
       (tester) async {
     var refreshCount = 0;
@@ -200,6 +368,191 @@ void main() {
     await tester.tap(find.byTooltip('清除诊断数据'));
     expect(refreshCount, 1);
     expect(clearCount, 1);
+  });
+
+  testWidgets(
+      'connection rows keep a compact summary and disclose full evidence before rule review',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const t = AppStrings(AppLanguage.zh);
+    RuleOverlayDraft? reviewedDraft;
+    await tester.pumpWidget(_wrap(
+      RuntimeObservationsPanel(
+        config: _runtimeConfig(observations: [
+          _observation(
+            id: 'compact-connection',
+            host: 'compact.example.com',
+            network: 'tcp',
+            outbound: 'Proxy',
+            rule: 'DOMAIN,compact.example.com',
+            chain: ['Proxy', 'node-a'],
+            suspect: true,
+            reason: 'closed without downstream traffic',
+            observedAt: 30,
+          ),
+        ]),
+        smartRouting: true,
+        pathProbeResult: null,
+        refreshedAt: null,
+        refreshInProgress: false,
+        onRefresh: () {},
+        onClear: () {},
+        onReviewAndAddRule: (draft) => reviewedDraft = draft,
+        onReviewAndEditRule: (_) {},
+        onClearCacheEntry: (_) {},
+      ),
+      theme: NetPilotTheme.data(),
+    ));
+
+    final row = _runtimeObservationSemanticsFinder();
+    final tile = find.byKey(const ValueKey<String>('compact-connection'));
+    final detailsRegion = _runtimeObservationDetailsFinder(tester, row);
+    expect(row, findsOneWidget);
+    expect(tile, findsOneWidget);
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(tile).height, lessThanOrEqualTo(120));
+    final summary = tester.getSemantics(row).getSemanticsData();
+    expect(summary.hasAction(SemanticsAction.tap), isTrue);
+    expect(summary.flagsCollection.isExpanded, Tristate.isFalse);
+    expect(
+        summary.label,
+        allOf(contains('compact.example.com'), contains('TCP'),
+            contains('Proxy')));
+    expect(
+        summary.label,
+        allOf(contains('${t.uploadTraffic} 512 B'),
+            contains('${t.downloadTraffic} 0 B')));
+    expect(summary.label, isNot(contains('匹配规则:')));
+    expect(detailsRegion, findsNothing);
+    expect(
+      find.descendant(
+        of: tile,
+        matching:
+            find.widgetWithText(OutlinedButton, t.createRuleFromObservation),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(reviewedDraft, isNull);
+    expect(
+        tester
+            .getSemantics(row)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue);
+    expect(
+        tester.getSemantics(row).getSemanticsData().flagsCollection.isExpanded,
+        Tristate.isTrue);
+    expect(detailsRegion, findsOneWidget);
+    final fullDetails = tester.widget<SelectableText>(
+      find.descendant(of: detailsRegion, matching: find.byType(SelectableText)),
+    );
+    expect(
+      tester
+          .getSemantics(find.descendant(
+            of: detailsRegion,
+            matching: find.byType(SelectableText),
+          ))
+          .id,
+      isNot(tester.getSemantics(row).id),
+    );
+    expect(
+      fullDetails.data,
+      allOf([
+        contains('${t.runtimeHost}: compact.example.com'),
+        contains('${t.destination}: 203.0.113.30:443'),
+        contains('${t.matchedRule}: DOMAIN,compact.example.com'),
+        contains('${t.outbound}: Proxy'),
+        contains('${t.outboundType}:'),
+        contains('Proxy → node-a'),
+        contains('${t.trafficAssessment}:'),
+        contains('${t.reason}:'),
+        contains('${t.observedAt}:'),
+      ]),
+    );
+    final review = find.descendant(
+      of: detailsRegion,
+      matching:
+          find.widgetWithText(OutlinedButton, t.createRuleFromObservation),
+    );
+    await tester.ensureVisible(review);
+    await tester.tap(review);
+    await tester.pump();
+    expect(reviewedDraft, isNotNull);
+    expect(reviewedDraft!.kind, 'DOMAIN');
+    expect(reviewedDraft!.value, 'compact.example.com');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pump();
+    expect(detailsRegion, findsNothing);
+    expect(
+        tester.getSemantics(row).getSemanticsData().flagsCollection.isExpanded,
+        Tristate.isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('connection rows grow naturally for large accessible text',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(_wrap(
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2),
+          ),
+          child: RuntimeObservationsPanel(
+            config: _runtimeConfig(observations: [
+              _observation(
+                id: 'accessible-connection',
+                host: 'a-long-connection-name.example.com',
+                outbound: 'Proxy with a long descriptive name',
+                network: 'udp',
+                observedAt: 2,
+              ),
+            ]),
+            smartRouting: true,
+            pathProbeResult: null,
+            refreshedAt: null,
+            refreshInProgress: false,
+            onRefresh: () {},
+            onClear: () {},
+            onReviewAndAddRule: (_) {},
+            onReviewAndEditRule: (_) {},
+            onClearCacheEntry: (_) {},
+          ),
+        ),
+      ),
+      language: AppLanguage.en,
+      theme: NetPilotTheme.data(),
+    ));
+
+    final row = _runtimeObservationSemanticsFinder();
+    final tile = find.byKey(const ValueKey<String>('accessible-connection'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(tile).height,
+        greaterThanOrEqualTo(NetPilotLayout.minimumTouchTarget));
+    expect(tester.takeException(), isNull);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final details = tester.widget<SelectableText>(
+      find.descendant(
+        of: _runtimeObservationDetailsFinder(tester, row),
+        matching: find.byType(SelectableText),
+      ),
+    );
+    expect(details.data, contains('Host: a-long-connection-name.example.com'));
+    expect(details.data, contains('Proxy with a long descriptive name'));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -245,12 +598,32 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('上行 128 B · 下行 0 B'), findsOneWidget);
-    expect(find.textContaining('传输协议: TCP'), findsNWidgets(2));
-    expect(find.textContaining('传输协议: UDP'), findsOneWidget);
-    expect(find.textContaining('连接仍在进行，暂未收到下行，不能据此判定失败。'), findsOneWidget);
-    expect(find.textContaining('已列为待核对线索'), findsOneWidget);
-    expect(find.textContaining('UDP 允许单向报文'), findsOneWidget);
+    expect(find.textContaining('↑ 128 B · ↓ 0 B'), findsOneWidget);
+    expect(find.textContaining('传输协议: TCP'), findsNothing);
+    final suspectRow = find.ancestor(
+      of: find.text('failed.example'),
+      matching: _runtimeObservationSemanticsFinder(),
+    );
+    expect(suspectRow, findsOneWidget);
+    expect(
+      find.descendant(
+        of: suspectRow,
+        matching: find.byIcon(Icons.warning_amber_outlined),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('连接仍在进行，暂未收到下行，不能据此判定失败。'), findsNothing);
+    expect(find.textContaining('UDP 允许单向报文'), findsNothing);
+    await _expandConnectionEvidence(tester);
+    expect(find.textContaining('连接仍在进行，暂未收到下行，不能据此判定失败。', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('已列为待核对线索', findRichText: true), findsOneWidget);
+    expect(
+        find.textContaining('UDP 允许单向报文', findRichText: true), findsOneWidget);
+    expect(
+        find.textContaining('传输协议: TCP', findRichText: true), findsNWidgets(2));
+    expect(
+        find.textContaining('传输协议: UDP', findRichText: true), findsOneWidget);
   });
 
   testWidgets(
@@ -347,7 +720,7 @@ void main() {
     );
     expect(
       tester.getSemantics(observationRegions).getSemanticsData().label,
-      allOf(contains(baiduHost), contains('匹配规则: DOMAIN,$googleHost')),
+      allOf(contains(baiduHost), isNot(contains('匹配规则: DOMAIN,$googleHost'))),
     );
     expect(
       find.descendant(of: observationRegions, matching: find.text(baiduHost)),
@@ -379,7 +752,10 @@ void main() {
       matching: _runtimeObservationSemanticsFinder(),
     );
     expect(observationRegions, findsNWidgets(2));
-    expect(find.textContaining('匹配规则: DOMAIN,$googleHost'), findsOneWidget);
+    expect(find.textContaining('匹配规则: DOMAIN,$googleHost'), findsNothing);
+    await _expandConnectionEvidence(tester);
+    expect(find.textContaining('匹配规则: DOMAIN,$googleHost', findRichText: true),
+        findsOneWidget);
     expect(
       find.ancestor(
         of: find.text(googleHost),
@@ -622,6 +998,11 @@ void main() {
       ),
     );
 
+    await tester.ensureVisible(
+        find.text(const AppStrings(AppLanguage.zh).diagnosticProtocolDetails));
+    await tester.tap(
+        find.text(const AppStrings(AppLanguage.zh).diagnosticProtocolDetails));
+    await tester.pumpAndSettle();
     expect(
       find.text(
         '已返回 3/705 条连接。传输协议：TCP 2 条、UDP 1 条、未记录 0 条。'
@@ -816,7 +1197,7 @@ void main() {
 
     expect(find.text('当前显示 17/17 条匹配连接，0/0 条匹配样本。'), findsOneWidget);
     expect(find.text('page-0.example.com'), findsOneWidget);
-    expect(find.byIcon(Icons.expand_more), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, '显示更多（剩余'), findsNothing);
   });
 
   testWidgets(
@@ -912,6 +1293,14 @@ Finder _runtimeObservationSemanticsFinder() => find.byWidgetPredicate(
           ),
     );
 
+Finder _runtimeObservationDetailsFinder(WidgetTester tester, Finder header) {
+  final identifier = tester.widget<Semantics>(header).properties.identifier!;
+  return find.bySemanticsIdentifier(identifier.replaceFirst(
+    runtimeObservationResultSemanticsIdentifier,
+    runtimeObservationDetailsSemanticsIdentifier,
+  ));
+}
+
 Finder _runtimeFilterResultsSemanticsFinder() => find.byWidgetPredicate(
       (widget) =>
           widget is Semantics &&
@@ -920,11 +1309,16 @@ Finder _runtimeFilterResultsSemanticsFinder() => find.byWidgetPredicate(
           ),
     );
 
-Widget _wrap(Widget child) {
+Widget _wrap(
+  Widget child, {
+  AppLanguage language = AppLanguage.zh,
+  ThemeData? theme,
+}) {
   return AppStringsScope(
-    language: AppLanguage.zh,
+    language: language,
     onLanguageChanged: (_) {},
     child: MaterialApp(
+      theme: theme,
       home: Scaffold(
         body: SizedBox(
           width: 900,
@@ -1106,4 +1500,13 @@ PathProbeResultView _pathProbeResult({
 
 PathRefView _path({required String type, required String name}) {
   return PathRefView(type: type, name: name);
+}
+
+Future<void> _expandConnectionEvidence(WidgetTester tester) async {
+  final rows = _runtimeObservationSemanticsFinder();
+  for (var index = 0; index < rows.evaluate().length; index++) {
+    await tester.ensureVisible(rows.at(index));
+    await tester.tap(rows.at(index));
+    await tester.pumpAndSettle();
+  }
 }

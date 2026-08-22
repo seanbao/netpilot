@@ -105,9 +105,28 @@ final class RuntimeSessionScope {
   bool get hasUnscopedRecords =>
       excludedObservationCount > 0 || excludedMetricSampleCount > 0;
 
+  /// Equal Core versions are required for a joint configuration/evidence claim.
+  /// This does not claim an atomic snapshot across Host or native authorities.
+  bool get hasCoherentCoreEvidenceSnapshot =>
+      hasCurrentTunnelOwner &&
+      observationCoverage.isExactOwnerSnapshot &&
+      metricSampleCoverage.isExactOwnerSnapshot &&
+      observationCoverage.owner != null &&
+      observationCoverage.owner == metricSampleCoverage.owner &&
+      observationCoverage.snapshotStateVersion == config.stateVersion &&
+      metricSampleCoverage.snapshotStateVersion == config.stateVersion;
+
+  bool get hasIndependentCoreSnapshots =>
+      hasCurrentTunnelOwner &&
+      observationCoverage.exactOwnerRetainedWindowComplete &&
+      metricSampleCoverage.exactOwnerRetainedWindowComplete &&
+      observationCoverage.owner == metricSampleCoverage.owner &&
+      !hasCoherentCoreEvidenceSnapshot;
+
   /// An empty exact projection is absence of evidence, not healthy evidence.
   bool get canConcludeHealthy =>
       hasExactSessionReference &&
+      hasCoherentCoreEvidenceSnapshot &&
       observationCoverage.supportsHealthyConclusion &&
       metricSampleCoverage.supportsHealthyConclusion;
 
@@ -117,6 +136,9 @@ final class RuntimeSessionScope {
     }
     if (!hasCurrentTunnelOwner) {
       return 'insufficient_without_current_owner';
+    }
+    if (hasIndependentCoreSnapshots) {
+      return 'insufficient_independent_core_snapshots';
     }
     if (!observationCoverage.isExactOwnerSnapshot ||
         !observationCoverage.exactOwnerRetainedWindowComplete) {

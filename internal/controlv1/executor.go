@@ -48,6 +48,27 @@ var contentSHA256Pattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 type Executor struct {
 	Service *appservice.Service
 	Now     func() time.Time
+	// RuntimeCatalogReader is installed only by trusted in-process composition.
+	// No control envelope can supply native catalog bytes or select this port.
+	RuntimeCatalogReader  appservice.RuntimeCatalogReader
+	TemporaryTargetReader appservice.RuntimeTemporaryTargetRouteAuthorityReader
+	// BeforeScopedEnhancementCatalogAdmission flushes in-process native outcomes
+	// before replacing a retained catalog reference. No request selects this
+	// port, supplies outcomes or receives an execution capability.
+	BeforeScopedEnhancementCatalogAdmission func(context.Context, *appservice.Service) error
+	// RefreshScopedEnhancements is a trusted, in-process composition hook. It
+	// runs only after OP133 has validated the actual native catalog and canonical
+	// snapshot. Opaque Core leases never cross the protobuf/JNI boundary, and no
+	// envelope can select this hook or provide its authority.
+	RefreshScopedEnhancements func(context.Context, *appservice.Service, appservice.RuntimeEnhancementExecutionCollectionRequest, appservice.RuntimeRoutePlanSnapshotResult) error
+	// RefreshScopedTemporaryTargets composes actual opaque installation outside
+	// the Core mutex. A committed directive is not an installation receipt; a
+	// failed refresh leaves it pending and never changes its durable outcome.
+	// Only trusted in-process composition can set this hook.
+	RefreshScopedTemporaryTargets func(context.Context, *appservice.Service, string) error
+	// Independently committed persistent repairs use their own actual opaque
+	// native installation. Callback failure never rewrites a durable receipt.
+	RefreshScopedPersistentRepairs func(context.Context, *appservice.Service, string) error
 	// GetProfileDetail is a deterministic test seam for OP130 projection and
 	// transport-limit failures. Production executors leave it nil.
 	GetProfileDetail func(
@@ -122,6 +143,14 @@ func (e *Executor) Execute(ctx context.Context, input []byte) []byte {
 		response, err = e.executeGetProfileContent(ctx, contentRequest)
 	} else if detailRequest := execute.GetGetProfileDetail(); detailRequest != nil {
 		response, err = e.executeGetProfileDetail(ctx, detailRequest)
+	} else if lifecycleRequest := execute.GetGetProfileLifecycle(); lifecycleRequest != nil {
+		response, err = e.executeGetProfileLifecycle(ctx, lifecycleRequest)
+	} else if revisionRequest := execute.GetGetProfileRevision(); revisionRequest != nil {
+		response, err = e.executeGetProfileRevision(ctx, revisionRequest)
+	} else if updatePreviewRequest := execute.GetPreviewProfileUpdate(); updatePreviewRequest != nil {
+		response, err = e.executePreviewProfileUpdate(ctx, updatePreviewRequest, request.GetProfileContentLease(), now)
+	} else if scopeRequest := execute.GetGetAppVpnScope(); scopeRequest != nil {
+		response, err = e.executeGetAppVpnScope(ctx, scopeRequest)
 	} else if policyCatalogRequest := execute.GetListBuiltInPolicies(); policyCatalogRequest != nil {
 		response, err = e.executeListBuiltInPolicies(ctx, policyCatalogRequest)
 	} else if runtimeRequest := execute.GetGetRuntimeConfig(); runtimeRequest != nil {
@@ -148,6 +177,32 @@ func (e *Executor) Execute(ctx context.Context, input []byte) []byte {
 		response, err = e.executeReportMetricSamples(ctx, reportRequest)
 	} else if reportRequest := execute.GetReportRuntimeObservations(); reportRequest != nil {
 		response, err = e.executeReportRuntimeObservations(ctx, reportRequest)
+	} else if readRequest := execute.GetReadRuntimeTargetEvidence(); readRequest != nil {
+		response, err = e.executeReadRuntimeTargetEvidence(ctx, readRequest, now)
+	} else if readRequest := execute.GetReadRuntimePersistentRepairs(); readRequest != nil {
+		response, err = e.executeReadRuntimePersistentRepairs(ctx, readRequest)
+	} else if readRequest := execute.GetReadProfileRepairInputs(); readRequest != nil {
+		response, err = e.executeReadProfileRepairInputs(ctx, readRequest)
+	} else if choices := execute.GetReadEnhancementGrantChoices(); choices != nil {
+		response, err = e.executeReadEnhancementGrantChoices(ctx, choices, now)
+	} else if preview := execute.GetPreviewEnhancementGrant(); preview != nil {
+		response, err = e.executePreviewEnhancementGrant(ctx, preview)
+	} else if read := execute.GetReadEnhancementGrants(); read != nil {
+		response, err = e.executeReadEnhancementGrants(ctx, read)
+	} else if read := execute.GetReadRuntimeEnhancementTargetCache(); read != nil {
+		response, err = e.executeReadRuntimeEnhancementTargetCache(ctx, read, now)
+	} else if previewRequest := execute.GetPreviewRuntimePersistentRepair(); previewRequest != nil {
+		response, err = e.executePreviewRuntimePersistentRepair(ctx, previewRequest)
+	} else if readRequest := execute.GetReadRuntimeTemporaryTargetRoute(); readRequest != nil {
+		response, err = e.executeReadRuntimeTemporaryTargetRoute(ctx, readRequest)
+	} else if previewRequest := execute.GetPreviewRuntimeTemporaryTargetRoute(); previewRequest != nil {
+		response, err = e.executePreviewRuntimeTemporaryTargetRoute(ctx, previewRequest)
+	} else if dnsRequest := execute.GetReportRuntimeDnsEvidence(); dnsRequest != nil {
+		response, err = e.executeReportRuntimeDNSEvidence(ctx, dnsRequest, now)
+	} else if dnsRead := execute.GetReadRuntimeDnsEvidence(); dnsRead != nil {
+		response, err = e.executeReadRuntimeDNSEvidence(ctx, dnsRead, now)
+	} else if reportRequest := execute.GetReportRuntimeTargetEvidence(); reportRequest != nil {
+		response, err = e.executeReportRuntimeTargetEvidence(ctx, reportRequest, now)
 	} else if planRequest := execute.GetPlanRuntimePaths(); planRequest != nil {
 		response, err = e.executePlanRuntimePaths(ctx, planRequest, now)
 	} else if snapshotRequest := execute.GetBuildRoutePlanSnapshot(); snapshotRequest != nil {
@@ -170,11 +225,24 @@ func (e *Executor) Execute(ctx context.Context, input []byte) []byte {
 	} else {
 		response, err = e.executeMutation(ctx, request.GetMutationRef(), request.GetProfileContentLease(), execute)
 	}
+	completedAt := time.Now()
+	if e.Now != nil {
+		completedAt = e.Now()
+	}
+	if completedAt.Before(now) {
+		return marshalBounded(errorEnvelope(request, now, requestID, contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
+			"completion clock changed; query the original mutation reference before retrying", true, "completed_unix_ms"))
+	}
 	if err != nil {
 		failure := classifyExecutionError(err)
-		return marshalBounded(errorEnvelope(request, now, requestID, failure.code, failure.message, failure.retryable, failure.field))
+		return marshalBounded(errorEnvelope(request, completedAt, requestID, failure.code, failure.message, failure.retryable, failure.field))
 	}
-	completed := now.UnixMilli()
+	completed := completedAt.UnixMilli()
+	if preview := response.GetPreviewRuntimeTemporaryTargetRoute(); preview != nil && preview.Scoped != nil &&
+		(completed >= preview.Scoped.ValidUntilUnixMs || preview.PreviewValidUntilUnixMs != 0 && completed >= preview.PreviewValidUntilUnixMs) {
+		return marshalBounded(errorEnvelope(request, completedAt, requestID, contractv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION,
+			"scoped temporary preview expired before response completion; review again", false, "preview_runtime_temporary_target_route.scoped"))
+	}
 	protocolVersion := contractv1.ProtocolVersion
 	schemaFingerprint := contractv1.SchemaFingerprint
 	result := &contractv1.ResponseEnvelope{
@@ -286,6 +354,7 @@ func (e *Executor) executePrepareTunnelArtifact(
 		return nil, err
 	}
 	if result == nil || result.ProfileID != profileID || result.Target != model.TunnelArtifactTargetMihomo ||
+		!contentSHA256Pattern.MatchString(result.ProfileContentSHA256) || !contentSHA256Pattern.MatchString(result.ConfigurationRevision) ||
 		!result.SourceStateVersion.Covers(minimum) || result.ConfigYAML == "" || !configHashPattern.MatchString(result.ConfigHash) ||
 		result.ValidUntilUnixSeconds < 0 || !result.HostExecutionCapability.Equal(hostExecutionCapability) ||
 		result.ExecutionSummary == nil {
@@ -338,11 +407,17 @@ func (e *Executor) executePrepareTunnelArtifact(
 	} else if policyEvidence != nil {
 		return nil, fmt.Errorf("legacy tunnel artifact unexpectedly returned authoritative routing-policy evidence")
 	}
+	appScope, err := appVpnScopeToProto(result.AppScope)
+	if err != nil {
+		return nil, err
+	}
 	return &contractv1.ExecuteResponse{
 		Result: &contractv1.ExecuteResponse_PrepareTunnelArtifact{
 			PrepareTunnelArtifact: &contractv1.PrepareTunnelArtifactResponse{
 				ProfileId:               result.ProfileID,
 				SourceStateVersion:      sourceVersion,
+				ProfileContentSha256:    result.ProfileContentSHA256,
+				ConfigurationRevision:   result.ConfigurationRevision,
 				Target:                  contractv1.TunnelArtifactTarget_TUNNEL_ARTIFACT_TARGET_MIHOMO,
 				ConfigYaml:              result.ConfigYAML,
 				ConfigHash:              result.ConfigHash,
@@ -352,6 +427,7 @@ func (e *Executor) executePrepareTunnelArtifact(
 				HostExecutionCapability: hostExecutionMessage,
 				ExecutionSummary:        executionSummary,
 				RoutingPolicyEvidence:   policyEvidence,
+				AppScope:                appScope,
 			},
 		},
 	}, nil
@@ -625,6 +701,23 @@ func (e *Executor) executeMutation(
 			},
 		}, nil
 	}
+	if protoOperation == contractv1.Operation_OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR || protoOperation == contractv1.Operation_OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR || protoOperation == contractv1.Operation_OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED {
+		e.refreshScopedPersistentRepairs(ctx, profileID)
+		return persistentRepairMutationResponse(ref, outcome, profileID)
+	}
+	if protoOperation == contractv1.Operation_OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE || protoOperation == contractv1.Operation_OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE {
+		e.refreshScopedTemporaryTargets(ctx, profileID)
+		return temporaryTargetMutationResponse(ref, outcome, profileID)
+	}
+	if protoOperation == contractv1.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT || protoOperation == contractv1.Operation_OPERATION_REVOKE_ENHANCEMENT_GRANT {
+		return enhancementGrantMutationResponse(ref, outcome, profileID)
+	}
+	if protoOperation == contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE || protoOperation == contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE {
+		return enhancementTargetCacheMutationResponse(ref, outcome, profileID)
+	}
+	if protoOperation == contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED {
+		return targetTransferControlMutationResponse(ref, outcome, profileID)
+	}
 	committedProfileID, err := compactMutationProfileID(outcome.Result)
 	if err != nil {
 		return nil, fmt.Errorf("decode compact mutation result: %w", err)
@@ -639,6 +732,14 @@ func (e *Executor) executeMutation(
 	mutation := &contractv1.RuntimeMutationResponse{ProfileId: committedProfileID, Mutation: receipt}
 	response := &contractv1.ExecuteResponse{}
 	switch protoOperation {
+	case contractv1.Operation_OPERATION_DELETE_PROFILE_REPAIR_INPUT:
+		response.Result = &contractv1.ExecuteResponse_DeleteProfileRepairInput{DeleteProfileRepairInput: mutation}
+	case contractv1.Operation_OPERATION_APPLY_PROFILE_UPDATE:
+		response.Result = &contractv1.ExecuteResponse_ApplyProfileUpdate{ApplyProfileUpdate: mutation}
+	case contractv1.Operation_OPERATION_UPDATE_PROFILE_SUBSCRIPTION:
+		response.Result = &contractv1.ExecuteResponse_UpdateProfileSubscription{UpdateProfileSubscription: mutation}
+	case contractv1.Operation_OPERATION_UPDATE_APP_VPN_SCOPE:
+		response.Result = &contractv1.ExecuteResponse_UpdateAppVpnScope{UpdateAppVpnScope: mutation}
 	case contractv1.Operation_OPERATION_SAVE_PROFILE:
 		response.Result = &contractv1.ExecuteResponse_SaveProfile{SaveProfile: &contractv1.SaveProfileResponse{
 			ProfileId: committedProfileID,
@@ -669,6 +770,11 @@ func (e *Executor) executeMutation(
 		response.Result = &contractv1.ExecuteResponse_ClearDecisionCache{ClearDecisionCache: mutation}
 	case contractv1.Operation_OPERATION_RESTORE_DECISION_CACHE:
 		response.Result = &contractv1.ExecuteResponse_RestoreDecisionCache{RestoreDecisionCache: mutation}
+	case contractv1.Operation_OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE:
+		if outcome.TargetClear == nil {
+			return nil, fmt.Errorf("Core target clear result is missing")
+		}
+		response.Result = &contractv1.ExecuteResponse_ClearRuntimeTargetEvidence{ClearRuntimeTargetEvidence: &contractv1.ClearRuntimeTargetEvidenceResponse{ProfileId: committedProfileID, Mutation: receipt, Result: runtimeTargetClearResultMessage(outcome.TargetClear)}}
 	case contractv1.Operation_OPERATION_CLEAR_RUNTIME_DIAGNOSTICS:
 		response.Result = &contractv1.ExecuteResponse_ClearRuntimeDiagnostics{ClearRuntimeDiagnostics: mutation}
 	default:
@@ -684,6 +790,36 @@ func typedMutationRequest(
 		return "", 0, nil, "", executionError{code: contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, message: "execute request is missing", field: "execute"}
 	}
 	switch operation := request.GetOperation().(type) {
+	case *contractv1.ExecuteRequest_SetRuntimeTargetTransferPaused:
+		q := operation.SetRuntimeTargetTransferPaused
+		if err := validateTargetTransferControl(q); err != nil {
+			return "", 0, nil, "", err
+		}
+		return appservice.CoreMutationSetRuntimeTargetTransferPaused, contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED, q, q.ProfileId, nil
+	case *contractv1.ExecuteRequest_ClearRuntimeEnhancementTargetCache:
+		q := operation.ClearRuntimeEnhancementTargetCache
+		if err := validateEnhancementTargetCacheClear(q); err != nil {
+			return "", 0, nil, "", err
+		}
+		return appservice.CoreMutationClearEnhancementTargetCache, contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE, q, q.ProfileId, nil
+	case *contractv1.ExecuteRequest_RestoreRuntimeEnhancementTargetCache:
+		q := operation.RestoreRuntimeEnhancementTargetCache
+		if err := validateEnhancementTargetCacheRestore(q); err != nil {
+			return "", 0, nil, "", err
+		}
+		return appservice.CoreMutationRestoreEnhancementTargetCache, contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE, q, q.ProfileId, nil
+	case *contractv1.ExecuteRequest_ConfirmEnhancementGrant:
+		return appservice.CoreMutationConfirmEnhancementGrant, contractv1.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT, operation.ConfirmEnhancementGrant, operation.ConfirmEnhancementGrant.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_RevokeEnhancementGrant:
+		return appservice.CoreMutationRevokeEnhancementGrant, contractv1.Operation_OPERATION_REVOKE_ENHANCEMENT_GRANT, operation.RevokeEnhancementGrant, operation.RevokeEnhancementGrant.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_DeleteProfileRepairInput:
+		return appservice.CoreMutationDeleteProfileRepairInput, contractv1.Operation_OPERATION_DELETE_PROFILE_REPAIR_INPUT, operation.DeleteProfileRepairInput, operation.DeleteProfileRepairInput.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_ApplyProfileUpdate:
+		return appservice.CoreMutationApplyProfileUpdate, contractv1.Operation_OPERATION_APPLY_PROFILE_UPDATE, operation.ApplyProfileUpdate, operation.ApplyProfileUpdate.GetCommand().GetProfileId(), nil
+	case *contractv1.ExecuteRequest_UpdateProfileSubscription:
+		return appservice.CoreMutationUpdateProfileSubscription, contractv1.Operation_OPERATION_UPDATE_PROFILE_SUBSCRIPTION, operation.UpdateProfileSubscription, operation.UpdateProfileSubscription.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_UpdateAppVpnScope:
+		return appservice.CoreMutationUpdateAppVpnScope, contractv1.Operation_OPERATION_UPDATE_APP_VPN_SCOPE, operation.UpdateAppVpnScope, operation.UpdateAppVpnScope.GetProfileId(), nil
 	case *contractv1.ExecuteRequest_SaveProfile:
 		profileID := ""
 		if operation.SaveProfile != nil && operation.SaveProfile.ProfileId != nil {
@@ -706,6 +842,21 @@ func typedMutationRequest(
 		return appservice.CoreMutationClearDecisionCache, contractv1.Operation_OPERATION_CLEAR_DECISION_CACHE, operation.ClearDecisionCache, operation.ClearDecisionCache.GetProfileId(), nil
 	case *contractv1.ExecuteRequest_RestoreDecisionCache:
 		return appservice.CoreMutationRestoreDecisionCache, contractv1.Operation_OPERATION_RESTORE_DECISION_CACHE, operation.RestoreDecisionCache, operation.RestoreDecisionCache.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_ClearRuntimeTargetEvidence:
+		return appservice.CoreMutationClearRuntimeTargetEvidence, contractv1.Operation_OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE, operation.ClearRuntimeTargetEvidence, operation.ClearRuntimeTargetEvidence.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_ApplyRuntimePersistentRepair:
+		if operation.ApplyRuntimePersistentRepair == nil || operation.ApplyRuntimePersistentRepair.AcknowledgeExpandedScope == nil || operation.ApplyRuntimePersistentRepair.AcknowledgePriority == nil {
+			return "", 0, nil, "", invalidRuntimeHostArgument("both reviewed acknowledgements must be explicit", "apply_runtime_persistent_repair")
+		}
+		return appservice.CoreMutationApplyRuntimePersistentRepair, contractv1.Operation_OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR, operation.ApplyRuntimePersistentRepair, operation.ApplyRuntimePersistentRepair.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_RevokeRuntimePersistentRepair:
+		return appservice.CoreMutationRevokeRuntimePersistentRepair, contractv1.Operation_OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR, operation.RevokeRuntimePersistentRepair, operation.RevokeRuntimePersistentRepair.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_SetRuntimePersistentRepairEnabled:
+		return appservice.CoreMutationSetRuntimePersistentRepairEnabled, contractv1.Operation_OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED, operation.SetRuntimePersistentRepairEnabled, operation.SetRuntimePersistentRepairEnabled.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_ApplyRuntimeTemporaryTargetRoute:
+		return appservice.CoreMutationApplyRuntimeTemporaryTargetRoute, contractv1.Operation_OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE, operation.ApplyRuntimeTemporaryTargetRoute, operation.ApplyRuntimeTemporaryTargetRoute.GetProfileId(), nil
+	case *contractv1.ExecuteRequest_RevokeRuntimeTemporaryTargetRoute:
+		return appservice.CoreMutationRevokeRuntimeTemporaryTargetRoute, contractv1.Operation_OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE, operation.RevokeRuntimeTemporaryTargetRoute, operation.RevokeRuntimeTemporaryTargetRoute.GetProfileId(), nil
 	case *contractv1.ExecuteRequest_ClearRuntimeDiagnostics:
 		return appservice.CoreMutationClearRuntimeDiagnostics, contractv1.Operation_OPERATION_CLEAR_RUNTIME_DIAGNOSTICS, operation.ClearRuntimeDiagnostics, operation.ClearRuntimeDiagnostics.GetProfileId(), nil
 	case *contractv1.ExecuteRequest_AdoptLegacyRoutingPolicyAuthority:
@@ -740,6 +891,10 @@ func validateEnvelope(request *contractv1.RequestEnvelope, now time.Time) *execu
 		request.GetExecute().GetListProfiles() != nil ||
 		request.GetExecute().GetGetProfileContent() != nil ||
 		request.GetExecute().GetGetProfileDetail() != nil ||
+		request.GetExecute().GetGetProfileLifecycle() != nil ||
+		request.GetExecute().GetGetProfileRevision() != nil ||
+		request.GetExecute().GetPreviewProfileUpdate() != nil ||
+		request.GetExecute().GetGetAppVpnScope() != nil ||
 		request.GetExecute().GetListBuiltInPolicies() != nil ||
 		request.GetExecute().GetQueryMutation() != nil ||
 		request.GetExecute().GetListMutations() != nil ||
@@ -751,6 +906,19 @@ func validateEnvelope(request *contractv1.RequestEnvelope, now time.Time) *execu
 		request.GetExecute().GetPreviewProfileArtifact() != nil ||
 		request.GetExecute().GetReportMetricSamples() != nil ||
 		request.GetExecute().GetReportRuntimeObservations() != nil ||
+		request.GetExecute().GetReportRuntimeTargetEvidence() != nil ||
+		request.GetExecute().GetReportRuntimeDnsEvidence() != nil ||
+		request.GetExecute().GetReadRuntimeDnsEvidence() != nil ||
+		request.GetExecute().GetReadRuntimeTargetEvidence() != nil ||
+		request.GetExecute().GetReadRuntimePersistentRepairs() != nil ||
+		request.GetExecute().GetReadProfileRepairInputs() != nil ||
+		request.GetExecute().GetReadEnhancementGrantChoices() != nil ||
+		request.GetExecute().GetPreviewEnhancementGrant() != nil ||
+		request.GetExecute().GetReadEnhancementGrants() != nil ||
+		request.GetExecute().GetReadRuntimeEnhancementTargetCache() != nil ||
+		request.GetExecute().GetPreviewRuntimePersistentRepair() != nil ||
+		request.GetExecute().GetReadRuntimeTemporaryTargetRoute() != nil ||
+		request.GetExecute().GetPreviewRuntimeTemporaryTargetRoute() != nil ||
 		request.GetExecute().GetPlanRuntimePaths() != nil ||
 		request.GetExecute().GetBuildRoutePlanSnapshot() != nil
 	maintenance := request.GetExecute().GetReconcileExpiredDecisionCaches() != nil
@@ -767,6 +935,8 @@ func validateEnvelope(request *contractv1.RequestEnvelope, now time.Time) *execu
 	requiresProfileContentLease := request.GetExecute().GetImportProfile() != nil ||
 		request.GetExecute().GetPreviewProfileArtifact() != nil
 	acceptsProfileContentLease := requiresProfileContentLease ||
+		request.GetExecute().GetPreviewProfileUpdate() != nil ||
+		request.GetExecute().GetApplyProfileUpdate() != nil ||
 		request.GetExecute().GetSaveProfile() != nil
 	if requiresProfileContentLease && request.GetProfileContentLease() == nil {
 		return &executionError{code: contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, message: "profile content lease is required", field: "profile_content_lease"}
@@ -811,7 +981,11 @@ func mutationReceipt(ref *contractv1.MutationRef, outcome *appservice.CoreMutati
 
 func compactMutationProfileID(raw json.RawMessage) (string, error) {
 	var result struct {
-		ProfileID string `json:"profile_id"`
+		ObservationOnly               bool    `json:"observation_only,omitempty"`
+		ObservationSourceSHA256       string  `json:"observation_source_sha256,omitempty"`
+		ProfileID                     string  `json:"profile_id"`
+		TargetClearEpoch              *uint64 `json:"target_clear_epoch,omitempty"`
+		TargetTransferControlRevision *uint64 `json:"target_transfer_control_revision,omitempty"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -852,6 +1026,13 @@ func classifyExecutionError(err error) executionError {
 	if errors.As(err, &classified) {
 		classified.message = redactedMessage(classified.message, "Core control request failed")
 		return classified
+	}
+	if errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) {
+		return executionError{
+			code:      contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
+			message:   "Enhancement control lane is busy; read current state before retrying",
+			retryable: true,
+		}
 	}
 	return executionError{
 		code:    contractv1.ErrorCode_ERROR_CODE_INTERNAL,

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/metacubex/mihomo/component/auth"
 )
@@ -211,6 +212,16 @@ func ServerHandshake(rw net.Conn, authenticator auth.Authenticator) (addr Addr, 
 
 // ClientHandshake fast-tracks SOCKS initialization to get target address to connect on client side.
 func ClientHandshake(rw io.ReadWriter, addr Addr, command Command, user *User) (Addr, error) {
+	return clientHandshake(rw, addr, command, user, nil)
+}
+
+// Optional observation of the existing CONNECT request/reply path. No new
+// bytes, success codes, deadlines or UDP/BIND observations are introduced.
+func ClientHandshakeWithConnectObserver(rw io.ReadWriter, addr Addr, command Command, user *User, observe func(time.Time, time.Time)) (Addr, error) {
+	return clientHandshake(rw, addr, command, user, observe)
+}
+
+func clientHandshake(rw io.ReadWriter, addr Addr, command Command, user *User, observe func(time.Time, time.Time)) (Addr, error) {
 	buf := make([]byte, MaxAddrLen)
 	var err error
 
@@ -262,7 +273,13 @@ func ClientHandshake(rw io.ReadWriter, addr Addr, command Command, user *User) (
 	}
 
 	// VER, CMD, RSV, ADDR
-	if _, err := rw.Write(bytes.Join([][]byte{{5, command, 0}, addr}, []byte{})); err != nil {
+	request := bytes.Join([][]byte{{5, command, 0}, addr}, []byte{})
+	var started time.Time
+	if observe != nil && command == CmdConnect {
+		started = time.Now()
+	}
+	written, err := rw.Write(request)
+	if err != nil {
 		return nil, err
 	}
 
@@ -270,8 +287,21 @@ func ClientHandshake(rw io.ReadWriter, addr Addr, command Command, user *User) (
 	if _, err := io.ReadFull(rw, buf[:3]); err != nil {
 		return nil, err
 	}
+	if buf[0] != Version || buf[2] != 0 {
+		return nil, errors.New("invalid SOCKS reply header")
+	}
+	if buf[1] != 0 {
+		// A refusal is decisive even when no bound address follows. Never
+		// return an apparently usable stream or UDP relay for a rejected reply.
+		return nil, Error(buf[1])
+	}
 
-	return ReadAddr(rw, buf)
+	bound, err := ReadAddr(rw, buf)
+	if err == nil && observe != nil && command == CmdConnect && written == len(request) {
+		finished := time.Now()
+		func() { defer func() { _ = recover() }(); observe(started, finished) }()
+	}
+	return bound, err
 }
 
 func ReadAddr(r io.Reader, b []byte) (Addr, error) {

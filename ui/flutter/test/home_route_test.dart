@@ -8,6 +8,7 @@ void main() {
     expect(HomeRoute.advancedPolicy.index, 2);
     expect(HomeRoute.advancedRules.index, 3);
     expect(HomeRoute.advancedDiagnostics.index, 4);
+    expect(HomeRoute.activity.index, 5);
 
     expect(HomeRoute.home.isAdvanced, isFalse);
     for (final route in HomeRoute.values.skip(1)) {
@@ -22,13 +23,13 @@ void main() {
 
   test('HomeRoute rejects invalid external indexes', () {
     expect(() => HomeRoute.fromIndex(-1), throwsRangeError);
-    expect(() => HomeRoute.fromIndex(5), throwsRangeError);
+    expect(() => HomeRoute.fromIndex(6), throwsRangeError);
     expect(
       () => HomeRoute.fromAdvancedSectionIndex(-1),
       throwsRangeError,
     );
     expect(
-      () => HomeRoute.fromAdvancedSectionIndex(4),
+      () => HomeRoute.fromAdvancedSectionIndex(5),
       throwsRangeError,
     );
   });

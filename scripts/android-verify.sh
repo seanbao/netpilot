@@ -13,6 +13,9 @@ SERIAL_WAS_EXPLICIT=0
 if [[ -n "$ADB_SERIAL" ]]; then
     SERIAL_WAS_EXPLICIT=1
 fi
+CLI_SERIAL=""
+DISPOSABLE_EMULATOR_PORT=""
+DESTRUCTIVE_TEST_DEVICE=""
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/tmp/android-verify/$(date +%Y%m%d-%H%M%S)}"
 PACKAGE_NAME="${PACKAGE_NAME:-app.netpilot.android}"
 MAIN_ACTIVITY="${MAIN_ACTIVITY:-app.netpilot.android/.MainActivity}"
@@ -39,13 +42,20 @@ usage() {
 Usage: scripts/android-verify.sh [options]
 
 Run an automated Android verification loop for NetPilot on the local machine.
-By default this starts or reuses an x64 emulator, runs local checks, runs
-Android connected tests, then collects a compact report. Automatic acceleration
-retries once with software acceleration when the first emulator cannot boot.
+Choose a disposable test device for connected and live YAML tests. The tool can start
+the configured x64 test AVD or reuse the named device. It runs the selected checks and
+collects a compact report. Automatic acceleration retries once in software mode if
+the first emulator cannot boot.
 
 Options:
   --avd NAME          AVD to start when no device is selected. Default: netpilot_atd_api35.
   --serial SERIAL     Reuse an existing adb device/emulator instead of auto-picking.
+  --start-disposable-emulator SERIAL
+                      Start the configured test AVD on the exact emulator port, without
+                      snapshots. Refuse if any adb device is already attached.
+  --destructive-test-device SERIAL
+                      Required for connected tests or --live-yaml. Must match the explicit
+                      --serial or --start-disposable-emulator for a disposable device.
   --out DIR           Output directory. Default: tmp/android-verify/<timestamp>.
   --live-yaml         Also run the private clash-meta-android.yaml live connectivity smoke.
   --skip-local        Skip go test and Flutter widget tests.
@@ -63,8 +73,8 @@ Options:
   -h, --help          Show this help.
 
 Typical usage:
-  make android-verify-x64
-  make android-verify-x64 ANDROID_VERIFY_ARGS="--live-yaml"
+  scripts/android-verify.sh --serial emulator-5554 --destructive-test-device emulator-5554
+  scripts/android-verify.sh --start-disposable-emulator emulator-5554 --destructive-test-device emulator-5554
 EOF
 }
 
@@ -75,9 +85,35 @@ while (($#)); do
             shift 2
             ;;
         --serial)
-            ADB_SERIAL="$2"
+            if [[ $# -lt 2 || ! "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ || -n "$CLI_SERIAL" ]]; then
+                echo "--serial requires exactly one valid device serial." >&2
+                exit 2
+            fi
+            CLI_SERIAL="$2"
+            ADB_SERIAL="$CLI_SERIAL"
             SERIAL_WAS_EXPLICIT=1
             START_EMULATOR=0
+            shift 2
+            ;;
+        --start-disposable-emulator)
+            if [[ $# -lt 2 || ! "$2" =~ ^emulator-([0-9]{4})$ || -n "$DISPOSABLE_EMULATOR_PORT" ]]; then
+                echo "--start-disposable-emulator requires exactly one emulator serial." >&2
+                exit 2
+            fi
+            DISPOSABLE_EMULATOR_PORT="${BASH_REMATCH[1]}"
+            if ((10#$DISPOSABLE_EMULATOR_PORT < 5554 || 10#$DISPOSABLE_EMULATOR_PORT > 5682 ||
+                 10#$DISPOSABLE_EMULATOR_PORT % 2 != 0)); then
+                echo "--start-disposable-emulator requires an even emulator port from 5554 to 5682." >&2
+                exit 2
+            fi
+            shift 2
+            ;;
+        --destructive-test-device)
+            if [[ $# -lt 2 || ! "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ || -n "$DESTRUCTIVE_TEST_DEVICE" ]]; then
+                echo "--destructive-test-device requires exactly one valid device serial." >&2
+                exit 2
+            fi
+            DESTRUCTIVE_TEST_DEVICE="$2"
             shift 2
             ;;
         --out)
@@ -150,6 +186,20 @@ done
 
 if ((RUN_LOCAL == 0 && RUN_CONNECTED == 0 && RUN_LIVE_YAML == 0 && RUN_PREFLIGHT == 0)); then
     echo "Refusing an empty Android verification plan: at least one verification step must run." >&2
+    exit 2
+fi
+if [[ -n "$DISPOSABLE_EMULATOR_PORT" ]]; then
+    if ((START_EMULATOR == 0)) || [[ -n "$EMULATOR_SNAPSHOT" ]]; then
+        echo "--start-disposable-emulator cannot reuse an emulator or snapshot." >&2
+        exit 2
+    fi
+    ADB_SERIAL=""
+    SERIAL_WAS_EXPLICIT=0
+    CLI_SERIAL="emulator-$DISPOSABLE_EMULATOR_PORT"
+fi
+if ((RUN_CONNECTED || RUN_LIVE_YAML)) &&
+    [[ -z "$CLI_SERIAL" || "$CLI_SERIAL" != "$DESTRUCTIVE_TEST_DEVICE" ]]; then
+    echo "Connected and live YAML tests require an explicit serial and matching --destructive-test-device." >&2
     exit 2
 fi
 
@@ -322,7 +372,9 @@ start_emulator_attempt() {
     if [[ -n "$EMULATOR_GPU" ]]; then
         emulator_args+=(-gpu "$EMULATOR_GPU")
     fi
-    if [[ -n "$EMULATOR_SNAPSHOT" ]]; then
+    if [[ -n "$DISPOSABLE_EMULATOR_PORT" ]]; then
+        emulator_args+=(-port "$DISPOSABLE_EMULATOR_PORT" -no-snapshot)
+    elif [[ -n "$EMULATOR_SNAPSHOT" ]]; then
         emulator_args+=(-snapshot "$EMULATOR_SNAPSHOT")
     else
         emulator_args+=(-no-snapshot-save)
@@ -356,12 +408,20 @@ start_emulator_attempt() {
             return 1
         fi
         mapfile -t devices < <(online_devices)
+        if [[ -n "$DISPOSABLE_EMULATOR_PORT" && ${#devices[@]} -gt 0 ]] &&
+            [[ ${#devices[@]} -ne 1 || "${devices[0]}" != "$CLI_SERIAL" ]]; then
+            echo "Unexpected device appeared while starting disposable emulator $CLI_SERIAL." >&2
+            exit 2
+        fi
         if ((${#devices[@]} > 0)); then
             ADB_SERIAL="${devices[0]}"
             export ANDROID_SERIAL="$ADB_SERIAL"
             local booted
             booted="$(adb -s "$ADB_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [[ "$booted" == "1" ]]; then
+                if [[ -n "$DISPOSABLE_EMULATOR_PORT" ]]; then
+                    assert_selected_device_contract
+                fi
                 EMULATOR_ACCEL="$accel"
                 log "Emulator booted: $ADB_SERIAL (accel=$accel)"
                 adb -s "$ADB_SERIAL" shell input keyevent 82 >/dev/null 2>&1 || true
@@ -373,7 +433,7 @@ start_emulator_attempt() {
     done
 
     log "Emulator attempt timed out after ${boot_timeout}s (accel=$accel, log=$attempt_log)"
-    if [[ -n "$ADB_SERIAL" ]]; then
+    if [[ -n "$ADB_SERIAL" && -z "$DISPOSABLE_EMULATOR_PORT" ]]; then
         adb -s "$ADB_SERIAL" emu kill >/dev/null 2>&1 || true
     fi
     kill "$EMULATOR_PID" >/dev/null 2>&1 || true
@@ -392,7 +452,18 @@ pick_or_start_device() {
         return
     fi
 
-    mapfile -t devices < <(online_devices)
+    local devices=()
+    if [[ -n "$DISPOSABLE_EMULATOR_PORT" ]]; then
+        local attached
+        attached="$(adb devices)"
+        if ! grep -Fxq "List of devices attached" <<<"$attached" ||
+            [[ -n "$(awk 'list && NF {print} /^List of devices attached$/ {list = 1}' <<<"$attached")" ]]; then
+            echo "Refusing to start a disposable emulator while another adb device is attached." >&2
+            exit 2
+        fi
+    else
+        mapfile -t devices < <(online_devices)
+    fi
     if ((${#devices[@]} == 1)); then
         ADB_SERIAL="${devices[0]}"
         export ANDROID_SERIAL="$ADB_SERIAL"
@@ -463,7 +534,12 @@ cleanup() {
     fi
     if [[ -n "$EMULATOR_PID" && ("$KEEP_EMULATOR" != "1" || $status -ne 0) ]]; then
         log "Stopping emulator"
-        adb -s "$ADB_SERIAL" emu kill >/dev/null 2>&1 || kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+        if [[ -n "$DISPOSABLE_EMULATOR_PORT" || -z "$ADB_SERIAL" ]]; then
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+            wait "$EMULATOR_PID" >/dev/null 2>&1 || true
+        else
+            adb -s "$ADB_SERIAL" emu kill >/dev/null 2>&1 || kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+        fi
     fi
     exit "$status"
 }
@@ -502,6 +578,10 @@ write_summary() {
 
 pick_or_start_device
 assert_selected_device_contract
+if ((RUN_CONNECTED || RUN_LIVE_YAML)) && [[ "$ADB_SERIAL" != "$DESTRUCTIVE_TEST_DEVICE" ]]; then
+    echo "Selected device differs from the authorized disposable device." >&2
+    exit 2
+fi
 
 log "Using ANDROID_SERIAL=$ADB_SERIAL"
 
@@ -512,7 +592,8 @@ if ((RUN_LOCAL)); then
 fi
 
 if ((RUN_CONNECTED)); then
-    run_step android-connected-test-x64 bash -lc "cd '$REPO_ROOT' && ANDROID_SERIAL='$ADB_SERIAL' make android-connected-test-x64"
+    run_step android-connected-test-x64 make -C "$REPO_ROOT" android-connected-test-x64 \
+        ANDROID_SERIAL="$ADB_SERIAL" ANDROID_DESTRUCTIVE_TEST_DEVICE="$DESTRUCTIVE_TEST_DEVICE"
 fi
 
 if ((RUN_LIVE_YAML)); then
@@ -520,7 +601,9 @@ if ((RUN_LIVE_YAML)); then
         echo "Set NETPILOT_PRIVATE_YAML to an ignored .yaml/.yml file before --live-yaml." >&2
         exit 2
     fi
-    run_step android-live-yaml-smoke-x64 bash -lc "cd '$REPO_ROOT' && ANDROID_SERIAL='$ADB_SERIAL' NETPILOT_PRIVATE_YAML='$PRIVATE_YAML' make android-live-yaml-smoke-x64"
+    run_step android-live-yaml-smoke-x64 env NETPILOT_PRIVATE_YAML="$PRIVATE_YAML" \
+        make -C "$REPO_ROOT" android-live-yaml-smoke-x64 \
+        ANDROID_SERIAL="$ADB_SERIAL" ANDROID_DESTRUCTIVE_TEST_DEVICE="$DESTRUCTIVE_TEST_DEVICE"
 fi
 
 if ((RUN_PREFLIGHT)); then

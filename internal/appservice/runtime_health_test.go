@@ -7,6 +7,112 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+func TestRuntimeHealthDoesNotScorePersistedPassiveLifetimeThroughput(t *testing.T) {
+	path := model.PathRef{Type: "direct"}
+	config := runtimePlanConfig(model.RuntimePolicy{Enabled: true, CandidatePaths: []model.PathRef{path}, Strategy: "balanced"}, nil, []model.PathRef{path})
+	graph, err := routing.BuildPathGraph(config.Profile, runtimeProfileGraphGeneration(config.Profile.ContentSHA256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := runtimeCanonicalPolicy(config.Profile, graph, config.RuntimePolicy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyHash, err := routing.CanonicalPolicySHA256(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network, err := runtimeRankNetworkContext(config, policyHash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, source string
+		monitor      bool
+		want         uint64
+		wantLatency  uint32
+	}{
+		{"legacy", "", false, 0, 20}, {"passive", "passive", false, 0, 20},
+		{"monitor_with_probe_label", "warm_probe", true, 0, 0}, {"endpoint_probe", "warm_probe", false, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sample := model.MetricSample{ID: "persisted-sample", Path: path, MatchKind: "DOMAIN", MatchValue: "another.example",
+				Success: true, LatencyMS: 20, TransferBytes: 9_000_000, ThroughputBPS: 8_000_000, RecordedAt: 9,
+				NetworkContextID: network.OpaqueID, RoutePlanGeneration: 1, AttemptSource: tc.source}
+			if tc.monitor {
+				sample.Provenance = &model.RuntimeEvidenceProvenance{Producer: model.RuntimeEvidenceProducerRef{Kind: model.RuntimeEvidenceProducerConnectionMonitor}}
+			}
+			health, err := runtimePathHealthSnapshot(spec, network, []model.MetricSample{sample}, 10_000)
+			if err != nil || len(health.Paths) != 1 {
+				t.Fatalf("health: %+v %v", health, err)
+			}
+			if health.Paths[0].ThroughputEWMABPS != tc.want || health.Paths[0].ConnectLatencyP50MS != tc.wantLatency {
+				t.Fatalf("passive lifetime throughput or endpoint diagnostic entered health: %+v", health.Paths[0])
+			}
+		})
+	}
+}
+
+func TestRuntimeHealthCapsStableNetworkEvidenceBelowDefaultPolicyTTL(t *testing.T) {
+	direct := model.PathRef{Type: "direct"}
+	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
+	config := runtimePlanConfig(model.RuntimePolicy{
+		Enabled:          true,
+		CandidatePaths:   []model.PathRef{direct, proxy},
+		Strategy:         "manual_order",
+		CacheTTLSeconds:  defaultCacheTTLSeconds,
+		SuspectThreshold: 2,
+	}, nil, []model.PathRef{direct, proxy})
+	network := &model.RuntimeNetworkContextObservation{
+		AndroidNetworkGeneration: 1,
+		Revision:                 1,
+		Transport:                "cellular",
+		IPv4Available:            true,
+		DNSEpoch:                 1,
+		RouteEpoch:               1,
+	}
+	request := model.RuntimePathPlanRequest{
+		RuntimeConfig:  config,
+		Host:           "subway.example",
+		NowUnixMS:      10_000,
+		NetworkContext: network,
+	}
+	baseline, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline.RoutePlan.Primary.Type != routing.PathTypeDirect {
+		t.Fatalf("baseline route = %#v", baseline.RoutePlan)
+	}
+	config.MetricSamples = append(config.MetricSamples, model.MetricSample{
+		ID:                  "subway-preconnect-failure",
+		MatchKind:           "DOMAIN",
+		MatchValue:          "subway.example",
+		Path:                direct,
+		FailureReason:       "pre-connect candidate failed before winner",
+		RecordedAt:          9,
+		NetworkContextID:    baseline.RoutePlan.NetworkContextID,
+		RoutePlanGeneration: baseline.RoutePlan.Generation,
+	})
+	request.RuntimeConfig = config
+	affected, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if affected.RoutePlan.Primary.Type != routing.PathTypeProxyGroup || affected.RoutePlan.Primary.Name != "AUTO" ||
+		affected.RoutePlan.ValidUntilUnixMS != 9_000+maxRuntimePathHealthEvidenceAgeMS {
+		t.Fatalf("fresh failure boundary = %#v", affected.RoutePlan)
+	}
+	request.NowUnixMS = 9_000 + maxRuntimePathHealthEvidenceAgeMS
+	recovered, err := PlanRuntimePath(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.RoutePlan.Primary.Type != routing.PathTypeDirect || recovered.RoutePlan.ConfidenceBPS != 0 {
+		t.Fatalf("expired volatile evidence still influenced route = %#v", recovered.RoutePlan)
+	}
+}
+
 func TestRuntimeHealthRebuildDoesNotRenewFailedCircuit(t *testing.T) {
 	direct := model.PathRef{Type: "direct"}
 	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}

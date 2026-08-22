@@ -1,0 +1,19 @@
+{
+  "schema": "netpilot.exact-go-module-root-license.v1",
+  "component": {
+    "name": "github.com/andybalholm/brotli",
+    "version": "v1.1.1",
+    "bom-ref": "go:github.com/andybalholm/brotli@v1.1.1",
+    "purl": "pkg:golang/github.com/andybalholm/brotli@v1.1.1",
+    "module_sum_kind": "go-directory-checksum-not-file-sha256",
+    "module_sum": "h1:PR2pgnyFznKEugtsUo0xLdDop5SKXd5Qf5ysW+7XdTA="
+  },
+  "declared_expression": "MIT",
+  "original_license_member": "github.com/andybalholm/brotli@v1.1.1/LICENSE",
+  "original_text_sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+  "original_text_size_bytes": 1084,
+  "original_text_utf8": "Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n",
+  "scope": "Exact versioned module root LICENSE only. Embedded files, dependencies, corresponding source and legal review remain separate.",
+  "legal_review": "unknown",
+  "rights_or_compatibility_approval": false
+}

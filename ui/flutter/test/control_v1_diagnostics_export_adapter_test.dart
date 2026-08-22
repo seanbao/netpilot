@@ -6,10 +6,39 @@ import 'package:crypto/crypto.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_diagnostics_export_adapter.dart';
+import 'package:netpilot/bridge/control_v1_activity_request_adapter.dart'
+    show ControlV1ActivityRequestState;
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as pb;
 
 void main() {
+  test('document lifetime admits 300s and rejects overlong or rewritten fences',
+      () {
+    final adapter = _adapter();
+    final begin = adapter.begin(
+        utf8Bytes: Uint8List.fromList([1]), fileName: 'bounded.txt');
+    addTearDown(begin.releaseSensitiveBytes);
+    expect(begin.handle.expiresUnixMs - begin.handle.createdUnixMs, 300000);
+    expect(adapter.query(begin.handle).query.ref, begin.handle.toRefProto());
+    expect(
+        () => adapter.begin(
+            utf8Bytes: Uint8List.fromList([1]),
+            fileName: 'overlong.txt',
+            ttlMs: 300001),
+        throwsRangeError);
+    final response = _response(begin.handle,
+        state: pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING,
+        chunks: 1,
+        bytes: 1,
+        updated: _now + 180000);
+    expect(
+        adapter.parseResponse(response, expected: begin.handle).receipt.state,
+        ControlV1ActivityRequestState.pending);
+    response.receipt.ref.expiresUnixMs += Int64(1);
+    expect(() => adapter.parseResponse(response, expected: begin.handle),
+        throwsFormatException);
+  });
+
   test('streams exact 48 KiB chunks without retaining released copies', () {
     final content = Uint8List.fromList(
       List<int>.generate(

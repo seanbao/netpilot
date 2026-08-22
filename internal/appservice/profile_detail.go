@@ -103,7 +103,7 @@ func (s *Service) GetProfileDetail(
 		)
 	}
 	return &model.ProfileDetail{
-		Profile:      cloneProfile(stored.Profile),
+		Profile:      projectProfileReadModel(stored.Profile, stored.Content),
 		UpdatedAt:    stored.UpdatedAt,
 		StateVersion: version,
 	}, nil

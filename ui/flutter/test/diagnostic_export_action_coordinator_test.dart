@@ -14,6 +14,197 @@ import 'package:netpilot/profile/profile_workspace_state.dart';
 import 'support/runtime_evidence_fixtures.dart';
 
 void main() {
+  for (final lifetimeChange in ['inactive', 'replaced operation']) {
+    test('runner continuation guard rejects $lifetimeChange before writing',
+        () async {
+      final completion = Completer<DiagnosticExportCoordinatorResult>();
+      late DiagnosticExportContinuationGuard guard;
+      late UiOperationState owner;
+      var writerCalls = 0;
+      final harness = _ExportHarness(
+        ({
+          required current,
+          required canContinue,
+          required profile,
+          required pathProbe,
+          required compiledPreview,
+          required startupSelfTest,
+          required evidenceLevel,
+          required buildReport,
+          required maxObservations,
+          required maxMetricSamples,
+        }) {
+          owner = current;
+          guard = canContinue;
+          // Keep the action's exact guard across the deferred collection.
+          return completion.future.then((result) {
+            if (canContinue()) {
+              writerCalls += 1;
+            }
+            return result;
+          });
+        },
+      );
+      final pending = harness.export();
+      expect(guard(), isTrue);
+      if (lifetimeChange == 'inactive') {
+        harness.active = false;
+      } else {
+        harness.operation = harness.operation.showNotice(
+          UiMessage.text('newer operation'),
+        );
+      }
+      expect(guard(), isFalse);
+      final replacement = harness.operation;
+      completion.complete(
+        DiagnosticExportCoordinatorResult.cancelled(current: owner),
+      );
+      await pending;
+
+      expect(writerCalls, 0);
+      expect(harness.operation, same(replacement));
+      expect(
+        harness.events,
+        lifetimeChange == 'inactive'
+            ? ['start']
+            : ['start', 'finish', 'export-end'],
+      );
+      expect(harness.exportInProgress, lifetimeChange == 'inactive');
+      expect(harness.events, isNot(contains('result')));
+      expect(harness.events, isNot(contains('schedule-dismiss')));
+    });
+  }
+
+  test('silent cancelled collection settles busy without publishing a notice',
+      () async {
+    final harness = _ExportHarness(
+      ({
+        required current,
+        required canContinue,
+        required profile,
+        required pathProbe,
+        required compiledPreview,
+        required startupSelfTest,
+        required evidenceLevel,
+        required buildReport,
+        required maxObservations,
+        required maxMetricSamples,
+      }) async =>
+          DiagnosticExportCoordinatorResult.cancelled(current: current),
+    );
+
+    await harness.export();
+
+    expect(harness.exportInProgress, isFalse);
+    expect(harness.operation.notice, isNull);
+    expect(harness.operation.error, isNull);
+    expect(harness.events, ['start', 'finish', 'export-end']);
+  });
+
+  test('result listener replacement does not dismiss a newer operation notice',
+      () async {
+    final harness = _ExportHarness(
+      ({
+        required current,
+        required canContinue,
+        required profile,
+        required pathProbe,
+        required compiledPreview,
+        required startupSelfTest,
+        required evidenceLevel,
+        required buildReport,
+        required maxObservations,
+        required maxMetricSamples,
+      }) async =>
+          DiagnosticExportCoordinatorResult(
+        uiUpdate:
+            diagnosticExportResultUpdate(current: current, exported: true),
+      ),
+    );
+    late UiOperationState replacement;
+    harness.afterResult = () {
+      replacement =
+          harness.operation.showNotice(UiMessage.text('newer notice'));
+      harness.operation = replacement;
+    };
+
+    await harness.export();
+
+    expect(harness.exportInProgress, isFalse);
+    expect(harness.operation, same(replacement));
+    expect(harness.operation.notice?.detail, 'newer notice');
+    expect(harness.events, ['start', 'result', 'finish', 'export-end']);
+  });
+
+  test('newer export alone owns busy cleanup after older collection completes',
+      () async {
+    final completions = <Completer<DiagnosticExportCoordinatorResult>>[];
+    final guards = <DiagnosticExportContinuationGuard>[];
+    final owners = <UiOperationState>[];
+    final harness = _ExportHarness(
+      ({
+        required current,
+        required canContinue,
+        required profile,
+        required pathProbe,
+        required compiledPreview,
+        required startupSelfTest,
+        required evidenceLevel,
+        required buildReport,
+        required maxObservations,
+        required maxMetricSamples,
+      }) {
+        final completion = Completer<DiagnosticExportCoordinatorResult>();
+        completions.add(completion);
+        guards.add(canContinue);
+        owners.add(current);
+        return completion.future;
+      },
+    );
+
+    final first = harness.export();
+    expect(guards.single(), isTrue);
+    // Model a replacement that releases the old UI lease and starts a new
+    // export before the old asynchronous collector returns.
+    harness.exportInProgress = false;
+    final second = harness.export();
+    final newerOperation = harness.operation;
+    expect(guards.first(), isFalse);
+    expect(guards.last(), isTrue);
+    harness.operation = owners.first;
+    expect(guards.first(), isFalse,
+        reason: 'the old token stays invalid even if its operation is reused');
+    harness.operation = newerOperation;
+    completions.first.complete(
+      DiagnosticExportCoordinatorResult.cancelled(current: owners.first),
+    );
+    await first;
+
+    expect(harness.exportInProgress, isTrue);
+    expect(harness.operation, same(newerOperation));
+    expect(harness.events, ['start', 'start']);
+    completions.last.complete(
+      DiagnosticExportCoordinatorResult(
+        uiUpdate: diagnosticExportResultUpdate(
+          current: owners.last,
+          exported: true,
+        ),
+      ),
+    );
+    await second;
+
+    expect(harness.exportInProgress, isFalse);
+    expect(harness.operation.notice?.kind, UiMessageKind.diagnosticsExported);
+    expect(harness.events, [
+      'start',
+      'start',
+      'result',
+      'schedule-dismiss',
+      'finish',
+      'export-end'
+    ]);
+  });
+
   test('starts export, applies result, schedules notice, and finishes',
       () async {
     final events = <String>[];
@@ -24,6 +215,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -33,6 +225,7 @@ void main() {
         required maxObservations,
         required maxMetricSamples,
       }) async {
+        expect(canContinue(), isTrue);
         events.add(
           'run:profile=${profile?.profileId}:notice=${current.notice?.kind.name}:level=${evidenceLevel.wireName}:max=$maxObservations/$maxMetricSamples',
         );
@@ -99,6 +292,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -148,6 +342,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -224,6 +419,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -293,6 +489,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -347,6 +544,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -390,7 +588,8 @@ void main() {
     expect(exportEnds, 1);
   });
 
-  test('late export result cannot overwrite a newer operation result',
+  test(
+      'late export result settles its lease without overwriting unrelated operation',
       () async {
     final exportStarted = Completer<void>();
     final exportCompletion = Completer<DiagnosticExportCoordinatorResult>();
@@ -401,6 +600,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -450,6 +650,7 @@ void main() {
 
     await exportStarted.future;
     operation = operation.showNotice(UiMessage.text('newer operation'));
+    final newerOperation = operation;
     exportCompletion.complete(
       DiagnosticExportCoordinatorResult(
         uiUpdate: diagnosticExportResultUpdate(
@@ -467,6 +668,7 @@ void main() {
       'export-end',
     ]);
     expect(exportInProgress, isFalse);
+    expect(operation, same(newerOperation));
     expect(operation.notice?.kind, UiMessageKind.rawText);
     expect(operation.notice?.detail, 'newer operation');
   });
@@ -480,6 +682,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -549,6 +752,7 @@ void main() {
     final coordinator = _coordinator(
       exportDiagnostics: ({
         required current,
+        required canContinue,
         required profile,
         required pathProbe,
         required compiledPreview,
@@ -665,6 +869,51 @@ DiagnosticExportActionCoordinator _coordinator({
   return DiagnosticExportActionCoordinator(
     exportDiagnostics: exportDiagnostics,
   );
+}
+
+class _ExportHarness {
+  _ExportHarness(DiagnosticExportRunner runner)
+      : coordinator = _coordinator(exportDiagnostics: runner);
+
+  final DiagnosticExportActionCoordinator coordinator;
+  final events = <String>[];
+  var active = true;
+  var exportInProgress = false;
+  var operation = const UiOperationState.idle();
+  void Function()? afterResult;
+
+  Future<void> export() => coordinator.export(
+        isExportInProgress: () => exportInProgress,
+        cancelNoticeDismiss: () {},
+        currentOperation: () => operation,
+        currentProfile: () => _profile('profile-a'),
+        currentPathProbeResult: () => null,
+        currentCompiledPreview: () => null,
+        currentStartupSelfTest: () => null,
+        evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
+        buildReport: (_) => 'report',
+        maxObservations: 200,
+        maxMetricSamples: 1000,
+        isActive: () => active,
+        applyStart: (update) {
+          events.add('start');
+          exportInProgress = update.exportInProgress;
+          operation = update.operation;
+        },
+        applyResult: (result) {
+          events.add('result');
+          exportInProgress = result.uiUpdate.exportInProgress;
+          operation = result.uiUpdate.operation;
+          afterResult?.call();
+        },
+        applyFinished: (update) {
+          events.add('finish');
+          exportInProgress = update.exportInProgress;
+          operation = update.operation;
+        },
+        scheduleNoticeDismiss: () => events.add('schedule-dismiss'),
+        notifyExportEnd: () => events.add('export-end'),
+      );
 }
 
 ProfileView _profile(String id) {

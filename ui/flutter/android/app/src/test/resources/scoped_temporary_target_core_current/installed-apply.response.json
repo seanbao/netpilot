@@ -1,0 +1,37 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "requestId":  "scoped-temporary-mutation",
+  "completedUnixMs":  "1791362498087",
+  "execute":  {
+    "applyRuntimeTemporaryTargetRoute":  {
+      "profileId":  "profile_2c79d188682ed33e771e1dbf611a0648",
+      "mutation":  {
+        "ref":  {
+          "logicalId":  "m1:1791362438083:1791366098083:000000000000000000000000000efc55",
+          "operation":  "OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE",
+          "payloadFingerprint":  "sha256:fae9c8d38f70365cb0e3bc4e830f291578029aec48cb4e88bf3f8ded1c90786e",
+          "createdUnixMs":  "1791362438083",
+          "expiresUnixMs":  "1791366098083"
+        },
+        "state":  "MUTATION_STATE_COMMITTED",
+        "stateVersion":  {
+          "lineage":  "s1:a0c2c5c5e0cf78659deb306c41b3e8ec",
+          "generation":  "6"
+        },
+        "terminalUnixMs":  "1791362498085"
+      },
+      "result":  {
+        "profileId":  "profile_2c79d188682ed33e771e1dbf611a0648",
+        "recordId":  "ttr1:f683cea9be4d4278621d2f0abda77c1d",
+        "recordRevision":  "2",
+        "recordSha256":  "sha256:6cd66bf589945c22da9a640b30e23630e7c964e3ce7f72979dbba7a791c07bae",
+        "slotRevision":  "sha256:4b6e2315e8f3697e9837b2aca84227198fd00761f435e203760a515dbb6ee755",
+        "expiresAtUnixMs":  "1791363398085",
+        "temporaryRoutesEpoch":  "2",
+        "state":  "RUNTIME_TEMPORARY_TARGET_ROUTE_STATE_ACTIVE",
+        "appliesToNewConnections":  true
+      }
+    }
+  }
+}

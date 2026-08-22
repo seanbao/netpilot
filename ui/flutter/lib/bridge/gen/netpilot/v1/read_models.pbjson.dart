@@ -133,6 +133,7 @@ const AdaptiveRoutingScope$json = {
     {'1': 'ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED', '2': 0},
     {'1': 'ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY', '2': 1},
     {'1': 'ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES', '2': 2},
+    {'1': 'ADAPTIVE_ROUTING_SCOPE_ALL_RULES', '2': 3},
   ],
 };
 
@@ -140,7 +141,8 @@ const AdaptiveRoutingScope$json = {
 final $typed_data.Uint8List adaptiveRoutingScopeDescriptor = $convert.base64Decode(
     'ChRBZGFwdGl2ZVJvdXRpbmdTY29wZRImCiJBREFQVElWRV9ST1VUSU5HX1NDT1BFX1VOU1BFQ0'
     'lGSUVEEAASKAokQURBUFRJVkVfUk9VVElOR19TQ09QRV9GQUxMQkFDS19PTkxZEAESKQolQURB'
-    'UFRJVkVfUk9VVElOR19TQ09QRV9TRUxFQ1RFRF9SVUxFUxAC');
+    'UFRJVkVfUk9VVElOR19TQ09QRV9TRUxFQ1RFRF9SVUxFUxACEiQKIEFEQVBUSVZFX1JPVVRJTk'
+    'dfU0NPUEVfQUxMX1JVTEVTEAM=');
 
 @$core.Deprecated('Use adaptiveRoutingEnforcementModeDescriptor instead')
 const AdaptiveRoutingEnforcementMode$json = {
@@ -189,6 +191,7 @@ const AdaptiveRoutePlanReason$json = {
     {'1': 'ADAPTIVE_ROUTE_PLAN_REASON_HIGHEST_WEIGHTED_SCORE', '2': 3},
     {'1': 'ADAPTIVE_ROUTE_PLAN_REASON_PREFERENCE_TIE_BREAK', '2': 4},
     {'1': 'ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS', '2': 5},
+    {'1': 'ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED', '2': 6},
   ],
 };
 
@@ -199,7 +202,8 @@ final $typed_data.Uint8List adaptiveRoutePlanReasonDescriptor = $convert.base64D
     'ARIxCi1BREFQVElWRV9ST1VURV9QTEFOX1JFQVNPTl9PTkxZX0VMSUdJQkxFX1BBVEgQAhI1Cj'
     'FBREFQVElWRV9ST1VURV9QTEFOX1JFQVNPTl9ISUdIRVNUX1dFSUdIVEVEX1NDT1JFEAMSMwov'
     'QURBUFRJVkVfUk9VVEVfUExBTl9SRUFTT05fUFJFRkVSRU5DRV9USUVfQlJFQUsQBBI3CjNBRE'
-    'FQVElWRV9ST1VURV9QTEFOX1JFQVNPTl9QUkVWSU9VU19QTEFOX0hZU1RFUkVTSVMQBQ==');
+    'FQVElWRV9ST1VURV9QTEFOX1JFQVNPTl9QUkVWSU9VU19QTEFOX0hZU1RFUkVTSVMQBRI4CjRB'
+    'REFQVElWRV9ST1VURV9QTEFOX1JFQVNPTl9UQVJHRVRfVFJBTlNGRVJfUFJFRkVSUkVEEAY=');
 
 @$core.Deprecated('Use adaptiveRouteConstraintClassDescriptor instead')
 const AdaptiveRouteConstraintClass$json = {
@@ -326,6 +330,58 @@ final $typed_data.Uint8List putProfileContentStateDescriptor = $convert.base64De
     '5TUEVDSUZJRUQQABInCiNQVVRfUFJPRklMRV9DT05URU5UX1NUQVRFX1VQTE9BRElORxABEiYK'
     'IlBVVF9QUk9GSUxFX0NPTlRFTlRfU1RBVEVfQ09NUExFVEUQAhImCiJQVVRfUFJPRklMRV9DT0'
     '5URU5UX1NUQVRFX1JFTEVBU0VEEAM=');
+
+@$core.Deprecated('Use profileUpdateKindDescriptor instead')
+const ProfileUpdateKind$json = {
+  '1': 'ProfileUpdateKind',
+  '2': [
+    {'1': 'PROFILE_UPDATE_KIND_UNSPECIFIED', '2': 0},
+    {'1': 'PROFILE_UPDATE_KIND_YAML', '2': 1},
+    {'1': 'PROFILE_UPDATE_KIND_BACKUP', '2': 2},
+    {'1': 'PROFILE_UPDATE_KIND_REVISION', '2': 3},
+  ],
+};
+
+/// Descriptor for `ProfileUpdateKind`. Decode as a `google.protobuf.EnumDescriptorProto`.
+final $typed_data.Uint8List profileUpdateKindDescriptor = $convert.base64Decode(
+    'ChFQcm9maWxlVXBkYXRlS2luZBIjCh9QUk9GSUxFX1VQREFURV9LSU5EX1VOU1BFQ0lGSUVEEA'
+    'ASHAoYUFJPRklMRV9VUERBVEVfS0lORF9ZQU1MEAESHgoaUFJPRklMRV9VUERBVEVfS0lORF9C'
+    'QUNLVVAQAhIgChxQUk9GSUxFX1VQREFURV9LSU5EX1JFVklTSU9OEAM=');
+
+@$core.Deprecated('Use appVpnScopeModeDescriptor instead')
+const AppVpnScopeMode$json = {
+  '1': 'AppVpnScopeMode',
+  '2': [
+    {'1': 'APP_VPN_SCOPE_MODE_UNSPECIFIED', '2': 0},
+    {'1': 'APP_VPN_SCOPE_MODE_ALL', '2': 1},
+    {'1': 'APP_VPN_SCOPE_MODE_INCLUDE', '2': 2},
+    {'1': 'APP_VPN_SCOPE_MODE_EXCLUDE', '2': 3},
+  ],
+};
+
+/// Descriptor for `AppVpnScopeMode`. Decode as a `google.protobuf.EnumDescriptorProto`.
+final $typed_data.Uint8List appVpnScopeModeDescriptor = $convert.base64Decode(
+    'Cg9BcHBWcG5TY29wZU1vZGUSIgoeQVBQX1ZQTl9TQ09QRV9NT0RFX1VOU1BFQ0lGSUVEEAASGg'
+    'oWQVBQX1ZQTl9TQ09QRV9NT0RFX0FMTBABEh4KGkFQUF9WUE5fU0NPUEVfTU9ERV9JTkNMVURF'
+    'EAISHgoaQVBQX1ZQTl9TQ09QRV9NT0RFX0VYQ0xVREUQAw==');
+
+@$core.Deprecated('Use subscriptionCheckStatusDescriptor instead')
+const SubscriptionCheckStatus$json = {
+  '1': 'SubscriptionCheckStatus',
+  '2': [
+    {'1': 'SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED', '2': 0},
+    {'1': 'SUBSCRIPTION_CHECK_STATUS_UNCHANGED', '2': 1},
+    {'1': 'SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE', '2': 2},
+    {'1': 'SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED', '2': 3},
+  ],
+};
+
+/// Descriptor for `SubscriptionCheckStatus`. Decode as a `google.protobuf.EnumDescriptorProto`.
+final $typed_data.Uint8List subscriptionCheckStatusDescriptor = $convert.base64Decode(
+    'ChdTdWJzY3JpcHRpb25DaGVja1N0YXR1cxIpCiVTVUJTQ1JJUFRJT05fQ0hFQ0tfU1RBVFVTX1'
+    'VOU1BFQ0lGSUVEEAASJwojU1VCU0NSSVBUSU9OX0NIRUNLX1NUQVRVU19VTkNIQU5HRUQQARIu'
+    'CipTVUJTQ1JJUFRJT05fQ0hFQ0tfU1RBVFVTX1VQREFURV9BVkFJTEFCTEUQAhIqCiZTVUJTQ1'
+    'JJUFRJT05fQ0hFQ0tfU1RBVFVTX0NIRUNLX0ZBSUxFRBAD');
 
 @$core.Deprecated('Use flowAttemptSourceDescriptor instead')
 const FlowAttemptSource$json = {
@@ -1866,6 +1922,957 @@ final $typed_data.Uint8List deleteProfileResponseDescriptor = $convert.base64Dec
     'gKCG11dGF0aW9uGAIgASgLMhwubmV0cGlsb3QudjEuTXV0YXRpb25SZWNlaXB0UghtdXRhdGlv'
     'bg==');
 
+@$core.Deprecated('Use profileRevisionSummaryDescriptor instead')
+const ProfileRevisionSummary$json = {
+  '1': 'ProfileRevisionSummary',
+  '2': [
+    {'1': 'revision_id', '3': 1, '4': 1, '5': 9, '10': 'revisionId'},
+    {'1': 'source_name', '3': 2, '4': 1, '5': 9, '10': 'sourceName'},
+    {'1': 'content_sha256', '3': 3, '4': 1, '5': 9, '10': 'contentSha256'},
+    {
+      '1': 'saved_unix_seconds',
+      '3': 4,
+      '4': 1,
+      '5': 3,
+      '10': 'savedUnixSeconds'
+    },
+    {'1': 'node_count', '3': 5, '4': 1, '5': 13, '10': 'nodeCount'},
+    {'1': 'rule_count', '3': 6, '4': 1, '5': 13, '10': 'ruleCount'},
+  ],
+};
+
+/// Descriptor for `ProfileRevisionSummary`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileRevisionSummaryDescriptor = $convert.base64Decode(
+    'ChZQcm9maWxlUmV2aXNpb25TdW1tYXJ5Eh8KC3JldmlzaW9uX2lkGAEgASgJUgpyZXZpc2lvbk'
+    'lkEh8KC3NvdXJjZV9uYW1lGAIgASgJUgpzb3VyY2VOYW1lEiUKDmNvbnRlbnRfc2hhMjU2GAMg'
+    'ASgJUg1jb250ZW50U2hhMjU2EiwKEnNhdmVkX3VuaXhfc2Vjb25kcxgEIAEoA1IQc2F2ZWRVbm'
+    'l4U2Vjb25kcxIdCgpub2RlX2NvdW50GAUgASgNUglub2RlQ291bnQSHQoKcnVsZV9jb3VudBgG'
+    'IAEoDVIJcnVsZUNvdW50');
+
+@$core.Deprecated('Use profileSubscriptionMetadataDescriptor instead')
+const ProfileSubscriptionMetadata$json = {
+  '1': 'ProfileSubscriptionMetadata',
+  '2': [
+    {'1': 'url', '3': 1, '4': 1, '5': 9, '10': 'url'},
+    {'1': 'display_url', '3': 2, '4': 1, '5': 9, '10': 'displayUrl'},
+    {'1': 'url_sha256', '3': 3, '4': 1, '5': 9, '10': 'urlSha256'},
+    {
+      '1': 'last_applied_unix_seconds',
+      '3': 4,
+      '4': 1,
+      '5': 3,
+      '10': 'lastAppliedUnixSeconds'
+    },
+    {
+      '1': 'last_content_sha256',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '10': 'lastContentSha256'
+    },
+    {'1': 'source_id', '3': 6, '4': 1, '5': 9, '10': 'sourceId'},
+    {'1': 'trusted_lan_https', '3': 7, '4': 1, '5': 8, '10': 'trustedLanHttps'},
+  ],
+};
+
+/// Descriptor for `ProfileSubscriptionMetadata`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileSubscriptionMetadataDescriptor = $convert.base64Decode(
+    'ChtQcm9maWxlU3Vic2NyaXB0aW9uTWV0YWRhdGESEAoDdXJsGAEgASgJUgN1cmwSHwoLZGlzcG'
+    'xheV91cmwYAiABKAlSCmRpc3BsYXlVcmwSHQoKdXJsX3NoYTI1NhgDIAEoCVIJdXJsU2hhMjU2'
+    'EjkKGWxhc3RfYXBwbGllZF91bml4X3NlY29uZHMYBCABKANSFmxhc3RBcHBsaWVkVW5peFNlY2'
+    '9uZHMSLgoTbGFzdF9jb250ZW50X3NoYTI1NhgFIAEoCVIRbGFzdENvbnRlbnRTaGEyNTYSGwoJ'
+    'c291cmNlX2lkGAYgASgJUghzb3VyY2VJZBIqChF0cnVzdGVkX2xhbl9odHRwcxgHIAEoCFIPdH'
+    'J1c3RlZExhbkh0dHBz');
+
+@$core.Deprecated('Use getProfileLifecycleRequestDescriptor instead')
+const GetProfileLifecycleRequest$json = {
+  '1': 'GetProfileLifecycleRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+  ],
+};
+
+/// Descriptor for `GetProfileLifecycleRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getProfileLifecycleRequestDescriptor =
+    $convert.base64Decode(
+        'ChpHZXRQcm9maWxlTGlmZWN5Y2xlUmVxdWVzdBIdCgpwcm9maWxlX2lkGAEgASgJUglwcm9maW'
+        'xlSWQ=');
+
+@$core.Deprecated('Use getProfileLifecycleResponseDescriptor instead')
+const GetProfileLifecycleResponse$json = {
+  '1': 'GetProfileLifecycleResponse',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'configuration_revision',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'configurationRevision'
+    },
+    {
+      '1': 'revisions',
+      '3': 3,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileRevisionSummary',
+      '10': 'revisions'
+    },
+    {
+      '1': 'subscription',
+      '3': 4,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileSubscriptionMetadata',
+      '10': 'subscription'
+    },
+    {
+      '1': 'repair_state_revision',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '10': 'repairStateRevision'
+    },
+  ],
+};
+
+/// Descriptor for `GetProfileLifecycleResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getProfileLifecycleResponseDescriptor = $convert.base64Decode(
+    'ChtHZXRQcm9maWxlTGlmZWN5Y2xlUmVzcG9uc2USHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZm'
+    'lsZUlkEjUKFmNvbmZpZ3VyYXRpb25fcmV2aXNpb24YAiABKAlSFWNvbmZpZ3VyYXRpb25SZXZp'
+    'c2lvbhJBCglyZXZpc2lvbnMYAyADKAsyIy5uZXRwaWxvdC52MS5Qcm9maWxlUmV2aXNpb25TdW'
+    '1tYXJ5UglyZXZpc2lvbnMSTAoMc3Vic2NyaXB0aW9uGAQgASgLMigubmV0cGlsb3QudjEuUHJv'
+    'ZmlsZVN1YnNjcmlwdGlvbk1ldGFkYXRhUgxzdWJzY3JpcHRpb24SMgoVcmVwYWlyX3N0YXRlX3'
+    'JldmlzaW9uGAUgASgJUhNyZXBhaXJTdGF0ZVJldmlzaW9u');
+
+@$core.Deprecated('Use getProfileRevisionRequestDescriptor instead')
+const GetProfileRevisionRequest$json = {
+  '1': 'GetProfileRevisionRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {'1': 'revision_id', '3': 2, '4': 1, '5': 9, '10': 'revisionId'},
+    {
+      '1': 'expected_configuration_revision',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedConfigurationRevision'
+    },
+    {'1': 'offset_bytes', '3': 4, '4': 1, '5': 4, '10': 'offsetBytes'},
+    {'1': 'max_chunk_bytes', '3': 5, '4': 1, '5': 13, '10': 'maxChunkBytes'},
+  ],
+};
+
+/// Descriptor for `GetProfileRevisionRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getProfileRevisionRequestDescriptor = $convert.base64Decode(
+    'ChlHZXRQcm9maWxlUmV2aXNpb25SZXF1ZXN0Eh0KCnByb2ZpbGVfaWQYASABKAlSCXByb2ZpbG'
+    'VJZBIfCgtyZXZpc2lvbl9pZBgCIAEoCVIKcmV2aXNpb25JZBJGCh9leHBlY3RlZF9jb25maWd1'
+    'cmF0aW9uX3JldmlzaW9uGAMgASgJUh1leHBlY3RlZENvbmZpZ3VyYXRpb25SZXZpc2lvbhIhCg'
+    'xvZmZzZXRfYnl0ZXMYBCABKARSC29mZnNldEJ5dGVzEiYKD21heF9jaHVua19ieXRlcxgFIAEo'
+    'DVINbWF4Q2h1bmtCeXRlcw==');
+
+@$core.Deprecated('Use getProfileRevisionResponseDescriptor instead')
+const GetProfileRevisionResponse$json = {
+  '1': 'GetProfileRevisionResponse',
+  '2': [
+    {
+      '1': 'backup_descriptor',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileContentDescriptor',
+      '10': 'backupDescriptor'
+    },
+    {'1': 'offset_bytes', '3': 2, '4': 1, '5': 4, '10': 'offsetBytes'},
+    {'1': 'chunk', '3': 3, '4': 1, '5': 12, '10': 'chunk'},
+    {'1': 'complete', '3': 4, '4': 1, '5': 8, '10': 'complete'},
+  ],
+};
+
+/// Descriptor for `GetProfileRevisionResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getProfileRevisionResponseDescriptor = $convert.base64Decode(
+    'ChpHZXRQcm9maWxlUmV2aXNpb25SZXNwb25zZRJSChFiYWNrdXBfZGVzY3JpcHRvchgBIAEoCz'
+    'IlLm5ldHBpbG90LnYxLlByb2ZpbGVDb250ZW50RGVzY3JpcHRvclIQYmFja3VwRGVzY3JpcHRv'
+    'chIhCgxvZmZzZXRfYnl0ZXMYAiABKARSC29mZnNldEJ5dGVzEhQKBWNodW5rGAMgASgMUgVjaH'
+    'VuaxIaCghjb21wbGV0ZRgEIAEoCFIIY29tcGxldGU=');
+
+@$core.Deprecated('Use profileUpdateCommandDescriptor instead')
+const ProfileUpdateCommand$json = {
+  '1': 'ProfileUpdateCommand',
+  '2': [
+    {
+      '1': 'profile_id',
+      '3': 1,
+      '4': 1,
+      '5': 9,
+      '9': 0,
+      '10': 'profileId',
+      '17': true
+    },
+    {
+      '1': 'expected_configuration_revision',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedConfigurationRevision'
+    },
+    {
+      '1': 'kind',
+      '3': 3,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.ProfileUpdateKind',
+      '10': 'kind'
+    },
+    {'1': 'source_name', '3': 4, '4': 1, '5': 9, '10': 'sourceName'},
+    {
+      '1': 'content_descriptor',
+      '3': 5,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileContentDescriptor',
+      '10': 'contentDescriptor'
+    },
+    {'1': 'revision_id', '3': 6, '4': 1, '5': 9, '10': 'revisionId'},
+    {
+      '1': 'subscription_url_sha256',
+      '3': 7,
+      '4': 1,
+      '5': 9,
+      '10': 'subscriptionUrlSha256'
+    },
+    {
+      '1': 'expected_repair_state_revision',
+      '3': 8,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedRepairStateRevision'
+    },
+    {
+      '1': 'new_subscription_url',
+      '3': 9,
+      '4': 1,
+      '5': 9,
+      '10': 'newSubscriptionUrl'
+    },
+    {
+      '1': 'new_subscription_trusted_lan_https',
+      '3': 10,
+      '4': 1,
+      '5': 8,
+      '10': 'newSubscriptionTrustedLanHttps'
+    },
+    {
+      '1': 'expected_subscription_source_id',
+      '3': 11,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedSubscriptionSourceId'
+    },
+  ],
+  '8': [
+    {'1': '_profile_id'},
+  ],
+};
+
+/// Descriptor for `ProfileUpdateCommand`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileUpdateCommandDescriptor = $convert.base64Decode(
+    'ChRQcm9maWxlVXBkYXRlQ29tbWFuZBIiCgpwcm9maWxlX2lkGAEgASgJSABSCXByb2ZpbGVJZI'
+    'gBARJGCh9leHBlY3RlZF9jb25maWd1cmF0aW9uX3JldmlzaW9uGAIgASgJUh1leHBlY3RlZENv'
+    'bmZpZ3VyYXRpb25SZXZpc2lvbhIyCgRraW5kGAMgASgOMh4ubmV0cGlsb3QudjEuUHJvZmlsZV'
+    'VwZGF0ZUtpbmRSBGtpbmQSHwoLc291cmNlX25hbWUYBCABKAlSCnNvdXJjZU5hbWUSVAoSY29u'
+    'dGVudF9kZXNjcmlwdG9yGAUgASgLMiUubmV0cGlsb3QudjEuUHJvZmlsZUNvbnRlbnREZXNjcm'
+    'lwdG9yUhFjb250ZW50RGVzY3JpcHRvchIfCgtyZXZpc2lvbl9pZBgGIAEoCVIKcmV2aXNpb25J'
+    'ZBI2ChdzdWJzY3JpcHRpb25fdXJsX3NoYTI1NhgHIAEoCVIVc3Vic2NyaXB0aW9uVXJsU2hhMj'
+    'U2EkMKHmV4cGVjdGVkX3JlcGFpcl9zdGF0ZV9yZXZpc2lvbhgIIAEoCVIbZXhwZWN0ZWRSZXBh'
+    'aXJTdGF0ZVJldmlzaW9uEjAKFG5ld19zdWJzY3JpcHRpb25fdXJsGAkgASgJUhJuZXdTdWJzY3'
+    'JpcHRpb25VcmwSSgoibmV3X3N1YnNjcmlwdGlvbl90cnVzdGVkX2xhbl9odHRwcxgKIAEoCFIe'
+    'bmV3U3Vic2NyaXB0aW9uVHJ1c3RlZExhbkh0dHBzEkUKH2V4cGVjdGVkX3N1YnNjcmlwdGlvbl'
+    '9zb3VyY2VfaWQYCyABKAlSHGV4cGVjdGVkU3Vic2NyaXB0aW9uU291cmNlSWRCDQoLX3Byb2Zp'
+    'bGVfaWQ=');
+
+@$core.Deprecated('Use previewProfileUpdateRequestDescriptor instead')
+const PreviewProfileUpdateRequest$json = {
+  '1': 'PreviewProfileUpdateRequest',
+  '2': [
+    {
+      '1': 'command',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileUpdateCommand',
+      '10': 'command'
+    },
+  ],
+};
+
+/// Descriptor for `PreviewProfileUpdateRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List previewProfileUpdateRequestDescriptor =
+    $convert.base64Decode(
+        'ChtQcmV2aWV3UHJvZmlsZVVwZGF0ZVJlcXVlc3QSOwoHY29tbWFuZBgBIAEoCzIhLm5ldHBpbG'
+        '90LnYxLlByb2ZpbGVVcGRhdGVDb21tYW5kUgdjb21tYW5k');
+
+@$core.Deprecated('Use previewProfileUpdateResponseDescriptor instead')
+const PreviewProfileUpdateResponse$json = {
+  '1': 'PreviewProfileUpdateResponse',
+  '2': [
+    {
+      '1': 'profile',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.Profile',
+      '10': 'profile'
+    },
+    {
+      '1': 'expected_configuration_revision',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedConfigurationRevision'
+    },
+    {
+      '1': 'preserves_user_configuration',
+      '3': 3,
+      '4': 1,
+      '5': 8,
+      '10': 'preservesUserConfiguration'
+    },
+    {
+      '1': 'restored_rule_count',
+      '3': 4,
+      '4': 1,
+      '5': 13,
+      '10': 'restoredRuleCount'
+    },
+    {'1': 'warnings', '3': 5, '4': 3, '5': 9, '10': 'warnings'},
+    {
+      '1': 'expected_repair_state_revision',
+      '3': 6,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedRepairStateRevision'
+    },
+    {
+      '1': 'restored_repair_input_count',
+      '3': 7,
+      '4': 1,
+      '5': 13,
+      '10': 'restoredRepairInputCount'
+    },
+    {
+      '1': 'current_settings',
+      '3': 8,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileUpdateSettingsSummary',
+      '10': 'currentSettings'
+    },
+    {
+      '1': 'candidate_settings',
+      '3': 9,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileUpdateSettingsSummary',
+      '10': 'candidateSettings'
+    },
+    {
+      '1': 'overlay_rules_changed',
+      '3': 10,
+      '4': 1,
+      '5': 8,
+      '9': 0,
+      '10': 'overlayRulesChanged',
+      '17': true
+    },
+    {
+      '1': 'app_scope_selection_changed',
+      '3': 11,
+      '4': 1,
+      '5': 8,
+      '9': 1,
+      '10': 'appScopeSelectionChanged',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_overlay_rules_changed'},
+    {'1': '_app_scope_selection_changed'},
+  ],
+};
+
+/// Descriptor for `PreviewProfileUpdateResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List previewProfileUpdateResponseDescriptor = $convert.base64Decode(
+    'ChxQcmV2aWV3UHJvZmlsZVVwZGF0ZVJlc3BvbnNlEi4KB3Byb2ZpbGUYASABKAsyFC5uZXRwaW'
+    'xvdC52MS5Qcm9maWxlUgdwcm9maWxlEkYKH2V4cGVjdGVkX2NvbmZpZ3VyYXRpb25fcmV2aXNp'
+    'b24YAiABKAlSHWV4cGVjdGVkQ29uZmlndXJhdGlvblJldmlzaW9uEkAKHHByZXNlcnZlc191c2'
+    'VyX2NvbmZpZ3VyYXRpb24YAyABKAhSGnByZXNlcnZlc1VzZXJDb25maWd1cmF0aW9uEi4KE3Jl'
+    'c3RvcmVkX3J1bGVfY291bnQYBCABKA1SEXJlc3RvcmVkUnVsZUNvdW50EhoKCHdhcm5pbmdzGA'
+    'UgAygJUgh3YXJuaW5ncxJDCh5leHBlY3RlZF9yZXBhaXJfc3RhdGVfcmV2aXNpb24YBiABKAlS'
+    'G2V4cGVjdGVkUmVwYWlyU3RhdGVSZXZpc2lvbhI9ChtyZXN0b3JlZF9yZXBhaXJfaW5wdXRfY2'
+    '91bnQYByABKA1SGHJlc3RvcmVkUmVwYWlySW5wdXRDb3VudBJUChBjdXJyZW50X3NldHRpbmdz'
+    'GAggASgLMikubmV0cGlsb3QudjEuUHJvZmlsZVVwZGF0ZVNldHRpbmdzU3VtbWFyeVIPY3Vycm'
+    'VudFNldHRpbmdzElgKEmNhbmRpZGF0ZV9zZXR0aW5ncxgJIAEoCzIpLm5ldHBpbG90LnYxLlBy'
+    'b2ZpbGVVcGRhdGVTZXR0aW5nc1N1bW1hcnlSEWNhbmRpZGF0ZVNldHRpbmdzEjcKFW92ZXJsYX'
+    'lfcnVsZXNfY2hhbmdlZBgKIAEoCEgAUhNvdmVybGF5UnVsZXNDaGFuZ2VkiAEBEkIKG2FwcF9z'
+    'Y29wZV9zZWxlY3Rpb25fY2hhbmdlZBgLIAEoCEgBUhhhcHBTY29wZVNlbGVjdGlvbkNoYW5nZW'
+    'SIAQFCGAoWX292ZXJsYXlfcnVsZXNfY2hhbmdlZEIeChxfYXBwX3Njb3BlX3NlbGVjdGlvbl9j'
+    'aGFuZ2Vk');
+
+@$core.Deprecated('Use profileUpdateSettingsSummaryDescriptor instead')
+const ProfileUpdateSettingsSummary$json = {
+  '1': 'ProfileUpdateSettingsSummary',
+  '2': [
+    {
+      '1': 'routing_policy',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RoutingPolicyBundle',
+      '10': 'routingPolicy'
+    },
+    {
+      '1': 'overlay_rule_count',
+      '3': 2,
+      '4': 1,
+      '5': 13,
+      '10': 'overlayRuleCount'
+    },
+    {
+      '1': 'app_scope_mode',
+      '3': 3,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.AppVpnScopeMode',
+      '10': 'appScopeMode'
+    },
+    {
+      '1': 'app_scope_package_count',
+      '3': 4,
+      '4': 1,
+      '5': 13,
+      '10': 'appScopePackageCount'
+    },
+  ],
+};
+
+/// Descriptor for `ProfileUpdateSettingsSummary`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileUpdateSettingsSummaryDescriptor = $convert.base64Decode(
+    'ChxQcm9maWxlVXBkYXRlU2V0dGluZ3NTdW1tYXJ5EkcKDnJvdXRpbmdfcG9saWN5GAEgASgLMi'
+    'AubmV0cGlsb3QudjEuUm91dGluZ1BvbGljeUJ1bmRsZVINcm91dGluZ1BvbGljeRIsChJvdmVy'
+    'bGF5X3J1bGVfY291bnQYAiABKA1SEG92ZXJsYXlSdWxlQ291bnQSQgoOYXBwX3Njb3BlX21vZG'
+    'UYAyABKA4yHC5uZXRwaWxvdC52MS5BcHBWcG5TY29wZU1vZGVSDGFwcFNjb3BlTW9kZRI1Chdh'
+    'cHBfc2NvcGVfcGFja2FnZV9jb3VudBgEIAEoDVIUYXBwU2NvcGVQYWNrYWdlQ291bnQ=');
+
+@$core.Deprecated('Use applyProfileUpdateRequestDescriptor instead')
+const ApplyProfileUpdateRequest$json = {
+  '1': 'ApplyProfileUpdateRequest',
+  '2': [
+    {
+      '1': 'command',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileUpdateCommand',
+      '10': 'command'
+    },
+  ],
+};
+
+/// Descriptor for `ApplyProfileUpdateRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List applyProfileUpdateRequestDescriptor =
+    $convert.base64Decode(
+        'ChlBcHBseVByb2ZpbGVVcGRhdGVSZXF1ZXN0EjsKB2NvbW1hbmQYASABKAsyIS5uZXRwaWxvdC'
+        '52MS5Qcm9maWxlVXBkYXRlQ29tbWFuZFIHY29tbWFuZA==');
+
+@$core.Deprecated('Use updateProfileSubscriptionRequestDescriptor instead')
+const UpdateProfileSubscriptionRequest$json = {
+  '1': 'UpdateProfileSubscriptionRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'expected_configuration_revision',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedConfigurationRevision'
+    },
+    {'1': 'url', '3': 3, '4': 1, '5': 9, '9': 0, '10': 'url', '17': true},
+    {'1': 'trusted_lan_https', '3': 4, '4': 1, '5': 8, '10': 'trustedLanHttps'},
+  ],
+  '8': [
+    {'1': '_url'},
+  ],
+};
+
+/// Descriptor for `UpdateProfileSubscriptionRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateProfileSubscriptionRequestDescriptor =
+    $convert.base64Decode(
+        'CiBVcGRhdGVQcm9maWxlU3Vic2NyaXB0aW9uUmVxdWVzdBIdCgpwcm9maWxlX2lkGAEgASgJUg'
+        'lwcm9maWxlSWQSRgofZXhwZWN0ZWRfY29uZmlndXJhdGlvbl9yZXZpc2lvbhgCIAEoCVIdZXhw'
+        'ZWN0ZWRDb25maWd1cmF0aW9uUmV2aXNpb24SFQoDdXJsGAMgASgJSABSA3VybIgBARIqChF0cn'
+        'VzdGVkX2xhbl9odHRwcxgEIAEoCFIPdHJ1c3RlZExhbkh0dHBzQgYKBF91cmw=');
+
+@$core.Deprecated('Use appVpnScopeDescriptor instead')
+const AppVpnScope$json = {
+  '1': 'AppVpnScope',
+  '2': [
+    {
+      '1': 'mode',
+      '3': 1,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.AppVpnScopeMode',
+      '10': 'mode'
+    },
+    {'1': 'package_names', '3': 2, '4': 3, '5': 9, '10': 'packageNames'},
+  ],
+};
+
+/// Descriptor for `AppVpnScope`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List appVpnScopeDescriptor = $convert.base64Decode(
+    'CgtBcHBWcG5TY29wZRIwCgRtb2RlGAEgASgOMhwubmV0cGlsb3QudjEuQXBwVnBuU2NvcGVNb2'
+    'RlUgRtb2RlEiMKDXBhY2thZ2VfbmFtZXMYAiADKAlSDHBhY2thZ2VOYW1lcw==');
+
+@$core.Deprecated('Use getAppVpnScopeRequestDescriptor instead')
+const GetAppVpnScopeRequest$json = {
+  '1': 'GetAppVpnScopeRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+  ],
+};
+
+/// Descriptor for `GetAppVpnScopeRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getAppVpnScopeRequestDescriptor = $convert.base64Decode(
+    'ChVHZXRBcHBWcG5TY29wZVJlcXVlc3QSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZUlk');
+
+@$core.Deprecated('Use getAppVpnScopeResponseDescriptor instead')
+const GetAppVpnScopeResponse$json = {
+  '1': 'GetAppVpnScopeResponse',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'scope',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AppVpnScope',
+      '10': 'scope'
+    },
+    {
+      '1': 'configuration_revision',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '10': 'configurationRevision'
+    },
+  ],
+};
+
+/// Descriptor for `GetAppVpnScopeResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getAppVpnScopeResponseDescriptor = $convert.base64Decode(
+    'ChZHZXRBcHBWcG5TY29wZVJlc3BvbnNlEh0KCnByb2ZpbGVfaWQYASABKAlSCXByb2ZpbGVJZB'
+    'IuCgVzY29wZRgCIAEoCzIYLm5ldHBpbG90LnYxLkFwcFZwblNjb3BlUgVzY29wZRI1ChZjb25m'
+    'aWd1cmF0aW9uX3JldmlzaW9uGAMgASgJUhVjb25maWd1cmF0aW9uUmV2aXNpb24=');
+
+@$core.Deprecated('Use updateAppVpnScopeRequestDescriptor instead')
+const UpdateAppVpnScopeRequest$json = {
+  '1': 'UpdateAppVpnScopeRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'scope',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AppVpnScope',
+      '10': 'scope'
+    },
+    {
+      '1': 'expected_configuration_revision',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedConfigurationRevision'
+    },
+  ],
+};
+
+/// Descriptor for `UpdateAppVpnScopeRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateAppVpnScopeRequestDescriptor = $convert.base64Decode(
+    'ChhVcGRhdGVBcHBWcG5TY29wZVJlcXVlc3QSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZU'
+    'lkEi4KBXNjb3BlGAIgASgLMhgubmV0cGlsb3QudjEuQXBwVnBuU2NvcGVSBXNjb3BlEkYKH2V4'
+    'cGVjdGVkX2NvbmZpZ3VyYXRpb25fcmV2aXNpb24YAyABKAlSHWV4cGVjdGVkQ29uZmlndXJhdG'
+    'lvblJldmlzaW9u');
+
+@$core.Deprecated('Use listInstalledAppsRequestDescriptor instead')
+const ListInstalledAppsRequest$json = {
+  '1': 'ListInstalledAppsRequest',
+};
+
+/// Descriptor for `ListInstalledAppsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List listInstalledAppsRequestDescriptor =
+    $convert.base64Decode('ChhMaXN0SW5zdGFsbGVkQXBwc1JlcXVlc3Q=');
+
+@$core.Deprecated('Use installedAppDescriptor instead')
+const InstalledApp$json = {
+  '1': 'InstalledApp',
+  '2': [
+    {'1': 'package_name', '3': 1, '4': 1, '5': 9, '10': 'packageName'},
+    {'1': 'label', '3': 2, '4': 1, '5': 9, '10': 'label'},
+  ],
+};
+
+/// Descriptor for `InstalledApp`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List installedAppDescriptor = $convert.base64Decode(
+    'CgxJbnN0YWxsZWRBcHASIQoMcGFja2FnZV9uYW1lGAEgASgJUgtwYWNrYWdlTmFtZRIUCgVsYW'
+    'JlbBgCIAEoCVIFbGFiZWw=');
+
+@$core.Deprecated('Use listInstalledAppsResponseDescriptor instead')
+const ListInstalledAppsResponse$json = {
+  '1': 'ListInstalledAppsResponse',
+  '2': [
+    {
+      '1': 'apps',
+      '3': 1,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.InstalledApp',
+      '10': 'apps'
+    },
+  ],
+};
+
+/// Descriptor for `ListInstalledAppsResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List listInstalledAppsResponseDescriptor =
+    $convert.base64Decode(
+        'ChlMaXN0SW5zdGFsbGVkQXBwc1Jlc3BvbnNlEi0KBGFwcHMYASADKAsyGS5uZXRwaWxvdC52MS'
+        '5JbnN0YWxsZWRBcHBSBGFwcHM=');
+
+@$core.Deprecated('Use ruleDraftKeyDescriptor instead')
+const RuleDraftKey$json = {
+  '1': 'RuleDraftKey',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {'1': 'rule_id', '3': 2, '4': 1, '5': 9, '10': 'ruleId'},
+  ],
+};
+
+/// Descriptor for `RuleDraftKey`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List ruleDraftKeyDescriptor = $convert.base64Decode(
+    'CgxSdWxlRHJhZnRLZXkSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZUlkEhcKB3J1bGVfaW'
+    'QYAiABKAlSBnJ1bGVJZA==');
+
+@$core.Deprecated('Use ruleDraftDocumentDescriptor instead')
+const RuleDraftDocument$json = {
+  '1': 'RuleDraftDocument',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {'1': 'rule_id', '3': 2, '4': 1, '5': 9, '10': 'ruleId'},
+    {'1': 'write_id', '3': 3, '4': 1, '5': 9, '10': 'writeId'},
+    {'1': 'updated_unix_ms', '3': 4, '4': 1, '5': 3, '10': 'updatedUnixMs'},
+    {'1': 'json', '3': 5, '4': 1, '5': 12, '10': 'json'},
+  ],
+};
+
+/// Descriptor for `RuleDraftDocument`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List ruleDraftDocumentDescriptor = $convert.base64Decode(
+    'ChFSdWxlRHJhZnREb2N1bWVudBIdCgpwcm9maWxlX2lkGAEgASgJUglwcm9maWxlSWQSFwoHcn'
+    'VsZV9pZBgCIAEoCVIGcnVsZUlkEhkKCHdyaXRlX2lkGAMgASgJUgd3cml0ZUlkEiYKD3VwZGF0'
+    'ZWRfdW5peF9tcxgEIAEoA1INdXBkYXRlZFVuaXhNcxISCgRqc29uGAUgASgMUgRqc29u');
+
+@$core.Deprecated('Use ruleDraftMetadataDescriptor instead')
+const RuleDraftMetadata$json = {
+  '1': 'RuleDraftMetadata',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {'1': 'rule_id', '3': 2, '4': 1, '5': 9, '10': 'ruleId'},
+    {'1': 'write_id', '3': 3, '4': 1, '5': 9, '10': 'writeId'},
+    {'1': 'updated_unix_ms', '3': 4, '4': 1, '5': 3, '10': 'updatedUnixMs'},
+    {
+      '1': 'content_size_bytes',
+      '3': 5,
+      '4': 1,
+      '5': 13,
+      '10': 'contentSizeBytes'
+    },
+    {'1': 'content_sha256', '3': 6, '4': 1, '5': 9, '10': 'contentSha256'},
+  ],
+};
+
+/// Descriptor for `RuleDraftMetadata`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List ruleDraftMetadataDescriptor = $convert.base64Decode(
+    'ChFSdWxlRHJhZnRNZXRhZGF0YRIdCgpwcm9maWxlX2lkGAEgASgJUglwcm9maWxlSWQSFwoHcn'
+    'VsZV9pZBgCIAEoCVIGcnVsZUlkEhkKCHdyaXRlX2lkGAMgASgJUgd3cml0ZUlkEiYKD3VwZGF0'
+    'ZWRfdW5peF9tcxgEIAEoA1INdXBkYXRlZFVuaXhNcxIsChJjb250ZW50X3NpemVfYnl0ZXMYBS'
+    'ABKA1SEGNvbnRlbnRTaXplQnl0ZXMSJQoOY29udGVudF9zaGEyNTYYBiABKAlSDWNvbnRlbnRT'
+    'aGEyNTY=');
+
+@$core.Deprecated('Use readRuleDraftRequestDescriptor instead')
+const ReadRuleDraftRequest$json = {
+  '1': 'ReadRuleDraftRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'rule_id',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '9': 0,
+      '10': 'ruleId',
+      '17': true
+    },
+    {
+      '1': 'all_profiles_metadata',
+      '3': 3,
+      '4': 1,
+      '5': 8,
+      '9': 1,
+      '10': 'allProfilesMetadata',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_rule_id'},
+    {'1': '_all_profiles_metadata'},
+  ],
+};
+
+/// Descriptor for `ReadRuleDraftRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List readRuleDraftRequestDescriptor = $convert.base64Decode(
+    'ChRSZWFkUnVsZURyYWZ0UmVxdWVzdBIdCgpwcm9maWxlX2lkGAEgASgJUglwcm9maWxlSWQSHA'
+    'oHcnVsZV9pZBgCIAEoCUgAUgZydWxlSWSIAQESNwoVYWxsX3Byb2ZpbGVzX21ldGFkYXRhGAMg'
+    'ASgISAFSE2FsbFByb2ZpbGVzTWV0YWRhdGGIAQFCCgoIX3J1bGVfaWRCGAoWX2FsbF9wcm9maW'
+    'xlc19tZXRhZGF0YQ==');
+
+@$core.Deprecated('Use readRuleDraftResponseDescriptor instead')
+const ReadRuleDraftResponse$json = {
+  '1': 'ReadRuleDraftResponse',
+  '2': [
+    {
+      '1': 'documents',
+      '3': 1,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.RuleDraftDocument',
+      '10': 'documents'
+    },
+    {
+      '1': 'metadata',
+      '3': 2,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.RuleDraftMetadata',
+      '10': 'metadata'
+    },
+  ],
+};
+
+/// Descriptor for `ReadRuleDraftResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List readRuleDraftResponseDescriptor = $convert.base64Decode(
+    'ChVSZWFkUnVsZURyYWZ0UmVzcG9uc2USPAoJZG9jdW1lbnRzGAEgAygLMh4ubmV0cGlsb3Qudj'
+    'EuUnVsZURyYWZ0RG9jdW1lbnRSCWRvY3VtZW50cxI6CghtZXRhZGF0YRgCIAMoCzIeLm5ldHBp'
+    'bG90LnYxLlJ1bGVEcmFmdE1ldGFkYXRhUghtZXRhZGF0YQ==');
+
+@$core.Deprecated('Use writeRuleDraftRequestDescriptor instead')
+const WriteRuleDraftRequest$json = {
+  '1': 'WriteRuleDraftRequest',
+  '2': [
+    {
+      '1': 'document',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuleDraftDocument',
+      '10': 'document'
+    },
+    {'1': 'expected_write_id', '3': 2, '4': 1, '5': 9, '10': 'expectedWriteId'},
+  ],
+};
+
+/// Descriptor for `WriteRuleDraftRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List writeRuleDraftRequestDescriptor = $convert.base64Decode(
+    'ChVXcml0ZVJ1bGVEcmFmdFJlcXVlc3QSOgoIZG9jdW1lbnQYASABKAsyHi5uZXRwaWxvdC52MS'
+    '5SdWxlRHJhZnREb2N1bWVudFIIZG9jdW1lbnQSKgoRZXhwZWN0ZWRfd3JpdGVfaWQYAiABKAlS'
+    'D2V4cGVjdGVkV3JpdGVJZA==');
+
+@$core.Deprecated('Use writeRuleDraftResponseDescriptor instead')
+const WriteRuleDraftResponse$json = {
+  '1': 'WriteRuleDraftResponse',
+  '2': [
+    {
+      '1': 'document',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuleDraftDocument',
+      '10': 'document'
+    },
+  ],
+};
+
+/// Descriptor for `WriteRuleDraftResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List writeRuleDraftResponseDescriptor =
+    $convert.base64Decode(
+        'ChZXcml0ZVJ1bGVEcmFmdFJlc3BvbnNlEjoKCGRvY3VtZW50GAEgASgLMh4ubmV0cGlsb3Qudj'
+        'EuUnVsZURyYWZ0RG9jdW1lbnRSCGRvY3VtZW50');
+
+@$core.Deprecated('Use deleteRuleDraftRequestDescriptor instead')
+const DeleteRuleDraftRequest$json = {
+  '1': 'DeleteRuleDraftRequest',
+  '2': [
+    {
+      '1': 'key',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuleDraftKey',
+      '10': 'key'
+    },
+    {'1': 'expected_write_id', '3': 2, '4': 1, '5': 9, '10': 'expectedWriteId'},
+  ],
+};
+
+/// Descriptor for `DeleteRuleDraftRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List deleteRuleDraftRequestDescriptor = $convert.base64Decode(
+    'ChZEZWxldGVSdWxlRHJhZnRSZXF1ZXN0EisKA2tleRgBIAEoCzIZLm5ldHBpbG90LnYxLlJ1bG'
+    'VEcmFmdEtleVIDa2V5EioKEWV4cGVjdGVkX3dyaXRlX2lkGAIgASgJUg9leHBlY3RlZFdyaXRl'
+    'SWQ=');
+
+@$core.Deprecated('Use deleteRuleDraftResponseDescriptor instead')
+const DeleteRuleDraftResponse$json = {
+  '1': 'DeleteRuleDraftResponse',
+};
+
+/// Descriptor for `DeleteRuleDraftResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List deleteRuleDraftResponseDescriptor =
+    $convert.base64Decode('ChdEZWxldGVSdWxlRHJhZnRSZXNwb25zZQ==');
+
+@$core.Deprecated('Use fetchProfileSubscriptionRequestDescriptor instead')
+const FetchProfileSubscriptionRequest$json = {
+  '1': 'FetchProfileSubscriptionRequest',
+  '2': [
+    {'1': 'url', '3': 1, '4': 1, '5': 9, '10': 'url'},
+    {
+      '1': 'expected_url_sha256',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedUrlSha256'
+    },
+    {'1': 'trusted_lan_https', '3': 3, '4': 1, '5': 8, '10': 'trustedLanHttps'},
+  ],
+};
+
+/// Descriptor for `FetchProfileSubscriptionRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List fetchProfileSubscriptionRequestDescriptor =
+    $convert.base64Decode(
+        'Ch9GZXRjaFByb2ZpbGVTdWJzY3JpcHRpb25SZXF1ZXN0EhAKA3VybBgBIAEoCVIDdXJsEi4KE2'
+        'V4cGVjdGVkX3VybF9zaGEyNTYYAiABKAlSEWV4cGVjdGVkVXJsU2hhMjU2EioKEXRydXN0ZWRf'
+        'bGFuX2h0dHBzGAMgASgIUg90cnVzdGVkTGFuSHR0cHM=');
+
+@$core.Deprecated('Use fetchProfileSubscriptionResponseDescriptor instead')
+const FetchProfileSubscriptionResponse$json = {
+  '1': 'FetchProfileSubscriptionResponse',
+  '2': [
+    {
+      '1': 'lease',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ProfileContentLease',
+      '10': 'lease'
+    },
+    {'1': 'source_url_sha256', '3': 2, '4': 1, '5': 9, '10': 'sourceUrlSha256'},
+  ],
+};
+
+/// Descriptor for `FetchProfileSubscriptionResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List fetchProfileSubscriptionResponseDescriptor =
+    $convert.base64Decode(
+        'CiBGZXRjaFByb2ZpbGVTdWJzY3JpcHRpb25SZXNwb25zZRI2CgVsZWFzZRgBIAEoCzIgLm5ldH'
+        'BpbG90LnYxLlByb2ZpbGVDb250ZW50TGVhc2VSBWxlYXNlEioKEXNvdXJjZV91cmxfc2hhMjU2'
+        'GAIgASgJUg9zb3VyY2VVcmxTaGEyNTY=');
+
+@$core
+    .Deprecated('Use profileSubscriptionCheckSettingsRequestDescriptor instead')
+const ProfileSubscriptionCheckSettingsRequest$json = {
+  '1': 'ProfileSubscriptionCheckSettingsRequest',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {
+      '1': 'expected_url_sha256',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedUrlSha256'
+    },
+    {
+      '1': 'enabled',
+      '3': 3,
+      '4': 1,
+      '5': 8,
+      '9': 0,
+      '10': 'enabled',
+      '17': true
+    },
+    {
+      '1': 'expected_source_id',
+      '3': 4,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedSourceId'
+    },
+  ],
+  '8': [
+    {'1': '_enabled'},
+  ],
+};
+
+/// Descriptor for `ProfileSubscriptionCheckSettingsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileSubscriptionCheckSettingsRequestDescriptor =
+    $convert.base64Decode(
+        'CidQcm9maWxlU3Vic2NyaXB0aW9uQ2hlY2tTZXR0aW5nc1JlcXVlc3QSHQoKcHJvZmlsZV9pZB'
+        'gBIAEoCVIJcHJvZmlsZUlkEi4KE2V4cGVjdGVkX3VybF9zaGEyNTYYAiABKAlSEWV4cGVjdGVk'
+        'VXJsU2hhMjU2Eh0KB2VuYWJsZWQYAyABKAhIAFIHZW5hYmxlZIgBARIsChJleHBlY3RlZF9zb3'
+        'VyY2VfaWQYBCABKAlSEGV4cGVjdGVkU291cmNlSWRCCgoIX2VuYWJsZWQ=');
+
+@$core.Deprecated(
+    'Use profileSubscriptionCheckSettingsResponseDescriptor instead')
+const ProfileSubscriptionCheckSettingsResponse$json = {
+  '1': 'ProfileSubscriptionCheckSettingsResponse',
+  '2': [
+    {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
+    {'1': 'url_sha256', '3': 2, '4': 1, '5': 9, '10': 'urlSha256'},
+    {'1': 'enabled', '3': 3, '4': 1, '5': 8, '10': 'enabled'},
+    {
+      '1': 'last_checked_unix_ms',
+      '3': 4,
+      '4': 1,
+      '5': 3,
+      '10': 'lastCheckedUnixMs'
+    },
+    {
+      '1': 'status',
+      '3': 5,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.SubscriptionCheckStatus',
+      '10': 'status'
+    },
+    {'1': 'source_id', '3': 6, '4': 1, '5': 9, '10': 'sourceId'},
+  ],
+};
+
+/// Descriptor for `ProfileSubscriptionCheckSettingsResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileSubscriptionCheckSettingsResponseDescriptor =
+    $convert.base64Decode(
+        'CihQcm9maWxlU3Vic2NyaXB0aW9uQ2hlY2tTZXR0aW5nc1Jlc3BvbnNlEh0KCnByb2ZpbGVfaW'
+        'QYASABKAlSCXByb2ZpbGVJZBIdCgp1cmxfc2hhMjU2GAIgASgJUgl1cmxTaGEyNTYSGAoHZW5h'
+        'YmxlZBgDIAEoCFIHZW5hYmxlZBIvChRsYXN0X2NoZWNrZWRfdW5peF9tcxgEIAEoA1IRbGFzdE'
+        'NoZWNrZWRVbml4TXMSPAoGc3RhdHVzGAUgASgOMiQubmV0cGlsb3QudjEuU3Vic2NyaXB0aW9u'
+        'Q2hlY2tTdGF0dXNSBnN0YXR1cxIbCglzb3VyY2VfaWQYBiABKAlSCHNvdXJjZUlk');
+
 @$core.Deprecated('Use pathRefDescriptor instead')
 const PathRef$json = {
   '1': 'PathRef',
@@ -2379,6 +3386,56 @@ const AdaptiveRoutePlanStatus$json = {
       '6': '.netpilot.v1.AdaptiveRoutePlanReason',
       '10': 'reason'
     },
+    {
+      '1': 'default_entry_absent',
+      '3': 19,
+      '4': 1,
+      '5': 8,
+      '10': 'defaultEntryAbsent'
+    },
+    {
+      '1': 'catalog_identity_sha256',
+      '3': 20,
+      '4': 1,
+      '5': 9,
+      '10': 'catalogIdentitySha256'
+    },
+    {'1': 'template_count', '3': 21, '4': 1, '5': 13, '10': 'templateCount'},
+    {
+      '1': 'target_plan_count',
+      '3': 22,
+      '4': 1,
+      '5': 13,
+      '10': 'targetPlanCount'
+    },
+    {
+      '1': 'overlay_plan_count',
+      '3': 23,
+      '4': 1,
+      '5': 13,
+      '10': 'overlayPlanCount'
+    },
+    {
+      '1': 'temporary_plan_count',
+      '3': 24,
+      '4': 1,
+      '5': 13,
+      '10': 'temporaryPlanCount'
+    },
+    {
+      '1': 'persistent_plan_count',
+      '3': 25,
+      '4': 1,
+      '5': 13,
+      '10': 'persistentPlanCount'
+    },
+    {
+      '1': 'fixed_operation_count',
+      '3': 26,
+      '4': 1,
+      '5': 13,
+      '10': 'fixedOperationCount'
+    },
   ],
   '8': [
     {'1': '_installed'},
@@ -2404,7 +3461,14 @@ final $typed_data.Uint8List adaptiveRoutePlanStatusDescriptor = $convert.base64D
     'dGVDb25zdHJhaW50U291cmNlUhBjb25zdHJhaW50U291cmNlElYKEGVuZm9yY2VtZW50X21vZG'
     'UYESABKA4yKy5uZXRwaWxvdC52MS5BZGFwdGl2ZVJvdXRpbmdFbmZvcmNlbWVudE1vZGVSD2Vu'
     'Zm9yY2VtZW50TW9kZRI8CgZyZWFzb24YEiABKA4yJC5uZXRwaWxvdC52MS5BZGFwdGl2ZVJvdX'
-    'RlUGxhblJlYXNvblIGcmVhc29uQgwKCl9pbnN0YWxsZWQ=');
+    'RlUGxhblJlYXNvblIGcmVhc29uEjAKFGRlZmF1bHRfZW50cnlfYWJzZW50GBMgASgIUhJkZWZh'
+    'dWx0RW50cnlBYnNlbnQSNgoXY2F0YWxvZ19pZGVudGl0eV9zaGEyNTYYFCABKAlSFWNhdGFsb2'
+    'dJZGVudGl0eVNoYTI1NhIlCg50ZW1wbGF0ZV9jb3VudBgVIAEoDVINdGVtcGxhdGVDb3VudBIq'
+    'ChF0YXJnZXRfcGxhbl9jb3VudBgWIAEoDVIPdGFyZ2V0UGxhbkNvdW50EiwKEm92ZXJsYXlfcG'
+    'xhbl9jb3VudBgXIAEoDVIQb3ZlcmxheVBsYW5Db3VudBIwChR0ZW1wb3JhcnlfcGxhbl9jb3Vu'
+    'dBgYIAEoDVISdGVtcG9yYXJ5UGxhbkNvdW50EjIKFXBlcnNpc3RlbnRfcGxhbl9jb3VudBgZIA'
+    'EoDVITcGVyc2lzdGVudFBsYW5Db3VudBIyChVmaXhlZF9vcGVyYXRpb25fY291bnQYGiABKA1S'
+    'E2ZpeGVkT3BlcmF0aW9uQ291bnRCDAoKX2luc3RhbGxlZA==');
 
 @$core.Deprecated('Use adaptiveRoutePlanOutcomeDescriptor instead')
 const AdaptiveRoutePlanOutcome$json = {
@@ -2699,6 +3763,80 @@ final $typed_data.Uint8List decisionCacheDescriptor = $convert.base64Decode(
     '5peFNlY29uZHMSMAoUZXhwaXJlc191bml4X3NlY29uZHMYESABKANSEmV4cGlyZXNVbml4U2Vj'
     'b25kcw==');
 
+@$core.Deprecated('Use runtimeTransferWindowDescriptor instead')
+const RuntimeTransferWindow$json = {
+  '1': 'RuntimeTransferWindow',
+  '2': [
+    {'1': 'sequence', '3': 1, '4': 1, '5': 3, '10': 'sequence'},
+    {'1': 'started_unix_ns', '3': 2, '4': 1, '5': 3, '10': 'startedUnixNs'},
+    {'1': 'observed_unix_ns', '3': 3, '4': 1, '5': 3, '10': 'observedUnixNs'},
+    {'1': 'elapsed_ns', '3': 4, '4': 1, '5': 3, '10': 'elapsedNs'},
+    {
+      '1': 'upload_start_bytes',
+      '3': 5,
+      '4': 1,
+      '5': 3,
+      '10': 'uploadStartBytes'
+    },
+    {'1': 'upload_end_bytes', '3': 6, '4': 1, '5': 3, '10': 'uploadEndBytes'},
+    {
+      '1': 'download_start_bytes',
+      '3': 7,
+      '4': 1,
+      '5': 3,
+      '10': 'downloadStartBytes'
+    },
+    {
+      '1': 'download_end_bytes',
+      '3': 8,
+      '4': 1,
+      '5': 3,
+      '10': 'downloadEndBytes'
+    },
+    {'1': 'terminal', '3': 9, '4': 1, '5': 8, '10': 'terminal'},
+  ],
+};
+
+/// Descriptor for `RuntimeTransferWindow`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeTransferWindowDescriptor = $convert.base64Decode(
+    'ChVSdW50aW1lVHJhbnNmZXJXaW5kb3cSGgoIc2VxdWVuY2UYASABKANSCHNlcXVlbmNlEiYKD3'
+    'N0YXJ0ZWRfdW5peF9ucxgCIAEoA1INc3RhcnRlZFVuaXhOcxIoChBvYnNlcnZlZF91bml4X25z'
+    'GAMgASgDUg5vYnNlcnZlZFVuaXhOcxIdCgplbGFwc2VkX25zGAQgASgDUgllbGFwc2VkTnMSLA'
+    'oSdXBsb2FkX3N0YXJ0X2J5dGVzGAUgASgDUhB1cGxvYWRTdGFydEJ5dGVzEigKEHVwbG9hZF9l'
+    'bmRfYnl0ZXMYBiABKANSDnVwbG9hZEVuZEJ5dGVzEjAKFGRvd25sb2FkX3N0YXJ0X2J5dGVzGA'
+    'cgASgDUhJkb3dubG9hZFN0YXJ0Qnl0ZXMSLAoSZG93bmxvYWRfZW5kX2J5dGVzGAggASgDUhBk'
+    'b3dubG9hZEVuZEJ5dGVzEhoKCHRlcm1pbmFsGAkgASgIUgh0ZXJtaW5hbA==');
+
+@$core.Deprecated('Use runtimeTransferObservationDescriptor instead')
+const RuntimeTransferObservation$json = {
+  '1': 'RuntimeTransferObservation',
+  '2': [
+    {
+      '1': 'native_owner_epoch',
+      '3': 1,
+      '4': 1,
+      '5': 9,
+      '10': 'nativeOwnerEpoch'
+    },
+    {'1': 'attempt_id', '3': 2, '4': 1, '5': 9, '10': 'attemptId'},
+    {
+      '1': 'windows',
+      '3': 3,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeTransferWindow',
+      '10': 'windows'
+    },
+  ],
+};
+
+/// Descriptor for `RuntimeTransferObservation`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeTransferObservationDescriptor = $convert.base64Decode(
+    'ChpSdW50aW1lVHJhbnNmZXJPYnNlcnZhdGlvbhIsChJuYXRpdmVfb3duZXJfZXBvY2gYASABKA'
+    'lSEG5hdGl2ZU93bmVyRXBvY2gSHQoKYXR0ZW1wdF9pZBgCIAEoCVIJYXR0ZW1wdElkEjwKB3dp'
+    'bmRvd3MYAyADKAsyIi5uZXRwaWxvdC52MS5SdW50aW1lVHJhbnNmZXJXaW5kb3dSB3dpbmRvd3'
+    'M=');
+
 @$core.Deprecated('Use runtimeObservationDescriptor instead')
 const RuntimeObservation$json = {
   '1': 'RuntimeObservation',
@@ -2746,6 +3884,14 @@ const RuntimeObservation$json = {
       '10': 'provenance'
     },
     {'1': 'network', '3': 18, '4': 1, '5': 9, '10': 'network'},
+    {
+      '1': 'transfer',
+      '3': 19,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeTransferObservation',
+      '10': 'transfer'
+    },
   ],
 };
 
@@ -2762,7 +3908,8 @@ final $typed_data.Uint8List runtimeObservationDescriptor = $convert.base64Decode
     'Y29uZHMYDiABKANSEWNsb3NlZFVuaXhTZWNvbmRzEhgKB3N1c3BlY3QYDyABKAhSB3N1c3BlY3'
     'QSFgoGcmVhc29uGBAgASgJUgZyZWFzb24SRgoKcHJvdmVuYW5jZRgRIAEoCzImLm5ldHBpbG90'
     'LnYxLlJ1bnRpbWVFdmlkZW5jZVByb3ZlbmFuY2VSCnByb3ZlbmFuY2USGAoHbmV0d29yaxgSIA'
-    'EoCVIHbmV0d29yaw==');
+    'EoCVIHbmV0d29yaxJDCgh0cmFuc2ZlchgTIAEoCzInLm5ldHBpbG90LnYxLlJ1bnRpbWVUcmFu'
+    'c2Zlck9ic2VydmF0aW9uUgh0cmFuc2Zlcg==');
 
 @$core.Deprecated('Use metricSampleDescriptor instead')
 const MetricSample$json = {
@@ -3075,6 +4222,20 @@ const RuntimeConfigResponse$json = {
       '6': '.netpilot.v1.AdaptiveRoutingMigrationPreview',
       '10': 'adaptiveRoutingMigration'
     },
+    {
+      '1': 'configuration_revision',
+      '3': 16,
+      '4': 1,
+      '5': 9,
+      '10': 'configurationRevision'
+    },
+    {
+      '1': 'profile_content_sha256',
+      '3': 17,
+      '4': 1,
+      '5': 9,
+      '10': 'profileContentSha256'
+    },
   ],
 };
 
@@ -3098,7 +4259,9 @@ final $typed_data.Uint8List runtimeConfigResponseDescriptor = $convert.base64Dec
     '5ldHBpbG90LnYxLkFkYXB0aXZlUm91dGluZ1BvbGljeVN1bW1hcnlSFWFkYXB0aXZlUm91dGlu'
     'Z1BvbGljeRJqChphZGFwdGl2ZV9yb3V0aW5nX21pZ3JhdGlvbhgPIAEoCzIsLm5ldHBpbG90Ln'
     'YxLkFkYXB0aXZlUm91dGluZ01pZ3JhdGlvblByZXZpZXdSGGFkYXB0aXZlUm91dGluZ01pZ3Jh'
-    'dGlvbg==');
+    'dGlvbhI1ChZjb25maWd1cmF0aW9uX3JldmlzaW9uGBAgASgJUhVjb25maWd1cmF0aW9uUmV2aX'
+    'Npb24SNAoWcHJvZmlsZV9jb250ZW50X3NoYTI1NhgRIAEoCVIUcHJvZmlsZUNvbnRlbnRTaGEy'
+    'NTY=');
 
 @$core.Deprecated('Use mihomoExecutionSummaryDescriptor instead')
 const MihomoExecutionSummary$json = {
@@ -3397,6 +4560,28 @@ const PrepareTunnelArtifactResponse$json = {
       '6': '.netpilot.v1.RoutingPolicyEvidence',
       '10': 'routingPolicyEvidence'
     },
+    {
+      '1': 'app_scope',
+      '3': 12,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AppVpnScope',
+      '10': 'appScope'
+    },
+    {
+      '1': 'profile_content_sha256',
+      '3': 13,
+      '4': 1,
+      '5': 9,
+      '10': 'profileContentSha256'
+    },
+    {
+      '1': 'configuration_revision',
+      '3': 14,
+      '4': 1,
+      '5': 9,
+      '10': 'configurationRevision'
+    },
   ],
 };
 
@@ -3415,7 +4600,10 @@ final $typed_data.Uint8List prepareTunnelArtifactResponseDescriptor = $convert.b
     'dXRpb25fc3VtbWFyeRgKIAEoCzIrLm5ldHBpbG90LnYxLlR1bm5lbEFydGlmYWN0RXhlY3V0aW'
     '9uU3VtbWFyeVIQZXhlY3V0aW9uU3VtbWFyeRJaChdyb3V0aW5nX3BvbGljeV9ldmlkZW5jZRgL'
     'IAEoCzIiLm5ldHBpbG90LnYxLlJvdXRpbmdQb2xpY3lFdmlkZW5jZVIVcm91dGluZ1BvbGljeU'
-    'V2aWRlbmNl');
+    'V2aWRlbmNlEjUKCWFwcF9zY29wZRgMIAEoCzIYLm5ldHBpbG90LnYxLkFwcFZwblNjb3BlUghh'
+    'cHBTY29wZRI0ChZwcm9maWxlX2NvbnRlbnRfc2hhMjU2GA0gASgJUhRwcm9maWxlQ29udGVudF'
+    'NoYTI1NhI1ChZjb25maWd1cmF0aW9uX3JldmlzaW9uGA4gASgJUhVjb25maWd1cmF0aW9uUmV2'
+    'aXNpb24=');
 
 @$core.Deprecated('Use previewProfileArtifactRequestDescriptor instead')
 const PreviewProfileArtifactRequest$json = {
@@ -4277,9 +5465,19 @@ const UpsertRuleOverlayRequest$json = {
       '9': 0,
       '10': 'update'
     },
+    {
+      '1': 'expected_configuration_revision',
+      '3': 4,
+      '4': 1,
+      '5': 9,
+      '9': 1,
+      '10': 'expectedConfigurationRevision',
+      '17': true
+    },
   ],
   '8': [
     {'1': 'action'},
+    {'1': '_expected_configuration_revision'},
   ],
 };
 
@@ -4288,7 +5486,9 @@ final $typed_data.Uint8List upsertRuleOverlayRequestDescriptor = $convert.base64
     'ChhVcHNlcnRSdWxlT3ZlcmxheVJlcXVlc3QSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZU'
     'lkEjkKBmNyZWF0ZRgCIAEoCzIfLm5ldHBpbG90LnYxLlJ1bGVPdmVybGF5Q29tbWFuZEgAUgZj'
     'cmVhdGUSPwoGdXBkYXRlGAMgASgLMiUubmV0cGlsb3QudjEuVXBkYXRlUnVsZU92ZXJsYXlDb2'
-    '1tYW5kSABSBnVwZGF0ZUIICgZhY3Rpb24=');
+    '1tYW5kSABSBnVwZGF0ZRJLCh9leHBlY3RlZF9jb25maWd1cmF0aW9uX3JldmlzaW9uGAQgASgJ'
+    'SAFSHWV4cGVjdGVkQ29uZmlndXJhdGlvblJldmlzaW9uiAEBQggKBmFjdGlvbkIiCiBfZXhwZW'
+    'N0ZWRfY29uZmlndXJhdGlvbl9yZXZpc2lvbg==');
 
 @$core.Deprecated('Use deleteRuleOverlayRequestDescriptor instead')
 const DeleteRuleOverlayRequest$json = {
@@ -4296,14 +5496,27 @@ const DeleteRuleOverlayRequest$json = {
   '2': [
     {'1': 'profile_id', '3': 1, '4': 1, '5': 9, '10': 'profileId'},
     {'1': 'rule_id', '3': 2, '4': 1, '5': 9, '10': 'ruleId'},
+    {
+      '1': 'expected_configuration_revision',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '9': 0,
+      '10': 'expectedConfigurationRevision',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_expected_configuration_revision'},
   ],
 };
 
 /// Descriptor for `DeleteRuleOverlayRequest`. Decode as a `google.protobuf.DescriptorProto`.
-final $typed_data.Uint8List deleteRuleOverlayRequestDescriptor =
-    $convert.base64Decode(
-        'ChhEZWxldGVSdWxlT3ZlcmxheVJlcXVlc3QSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZU'
-        'lkEhcKB3J1bGVfaWQYAiABKAlSBnJ1bGVJZA==');
+final $typed_data.Uint8List deleteRuleOverlayRequestDescriptor = $convert.base64Decode(
+    'ChhEZWxldGVSdWxlT3ZlcmxheVJlcXVlc3QSHQoKcHJvZmlsZV9pZBgBIAEoCVIJcHJvZmlsZU'
+    'lkEhcKB3J1bGVfaWQYAiABKAlSBnJ1bGVJZBJLCh9leHBlY3RlZF9jb25maWd1cmF0aW9uX3Jl'
+    'dmlzaW9uGAMgASgJSABSHWV4cGVjdGVkQ29uZmlndXJhdGlvblJldmlzaW9uiAEBQiIKIF9leH'
+    'BlY3RlZF9jb25maWd1cmF0aW9uX3JldmlzaW9u');
 
 @$core.Deprecated('Use clearAllDecisionCacheDescriptor instead')
 const ClearAllDecisionCache$json = {
@@ -4586,6 +5799,22 @@ const RuntimeMonitorStatus$json = {
       '6': '.netpilot.v1.AdaptiveRoutePlanRefreshState',
       '10': 'adaptiveRoutePlanRefreshState'
     },
+    {
+      '1': 'scoped_enhancement',
+      '3': 20,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.ScopedEnhancementExecutionStatus',
+      '10': 'scopedEnhancement'
+    },
+    {
+      '1': 'route_authority_source',
+      '3': 21,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RouteAuthoritySource',
+      '10': 'routeAuthoritySource'
+    },
   ],
   '9': [
     {'1': 10, '2': 11},
@@ -4614,7 +5843,122 @@ final $typed_data.Uint8List runtimeMonitorStatusDescriptor = $convert.base64Deco
     'lsb3QudjEuQWRhcHRpdmVSb3V0ZVBsYW5PdXRjb21lUhhhZGFwdGl2ZVJvdXRlUGxhbk91dGNv'
     'bWUSdAohYWRhcHRpdmVfcm91dGVfcGxhbl9yZWZyZXNoX3N0YXRlGBMgASgOMioubmV0cGlsb3'
     'QudjEuQWRhcHRpdmVSb3V0ZVBsYW5SZWZyZXNoU3RhdGVSHWFkYXB0aXZlUm91dGVQbGFuUmVm'
-    'cmVzaFN0YXRlSgQIChALSgQIDxAQUg9yZWxvYWRfcmVxdWVzdHM=');
+    'cmVzaFN0YXRlElwKEnNjb3BlZF9lbmhhbmNlbWVudBgUIAEoCzItLm5ldHBpbG90LnYxLlNjb3'
+    'BlZEVuaGFuY2VtZW50RXhlY3V0aW9uU3RhdHVzUhFzY29wZWRFbmhhbmNlbWVudBJXChZyb3V0'
+    'ZV9hdXRob3JpdHlfc291cmNlGBUgASgLMiEubmV0cGlsb3QudjEuUm91dGVBdXRob3JpdHlTb3'
+    'VyY2VSFHJvdXRlQXV0aG9yaXR5U291cmNlSgQIChALSgQIDxAQUg9yZWxvYWRfcmVxdWVzdHM=');
+
+@$core.Deprecated('Use routeAuthoritySourceDescriptor instead')
+const RouteAuthoritySource$json = {
+  '1': 'RouteAuthoritySource',
+  '2': [
+    {'1': 'owner_epoch', '3': 1, '4': 1, '5': 9, '10': 'ownerEpoch'},
+    {'1': 'artifact_sha256', '3': 2, '4': 1, '5': 9, '10': 'artifactSha256'},
+    {'1': 'profile_id', '3': 3, '4': 1, '5': 9, '10': 'profileId'},
+  ],
+};
+
+/// Descriptor for `RouteAuthoritySource`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List routeAuthoritySourceDescriptor = $convert.base64Decode(
+    'ChRSb3V0ZUF1dGhvcml0eVNvdXJjZRIfCgtvd25lcl9lcG9jaBgBIAEoCVIKb3duZXJFcG9jaB'
+    'InCg9hcnRpZmFjdF9zaGEyNTYYAiABKAlSDmFydGlmYWN0U2hhMjU2Eh0KCnByb2ZpbGVfaWQY'
+    'AyABKAlSCXByb2ZpbGVJZA==');
+
+@$core.Deprecated('Use scopedEnhancementExecutionStatusDescriptor instead')
+const ScopedEnhancementExecutionStatus$json = {
+  '1': 'ScopedEnhancementExecutionStatus',
+  '2': [
+    {
+      '1': 'installed',
+      '3': 1,
+      '4': 1,
+      '5': 8,
+      '9': 0,
+      '10': 'installed',
+      '17': true
+    },
+    {
+      '1': 'current',
+      '3': 2,
+      '4': 1,
+      '5': 8,
+      '9': 1,
+      '10': 'current',
+      '17': true
+    },
+    {'1': 'scope_count', '3': 3, '4': 1, '5': 13, '10': 'scopeCount'},
+    {'1': 'owner_epoch', '3': 4, '4': 1, '5': 9, '10': 'ownerEpoch'},
+    {
+      '1': 'loaded_artifact_sha256',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '10': 'loadedArtifactSha256'
+    },
+    {
+      '1': 'valid_until_unix_ms',
+      '3': 6,
+      '4': 1,
+      '5': 3,
+      '10': 'validUntilUnixMs'
+    },
+    {
+      '1': 'tcp_only',
+      '3': 7,
+      '4': 1,
+      '5': 8,
+      '9': 2,
+      '10': 'tcpOnly',
+      '17': true
+    },
+    {
+      '1': 'network_context_id',
+      '3': 8,
+      '4': 1,
+      '5': 9,
+      '10': 'networkContextId'
+    },
+    {
+      '1': 'android_network_generation',
+      '3': 9,
+      '4': 1,
+      '5': 4,
+      '10': 'androidNetworkGeneration'
+    },
+    {
+      '1': 'network_generation',
+      '3': 10,
+      '4': 1,
+      '5': 4,
+      '10': 'networkGeneration'
+    },
+    {'1': 'dns_epoch', '3': 11, '4': 1, '5': 4, '10': 'dnsEpoch'},
+    {'1': 'route_epoch', '3': 12, '4': 1, '5': 4, '10': 'routeEpoch'},
+    {'1': 'native_epoch', '3': 13, '4': 1, '5': 4, '10': 'nativeEpoch'},
+    {'1': 'rule_revision', '3': 14, '4': 1, '5': 9, '10': 'ruleRevision'},
+    {'1': 'proxy_revision', '3': 15, '4': 1, '5': 9, '10': 'proxyRevision'},
+  ],
+  '8': [
+    {'1': '_installed'},
+    {'1': '_current'},
+    {'1': '_tcp_only'},
+  ],
+};
+
+/// Descriptor for `ScopedEnhancementExecutionStatus`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List scopedEnhancementExecutionStatusDescriptor = $convert.base64Decode(
+    'CiBTY29wZWRFbmhhbmNlbWVudEV4ZWN1dGlvblN0YXR1cxIhCglpbnN0YWxsZWQYASABKAhIAF'
+    'IJaW5zdGFsbGVkiAEBEh0KB2N1cnJlbnQYAiABKAhIAVIHY3VycmVudIgBARIfCgtzY29wZV9j'
+    'b3VudBgDIAEoDVIKc2NvcGVDb3VudBIfCgtvd25lcl9lcG9jaBgEIAEoCVIKb3duZXJFcG9jaB'
+    'I0ChZsb2FkZWRfYXJ0aWZhY3Rfc2hhMjU2GAUgASgJUhRsb2FkZWRBcnRpZmFjdFNoYTI1NhIt'
+    'ChN2YWxpZF91bnRpbF91bml4X21zGAYgASgDUhB2YWxpZFVudGlsVW5peE1zEh4KCHRjcF9vbm'
+    'x5GAcgASgISAJSB3RjcE9ubHmIAQESLAoSbmV0d29ya19jb250ZXh0X2lkGAggASgJUhBuZXR3'
+    'b3JrQ29udGV4dElkEjwKGmFuZHJvaWRfbmV0d29ya19nZW5lcmF0aW9uGAkgASgEUhhhbmRyb2'
+    'lkTmV0d29ya0dlbmVyYXRpb24SLQoSbmV0d29ya19nZW5lcmF0aW9uGAogASgEUhFuZXR3b3Jr'
+    'R2VuZXJhdGlvbhIbCglkbnNfZXBvY2gYCyABKARSCGRuc0Vwb2NoEh8KC3JvdXRlX2Vwb2NoGA'
+    'wgASgEUgpyb3V0ZUVwb2NoEiEKDG5hdGl2ZV9lcG9jaBgNIAEoBFILbmF0aXZlRXBvY2gSIwoN'
+    'cnVsZV9yZXZpc2lvbhgOIAEoCVIMcnVsZVJldmlzaW9uEiUKDnByb3h5X3JldmlzaW9uGA8gAS'
+    'gJUg1wcm94eVJldmlzaW9uQgwKCl9pbnN0YWxsZWRCCgoIX2N1cnJlbnRCCwoJX3RjcF9vbmx5');
 
 @$core.Deprecated('Use tunnelSessionRefDescriptor instead')
 const TunnelSessionRef$json = {
@@ -7165,10 +8509,20 @@ const UiPreferences$json = {
       '10': 'quickSettingsHintAcknowledged',
       '17': true
     },
+    {
+      '1': 'profile_introduction_sha256',
+      '3': 6,
+      '4': 1,
+      '5': 9,
+      '9': 2,
+      '10': 'profileIntroductionSha256',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_smart_routing'},
     {'1': '_quick_settings_hint_acknowledged'},
+    {'1': '_profile_introduction_sha256'},
   ],
 };
 
@@ -7178,8 +8532,10 @@ final $typed_data.Uint8List uiPreferencesDescriptor = $convert.base64Decode(
     '1hcnRfcm91dGluZxgCIAEoCEgAUgxzbWFydFJvdXRpbmeIAQESHgoKZ2VuZXJhdGlvbhgDIAEo'
     'BFIKZ2VuZXJhdGlvbhJECg9leHBlcmllbmNlX21vZGUYBCABKA4yGy5uZXRwaWxvdC52MS5FeH'
     'BlcmllbmNlTW9kZVIOZXhwZXJpZW5jZU1vZGUSTAogcXVpY2tfc2V0dGluZ3NfaGludF9hY2tu'
-    'b3dsZWRnZWQYBSABKAhIAVIdcXVpY2tTZXR0aW5nc0hpbnRBY2tub3dsZWRnZWSIAQFCEAoOX3'
-    'NtYXJ0X3JvdXRpbmdCIwohX3F1aWNrX3NldHRpbmdzX2hpbnRfYWNrbm93bGVkZ2Vk');
+    'b3dsZWRnZWQYBSABKAhIAVIdcXVpY2tTZXR0aW5nc0hpbnRBY2tub3dsZWRnZWSIAQESQwobcH'
+    'JvZmlsZV9pbnRyb2R1Y3Rpb25fc2hhMjU2GAYgASgJSAJSGXByb2ZpbGVJbnRyb2R1Y3Rpb25T'
+    'aGEyNTaIAQFCEAoOX3NtYXJ0X3JvdXRpbmdCIwohX3F1aWNrX3NldHRpbmdzX2hpbnRfYWNrbm'
+    '93bGVkZ2VkQh4KHF9wcm9maWxlX2ludHJvZHVjdGlvbl9zaGEyNTY=');
 
 @$core.Deprecated('Use loadUiPreferencesResponseDescriptor instead')
 const LoadUiPreferencesResponse$json = {
@@ -7317,10 +8673,20 @@ const UpdateUiPreferencesRequest$json = {
       '10': 'quickSettingsHintAcknowledged',
       '17': true
     },
+    {
+      '1': 'profile_introduction_sha256',
+      '3': 6,
+      '4': 1,
+      '5': 9,
+      '9': 2,
+      '10': 'profileIntroductionSha256',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_language_tag'},
     {'1': '_quick_settings_hint_acknowledged'},
+    {'1': '_profile_introduction_sha256'},
   ],
 };
 
@@ -7332,8 +8698,10 @@ final $typed_data.Uint8List updateUiPreferencesRequestDescriptor = $convert.base
     'YxLkhvc3RTdGF0ZVZlcnNpb25SGGV4cGVjdGVkSG9zdFN0YXRlVmVyc2lvbhJECg9leHBlcmll'
     'bmNlX21vZGUYBCABKA4yGy5uZXRwaWxvdC52MS5FeHBlcmllbmNlTW9kZVIOZXhwZXJpZW5jZU'
     '1vZGUSTAogcXVpY2tfc2V0dGluZ3NfaGludF9hY2tub3dsZWRnZWQYBSABKAhIAVIdcXVpY2tT'
-    'ZXR0aW5nc0hpbnRBY2tub3dsZWRnZWSIAQFCDwoNX2xhbmd1YWdlX3RhZ0IjCiFfcXVpY2tfc2'
-    'V0dGluZ3NfaGludF9hY2tub3dsZWRnZWQ=');
+    'ZXR0aW5nc0hpbnRBY2tub3dsZWRnZWSIAQESQwobcHJvZmlsZV9pbnRyb2R1Y3Rpb25fc2hhMj'
+    'U2GAYgASgJSAJSGXByb2ZpbGVJbnRyb2R1Y3Rpb25TaGEyNTaIAQFCDwoNX2xhbmd1YWdlX3Rh'
+    'Z0IjCiFfcXVpY2tfc2V0dGluZ3NfaGludF9hY2tub3dsZWRnZWRCHgocX3Byb2ZpbGVfaW50cm'
+    '9kdWN0aW9uX3NoYTI1Ng==');
 
 @$core.Deprecated('Use updateUiPreferencesResponseDescriptor instead')
 const UpdateUiPreferencesResponse$json = {

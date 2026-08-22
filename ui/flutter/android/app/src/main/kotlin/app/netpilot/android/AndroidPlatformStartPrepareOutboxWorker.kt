@@ -30,7 +30,7 @@ internal fun interface AndroidPlatformStartPostCommitScheduler {
 internal sealed interface AndroidPlatformStartPrepareWorkerResult {
     data class Committed(
         val authority: AndroidPlatformStateAuthority,
-        val decision: AndroidPlatformStartPermissionDecision,
+        val permissionRoute: AndroidPlatformStartPermissionRoute,
     ) : AndroidPlatformStartPrepareWorkerResult
 
     data class TerminalRejected(
@@ -134,6 +134,7 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
                     profileID = payload.profileID,
                     minimumStateVersion = null,
                     smartRouting = payload.smartRouting,
+                    expectedRoutingPolicySHA256 = payload.expectedRoutingPolicySHA256,
                     clashPort = port,
                     controllerSecret = if (port > 0) {
                         controllerSecret.secretFor(desiredCursor.ref)
@@ -173,16 +174,18 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
             )
         }
 
-        val decision = try {
-            permissionDecision.decide()
-        } catch (failure: Throwable) {
-            throw retryable("VPN permission decision is unavailable", failure)
-        }
-        armDecisionCacheExpiry(prepared, materialization)
         val successorEffectID = AndroidPlatformHostCommandIdentityPolicy.effectID(
             claim.commandRef,
             claim.ordinal + 1,
         )
+        val route = if (payload.establishOnly) {
+            // VpnService.prepare may replace another Android VPN owner. For unattended Start,
+            // Builder.establish alone checks whether Android still allows this service to connect.
+            AndroidPlatformStartPermissionRoute.EstablishOnly(successorEffectID)
+        } else {
+            decideInteractivePermission(claim, materialization, successorEffectID, nowUnixMs)
+        }
+        armDecisionCacheExpiry(prepared, materialization)
         val proof = AndroidHostCommandEffectProof(
             proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(
                 claim,
@@ -194,7 +197,34 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
             desiredArtifact = materialization.descriptor,
             externalWitnessID = CORE_SUCCESS_WITNESS,
         )
-        val route = when (decision) {
+        val applied = applyPreparedStart(
+            claim = claim,
+            prepareProof = proof,
+            desired = materialization,
+            permissionRoute = route,
+            nowUnixMs = nowUnixMs,
+        )
+        if (!applied.committed) {
+            return replayCommittedStage(locate(applied.authority, claim), claim)
+        }
+        val ticket = applied.postCommitWork
+            ?: fail("Start preparation commit omitted its successor wake")
+        scheduler.schedule(ticket)
+        return AndroidPlatformStartPrepareWorkerResult.Committed(applied.authority, route)
+    }
+
+    private fun decideInteractivePermission(
+        claim: AndroidHostCommandEffectClaim,
+        materialization: AndroidPlatformTunnelSessionMaterialization,
+        successorEffectID: String,
+        nowUnixMs: Long,
+    ): AndroidPlatformStartPermissionRoute {
+        val decision = try {
+            permissionDecision.decide()
+        } catch (failure: Throwable) {
+            throw retryable("VPN permission decision is unavailable", failure)
+        }
+        return when (decision) {
             AndroidPlatformStartPermissionDecision.Required ->
                 AndroidPlatformStartPermissionRoute.Request(
                     successorEffectID = successorEffectID,
@@ -210,20 +240,6 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
             AndroidPlatformStartPermissionDecision.Granted ->
                 AndroidPlatformStartPermissionRoute.AlreadyGranted(successorEffectID)
         }
-        val applied = applyPreparedStart(
-            claim = claim,
-            prepareProof = proof,
-            desired = materialization,
-            permissionRoute = route,
-            nowUnixMs = nowUnixMs,
-        )
-        if (!applied.committed) {
-            return replayCommittedStage(locate(applied.authority, claim), claim)
-        }
-        val ticket = applied.postCommitWork
-            ?: fail("Start preparation commit omitted its successor wake")
-        scheduler.schedule(ticket)
-        return AndroidPlatformStartPrepareWorkerResult.Committed(applied.authority, decision)
     }
 
     private fun applyPreparedStart(
@@ -419,7 +435,16 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
         } else {
             true
         }
-        return StartPayload(profileID, smartRouting)
+        val expectedPolicy = try {
+            AndroidStartRoutingPolicyExpectation.fromPayload(source)
+        } catch (failure: IllegalArgumentException) {
+            throw AndroidPlatformStartPayloadException("Start routing-policy expectation is malformed", failure)
+        }
+        val establishOnly = source.has(ANDROID_START_VPN_PERMISSION_MODE)
+        if (establishOnly && source.opt(ANDROID_START_VPN_PERMISSION_MODE) != ANDROID_START_VPN_PERMISSION_ESTABLISH_ONLY) {
+            throw AndroidPlatformStartPayloadException("Start VPN permission mode is invalid")
+        }
+        return StartPayload(profileID, smartRouting, expectedPolicy, establishOnly)
     }
 
     private fun materialize(
@@ -431,6 +456,13 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
         if (prepared.profileID != payload.profileID) {
             throw AndroidPlatformStartTerminalPreparationException(
                 "Core prepared a Start artifact for another profile",
+            )
+        }
+        if (payload.expectedRoutingPolicySHA256 != null &&
+            prepared.routingPolicySHA256 != payload.expectedRoutingPolicySHA256
+        ) {
+            throw AndroidPlatformStartTerminalPreparationException(
+                "Core Start artifact did not prove the original routing-policy expectation",
             )
         }
         val bytes = strictUtf8(prepared.config)
@@ -556,6 +588,8 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
     private data class StartPayload(
         val profileID: String,
         val smartRouting: Boolean,
+        val expectedRoutingPolicySHA256: String?,
+        val establishOnly: Boolean,
     )
 
     private class AndroidPlatformStartPayloadException(
@@ -579,6 +613,8 @@ internal class AndroidPlatformStartPrepareOutboxWorker(
         const val HOST_REJECTION_WITNESS = "host:start-preparation-rejected"
         const val PAYLOAD_REJECTION_WITNESS = "host:start-payload-rejected"
         val ALLOWED_PAYLOAD_FIELDS = setOf(
+            AndroidStartRoutingPolicyExpectation.FIELD,
+            ANDROID_START_VPN_PERMISSION_MODE,
             PROFILE_ID,
             SMART_ROUTING,
             EXPECTED_HOST_STATE_VERSION,

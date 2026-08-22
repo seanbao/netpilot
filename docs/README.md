@@ -16,12 +16,14 @@
 | [Product PRD](product-v2-prd.md) | 用户、任务、信息架构、交互原则和产品验收 |
 | [产品能力](product-capabilities.md) | 当前可用、部分可用、未实现的能力矩阵 |
 | [当前能力与发布审计](current-capability-audit.md) | 当前发布阶段、证据边界和开放门槛 |
+| [日常使用能力验收合同](product-daily-use-implementation.md) | 备份、订阅、草稿、应用范围和升级验证 |
 
-## 执行任务
+## 体验设计
 
 | 文档 | 回答的问题 |
 | --- | --- |
-| [产品体验与工程质量提升 Goal](product-experience-quality-goal.md) | 下一轮产品、视觉、交互、功能、代码、文档与测试如何分阶段实施和验收 |
+| [日常导航与规则工作区](daily-navigation-design.md) | 主入口、来源返回、规则管理与草稿的任务层级 |
+| [默认体验与页面布局](experience-layout.md) | 配置默认权威、信息层级、共用视觉和操作边界 |
 
 ## 工程
 
@@ -32,6 +34,7 @@
 | [验证契约](verification-contract.md) | L0–L5、完成口径、设备证据和禁止跨级规则 |
 | [Roadmap](roadmap.md) | 预览版到可发布版本的优先顺序 |
 | [反馈与日志](product-feedback-debugging.md) | 如何提交问题、收集日志和保护敏感信息 |
+| [文档权威规则](document-authority.md) | 冲突处理、当前文档维护和证据身份 |
 
 ## 数据格式
 
@@ -55,4 +58,3 @@
 4. 验证层级变化：更新验证契约；单次 hash、测试数量和设备信息只写入对应 evidence。
 5. 发布状态变化：同步更新 README、当前能力审计、LEGAL 和第三方门禁。
 6. 运行日志和单次验证结果只进入 CI 或 evidence 制品，不进入产品文档。
-7. Goal 只定义下一轮工作与完成合同，不能覆盖当前代码、能力审计或验证契约中的事实。

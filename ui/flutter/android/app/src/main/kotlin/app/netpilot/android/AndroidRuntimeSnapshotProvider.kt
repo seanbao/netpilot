@@ -60,6 +60,8 @@ internal data class AndroidRuntimeSnapshot(
     val availablePaths: List<AndroidRuntimePath>,
     val rules: List<AndroidRuntimeRuleSnapshot>,
     val decisionCaches: List<AndroidRuntimeDecisionSnapshot>,
+    val configurationRevision: String = "",
+    val profileContentSHA256: String = "",
 ) {
     fun decisionCacheSignature(): String = decisionCaches
         .map { cache ->
@@ -134,6 +136,8 @@ internal class AndroidControlV1RuntimeSnapshotProvider(
         }
         return AndroidRuntimeSnapshot(
             profileID = response.profileId,
+            profileContentSHA256 = response.profileContentSha256.takeIf { Regex("sha256:[0-9a-f]{64}").matches(it) }.orEmpty(),
+            configurationRevision = response.configurationRevision,
             stateVersion = if (response.hasStateVersion()) {
                 AndroidCoreStateVersion.fromProto(
                     response.stateVersion,

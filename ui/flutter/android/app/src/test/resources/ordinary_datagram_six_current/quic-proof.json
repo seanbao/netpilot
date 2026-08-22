@@ -1,0 +1,27 @@
+{
+  "business_requests_replayed": false,
+  "complete_resources": [
+    {
+      "bytes": 483328,
+      "certificate_sha256": "82bf60a0e30653fb84eebeb0f00acf551cd8522ae33c4b435aa07dbb2b49a70b",
+      "id": "quic-cold-complete",
+      "protocol": "HTTP/3.0",
+      "sha256": "4410eaa0b3c751d8dcef4a61d44c062f9067078b072d870c5159736159fda886",
+      "verified_tls": true
+    },
+    {
+      "bytes": 483328,
+      "certificate_sha256": "82bf60a0e30653fb84eebeb0f00acf551cd8522ae33c4b435aa07dbb2b49a70b",
+      "id": "quic-held-complete",
+      "protocol": "HTTP/3.0",
+      "sha256": "4410eaa0b3c751d8dcef4a61d44c062f9067078b072d870c5159736159fda886",
+      "verified_tls": true
+    }
+  ],
+  "core_passive_layer": "ordinary_matched_datagram_only",
+  "core_tls_or_http_success": false,
+  "held_connection_survived_history_clear": true,
+  "negative_tls_error": "Get \"https://quic-invalid.example/complete\": CRYPTO_ERROR 0x12a (local): tls: failed to verify certificate: x509: certificate is valid for quic.example, not quic-invalid.example",
+  "scope": "isolated actual UDP/QUIC/HTTP3; application TLS proof stays outside passive Core history",
+  "server_request_count": 2
+}

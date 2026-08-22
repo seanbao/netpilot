@@ -25,7 +25,7 @@ internal class AndroidHostDurableSqliteDataAccess(
     /** O(1) physical predecessor fence for every retained Host row. */
     fun requireSealedMutationWitness() = guarded("verify mutation witness") {
         requireTransaction()
-        if (database.version in 1 until AndroidPlatformStateSqliteSchema.DATABASE_VERSION) {
+        if (database.version in 1 until AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION) {
             return@guarded
         }
         database.rawQuery(
@@ -48,7 +48,7 @@ internal class AndroidHostDurableSqliteDataAccess(
     /** Publishes the exact physical Host row set only after all write-side checks have passed. */
     fun sealMutationWitness() = guarded("seal mutation witness") {
         requireTransaction()
-        if (database.version in 1 until AndroidPlatformStateSqliteSchema.DATABASE_VERSION) {
+        if (database.version in 1 until AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION) {
             return@guarded
         }
         val changed = database.compileStatement(
@@ -129,6 +129,53 @@ internal class AndroidHostDurableSqliteDataAccess(
         database.delete(OWNERSHIP_TABLE, null, null)
         database.delete(EFFECT_TABLE, null, null)
         database.delete(MANIFEST_TABLE, null, null)
+    }
+
+    /**
+     * The Authority DAO has read and validated this exact predecessor in the same transaction.
+     * Replace only changed command bundles; retained history stays physically untouched. Ownership
+     * is cleared first because its blocking-effect FK may point into a changed bundle.
+     */
+    fun clearChangedDependents(
+        expected: AndroidHostDurableNormalizedSqlRows,
+        next: AndroidHostDurableNormalizedSqlRows,
+    ): Set<String> = guarded("clear changed dependents") {
+        requireTransaction()
+        val oldManifests = expected.effectManifests.associateBy { it.command.logicalID }
+        val newManifests = next.effectManifests.associateBy { it.command.logicalID }
+        val oldEffects = expected.effects.groupBy { it.command.logicalID }
+        val newEffects = next.effects.groupBy { it.command.logicalID }
+        val changed = (oldManifests.keys + newManifests.keys).filterTo(linkedSetOf()) {
+            oldManifests[it] != newManifests[it] || oldEffects[it] != newEffects[it]
+        }
+        if (database.delete(OWNERSHIP_TABLE, null, null) != expected.lifecycleOwnership.size) {
+            fail("changed dependents ownership predecessor differs from its Authority")
+        }
+        for (logicalID in changed) {
+            val args = arrayOf(logicalID)
+            if (database.delete(EFFECT_TABLE, "command_logical_id = ?", args) !=
+                oldEffects[logicalID].orEmpty().size
+            ) {
+                fail("changed effect bundle differs from its Authority")
+            }
+            if (database.delete(MANIFEST_TABLE, "command_logical_id = ?", args) !=
+                if (logicalID in oldManifests) 1 else 0
+            ) {
+                fail("changed manifest differs from its Authority")
+            }
+        }
+        changed
+    }
+
+    /** Completes clearChangedDependents after the owning transaction updates base command rows. */
+    fun insertChangedDependents(
+        next: AndroidHostDurableNormalizedSqlRows,
+        changedCommandIDs: Set<String>,
+    ) = guarded("insert changed dependents") {
+        requireTransaction()
+        insertManifests(next.effectManifests.filter { it.command.logicalID in changedCommandIDs })
+        insertEffects(next.effects.filter { it.command.logicalID in changedCommandIDs })
+        insertOwnership(next.lifecycleOwnership)
     }
 
     /** Inserts one complete normalized projection. The caller must clear old dependents first. */

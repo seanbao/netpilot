@@ -27,6 +27,12 @@ func NewDNSDialer(r resolver.Resolver, proxyAdapter C.ProxyAdapter, proxyName st
 	return &DNSDialer{r: r, proxyAdapter: proxyAdapter, proxyName: proxyName}
 }
 
+// SupportsBoundedRecovery reports whether an IP endpoint can be dialled without
+// entering a proxy, rule selector, interface override or recursive bootstrap.
+func (d *DNSDialer) SupportsBoundedRecovery() bool {
+	return d != nil && d.proxyAdapter == nil && d.proxyName == ""
+}
+
 func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	r := d.r
 	proxyName := d.proxyName
@@ -63,7 +69,7 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 				}
 				metadata.DstIP = dstIP
 			}
-			proxyAdapter, rule, err = resolveMetadata(metadata)
+			proxyAdapter, rule, err = resolveMetadataContext(ctx, metadata)
 			if err != nil {
 				return nil, err
 			}
@@ -153,7 +159,7 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 	var rule C.Rule
 	if proxyAdapter == nil {
 		if proxyName == DnsRespectRules {
-			proxyAdapter, rule, err = resolveMetadata(metadata)
+			proxyAdapter, rule, err = resolveMetadataContext(ctx, metadata)
 			if err != nil {
 				return nil, err
 			}

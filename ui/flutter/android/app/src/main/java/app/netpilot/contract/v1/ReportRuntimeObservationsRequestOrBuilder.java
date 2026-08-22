@@ -82,4 +82,25 @@ public interface ReportRuntimeObservationsRequestOrBuilder extends
    * @return The provenance.
    */
   app.netpilot.contract.v1.RuntimeEvidenceProvenance getProvenance();
+
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   * @return Whether the receiptOnly field is set.
+   */
+  boolean hasReceiptOnly();
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   * @return The receiptOnly.
+   */
+  boolean getReceiptOnly();
 }

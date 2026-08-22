@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
 )
 
-func TestMetricSamplesBuildLatencyFirstCache(t *testing.T) {
+func TestManualMetricDiagnosticsAndLegacyLatencyReducer(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -61,10 +63,20 @@ func TestMetricSamplesBuildLatencyFirstCache(t *testing.T) {
 		t.Fatalf("report metric samples: %v", err)
 	}
 	config = evidence.RuntimeConfig
-	if len(config.DecisionCache) != 1 {
-		t.Fatalf("decision cache count = %d, want 1", len(config.DecisionCache))
+	if len(config.DecisionCache) != 0 || evidence.ExecutableRouteChanged || evidence.AcceptedCount != 2 {
+		t.Fatalf("manual endpoint diagnostics were lost or gained production cache authority: %#v", evidence)
 	}
-	cache := config.DecisionCache[0]
+	// The legacy scoring algorithm remains a pure compatibility unit. Calling
+	// it explicitly does not confer reporting authority or prove granted native
+	// execution. The same real ManualProbe report above must not build a cache.
+	store := svc.stateStore()
+	store.mu.Lock()
+	samples := cloneMetricSamples(store.state.MetricSamples[profile.ID])
+	store.mu.Unlock()
+	cache, ok := chooseCacheFromSamplesAt(config.Profile, profile.ID, config.RuntimePolicy, samples, nil, 201)
+	if !ok {
+		t.Fatal("legacy latency reducer did not select a path")
+	}
 	if cache.SelectedPath.Name != "AUTO" {
 		t.Fatalf("selected path = %#v, want AUTO", cache.SelectedPath)
 	}
@@ -124,304 +136,72 @@ func TestPathMetricAveragesDoNotOverflowInt64(t *testing.T) {
 func TestManualOrderSwitchesAfterConfirmedFailures(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "basic.yaml",
-		Content:    string(content),
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
+	paths := []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "AUTO"}}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: paths, Strategy: "manual_order", SuspectThreshold: 2, CacheTTLSeconds: 600}, nil, "rule", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "flip.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	before := cloneStateFile(f.svc.stateStore().state)
+	if f.selected(t) != paths[0] {
+		t.Fatal("cold original manual order lost")
 	}
-	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
-		Enabled: true,
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "AUTO"},
-		},
-		Strategy:         "manual_order",
-		CacheTTLSeconds:  600,
-		SuspectThreshold: 2,
-	})
-	reportAt := time.Unix(testRuntimeEvaluationUnixSeconds, 0)
-	initialEvidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-107", MatchKind: "DOMAIN",
-				MatchValue: "flip.example",
-				Path:       model.PathRef{Type: "direct"},
-				Success:    true,
-				LatencyMS:  12,
-			},
-		},
-	}, reportAt)
-	if err != nil {
-		t.Fatalf("report initial metric samples: %v", err)
+	f.sample(t, 0, "manual-initial-real-success", "transport_closed", 12)
+	initial, ticket := f.prepare(t)
+	f.adopt(t, initial, ticket, 0)
+	f.sample(t, 0, "manual-unknown", "adapter_return", 12)
+	f.sample(t, 1, "manual-good", "transport_closed", 86)
+	if f.selected(t) != paths[0] {
+		t.Fatal("unknown lazy connection switched manual original")
 	}
-	if initialEvidence.ExecutableRouteChanged || initialEvidence.CommittedUnixSeconds != 0 ||
-		initialEvidence.CommittedStateVersion != initialEvidence.RuntimeConfig.StateVersion {
-		t.Fatalf("initial cache projection invented executable evidence = %#v", initialEvidence)
+	f.sample(t, 0, "manual-refused-1", "adapter_error", 12)
+	if f.selected(t) != paths[0] {
+		t.Fatal("one failure skipped confirmation threshold")
 	}
-	config := initialEvidence.RuntimeConfig
-	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "flip.example",
-	}})
-	if cache.SelectedPath.Type != "direct" {
-		t.Fatalf("initial selected path = %#v, want direct", cache.SelectedPath)
+	f.sample(t, 0, "manual-refused-2", "adapter_error", 12)
+	if f.selected(t) != paths[1] {
+		t.Fatal("confirmed original failures did not choose granted actual alternative")
 	}
-
-	unconfirmedEvidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-130", MatchKind: "DOMAIN",
-				MatchValue:    "flip.example",
-				Path:          model.PathRef{Type: "direct"},
-				Success:       false,
-				FailureReason: "runtime connection closed without downstream traffic",
-			},
-			{ID: "test-metric-runtime-learning-137", MatchKind: "DOMAIN",
-				MatchValue:    "flip.example",
-				Path:          model.PathRef{Type: "proxy_group", Name: "AUTO"},
-				Success:       true,
-				LatencyMS:     86,
-				ThroughputBPS: 8_000_000,
-			},
-		},
-	}, reportAt.Add(time.Second))
-	if err != nil {
-		t.Fatalf("report failover metric samples: %v", err)
+	other := f.query
+	other.Target.Identity.Value = "other.example"
+	if _, ok := f.learner.Read(f.lease, other, f.clock.Load()); ok {
+		t.Fatal("failure escaped exact target")
 	}
-	if unconfirmedEvidence.ExecutableRouteChanged || unconfirmedEvidence.CommittedUnixSeconds != 0 {
-		t.Fatalf("unconfirmed failure invented route-change evidence: %#v", unconfirmedEvidence)
-	}
-	config = unconfirmedEvidence.RuntimeConfig
-	cache = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "flip.example",
-	}})
-	if cache.SelectedPath.Type != "direct" {
-		t.Fatalf("selected path = %#v, want direct before failure confirmation", cache.SelectedPath)
-	}
-
-	confirmedEvidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-161", MatchKind: "DOMAIN",
-				MatchValue:    "flip.example",
-				Path:          model.PathRef{Type: "direct"},
-				Success:       false,
-				FailureReason: "runtime connection closed without downstream traffic",
-			},
-			{ID: "test-metric-runtime-learning-168", MatchKind: "DOMAIN",
-				MatchValue: "flip.example",
-				Path:       model.PathRef{Type: "proxy_group", Name: "AUTO"},
-				Success:    true,
-				LatencyMS:  86,
-			},
-		},
-	}, reportAt.Add(2*time.Second))
-	if err != nil {
-		t.Fatalf("report confirmed failover metric samples: %v", err)
-	}
-	if confirmedEvidence.ExecutableRouteChanged || confirmedEvidence.CommittedUnixSeconds != 0 ||
-		confirmedEvidence.CommittedStateVersion != confirmedEvidence.RuntimeConfig.StateVersion ||
-		confirmedEvidence.CommittedStateVersion.Generation <= initialEvidence.CommittedStateVersion.Generation {
-		t.Fatalf("confirmed failover commit evidence = %#v", confirmedEvidence)
-	}
-	config = confirmedEvidence.RuntimeConfig
-	cache = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "flip.example",
-	}})
-	if cache.SelectedPath.Type != "proxy_group" || cache.SelectedPath.Name != "AUTO" {
-		t.Fatalf("selected path = %#v, want AUTO after confirmed direct failures", cache.SelectedPath)
-	}
+	f.unchanged(t, before)
 }
 
 func TestStickyCacheExitsAfterConfirmedSelectedPathFailure(t *testing.T) {
-	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "sticky.yaml",
-		Content:    string(content),
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
-	}
-	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
-		Enabled: true,
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "AUTO"},
-		},
-		Strategy:         "sticky",
-		LogLevel:         "info",
-		CacheTTLSeconds:  600,
-		SuspectThreshold: 2,
-	})
-
-	reportAt := time.Unix(testRuntimeEvaluationUnixSeconds, 0)
-	initial, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "sticky-initial-direct", MatchKind: "DOMAIN", MatchValue: "sticky.example", Path: model.PathRef{Type: "direct"}, Success: true, LatencyMS: 500},
-			{ID: "sticky-initial-proxy", MatchKind: "DOMAIN", MatchValue: "sticky.example", Path: model.PathRef{Type: "proxy_group", Name: "AUTO"}, Success: true, LatencyMS: 10},
-		},
-	}, reportAt)
-	if err != nil {
-		t.Fatalf("seed sticky cache: %v", err)
-	}
-	if initial.ExecutableRouteChanged || initial.CommittedUnixSeconds != 0 {
-		t.Fatalf("initial sticky cache invented executable evidence: %#v", initial)
-	}
-	initialCache := findCacheForSamples(t, initial.RuntimeConfig.DecisionCache, []model.MetricSample{{
-		MatchKind: "DOMAIN", MatchValue: "sticky.example",
-	}})
-	if initialCache.SelectedPath != (model.PathRef{Type: "proxy_group", Name: "AUTO"}) {
-		t.Fatalf("initial sticky path = %#v, want AUTO", initialCache.SelectedPath)
-	}
-
-	retained, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "sticky-new-direct", MatchKind: "DOMAIN", MatchValue: "sticky.example", Path: model.PathRef{Type: "direct"}, Success: true, LatencyMS: 1},
-			{ID: "sticky-proxy-failure-1", MatchKind: "DOMAIN", MatchValue: "sticky.example", Path: model.PathRef{Type: "proxy_group", Name: "AUTO"}, Success: false, FailureReason: "probe timeout"},
-		},
-	}, reportAt.Add(time.Second))
-	if err != nil {
-		t.Fatalf("report contrary sticky evidence: %v", err)
-	}
-	if retained.ExecutableRouteChanged || retained.CommittedUnixSeconds != 0 ||
-		retained.CommittedStateVersion != retained.RuntimeConfig.StateVersion {
-		t.Fatalf("sticky retention invented reload evidence: %#v", retained)
-	}
-	retainedCache := findCacheForSamples(t, retained.RuntimeConfig.DecisionCache, []model.MetricSample{{
-		MatchKind: "DOMAIN", MatchValue: "sticky.example",
-	}})
-	if retainedCache.SelectedPath != initialCache.SelectedPath ||
-		retainedCache.CreatedAt != initialCache.CreatedAt || retainedCache.ExpiresAt != initialCache.ExpiresAt {
-		t.Fatalf("sticky route identity changed before expiry: got %#v, want route %#v", retainedCache, initialCache)
-	}
-
-	switched, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "sticky-proxy-failure-2", MatchKind: "DOMAIN", MatchValue: "sticky.example", Path: model.PathRef{Type: "proxy_group", Name: "AUTO"}, Success: false, FailureReason: "probe timeout"},
-		},
-	}, reportAt.Add(2*time.Second))
-	if err != nil {
-		t.Fatalf("report confirmed sticky failure: %v", err)
-	}
-	if switched.ExecutableRouteChanged || switched.CommittedUnixSeconds != 0 ||
-		switched.CommittedStateVersion != switched.RuntimeConfig.StateVersion ||
-		switched.CommittedStateVersion.Generation <= retained.CommittedStateVersion.Generation {
-		t.Fatalf("confirmed sticky failover evidence = %#v", switched)
-	}
-	switchedCache := findCacheForSamples(t, switched.RuntimeConfig.DecisionCache, []model.MetricSample{{
-		MatchKind: "DOMAIN", MatchValue: "sticky.example",
-	}})
-	if switchedCache.SelectedPath != (model.PathRef{Type: "direct"}) {
-		t.Fatalf("sticky cache path = %#v, want direct after threshold", switchedCache.SelectedPath)
-	}
-	if err := svc.Flush(context.Background()); err != nil {
-		t.Fatalf("flush switched sticky samples: %v", err)
-	}
-	persisted, err := svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
-	if err != nil {
-		t.Fatalf("read flushed sticky config: %v", err)
-	}
-	persistedCache := findCacheForSamples(t, persisted.DecisionCache, []model.MetricSample{{
-		MatchKind: "DOMAIN", MatchValue: "sticky.example",
-	}})
-	if persistedCache != switchedCache || persisted.MetricSampleTotal != 5 {
-		t.Fatalf("flushed sticky state = cache %#v, metric total %d", persistedCache, persisted.MetricSampleTotal)
-	}
+	// Public STICKY policy and a returned opaque flow adopt an actual branch.
+	// One unknown does not switch it; two authenticated failures cool it. Raw
+	// persisted health survives restart, but private execution history never
+	// becomes authority from SQLite/JSON or receives a renewed deadline.
+	// The current tests below are assertion reuse, not extra unique coverage.
+	t.Run("public-sticky-positive-and-two-failures", TestScopedSelectionStickyPublicPolicyRetainsActualPathUntilFailureOrOriginalExpiry)
+	t.Run("same-source-recapture-keeps-issued-until", TestScopedSelectionEquivalentRecaptureKeepsOriginalActualPriorWindow)
+	t.Run("sqlite-keeps-facts-not-opaque-adoption", TestScopedSelectionRestartLoadsHistoryWithoutAnyActualPriorCustody)
+	t.Run("scope-clear-and-source-aba", TestScopedSelectionClearAndActualGenerationChangeCannotRevive)
 }
 
 func TestConfirmedFailureClearsStaleDecisionCache(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "basic.yaml",
-		Content:    string(content),
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
+	paths := []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "AUTO"}}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: paths, Strategy: "manual_order", CacheTTLSeconds: 600}, nil, "group", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "stale.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	f.sample(t, 0, "stale-real-success", "transport_closed", 12)
+	r, ticket := f.prepare(t)
+	f.adopt(t, r, ticket, 0)
+	original := ticket.private.store.priors[ticket.private.key]
+	f.sample(t, 0, "stale-failure-1", "adapter_error", 12)
+	if f.selected(t) != paths[0] {
+		t.Fatal("unconfirmed failure erased actual prior")
 	}
-	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
-		Enabled: true,
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "AUTO"},
-		},
-		Strategy:         "manual_order",
-		CacheTTLSeconds:  600,
-		SuspectThreshold: 2,
-	})
-	config, err := reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-215", MatchKind: "DOMAIN",
-				MatchValue: "stale.example",
-				Path:       model.PathRef{Type: "direct"},
-				Success:    true,
-				LatencyMS:  12,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report initial metric samples: %v", err)
+	f.sample(t, 0, "stale-failure-2", "adapter_error", 12)
+	next, _ := f.prepare(t)
+	if next.OrderedCandidateIdentities[0] == f.query.Candidates[0].Identity || next.Plan.ReasonCode == routing.RoutePlanReasonPreviousHysteresis {
+		t.Fatal("failed actual prior survived", next)
 	}
-	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "stale.example",
-	}})
-
-	config, err = reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-235", MatchKind: "DOMAIN",
-				MatchValue:    "stale.example",
-				Path:          model.PathRef{Type: "direct"},
-				Success:       false,
-				FailureReason: "runtime connection closed without downstream traffic",
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report failure metric samples: %v", err)
-	}
-	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "stale.example",
-	}})
-
-	config, err = reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-255", MatchKind: "DOMAIN",
-				MatchValue:    "stale.example",
-				Path:          model.PathRef{Type: "direct"},
-				Success:       false,
-				FailureReason: "runtime connection closed without downstream traffic",
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report confirmed failure metric samples: %v", err)
-	}
-	for _, cache := range config.DecisionCache {
-		if cache.MatchKind == "DOMAIN" && cache.MatchValue == "stale.example" {
-			t.Fatalf("stale cache survived confirmed failure: %#v", cache)
-		}
+	if original.issued != ticket.private.store.priors[ticket.private.key].issued || original.until != ticket.private.store.priors[ticket.private.key].until {
+		t.Fatal("failure renewed original window")
 	}
 }
 
@@ -452,6 +232,9 @@ func TestUpsertRuleOverlayClearsPreexistingLearningForMatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report pre-overlay samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "overlay-new.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN",
 		MatchValue: "overlay-new.example",
@@ -499,8 +282,8 @@ func TestUpsertRuleOverlayClearsPreexistingLearningForMatch(t *testing.T) {
 			t.Fatalf("stale decision cache applied for new overlay: %#v", rule)
 		}
 	}
-	if !foundOverlayPrimary {
-		t.Fatalf("overlay primary rule not applied after clearing stale cache: %#v", result.RuntimeRulesApplied)
+	if foundOverlayPrimary {
+		t.Fatalf("candidate-only metadata was mistaken for compiled routing authorization: %#v", result.RuntimeRulesApplied)
 	}
 }
 
@@ -531,6 +314,9 @@ func TestUpsertRuleOverlayClearsBroaderPreexistingLearning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report suffix metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN-SUFFIX", MatchValue: "example.com", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN-SUFFIX",
 		MatchValue: "example.com",
@@ -575,74 +361,33 @@ func TestUpsertRuleOverlayClearsBroaderPreexistingLearning(t *testing.T) {
 func TestIPCIDRRuleOverlayMatchesRuntimeIPAddressSample(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "basic.yaml",
-		Content:    string(content),
-	})
+	paths := []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "AUTO"}}
+	overlay := model.RuleOverlay{Enabled: true, Kind: "IP-CIDR", Value: "8.8.0.0/16", CandidatePaths: paths, Strategy: "manual_order"}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: []model.PathRef{paths[1], paths[0]}, Strategy: "manual_order", CacheTTLSeconds: 600}, []model.RuleOverlay{overlay}, "target", routing.TargetIdentity{Kind: routing.TargetIPv4, Value: "8.8.8.8", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyIPv4}, paths)
+	before := cloneStateFile(f.svc.stateStore().state)
+	if f.selected(t) != paths[0] {
+		t.Fatal("exact current observed IP lost original order")
+	}
+	f.sample(t, 0, "cidr-own-target", "transport_closed", 12)
+	if f.selected(t) != paths[0] {
+		t.Fatal("exact IP successful original lost")
+	}
+	for _, ip := range []string{"8.8.8.9", "9.9.9.9", "198.18.0.1"} {
+		q := f.query
+		q.Target.Identity.Value = ip
+		if _, ok := f.learner.Read(f.lease, q, f.clock.Load()); ok {
+			t.Fatal("IP range predicate broadened exact TARGET authorization", ip)
+		}
+	}
+	f.unchanged(t, before)
+	result, err := f.svc.CompileProfile(t.Context(), model.CompileProfileRequest{ProfileID: f.profile, Target: "mihomo", RuntimeEvaluationUnixSeconds: time.Now().Unix(), HostExecutionCapability: testTunnelArtifactHostExecutionCapability()})
 	if err != nil {
-		t.Fatalf("save profile: %v", err)
+		t.Fatal(err)
 	}
-	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
-		Enabled: true,
-		CandidatePaths: []model.PathRef{
-			{Type: "proxy_group", Name: "AUTO"},
-			{Type: "direct"},
-		},
-		Strategy:        "manual_order",
-		CacheTTLSeconds: 600,
-	})
-	createRuleOverlayForTest(t, svc, profile.ID, model.RuleOverlay{
-		Enabled: true,
-		Kind:    "IP-CIDR",
-		Value:   "198.18.0.0/16",
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "AUTO"},
-		},
-		Strategy: "manual_order",
-	})
-	config, err := reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-456", MatchKind: "IP-CIDR",
-				MatchValue: "198.18.0.1/32",
-				Path:       model.PathRef{Type: "direct"},
-				Success:    true,
-				LatencyMS:  12,
-			},
-			{ID: "test-metric-runtime-learning-463", MatchKind: "IP-CIDR",
-				MatchValue: "198.18.0.1/32",
-				Path:       model.PathRef{Type: "proxy_group", Name: "AUTO"},
-				Success:    true,
-				LatencyMS:  4,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report cidr metric samples: %v", err)
-	}
-	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "IP-CIDR",
-		MatchValue: "198.18.0.1/32",
-	}})
-	if cache.SelectedPath.Type != "direct" {
-		t.Fatalf("selected path = %#v, want direct from cidr overlay manual order", cache.SelectedPath)
-	}
-	result, err := svc.CompileProfile(context.Background(), model.CompileProfileRequest{
-		ProfileID:                    profile.ID,
-		Target:                       "mihomo",
-		RuntimeEvaluationUnixSeconds: testRuntimeEvaluationUnixSeconds,
-		HostExecutionCapability:      testTunnelArtifactHostExecutionCapability(),
-	})
-	if err != nil {
-		t.Fatalf("compile with cidr cache: %v", err)
-	}
-	if !strings.Contains(result.ConfigYAML, "- IP-CIDR,198.18.0.0/16,DIRECT") ||
-		strings.Contains(result.ConfigYAML, "- IP-CIDR,198.18.0.1/32,AUTO") {
-		t.Fatalf("compiled config did not preserve cidr overlay authority:\n%s", result.ConfigYAML)
+	if strings.Contains(result.ConfigYAML, "198.18.0.1/32,AUTO") || !reflect.DeepEqual(before.Profiles, f.svc.stateStore().state.Profiles) {
+		t.Fatal("learned private IP altered original YAML")
 	}
 }
 
@@ -657,148 +402,118 @@ func TestRuntimeScenariosCommitLearningAndBuildCanonicalRoutePlan(t *testing.T) 
 			ExpectedSelectedPath model.PathRef        `json:"expected_selected_path"`
 		} `json:"scenarios"`
 	}
-	scenarioPath := "../../fixtures/netpilot/runtime-scenarios.json"
-	content, err := os.ReadFile(scenarioPath)
+	path := "../../fixtures/netpilot/runtime-scenarios.json"
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read scenarios: %v", err)
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(content, &fixture); err != nil {
-		t.Fatalf("parse scenarios: %v", err)
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
 	}
-	profilePath := filepath.Clean(filepath.Join(filepath.Dir(scenarioPath), fixture.Profile))
-	profileContent, err := os.ReadFile(profilePath)
+	content, err := os.ReadFile(filepath.Clean(filepath.Join(filepath.Dir(path), fixture.Profile)))
 	if err != nil {
-		t.Fatalf("read profile fixture: %v", err)
+		t.Fatal(err)
 	}
-
 	for _, scenario := range fixture.Scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
-			for index := range scenario.MetricSamples {
-				scenario.MetricSamples[index].ID = fmt.Sprintf("scenario-metric-%d", index)
-			}
-			dataDir := t.TempDir()
-			store, err := newFileStore(dataDir)
+			dir := t.TempDir()
+			store, err := newFileStore(dir)
 			if err != nil {
-				t.Fatalf("new file store: %v", err)
+				t.Fatal(err)
 			}
-			svc := newServiceWithStore(store)
-			profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-				SourceName: profilePath,
-				Content:    string(profileContent),
-			})
+			paths := scenario.RuntimePolicy.CandidatePaths
+			if len(scenario.RuleOverlays) > 0 {
+				paths = scenario.RuleOverlays[0].CandidatePaths
+			}
+			target := routing.TargetIdentity{Kind: routing.TargetDomain, Value: scenario.MetricSamples[0].MatchValue, Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}
+			f := currentManual(t, store, string(content), scenario.RuntimePolicy, scenario.RuleOverlays, "target", target, paths)
+			// Preserve global diagnostics as data, never promote their DTO/name into
+			// a current candidate or permission. Actual scoped Native facts are separate.
+			for i := range scenario.MetricSamples {
+				scenario.MetricSamples[i].ID = fmt.Sprintf("old-global-scenario:%d", i)
+			}
+			reported, err := reportMetricSamplesWithEvidenceAtForTest(f.svc, t.Context(), model.ReportMetricSampleRequest{ProfileID: f.profile, Samples: scenario.MetricSamples}, time.Now())
 			if err != nil {
-				t.Fatalf("save profile: %v", err)
+				t.Fatal(err)
 			}
-			upsertRuntimePolicyForTest(t, svc, profile.ID, scenario.RuntimePolicy)
-			for _, rule := range scenario.RuleOverlays {
-				rule.ID = ""
-				createRuleOverlayForTest(t, svc, profile.ID, rule)
+			if reported.ExecutableRouteChanged || reported.AcceptedCount != len(scenario.MetricSamples) {
+				t.Fatal("diagnostics gained routing authority or were dropped")
 			}
-			before, err := svc.RuntimeConfig(
-				context.Background(),
-				model.ListRuntimeConfigRequest{ProfileID: profile.ID},
-			)
-			if err != nil {
-				t.Fatalf("read runtime config before report: %v", err)
-			}
-			reportAt := time.Unix(testRuntimeEvaluationUnixSeconds, 0)
-			seed, err := PlanRuntimePath(model.RuntimePathPlanRequest{
-				RuntimeConfig: before,
-				Host:          scenario.MetricSamples[0].MatchValue,
-				NowUnixMS:     reportAt.Add(-time.Second).UnixMilli(),
-			})
-			if err != nil || seed.RoutePlan == nil {
-				t.Fatalf("seed canonical route plan: result=%#v err=%v", seed, err)
-			}
-			for index := range scenario.MetricSamples {
-				scenario.MetricSamples[index].NetworkContextID = seed.RoutePlan.NetworkContextID
-				scenario.MetricSamples[index].RoutePlanGeneration = seed.RoutePlan.Generation
-			}
-			evidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-				ProfileID: profile.ID,
-				Samples:   scenario.MetricSamples,
-			}, reportAt)
-			if err != nil {
-				t.Fatalf("report metric samples: %v", err)
-			}
-			config := evidence.RuntimeConfig
-			if evidence.ExecutableRouteChanged ||
-				evidence.CommittedStateVersion != config.StateVersion ||
-				evidence.CommittedUnixSeconds != 0 ||
-				config.StateVersion.Lineage != before.StateVersion.Lineage ||
-				config.StateVersion.Generation <= before.StateVersion.Generation {
-				t.Fatalf("cache projection evidence = %#v, before = %#v", evidence, before.StateVersion)
-			}
-			cache := findCacheForSamples(t, config.DecisionCache, scenario.MetricSamples)
-			if cache.SelectedPath.Type != scenario.ExpectedSelectedPath.Type || cache.SelectedPath.Name != scenario.ExpectedSelectedPath.Name {
-				t.Fatalf("selected path = %#v, want %#v", cache.SelectedPath, scenario.ExpectedSelectedPath)
-			}
-			if evidence.NextDecisionExpiryUnixSeconds != cache.ExpiresAt || cache.ExpiresAt <= reportAt.Unix() {
-				t.Fatalf("next decision expiry = %d, cache = %#v", evidence.NextDecisionExpiryUnixSeconds, cache)
-			}
-
-			replay, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-				ProfileID: profile.ID,
-				Samples:   scenario.MetricSamples,
-			}, reportAt.Add(time.Second))
-			if err != nil {
-				t.Fatalf("replay metric samples: %v", err)
-			}
-			if replay.ExecutableRouteChanged || replay.CommittedUnixSeconds != 0 ||
-				replay.CommittedStateVersion != config.StateVersion ||
-				replay.AcceptedCount != 0 || replay.DuplicateCount != len(scenario.MetricSamples) {
-				t.Fatalf("idempotent replay invented reload evidence: %#v", replay)
-			}
-
-			reloadedStore, err := newFileStore(dataDir)
-			if err != nil {
-				t.Fatalf("reload file store: %v", err)
-			}
-			reloadedService := newServiceWithStore(reloadedStore)
-			persisted, err := reloadedService.RuntimeConfig(
-				context.Background(),
-				model.ListRuntimeConfigRequest{ProfileID: profile.ID, IncludeHealthEvidence: true},
-			)
-			if err != nil {
-				t.Fatalf("read persisted runtime config: %v", err)
-			}
-			if persisted.StateVersion != config.StateVersion {
-				t.Fatalf("persisted StateVersion = %#v, want %#v", persisted.StateVersion, config.StateVersion)
-			}
-			persistedCache := findCacheForSamples(t, persisted.DecisionCache, scenario.MetricSamples)
-			if persistedCache.SelectedPath != scenario.ExpectedSelectedPath {
-				t.Fatalf("persisted selected path = %#v, want %#v", persistedCache.SelectedPath, scenario.ExpectedSelectedPath)
-			}
-
-			result, err := BuildRuntimeRoutePlanSnapshot(model.RuntimePathPlanRequest{
-				RuntimeConfig: persisted,
-				NowUnixMS:     reportAt.Add(time.Second).UnixMilli(),
-			})
-			if err != nil {
-				t.Fatalf("build route-plan snapshot from persisted learning: %v", err)
-			}
-			matchKind := strings.ToUpper(strings.TrimSpace(scenario.MetricSamples[0].MatchKind))
-			matchValue := strings.TrimSpace(scenario.MetricSamples[0].MatchValue)
-			selectedPlan := result.Snapshot.DefaultEntry.Plan
-			matched := false
-			for _, entry := range result.Snapshot.Entries {
-				if entry.Plan.MatchKey.Kind == matchKind && entry.Plan.MatchKey.Value == matchValue {
-					selectedPlan = entry.Plan
-					matched = true
-					break
+			before := cloneStateFile(store.state)
+			initial := f.svc.stateStore().versionLocked()
+			winner := -1
+			for i, p := range paths {
+				if p == scenario.ExpectedSelectedPath {
+					winner = i
 				}
 			}
-			if !matched {
-				t.Fatalf("canonical snapshot omitted selected rule %s,%s", matchKind, matchValue)
+			if winner < 0 {
+				t.Fatal("scenario expected role not in reviewed native candidate fixture")
 			}
-			if string(selectedPlan.Primary.Type) != scenario.ExpectedSelectedPath.Type ||
-				selectedPlan.Primary.Name != scenario.ExpectedSelectedPath.Name {
-				t.Fatalf(
-					"canonical plan = %#v, want primary %#v; persisted samples=%#v",
-					selectedPlan,
-					scenario.ExpectedSelectedPath,
-					persisted.MetricSamples,
-				)
+			for i, sample := range scenario.MetricSamples {
+				index := -1
+				for j, p := range paths {
+					if p == sample.Path {
+						index = j
+					}
+				}
+				if index < 0 {
+					t.Fatal("scenario sample outside explicit scope")
+				}
+				if !sample.Success {
+					f.sample(t, index, fmt.Sprintf("actual-failed-%d-a", i), "adapter_error", 5)
+					f.sample(t, index, fmt.Sprintf("actual-failed-%d-b", i), "adapter_error", 5)
+				} else if scenario.Name == "openai-latency-prefers-openai-group" || scenario.Name == "sticky-initial-cache-prefers-healthiest-path" {
+					currentScenarioResponseStart(t, f, index, fmt.Sprintf("scenario-response-%d", i), sample.LatencyMS)
+				} else {
+					f.sample(t, index, fmt.Sprintf("actual-native-rtt-%d", i), "adapter_return", max(1, sample.LatencyMS))
+					f.sample(t, index, fmt.Sprintf("actual-two-way-%d", i), "transport_closed", max(1, sample.LatencyMS))
+				}
+			}
+			if strings.Contains(scenario.Name, "bandwidth") {
+				currentScenarioFairRounds(t, &f, scenario.MetricSamples)
+			}
+			rank, ticket := f.prepare(t)
+			if rank.OrderedCandidateIdentities[0] != f.query.Candidates[winner].Identity {
+				t.Fatal("one actual Rank chose wrong qualified role", scenario.Name, rank.OrderedCandidateIdentities, winner)
+			}
+			if strings.Contains(scenario.Name, "bandwidth") {
+				currentScenarioFairAdopt(t, &f, rank, ticket)
+			} else {
+				f.adopt(t, rank, ticket, 0)
+			}
+			if f.selected(t) != scenario.ExpectedSelectedPath {
+				t.Fatal("actual adopted same-target primary lost")
+			}
+			other := f.query
+			other.Target.Identity.Value = "unrelated.example"
+			if _, ok := f.learner.Read(f.lease, other, f.clock.Load()); ok {
+				t.Fatal("target source became global evidence")
+			}
+			f.unchanged(t, before)
+			if err := f.svc.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			expected := cloneStateFile(store.state)
+			version := store.versionLocked()
+			if version.Lineage != initial.Lineage || version.Generation <= initial.Generation {
+				t.Fatal("durable actual receipts not committed")
+			}
+			if err := f.svc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := newFileStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := newServiceWithStore(reopened)
+			defer svc.Close()
+			persisted, err := svc.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile, IncludeHealthEvidence: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reopened.version != version || !reflect.DeepEqual(expected.Profiles[f.profile].ContentRef, reopened.state.Profiles[f.profile].ContentRef) || !reflect.DeepEqual(expected.RuleOverlays, reopened.state.RuleOverlays) || !reflect.DeepEqual(expected.MetricSamples[f.profile], persisted.MetricSamples) || !reflect.DeepEqual(expected.RuntimeScopedTargetCache, reopened.state.RuntimeScopedTargetCache) || len(reopened.enhancementGrantCommitted) != 0 {
+				t.Fatal("restart lost useful raw data or reconstructed execution", "metrics", len(expected.MetricSamples[f.profile]), len(persisted.MetricSamples))
 			}
 		})
 	}
@@ -807,69 +522,29 @@ func TestRuntimeScenariosCommitLearningAndBuildCanonicalRoutePlan(t *testing.T) 
 func TestRuleOverlayPolicyOverridesGlobalCacheStrategy(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/realistic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "realistic.yaml",
-		Content:    string(content),
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
+	paths := []model.PathRef{{Type: "node", Name: "tokyo-hysteria2"}, {Type: "node", Name: "香港 VPS Hysteria2"}}
+	overlay := model.RuleOverlay{Enabled: true, Kind: "DOMAIN-SUFFIX", Value: "download.example", CandidatePaths: paths, Strategy: "bandwidth_first", CacheTTLSeconds: 60}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "Proxy"}}, Strategy: "latency_first", CacheTTLSeconds: 600}, []model.RuleOverlay{overlay}, "rule", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "assets.download.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	before := cloneStateFile(f.svc.stateStore().state)
+	if config := runtimeConfigForMutationTest(t, f.svc, f.profile); config.RuleOverlays[0].Strategy != "bandwidth_first" || config.RuntimePolicy.Strategy != "latency_first" {
+		t.Fatal("overlay policy overwritten")
 	}
-	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
-		Enabled: true,
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "Proxy"},
-		},
-		Strategy:        "latency_first",
-		CacheTTLSeconds: 600,
-		BandwidthBytes:  512 * 1024,
-	})
-	createRuleOverlayForTest(t, svc, profile.ID, model.RuleOverlay{
-		Enabled: true,
-		Kind:    "DOMAIN-SUFFIX",
-		Value:   "download.example",
-		CandidatePaths: []model.PathRef{
-			{Type: "node", Name: "tokyo-hysteria2"},
-			{Type: "node", Name: "香港 VPS Hysteria2"},
-		},
-		Strategy:        "bandwidth_first",
-		CacheTTLSeconds: 60,
-	})
-	config, err := reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-learning-601", MatchKind: "DOMAIN",
-				MatchValue:    "assets.download.example",
-				Path:          model.PathRef{Type: "node", Name: "tokyo-hysteria2"},
-				Success:       true,
-				LatencyMS:     10,
-				ThroughputBPS: 80_000_000,
-				TransferBytes: 128 * 1024,
-			},
-			{ID: "test-metric-runtime-learning-610", MatchKind: "DOMAIN",
-				MatchValue:    "assets.download.example",
-				Path:          model.PathRef{Type: "node", Name: "香港 VPS Hysteria2"},
-				Success:       true,
-				LatencyMS:     80,
-				ThroughputBPS: 52_000_000,
-				TransferBytes: 2 * 1024 * 1024,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report metric samples: %v", err)
+	f.sample(t, 0, "overlay-original-native-rtt", "adapter_return", 10)
+	f.sample(t, 0, "overlay-original-two-way", "transport_closed", 10)
+	f.sample(t, 1, "overlay-alternate-native-rtt", "adapter_return", 80)
+	f.sample(t, 1, "overlay-alternate-two-way", "transport_closed", 80)
+	// Qualified same-target transport windows, not the old URL byte/score
+	// DTOs, must drive this current single Rank bandwidth comparison.
+	f.qualifiedPair(t, 1, "overlay-qualified-")
+	if f.selected(t) != paths[1] {
+		t.Fatal("permitted actual alternative lost overlay scope")
 	}
-	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "assets.download.example",
-	}})
-	if cache.Strategy != "bandwidth_first" {
-		t.Fatalf("cache strategy = %q, want bandwidth_first", cache.Strategy)
+	q := f.query
+	q.Target.Identity.Value = "other.example"
+	if _, ok := f.learner.Read(f.lease, q, f.clock.Load()); ok {
+		t.Fatal("suffix evidence became global endpoint evidence")
 	}
-	if cache.SelectedPath.Name != "香港 VPS Hysteria2" {
-		t.Fatalf("selected path = %#v, want 香港 VPS Hysteria2", cache.SelectedPath)
-	}
+	f.unchanged(t, before)
 }

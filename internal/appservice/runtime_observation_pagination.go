@@ -294,6 +294,9 @@ func runtimeObservationSnapshotBytes(
 		for _, chain := range observation.Chain {
 			total += 32 + len(chain)
 		}
+		if transfer := observation.Transfer; transfer != nil {
+			total += 128 + len(transfer.AttemptID) + len(transfer.NativeOwnerEpoch) + 128*len(transfer.Windows)
+		}
 		if provenance := observation.Provenance; provenance != nil {
 			total += 256 +
 				len(provenance.ProfileID) +
@@ -343,6 +346,7 @@ func cloneRuntimeObservationForPage(
 ) model.RuntimeObservation {
 	observation.Chain = append([]string(nil), observation.Chain...)
 	observation.Provenance = cloneRuntimeEvidenceProvenance(observation.Provenance)
+	observation.Transfer = model.CloneRuntimeTransferObservation(observation.Transfer)
 	return observation
 }
 

@@ -50,6 +50,9 @@ func validateProfileContentReferenceState(state *stateFile, requireBody bool) er
 	if err := validateProfileContentReferenceMetadataState(state); err != nil {
 		return err
 	}
+	if err := validateProfileLifecycleState(state, requireBody); err != nil {
+		return err
+	}
 	for profileID, stored := range state.Profiles {
 		if requireBody {
 			if err := validateProfileContentStringBody(stored.Content, stored.ContentRef); err != nil {
@@ -69,6 +72,9 @@ func validateProfileContentReferenceMetadataState(state *stateFile) error {
 		}
 		if err := validateProfileContentDescriptor(stored.ContentRef); err != nil {
 			return fmt.Errorf("state: profile %q content_ref: %w", profileID, err)
+		}
+		if stored.ContentRef.ContentSizeBytes > MaxProfileContentBytes {
+			return errors.New("profile YAML exceeds its 1 MiB content limit")
 		}
 		if stored.Profile.ContentSizeBytes != stored.ContentRef.ContentSizeBytes ||
 			stored.Profile.ContentSHA256 != stored.ContentRef.ContentSHA256 {
@@ -95,6 +101,11 @@ func (s *stateStore) ensureProfileContentBlobsForStateLocked(state *stateFile) e
 	}
 	seen := make(map[string]witnessedBlob, len(state.Profiles))
 	for profileID, stored := range state.Profiles {
+		for _, revision := range stored.History {
+			if err := s.profileContentBlobs.Ensure(revision.BackupRef, []byte(revision.BackupContent)); err != nil {
+				return errors.New("profile revision blob could not be stored")
+			}
+		}
 		if existing, ok := seen[stored.ContentRef.ContentSHA256]; ok {
 			if existing.descriptor != stored.ContentRef || existing.body != stored.Content {
 				return fmt.Errorf("state: profile %q content hash aliases a different blob", profileID)
@@ -140,6 +151,13 @@ func (s *stateStore) hydrateProfileContentsLocked(state *stateFile) error {
 	}
 	cache := make(map[string]string, len(state.Profiles))
 	for profileID, stored := range state.Profiles {
+		for index := range stored.History {
+			body, err := s.profileContentBlobs.Read(stored.History[index].BackupRef)
+			if err != nil {
+				return errors.New("profile revision blob could not be read")
+			}
+			stored.History[index].BackupContent = string(body)
+		}
 		content, ok := cache[stored.ContentRef.ContentSHA256]
 		if !ok {
 			body, err := s.profileContentBlobs.Read(stored.ContentRef)
@@ -220,6 +238,11 @@ func addStateProfileContentBlobRoots(
 	state stateFile,
 ) error {
 	for profileID, stored := range state.Profiles {
+		for _, revision := range stored.History {
+			if err := addProfileContentBlobRoot(roots, revision.BackupRef); err != nil {
+				return errors.New("profile revision GC root is invalid")
+			}
+		}
 		if err := addProfileContentBlobRoot(roots, stored.ContentRef); err != nil {
 			return fmt.Errorf("state: profile %q content GC root: %w", profileID, err)
 		}
@@ -333,7 +356,7 @@ type profileContentFileOperations struct {
 }
 
 func (profileContentFileOperations) ReadFile(path string) ([]byte, error) {
-	return readFileBounded(path, MaxProfileContentBytes)
+	return readFileBounded(path, MaxProfileTransferBytes)
 }
 
 func (s *fileProfileContentBlobStore) Ensure(

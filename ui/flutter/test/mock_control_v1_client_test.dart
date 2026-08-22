@@ -1,6 +1,8 @@
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -16,6 +18,56 @@ void main() {
 
     expect(picked?.sourceName, 'mock-profile.yaml');
     expect(picked?.contentLease.descriptor.contentSizeBytes, greaterThan(0));
+  });
+
+  test('mock OP165 negotiates truthfully and cannot execute a target control',
+      () async {
+    final client = testMockControlV1Client();
+    // Strict production negotiation validates disabled limits and the durable
+    // MutationRef requirement even when this development Host lacks execution.
+    await client.getHostSnapshot();
+    final command = client.targetTransferControl.prepare(
+      control.ExecuteRequest(
+        setRuntimeTargetTransferPaused:
+            control.SetRuntimeTargetTransferPausedRequest(
+          profileId: 'profile-1',
+          target: control.RuntimeTargetIdentity(
+            kind: 'domain',
+            value: 'files.example.test',
+            port: 443,
+            protocol: 'tcp',
+            family: 'any',
+          ),
+          expectedConfigurationRevision: 'sha256:${'d' * 64}',
+          expectedControlRevision: Int64.ZERO,
+          paused: true,
+        ),
+      ),
+    );
+    var persisted = 0;
+
+    await expectLater(
+      client.targetTransferControl.sendPrepared(
+        command,
+        persistBeforeSend: () async {
+          persisted += 1;
+        },
+      ),
+      throwsA(
+        isA<NetPilotControlV1Exception>().having(
+          (error) => error.message,
+          'message',
+          'operation is not enabled by the negotiated host: '
+              'OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED',
+        ),
+      ),
+    );
+
+    expect(persisted, 1);
+    final query = await client.targetTransferControl.query(command);
+    expect(query.receipt.ref, command.handle.toProto());
+    expect(query.receipt.state, common.MutationState.MUTATION_STATE_NOT_FOUND);
+    expect(query.hasTargetTransferControl(), isFalse);
   });
 
   test('mock Host preferences never expose Core profile fields', () {

@@ -166,6 +166,7 @@ func (e *PreviewProfileArtifactCompileError) Retryable() bool {
 
 type tunnelArtifactSnapshot struct {
 	profileID                string
+	configurationRevision    string
 	sourceVersion            model.StateVersion
 	runtimeEvaluationUnixSec int64
 	state                    stateFile
@@ -218,7 +219,24 @@ func (s *Service) prepareTunnelArtifactAt(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return compileTunnelArtifactSnapshot(ctx, snapshot, req)
+	result, err := compileTunnelArtifactSnapshot(ctx, snapshot, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// This process-local issuance receipt binds the actual compiler bytes to
+	// the frozen editable configuration; it is never reconstructed from an OP
+	// caller's hash or from a native runtime's claim about its source Profile.
+	store := s.stateStore()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.rememberRuntimeArtifactLocked(runtimeArtifactTicket{ProfileID: result.ProfileID,
+		ProfileContentSHA256:  result.ProfileContentSHA256,
+		ConfigurationRevision: snapshot.configurationRevision, SourceStateVersion: result.SourceStateVersion,
+		ArtifactSHA256: "sha256:" + result.ConfigHash})
+	return result, nil
 }
 
 func (s *Service) captureTunnelArtifactSnapshot(
@@ -261,8 +279,13 @@ func (s *Service) captureTunnelArtifactSnapshot(
 	if !ok {
 		return tunnelArtifactSnapshot{}, fmt.Errorf("%w: profile %q", ErrProfileNotFound, profileID)
 	}
+	configurationRevision, err := profileConfigurationRevision(sourceState, profileID, current.Lineage)
+	if err != nil {
+		return tunnelArtifactSnapshot{}, err
+	}
 	return tunnelArtifactSnapshot{
 		profileID:                profileID,
+		configurationRevision:    configurationRevision,
 		sourceVersion:            current,
 		runtimeEvaluationUnixSec: evaluationUnixSeconds,
 		state:                    tunnelArtifactStateSnapshotLocked(sourceState, profileID, stored),
@@ -326,9 +349,24 @@ func compileTunnelArtifactSnapshot(
 			Cause: fmt.Errorf("compiled execution summary: %w", err),
 		}
 	}
+	scope, err := effectiveAppVpnScope(snapshot.state, snapshot.profileID)
+	if err != nil {
+		return nil, &PrepareTunnelArtifactCompileError{Cause: err}
+	}
+	// Preserve byte stability for default/imported scopes; only an explicit
+	// product override changes the original artifact's package selection.
+	if _, overridden := snapshot.state.AppVpnScopes[snapshot.profileID]; overridden {
+		compiled.ConfigYAML, err = mihomo.WithAppVpnScope(compiled.ConfigYAML, scope)
+		if err != nil {
+			return nil, &PrepareTunnelArtifactCompileError{Cause: err}
+		}
+	}
 	return &model.PrepareTunnelArtifactResult{
+		AppScope:                scope,
 		ProfileID:               snapshot.profileID,
 		SourceStateVersion:      snapshot.sourceVersion,
+		ProfileContentSHA256:    stored.Profile.ContentSHA256,
+		ConfigurationRevision:   snapshot.configurationRevision,
 		Target:                  model.TunnelArtifactTargetMihomo,
 		ConfigYAML:              compiled.ConfigYAML,
 		ConfigHash:              tunnelArtifactConfigHash(compiled.ConfigYAML),
@@ -342,6 +380,7 @@ func compileTunnelArtifactSnapshot(
 }
 
 type profileArtifactPreviewSnapshot struct {
+	appScope                 *model.AppVpnScope
 	sourceVersion            model.StateVersion
 	runtimeEvaluationUnixSec int64
 	baseProfileID            *string
@@ -493,6 +532,10 @@ func (s *Service) captureProfileArtifactPreviewSnapshot(
 			baseProfileID,
 		)
 	}
+	if scope, exists := sourceState.AppVpnScopes[baseProfileID]; exists {
+		copy := scope.Clone()
+		snapshot.appScope = &copy
+	}
 	if stored.ContentRef.ContentSHA256 != expectedContentSHA256 {
 		return profileArtifactPreviewSnapshot{}, fmt.Errorf(
 			"%w: expected %q",
@@ -589,6 +632,14 @@ func compileProfileArtifactPreviewSnapshot(
 			return nil, &PreviewProfileArtifactCompileError{Cause: impactErr}
 		}
 		policyImpact = impact
+	}
+	if snapshot.appScope != nil {
+		compiled.ConfigYAML, err = mihomo.WithAppVpnScope(compiled.ConfigYAML, *snapshot.appScope)
+		if err != nil {
+			return nil, &PreviewProfileArtifactCompileError{Cause: err}
+		}
+	} else if _, err := mihomo.AppVpnScopeFromConfig(compiled.ConfigYAML); err != nil {
+		return nil, &PreviewProfileArtifactCompileError{Cause: err}
 	}
 	return &model.PreviewProfileArtifactResult{
 		ContentDescriptor:       req.ContentDescriptor,
@@ -776,6 +827,9 @@ func tunnelArtifactStateSnapshotLocked(
 	}
 	snapshot.RoutingPolicyAuthority = state.RoutingPolicyAuthority
 	snapshot.RuleOverlays[profileID] = cloneStateRuleOverlays(state.RuleOverlays[profileID])
+	if scope, exists := state.AppVpnScopes[profileID]; exists {
+		snapshot.AppVpnScopes[profileID] = scope.Clone()
+	}
 	snapshot.DecisionCache[profileID] = cloneStateSlice(state.DecisionCache[profileID])
 	snapshot.MetricSamples[profileID] = cloneStateSlice(state.MetricSamples[profileID])
 	return snapshot

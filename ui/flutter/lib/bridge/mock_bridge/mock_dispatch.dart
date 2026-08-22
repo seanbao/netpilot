@@ -220,7 +220,12 @@ Map<String, dynamic> _executeOperation(
     final language = request['language'] as String? ??
         _uiPreferences['language'] as String? ??
         'zh';
-    _uiPreferences = {..._uiPreferences, 'language': language};
+    _uiPreferences = {
+      ..._uiPreferences,
+      'language': language,
+      if (request.containsKey('profile_introduction_sha256'))
+        'profile_introduction_sha256': request['profile_introduction_sha256'],
+    };
     return {'ok': true, 'data': Map<String, dynamic>.from(_uiPreferences)};
   }
 

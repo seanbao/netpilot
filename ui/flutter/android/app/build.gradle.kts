@@ -8,6 +8,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.io.File
 import java.util.Properties
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import groovy.json.JsonOutput
 
 plugins {
     id("com.android.application")
@@ -238,6 +244,7 @@ android {
             signingConfig = signingConfigs.findByName("release")
             isDebuggable = false
             isJniDebuggable = false
+            proguardFile(file("src/main/proguard-netpilot.pro"))
         }
     }
 
@@ -252,10 +259,25 @@ android {
             assets.srcDir(generatedMihomoGeodataAssets.get().asFile)
         }
         getByName("androidTest") {
+            java.srcDir("src/testSupport/java")
             assets.srcDir("../../../../fixtures/mihomo")
             assets.srcDir(generatedPrivateYamlTestAssets.get().asFile)
         }
+        getByName("test") {
+            java.srcDir("src/testSupport/java")
+        }
     }
+}
+
+// Test JVMs do not inherit org.gradle.jvmargs from the bounded build daemon.
+tasks.withType<Test>().configureEach {
+    maxParallelForks = 1
+    maxHeapSize = "512m"
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=512m",
+        "-XX:ReservedCodeCacheSize=256m",
+        "-XX:ActiveProcessorCount=2",
+    )
 }
 
 val prepareMihomoGeodataAssets = tasks.register("prepareMihomoGeodataAssets") {
@@ -515,6 +537,117 @@ flutter {
     source = "../.."
 }
 
+// An artifact-bound input for the Preview distribution bundle. This task only
+// reads the selected application's runtime graph; test dependencies are excluded.
+tasks.register("exportDebugRuntimeInventory") {
+    group = "verification"
+    description = "Export exact Debug runtime artifacts and dependency edges for the Preview SBOM."
+    val selectedApk = providers.gradleProperty("netpilotInventoryApk").map(::File).orElse(
+        repositoryRoot.resolve(
+            "ui/flutter/build/app/outputs/flutter-apk/" +
+                if (netpilotAarAbi == "arm64-v8a") "app-arm64-v8a-debug.apk" else "app-debug.apk",
+        ),
+    )
+    val destination = layout.buildDirectory.file("outputs/netpilot/debug-runtime-inventory.json")
+    inputs.file(selectedApk)
+    inputs.file(netpilotAarFile)
+    outputs.file(destination)
+    // The source identity includes all uncommitted build inputs, beyond this task's files.
+    outputs.upToDateWhen { false }
+    doLast {
+        val expectedPlatform = when (netpilotAarAbi) {
+            "arm64-v8a" -> "android-arm64"
+            "x86_64" -> "android-x64"
+            else -> error("Preview inventory requires one explicitly selected ABI")
+        }
+        check(providers.gradleProperty("target-platform").orNull == expectedPlatform) {
+            "Runtime inventory requires -Ptarget-platform=$expectedPlatform to match the APK ABI"
+        }
+        val apk = selectedApk.get().canonicalFile
+        check(apk.isFile && !Files.isSymbolicLink(selectedApk.get().toPath())) {
+            "A regular built Debug APK is required for the runtime inventory"
+        }
+        val sourceIdentity = providers.exec {
+            workingDir(repositoryRoot)
+            environment("PYTHONDONTWRITEBYTECODE", "1")
+            commandLine(
+                "python3", "-c",
+                "from pathlib import Path; from scripts.android_debug_build_evidence import " +
+                    "canonical_source_identity; print(canonical_source_identity(Path.cwd()).sha256)",
+            )
+        }.standardOutput.asText.get().trim()
+        check(Regex("[0-9a-f]{64}").matches(sourceIdentity)) { "Invalid build source identity" }
+        val runtime = configurations.getByName("debugRuntimeClasspath")
+        val resolution = runtime.incoming.resolutionResult
+        val rootId = resolution.rootComponent.get().id
+        fun componentKey(id: ComponentIdentifier): String = when {
+            id == rootId -> "app"
+            id is ModuleComponentIdentifier -> "maven:${id.group}:${id.module}:${id.version}"
+            id is ProjectComponentIdentifier -> "project:${id.projectPath}"
+            else -> error("Unsupported runtime dependency identity")
+        }
+        val components = sortedMapOf<String, MutableMap<String, Any>>()
+        val edges = sortedMapOf<String, MutableSet<String>>()
+        for (component in resolution.allComponents) {
+            val id = componentKey(component.id)
+            val module = component.id as? ModuleComponentIdentifier
+            components[id] = mutableMapOf<String, Any>(
+                "id" to id,
+                "kind" to if (id == "app") "application" else "resolution-metadata",
+                "name" to (module?.module ?: if (id == "app") "NetPilot" else id),
+                "artifacts" to mutableListOf<Map<String, Any>>(),
+            ).apply {
+                if (module != null) {
+                    put("group", module.group)
+                    put("version", module.version)
+                }
+            }
+            edges[id] = component.dependencies.filterIsInstance<ResolvedDependencyResult>()
+                .map { componentKey(it.selected.id) }.toSortedSet()
+        }
+        for (artifact in runtime.incoming.artifacts.artifacts.sortedBy { it.file.name }) {
+            val file = artifact.file
+            check(file.isFile && !Files.isSymbolicLink(file.toPath())) { "Runtime artifact is not a regular file" }
+            val hash = file.sha256Hex()
+            val componentId = artifact.id.componentIdentifier
+            val id = if (componentId is ModuleComponentIdentifier || componentId is ProjectComponentIdentifier) {
+                componentKey(componentId)
+            } else {
+                "file:sha256:$hash"
+            }
+            val record = components.getOrPut(id) {
+                mutableMapOf(
+                    "id" to id, "kind" to "file", "name" to file.name,
+                    "artifacts" to mutableListOf<Map<String, Any>>(),
+                )
+            }
+            if (record["kind"] == "resolution-metadata") record["kind"] = "module"
+            @Suppress("UNCHECKED_CAST")
+            val artifacts = record["artifacts"] as MutableList<Map<String, Any>>
+            artifacts.add(mapOf("path" to file.canonicalPath, "sha256" to hash, "size" to file.length()))
+            edges.getOrPut(id) { sortedSetOf() }
+            if (id.startsWith("file:")) edges.getOrPut("app") { sortedSetOf() }.add(id)
+        }
+        val report = mapOf(
+            "schema" to "netpilot.android-runtime-inventory.v1",
+            "source_sha256" to sourceIdentity,
+            "apk_sha256" to apk.sha256Hex(),
+            "abi" to netpilotAarAbi, "aar_variant" to netpilotAarVariant,
+            "target_platform" to expectedPlatform,
+            "variant" to "debug", "build_type" to "debug",
+            "components" to components.values.toList(),
+            "dependencies" to edges.map { (ref, children) -> mapOf("ref" to ref, "dependsOn" to children.toList()) },
+        )
+        val output = destination.get().asFile
+        output.parentFile.mkdirs()
+        val temporary = output.resolveSibling(output.name + ".tmp")
+        temporary.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(report)) + "\n")
+        Files.move(temporary.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        println("android_runtime_inventory=written")
+        println("android_runtime_inventory_components=${components.size}")
+    }
+}
+
 val bridgeProtobufLiteRuntime by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -531,12 +664,15 @@ dependencies {
     implementation(files(netpilotAarFile))
     implementation(protobufLiteRuntimeCoordinate)
     implementation(workRuntimeCoordinate)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // WorkManager declares Room as runtime-only; the debug evidence probe reads its system-ID DAO.
     debugCompileOnly(workRuntimeRoomCompileCoordinate)
     add(bridgeProtobufLiteRuntime.name, protobufLiteRuntimeCoordinate)
     add(durableRecoveryWorkRuntime.name, workRuntimeCoordinate)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260522")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
 }

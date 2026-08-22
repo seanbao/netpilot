@@ -41,7 +41,7 @@ internal data class AndroidRoutePlanSnapshotExpectation(
         require(policySHA256.isCanonicalRouteSnapshotSHA256())
         require(profileID.isValidRouteSnapshotText(ROUTE_SNAPSHOT_MAX_PROFILE_ID))
         require(networkContextID.isValidRouteSnapshotText(ROUTE_SNAPSHOT_MAX_CONTEXT_ID))
-        require(planCount in 1..ROUTE_SNAPSHOT_MAX_PLANS)
+        require(planCount in 0..ROUTE_SNAPSHOT_MAX_PLANS)
         require(droppedPlanCount in 0..ROUTE_SNAPSHOT_MAX_SOURCE_PLANS - planCount)
     }
 }
@@ -51,10 +51,22 @@ internal data class AndroidRoutePlanSnapshotInstallReceipt(
     val contentSHA256: String,
     val planCount: Int,
     val disposition: AndroidRoutePlanSnapshotInstallDisposition,
+    val ownerEpoch: String = "",
 )
 
 internal data class AndroidRoutePlanSnapshotStatus(
     val installed: Boolean,
+    // Read-only compatibility/migration state; it never represents a grant.
+    val automaticRoutingState: String = "legacy",
+    val defaultEntryAbsent: Boolean = false,
+    val catalogIdentitySHA256: String = "",
+    val templateCount: Int = 0,
+    val targetPlanCount: Int = 0,
+    val temporaryPlanCount: Int = 0,
+    val persistentPlanCount: Int = 0,
+    val fixedOperationCount: Int = 0,
+    val enforcementMode: String = "",
+    val overlayPlanCount: Int = 0,
     val androidNetworkGeneration: Long = 0L,
     val networkGeneration: Long = 0L,
     val generation: Long = 0L,
@@ -69,6 +81,7 @@ internal data class AndroidRoutePlanSnapshotStatus(
     val droppedPlanCount: Int = 0,
     val sourcePlanCount: Int = 0,
     val validUntilUnixMS: Long = 0L,
+    val ownerEpoch: String = "",
 )
 
 internal data class AndroidRoutePlanStatusPath(
@@ -91,12 +104,16 @@ internal data class AndroidRoutePlanDefaultStatus(
 
 internal interface AndroidMihomoRoutePlanSnapshotNativePort {
     fun install(payload: String): String
+    fun installForOwner(payload: String, ownerEpoch: String): String =
+        throw IllegalStateException("native route snapshot owner API is required")
     fun status(): String
     fun clear()
 }
 
 internal object AndroidMihomoRoutePlanSnapshotNative : AndroidMihomoRoutePlanSnapshotNativePort {
     override fun install(payload: String): String = Mihomo.installRoutePlanSnapshotJSON(payload)
+    override fun installForOwner(payload: String, ownerEpoch: String): String =
+        Mihomo.installRoutePlanSnapshotForOwnerJSON(payload, ownerEpoch)
     override fun status(): String = Mihomo.routePlanSnapshotStatusJSON()
     override fun clear() = Mihomo.clearRoutePlanSnapshot()
 }
@@ -109,20 +126,36 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
     fun install(
         canonicalPayload: String,
         expectation: AndroidRoutePlanSnapshotExpectation,
+    ): AndroidRoutePlanSnapshotInstallReceipt = installValidated(canonicalPayload, expectation, null)
+
+    fun installForOwner(
+        canonicalPayload: String,
+        expectation: AndroidRoutePlanSnapshotExpectation,
+        ownerEpoch: String,
+    ): AndroidRoutePlanSnapshotInstallReceipt {
+        require(Regex("rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}").matches(ownerEpoch))
+        return installValidated(canonicalPayload, expectation, ownerEpoch)
+    }
+
+    private fun installValidated(
+        canonicalPayload: String,
+        expectation: AndroidRoutePlanSnapshotExpectation,
+        ownerEpoch: String?,
     ): AndroidRoutePlanSnapshotInstallReceipt {
         require(
             canonicalPayload.isNotEmpty() &&
                 canonicalPayload.toByteArray(Charsets.UTF_8).size <= ROUTE_SNAPSHOT_MAX_BYTES &&
                 canonicalPayload.none { it == '\u0000' },
         ) { "RoutePlanSnapshot payload is outside bounds" }
-        val receipt = decodeReceipt(native.install(canonicalPayload))
+        val receipt = decodeReceipt(if (ownerEpoch == null) native.install(canonicalPayload) else native.installForOwner(canonicalPayload, ownerEpoch))
+        require(ownerEpoch == null || receipt.ownerEpoch == ownerEpoch)
         require(
             receipt.generation == expectation.generation &&
                 receipt.contentSHA256 == expectation.contentSHA256 &&
                 receipt.planCount == expectation.planCount,
         ) { "RoutePlanSnapshot native receipt differs from Core expectation" }
         val status = status()
-        require(status.matches(expectation)) {
+        require(status.matches(expectation) && (ownerEpoch == null || status.ownerEpoch == ownerEpoch)) {
             "RoutePlanSnapshot native status differs from Core expectation"
         }
         return receipt
@@ -134,7 +167,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
 
     private fun decodeReceipt(payload: String): AndroidRoutePlanSnapshotInstallReceipt {
         val value = JSONObject(payload)
-        value.requireExactKeys(RECEIPT_KEYS)
+        value.requireExactKeys(RECEIPT_KEYS + "owner_epoch", optional = setOf("owner_epoch"))
         val disposition = requireNotNull(
             AndroidRoutePlanSnapshotInstallDisposition.fromWire(value.getString("disposition")),
         ) { "RoutePlanSnapshot receipt disposition is unsupported" }
@@ -142,12 +175,13 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
         val contentSHA256 = value.getString("content_sha256")
         val planCount = value.getInt("plan_count")
         require(generation > 0L && contentSHA256.isCanonicalRouteSnapshotSHA256())
-        require(planCount in 1..ROUTE_SNAPSHOT_MAX_PLANS)
+        require(planCount in 0..ROUTE_SNAPSHOT_MAX_PLANS)
         return AndroidRoutePlanSnapshotInstallReceipt(
             generation = generation,
             contentSHA256 = contentSHA256,
             planCount = planCount,
             disposition = disposition,
+            ownerEpoch = value.optString("owner_epoch", ""),
         )
     }
 
@@ -158,14 +192,37 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             value.requireExactKeys(setOf("installed"))
             return AndroidRoutePlanSnapshotStatus(installed = false)
         }
-        value.requireExactKeys(STATUS_KEYS)
+        val optional = setOf("owner_epoch", "default_entry_absent", "catalog_identity_sha256", "template_count", "target_plan_count", "temporary_plan_count", "persistent_plan_count", "fixed_operation_count", "enforcement_mode", "overlay_plan_count", "automatic_routing_state")
+        value.requireExactKeys(STATUS_KEYS + optional, optional = optional)
+        val automaticRoutingState = if (value.has("automatic_routing_state")) {
+            requireNotNull(value.get("automatic_routing_state") as? String) {
+                "RoutePlanSnapshot automatic routing state must be a string"
+            }.also { require(it in setOf("legacy", "migration_required")) }
+        } else {
+            "legacy"
+        }
         val status = AndroidRoutePlanSnapshotStatus(
             installed = true,
+            automaticRoutingState = automaticRoutingState,
+            defaultEntryAbsent = value.optBoolean("default_entry_absent", false),
+            catalogIdentitySHA256 = value.optString("catalog_identity_sha256", ""),
+            templateCount = value.optInt("template_count", 0),
+            targetPlanCount = value.optInt("target_plan_count", 0),
+            temporaryPlanCount = value.optInt("temporary_plan_count", 0),
+            persistentPlanCount = value.optInt("persistent_plan_count", 0),
+            fixedOperationCount = if (value.has("fixed_operation_count")) {
+                val count = value.get("fixed_operation_count")
+                require(count is Number && count.toDouble() == count.toInt().toDouble())
+                count.toInt()
+            } else { 0 },
+            enforcementMode = value.optString("enforcement_mode", ""),
+            overlayPlanCount = value.optInt("overlay_plan_count", 0),
+            ownerEpoch = value.optString("owner_epoch", ""),
             androidNetworkGeneration = value.getLong("android_network_generation"),
             networkGeneration = value.getLong("network_generation"),
             generation = value.getLong("generation"),
             contentSHA256 = value.getString("content_sha256"),
-            defaultPlan = decodeDefaultPlan(value.getJSONObject("default_plan")),
+            defaultPlan = value.optJSONObject("default_plan")?.let(::decodeDefaultPlan),
             profileID = value.getString("profile_id"),
             profileContentSHA256 = value.getString("profile_content_sha256"),
             graphSHA256 = value.getString("graph_sha256"),
@@ -184,11 +241,26 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
         require(status.profileContentSHA256.isCanonicalRouteSnapshotSHA256())
         require(status.profileID.isValidRouteSnapshotText(ROUTE_SNAPSHOT_MAX_PROFILE_ID))
         require(status.networkContextID.isValidRouteSnapshotText(ROUTE_SNAPSHOT_MAX_CONTEXT_ID))
-        require(status.planCount in 1..ROUTE_SNAPSHOT_MAX_PLANS)
+        require(status.planCount in (if (status.defaultEntryAbsent) 0 else 1)..ROUTE_SNAPSHOT_MAX_PLANS)
         require(status.droppedPlanCount in 0..ROUTE_SNAPSHOT_MAX_SOURCE_PLANS - status.planCount)
         require(status.sourcePlanCount in status.planCount..ROUTE_SNAPSHOT_MAX_SOURCE_PLANS)
-        require(status.defaultPlan != null)
-        require(status.validUntilUnixMS in 1L..status.defaultPlan.validUntilUnixMS)
+        require(status.defaultEntryAbsent == (status.defaultPlan == null))
+        if (status.defaultEntryAbsent) {
+            require(status.catalogIdentitySHA256.isCanonicalRouteSnapshotSHA256())
+            require(status.enforcementMode in ENFORCEMENT_MODES)
+            require(status.overlayPlanCount in 0..ROUTE_SNAPSHOT_MAX_PLANS)
+            require(status.planCount == status.templateCount + status.targetPlanCount + status.overlayPlanCount + status.temporaryPlanCount + status.persistentPlanCount + status.fixedOperationCount)
+        }
+        require(status.temporaryPlanCount in 0..16)
+        require(status.defaultEntryAbsent || status.temporaryPlanCount == 0)
+        require(status.persistentPlanCount in 0..64)
+        require(status.defaultEntryAbsent || status.persistentPlanCount == 0)
+        require(status.fixedOperationCount in 0..1024)
+        require(status.defaultEntryAbsent || status.fixedOperationCount == 0)
+        require(status.templateCount in 0..256 && status.targetPlanCount in 0..1024)
+        require(status.templateCount + status.targetPlanCount <= status.planCount)
+        require(status.validUntilUnixMS > 0L)
+        status.defaultPlan?.let { require(status.validUntilUnixMS <= it.validUntilUnixMS) }
         return status
     }
 
@@ -291,6 +363,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             "highest_weighted_score",
             "preference_tie_break",
             "previous_plan_hysteresis",
+            "target_transfer_preferred",
         )
     }
 }

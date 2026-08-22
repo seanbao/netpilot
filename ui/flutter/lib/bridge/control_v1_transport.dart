@@ -2,6 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+/// Platform clipboard access shares the bridge boundary. Call only after an
+/// explicit copy action; this never reads or changes Core configuration.
+Future<void> writePlatformClipboardText(String text) =>
+    Clipboard.setData(ClipboardData(text: text));
+
 const netPilotControlV1Channel = 'netpilot/control.v1';
 const netPilotTunnelAuthorityEventsChannel =
     'netpilot/tunnel-authority-events.v1';

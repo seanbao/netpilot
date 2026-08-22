@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import re
 import stat
+import shutil
+import subprocess
 import sys
 
 
@@ -59,15 +62,57 @@ def verify_environment(environment: dict[str, str]) -> None:
         )
 
 
+def verify_signing_authority(environment: dict[str, str]) -> str:
+    """Use the configured JDK without passing passwords on the command line."""
+    verify_environment(environment)
+    java_home = environment.get("JAVA_HOME")
+    java = str(Path(java_home) / "bin" / "java") if java_home else shutil.which("java")
+    if not java or not Path(java).is_file():
+        raise SigningEnvironmentError("JDK 17 is required for --verify-key")
+    try:
+        result = subprocess.run(
+            [java, str(Path(__file__).with_name("AndroidReleaseSigningPreflight.java"))],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SigningEnvironmentError("signing authority preflight could not complete") from error
+    if result.returncode != 0:
+        # Never forward JVM/provider diagnostics; only allow our fixed stage names.
+        stage = re.search(
+            r"failed at (keystore_open|private_key_access|certificate_type|certificate_validity|certificate_pin|production_identity)\b",
+            result.stderr,
+        )
+        detail = stage.group(1) if stage else "jdk_execution"
+        raise SigningEnvironmentError(f"signing authority verification failed at {detail}")
+    expected = (
+        "android_release_signing_private_key=verified\n"
+        "android_release_signing_certificate_validity=verified\n"
+        "android_release_signing_certificate_pin=verified\n"
+    )
+    if result.stdout != expected:
+        raise SigningEnvironmentError("signing authority preflight returned invalid evidence")
+    return result.stdout
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-key", action="store_true", help="verify existing private key and certificate using JDK 17")
+    arguments = parser.parse_args()
     try:
         verify_environment(dict(os.environ))
+        authority = verify_signing_authority(dict(os.environ)) if arguments.verify_key else ""
     except SigningEnvironmentError as error:
         print(f"android release signing environment: {error}", file=sys.stderr)
         return 2
     print("android_release_signing_environment=passed")
     print("android_release_signing_keystore_file=verified")
     print("android_release_signing_certificate_pin=well_formed")
+    if authority:
+        print(authority, end="")
     return 0
 
 

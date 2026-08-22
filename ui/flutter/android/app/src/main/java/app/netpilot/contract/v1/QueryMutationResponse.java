@@ -159,6 +159,282 @@ public  final class QueryMutationResponse extends
     bitField0_ |= 0x00000001;
   }
 
+  public static final int TARGET_CLEAR_FIELD_NUMBER = 3;
+  private app.netpilot.contract.v1.RuntimeTargetClearResult targetClear_;
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   */
+  @java.lang.Override
+  public boolean hasTargetClear() {
+    return targetClear_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeTargetClearResult getTargetClear() {
+    return targetClear_ == null ? app.netpilot.contract.v1.RuntimeTargetClearResult.getDefaultInstance() : targetClear_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   */
+  private void setTargetClear(app.netpilot.contract.v1.RuntimeTargetClearResult value) {
+    value.getClass();
+  targetClear_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeTargetClear(app.netpilot.contract.v1.RuntimeTargetClearResult value) {
+    value.getClass();
+  if (targetClear_ != null &&
+        targetClear_ != app.netpilot.contract.v1.RuntimeTargetClearResult.getDefaultInstance()) {
+      targetClear_ =
+        app.netpilot.contract.v1.RuntimeTargetClearResult.newBuilder(targetClear_).mergeFrom(value).buildPartial();
+    } else {
+      targetClear_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   */
+  private void clearTargetClear() {  targetClear_ = null;
+    
+  }
+
+  public static final int TEMPORARY_TARGET_ROUTE_FIELD_NUMBER = 4;
+  private app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult temporaryTargetRoute_;
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   */
+  @java.lang.Override
+  public boolean hasTemporaryTargetRoute() {
+    return temporaryTargetRoute_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult getTemporaryTargetRoute() {
+    return temporaryTargetRoute_ == null ? app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult.getDefaultInstance() : temporaryTargetRoute_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   */
+  private void setTemporaryTargetRoute(app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult value) {
+    value.getClass();
+  temporaryTargetRoute_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeTemporaryTargetRoute(app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult value) {
+    value.getClass();
+  if (temporaryTargetRoute_ != null &&
+        temporaryTargetRoute_ != app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult.getDefaultInstance()) {
+      temporaryTargetRoute_ =
+        app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult.newBuilder(temporaryTargetRoute_).mergeFrom(value).buildPartial();
+    } else {
+      temporaryTargetRoute_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   */
+  private void clearTemporaryTargetRoute() {  temporaryTargetRoute_ = null;
+    
+  }
+
+  public static final int PERSISTENT_REPAIR_FIELD_NUMBER = 5;
+  private app.netpilot.contract.v1.RuntimePersistentRepairMutationResult persistentRepair_;
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   */
+  @java.lang.Override
+  public boolean hasPersistentRepair() {
+    return persistentRepair_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimePersistentRepairMutationResult getPersistentRepair() {
+    return persistentRepair_ == null ? app.netpilot.contract.v1.RuntimePersistentRepairMutationResult.getDefaultInstance() : persistentRepair_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   */
+  private void setPersistentRepair(app.netpilot.contract.v1.RuntimePersistentRepairMutationResult value) {
+    value.getClass();
+  persistentRepair_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergePersistentRepair(app.netpilot.contract.v1.RuntimePersistentRepairMutationResult value) {
+    value.getClass();
+  if (persistentRepair_ != null &&
+        persistentRepair_ != app.netpilot.contract.v1.RuntimePersistentRepairMutationResult.getDefaultInstance()) {
+      persistentRepair_ =
+        app.netpilot.contract.v1.RuntimePersistentRepairMutationResult.newBuilder(persistentRepair_).mergeFrom(value).buildPartial();
+    } else {
+      persistentRepair_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   */
+  private void clearPersistentRepair() {  persistentRepair_ = null;
+    
+  }
+
+  public static final int ENHANCEMENT_GRANT_FIELD_NUMBER = 6;
+  private app.netpilot.contract.v1.EnhancementGrantMutationResult enhancementGrant_;
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   */
+  @java.lang.Override
+  public boolean hasEnhancementGrant() {
+    return enhancementGrant_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.EnhancementGrantMutationResult getEnhancementGrant() {
+    return enhancementGrant_ == null ? app.netpilot.contract.v1.EnhancementGrantMutationResult.getDefaultInstance() : enhancementGrant_;
+  }
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   */
+  private void setEnhancementGrant(app.netpilot.contract.v1.EnhancementGrantMutationResult value) {
+    value.getClass();
+  enhancementGrant_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeEnhancementGrant(app.netpilot.contract.v1.EnhancementGrantMutationResult value) {
+    value.getClass();
+  if (enhancementGrant_ != null &&
+        enhancementGrant_ != app.netpilot.contract.v1.EnhancementGrantMutationResult.getDefaultInstance()) {
+      enhancementGrant_ =
+        app.netpilot.contract.v1.EnhancementGrantMutationResult.newBuilder(enhancementGrant_).mergeFrom(value).buildPartial();
+    } else {
+      enhancementGrant_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   */
+  private void clearEnhancementGrant() {  enhancementGrant_ = null;
+    
+  }
+
+  public static final int ENHANCEMENT_TARGET_CACHE_FIELD_NUMBER = 7;
+  private app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult enhancementTargetCache_;
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   */
+  @java.lang.Override
+  public boolean hasEnhancementTargetCache() {
+    return enhancementTargetCache_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult getEnhancementTargetCache() {
+    return enhancementTargetCache_ == null ? app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult.getDefaultInstance() : enhancementTargetCache_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   */
+  private void setEnhancementTargetCache(app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult value) {
+    value.getClass();
+  enhancementTargetCache_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeEnhancementTargetCache(app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult value) {
+    value.getClass();
+  if (enhancementTargetCache_ != null &&
+        enhancementTargetCache_ != app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult.getDefaultInstance()) {
+      enhancementTargetCache_ =
+        app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult.newBuilder(enhancementTargetCache_).mergeFrom(value).buildPartial();
+    } else {
+      enhancementTargetCache_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   */
+  private void clearEnhancementTargetCache() {  enhancementTargetCache_ = null;
+    
+  }
+
+  public static final int TARGET_TRANSFER_CONTROL_FIELD_NUMBER = 8;
+  private app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult targetTransferControl_;
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   */
+  @java.lang.Override
+  public boolean hasTargetTransferControl() {
+    return targetTransferControl_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult getTargetTransferControl() {
+    return targetTransferControl_ == null ? app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult.getDefaultInstance() : targetTransferControl_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   */
+  private void setTargetTransferControl(app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult value) {
+    value.getClass();
+  targetTransferControl_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeTargetTransferControl(app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult value) {
+    value.getClass();
+  if (targetTransferControl_ != null &&
+        targetTransferControl_ != app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult.getDefaultInstance()) {
+      targetTransferControl_ =
+        app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult.newBuilder(targetTransferControl_).mergeFrom(value).buildPartial();
+    } else {
+      targetTransferControl_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   */
+  private void clearTargetTransferControl() {  targetTransferControl_ = null;
+    
+  }
+
   public static final int TERMINAL_ERROR_FIELD_NUMBER = 13;
   private app.netpilot.contract.v1.StructuredError terminalError_;
   /**
@@ -448,6 +724,288 @@ public  final class QueryMutationResponse extends
     }
 
     /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    @java.lang.Override
+    public boolean hasTargetClear() {
+      return instance.hasTargetClear();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeTargetClearResult getTargetClear() {
+      return instance.getTargetClear();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    public Builder setTargetClear(app.netpilot.contract.v1.RuntimeTargetClearResult value) {
+      copyOnWrite();
+      instance.setTargetClear(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    public Builder setTargetClear(
+        app.netpilot.contract.v1.RuntimeTargetClearResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTargetClear(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    public Builder mergeTargetClear(app.netpilot.contract.v1.RuntimeTargetClearResult value) {
+      copyOnWrite();
+      instance.mergeTargetClear(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+     */
+    public Builder clearTargetClear() {  copyOnWrite();
+      instance.clearTargetClear();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    @java.lang.Override
+    public boolean hasTemporaryTargetRoute() {
+      return instance.hasTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult getTemporaryTargetRoute() {
+      return instance.getTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    public Builder setTemporaryTargetRoute(app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult value) {
+      copyOnWrite();
+      instance.setTemporaryTargetRoute(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    public Builder setTemporaryTargetRoute(
+        app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTemporaryTargetRoute(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    public Builder mergeTemporaryTargetRoute(app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult value) {
+      copyOnWrite();
+      instance.mergeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+     */
+    public Builder clearTemporaryTargetRoute() {  copyOnWrite();
+      instance.clearTemporaryTargetRoute();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    @java.lang.Override
+    public boolean hasPersistentRepair() {
+      return instance.hasPersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimePersistentRepairMutationResult getPersistentRepair() {
+      return instance.getPersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    public Builder setPersistentRepair(app.netpilot.contract.v1.RuntimePersistentRepairMutationResult value) {
+      copyOnWrite();
+      instance.setPersistentRepair(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    public Builder setPersistentRepair(
+        app.netpilot.contract.v1.RuntimePersistentRepairMutationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPersistentRepair(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    public Builder mergePersistentRepair(app.netpilot.contract.v1.RuntimePersistentRepairMutationResult value) {
+      copyOnWrite();
+      instance.mergePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+     */
+    public Builder clearPersistentRepair() {  copyOnWrite();
+      instance.clearPersistentRepair();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    @java.lang.Override
+    public boolean hasEnhancementGrant() {
+      return instance.hasEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.EnhancementGrantMutationResult getEnhancementGrant() {
+      return instance.getEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    public Builder setEnhancementGrant(app.netpilot.contract.v1.EnhancementGrantMutationResult value) {
+      copyOnWrite();
+      instance.setEnhancementGrant(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    public Builder setEnhancementGrant(
+        app.netpilot.contract.v1.EnhancementGrantMutationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setEnhancementGrant(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    public Builder mergeEnhancementGrant(app.netpilot.contract.v1.EnhancementGrantMutationResult value) {
+      copyOnWrite();
+      instance.mergeEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+     */
+    public Builder clearEnhancementGrant() {  copyOnWrite();
+      instance.clearEnhancementGrant();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    @java.lang.Override
+    public boolean hasEnhancementTargetCache() {
+      return instance.hasEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult getEnhancementTargetCache() {
+      return instance.getEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    public Builder setEnhancementTargetCache(app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult value) {
+      copyOnWrite();
+      instance.setEnhancementTargetCache(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    public Builder setEnhancementTargetCache(
+        app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setEnhancementTargetCache(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    public Builder mergeEnhancementTargetCache(app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult value) {
+      copyOnWrite();
+      instance.mergeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+     */
+    public Builder clearEnhancementTargetCache() {  copyOnWrite();
+      instance.clearEnhancementTargetCache();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    @java.lang.Override
+    public boolean hasTargetTransferControl() {
+      return instance.hasTargetTransferControl();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult getTargetTransferControl() {
+      return instance.getTargetTransferControl();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    public Builder setTargetTransferControl(app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult value) {
+      copyOnWrite();
+      instance.setTargetTransferControl(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    public Builder setTargetTransferControl(
+        app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTargetTransferControl(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    public Builder mergeTargetTransferControl(app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult value) {
+      copyOnWrite();
+      instance.mergeTargetTransferControl(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+     */
+    public Builder clearTargetTransferControl() {  copyOnWrite();
+      instance.clearTargetTransferControl();
+      return this;
+    }
+
+    /**
      * <code>.netpilot.v1.StructuredError terminal_error = 13;</code>
      */
     @java.lang.Override
@@ -513,11 +1071,17 @@ public  final class QueryMutationResponse extends
             "bitField0_",
             "receipt_",
             "committedProfileId_",
+            "targetClear_",
+            "temporaryTargetRoute_",
+            "persistentRepair_",
+            "enhancementGrant_",
+            "enhancementTargetCache_",
+            "targetTransferControl_",
             "terminalError_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0001\u0001\r\u0003\u0000\u0000\u0000\u0001\t\u0002\u1208\u0000" +
-              "\r\t";
+              "\u0000\t\u0000\u0001\u0001\r\t\u0000\u0000\u0000\u0001\t\u0002\u1208\u0000\u0003" +
+              "\t\u0004\t\u0005\t\u0006\t\u0007\t\b\t\r\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

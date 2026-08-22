@@ -11,6 +11,44 @@ import org.junit.Test
 
 class AndroidPlatformStartPrepareOutboxWorkerTest {
     @Test
+    fun `original policy is propagated and mismatched proof rejects before native successor or permission`() {
+        val expected = "sha256:" + "7".repeat(64)
+        val payload = validPayload(false).removeSuffix("}") + ",\"expected_routing_policy_sha256\":\"$expected\"}"
+        for (actual in listOf(expected, "sha256:" + "8".repeat(64), null)) {
+            val scenario = claimedStart(payload)
+            val events = mutableListOf<String>()
+            val store = FakeStore(scenario.authority, events)
+            val scheduler = RecordingScheduler(events)
+            val executor = worker(store, events, scheduler, AndroidPlatformStartPermissionDecision.Granted,
+                prepare = { request ->
+                    assertEquals(expected, request.expectedRoutingPolicySHA256)
+                    preparedArtifact(request.profileID).copy(routingPolicySHA256 = actual)
+                })
+            val result = executor.execute(scenario.claim, NOW + 2)
+            if (actual == expected) {
+                assertTrue(result is AndroidPlatformStartPrepareWorkerResult.Committed)
+            } else {
+                val rejected = result as AndroidPlatformStartPrepareWorkerResult.TerminalRejected
+                assertEquals(AndroidHostCommandState.RejectedTerminal, rejected.authority.command().state)
+                assertTrue("permission" !in events && "schedule" !in events)
+                assertTrue(rejected.authority.host.effectHistories.values.flatten().none { it.kind == AndroidHostCommandEffectKind.StartNativeTunnel })
+            }
+        }
+    }
+
+    @Test
+    fun `persisted malformed policy expectation rejects before external preparation`() {
+        val payload = validPayload(false).removeSuffix("}") + ",\"expected_routing_policy_sha256\":\"not-a-policy\"}"
+        val scenario = claimedStart(payload)
+        val events = mutableListOf<String>()
+        val store = FakeStore(scenario.authority, events)
+        val result = worker(store, events, RecordingScheduler(events), AndroidPlatformStartPermissionDecision.Granted)
+            .execute(scenario.claim, NOW + 2) as AndroidPlatformStartPrepareWorkerResult.TerminalRejected
+        assertEquals(listOf("commit"), events)
+        assertEquals(AndroidHostCommandState.RejectedTerminal, result.authority.command().state)
+    }
+
+    @Test
     fun `Granted preparation commits deterministic native successor before wake`() {
         val scenario = claimedStart(validPayload(smartRouting = false))
         val events = mutableListOf<String>()
@@ -46,7 +84,7 @@ class AndroidPlatformStartPrepareOutboxWorkerTest {
             2,
         )
 
-        assertEquals(AndroidPlatformStartPermissionDecision.Granted, result.decision)
+        assertEquals(AndroidPlatformStartPermissionRoute.AlreadyGranted(successorID), result.permissionRoute)
         assertEquals(PROFILE_ID, coreRequest?.profileID)
         assertEquals(false, coreRequest?.smartRouting)
         assertEquals(CLASH_PORT, coreRequest?.clashPort)
@@ -74,6 +112,55 @@ class AndroidPlatformStartPrepareOutboxWorkerTest {
     }
 
     @Test
+    fun `persisted establish-only Start never decides or requests permission even after replay`() {
+        val scenario = claimedStart(establishOnlyPayload())
+        val events = mutableListOf<String>()
+        val store = FakeStore(
+            AndroidPlatformStateAuthoritySqlRowCodec.decode(
+                AndroidPlatformStateAuthoritySqlRowCodec.encode(scenario.authority),
+            ),
+            events,
+        )
+        val scheduler = RecordingScheduler(events)
+        val worker = worker(store, events, scheduler, AndroidPlatformStartPermissionDecision.Required)
+
+        val result = worker.execute(scenario.claim, NOW + 2)
+            as AndroidPlatformStartPrepareWorkerResult.Committed
+        val successorID = AndroidPlatformHostCommandIdentityPolicy.effectID(scenario.claim.commandRef, 2)
+        assertEquals(AndroidPlatformStartPermissionRoute.EstablishOnly(successorID), result.permissionRoute)
+        assertEquals(listOf("clash", "core", "commit", "schedule"), events)
+        assertEquals(AndroidHostCommandState.Running, result.authority.command().state)
+        assertEquals(AndroidRuntimeApplyState.Pending, result.authority.tunnelSession?.runtimeApply?.state)
+        assertTrue(result.authority.permissionRequests.isEmpty())
+        assertEquals(AndroidHostCommandEffectKind.StartNativeTunnel, result.authority.effect(successorID).kind)
+        assertEquals(AndroidHostCommandEffectState.Ready, result.authority.effect(successorID).state)
+
+        val restartedStore = FakeStore(
+            AndroidPlatformStateAuthoritySqlRowCodec.decode(
+                AndroidPlatformStateAuthoritySqlRowCodec.encode(result.authority),
+            ),
+            events,
+        )
+        val replayed = worker(restartedStore, events, scheduler, AndroidPlatformStartPermissionDecision.Required)
+            .execute(scenario.claim, NOW + 3) as AndroidPlatformStartPrepareWorkerResult.Replayed
+        assertTrue(replayed.rewokeReadySuccessor)
+        assertEquals(listOf("clash", "core", "commit", "schedule", "schedule"), events)
+        assertEquals(listOf(successorID, successorID), scheduler.tickets.map { it.effectID })
+    }
+
+    @Test
+    fun `changing persisted permission mode without its Host fingerprint fails closed`() {
+        val scenario = claimedStart(validPayload(smartRouting = false))
+        val rows = AndroidPlatformStateAuthoritySqlRowCodec.encode(scenario.authority)
+        val command = rows.base.hostCommands.single().copy(canonicalPayload = establishOnlyPayload())
+        val tampered = rows.copy(base = rows.base.copy(hostCommands = listOf(command)))
+
+        assertThrows(AndroidPlatformStateAuthoritySqlRowsException::class.java) {
+            AndroidPlatformStateAuthoritySqlRowCodec.decode(tampered)
+        }
+    }
+
+    @Test
     fun `Required preparation persists deterministic permission correlation and wake`() {
         val scenario = claimedStart(validPayload(smartRouting = null))
         val events = mutableListOf<String>()
@@ -95,7 +182,7 @@ class AndroidPlatformStartPrepareOutboxWorkerTest {
         )
         val registration = authority.permissionRequests.single()
 
-        assertEquals(AndroidPlatformStartPermissionDecision.Required, result.decision)
+        assertEquals(AndroidPlatformStartPermissionRoute.Request(successorID, registration), result.permissionRoute)
         assertEquals(AndroidTunnelSessionPhase.PendingPermission, authority.tunnelSession?.phase)
         assertEquals(AndroidTunnelArtifactLifecyclePhase.Prepared, authority.host.artifactLifecycle.phase)
         assertEquals(AndroidHostCommandEffectKind.RequestVpnPermission, authority.effect(successorID).kind)
@@ -140,6 +227,9 @@ class AndroidPlatformStartPrepareOutboxWorkerTest {
         val invalidPayloads = listOf(
             "{\"profile_id\":\"$PROFILE_ID\",\"smart_routing\":false,\"extra\":1}",
             "{\"profile_id\":\"$PROFILE_ID\",\"smart_routing\":\"false\"}",
+            "{\"profile_id\":\"$PROFILE_ID\",\"vpn_permission_mode\":\"unknown\"}",
+            "{\"profile_id\":\"$PROFILE_ID\",\"vpn_permission_mode\":true}",
+            "{\"profile_id\":\"$PROFILE_ID\",\"vpn_permission_mode\":null}",
         )
         invalidPayloads.forEachIndexed { index, payload ->
             val scenario = claimedStart(payload, nonce = (index + 3).toString())
@@ -489,6 +579,10 @@ class AndroidPlatformStartPrepareOutboxWorkerTest {
             "\"expected_tunnel\":{\"absent\":true}," +
             "\"profile_id\":\"$PROFILE_ID\"$smart}"
     }
+
+    private fun establishOnlyPayload(): String =
+        validPayload(smartRouting = false).removeSuffix("}") +
+            ",\"vpn_permission_mode\":\"establish_only\"}"
 
     private fun preparedArtifact(profileID: String): AndroidPreparedTunnelArtifact =
         AndroidPreparedTunnelArtifact(

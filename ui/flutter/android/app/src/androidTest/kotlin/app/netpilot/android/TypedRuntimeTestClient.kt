@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import android.content.Context
+import android.os.SystemClock
 import app.netpilot.contract.v1.ClearAllDecisionCache
 import app.netpilot.contract.v1.ClearDecisionCacheRequest
 import app.netpilot.contract.v1.ClearRuntimeDiagnosticsRequest
@@ -46,6 +47,7 @@ internal class TypedRuntimeTestClient(context: Context) {
         observationLimit: Int = MAX_OBSERVATION_LIMIT,
         metricSampleLimit: Int = MAX_METRIC_SAMPLE_LIMIT,
         changeHistoryLimit: Int = MAX_CHANGE_HISTORY_LIMIT,
+        absoluteDeadline: Long = Long.MAX_VALUE,
     ): RuntimeConfigResponse {
         requireProfileID(profileID)
         require(observationLimit in 1..MAX_OBSERVATION_LIMIT) {
@@ -67,7 +69,10 @@ internal class TypedRuntimeTestClient(context: Context) {
                     .setChangeHistoryLimit(changeHistoryLimit),
             )
             .build()
-        val config = core.execute(readEnvelope(execute)).getRuntimeConfig
+        val config = core.execute(readEnvelope(execute, absoluteDeadline)).getRuntimeConfig
+        if (absoluteDeadline != Long.MAX_VALUE) check(SystemClock.elapsedRealtime() < absoluteDeadline) {
+            "original runtime config read budget exhausted"
+        }
         check(config.observationsCount <= observationLimit) {
             "Core returned ${config.observationsCount} observations for limit $observationLimit"
         }
@@ -329,13 +334,18 @@ internal class TypedRuntimeTestClient(context: Context) {
         }
     }
 
-    private fun readEnvelope(execute: ExecuteRequest): RequestEnvelope {
+    private fun readEnvelope(execute: ExecuteRequest, absoluteDeadline: Long = Long.MAX_VALUE): RequestEnvelope {
         val now = System.currentTimeMillis()
+        val remaining = if (absoluteDeadline == Long.MAX_VALUE) REQUEST_TIMEOUT_MS else {
+            minOf(REQUEST_TIMEOUT_MS, absoluteDeadline - SystemClock.elapsedRealtime()).also {
+                check(it > 0 && !Thread.currentThread().isInterrupted) { "original runtime config read budget exhausted" }
+            }
+        }
         return RequestEnvelope.newBuilder()
             .setProtocolVersion(AndroidControlV1Dispatcher.PROTOCOL_VERSION)
             .setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
             .setRequestId(requestID())
-            .setDeadlineUnixMs(now + REQUEST_TIMEOUT_MS)
+            .setDeadlineUnixMs(now + remaining)
             .setExecute(execute)
             .build()
     }

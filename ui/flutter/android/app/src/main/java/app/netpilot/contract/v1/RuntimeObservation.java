@@ -844,6 +844,52 @@ public  final class RuntimeObservation extends
     
   }
 
+  public static final int TRANSFER_FIELD_NUMBER = 19;
+  private app.netpilot.contract.v1.RuntimeTransferObservation transfer_;
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   */
+  @java.lang.Override
+  public boolean hasTransfer() {
+    return transfer_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeTransferObservation getTransfer() {
+    return transfer_ == null ? app.netpilot.contract.v1.RuntimeTransferObservation.getDefaultInstance() : transfer_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   */
+  private void setTransfer(app.netpilot.contract.v1.RuntimeTransferObservation value) {
+    value.getClass();
+  transfer_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeTransfer(app.netpilot.contract.v1.RuntimeTransferObservation value) {
+    value.getClass();
+  if (transfer_ != null &&
+        transfer_ != app.netpilot.contract.v1.RuntimeTransferObservation.getDefaultInstance()) {
+      transfer_ =
+        app.netpilot.contract.v1.RuntimeTransferObservation.newBuilder(transfer_).mergeFrom(value).buildPartial();
+    } else {
+      transfer_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   */
+  private void clearTransfer() {  transfer_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeObservation parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1797,6 +1843,53 @@ public  final class RuntimeObservation extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    @java.lang.Override
+    public boolean hasTransfer() {
+      return instance.hasTransfer();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeTransferObservation getTransfer() {
+      return instance.getTransfer();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    public Builder setTransfer(app.netpilot.contract.v1.RuntimeTransferObservation value) {
+      copyOnWrite();
+      instance.setTransfer(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    public Builder setTransfer(
+        app.netpilot.contract.v1.RuntimeTransferObservation.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTransfer(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    public Builder mergeTransfer(app.netpilot.contract.v1.RuntimeTransferObservation value) {
+      copyOnWrite();
+      instance.mergeTransfer(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+     */
+    public Builder clearTransfer() {  copyOnWrite();
+      instance.clearTransfer();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeObservation)
   }
   @java.lang.Override
@@ -1831,12 +1924,13 @@ public  final class RuntimeObservation extends
             "reason_",
             "provenance_",
             "network_",
+            "transfer_",
           };
           java.lang.String info =
-              "\u0000\u0012\u0000\u0000\u0001\u0012\u0012\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0013\u0000\u0000\u0001\u0013\u0013\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0002" +
               "\u000b\u0002\f\u0002\r\u0002\u000e\u0002\u000f\u0007\u0010\u0208\u0011\t\u0012\u0208" +
-              "";
+              "\u0013\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

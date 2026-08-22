@@ -173,4 +173,62 @@ public interface AdaptiveRoutePlanStatusOrBuilder extends
    * @return The reason.
    */
   app.netpilot.contract.v1.AdaptiveRoutePlanReason getReason();
+
+  /**
+   * <pre>
+   * A catalog-only snapshot selects per actual rule; it has no global primary.
+   * </pre>
+   *
+   * <code>bool default_entry_absent = 19;</code>
+   * @return The defaultEntryAbsent.
+   */
+  boolean getDefaultEntryAbsent();
+
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @return The catalogIdentitySha256.
+   */
+  java.lang.String getCatalogIdentitySha256();
+  /**
+   * <code>string catalog_identity_sha256 = 20;</code>
+   * @return The bytes for catalogIdentitySha256.
+   */
+  com.google.protobuf.ByteString
+      getCatalogIdentitySha256Bytes();
+
+  /**
+   * <code>uint32 template_count = 21;</code>
+   * @return The templateCount.
+   */
+  int getTemplateCount();
+
+  /**
+   * <code>uint32 target_plan_count = 22;</code>
+   * @return The targetPlanCount.
+   */
+  int getTargetPlanCount();
+
+  /**
+   * <code>uint32 overlay_plan_count = 23;</code>
+   * @return The overlayPlanCount.
+   */
+  int getOverlayPlanCount();
+
+  /**
+   * <code>uint32 temporary_plan_count = 24;</code>
+   * @return The temporaryPlanCount.
+   */
+  int getTemporaryPlanCount();
+
+  /**
+   * <code>uint32 persistent_plan_count = 25;</code>
+   * @return The persistentPlanCount.
+   */
+  int getPersistentPlanCount();
+
+  /**
+   * <code>uint32 fixed_operation_count = 26;</code>
+   * @return The fixedOperationCount.
+   */
+  int getFixedOperationCount();
 }

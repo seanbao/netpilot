@@ -1,9 +1,38 @@
 package singledo
 
 import (
+	"context"
 	"sync"
 	"time"
 )
+
+// TryDoContext shares the real result/cache with Do. Its callback must be
+// bounded CPU-only; busy/in-flight selection never waits or launches a worker.
+func (s *Single[T]) TryDoContext(ctx context.Context, fn func() (T, error)) (v T, err error, shared, known bool) {
+	if s == nil || ctx == nil || ctx.Err() != nil || !s.mux.TryLock() {
+		return v, ctxErr(ctx), false, false
+	}
+	defer s.mux.Unlock()
+	if result := s.result; result != nil && time.Since(result.Time) < s.wait {
+		return result.Val, result.Err, true, true
+	}
+	if s.call != nil {
+		return v, nil, false, false
+	}
+	v, err = fn()
+	if err != nil || ctx.Err() != nil {
+		return v, err, false, false
+	}
+	s.result = &Result[T]{Val: v, Time: time.Now()}
+	return v, nil, false, true
+}
+
+func ctxErr(ctx context.Context) error {
+	if ctx == nil {
+		return context.Canceled
+	}
+	return ctx.Err()
+}
 
 type call[T any] struct {
 	wg  sync.WaitGroup

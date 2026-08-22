@@ -7,6 +7,29 @@ import org.junit.Test
 
 class RuntimeConnectionEventMapperTest {
     @Test
+    fun `application pause cannot become a download path score`() {
+        val bytes = 8_000_000L
+        val samples = listOf(2_000L, 602_000L).map { closedAt ->
+            RuntimeConnectionEventMapper.metricSamples(
+                profileID = "profile-1",
+                snapshot = snapshot(
+                    chain = emptyList(), upload = 1_000, download = bytes,
+                    createdAt = 1_000, closedAt = closedAt,
+                ),
+                pathLookup = emptyMap(),
+                matchKey = RuntimeMatchKey("DOMAIN", "download.example"),
+                confirmedSuspect = false,
+                logLevel = "info",
+            ).samples.single()
+        }
+        samples.forEach { sample ->
+            assertTrue(sample.success)
+            assertEquals(bytes + 1_000L, sample.transferBytes)
+            assertEquals(0L, sample.throughputBps)
+        }
+    }
+
+    @Test
     fun suspectClosedConnectionAlwaysRecordsObservation() {
         val snapshot = snapshot(
             upload = 517,
@@ -202,7 +225,7 @@ class RuntimeConnectionEventMapperTest {
         assertEquals("closed", observation!!.state)
         assertEquals(1, mapping.samples.size)
         assertTrue(mapping.samples.single().success)
-        assertEquals(10_000L, mapping.samples.single().throughputBps)
+        assertEquals(0L, mapping.samples.single().throughputBps)
         assertEquals("", mapping.samples.single().failureReason)
         assertEquals(0, mapping.successfulSamplesSkipped)
     }

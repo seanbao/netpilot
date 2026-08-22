@@ -116,7 +116,7 @@ class AndroidApi24Arm64MatrixTest(unittest.TestCase):
             1,
         )[0]
 
-        self.assertIn('test -n "$$ANDROID_SERIAL"', target)
+        self.assertIn("$(require-android-reset-scope)", target)
         self.assertIn("assert_android_device_contract.sh", target)
         self.assertIn("--expected-api 24", target)
         self.assertIn("--expected-abi arm64-v8a", target)
@@ -182,15 +182,16 @@ class AndroidApi24Arm64MatrixTest(unittest.TestCase):
             connected.index("$(MAKE) verify-debug-gradle-apk-x64"),
             connected.index("connectedDebugAndroidTest"),
         )
+        adb = 'adb -s "$$ANDROID_SERIAL"'
         self.assertLess(
             live_smoke.index("$(MAKE) verify-debug-gradle-apk-x64"),
-            live_smoke.index("adb shell am instrument"),
+            live_smoke.index(f"{adb} shell am instrument"),
         )
-        self.assertIn("adb shell pm clear app.netpilot.android", live_smoke)
-        self.assertIn("adb shell pm clear app.netpilot.android.test", live_smoke)
+        self.assertIn(f"{adb} shell pm clear app.netpilot.android", live_smoke)
+        self.assertIn(f"{adb} shell pm clear app.netpilot.android.test", live_smoke)
         self.assertLess(
-            live_smoke.index("adb shell pm clear app.netpilot.android"),
-            live_smoke.index("adb shell am instrument"),
+            live_smoke.index(f"{adb} shell pm clear app.netpilot.android"),
+            live_smoke.index(f"{adb} shell am instrument"),
         )
 
     def test_all_connected_profiles_clear_target_and_runner_state_after_install(self) -> None:
@@ -199,8 +200,8 @@ class AndroidApi24Arm64MatrixTest(unittest.TestCase):
             "\nandroid-connected-test:",
             1,
         )[0]
-        self.assertIn("adb shell pm clear app.netpilot.android", reset)
-        self.assertIn("adb shell pm clear app.netpilot.android.test", reset)
+        self.assertIn('adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android', reset)
+        self.assertIn('adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android.test', reset)
 
         self.assertIn("android-connected-test: android-connected-test-x64", makefile)
         x64 = makefile.split("android-connected-test-x64:\n", 1)[1].split(

@@ -39,6 +39,8 @@ internal class AndroidPlatformStateProcessComposition internal constructor(
     private val ownerFreeStopProcessStartConvergence:
         AndroidOwnerFreeStopProcessStartConvergencePort? = null,
     private val decisionCacheExpiry: AndroidDecisionCacheExpiryCoordinator? = null,
+    val nativeRuntimeTopology: AndroidPlatformNativeRuntimeTopologyObservationPort? = null,
+    val nativeRuntimeActivation: AndroidPlatformNativeRuntimeActivation? = null,
 ) {
     private val durableAuthorityRecovery = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AndroidPlatformDurableAuthorityRecoverySingleFlight()
@@ -150,6 +152,7 @@ internal class AndroidPlatformStateProcessComposition internal constructor(
             scheduler = AndroidPlatformNativePostCommitScheduler(outboxScheduler::schedule),
             retryScheduler = nativeDelayedRetryScheduler,
             timeSource = timeSource,
+            artifactReissuer = coreExecutableArtifactSnapshot?.let(::AndroidPreparedNativeArtifactReissuer),
             postCommitLifecycleScan = {
                 outbox.scanPostHandlerLifecycle()
                 resolveDirectRecoveryWorkManagerBarrierIfNativeConverged(repository)
@@ -170,6 +173,12 @@ internal interface AndroidPlatformActivityVpnPermissionLifecycleRegistry {
         launchEligible: () -> Boolean = { true },
         launcher: AndroidActivityVpnPermissionLauncher,
     ): AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment
+
+    fun restageForeground(
+        previous: AndroidPlatformActivityVpnPermissionAttachment,
+        launchEligible: () -> Boolean,
+        launcher: AndroidActivityVpnPermissionLauncher,
+    ): AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment? = null
 }
 
 internal interface AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment {
@@ -261,8 +270,32 @@ internal class AndroidPlatformStateProcessPermissionRegistry internal constructo
                 handoff = frameworkHandoff,
                 launchEligible = launchEligible,
             ),
+            launchEligible = launchEligible,
         )
-        return AndroidPlatformStateProcessStagedPermissionAttachment(attachment) {
+        return stagedAttachment(attachment)
+    }
+
+    override fun restageForeground(
+        previous: AndroidPlatformActivityVpnPermissionAttachment,
+        launchEligible: () -> Boolean,
+        launcher: AndroidActivityVpnPermissionLauncher,
+    ): AndroidPlatformStateProcessStagedPermissionAttachment? {
+        val attachment = owner.requirePublished().restageForegroundAttachment(
+            previous = previous,
+            launcher = AndroidPlatformThreadHandoffVpnPermissionLauncher(
+                delegate = launcher,
+                handoff = frameworkHandoff,
+                launchEligible = launchEligible,
+            ),
+            launchEligible = launchEligible,
+        ) ?: return null
+        return stagedAttachment(attachment)
+    }
+
+    private fun stagedAttachment(
+        attachment: AndroidPlatformActivityVpnPermissionAttachment,
+    ): AndroidPlatformStateProcessStagedPermissionAttachment =
+        AndroidPlatformStateProcessStagedPermissionAttachment(attachment) {
             check(
                 attachment.activate() ==
                     AndroidPlatformActivityVpnPermissionActivationResult.Activated,
@@ -277,7 +310,6 @@ internal class AndroidPlatformStateProcessPermissionRegistry internal constructo
                 },
             )
         }
-    }
 
     fun attach(
         launchEligible: () -> Boolean = { true },
@@ -434,8 +466,7 @@ internal class AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort(
             )
         is AndroidPlatformNativeRuntimeProofObservation.RuntimeLost -> {
             if (
-                request.effect.kind == AndroidHostCommandEffectKind.StartNativeTunnel &&
-                request.effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel
+                result.commitFence?.confirmsInterruptedStart(request.effect.kind, request.effect.commandRef.operation) == true
             ) {
                 // A user Start which consumed its entire process boundary is not
                 // safe or useful to replay automatically. The new process and
@@ -470,6 +501,7 @@ internal data class AndroidPlatformStateProcessNativeRuntimeBoundary(
     val proofStore: AndroidPlatformNativeRuntimeProofStore,
     val observationPort: AndroidPlatformNativeRuntimeAuthoritativeObservationPort,
     val topologyObservationPort: AndroidPlatformNativeRuntimeTopologyObservationPort,
+    val activation: AndroidPlatformNativeRuntimeActivation? = null,
 )
 
 /** Activates and wires the narrow native boundary before any Host recovery scan is allowed. */
@@ -485,7 +517,7 @@ internal class AndroidPlatformStateProcessNativeRuntimeBootstrap(
         }
         val now = clock()
         check(now > 0) { "native runtime process activation clock is invalid" }
-        proofStore.activateProcess(
+        val activation = proofStore.activateProcess(
             processEpoch = configuration.processEpoch,
             nowUnixMs = now,
             externalWitnessID = configuration.activationWitness(),
@@ -507,6 +539,7 @@ internal class AndroidPlatformStateProcessNativeRuntimeBootstrap(
             proofStore = proofStore,
             observationPort = observer,
             topologyObservationPort = topologyObserver,
+            activation = activation,
         )
     }
 }
@@ -643,6 +676,9 @@ internal class AndroidPlatformStateProcessCompositionBuilder<ContextRef>(
                 asyncFailureReporter = asyncFailureReporter,
             )
             outbox.promoteReservedStopAtProcessStart()
+            // Upgrade-only metadata convergence. It accepts an exact retained completed Stop,
+            // never process-local resource absence, and cannot enqueue or reissue business work.
+            repository.applyAuthorityTransition(AndroidPlatformStoppedRuntimeRecoveryPolicy::reconcileLegacy)
             val coreLineageFailClosedStopper = AndroidCoreRuntimeLineageFailClosedStopper(
                 repository,
                 outbox.scheduler,
@@ -766,6 +802,8 @@ internal class AndroidPlatformStateProcessCompositionBuilder<ContextRef>(
                 ownerFreeStopProcessStartConvergence =
                     ownerFreeStopProcessStartConvergence,
                 decisionCacheExpiry = decisionCacheExpiry,
+                nativeRuntimeTopology = nativeRuntime?.topologyObservationPort,
+                nativeRuntimeActivation = nativeRuntime?.activation,
             )
             return AndroidPlatformStateProcessCompositionHandle(composition) {
                 closePublishedComposition(
@@ -933,8 +971,13 @@ internal fun interface AndroidPlatformStateProcessCompositionFactory<ContextRef>
  * Lazy, serialized process owner. Loading it has no I/O and a failed build/scan is never cached.
  */
 internal class AndroidPlatformStateProcessRuntime<ContextRef>(
+    private val prepareStorage: (ContextRef) -> Unit = {},
     private val compositionFactory: AndroidPlatformStateProcessCompositionFactory<ContextRef>,
 ) {
+    constructor(
+        compositionFactory: AndroidPlatformStateProcessCompositionFactory<ContextRef>,
+    ) : this(prepareStorage = {}, compositionFactory = compositionFactory)
+
     private val lock = Any()
 
     @Volatile
@@ -945,7 +988,10 @@ internal class AndroidPlatformStateProcessRuntime<ContextRef>(
 
     fun acquire(context: ContextRef): AndroidPlatformStateProcessComposition = synchronized(lock) {
         check(!closedForTests) { "platform-state process runtime is closed" }
-        current?.composition ?: compositionFactory.build(context).also { current = it }.composition
+        current?.composition ?: run {
+            prepareStorage(context)
+            compositionFactory.build(context).also { current = it }.composition
+        }
     }
 
     /** Non-loading diagnostics/lifecycle probe; never opens Store or constructs the graph. */
@@ -1042,7 +1088,11 @@ internal class AndroidPlatformStateProcessAsyncResourcesFactory(
 internal object AndroidNetpilotPlatformStateProcessRuntime {
     private val sqliteOwner = AndroidSqlitePlatformStateProductionOwner()
     private val nativeWitnessSequence = AtomicLong()
-    private val processRuntime = AndroidPlatformStateProcessRuntime<Context> { context ->
+    private val processRuntime = AndroidPlatformStateProcessRuntime<Context>(
+        prepareStorage = { context ->
+            AndroidNetpilotApplicationStorageRuntime.ensureReady(context.noBackupFilesDir)
+        },
+    ) { context ->
         productionBuilder(context.applicationContext).build(context.applicationContext)
     }
 

@@ -26,10 +26,24 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 		return nil, err
 	}
 	opts := d.DialOptions()
+	var connectCollector *dialer.TCPConnectCollector
+	guard, err := C.ScopedExecutionDirectDestinationGuard(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if guard != nil {
+		opts = append(opts, dialer.WithResolvedDestinationGuard(guard))
+		connectCollector = dialer.NewTCPConnectCollector()
+		defer connectCollector.Discard()
+		opts = append(opts, dialer.WithTCPConnectCollector(connectCollector))
+	}
 	opts = append(opts, dialer.WithResolver(resolver.DirectHostResolver))
 	c, err := dialer.DialContext(ctx, "tcp", metadata.RemoteAddress(), opts...)
 	if err != nil {
 		return nil, err
+	}
+	if connectCollector != nil {
+		C.ObserveScopedDirectConnect(ctx, metadata, c, connectCollector.TakeWinner(c))
 	}
 	return d.loopBack.NewConn(NewConn(c, d)), nil
 }
@@ -40,6 +54,9 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 		return nil, err
 	}
 	if err := d.ResolveUDP(ctx, metadata); err != nil {
+		return nil, err
+	}
+	if err := C.GuardScopedExecutionDirectPacket(ctx, metadata, metadata.DstIP); err != nil {
 		return nil, err
 	}
 	pc, err := dialer.NewDialer(d.DialOptions()...).ListenPacket(ctx, "udp", "", metadata.AddrPort())

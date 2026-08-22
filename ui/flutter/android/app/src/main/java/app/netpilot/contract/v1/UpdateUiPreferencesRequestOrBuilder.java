@@ -62,4 +62,33 @@ public interface UpdateUiPreferencesRequestOrBuilder extends
    * @return The quickSettingsHintAcknowledged.
    */
   boolean getQuickSettingsHintAcknowledged();
+
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return Whether the profileIntroductionSha256 field is set.
+   */
+  boolean hasProfileIntroductionSha256();
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The profileIntroductionSha256.
+   */
+  java.lang.String getProfileIntroductionSha256();
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The bytes for profileIntroductionSha256.
+   */
+  com.google.protobuf.ByteString
+      getProfileIntroductionSha256Bytes();
 }

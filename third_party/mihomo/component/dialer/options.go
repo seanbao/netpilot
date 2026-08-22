@@ -24,6 +24,13 @@ type NetDialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
+// Optional restriction of final resolved destination, never routing consent.
+// Ordinary/proxy endpoint dials do not install it. lazy reports a deferred
+// socket path, which a restriction can conservatively reject before return.
+type ResolvedDestinationGuard interface {
+	CheckResolvedDestination(context.Context, string, netip.Addr, string, bool) error
+}
+
 type NetDialerFunc func(ctx context.Context, network, address string) (net.Conn, error)
 
 func (f NetDialerFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
@@ -31,16 +38,18 @@ func (f NetDialerFunc) DialContext(ctx context.Context, network, address string)
 }
 
 type option struct {
-	interfaceName string
-	fallbackBind  bool
-	addrReuse     bool
-	routingMark   int
-	network       int
-	prefer        int
-	tfo           bool
-	mpTcp         bool
-	resolver      resolver.Resolver
-	netDialer     NetDialer
+	interfaceName            string
+	fallbackBind             bool
+	addrReuse                bool
+	routingMark              int
+	network                  int
+	prefer                   int
+	tfo                      bool
+	mpTcp                    bool
+	resolver                 resolver.Resolver
+	netDialer                NetDialer
+	resolvedDestinationGuard ResolvedDestinationGuard
+	tcpConnectCollector      *TCPConnectCollector
 }
 
 type Option func(opt *option)
@@ -113,6 +122,10 @@ func WithNetDialer(netDialer NetDialer) Option {
 	return func(opt *option) {
 		opt.netDialer = netDialer
 	}
+}
+
+func WithResolvedDestinationGuard(guard ResolvedDestinationGuard) Option {
+	return func(opt *option) { opt.resolvedDestinationGuard = guard }
 }
 
 func WithOption(o option) Option {

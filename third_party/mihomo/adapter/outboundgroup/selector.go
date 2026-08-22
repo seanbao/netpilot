@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/metacubex/mihomo/common/atomic"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 )
@@ -15,9 +17,11 @@ type SelectorOption struct {
 
 type Selector struct {
 	*GroupBase
-	disableUDP bool
-	selected   string
-	testUrl    string
+	disableUDP           bool
+	selected             atomic.TypedValue[string]
+	testUrl              string
+	routeDefaultSelected string
+	choiceTracker        nativeAutoChoiceTracker
 }
 
 // DialContext implements C.ProxyAdapter
@@ -83,7 +87,7 @@ func (s *Selector) Now() string {
 func (s *Selector) Set(name string) error {
 	for _, proxy := range s.GetProxies(false) {
 		if proxy.Name() == name {
-			s.selected = name
+			s.ForceSet(name)
 			return nil
 		}
 	}
@@ -92,7 +96,9 @@ func (s *Selector) Set(name string) error {
 }
 
 func (s *Selector) ForceSet(name string) {
-	s.selected = name
+	endAuthorityChange := ruleauthority.Begin(ruleauthority.Proxies)
+	defer endAuthorityChange()
+	s.selected.Store(name)
 }
 
 // Unwrap implements C.ProxyAdapter
@@ -103,11 +109,13 @@ func (s *Selector) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 func (s *Selector) selectedProxy(touch bool) C.Proxy {
 	proxies := s.GetProxies(touch)
 	for _, proxy := range proxies {
-		if proxy.Name() == s.selected {
+		if proxy.Name() == s.selected.Load() {
+			_, _ = s.choiceTracker.record(proxy, false)
 			return proxy
 		}
 	}
 
+	_, _ = s.choiceTracker.record(proxies[0], false)
 	return proxies[0]
 }
 
@@ -133,9 +141,12 @@ func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyF
 			MaxFailedTimes: option.MaxFailedTimes,
 			EmptyFallback:  emptyFallback,
 			Providers:      providers,
+			Interval:       option.Interval,
+			Lazy:           option.Lazy,
 		}),
-		selected:   selectorOption.DefaultSelected,
-		disableUDP: option.DisableUDP,
-		testUrl:    option.URL,
+		selected:             atomic.NewTypedValue(selectorOption.DefaultSelected),
+		disableUDP:           option.DisableUDP,
+		testUrl:              option.URL,
+		routeDefaultSelected: selectorOption.DefaultSelected,
 	}, nil
 }

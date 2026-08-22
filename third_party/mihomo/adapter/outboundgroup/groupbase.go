@@ -21,19 +21,24 @@ import (
 
 type GroupBase struct {
 	*outbound.Base
-	hidden            bool
-	icon              string
-	filterRegs        []*regexp2.Regexp
-	excludeFilterRegs []*regexp2.Regexp
-	excludeTypeArray  []string
-	providers         []P.ProxyProvider
-	failedTestMux     sync.Mutex
-	failedTimes       int
-	failedTime        time.Time
-	failedTesting     atomic.Bool
-	testTimeout       int
-	maxFailedTimes    int
-	emptyFallback     C.Proxy
+	hidden             bool
+	icon               string
+	filterRegs         []*regexp2.Regexp
+	excludeFilterRegs  []*regexp2.Regexp
+	excludeTypeArray   []string
+	providers          []P.ProxyProvider
+	failedTestMux      sync.Mutex
+	failedTimes        int
+	failedTime         time.Time
+	failedTesting      atomic.Bool
+	testTimeout        int
+	maxFailedTimes     int
+	emptyFallback      C.Proxy
+	routeFilter        string
+	routeExcludeFilter string
+	routeExcludeType   string
+	routeInterval      int
+	routeLazy          bool
 
 	// for GetProxies
 	getProxiesMutex  sync.Mutex
@@ -53,6 +58,8 @@ type GroupBaseOption struct {
 	MaxFailedTimes int
 	EmptyFallback  C.Proxy
 	Providers      []P.ProxyProvider
+	Interval       int
+	Lazy           bool
 }
 
 func NewGroupBase(opt GroupBaseOption) *GroupBase {
@@ -78,17 +85,22 @@ func NewGroupBase(opt GroupBaseOption) *GroupBase {
 	}
 
 	gb := &GroupBase{
-		Base:              outbound.NewBase(outbound.BaseOption{Name: opt.Name, Type: opt.Type}),
-		hidden:            opt.Hidden,
-		icon:              opt.Icon,
-		filterRegs:        filterRegs,
-		excludeFilterRegs: excludeFilterRegs,
-		excludeTypeArray:  excludeTypeArray,
-		providers:         opt.Providers,
-		failedTesting:     atomic.NewBool(false),
-		testTimeout:       opt.TestTimeout,
-		maxFailedTimes:    opt.MaxFailedTimes,
-		emptyFallback:     opt.EmptyFallback,
+		Base:               outbound.NewBase(outbound.BaseOption{Name: opt.Name, Type: opt.Type}),
+		hidden:             opt.Hidden,
+		icon:               opt.Icon,
+		filterRegs:         filterRegs,
+		excludeFilterRegs:  excludeFilterRegs,
+		excludeTypeArray:   excludeTypeArray,
+		providers:          opt.Providers,
+		failedTesting:      atomic.NewBool(false),
+		testTimeout:        opt.TestTimeout,
+		maxFailedTimes:     opt.MaxFailedTimes,
+		emptyFallback:      opt.EmptyFallback,
+		routeFilter:        opt.Filter,
+		routeExcludeFilter: opt.ExcludeFilter,
+		routeExcludeType:   opt.ExcludeType,
+		routeInterval:      opt.Interval,
+		routeLazy:          opt.Lazy,
 	}
 
 	if gb.testTimeout == 0 {
@@ -137,24 +149,75 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 		return gb.providerProxies
 	}
 
+	proxies, _ := gb.filteredRouteMembers(len(gb.providers), func(i int) P.VehicleType {
+		return gb.providers[i].VehicleType()
+	}, func(i int) []C.Proxy { return gb.providers[i].Proxies() }, false, nil)
+	if len(proxies) == 0 {
+		return []C.Proxy{gb.EmptyFallback()}
+	}
+
+	// only cache when proxies not empty
+	gb.providerVersions = providerVersions
+	gb.providerProxies = proxies
+	return proxies
+}
+
+// Filtering is shared with pure control-path inspection. The ordinary caller
+// retains its existing provider reads, ignored regex errors, order and cache;
+// inspection supplies frozen member copies and fails closed on regex errors.
+func (gb *GroupBase) filteredRouteMembers(providerCount int, vehicle func(int) P.VehicleType, members func(int) []C.Proxy, strict bool, identity func(C.Proxy) (string, C.AdapterType, error)) ([]C.Proxy, error) {
+	if strict && identity == nil {
+		return nil, ErrRouteNativeGroupInspection
+	}
+	nameOf := func(p C.Proxy) (string, error) {
+		if strict {
+			name, _, err := identity(p)
+			return name, err
+		}
+		return p.Name(), nil
+	}
+	kindOf := func(p C.Proxy) (C.AdapterType, error) {
+		if strict {
+			_, kind, err := identity(p)
+			return kind, err
+		}
+		return p.Type(), nil
+	}
+	var deadline time.Time
+	if strict {
+		deadline = time.Now().Add(time.Second)
+	}
+	matchFilter := func(reg *regexp2.Regexp, name string) (bool, error) {
+		if strict && time.Now().After(deadline) {
+			return false, ErrRouteNativeGroupInspection
+		}
+		return reg.MatchString(name)
+	}
 	var proxies []C.Proxy
 	if len(gb.filterRegs) == 0 {
-		for _, pd := range gb.providers {
-			proxies = append(proxies, pd.Proxies()...)
+		for i := 0; i < providerCount; i++ {
+			proxies = append(proxies, members(i)...)
 		}
 	} else {
-		for _, pd := range gb.providers {
-			if pd.VehicleType() == P.Compatible { // compatible provider unneeded filter
-				proxies = append(proxies, pd.Proxies()...)
+		for i := 0; i < providerCount; i++ {
+			if vehicle(i) == P.Compatible { // compatible provider unneeded filter
+				proxies = append(proxies, members(i)...)
 				continue
 			}
 
 			var newProxies []C.Proxy
 			proxiesSet := map[string]struct{}{}
 			for _, filterReg := range gb.filterRegs {
-				for _, p := range pd.Proxies() {
-					name := p.Name()
-					if mat, _ := filterReg.MatchString(name); mat {
+				for _, p := range members(i) {
+					name, err := nameOf(p)
+					if err != nil {
+						return nil, err
+					}
+					mat, err := matchFilter(filterReg, name)
+					if strict && err != nil {
+						return nil, err
+					}
+					if mat {
 						if _, ok := proxiesSet[name]; !ok {
 							proxiesSet[name] = struct{}{}
 							newProxies = append(newProxies, p)
@@ -169,13 +232,20 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 	// Multiple filers means that proxies are sorted in the order in which the filers appear.
 	// Although the filter has been performed once in the previous process,
 	// when there are multiple providers, the array needs to be reordered as a whole.
-	if len(gb.providers) > 1 && len(gb.filterRegs) > 1 {
+	if providerCount > 1 && len(gb.filterRegs) > 1 {
 		var newProxies []C.Proxy
 		proxiesSet := map[string]struct{}{}
 		for _, filterReg := range gb.filterRegs {
 			for _, p := range proxies {
-				name := p.Name()
-				if mat, _ := filterReg.MatchString(name); mat {
+				name, err := nameOf(p)
+				if err != nil {
+					return nil, err
+				}
+				mat, err := matchFilter(filterReg, name)
+				if strict && err != nil {
+					return nil, err
+				}
+				if mat {
 					if _, ok := proxiesSet[name]; !ok {
 						proxiesSet[name] = struct{}{}
 						newProxies = append(newProxies, p)
@@ -184,7 +254,10 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 			}
 		}
 		for _, p := range proxies { // add not matched proxies at the end
-			name := p.Name()
+			name, err := nameOf(p)
+			if err != nil {
+				return nil, err
+			}
 			if _, ok := proxiesSet[name]; !ok {
 				proxiesSet[name] = struct{}{}
 				newProxies = append(newProxies, p)
@@ -197,9 +270,16 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 		var newProxies []C.Proxy
 	LOOP1:
 		for _, p := range proxies {
-			name := p.Name()
+			name, err := nameOf(p)
+			if err != nil {
+				return nil, err
+			}
 			for _, excludeFilterReg := range gb.excludeFilterRegs {
-				if mat, _ := excludeFilterReg.MatchString(name); mat {
+				mat, err := matchFilter(excludeFilterReg, name)
+				if strict && err != nil {
+					return nil, err
+				}
+				if mat {
 					continue LOOP1
 				}
 			}
@@ -212,7 +292,11 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 		var newProxies []C.Proxy
 	LOOP2:
 		for _, p := range proxies {
-			mType := p.Type().String()
+			kind, err := kindOf(p)
+			if err != nil {
+				return nil, err
+			}
+			mType := kind.String()
 			for _, excludeType := range gb.excludeTypeArray {
 				if strings.EqualFold(mType, excludeType) {
 					continue LOOP2
@@ -223,15 +307,7 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 		proxies = newProxies
 	}
 
-	if len(proxies) == 0 {
-		return []C.Proxy{gb.EmptyFallback()}
-	}
-
-	// only cache when proxies not empty
-	gb.providerVersions = providerVersions
-	gb.providerProxies = proxies
-
-	return proxies
+	return proxies, nil
 }
 
 func (gb *GroupBase) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (map[string]uint16, error) {
@@ -267,7 +343,7 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
 		return
 	}
 
-	if errors.Is(err, C.ErrNotSupport) {
+	if errors.Is(err, C.ErrNotSupport) || errors.Is(err, C.ErrTransferPathChanged) {
 		return
 	}
 

@@ -146,7 +146,7 @@ func validRouteMatchKey(value RouteMatchKey) bool {
 		return false
 	}
 	switch value.Kind {
-	case "MATCH":
+	case "MATCH", RouteMatchKindColdOriginal:
 		return value.Value == ""
 	case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6":
 		return value.Value != ""
@@ -156,6 +156,9 @@ func validRouteMatchKey(value RouteMatchKey) bool {
 }
 
 func validNetworkContext(value NetworkContext) bool {
+	if value.StableUnderlaySHA256 != "" && !validSHA256(value.StableUnderlaySHA256) {
+		return false
+	}
 	if value.Generation == 0 || value.OpaqueID == "" || value.OpaqueID != strings.TrimSpace(value.OpaqueID) ||
 		len(value.OpaqueID) > 256 || !utf8.ValidString(value.OpaqueID) ||
 		!validSHA256(value.ProfileContentSHA256) || !validSHA256(value.PolicySHA256) {
@@ -179,6 +182,10 @@ func validatePathHealth(prepared PreparedRankContext, contextID string, nowUnixM
 		health.CircuitOpenUntilUnixMS < 0 || health.AvailabilityConfidenceBPS > PolicyWeightScale ||
 		health.LossRateBPS > PolicyWeightScale || health.MeteredCostBPS > PolicyWeightScale ||
 		health.ThroughputEWMABPS > MaxHealthThroughputBPS ||
+		health.ProxySetupLatencyP50MS > 120_000 || health.ProxySetupSampleCount > 16 ||
+		health.ResponseStartWaitingP50MS > 120_000 || health.ResponseStartSampleCount > 16 ||
+		(health.ResponseStartSampleCount == 0) != (health.ResponseStartWaitingP50MS == 0) ||
+		(health.ProxySetupSampleCount == 0) != (health.ProxySetupLatencyP50MS == 0) ||
 		health.ConnectLatencyP95MS > 0 && health.ConnectLatencyP50MS > health.ConnectLatencyP95MS {
 		return fmt.Errorf("%w: PathHealth numeric or context fields are invalid", ErrInvalidRankInput)
 	}

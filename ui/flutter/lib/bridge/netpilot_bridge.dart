@@ -1,3 +1,9 @@
+import 'control_v1_persistent_repair_mutations.dart';
+import 'control_v1_enhancement_grants.dart';
+import 'control_v1_enhancement_target_cache.dart';
+import 'control_v1_target_transfer_control.dart';
+import 'persistent_repair_models.dart';
+import 'profile_repair_input_models.dart';
 import 'dart:async';
 
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
@@ -7,9 +13,52 @@ import 'control_v1_mutation_recovery.dart';
 import 'control_v1_path_probe_adapter.dart';
 import 'host_control_coordinator.dart';
 import 'models.dart';
+import 'daily_use_models.dart';
+import 'target_evidence_models.dart';
+import 'target_verification_models.dart';
+import 'runtime_dns_models.dart';
+import 'target_operation_intent_models.dart';
+import 'control_v1_temporary_target_mutations.dart';
+import 'temporary_target_route_models.dart';
 import 'runtime_helpers.dart';
 
 class NetPilotBridge {
+  DnsDiagnosticsClientPort? get dnsDiagnosticsClient {
+    final client = _controlV1Client;
+    return client is DnsDiagnosticsClientProvider
+        ? (client as DnsDiagnosticsClientProvider).dnsDiagnosticsClient
+        : null;
+  }
+
+  TargetTransferControlClientPort? get targetTransferControl {
+    final client = _controlV1Client;
+    return client is TargetTransferControlClientProvider
+        ? (client as TargetTransferControlClientProvider).targetTransferControl
+        : null;
+  }
+
+  EnhancementTargetCacheClientPort? get enhancementTargetCache {
+    final client = _controlV1Client;
+    return client is EnhancementTargetCacheClientProvider
+        ? (client as EnhancementTargetCacheClientProvider)
+            .enhancementTargetCache
+        : null;
+  }
+
+  EnhancementGrantClientPort? get enhancementGrants {
+    final client = _controlV1Client;
+    return client is EnhancementGrantClientProvider
+        ? (client as EnhancementGrantClientProvider).enhancementGrants
+        : null;
+  }
+
+  ProfileRepairInputClientPort? get profileRepairInputs {
+    final client = _controlV1Client;
+    return client is ProfileRepairInputClientProvider
+        ? (client as ProfileRepairInputClientProvider).profileRepairInputs
+        : null;
+  }
+
   NetPilotBridge({
     required NetPilotControlV1ClientPort controlV1Client,
     required String inlineProfileSourceName,
@@ -33,6 +82,71 @@ class NetPilotBridge {
   final String inlineProfileSourceName;
   final Stream<void> tunnelAuthorityChanges;
   late final NetPilotControlV1ClientPort _controlV1Client;
+  TargetOperationIntentClientPort? get targetOperationIntentClient {
+    final client = _controlV1Client;
+    return client is TargetOperationIntentClientProvider
+        ? (client as TargetOperationIntentClientProvider)
+            .targetOperationIntentClient
+        : null;
+  }
+
+  TargetVerificationClientPort? get targetVerificationClient {
+    final client = _controlV1Client;
+    return client is TargetVerificationClientProvider
+        ? (client as TargetVerificationClientProvider).targetVerificationClient
+        : null;
+  }
+
+  PersistentRepairMutationClientPort? get persistentRepairMutations {
+    final client = _controlV1Client;
+    return client is PersistentRepairMutationClientProvider
+        ? (client as PersistentRepairMutationClientProvider)
+            .persistentRepairMutations
+        : null;
+  }
+
+  PersistentRepairClientPort? get persistentRepairs {
+    final client = _controlV1Client;
+    return client is PersistentRepairClientProvider
+        ? (client as PersistentRepairClientProvider).persistentRepairs
+        : null;
+  }
+
+  TemporaryTargetRouteClientPort? get temporaryTargetRoutes {
+    final client = _controlV1Client;
+    return client is TemporaryTargetRouteClientProvider
+        ? (client as TemporaryTargetRouteClientProvider).temporaryTargetRoutes
+        : null;
+  }
+
+  TemporaryTargetMutationClientPort? get temporaryTargetMutations {
+    final client = _controlV1Client;
+    return client is TemporaryTargetMutationClientProvider
+        ? (client as TemporaryTargetMutationClientProvider)
+            .temporaryTargetMutations
+        : null;
+  }
+
+  TargetEvidenceClientPort? get targetEvidenceClient {
+    final client = _controlV1Client;
+    return client is TargetEvidenceClientProvider
+        ? (client as TargetEvidenceClientProvider).targetEvidenceClient
+        : null;
+  }
+
+  DailyUseClientPort? get dailyUse {
+    final client = _controlV1Client;
+    return client is DailyUseClientProvider
+        ? (client as DailyUseClientProvider).dailyUse
+        : null;
+  }
+
+  bool get androidConnectionOwnerRulesAvailable {
+    final client = _controlV1Client;
+    return client is NetPilotControlV1Client &&
+        client.androidConnectionOwnerRulesAvailable;
+  }
+
   late final HostControlCoordinator _hostControl;
   Future<void>? _coreMutationRecoveryBarrier;
   Future<void>? _hostPayloadObservationBarrier;
@@ -42,6 +156,7 @@ class NetPilotBridge {
   HostCommandReceiptView? _pendingStartTunnelReceipt;
   String? _pendingStartTunnelProfileId;
   bool? _pendingStartTunnelSmartRouting;
+  String? _pendingStartTunnelRoutingPolicySha256;
   NetPilotMutationHandle? _pendingStopTunnelHandle;
   HostCommandReceiptView? _pendingStopTunnelReceipt;
   TunnelStopReasonView? _pendingStopTunnelReason;
@@ -266,6 +381,17 @@ class NetPilotBridge {
     return authority.preferences;
   }
 
+  Future<void> setProfileIntroduction(
+    String sha256, {
+    String? expectedCurrent,
+  }) async {
+    await recoverHostCommands();
+    await _hostControl.setProfileIntroduction(
+      sha256,
+      expectedCurrent: expectedCurrent,
+    );
+  }
+
   Future<ProfileMutationCommit> renameProfile(
     ProfileCatalogMutationOwnerView owner,
     String sourceName, {
@@ -431,6 +557,35 @@ class NetPilotBridge {
   Future<TunnelStatusView> startTunnel({
     required String profileId,
     required bool smartRouting,
+    String? expectedRoutingPolicySha256,
+  }) =>
+      _startTunnel(
+        profileId: profileId,
+        smartRouting: smartRouting,
+        expectedRoutingPolicySha256: expectedRoutingPolicySha256,
+      );
+
+  Future<TunnelStatusView> startTunnelAfterProfileSwitch({
+    required String profileId,
+    required bool smartRouting,
+    required String expectedRoutingPolicySha256,
+    required TunnelLifecycleView expectedSwitchStop,
+    required bool Function() canSubmitSwitch,
+  }) =>
+      _startTunnel(
+        profileId: profileId,
+        smartRouting: smartRouting,
+        expectedRoutingPolicySha256: expectedRoutingPolicySha256,
+        expectedSwitchStop: expectedSwitchStop,
+        canSubmitSwitch: canSubmitSwitch,
+      );
+
+  Future<TunnelStatusView> _startTunnel({
+    required String profileId,
+    required bool smartRouting,
+    String? expectedRoutingPolicySha256,
+    TunnelLifecycleView? expectedSwitchStop,
+    bool Function()? canSubmitSwitch,
   }) {
     if (profileId.trim().isEmpty ||
         profileId != profileId.trim() ||
@@ -441,6 +596,16 @@ class NetPilotBridge {
         ),
       );
     }
+    final expectedPolicy = expectedRoutingPolicySha256?.isEmpty == true
+        ? null
+        : expectedRoutingPolicySha256;
+    if (expectedPolicy != null &&
+        !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(expectedPolicy)) {
+      return Future<TunnelStatusView>.error(
+        const FormatException(
+            'StartTunnel routing-policy expectation is invalid'),
+      );
+    }
     final active = _inFlightStartTunnel;
     final activeIntent = _inFlightStartTunnelIntent;
     if (active != null && activeIntent != null) {
@@ -449,8 +614,11 @@ class NetPilotBridge {
           activeIntent.epoch == _lifecycleIntentEpoch &&
               (stopIntent == null || stopIntent.epoch <= activeIntent.epoch);
       if (activeStillOwnsLifecycle) {
-        if (activeIntent.profileId == profileId &&
-            activeIntent.smartRouting == smartRouting) {
+        if (expectedSwitchStop == null &&
+            activeIntent.expectedSwitchStop == null &&
+            activeIntent.profileId == profileId &&
+            activeIntent.smartRouting == smartRouting &&
+            activeIntent.expectedRoutingPolicySha256 == expectedPolicy) {
           return active;
         }
         return Future<TunnelStatusView>.error(
@@ -470,6 +638,9 @@ class NetPilotBridge {
       epoch: ++_lifecycleIntentEpoch,
       profileId: profileId,
       smartRouting: smartRouting,
+      expectedRoutingPolicySha256: expectedPolicy,
+      expectedSwitchStop: expectedSwitchStop,
+      canSubmitSwitch: canSubmitSwitch,
     );
     late final Future<TunnelStatusView> tracked;
     tracked = _runStartTunnelIntent(intent).whenComplete(() {
@@ -487,6 +658,15 @@ class NetPilotBridge {
     _TunnelStartIntent intent,
   ) async {
     await recoverHostCommands();
+    if (intent.expectedSwitchStop != null &&
+        (_pendingStartTunnelHandle != null ||
+            _pendingStopTunnelHandle != null ||
+            _inFlightStopTunnel != null)) {
+      throw const NetPilotControlV1Exception(
+        'profile switch cannot resume another lifecycle command',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+      );
+    }
     await _coordinateStopBeforeStart(intent);
     if (_lifecycleIntentEpoch != intent.epoch) {
       throw const NetPilotControlV1Exception(
@@ -523,7 +703,9 @@ class NetPilotBridge {
     }
     if (pendingHandle != null &&
         (_pendingStartTunnelProfileId != intent.profileId ||
-            _pendingStartTunnelSmartRouting != intent.smartRouting)) {
+            _pendingStartTunnelSmartRouting != intent.smartRouting ||
+            _pendingStartTunnelRoutingPolicySha256 !=
+                intent.expectedRoutingPolicySha256)) {
       throw NetPilotControlV1Exception(
         _pendingStartTunnelProfileId == null
             ? 'a recovered StartTunnel command has no replayable original '
@@ -539,6 +721,11 @@ class NetPilotBridge {
       result = await _hostControl.startTunnel(
         intent.profileId,
         smartRouting: intent.smartRouting,
+        expectedRoutingPolicySha256: intent.expectedRoutingPolicySha256,
+        expectedSwitchStop: intent.expectedSwitchStop,
+        canSubmitSwitch: () =>
+            _lifecycleIntentEpoch == intent.epoch &&
+            intent.canSubmitSwitch?.call() == true,
         resumeHandle: pendingHandle,
         resumeCommand:
             pendingHandle == null ? null : _pendingStartTunnelReceipt,
@@ -557,6 +744,8 @@ class NetPilotBridge {
         _pendingStartTunnelReceipt = error.receipt;
         _pendingStartTunnelProfileId = intent.profileId;
         _pendingStartTunnelSmartRouting = intent.smartRouting;
+        _pendingStartTunnelRoutingPolicySha256 =
+            intent.expectedRoutingPolicySha256;
       }
       rethrow;
     } on NetPilotControlV1Exception catch (error) {
@@ -779,9 +968,78 @@ class NetPilotBridge {
 
   Future<TunnelStatusView> stopTunnel({
     TunnelStopReasonView reason = TunnelStopReasonView.user,
+    TunnelSessionCursorView? expectedSessionCursor,
+  }) =>
+      _stopTunnel(
+        reason: reason,
+        expectedSessionCursor: expectedSessionCursor,
+      );
+
+  Future<TunnelStatusView> cancelPreparingTunnelStart(
+    TunnelPreparingStartView expected,
+  ) =>
+      _stopTunnel(
+        reason: TunnelStopReasonView.user,
+        expectedPreparingStart: expected,
+      );
+
+  Future<TunnelStatusView> stopTunnelForProfileSwitch({
+    required TunnelLifecycleView source,
+    required bool Function() canSubmit,
+  }) {
+    final cursor = source.sessionCursor;
+    final version = source.hostStateVersion;
+    if (source.state != TunnelLifecycleStateView.running ||
+        cursor == null ||
+        version == null ||
+        _inFlightStartTunnel != null ||
+        _inFlightStopTunnel != null) {
+      return Future<TunnelStatusView>.error(const NetPilotControlV1Exception(
+        'profile switch requires the original settled running tunnel',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+      ));
+    }
+    return _stopTunnel(
+      reason: TunnelStopReasonView.user,
+      expectedSessionCursor: cursor,
+      expectedRunningVersion: version,
+      canSubmitSwitch: canSubmit,
+    );
+  }
+
+  Future<TunnelStatusView> _stopTunnel({
+    required TunnelStopReasonView reason,
+    TunnelSessionCursorView? expectedSessionCursor,
+    TunnelPreparingStartView? expectedPreparingStart,
+    HostStateVersionView? expectedRunningVersion,
+    bool Function()? canSubmitSwitch,
   }) {
     final active = _inFlightStopTunnel;
     final activeIntent = _inFlightStopTunnelIntent;
+    if (active != null &&
+        expectedSessionCursor != null &&
+        activeIntent?.expectedSessionCursor != expectedSessionCursor) {
+      return Future<TunnelStatusView>.error(
+        const NetPilotControlV1Exception(
+          'a different StopTunnel target already owns lifecycle recovery',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        ),
+      );
+    }
+    if (active != null && expectedPreparingStart != null) {
+      final current = activeIntent?.expectedPreparingStart;
+      if (current == null ||
+          current.cursor != expectedPreparingStart.cursor ||
+          !_sameMutationHandle(
+              current.command.handle, expectedPreparingStart.command.handle)) {
+        return Future<TunnelStatusView>.error(
+          const NetPilotControlV1Exception(
+            'a different StopTunnel target already owns lifecycle recovery',
+            code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          ),
+        );
+      }
+    }
     final currentStart = _inFlightStartTunnel;
     final currentStartIntent = _inFlightStartTunnelIntent;
     final startOwnsCurrentEpoch = currentStart != null &&
@@ -796,6 +1054,10 @@ class NetPilotBridge {
     final intent = _TunnelStopIntent(
       epoch: ++_lifecycleIntentEpoch,
       reason: reason,
+      expectedSessionCursor: expectedSessionCursor,
+      expectedPreparingStart: expectedPreparingStart,
+      expectedRunningVersion: expectedRunningVersion,
+      canSubmitSwitch: canSubmitSwitch,
     );
     return _registerStopTunnelIntent(
       intent,
@@ -861,6 +1123,13 @@ class NetPilotBridge {
     await recoverHostCommands();
     final pendingHandle = _pendingStopTunnelHandle;
     final pendingReceipt = _pendingStopTunnelReceipt;
+    final profileSwitch = intent.expectedRunningVersion != null;
+    if (profileSwitch && pendingHandle != null) {
+      throw const NetPilotControlV1Exception(
+        'profile switch cannot resume another lifecycle command',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+      );
+    }
     // The reason belongs to the original durable command. Once a handle
     // exists, every later Stop intent is a request to reconcile that same
     // command, even when it came from another UI path (for example an
@@ -869,11 +1138,28 @@ class NetPilotBridge {
         ? intent.reason
         : (_pendingStopTunnelReason ?? intent.reason);
     try {
-      final result = await _hostControl.stopTunnel(
+      var result = await _hostControl.stopTunnel(
         reason: commandReason,
         resumeHandle: pendingHandle,
         resumeCommand: pendingReceipt,
+        expectedSessionCursor: intent.expectedSessionCursor,
+        expectedPreparingStart: intent.expectedPreparingStart,
+        expectedRunningVersion: intent.expectedRunningVersion,
+        canSubmitSwitch: () =>
+            _lifecycleIntentEpoch == intent.epoch &&
+            intent.canSubmitSwitch?.call() == true,
       );
+      if (profileSwitch && !result.command.isTerminal) {
+        _rememberPendingStopTunnel(result.command.handle,
+            receipt: result.command, reason: commandReason);
+        _clearPendingStartTunnel();
+        // Observe the exact admitted Stop rather than submitting a second one.
+        result = await _hostControl.stopTunnel(
+          resumeHandle: result.command.handle,
+          resumeCommand: result.command,
+          expectedSessionCursor: intent.expectedSessionCursor,
+        );
+      }
       if (result.command.state ==
           common.MutationState.MUTATION_STATE_COMMITTED) {
         _clearPendingStopTunnel();
@@ -890,6 +1176,15 @@ class NetPilotBridge {
         // Durable Stop ownership supersedes every earlier uncertain Start even
         // while its native blocker is still converging.
         _clearPendingStartTunnel();
+      }
+      if (profileSwitch &&
+          (result.after.hostStateVersion != result.command.hostStateVersion ||
+              result.after.tunnel.preparingStart != null ||
+              _lifecycleIntentEpoch != intent.epoch)) {
+        throw const NetPilotControlV1Exception(
+          'profile switch no longer owns the completed Stop',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        );
       }
       return result.after.tunnel;
     } on HostControlCommandTimeoutException catch (error) {
@@ -1176,6 +1471,7 @@ class NetPilotBridge {
     _pendingStartTunnelReceipt = null;
     _pendingStartTunnelProfileId = null;
     _pendingStartTunnelSmartRouting = null;
+    _pendingStartTunnelRoutingPolicySha256 = null;
   }
 
   void _clearPendingStopTunnel() {
@@ -1381,6 +1677,7 @@ class NetPilotBridge {
         // process rebuild. A process-local matching intent keeps its payload.
         _pendingStartTunnelProfileId = null;
         _pendingStartTunnelSmartRouting = null;
+        _pendingStartTunnelRoutingPolicySha256 = null;
       }
       return null;
     }
@@ -1509,19 +1806,33 @@ final class _TunnelStartIntent {
     required this.epoch,
     required this.profileId,
     required this.smartRouting,
+    this.expectedRoutingPolicySha256,
+    this.expectedSwitchStop,
+    this.canSubmitSwitch,
   });
 
   final int epoch;
   final String profileId;
   final bool smartRouting;
+  final String? expectedRoutingPolicySha256;
+  final TunnelLifecycleView? expectedSwitchStop;
+  final bool Function()? canSubmitSwitch;
 }
 
 final class _TunnelStopIntent {
   const _TunnelStopIntent({
     required this.epoch,
     required this.reason,
+    this.expectedSessionCursor,
+    this.expectedPreparingStart,
+    this.expectedRunningVersion,
+    this.canSubmitSwitch,
   });
 
   final int epoch;
   final TunnelStopReasonView reason;
+  final TunnelSessionCursorView? expectedSessionCursor;
+  final TunnelPreparingStartView? expectedPreparingStart;
+  final HostStateVersionView? expectedRunningVersion;
+  final bool Function()? canSubmitSwitch;
 }

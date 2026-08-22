@@ -31,8 +31,9 @@ Profiles, rules, and runtime records are written to App-private storage by defau
 DNS, remote providers, path probes, and user-exported diagnostics may reach remote endpoints or
 leave the device. Redaction reduces exposure but is not anonymization.
 
-`PRIVACY.md` describes current Preview behavior. A formal operator-specific privacy policy, store
-declaration, retention commitment, and data-subject process are not yet declared complete.
+`PRIVACY.md` describes current Preview behavior. NetPilot’s distribution channel is GitHub Releases.
+Maintainer contact information, a retention commitment, and the applicable privacy and user-rights
+process are not yet declared complete.
 
 ## Release blockers
 
@@ -44,7 +45,7 @@ Before formal distribution, at minimum:
    information where applicable;
 4. audit modified Mihomo, bundled geodata, transitive native/Go/Android/Flutter dependencies and
    build tools;
-5. publish an accurate privacy policy and store data-safety declarations;
+5. publish accurate privacy and support/contact information for GitHub Releases;
 6. complete formal signing, upgrade, reproducible-build and supported-device gates;
 7. review product name, branding, export controls and target-market obligations with qualified
    counsel.

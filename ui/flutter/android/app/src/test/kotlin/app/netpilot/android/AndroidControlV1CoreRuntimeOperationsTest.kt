@@ -105,6 +105,7 @@ class AndroidControlV1CoreRuntimeOperationsTest {
         val requests = mutableListOf<RequestEnvelope>()
         val adapter = AndroidCoreControlV1RuntimeOperations(
             ensureCoreInitialized = { initialized.incrementAndGet() },
+            currentTargetEvidenceNetwork = { error("non-target operations must not read or bind network context") },
             executeCoreControlV1 = { raw ->
                 val request = RequestEnvelope.parseFrom(raw)
                 forwarded += request
@@ -1629,6 +1630,8 @@ class AndroidControlV1CoreRuntimeOperationsTest {
             ExecuteRequest.OperationCase.GET_RUNTIME_CONFIG -> result.getRuntimeConfig =
                 RuntimeConfigResponse.newBuilder()
                     .setProfileId(PROFILE_ID)
+                    .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                    .setConfigurationRevision(CONFIGURATION_REVISION)
                     .setStateVersion(testCoreStateVersionProto(GENERATION))
                     .build()
             ExecuteRequest.OperationCase.LIST_RUNTIME_OBSERVATIONS ->
@@ -1678,6 +1681,8 @@ class AndroidControlV1CoreRuntimeOperationsTest {
                 val config = "route:\n  auto_detect_interface: true\n"
                 result.prepareTunnelArtifact = PrepareTunnelArtifactResponse.newBuilder()
                     .setProfileId(PROFILE_ID)
+                    .setProfileContentSha256(PROFILE_CONTENT_SHA256)
+                    .setConfigurationRevision(CONFIGURATION_REVISION)
                     .setSourceStateVersion(testCoreStateVersionProto(GENERATION))
                     .setTarget(TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO)
                     .setConfigYaml(config)
@@ -2218,6 +2223,8 @@ class AndroidControlV1CoreRuntimeOperationsTest {
         const val PROFILE_CONTENT = "rules: []"
         const val PROFILE_CONTENT_SHA256 =
             "sha256:00eb8a0ecfecb77c25d7e28890b0a2d479966fd1b88274af09fd5c70b7fc0f71"
+        const val CONFIGURATION_REVISION =
+            "sha256:3333333333333333333333333333333333333333333333333333333333333333"
         const val GENERATION = 19L
         const val NOW = 1_735_689_600_000L
         val TRACE: TraceContext = TraceContext.newBuilder()

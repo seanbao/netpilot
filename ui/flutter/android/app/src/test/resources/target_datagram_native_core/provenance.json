@@ -1,0 +1,123 @@
+{
+  "producer_test": "TestDatagramNativeCatalogLearning",
+  "captured_at": "2026-09-27T08:45:39.610170+00:00",
+  "schema_fingerprint": "sha256:d079edeb772dd84c24d18ebffa71b828fa72eac2a05bbf7beb5cbda7d52954c0",
+  "producer_source_manifest": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/producer-source.json",
+  "producer_source_manifest_sha256": "20d6e3630189ab641e7b0c66fe7945bdef8961b34db92280bac51f94a688ff98",
+  "producer_source_sha256": "83d1a376e4a1525cf3c85e795cff2dce48b578049a075d3fe556137a6dbcf49d",
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/target_datagram_native_core.log",
+  "producer_log_sha256": "0c47fbaaff3257f70111acb8305b2b3d9b381c0022325d6d069ba1901b6b854d",
+  "scope": "Fresh unedited output from passing actual Core/native producer under current schema. Controlled Linux integration only, not Android physical or public-network acceptance.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/historical/target_datagram_native_core",
+  "raw_files_unchanged": true,
+  "files": {
+    "ipv4.request.pb": {
+      "original": "09-detail.request.pb",
+      "sha256": "822b3c346e32f6e6dbf5321740bf11421a721fca780b6b1eed76c055d2162747"
+    },
+    "ipv4.response.pb": {
+      "original": "09-detail.response.pb",
+      "sha256": "950dde5d5fc47b5766809a24c4fc37da643d14261827b0a7c27bbc908fe87514"
+    },
+    "ipv6.request.pb": {
+      "original": "10-detail.request.pb",
+      "sha256": "ad02bd55ee5e5d3effe8ccd33f6e0777e460a7b8204f350201ebf1f2e1625007"
+    },
+    "ipv6.response.pb": {
+      "original": "10-detail.response.pb",
+      "sha256": "7df5a42b33df9a8c7ca51791f4df1634ace2ba76509b750479f3d87bab39dc8f"
+    },
+    "quic.request.pb": {
+      "original": "14-quic-detail.request.pb",
+      "sha256": "4d5c8b92d588e936eecdc12c2bea17da8de011a37bbcab3f687c2f960cbe1529"
+    },
+    "quic.response.pb": {
+      "original": "14-quic-detail.response.pb",
+      "sha256": "ca20945f7bfd077fe7fe6d9ac333de784b19d91f9d6bdc67426572b32c03abdf"
+    },
+    "quic-certificate-mismatch.request.pb": {
+      "original": "15-quic-detail.request.pb",
+      "sha256": "5ecafd11ee6cc097977f0c5e594a2b5032f379997fe27f4e00b666d5b90dbac8"
+    },
+    "quic-certificate-mismatch.response.pb": {
+      "original": "15-quic-detail.response.pb",
+      "sha256": "f31022d290149024693f2907daeede613fd04dc37e0eeb0fe7146c49a70d2d42"
+    },
+    "ipv4-cold-report.request.pb": {
+      "original": "02-report.request.pb",
+      "sha256": "f902f743fec7c5dd996986523a65960dea8ce66e955b4c6a95efec50a799d16b"
+    },
+    "ipv4-cold-report.response.pb": {
+      "original": "02-report.response.pb",
+      "sha256": "731c893ca47b4f2cb57579b05640fb96c0a67c062dd42a79e6b79c6bb3355759"
+    },
+    "ipv4-cold.native.json": {
+      "original": "02-native.json",
+      "sha256": "e63627bf31833b536ce876e26ab32a83edfcdb661e58e20327f3fc67804386f2"
+    },
+    "ipv4-warm-report.request.pb": {
+      "original": "04-report.request.pb",
+      "sha256": "2acd564dc241b60f00e51da900507d792f9199ac4a02762a51d5e8f5fe99238b"
+    },
+    "ipv4-warm-report.response.pb": {
+      "original": "04-report.response.pb",
+      "sha256": "f0a478d178a205049e3b659a30a8f1afa8065bcfce5a517096b3d8ac02011f63"
+    },
+    "ipv4-warm.native.json": {
+      "original": "04-native.json",
+      "sha256": "cd55fb36fa879dcefc42bac823539681027551cf017020a8c65d07d969a5574c"
+    },
+    "ipv6-cold-report.request.pb": {
+      "original": "05-report.request.pb",
+      "sha256": "7c781418576c622cd2396d83650e595200264845ce504a627d0714e7f0590161"
+    },
+    "ipv6-cold-report.response.pb": {
+      "original": "05-report.response.pb",
+      "sha256": "2c7e8d4a67b3ef429f81f031a5d17c466a627e2d9851db66cf88d23936c01d3a"
+    },
+    "ipv6-cold.native.json": {
+      "original": "05-native.json",
+      "sha256": "b517b7fc86aeaed564064c173d0f0cec3937610ab596219c0068a194e7fffac8"
+    },
+    "ipv6-warm-report.request.pb": {
+      "original": "07-report.request.pb",
+      "sha256": "1ef6e16bf5edb4c43cd6402c478561cd3018edb21044abb0a6fb43c5964a9f74"
+    },
+    "ipv6-warm-report.response.pb": {
+      "original": "07-report.response.pb",
+      "sha256": "d44998f63036208262492bae2573270618406f6a080c854ed06653767d3d6136"
+    },
+    "ipv6-warm.native.json": {
+      "original": "07-native.json",
+      "sha256": "8a723f7dce48a7fb404a70e77f29b109ba179e068bb98b561ebe548d09f0bbb3"
+    },
+    "quic-report.request.pb": {
+      "original": "11-report.request.pb",
+      "sha256": "1d968dad2ee917169302952d8f802a88335b0e09e2bc554d9bbb5683e808725d"
+    },
+    "quic-report.response.pb": {
+      "original": "11-report.response.pb",
+      "sha256": "1e0c583b28150ef3be15542f319f8e7b6b09a6dce863897b2eb8e5ccc574a107"
+    },
+    "quic.native.json": {
+      "original": "11-native.json",
+      "sha256": "fe83b14a7bef6bd30e58f17f3305ed0bf9ef9951bf0a9b57cf41931ac0c3ecac"
+    },
+    "quic-certificate-mismatch-report.request.pb": {
+      "original": "13-report.request.pb",
+      "sha256": "e5c0c0195f718d3760ae59c4eda14777d53f8b499c84c28877b8f4a571a77de5"
+    },
+    "quic-certificate-mismatch-report.response.pb": {
+      "original": "13-report.response.pb",
+      "sha256": "5b49cfe2031b1c77cdc04dbb27c9ca9d3c707a03c123110e078ee831f609951e"
+    },
+    "quic-certificate-mismatch.native.json": {
+      "original": "13-native.json",
+      "sha256": "7e531693c28da3f0fa53c7467545ef1a0572c36fbb5b823e18259299ecf07b8b"
+    },
+    "quic-proof.json": {
+      "original": "quic-proof.json",
+      "sha256": "1f2a9557b3701760d72be54970b455bb52fe2797510767630e52a43c343979a4"
+    }
+  }
+}

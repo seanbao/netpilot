@@ -165,4 +165,49 @@ public interface PrepareTunnelArtifactResponseOrBuilder extends
    * @return The routingPolicyEvidence.
    */
   app.netpilot.contract.v1.RoutingPolicyEvidence getRoutingPolicyEvidence();
+
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   * @return Whether the appScope field is set.
+   */
+  boolean hasAppScope();
+  /**
+   * <code>.netpilot.v1.AppVpnScope app_scope = 12;</code>
+   * @return The appScope.
+   */
+  app.netpilot.contract.v1.AppVpnScope getAppScope();
+
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @return The profileContentSha256.
+   */
+  java.lang.String getProfileContentSha256();
+  /**
+   * <pre>
+   * Original source identity from the exact compilation snapshot, not a
+   * later runtime read and not the compiled config_hash.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 13;</code>
+   * @return The bytes for profileContentSha256.
+   */
+  com.google.protobuf.ByteString
+      getProfileContentSha256Bytes();
+
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @return The configurationRevision.
+   */
+  java.lang.String getConfigurationRevision();
+  /**
+   * <code>string configuration_revision = 14;</code>
+   * @return The bytes for configurationRevision.
+   */
+  com.google.protobuf.ByteString
+      getConfigurationRevisionBytes();
 }

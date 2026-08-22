@@ -1348,12 +1348,14 @@ class MockBridge {
     }
     final policy = _runtimePolicies[profileID] ?? defaultPolicy;
     final rule = (request['rule'] as Map?)?.cast<String, dynamic>();
+    final observedProfileId =
+        _currentRuntimeEvidenceProvenance()?['profile_id'] ?? _activeProfileID;
     final filteredObservations = _filterMockObservationsForLogLevel(
-      methodObservations(),
+      profileID == observedProfileId ? methodObservations() : const [],
       policy['log_level'] as String? ?? 'error',
     );
     final filteredMetricSamples = _filterMockMetricSamplesForLogLevel(
-      methodMetricSamples(),
+      profileID == observedProfileId ? methodMetricSamples() : const [],
       policy['log_level'] as String? ?? 'error',
     );
     final observations = _limitedMockList(

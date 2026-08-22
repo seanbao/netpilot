@@ -1,16 +1,29 @@
 library;
 
+import '../bridge/persistent_repair_models.dart';
+import '../bridge/control_v1_enhancement_grants.dart';
+import '../bridge/control_v1_enhancement_target_cache.dart';
+import '../rules/persistent_repair_draft_store.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' show FrameTiming;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
 import '../app_operation_coordinator.dart';
 import '../app_operation_state.dart';
 import '../app_route.dart';
 import '../bridge/control_v1_errors.dart';
+import '../bridge/host_control_coordinator.dart';
 import '../bridge/models.dart';
+import '../bridge/daily_use_models.dart';
+import '../bridge/target_evidence_models.dart';
 import '../bridge/netpilot_bridge.dart';
+import '../bridge/target_verification_models.dart';
+import '../bridge/runtime_dns_models.dart';
+import '../bridge/temporary_target_route_models.dart';
+import '../activity/target_operation_coordinator.dart';
 import '../bridge/ui_session_reporter_adapter.dart';
 import '../diagnostics/diagnostic_export.dart';
 import '../diagnostics/diagnostic_export_action_coordinator.dart';
@@ -60,6 +73,8 @@ import '../profile/profile_save_impact.dart';
 import '../profile/profile_summary_interaction_coordinator.dart';
 import '../profile/profile_workflow_coordinator.dart';
 import '../profile/profile_workspace_state.dart';
+import '../rules/rule_draft_store.dart';
+import '../rules/host_rule_draft_store.dart';
 import '../rules/imported_rules_toggle_coordinator.dart';
 import '../rules/imported_rules_toggle_state.dart';
 import '../rules/runtime_mutation_action_coordinator.dart';
@@ -93,11 +108,13 @@ typedef HomeRuleEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayView rule,
   List<PathRefView> availablePaths, {
   required bool Function() isCurrent,
+  RuleDraftSession? draftSession,
 });
 typedef HomeRuleDraftEditor = Future<RuleOverlayDraft?> Function(
   RuleOverlayDraft draft,
   List<PathRefView> availablePaths, {
   required bool Function() isCurrent,
+  RuleDraftSession? draftSession,
 });
 typedef HomeCustomPolicyConfirmation = Future<bool> Function();
 typedef HomeAdaptiveRoutingMigrationConfirmation = Future<bool> Function(
@@ -116,17 +133,156 @@ typedef _RoutingPolicyEditOwner = ({
 /// their wiring, a single render snapshot, lifecycle cancellation, and the
 /// notification boundary consumed by widgets.
 class HomeController extends ChangeNotifier {
+  String _profileIntroduction = '';
+  bool _profileIntroductionInitialized = false;
+  int _profileIntroductionIntent = 0;
+  String? _dismissingProfileIntroduction;
+
+  String _profileIntroductionKey(String id, String contentSha256) => sha256
+      .convert(utf8.encode(jsonEncode([
+        'netpilot/profile-introduction/v1',
+        id,
+        contentSha256,
+      ])))
+      .toString();
+
+  bool _isActiveProfile(ProfileView profile) =>
+      _workspace.profile?.id == profile.id &&
+      _workspace.profile?.contentSha256 == profile.contentSha256;
+
+  bool showsProfileIntroduction(ProfileView profile) =>
+      _profileIntroduction.isNotEmpty &&
+      _isActiveProfile(profile) &&
+      _profileIntroduction ==
+          _profileIntroductionKey(profile.id, profile.contentSha256);
+
+  Future<void> dismissProfileIntroduction(ProfileView profile) async {
+    if (!isActive || !showsProfileIntroduction(profile)) return;
+    final previous = _profileIntroduction;
+    if (_dismissingProfileIntroduction == previous) return;
+    final intent = ++_profileIntroductionIntent;
+    _dismissingProfileIntroduction = previous;
+    await _persistProfileIntroduction('', expectedCurrent: previous);
+    if (_profileIntroductionIntent != intent) return;
+    _dismissingProfileIntroduction = null;
+    if (!isActive || _profileIntroduction != previous) return;
+    _profileIntroduction = '';
+    _notify();
+  }
+
+  Future<void> _introduceProfile(ProfileView profile) async {
+    if (!isActive || !_isActiveProfile(profile)) return;
+    _profileIntroductionInitialized = true;
+    final intent = ++_profileIntroductionIntent;
+    _dismissingProfileIntroduction = null;
+    final marker = _profileIntroductionKey(profile.id, profile.contentSha256);
+    final persisted = await _persistProfileIntroduction(marker);
+    if (!persisted ||
+        !isActive ||
+        _profileIntroductionIntent != intent ||
+        !_isActiveProfile(profile)) {
+      return;
+    }
+    _profileIntroduction = marker;
+    _notify();
+  }
+
+  void _restoreProfileIntroduction(String marker) {
+    if (_profileIntroductionInitialized) return;
+    _profileIntroductionInitialized = true;
+    final active = _workspace.catalog?.activeSummary;
+    if (active != null &&
+        marker == _profileIntroductionKey(active.id, active.contentSha256)) {
+      _profileIntroduction = marker;
+    }
+  }
+
+  Future<bool> _persistProfileIntroduction(String marker,
+      {String? expectedCurrent}) async {
+    try {
+      await _bridge.setProfileIntroduction(
+        marker,
+        expectedCurrent: expectedCurrent,
+      );
+      return true;
+    } catch (_) {
+      // The profile or authorization commit has its own receipt. A UI-only
+      // checkpoint failure must not present that completed operation as failed.
+      debugPrint('NetPilot could not persist the profile setup checkpoint.');
+      return false;
+    }
+  }
+
   HomeController({
     required NetPilotBridge bridge,
+    RuleDraftStore? ruleDraftStore,
     TunnelStatusRefreshCoordinator? statusRefreshCoordinator,
   })  : _bridge = bridge,
+        ruleDraftStore = ruleDraftStore ??
+            (bridge.dailyUse == null
+                ? null
+                : HostRuleDraftStore(bridge.dailyUse!)),
         _statusRefresh =
             statusRefreshCoordinator ?? TunnelStatusRefreshCoordinator() {
     _wireCoordinators();
+    targetOperations?.addListener(_targetOperationChanged);
     contentController.addListener(_handleProfileEditorChanged);
   }
 
   final NetPilotBridge _bridge;
+  EnhancementGrantClientPort? get enhancementGrants =>
+      _bridge.enhancementGrants;
+  Future<({RuntimeConfigView config, TunnelStatusView tunnel})>
+      enhancementGrantSource(String profileId) async {
+    // Complete Host recovery and authority reads before capturing the Core
+    // generation used by the next choices request.
+    final tunnel = await _bridge.tunnelStatus();
+    final config = await _bridge.runtimeConfig(profileId,
+        preview: true,
+        // Zero requests the bridge/Core default batch. This read needs the
+        // current configuration authority, not a full evidence/history page.
+        maxObservations: 1,
+        maxMetricSamples: 1,
+        maxChangeHistory: 1);
+    return (config: config, tunnel: tunnel);
+  }
+
+  late final PersistentRepairDraftStore? persistentRepairDrafts =
+      _bridge.dailyUse == null
+          ? null
+          : HostPersistentRepairDraftStore(_bridge.dailyUse!);
+  late final TargetOperationCoordinator? targetOperations =
+      _bridge.targetOperationIntentClient == null &&
+              _bridge.targetEvidenceClient == null &&
+              _bridge.targetVerificationClient == null
+          ? null
+          : TargetOperationCoordinator(
+              store: _bridge.targetOperationIntentClient,
+              clearClient: _bridge.targetEvidenceClient,
+              verificationClient: _bridge.targetVerificationClient,
+              enhancementCacheClient: _bridge.enhancementTargetCache,
+              transferControlClient: _bridge.targetTransferControl,
+              enhancementGrantClient: _bridge.enhancementGrants,
+              temporaryClient: _bridge.temporaryTargetMutations,
+              persistentClient: _bridge.persistentRepairMutations,
+              persistentReader: _bridge.persistentRepairs,
+              repairInputs: _bridge.profileRepairInputs,
+              persistentDrafts: persistentRepairDrafts);
+  void _targetOperationChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  PersistentRepairClientPort? get persistentRepairs =>
+      _bridge.persistentRepairs;
+
+  TemporaryTargetRouteClientPort? get temporaryTargetRoutes =>
+      _bridge.temporaryTargetRoutes;
+  DnsDiagnosticsClientPort? get dnsDiagnosticsClient =>
+      _bridge.dnsDiagnosticsClient;
+
+  TargetVerificationClientPort? get targetVerificationClient =>
+      _bridge.targetVerificationClient;
+  final RuleDraftStore? ruleDraftStore;
   final String _uiSessionId =
       DateTime.now().microsecondsSinceEpoch.toRadixString(36);
 
@@ -170,12 +326,15 @@ class HomeController extends ChangeNotifier {
   ProfileWorkspaceSnapshot _workspace = const ProfileWorkspaceSnapshot.empty();
   ProfileHydrationState _profileHydration =
       const ProfileHydrationState.catalogLoading(attempt: 0);
+  UiMessage? _profileHydrationErrorOwner;
+  RuntimeMutationCommit? _profileMaintenanceNeedsHydration;
   TunnelStatusView _tunnelStatus = TunnelStatusView.stopped();
   HostDiagnosticsView? _hostDiagnostics;
   bool _smartRouting = true;
   bool _quickSettingsHintAcknowledged = false;
   NotificationPermissionView? _notificationPermission;
   HomeRoute _route = HomeRoute.home;
+  final List<HomeRoute> _routeHistory = [];
   HomeRoute _lastAdvancedRoute = HomeRoute.advancedProfiles;
   bool _startupSelfTestInProgress = false;
   String _startupSelfTestKey = '';
@@ -193,8 +352,14 @@ class HomeController extends ChangeNotifier {
   final Set<int> _activeOperations = <int>{};
   int _nextOperationId = 0;
   int? _tunnelStartOperationId;
+  Completer<TunnelNotificationPermissionUpdate?>?
+      _tunnelStartNotificationPreflight;
+  Future<NotificationPermissionView>? _startNotificationPermissionRequest;
   int _tunnelCommandGeneration = 0;
+  TunnelSessionCursorView? _tunnelStopExpectedSessionCursor;
   int _profileActionGeneration = 0;
+  bool _profileSwitchInProgress = false;
+  int _profileSwitchEpoch = 0;
   bool _tunnelStopInProgress = false;
   bool _tunnelFailureResolutionInProgress = false;
   BuiltInPolicyCatalogView? _builtInPolicyCatalog;
@@ -206,6 +371,11 @@ class HomeController extends ChangeNotifier {
   bool _started = false;
   bool _disposed = false;
   bool _applyingEditorContent = false;
+  String _observedProfileEditorText = '';
+  ({
+    (String, String?, String?, String?) key,
+    ProfileEditorSnapshot snapshot,
+  })? _profileEditorCache;
   Object? _scheduledProfileHydrationRecoveryOwner;
 
   bool get isActive => !_disposed;
@@ -230,6 +400,8 @@ class HomeController extends ChangeNotifier {
         runtimeRefreshInProgress: _runtimeRefresh.inProgress,
         lifecycleState: _lifecycleState,
         tunnelAuthorityState: _statusRefresh.authorityState,
+        tunnelStartInProgress: _tunnelStartOperationId != null,
+        canCancelLocalTunnelStart: _canCancelLocalTunnelStart,
         tunnelStopInProgress: _tunnelStopInProgress,
         tunnelFailureResolutionInProgress: _tunnelFailureResolutionInProgress,
         builtInPolicyCatalog: _builtInPolicyCatalog,
@@ -241,21 +413,41 @@ class HomeController extends ChangeNotifier {
 
   set _tabIndex(int value) {
     final route = HomeRoute.fromIndex(value);
+    _routeHistory.clear();
     _route = route;
     if (route.isAdvanced) {
       _lastAdvancedRoute = route;
     }
   }
 
-  ProfileEditorSnapshot get _profileEditor => profileEditorSnapshot(
-        workspace: _workspace,
-        content: contentController.text,
-      );
+  ProfileEditorSnapshot get _profileEditor {
+    final workspace = _workspace;
+    final content = contentController.text;
+    final key = (
+      content,
+      workspace.editorBinding?.profileId,
+      workspace.profile?.id,
+      workspace.profile?.contentSha256,
+    );
+    final cached = _profileEditorCache;
+    if (cached != null && cached.key == key) return cached.snapshot;
+
+    final snapshot =
+        profileEditorSnapshot(workspace: workspace, content: content);
+    _profileEditorCache = (key: key, snapshot: snapshot);
+    return snapshot;
+  }
 
   UiOperationState get _operation => _operationCoordinator.state;
 
   @visibleForTesting
   bool get isTunnelStatusPolling => _statusPolling.isPolling;
+
+  @visibleForTesting
+  bool get isRuntimeRefreshPeriodicActive => _runtimeRefresh.isPeriodicActive;
+
+  @visibleForTesting
+  bool get isUiSessionHeartbeatActive => _uiSession.heartbeatActive;
 
   set _operation(UiOperationState value) {
     if (!identical(_operationCoordinator.state, value)) {
@@ -315,15 +507,12 @@ class HomeController extends ChangeNotifier {
     }
     _started = true;
     _observeTunnelAuthorityChanges();
-    _runtimeRefresh.startPeriodic(
-      onRefresh: () => unawaited(refreshRuntimeData()),
-    );
-    _uiSession.startHeartbeat();
     await Future.wait<void>([
       restoreAppState(),
       syncTunnelStatus(),
       syncHostDiagnostics(),
       syncNotificationPermission(),
+      if (targetOperations != null) targetOperations!.refresh(),
     ]);
     if (isActive && _statusRefresh.hasAuthority) {
       _maybeRunStartupSelfTest(_tunnelStatus);
@@ -345,6 +534,13 @@ class HomeController extends ChangeNotifier {
     }
     unawaited(syncTunnelStatus(ensureFreshAfterActive: true));
   }
+
+  TargetEvidenceClientPort? get targetEvidenceClient =>
+      _bridge.targetEvidenceClient;
+  Future<RuntimeConfigView> readHomeTraffic(String profileId) =>
+      _bridge.runtimeConfig(profileId, preview: true);
+  EnhancementTargetCacheClientPort? get enhancementTargetCache =>
+      _bridge.enhancementTargetCache;
 
   void selectTab(int index) {
     selectRoute(HomeRoute.fromIndex(index));
@@ -369,6 +565,47 @@ class HomeController extends ChangeNotifier {
 
   void selectRoute(HomeRoute route) {
     if (_disposed || _route == route) return;
+    if (route == HomeRoute.home) {
+      _routeHistory.clear();
+    } else {
+      final previous = _routeHistory.indexOf(route);
+      if (previous >= 0) {
+        _routeHistory.removeRange(previous, _routeHistory.length);
+      } else {
+        _routeHistory.add(_route);
+      }
+    }
+    _publishRoute(route);
+  }
+
+  /// A primary destination always opens its root and ends the prior journey.
+  void selectDestination(HomeRoute route) {
+    if (route.isSecondary) {
+      throw ArgumentError.value(route, 'route', 'not a primary destination');
+    }
+    if (_disposed) return;
+    _routeHistory.clear();
+    _publishRoute(route);
+  }
+
+  HomeRoute? get backRoute => _routeHistory.isNotEmpty
+      ? _routeHistory.last
+      : _route == HomeRoute.home
+          ? null
+          : _route.isSecondary
+              ? _route.primaryDestination
+              : HomeRoute.home;
+
+  void navigateBack() {
+    if (_disposed) return;
+    final target = backRoute;
+    if (target == null) return;
+    if (_routeHistory.isNotEmpty) _routeHistory.removeLast();
+    _publishRoute(target);
+  }
+
+  void _publishRoute(HomeRoute route) {
+    if (_disposed || _route == route) return;
     _route = route;
     if (route.isAdvanced) {
       _lastAdvancedRoute = route;
@@ -384,10 +621,9 @@ class HomeController extends ChangeNotifier {
       unawaited(refreshRuntimeData(force: true));
       unawaited(syncHostDiagnostics());
     }
-    unawaited(_uiSession.sendHeartbeat(reason: 'tab'));
   }
 
-  void showHome() => selectRoute(HomeRoute.home);
+  void showHome() => selectDestination(HomeRoute.home);
 
   void showAdvanced() => selectRoute(_lastAdvancedRoute);
 
@@ -396,8 +632,10 @@ class HomeController extends ChangeNotifier {
       return;
     }
     _lifecycleState = state;
+    if (state != 'resumed' && _profileSwitchInProgress) {
+      ++_profileSwitchEpoch;
+    }
     _notify();
-    unawaited(_uiSession.sendHeartbeat(reason: 'lifecycle'));
     if (state == 'detached') {
       unawaited(_uiSession.sendSessionEnd(reason: 'detached'));
     }
@@ -457,6 +695,9 @@ class HomeController extends ChangeNotifier {
     try {
       await action();
     } catch (error) {
+      if (busyPhase == tunnelStartBusyPhase) {
+        _logTunnelPhaseFailure('start_operation', error);
+      }
       if (!_disposed &&
           operationId == _nextOperationId &&
           (shouldReportError?.call() ?? true)) {
@@ -465,13 +706,16 @@ class HomeController extends ChangeNotifier {
       }
     } finally {
       _activeOperations.remove(operationId);
-      if (_tunnelStartOperationId == operationId) {
+      final releasedStart = _tunnelStartOperationId == operationId;
+      if (releasedStart) {
         _tunnelStartOperationId = null;
       }
       if (!_disposed && _activeOperations.isEmpty) {
         _replaceOperationPreservingRuntimeApplyOwner(
           _operation.complete(),
         );
+        _notify();
+      } else if (!_disposed && releasedStart) {
         _notify();
       }
     }
@@ -484,6 +728,18 @@ class HomeController extends ChangeNotifier {
     }
     _activeOperations.remove(operationId);
     _tunnelStartOperationId = null;
+    _tunnelStartNotificationPreflight?.complete(null);
+    _tunnelStartNotificationPreflight = null;
+  }
+
+  void _logTunnelPhaseFailure(String stage, Object error) {
+    final typed = error is NetPilotControlV1Exception ? error : null;
+    final knownHandle = error is NetPilotMutationPendingException ||
+        error is HostControlCommandTimeoutException;
+    // No raw exception text, payload, target, identity, YAML or credential.
+    debugPrint(
+        'NetPilotTunnel stage=$stage exceptionClass=${error.runtimeType} '
+        'code=${typed?.code?.name ?? 'none'} knownHandle=$knownHandle');
   }
 
   void _wireCoordinators() {
@@ -511,15 +767,17 @@ class HomeController extends ChangeNotifier {
   }
 
   void _handleProfileEditorChanged() {
-    if (!_applyingEditorContent) {
-      final preview = _workspace.compiledPreview;
-      if (preview.hasPreview &&
-          preview.contentSha256 !=
-              profileEditorContentSha256(contentController.text)) {
-        _workspace = _workspace.clearCompiledPreview();
-      }
-      _notify();
+    final content = contentController.text;
+    if (content == _observedProfileEditorText) return;
+    _observedProfileEditorText = content;
+    if (_applyingEditorContent) return;
+
+    final preview = _workspace.compiledPreview;
+    if (preview.hasPreview &&
+        preview.contentSha256 != _profileEditor.contentSha256) {
+      _workspace = _workspace.clearCompiledPreview();
     }
+    _notify();
   }
 
   void _commit(VoidCallback update) {
@@ -548,8 +806,8 @@ class HomeController extends ChangeNotifier {
     }
     unawaited(_uiSession.sendSessionEnd(reason: 'dispose'));
     _disposed = true;
+    _releaseTunnelStartOperation();
     _activeOperations.clear();
-    _tunnelStartOperationId = null;
     _runtimeApplyOperationOwner = null;
     unawaited(_tunnelAuthorityChangesSubscription?.cancel());
     _tunnelAuthorityChangesSubscription = null;
@@ -558,6 +816,8 @@ class HomeController extends ChangeNotifier {
     _operationCoordinator.dispose();
     _runtimeRefresh.dispose();
     _uiSession.dispose();
+    targetOperations?.removeListener(_targetOperationChanged);
+    targetOperations?.dispose();
     contentController.removeListener(_handleProfileEditorChanged);
     contentController.dispose();
     probeUrlController.dispose();

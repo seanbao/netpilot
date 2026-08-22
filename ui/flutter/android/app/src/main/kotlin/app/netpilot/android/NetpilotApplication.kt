@@ -14,13 +14,31 @@ import androidx.work.Configuration
 class NetpilotApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
-        AndroidEngineFamilyMigration.migrate(noBackupFilesDir)
-        AndroidMihomoControllerSecrets.initialize(noBackupFilesDir)
+        AndroidNetpilotApplicationStorageRuntime.prepareForApplication(noBackupFilesDir)
     }
 
     override val workManagerConfiguration: Configuration by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         netpilotWorkManagerConfiguration()
     }
+}
+
+/** Migration and secret-store publication must finish before either durable authority opens. */
+internal object AndroidNetpilotApplicationStorageRuntime {
+    private val bootstrap = AndroidApplicationStorageBootstrap { root ->
+        AndroidEngineFamilyMigration.migrate(root)
+        AndroidMihomoControllerSecrets.initialize(root)
+    }
+
+    fun prepareForApplication(noBackupRoot: java.io.File): Boolean =
+        bootstrap.prepareForApplication(noBackupRoot) { failure ->
+            NetpilotLog.w(
+                "NetpilotApplication",
+                "App-private storage is unavailable; initialization remains pending",
+                failure,
+            )
+        }
+
+    fun ensureReady(noBackupRoot: java.io.File) = bootstrap.ensureReady(noBackupRoot)
 }
 
 internal const val WORK_MANAGER_JOB_ID_MIN = 0

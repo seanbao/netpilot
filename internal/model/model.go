@@ -419,24 +419,25 @@ type RuntimeChange struct {
 }
 
 type RuntimeObservation struct {
-	ID            string                     `json:"id,omitempty"`
-	ProfileID     string                     `json:"profile_id,omitempty"`
-	Provenance    *RuntimeEvidenceProvenance `json:"provenance,omitempty"`
-	State         string                     `json:"state,omitempty"`
-	Network       string                     `json:"network,omitempty"`
-	Host          string                     `json:"host,omitempty"`
-	Destination   string                     `json:"destination,omitempty"`
-	Rule          string                     `json:"rule,omitempty"`
-	Outbound      string                     `json:"outbound,omitempty"`
-	OutboundType  string                     `json:"outbound_type,omitempty"`
-	Chain         []string                   `json:"chain,omitempty"`
-	UploadBytes   int64                      `json:"upload_bytes,omitempty"`
-	DownloadBytes int64                      `json:"download_bytes,omitempty"`
-	CreatedAt     int64                      `json:"created_at,omitempty"`
-	ObservedAt    int64                      `json:"observed_at,omitempty"`
-	ClosedAt      int64                      `json:"closed_at,omitempty"`
-	Suspect       bool                       `json:"suspect,omitempty"`
-	Reason        string                     `json:"reason,omitempty"`
+	ID            string                      `json:"id,omitempty"`
+	ProfileID     string                      `json:"profile_id,omitempty"`
+	Provenance    *RuntimeEvidenceProvenance  `json:"provenance,omitempty"`
+	State         string                      `json:"state,omitempty"`
+	Network       string                      `json:"network,omitempty"`
+	Host          string                      `json:"host,omitempty"`
+	Destination   string                      `json:"destination,omitempty"`
+	Rule          string                      `json:"rule,omitempty"`
+	Outbound      string                      `json:"outbound,omitempty"`
+	OutboundType  string                      `json:"outbound_type,omitempty"`
+	Chain         []string                    `json:"chain,omitempty"`
+	UploadBytes   int64                       `json:"upload_bytes,omitempty"`
+	DownloadBytes int64                       `json:"download_bytes,omitempty"`
+	CreatedAt     int64                       `json:"created_at,omitempty"`
+	ObservedAt    int64                       `json:"observed_at,omitempty"`
+	ClosedAt      int64                       `json:"closed_at,omitempty"`
+	Suspect       bool                        `json:"suspect,omitempty"`
+	Reason        string                      `json:"reason,omitempty"`
+	Transfer      *RuntimeTransferObservation `json:"transfer,omitempty"`
 }
 
 type ClashAPI struct {
@@ -457,6 +458,7 @@ type CompiledRuntimeRule struct {
 type RuntimeConfig struct {
 	ProfileID                string                           `json:"profile_id"`
 	StateVersion             StateVersion                     `json:"state_version"`
+	ConfigurationRevision    string                           `json:"configuration_revision"`
 	Profile                  *Profile                         `json:"profile,omitempty"`
 	RuntimePolicy            RuntimePolicy                    `json:"runtime_policy"`
 	RoutingPolicy            *RoutingPolicyBundle             `json:"routing_policy,omitempty"`
@@ -481,6 +483,7 @@ type RuntimePathPlanRequest struct {
 }
 
 type RuntimeNetworkContextObservation struct {
+	StableUnderlaySHA256     string `json:"stable_underlay_sha256,omitempty"`
 	AndroidNetworkGeneration uint64 `json:"android_network_generation"`
 	Revision                 uint64 `json:"revision"`
 	Transport                string `json:"transport"`
@@ -586,13 +589,20 @@ type ReportRuntimeObservationRequest struct {
 	Observations     []RuntimeObservation       `json:"observations"`
 	MaxObservations  int                        `json:"max_observations,omitempty"`
 	MaxMetricSamples int                        `json:"max_metric_samples,omitempty"`
+	ReceiptOnly      bool                       `json:"receipt_only,omitempty"`
+}
+
+type RuntimeObservationReportReceipt struct {
+	ProfileID             string       `json:"profile_id"`
+	CommittedStateVersion StateVersion `json:"committed_state_version"`
 }
 
 type ReportRuntimeObservationsResult struct {
-	EvidenceBatchID string                     `json:"evidence_batch_id,omitempty"`
-	Provenance      *RuntimeEvidenceProvenance `json:"provenance,omitempty"`
-	RuntimeConfig   *RuntimeConfig             `json:"runtime_config"`
-	AcceptedCount   int                        `json:"accepted_count,omitempty"`
-	IgnoredCount    int                        `json:"ignored_count,omitempty"`
-	DuplicateCount  int                        `json:"duplicate_count,omitempty"`
+	EvidenceBatchID string                           `json:"evidence_batch_id,omitempty"`
+	Provenance      *RuntimeEvidenceProvenance       `json:"provenance,omitempty"`
+	RuntimeConfig   *RuntimeConfig                   `json:"runtime_config,omitempty"`
+	Receipt         *RuntimeObservationReportReceipt `json:"receipt,omitempty"`
+	AcceptedCount   int                              `json:"accepted_count,omitempty"`
+	IgnoredCount    int                              `json:"ignored_count,omitempty"`
+	DuplicateCount  int                              `json:"duplicate_count,omitempty"`
 }

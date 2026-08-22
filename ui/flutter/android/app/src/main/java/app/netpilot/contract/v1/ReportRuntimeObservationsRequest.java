@@ -16,6 +16,7 @@ public  final class ReportRuntimeObservationsRequest extends
     evidenceBatchId_ = "";
     observations_ = emptyProtobufList();
   }
+  private int bitField0_;
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
   private java.lang.String profileId_;
   /**
@@ -355,6 +356,60 @@ public  final class ReportRuntimeObservationsRequest extends
    */
   private void clearProvenance() {  provenance_ = null;
     
+  }
+
+  public static final int RECEIPT_ONLY_FIELD_NUMBER = 7;
+  private boolean receiptOnly_;
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   * @return Whether the receiptOnly field is set.
+   */
+  @java.lang.Override
+  public boolean hasReceiptOnly() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   * @return The receiptOnly.
+   */
+  @java.lang.Override
+  public boolean getReceiptOnly() {
+    return receiptOnly_;
+  }
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   * @param value The receiptOnly to set.
+   */
+  private void setReceiptOnly(boolean value) {
+    bitField0_ |= 0x00000001;
+    receiptOnly_ = value;
+  }
+  /**
+   * <pre>
+   * Opt in to an acknowledgement without a RuntimeConfig query projection.
+   * Omitted or false preserves the complete legacy response.
+   * </pre>
+   *
+   * <code>optional bool receipt_only = 7;</code>
+   */
+  private void clearReceiptOnly() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    receiptOnly_ = false;
   }
 
   public static app.netpilot.contract.v1.ReportRuntimeObservationsRequest parseFrom(
@@ -815,6 +870,62 @@ public  final class ReportRuntimeObservationsRequest extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Opt in to an acknowledgement without a RuntimeConfig query projection.
+     * Omitted or false preserves the complete legacy response.
+     * </pre>
+     *
+     * <code>optional bool receipt_only = 7;</code>
+     * @return Whether the receiptOnly field is set.
+     */
+    @java.lang.Override
+    public boolean hasReceiptOnly() {
+      return instance.hasReceiptOnly();
+    }
+    /**
+     * <pre>
+     * Opt in to an acknowledgement without a RuntimeConfig query projection.
+     * Omitted or false preserves the complete legacy response.
+     * </pre>
+     *
+     * <code>optional bool receipt_only = 7;</code>
+     * @return The receiptOnly.
+     */
+    @java.lang.Override
+    public boolean getReceiptOnly() {
+      return instance.getReceiptOnly();
+    }
+    /**
+     * <pre>
+     * Opt in to an acknowledgement without a RuntimeConfig query projection.
+     * Omitted or false preserves the complete legacy response.
+     * </pre>
+     *
+     * <code>optional bool receipt_only = 7;</code>
+     * @param value The receiptOnly to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReceiptOnly(boolean value) {
+      copyOnWrite();
+      instance.setReceiptOnly(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Opt in to an acknowledgement without a RuntimeConfig query projection.
+     * Omitted or false preserves the complete legacy response.
+     * </pre>
+     *
+     * <code>optional bool receipt_only = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReceiptOnly() {
+      copyOnWrite();
+      instance.clearReceiptOnly();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.ReportRuntimeObservationsRequest)
   }
   @java.lang.Override
@@ -831,6 +942,7 @@ public  final class ReportRuntimeObservationsRequest extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "profileId_",
             "evidenceBatchId_",
             "observations_",
@@ -838,10 +950,11 @@ public  final class ReportRuntimeObservationsRequest extends
             "observationLimit_",
             "metricSampleLimit_",
             "provenance_",
+            "receiptOnly_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u001b\u0004\u000b\u0005\u000b\u0006\t";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u001b\u0004\u000b\u0005\u000b\u0006\t\u0007\u1007\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

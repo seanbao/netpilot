@@ -1,0 +1,92 @@
+[
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:56b13145131f495382f2b0003aa5057a",
+    "attempt_id": "native-scoped-tcp-v1:10",
+    "download_bytes": 0,
+    "error_kind": "connection_refused",
+    "kind": "adapter_error",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_candidate",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 0
+  },
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "attempt_id": "native-scoped-tcp-v1:11",
+    "download_bytes": 0,
+    "error_kind": "",
+    "kind": "adapter_return",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_restore_baseline",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 0
+  },
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "attempt_id": "native-scoped-tcp-v1:11",
+    "download_bytes": 4096,
+    "error_kind": "",
+    "kind": "transport_progress",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_restore_baseline",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 65
+  },
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "attempt_id": "native-scoped-tcp-v1:11",
+    "download_bytes": 71138,
+    "error_kind": "",
+    "kind": "transport_progress",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_restore_baseline",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 65
+  },
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "attempt_id": "native-scoped-tcp-v1:11",
+    "download_bytes": 109368,
+    "error_kind": "",
+    "kind": "transport_progress",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_restore_baseline",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 65
+  },
+  {
+    "actual_candidate_identity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+    "attempt_id": "native-scoped-tcp-v1:11",
+    "download_bytes": 114828,
+    "error_kind": "",
+    "kind": "transport_closed",
+    "selection": {
+      "RankBasis": "transfer_trial_collecting",
+      "ActualAttemptLane": "trial_restore_baseline",
+      "SelectedCandidateIdentity": "rn1:00e3e44f3fcd4607869fe4a371801b6d/rn1:2859fd084881435e9d44dd5020e6b6cd",
+      "ComparisonIdentitySHA256": "",
+      "TrialIdentitySHA256": "sha256:99697d93493ecfafa8d6b79c7d4d22d8cdd1cb1c373e608f6b9b26f99b50202c"
+    },
+    "upload_bytes": 65
+  }
+]

@@ -56,6 +56,8 @@ func (s *Service) Close() error {
 	case stateLifecycleFrozen:
 		return ErrServiceReinitializing
 	}
+	authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(store)
+	defer endRuntimeEnhancementAuthorityMutationLocked(store, authorityMutation)
 	if err := store.flushLocked(); err != nil {
 		return err
 	}
@@ -95,6 +97,7 @@ func (s *stateStore) flushLocked() error {
 }
 
 func (s *stateStore) flushPendingRuntimeSaveLocked() error {
+	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.runtimeSaveTimer != nil {
 		s.runtimeSaveTimer.Stop()
 		s.runtimeSaveTimer = nil
@@ -102,6 +105,13 @@ func (s *stateStore) flushPendingRuntimeSaveLocked() error {
 	if !s.runtimeSavePending {
 		return nil
 	}
+	evidenceMutation := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(s)
+	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(s, evidenceMutation)
+	// Compare the actual deferred candidate before dropping its committed
+	// baseline. A runtime-only batch keeps the head usable; an unexpected
+	// authority delta must remain unavailable through any write and rollback.
+	authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
+	defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 	s.runtimeSavePending = false
 	baseline := s.runtimeSaveBaseline
 	s.runtimeSaveBaseline = nil
@@ -137,6 +147,8 @@ func (s *stateStore) freezeForReplacement() (wasClosed bool, err error) {
 	case stateLifecycleFrozen:
 		return false, ErrServiceReinitializing
 	}
+	authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(s)
+	defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 	if err := s.flushLocked(); err != nil {
 		return false, err
 	}
@@ -151,6 +163,8 @@ func (s *stateStore) thawReplacement(wasClosed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lifecycle == stateLifecycleFrozen {
+		authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(s)
+		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 		s.lifecycle = stateLifecycleOpen
 	}
 }
@@ -159,6 +173,8 @@ func (s *stateStore) finishReplacement() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lifecycle == stateLifecycleFrozen {
+		authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(s)
+		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
 		s.lifecycle = stateLifecycleClosed
 		// The replacement is already loaded and authoritative. Closing an old
 		// handle is best-effort here: surfacing a cleanup error after publishing

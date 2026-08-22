@@ -1,0 +1,56 @@
+{
+  "completedUnixMs": "1735689600007",
+  "execute": {
+    "reportRuntimeTargetEvidence": {
+      "acceptedCount": 0,
+      "configurationRevision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "duplicateCount": 0,
+      "evidenceBatchId": "native-batch:0001",
+      "ignoredCount": 0,
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "receipts": [
+        {
+          "acceptedTargetEpoch": "0",
+          "attemptId": "native:0001",
+          "disposition": "rejected",
+          "producerTargetEpoch": "0",
+          "reasonCode": "source_owner_mismatch",
+          "stage": "started"
+        }
+      ],
+      "rejectedCount": 1,
+      "scopeEpoch": "1",
+      "scopeIdentitySha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "sourceStateVersion": {
+        "generation": "9",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-runtime-target-evidence-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

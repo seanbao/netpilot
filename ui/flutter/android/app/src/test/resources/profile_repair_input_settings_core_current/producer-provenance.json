@@ -1,0 +1,24 @@
+{
+  "labels": [
+    "initial-lifecycle",
+    "export",
+    "restore-preview",
+    "restore",
+    "restored-lifecycle",
+    "page-first",
+    "page-second",
+    "page-unfenced",
+    "delete",
+    "page-stale",
+    "delete-query-reopened",
+    "delete-replay",
+    "page-after-delete",
+    "after-delete-lifecycle",
+    "stale-restore",
+    "stale-delete",
+    "stale-delete-query"
+  ],
+  "producer": "TestProfileRepairInputBinaryRestorePaginationDeleteAndSQLiteReopen",
+  "schema_fingerprint": "sha256:d52e035864bb0c552f618cf6a44ad10ecf9d175604fd9b46ed6c695c961241ad",
+  "scope": "Core SQLite and binary editing-input transactions; no network or Android VPN evidence"
+}

@@ -19,8 +19,9 @@ type runtimeConfigSnapshot struct {
 	// liveObservations is telemetry captured at query linearization. The
 	// StateVersion below names durable Core configuration/evidence only; it does
 	// not claim content-addressed identity for this process-local realtime view.
-	liveObservations []model.RuntimeObservation
-	stateVersion     model.StateVersion
+	liveObservations      []model.RuntimeObservation
+	stateVersion          model.StateVersion
+	configurationRevision string
 	// The snapshot still freezes all currently retained records when saturated;
 	// this flag prevents callers from mislabeling that window as full history.
 	observationRetentionSaturated bool
@@ -80,6 +81,10 @@ func captureRuntimeConfigSnapshotAtLocked(
 	if !ok {
 		return runtimeConfigSnapshot{}, fmt.Errorf("%w: profile %q", ErrProfileNotFound, profileID)
 	}
+	configurationRevision, err := profileConfigurationRevision(sourceState, profileID, store.version.Lineage)
+	if err != nil {
+		return runtimeConfigSnapshot{}, err
+	}
 	return runtimeConfigSnapshot{
 		profileID: profileID,
 		state:     runtimeConfigStateSnapshotLocked(sourceState, profileID, stored),
@@ -87,7 +92,8 @@ func captureRuntimeConfigSnapshotAtLocked(
 			store.liveObservations[profileID],
 			now.Unix(),
 		),
-		stateVersion: store.versionLocked(),
+		stateVersion:          store.versionLocked(),
+		configurationRevision: configurationRevision,
 		observationRetentionSaturated: len(sourceState.Observations[profileID]) >= maxObservations ||
 			len(store.liveObservations[profileID]) >= maxLiveRuntimeObservations,
 	}, nil
@@ -104,6 +110,8 @@ func projectRuntimeConfigSnapshot(
 	stateVersion := snapshot.stateVersion
 	snapshotStore := &stateStore{state: snapshot.state, version: stateVersion}
 	stored := snapshotStore.state.Profiles[profileID]
+	stored.Profile = projectProfileReadModel(stored.Profile, stored.Content)
+	snapshotStore.state.Profiles[profileID] = stored
 	paths := availablePaths(stored.Profile)
 	policy := runtimePolicyForProfile(snapshotStore, profileID, paths)
 	routingPolicy := routingPolicyForProfile(snapshotStore, profileID, stored.Profile, policy)
@@ -128,20 +136,21 @@ func projectRuntimeConfigSnapshot(
 	observations := limitRuntimeObservations(filteredObservations, req.MaxObservations)
 	samples := limitMetricSamples(filteredSamples, req.MaxMetricSamples)
 	return &model.RuntimeConfig{
-		ProfileID:          profileID,
-		StateVersion:       stateVersion,
-		Profile:            stored.Profile,
-		RuntimePolicy:      cloneRuntimePolicy(policy),
-		RoutingPolicy:      routingPolicy,
-		RuleOverlays:       overlays,
-		DecisionCache:      caches,
-		Observations:       observations,
-		ObservationTotal:   len(filteredObservations),
-		MetricSamples:      samples,
-		MetricSampleTotal:  len(filteredSamples),
-		ChangeHistory:      runtimeChangesForProfile(snapshotStore, profileID, req.MaxChangeHistory),
-		ChangeHistoryTotal: len(snapshotStore.state.RuntimeChanges[profileID]),
-		AvailablePaths:     append([]model.PathRef(nil), paths...),
+		ProfileID:             profileID,
+		StateVersion:          stateVersion,
+		ConfigurationRevision: snapshot.configurationRevision,
+		Profile:               stored.Profile,
+		RuntimePolicy:         cloneRuntimePolicy(policy),
+		RoutingPolicy:         routingPolicy,
+		RuleOverlays:          overlays,
+		DecisionCache:         caches,
+		Observations:          observations,
+		ObservationTotal:      len(filteredObservations),
+		MetricSamples:         samples,
+		MetricSampleTotal:     len(filteredSamples),
+		ChangeHistory:         runtimeChangesForProfile(snapshotStore, profileID, req.MaxChangeHistory),
+		ChangeHistoryTotal:    len(snapshotStore.state.RuntimeChanges[profileID]),
+		AvailablePaths:        append([]model.PathRef(nil), paths...),
 	}
 }
 
@@ -160,6 +169,7 @@ func cloneLiveRuntimeObservations(
 		observation := entry.observation
 		observation.Chain = append([]string(nil), observation.Chain...)
 		observation.Provenance = cloneRuntimeEvidenceProvenance(observation.Provenance)
+		observation.Transfer = model.CloneRuntimeTransferObservation(observation.Transfer)
 		cloned = append(cloned, observation)
 	}
 	sortRuntimeObservations(cloned)
@@ -206,6 +216,9 @@ func runtimeConfigStateSnapshotLocked(state stateFile, profileID string, stored 
 	}
 	snapshot.RoutingPolicyAuthority = state.RoutingPolicyAuthority
 	snapshot.RuleOverlays[profileID] = cloneStateRuleOverlays(state.RuleOverlays[profileID])
+	if scope, exists := state.AppVpnScopes[profileID]; exists {
+		snapshot.AppVpnScopes[profileID] = scope.Clone()
+	}
 	snapshot.DecisionCache[profileID] = cloneStateSlice(state.DecisionCache[profileID])
 	snapshot.Observations[profileID] = cloneRuntimeObservations(state.Observations[profileID])
 	snapshot.MetricSamples[profileID] = cloneMetricSamples(state.MetricSamples[profileID])

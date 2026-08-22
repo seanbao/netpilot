@@ -1,0 +1,112 @@
+{
+  "id": "ec72f5a3-b502-45f6-97d5-e40f8af1b7c4",
+  "profile_id": "profile_5b7ed4c19a9381f55815c10dc65942a2",
+  "state": "closed",
+  "network": "tcp",
+  "host": "download.example",
+  "destination": "198.51.100.10:443",
+  "rule": "Domain",
+  "outbound": "DIRECT",
+  "chain": [
+    "DIRECT"
+  ],
+  "upload_bytes": 1695,
+  "download_bytes": 1085061,
+  "created_at": 1790072666,
+  "observed_at": 1790072674,
+  "closed_at": 1790072674,
+  "transfer": {
+    "native_owner_epoch": "rm1:cccccccccccccccccccccccccccccccc:1",
+    "attempt_id": "fbfddc3cdef3fe5fcad4bbb21db6a774:13",
+    "windows": [
+      {
+        "sequence": 1,
+        "started_unix_ns": 1790072666682823690,
+        "observed_unix_ns": 1790072667932316990,
+        "elapsed_ns": 1249493299,
+        "upload_start_bytes": 0,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 0,
+        "download_end_bytes": 166325,
+        "terminal": false
+      },
+      {
+        "sequence": 2,
+        "started_unix_ns": 1790072667932316990,
+        "observed_unix_ns": 1790072669182149970,
+        "elapsed_ns": 1249832986,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 166325,
+        "download_end_bytes": 330385,
+        "terminal": false
+      },
+      {
+        "sequence": 3,
+        "started_unix_ns": 1790072669182149970,
+        "observed_unix_ns": 1790072670182414824,
+        "elapsed_ns": 1000264850,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 330385,
+        "download_end_bytes": 461633,
+        "terminal": false
+      },
+      {
+        "sequence": 4,
+        "started_unix_ns": 1790072670182414824,
+        "observed_unix_ns": 1790072671182992393,
+        "elapsed_ns": 1000577568,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 461633,
+        "download_end_bytes": 592881,
+        "terminal": false
+      },
+      {
+        "sequence": 5,
+        "started_unix_ns": 1790072671182992393,
+        "observed_unix_ns": 1790072672432923273,
+        "elapsed_ns": 1249930880,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 592881,
+        "download_end_bytes": 756941,
+        "terminal": false
+      },
+      {
+        "sequence": 6,
+        "started_unix_ns": 1790072672432923273,
+        "observed_unix_ns": 1790072673433096782,
+        "elapsed_ns": 1000173532,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 756941,
+        "download_end_bytes": 888189,
+        "terminal": false
+      },
+      {
+        "sequence": 7,
+        "started_unix_ns": 1790072673433096782,
+        "observed_unix_ns": 1790072674682840527,
+        "elapsed_ns": 1249743720,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 888189,
+        "download_end_bytes": 1052249,
+        "terminal": false
+      },
+      {
+        "sequence": 8,
+        "started_unix_ns": 1790072674682840527,
+        "observed_unix_ns": 1790072674849923711,
+        "elapsed_ns": 167083216,
+        "upload_start_bytes": 1695,
+        "upload_end_bytes": 1695,
+        "download_start_bytes": 1052249,
+        "download_end_bytes": 1085061,
+        "terminal": true
+      }
+    ]
+  }
+}

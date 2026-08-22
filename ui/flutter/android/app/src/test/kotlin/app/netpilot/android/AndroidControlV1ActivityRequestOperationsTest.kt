@@ -3,12 +3,15 @@ package app.netpilot.android
 import app.netpilot.contract.v1.ActivityRequestRef as ContractActivityRequestRef
 import app.netpilot.contract.v1.BeginEnsureNotificationPermissionRequest
 import app.netpilot.contract.v1.BeginOpenSettingsRequest
+import app.netpilot.contract.v1.BeginPickProfileFileRequest
 import app.netpilot.contract.v1.EnsureNotificationPermissionRequest
 import app.netpilot.contract.v1.EnsureNotificationPermissionResponse
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.OpenSettingsRequest
 import app.netpilot.contract.v1.OpenSettingsResponse
 import app.netpilot.contract.v1.Operation
+import app.netpilot.contract.v1.PickProfileFileRequest
+import app.netpilot.contract.v1.PickProfileFileResponse
 import app.netpilot.contract.v1.QueryActivityRequest
 import app.netpilot.contract.v1.SettingsDestination
 import org.junit.Assert.assertEquals
@@ -133,6 +136,63 @@ class AndroidControlV1ActivityRequestOperationsTest {
         )
         assertEquals(ErrorCode.ERROR_CODE_UNAVAILABLE, failed.receipt.terminalError.code)
         assertEquals("ACTIVITY_LAUNCH_FAILED", failed.receipt.terminalError.metadataMap["broker_code"])
+    }
+
+    @Test
+    fun `OP211 maps typed file failures to safe platform host terminal errors`() {
+        val ref = ref(
+            AndroidActivityRequestPayload.PickProfileFile,
+            AndroidActivityRequestOperation.PickProfileFile,
+            2111,
+        )
+        val port = RecordingBrokerPort()
+        val operations = AndroidTypedControlV1ActivityRequestOperations(port)
+        val begin = PickProfileFileRequest.newBuilder()
+            .setBegin(BeginPickProfileFileRequest.newBuilder().setRef(ref))
+            .build()
+        val query = PickProfileFileRequest.newBuilder()
+            .setQuery(QueryActivityRequest.newBuilder().setRef(ref))
+            .build()
+        val failures = listOf(
+            AndroidActivityRequestFailure(
+                code = "PROFILE_FILE_TOO_LARGE",
+                message = "selected profile file exceeds 4194304 byte transfer limit",
+                retryable = false,
+            ) to ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            AndroidActivityRequestFailure(
+                code = "PROFILE_FILE_SOURCE_INVALID",
+                message = "selected profile file is invalid",
+                retryable = false,
+            ) to ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            AndroidActivityRequestFailure(
+                code = "PROFILE_FILE_READ_FAILED",
+                message = "profile file document read failed",
+                retryable = true,
+            ) to ErrorCode.ERROR_CODE_UNAVAILABLE,
+        )
+        failures.forEach { (failure, code) ->
+            val receipt = failed(ref).copy(terminalFailure = failure)
+            port.nextBegin = AndroidActivityRequestBeginResult.Accepted(receipt)
+            port.nextQuery = AndroidActivityRequestQueryResult.Found(receipt)
+
+            val response = operations.pickProfileFile(begin)
+            val replayed = operations.pickProfileFile(query)
+            assertEquals(response, replayed)
+            assertEquals(PickProfileFileResponse.OutcomeCase.OUTCOME_NOT_SET, response.outcomeCase)
+            assertEquals(
+                app.netpilot.contract.v1.ActivityRequestState.ACTIVITY_REQUEST_STATE_FAILED,
+                response.receipt.state,
+            )
+            assertEquals(ref, response.receipt.ref)
+            val error = response.receipt.terminalError
+            assertEquals(code, error.code)
+            assertEquals(app.netpilot.contract.v1.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST, error.origin)
+            assertEquals(failure.message, error.message)
+            assertEquals(failure.retryable, error.retryable)
+            assertEquals(mapOf("broker_code" to failure.code), error.metadataMap)
+            assertTrue(error.fieldViolationsList.isEmpty())
+            assertFalse(error.message.contains("private-provider-detail"))
+        }
     }
 
     @Test
@@ -730,6 +790,7 @@ class AndroidControlV1ActivityRequestOperationsTest {
                 Operation.OPERATION_ENSURE_NOTIFICATION_PERMISSION ->
                     AndroidActivityRequestOperation.EnsureNotificationPermission
                 Operation.OPERATION_OPEN_APP_SETTINGS -> AndroidActivityRequestOperation.OpenPlatformSettings
+                Operation.OPERATION_PICK_PROFILE_FILE -> AndroidActivityRequestOperation.PickProfileFile
                 else -> error("test ref operation is not supported")
             },
             payloadFingerprint = payloadFingerprint,

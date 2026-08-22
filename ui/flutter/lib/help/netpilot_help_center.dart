@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../design/connection_controls.dart';
 
 const netPilotHelpCenterSemanticsIdentifier = 'netpilot.help.center';
 const netPilotHelpCenterCloseSemanticsIdentifier = 'netpilot.help.close';
@@ -26,13 +27,16 @@ Future<void> showNetPilotHelpCenter(
   BuildContext context, {
   NetPilotHelpTopic initialTopic = NetPilotHelpTopic.gettingStarted,
 }) {
+  final controls = ConnectionControlsScope.maybeOf(context);
   return showModalBottomSheet<void>(
     context: context,
     barrierLabel: context.t.closeHelp,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (sheetContext) => NetPilotHelpCenterSheet(
-      initialTopic: initialTopic,
+    builder: (sheetContext) => connectionAwareBottomSheet(
+      sheetContext,
+      controlsBuilder: controls,
+      child: NetPilotHelpCenterSheet(initialTopic: initialTopic),
     ),
   );
 }

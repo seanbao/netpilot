@@ -28,9 +28,26 @@ void main() {
     ]);
   });
 
+  test('restored drafts exceeding the candidate limit require editing', () {
+    final paths = List.generate(runtimePolicyPathLimit + 1,
+        (i) => PathRefView(type: 'node', name: 'Node-$i'));
+    final result = buildRuleOverlayDraft(
+      kind: 'MATCH',
+      value: '',
+      pathMode: ruleOverlayCandidatePathMode,
+      strategy: 'balanced',
+      cacheTtlSeconds: 60,
+      candidatePathKeys: paths.map((p) => p.key),
+      fixedPathKey: null,
+      availablePaths: paths,
+    );
+    expect(result.error, RuleOverlayEditorError.pathLimit);
+  });
+
   test('builds fixed-path draft and preserves existing rule identity', () {
     final result = buildRuleOverlayDraft(
       id: 'rule_1',
+      name: 'Pinned download',
       enabled: false,
       kind: 'DOMAIN',
       value: 'blocked.example.com',
@@ -45,6 +62,7 @@ void main() {
     expect(result.isValid, isTrue);
     final draft = result.draft!;
     expect(draft.id, 'rule_1');
+    expect(draft.name, 'Pinned download');
     expect(draft.enabled, isFalse);
     expect(draft.candidatePaths, isEmpty);
     expect(draft.fixedPath?.key, 'direct:');

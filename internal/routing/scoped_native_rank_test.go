@@ -1,0 +1,202 @@
+package routing
+
+import (
+	"reflect"
+	"testing"
+)
+
+func scopedNativeRankFixture(t *testing.T) (*ScopedNativeRanker, ScopedNativeRankInput) {
+	t.Helper()
+	graph, behavior := rankFixture(t, "latency_first", 491)
+	ranker, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, behavior,
+		[]ScopedNativeRankCandidate{{Identity: "actual-A/duplicate-name-instance-1", Direction: "proxy"}, {Identity: "actual-B/duplicate-name-instance-2", Direction: "proxy"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ranker, ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_001_000,
+		Network: rankNetwork(t, graph, behavior), MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "example.com"}}
+}
+
+func TestScopedNativeRankColdKeepsActualOriginalCandidate(t *testing.T) {
+	ranker, input := scopedNativeRankFixture(t)
+	input.ColdOriginalIdentity = "actual-B/duplicate-name-instance-2"
+	first, err := ranker.Rank(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ranker.Rank(input)
+	if err != nil || !reflect.DeepEqual(first, second) || first.OrderedCandidateIdentities[0] != input.ColdOriginalIdentity ||
+		first.Plan.ReasonCode != RoutePlanReasonOriginalPreferred || first.Plan.ValidUntilUnixMS != input.ValidUntilUnixMS || first.Plan.Secondary != nil {
+		t.Fatal("cold native preference, fixed deadline or single Rank changed", err, first)
+	}
+	if first.Plan.Primary.Name == input.ColdOriginalIdentity || first.Plan.ConfidenceBPS != 0 {
+		t.Fatal("projection is not a native name or target success assertion")
+	}
+	first.OrderedCandidateIdentities[0] = "caller-edit"
+	if third, err := ranker.Rank(input); err != nil || third.OrderedCandidateIdentities[0] != input.ColdOriginalIdentity {
+		t.Fatal("returned candidate IDs alias private projection", err)
+	}
+}
+
+func TestScopedNativeRankCanonicalPreviousHysteresisAndFullFence(t *testing.T) {
+	graph, behavior := rankFixture(t, "sticky", 492)
+	candidates := []ScopedNativeRankCandidate{{Identity: "qualified:first", Direction: "proxy"}, {Identity: "qualified:second", Direction: "proxy"}}
+	ranker, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, behavior, candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ScopedNativeRankInput{NowUnixMS: 1000000, ValidUntilUnixMS: 1001000, Network: rankNetwork(t, graph, behavior), MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "exact.example"},
+		HealthObservedAtUnixMS: 999999, HealthValidUntilUnixMS: 1000500}
+	a, b := healthyPath(9900, 20, 25, 1000000), healthyPath(9000, 40, 45, 1000000)
+	a.ContextID, b.ContextID = input.Network.OpaqueID, input.Network.OpaqueID
+	a.LastObservedUnixMS, b.LastObservedUnixMS = 999999, 999999
+	input.Health = []ScopedNativeRankHealth{{Identity: candidates[0].Identity, Health: a}, {Identity: candidates[1].Identity, Health: b}}
+	first, err := ranker.Rank(input)
+	if err != nil || first.OrderedCandidateIdentities[0] != candidates[0].Identity {
+		t.Fatal(first, err)
+	}
+	a, b = healthyPath(9000, 50, 55, 1000000), healthyPath(9100, 48, 53, 1000000)
+	a.ContextID, b.ContextID = input.Network.OpaqueID, input.Network.OpaqueID
+	a.LastObservedUnixMS, b.LastObservedUnixMS = 999999, 999999
+	input.Health = []ScopedNativeRankHealth{{Identity: candidates[0].Identity, Health: a}, {Identity: candidates[1].Identity, Health: b}}
+	without, err := ranker.Rank(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.PreviousRoutePlan = &first.Plan
+	retained, err := ranker.Rank(input)
+	if err != nil || retained.OrderedCandidateIdentities[0] != candidates[0].Identity || retained.Plan.ReasonCode != RoutePlanReasonPreviousHysteresis {
+		t.Fatal("canonical actual history absent", retained, err)
+	}
+	if without.OrderedCandidateIdentities[0] == retained.OrderedCandidateIdentities[0] {
+		t.Fatal("fixture did not distinguish real hysteresis from stable same-input ordering")
+	}
+	for _, name := range []string{"target", "network", "policy", "graph", "expired"} {
+		t.Run(name, func(t *testing.T) {
+			prior := first.Plan
+			switch name {
+			case "target":
+				prior.MatchKey.Value = "other.example"
+			case "network":
+				prior.NetworkContextID = "foreign-network"
+			case "policy":
+				prior.PolicySHA256 = "sha256:" + string(make([]byte, 64))
+			case "graph":
+				prior.GraphGeneration++
+			case "expired":
+				prior.ValidUntilUnixMS = input.NowUnixMS
+			}
+			copy := input
+			copy.PreviousRoutePlan = &prior
+			actual, err := ranker.Rank(copy)
+			if err != nil || !reflect.DeepEqual(actual, without) {
+				t.Fatal("unbound historical DTO influenced canonical result", name, actual, without, err)
+			}
+		})
+	}
+	input.Health[0].Health.State = PathHealthUnhealthy
+	failed, err := ranker.Rank(input)
+	if err != nil || failed.OrderedCandidateIdentities[0] == candidates[0].Identity {
+		t.Fatal("previous bypassed actual hard health filter", failed, err)
+	}
+}
+
+func TestScopedNativeRankOrdinaryPreviousCannotCoverQualifiedTransferLane(t *testing.T) {
+	ranker, input := scopedNativeRankFixture(t)
+	a, b := healthyPath(9500, 10, 12, 1000000), healthyPath(9500, 20, 22, 1000000)
+	a.ContextID, b.ContextID = input.Network.OpaqueID, input.Network.OpaqueID
+	a.LastObservedUnixMS, b.LastObservedUnixMS = input.NowUnixMS-1, input.NowUnixMS-1
+	input.HealthObservedAtUnixMS, input.HealthValidUntilUnixMS = input.NowUnixMS-1, input.NowUnixMS+500
+	input.Health = []ScopedNativeRankHealth{{Identity: "actual-A/duplicate-name-instance-1", Health: a}, {Identity: "actual-B/duplicate-name-instance-2", Health: b}}
+	ordinary, err := ranker.Rank(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.PreviousRoutePlan = &ordinary.Plan
+	baseline, candidate := ranker.paths[input.Health[1].Identity], ranker.paths[input.Health[0].Identity]
+	for _, lane := range []string{"collect", "trial", "compare"} {
+		t.Run(lane, func(t *testing.T) {
+			current := input
+			switch lane {
+			case "collect":
+				current.TransferCollectionPreference = &TransferCollectionPreference{MatchKey: current.MatchKey, Baseline: baseline, ValidUntilUnixMS: current.NowUnixMS + 400}
+			case "trial":
+				current.TransferTrialPreference = &TransferTrialPreference{MatchKey: current.MatchKey, Baseline: baseline, Candidate: candidate, ValidUntilUnixMS: current.NowUnixMS + 400}
+			case "compare":
+				current.TransferComparison = &TargetTransferComparison{MatchKey: current.MatchKey, Baseline: candidate, Candidate: baseline, BaselineUpperBPS: 1000000, CandidateLowerBPS: 4000000, BaselineSamples: 3, CandidateSamples: 3, ObservedAtUnixMS: current.NowUnixMS - 1, ValidUntilUnixMS: current.NowUnixMS + 400, RequestedDestinationRelation: TransferSameRequestedDestination}
+			}
+			with, err := ranker.Rank(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current.PreviousRoutePlan = nil
+			without, err := ranker.Rank(current)
+			if err != nil || !reflect.DeepEqual(with, without) || with.OrderedCandidateIdentities[0] != input.Health[1].Identity {
+				t.Fatal("ordinary adopted history displaced a qualified transfer decision", lane, with, without, err)
+			}
+		})
+	}
+}
+
+func TestScopedNativeRankUsesExistingHealthPipelineWithExactBranchIdentity(t *testing.T) {
+	ranker, input := scopedNativeRankFixture(t)
+	input.HealthObservedAtUnixMS = input.NowUnixMS - 1
+	input.HealthValidUntilUnixMS = input.NowUnixMS + 500
+	a := healthyPath(9500, 100, 120, 1_000_000)
+	b := healthyPath(9500, 10, 12, 1_000_000)
+	a.ContextID, b.ContextID = input.Network.OpaqueID, input.Network.OpaqueID
+	a.LastObservedUnixMS, b.LastObservedUnixMS = input.NowUnixMS-1, input.NowUnixMS-1
+	input.Health = []ScopedNativeRankHealth{{Identity: "actual-A/duplicate-name-instance-1", Health: a}, {Identity: "actual-B/duplicate-name-instance-2", Health: b}}
+	result, err := ranker.Rank(input)
+	if err != nil || result.OrderedCandidateIdentities[0] != input.Health[1].Identity || result.Plan.ValidUntilUnixMS != input.HealthValidUntilUnixMS {
+		t.Fatal("native IDs bypassed the existing latency/evidence/deadline pipeline", err, result)
+	}
+	input.Health[1].Health.State = PathHealthUnhealthy
+	result, err = ranker.Rank(input)
+	if err != nil || len(result.OrderedCandidateIdentities) != 1 || result.OrderedCandidateIdentities[0] != input.Health[0].Identity {
+		t.Fatal("hard health filter bypassed", err, result)
+	}
+}
+
+func TestScopedNativeRankRejectsForeignOrAmbiguousProjection(t *testing.T) {
+	ranker, original := scopedNativeRankFixture(t)
+	for _, name := range []string{"foreign-health-id", "foreign-health-context", "supplied-bound-path", "duplicate-health", "cold-with-health", "unknown-original", "expired", "profile-changed", "invalid-time"} {
+		t.Run(name, func(t *testing.T) {
+			input := original
+			health := healthyPath(9500, 10, 12, 1_000_000)
+			health.ContextID, health.LastObservedUnixMS = input.Network.OpaqueID, input.NowUnixMS-1
+			input.Health = []ScopedNativeRankHealth{{Identity: "actual-A/duplicate-name-instance-1", Health: health}}
+			switch name {
+			case "foreign-health-id":
+				input.Health[0].Identity = "global-node-name"
+			case "foreign-health-context":
+				input.Health[0].Health.ContextID = "old-network"
+			case "supplied-bound-path":
+				input.Health[0].Health.Path = ranker.paths[input.Health[0].Identity]
+			case "duplicate-health":
+				input.Health = append(input.Health, input.Health[0])
+			case "cold-with-health":
+				input.ColdOriginalIdentity = input.Health[0].Identity
+			case "unknown-original":
+				input.Health = nil
+				input.ColdOriginalIdentity = "not-admitted"
+			case "expired":
+				input.ValidUntilUnixMS = input.NowUnixMS
+			case "profile-changed":
+				input.Network.ProfileContentSHA256 = "sha256:" + string(make([]byte, 64))
+			case "invalid-time":
+				input.NowUnixMS = 0
+			}
+			if _, err := ranker.Rank(input); err == nil {
+				t.Fatal("invalid scoped projection/evidence accepted")
+			}
+		})
+	}
+	graph, behavior := rankFixture(t, "balanced", 492)
+	for _, candidates := range [][]ScopedNativeRankCandidate{nil, {{Identity: "same", Direction: "proxy"}, {Identity: "same", Direction: "proxy"}},
+		{{Identity: "direct-A", Direction: "direct"}, {Identity: "direct-B", Direction: "direct"}}, {{Identity: "A", Direction: "unknown"}}, {{Identity: " A ", Direction: "proxy"}}} {
+		if _, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, behavior, candidates); err == nil {
+			t.Fatal("ambiguous or incomplete candidate projection accepted", candidates)
+		}
+	}
+}

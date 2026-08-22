@@ -183,7 +183,7 @@ void main() {
     expect(action.canRunSecondaryAction, isTrue);
     expect(
       action.secondaryButtonKind,
-      TunnelSecondaryButtonKind.recheckStatus,
+      TunnelSecondaryButtonKind.stopRecovery,
     );
 
     action = actionState(TunnelLifecycleStateView.failed, busy: true);
@@ -294,24 +294,25 @@ TunnelActionState actionState(
           state == TunnelLifecycleStateView.running ||
           state == TunnelLifecycleStateView.stopping);
   return TunnelActionState(
-    state: state,
-    session: corruptSession
-        ? TunnelSessionIdentityView.corrupt(
-            CorruptTunnelSnapshotView(
-              sha256: List.filled(64, 'c').join(),
-              sizeBytes: 128,
-            ),
-          )
-        : useSession
-            ? TunnelSessionIdentityView.session(
-                TunnelSessionCursorView(
-                  opaqueId: 'session-1',
-                  generation: 1,
-                  revision: 1,
-                  updatedAt: 1,
+    status: tunnelStatusFixture(
+        state: state,
+        sessionIdentity: corruptSession
+            ? TunnelSessionIdentityView.corrupt(
+                CorruptTunnelSnapshotView(
+                  sha256: List.filled(64, 'c').join(),
+                  sizeBytes: 128,
                 ),
               )
-            : const TunnelSessionIdentityView.absent(),
+            : useSession
+                ? TunnelSessionIdentityView.session(
+                    TunnelSessionCursorView(
+                      opaqueId: 'session-1',
+                      generation: 1,
+                      revision: 1,
+                      updatedAt: 1,
+                    ),
+                  )
+                : const TunnelSessionIdentityView.absent()),
     hasProfile: hasProfile,
     busy: busy,
     stopInProgress: stopInProgress,

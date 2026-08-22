@@ -12,6 +12,333 @@ import 'support/tunnel_status_fixtures.dart';
 final _unchangedPollStatusOwner = TunnelStatusView.stopped();
 
 void main() {
+  test('accepted sync clears owned warning without replacing business fields',
+      () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final businessError = UiMessage.text('actual operation failure');
+    final businessNotice = UiMessage.text('actual operation notice');
+
+    await fixture.sync(publish: (update) {
+      fixture.status = update.status;
+      // Business publication can legitimately change these fields while
+      // retaining the read warning captured by this sync intent.
+      fixture.operation = UiOperationState(
+        busy: true,
+        busyPhase: 'business_operation',
+        error: businessError,
+        notice: businessNotice,
+        tunnelReadWarning: warning,
+      );
+    });
+
+    expect(fixture.operation.tunnelReadWarning, isNull);
+    expect(fixture.operation.busy, isTrue);
+    expect(fixture.operation.busyPhase, 'business_operation');
+    expect(fixture.operation.error, same(businessError));
+    expect(fixture.operation.notice, same(businessNotice));
+  });
+
+  for (final preserveGeneration in [true, false]) {
+    test(
+        'sync cannot clear newer warning object (same generation: '
+        '$preserveGeneration)', () async {
+      final fixture = _OwnedReadWarningFixture();
+      await fixture.seedWarning();
+      final capturedWarning = fixture.operation.tunnelReadWarning!;
+      final response = Completer<TunnelStatusView>();
+      var clears = 0;
+      final pending = fixture.sync(
+        fetch: () => response.future,
+        applyOperation: (_) => clears++,
+      );
+      await Future<void>.delayed(Duration.zero);
+      final newerWarning = TunnelStatusReadWarning(
+        generation: preserveGeneration ? capturedWarning.generation : 999,
+      );
+      fixture.operation = fixture.operation.withTunnelReadWarning(newerWarning);
+      response.complete(tunnelStatusFixture());
+      await pending;
+
+      expect(fixture.operation.tunnelReadWarning, same(newerWarning));
+      expect(clears, 0);
+    });
+  }
+
+  test('late sync cannot clear warning after a newer status owner', () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final response = Completer<TunnelStatusView>();
+    var publications = 0;
+    var clears = 0;
+    final pending = fixture.sync(
+      fetch: () => response.future,
+      publish: (_) => publications++,
+      applyOperation: (_) => clears++,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final newerStatus = tunnelStatusFixture(observedAt: 2);
+    fixture.status = newerStatus;
+    response.complete(tunnelStatusFixture());
+    await pending;
+
+    expect(fixture.status, same(newerStatus));
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    expect(publications, 0);
+    expect(clears, 0);
+  });
+
+  test('sync superseded during publication cannot clear captured warning',
+      () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final newerResponse = Completer<TunnelStatusView>();
+    late Future<void> newerSync;
+    var staleClears = 0;
+
+    await fixture.sync(
+      publish: (update) {
+        fixture.status = update.status;
+        newerSync = fixture.coordinator.sync(
+          fetchStatus: () => newerResponse.future,
+          isActive: () => true,
+          currentStatus: () => fixture.status,
+          currentOperation: () => fixture.operation,
+          applyStatusUpdate: (next) => fixture.status = next.status,
+          applyOperation: (value) => fixture.operation = value,
+          ensureFreshAfterActive: true,
+        );
+      },
+      applyOperation: (_) => staleClears++,
+    );
+
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    expect(staleClears, 0);
+    newerResponse.completeError(StateError('fixture newer read failure'));
+    await newerSync;
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    await fixture.sync();
+    expect(fixture.operation.tunnelReadWarning, isNull);
+  });
+
+  test('sync publication failure preserves warning and exact callback error',
+      () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final lastCoherent = fixture.status;
+    final failure = StateError('fixture status publication failure');
+
+    await expectLater(
+      fixture.sync(publish: (_) => throw failure),
+      throwsA(same(failure)),
+    );
+
+    expect(fixture.status, same(lastCoherent));
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    expect(fixture.coordinator.authorityState, TunnelAuthoritySyncState.ready);
+    expect(fixture.coordinator.inProgress, isFalse);
+    await fixture.sync();
+    expect(fixture.operation.tunnelReadWarning, isNull);
+  });
+
+  test('warning publication failure remains retryable with its exact owner',
+      () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final failure = StateError('fixture operation publication failure');
+
+    await expectLater(
+      fixture.sync(applyOperation: (_) => throw failure),
+      throwsA(same(failure)),
+    );
+
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    expect(fixture.coordinator.authorityState, TunnelAuthoritySyncState.ready);
+    expect(fixture.coordinator.inProgress, isFalse);
+    await fixture.sync();
+    expect(fixture.operation.tunnelReadWarning, isNull);
+  });
+
+  test('failed established sync preserves coherent authority and warning',
+      () async {
+    final fixture = _OwnedReadWarningFixture();
+    await fixture.seedWarning();
+    final warning = fixture.operation.tunnelReadWarning;
+    final lastCoherent = fixture.status;
+    var publications = 0;
+    var clears = 0;
+
+    await fixture.sync(
+      fetch: () async => throw const FormatException('fixture read failure'),
+      publish: (_) => publications++,
+      applyOperation: (_) => clears++,
+    );
+
+    expect(fixture.status, same(lastCoherent));
+    expect(fixture.operation.tunnelReadWarning, same(warning));
+    expect(fixture.coordinator.authorityState, TunnelAuthoritySyncState.ready);
+    expect(publications, 0);
+    expect(clears, 0);
+  });
+
+  test('failed established sync marks retained status stale until exact reread',
+      () async {
+    final coordinator = TunnelStatusRefreshCoordinator();
+    var status = tunnelStatusFixture(state: TunnelLifecycleStateView.running);
+    final error = UiMessage.text('unrelated command failure');
+    final notice = UiMessage.text('unrelated command notice');
+    var operation = UiOperationState(
+        busy: true, busyPhase: 'business', error: error, notice: notice);
+    var reads = 0;
+    Future<void> sync(Future<TunnelStatusView> Function() fetch) =>
+        coordinator.sync(
+          fetchStatus: () {
+            reads++;
+            return fetch();
+          },
+          isActive: () => true,
+          currentStatus: () => status,
+          currentOperation: () => operation,
+          applyOperation: (value) => operation = value,
+          applyStatusUpdate: (update) => status = update.status,
+          ensureFreshAfterActive: true,
+        );
+    await sync(() async => status);
+    final owner = status;
+    await sync(() async => throw const FormatException('private read error'));
+    expect(reads, 2); // No implicit loop or new lifecycle command.
+    expect(status, same(owner));
+    expect(coordinator.hasAuthority, isTrue);
+    expect(operation.tunnelReadWarning, isNotNull);
+    expect(operation.tunnelReadWarning!.message.detail, isEmpty);
+    expect(operation.error, same(error));
+    expect(operation.notice, same(notice));
+    expect(operation.busyPhase, 'business');
+    expect(operation.busy, isTrue);
+    await sync(() async => owner);
+    expect(reads, 3);
+    expect(status, same(owner));
+    expect(operation.tunnelReadWarning, isNull);
+    expect(operation.error, same(error));
+    expect(operation.notice, same(notice));
+  });
+
+  test('late failed established sync cannot mark a newer status stale',
+      () async {
+    final coordinator = TunnelStatusRefreshCoordinator();
+    var status = tunnelStatusFixture(state: TunnelLifecycleStateView.running);
+    var operation = const UiOperationState.idle();
+    Future<void> sync(Future<TunnelStatusView> Function() fetch) =>
+        coordinator.sync(
+            fetchStatus: fetch,
+            isActive: () => true,
+            currentStatus: () => status,
+            currentOperation: () => operation,
+            applyOperation: (value) => operation = value,
+            applyStatusUpdate: (update) => status = update.status);
+    await sync(() async => status);
+    final response = Completer<TunnelStatusView>();
+    final pending = sync(() => response.future);
+    final successor = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.stopped, observedAt: 2);
+    status = successor;
+    response.completeError(const FormatException('old failed read'));
+    await pending;
+    expect(status, same(successor));
+    expect(operation.tunnelReadWarning, isNull);
+    expect(coordinator.hasAuthority, isTrue);
+  });
+
+  test('running read failure then fresh poll clears only its warning',
+      () async {
+    final coordinator = TunnelStatusRefreshCoordinator();
+    var status = tunnelStatusFixture(state: TunnelLifecycleStateView.running);
+    var operation = const UiOperationState.idle()
+        .showError(UiMessage.text('real business failure'));
+    final businessError = operation.error;
+    Future<void> poll(Future<TunnelStatusView> Function() fetch) =>
+        coordinator.poll(
+            lifecycleState: 'resumed',
+            fetchStatus: fetch,
+            isActive: () => true,
+            currentStatus: () => status,
+            currentOperation: () => operation,
+            applyStatusUpdate: (update) => status = update.status,
+            applyOperation: (value) => operation = value,
+            stopPolling: () =>
+                fail('read uncertainty is not terminal settlement'));
+    final oldStatus = status;
+    await poll(() async => throw const FormatException(
+        'untrusted private body must not be rendered'));
+    expect(status, same(oldStatus));
+    expect(status.lifecycle.state, TunnelLifecycleStateView.running);
+    expect(operation.error, same(businessError));
+    expect(operation.tunnelReadWarning, isNotNull);
+    expect(operation.tunnelReadWarning!.message.detail, isEmpty);
+    await poll(() async =>
+        tunnelStatusFixture(state: TunnelLifecycleStateView.running));
+    expect(operation.tunnelReadWarning, isNull);
+    expect(operation.error, same(businessError));
+  });
+
+  test('fresh warning cannot be cleared by an older poll owner', () async {
+    final coordinator = TunnelStatusRefreshCoordinator();
+    var status = tunnelStatusFixture(state: TunnelLifecycleStateView.running);
+    var operation = const UiOperationState.idle();
+    Future<void> poll(Future<TunnelStatusView> Function() fetch) =>
+        coordinator.poll(
+            lifecycleState: 'resumed',
+            fetchStatus: fetch,
+            isActive: () => true,
+            currentStatus: () => status,
+            currentOperation: () => operation,
+            applyStatusUpdate: (update) => status = update.status,
+            applyOperation: (value) => operation = value,
+            stopPolling: () => fail('must not stop'));
+    await poll(() async => throw StateError('first read'));
+    final response = Completer<TunnelStatusView>();
+    final pending = poll(() => response.future);
+    await Future<void>.delayed(Duration.zero);
+    const newer = TunnelStatusReadWarning(generation: 999);
+    operation = operation
+        .showError(UiMessage.text('new operation failure'))
+        .withTunnelReadWarning(newer);
+    final error = operation.error;
+    response
+        .complete(tunnelStatusFixture(state: TunnelLifecycleStateView.running));
+    await pending;
+    expect(operation.tunnelReadWarning, same(newer));
+    expect(operation.error, same(error));
+  });
+
+  test('busy Start read warning does not settle or resubmit the command',
+      () async {
+    final coordinator = TunnelStatusRefreshCoordinator();
+    var status = tunnelStatusFixture(state: TunnelLifecycleStateView.starting);
+    var operation =
+        const UiOperationState.idle().begin(busyPhase: tunnelStartBusyPhase);
+    var submissions = 1;
+    await coordinator.poll(
+        lifecycleState: 'resumed',
+        fetchStatus: () async => throw StateError('read only'),
+        isActive: () => true,
+        currentStatus: () => status,
+        currentOperation: () => operation,
+        applyStatusUpdate: (update) => status = update.status,
+        applyOperation: (value) => operation = value,
+        stopPolling: () => submissions++);
+    expect(operation.busy, isTrue);
+    expect(operation.busyPhase, tunnelStartBusyPhase);
+    expect(operation.error, isNull);
+    expect(operation.tunnelReadWarning, isNotNull);
+    expect(status.lifecycle.state, TunnelLifecycleStateView.starting);
+    expect(submissions, 1);
+  });
   test('sync applies fetched status and clears in-progress', () async {
     final coordinator = TunnelStatusRefreshCoordinator();
     final updates = <TunnelActionStateUpdate>[];
@@ -507,7 +834,7 @@ void main() {
     expect(currentStatus, same(newerStatus));
   });
 
-  test('poll maps failures to bridge error without ending owner leases',
+  test('poll publishes read warning without changing mutation outcome',
       () async {
     final coordinator = TunnelStatusRefreshCoordinator();
     UiOperationState? operation;
@@ -524,8 +851,10 @@ void main() {
       stopPolling: () => stopped = true,
     );
 
-    expect(operation?.error?.kind, UiMessageKind.bridgeError);
-    expect(operation?.error?.detail, contains('bridge failed'));
+    expect(operation?.error, isNull);
+    expect(operation?.tunnelReadWarning?.message.kind,
+        UiMessageKind.tunnelStatusReadWarning);
+    expect(operation?.tunnelReadWarning?.message.detail, isEmpty);
     expect(stopped, isFalse);
     expect(coordinator.inProgress, isFalse);
   });
@@ -588,7 +917,7 @@ void main() {
     expect(coordinator.inProgress, isFalse);
   });
 
-  test('malformed poll releases only a pending start busy lease', () async {
+  test('malformed poll must preserve a pending start busy lease', () async {
     final coordinator = TunnelStatusRefreshCoordinator();
     UiOperationState? operation;
     final currentOperation = const UiOperationState.idle().begin(
@@ -608,13 +937,10 @@ void main() {
       stopPolling: () => fail('malformed poll must remain recoverable'),
     );
 
-    expect(operation?.busy, isFalse);
-    expect(operation?.busyPhase, isEmpty);
-    expect(operation?.error?.kind, UiMessageKind.bridgeError);
-    expect(
-      operation?.error?.detail,
-      contains('applied artifact snapshot is inconsistent'),
-    );
+    expect(operation?.busy, isTrue);
+    expect(operation?.busyPhase, 'start_tunnel');
+    expect(operation?.error, isNull);
+    expect(operation?.tunnelReadWarning, isNotNull);
   });
 
   test('malformed poll does not release an unrelated mutation busy lease',
@@ -638,7 +964,8 @@ void main() {
 
     expect(operation?.busy, isTrue);
     expect(operation?.busyPhase, 'stop_tunnel');
-    expect(operation?.error?.kind, UiMessageKind.bridgeError);
+    expect(operation?.error, isNull);
+    expect(operation?.tunnelReadWarning, isNotNull);
   });
 
   test('poll ignores success and failure updates after deactivation', () async {
@@ -682,6 +1009,41 @@ void main() {
     expect(stopped, isFalse);
     expect(coordinator.inProgress, isFalse);
   });
+}
+
+final class _OwnedReadWarningFixture {
+  final coordinator = TunnelStatusRefreshCoordinator();
+  TunnelStatusView status = tunnelStatusFixture();
+  UiOperationState operation = const UiOperationState.idle();
+
+  Future<void> seedWarning() async {
+    await sync();
+    await coordinator.poll(
+      lifecycleState: 'resumed',
+      fetchStatus: () async => throw StateError('fixture poll read failure'),
+      isActive: () => true,
+      currentStatus: () => status,
+      currentOperation: () => operation,
+      applyStatusUpdate: (update) => status = update.status,
+      applyOperation: (value) => operation = value,
+      stopPolling: () => fail('read failure must not stop polling'),
+    );
+    expect(operation.tunnelReadWarning, isNotNull);
+  }
+
+  Future<void> sync({
+    TunnelStatusFetcher? fetch,
+    TunnelStatusUpdateApplier? publish,
+    OperationStateApplier? applyOperation,
+  }) =>
+      coordinator.sync(
+        fetchStatus: fetch ?? () async => tunnelStatusFixture(),
+        isActive: () => true,
+        currentStatus: () => status,
+        currentOperation: () => operation,
+        applyStatusUpdate: publish ?? (update) => status = update.status,
+        applyOperation: applyOperation ?? (value) => operation = value,
+      );
 }
 
 extension _FutureStatus on TunnelStatusView {

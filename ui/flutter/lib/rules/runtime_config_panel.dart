@@ -86,8 +86,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
     final t = context.t;
     final config = widget.config;
     final action = TunnelActionState(
-      state: widget.tunnelStatus.lifecycle.state,
-      session: widget.tunnelStatus.lifecycle.session,
+      status: widget.tunnelStatus,
       hasProfile: widget.profile != null,
       busy: widget.busy,
       stopInProgress: widget.stopInProgress,
@@ -120,28 +119,24 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
               const SizedBox(height: 12),
             ],
             if (widget.section == RuntimeConfigSection.rules) ...[
-              Text(
-                t.netpilotRules,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              _RulesEffectiveLayersDetails(
-                layers: runtimeOverview(
-                  config: config,
-                  smartRouting: widget.smartRouting,
-                ).layers,
-              ),
-              if (hasLearningData) ...[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: OutlinedButton.icon(
-                    onPressed: widget.busy ? null : widget.onClearCache,
-                    icon: const Icon(Icons.cleaning_services_outlined),
-                    label: Text(t.clearCache),
+              Row(children: [
+                Expanded(
+                    child: Text(t.netpilotRules,
+                        style: Theme.of(context).textTheme.titleMedium)),
+                const SizedBox(width: 8),
+                Semantics(
+                  identifier: runtimeRuleEditorSemanticsIdentifier,
+                  button: true,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.busy ? null : _createRule,
+                      icon: const Icon(Icons.add_road_outlined),
+                      label: Text(t.newRule),
+                    ),
                   ),
                 ),
-              ],
+              ]),
               const SizedBox(height: 12),
             ],
             if (widget.section == RuntimeConfigSection.combined) ...[
@@ -177,7 +172,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                           : Icon(startTunnelIcon(action)),
                       label: Text(startTunnelLabel(t, action)),
                     ),
-                  if (action.isPending || action.isError)
+                  if (action.hasCancelableStart || action.isError)
                     OutlinedButton.icon(
                       onPressed: action.canRunSecondaryAction
                           ? widget.onStopTunnel
@@ -210,7 +205,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                   ),
                 ],
                 const SizedBox(height: 8),
-                if (action.isPending || action.isError)
+                if (action.hasCancelableStart || action.isError)
                   TunnelAttentionPanel(
                     status: widget.tunnelStatus,
                     hostDiagnostics: widget.hostDiagnostics,
@@ -229,6 +224,14 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
               ],
             ],
             if (widget.section != RuntimeConfigSection.rules) ...[
+              RuntimePolicyPanel(
+                config: config,
+                smartRouting: widget.smartRouting,
+                busy: widget.busy,
+                onPolicyChanged: widget.onPolicyChanged,
+                onSmartRoutingChanged: widget.onSmartRoutingChanged,
+              ),
+              const SizedBox(height: 20),
               AdaptiveRoutingStatusCard(
                 runtimeConfig: config,
                 tunnelStatus: widget.tunnelStatus,
@@ -237,27 +240,16 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                 advanced: true,
                 onReviewMigration: widget.onReviewRoutingMigration,
               ),
-              const SizedBox(height: 12),
-              RuntimePolicyPanel(
-                config: config,
-                smartRouting: widget.smartRouting,
-                busy: widget.busy,
-                onPolicyChanged: widget.onPolicyChanged,
-                onSmartRoutingChanged: widget.onSmartRoutingChanged,
-              ),
             ],
             if (widget.section != RuntimeConfigSection.policy) ...[
               if (widget.section == RuntimeConfigSection.combined)
                 const Divider(height: 24),
               if (widget.section == RuntimeConfigSection.rules) ...[
                 if (config.ruleOverlays.isEmpty)
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: const Icon(Icons.rule_outlined),
-                      title: Text(t.noNetpilotRules),
-                      subtitle: Text(t.noNetpilotRulesBody),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(t.noNetpilotRulesBody,
+                        style: Theme.of(context).textTheme.bodyMedium),
                   )
                 else ...[
                   Text(
@@ -274,19 +266,6 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                       onDeleteRule: widget.onDeleteRule,
                     ),
                 ],
-                const SizedBox(height: 12),
-                Semantics(
-                  identifier: runtimeRuleEditorSemanticsIdentifier,
-                  button: true,
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.tonalIcon(
-                      onPressed: widget.busy ? null : _createRule,
-                      icon: const Icon(Icons.add_road_outlined),
-                      label: Text(t.newRule),
-                    ),
-                  ),
-                ),
               ],
               if (widget.section == RuntimeConfigSection.combined) ...[
                 Semantics(
@@ -314,41 +293,69 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
                     onDeleteRule: widget.onDeleteRule,
                   ),
               ],
-              if (config.decisionCache.isNotEmpty) ...[
-                const Divider(height: 24),
-                Text(
-                  t.decisionCache,
-                  style: Theme.of(context).textTheme.titleSmall,
+              if (widget.section == RuntimeConfigSection.rules)
+                _RulesEffectiveLayersDetails(
+                  layers: runtimeOverview(
+                    config: config,
+                    smartRouting: widget.smartRouting,
+                  ).layers,
+                  children: [
+                    if (hasLearningData)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton.icon(
+                          onPressed: widget.busy ? null : widget.onClearCache,
+                          icon: const Icon(Icons.cleaning_services_outlined),
+                          label: Text(t.clearCache),
+                        ),
+                      ),
+                    ..._learningRecords(context),
+                  ],
                 ),
-                for (final cache in config.decisionCache.take(5))
-                  DecisionCacheExplanation(
-                    cache: cache,
-                    busy: widget.busy,
-                    onClear: () => widget.onClearCacheEntry(cache),
-                  ),
-              ],
-              if (config.changeHistory.isNotEmpty) ...[
-                const Divider(height: 24),
-                RuntimeChangeHistoryPanel(
-                  changes: config.changeHistory,
-                  coverage: config.changeHistoryCoverage,
-                  ruleOverlays: config.ruleOverlays,
-                  decisionCache: config.decisionCache,
-                  busy: widget.busy,
-                  onPolicyChanged: widget.onPolicyChanged,
-                  onAddRule: widget.onAddRule,
-                  onEditRule: widget.onEditRule,
-                  onDeleteRule: widget.onDeleteRule,
-                  onClearCache: widget.onClearCache,
-                  onClearCacheEntry: widget.onClearCacheEntry,
-                  onRestoreDecisionCache: widget.onRestoreDecisionCache,
-                ),
-              ],
+              if (widget.section == RuntimeConfigSection.combined)
+                ..._learningRecords(context),
             ],
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _learningRecords(BuildContext context) {
+    final config = widget.config;
+    final t = context.t;
+    return [
+      if (config.decisionCache.isNotEmpty) ...[
+        const Divider(height: 24),
+        Text(
+          t.decisionCache,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        for (final cache in config.decisionCache.take(5))
+          DecisionCacheExplanation(
+            cache: cache,
+            busy: widget.busy,
+            onClear: () => widget.onClearCacheEntry(cache),
+          ),
+      ],
+      if (config.changeHistory.isNotEmpty) ...[
+        const Divider(height: 24),
+        RuntimeChangeHistoryPanel(
+          changes: config.changeHistory,
+          coverage: config.changeHistoryCoverage,
+          ruleOverlays: config.ruleOverlays,
+          decisionCache: config.decisionCache,
+          busy: widget.busy,
+          onPolicyChanged: widget.onPolicyChanged,
+          onAddRule: widget.onAddRule,
+          onEditRule: widget.onEditRule,
+          onDeleteRule: widget.onDeleteRule,
+          onClearCache: widget.onClearCache,
+          onClearCacheEntry: widget.onClearCacheEntry,
+          onRestoreDecisionCache: widget.onRestoreDecisionCache,
+        ),
+      ],
+    ];
   }
 
   void _createRule() {
@@ -357,16 +364,20 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
         kind: 'DOMAIN-SUFFIX',
         value: '',
         strategy: 'balanced',
-        candidatePaths: widget.config.availablePaths,
+        candidatePaths: widget.config.availablePaths
+            .take(runtimePolicyPathLimit)
+            .toList(growable: false),
       ),
     );
   }
 }
 
 class _RulesEffectiveLayersDetails extends StatelessWidget {
-  const _RulesEffectiveLayersDetails({required this.layers});
+  const _RulesEffectiveLayersDetails(
+      {required this.layers, required this.children});
 
   final List<EffectiveLayer> layers;
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
@@ -374,17 +385,15 @@ class _RulesEffectiveLayersDetails extends StatelessWidget {
     return Semantics(
       identifier: runtimeRulesEffectiveLayersSemanticsIdentifier,
       container: true,
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: ExpansionTile(
-          leading: const Icon(Icons.layers_outlined),
-          title: Text(t.effectiveLayers),
-          subtitle: Text(t.effectiveLayersBody),
-          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          children: [
-            EffectiveLayersPanel(layers: layers, showTitle: false),
-          ],
-        ),
+      child: ExpansionTile(
+        leading: const Icon(Icons.layers_outlined),
+        title: Text(t.effectiveLayers),
+        subtitle: Text(t.decisionCache),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [
+          EffectiveLayersPanel(layers: layers, showTitle: false),
+          ...children,
+        ],
       ),
     );
   }

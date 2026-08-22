@@ -6,7 +6,8 @@ package app.netpilot.contract.v1;
 /**
  * <pre>
  * Contains no Android Network handle, SSID/BSSID, carrier identity, interface
- * name, or DNS address. Core derives the opaque context identity.
+ * name, or DNS address. Core derives the opaque context identity; Host may
+ * additionally supply a trusted opaque proof of the actual stable underlay.
  * </pre>
  *
  * Protobuf type {@code netpilot.v1.RuntimeNetworkContextSnapshot}
@@ -17,6 +18,7 @@ public  final class RuntimeNetworkContextSnapshot extends
     // @@protoc_insertion_point(message_implements:netpilot.v1.RuntimeNetworkContextSnapshot)
     RuntimeNetworkContextSnapshotOrBuilder {
   private RuntimeNetworkContextSnapshot() {
+    stableUnderlaySha256_ = "";
   }
   public static final int ANDROID_NETWORK_GENERATION_FIELD_NUMBER = 1;
   private long androidNetworkGeneration_;
@@ -242,6 +244,78 @@ public  final class RuntimeNetworkContextSnapshot extends
     routeEpoch_ = 0L;
   }
 
+  public static final int STABLE_UNDERLAY_SHA256_FIELD_NUMBER = 9;
+  private java.lang.String stableUnderlaySha256_;
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @return The stableUnderlaySha256.
+   */
+  @java.lang.Override
+  public java.lang.String getStableUnderlaySha256() {
+    return stableUnderlaySha256_;
+  }
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @return The bytes for stableUnderlaySha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getStableUnderlaySha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(stableUnderlaySha256_);
+  }
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @param value The stableUnderlaySha256 to set.
+   */
+  private void setStableUnderlaySha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    stableUnderlaySha256_ = value;
+  }
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   */
+  private void clearStableUnderlaySha256() {
+    
+    stableUnderlaySha256_ = getDefaultInstance().getStableUnderlaySha256();
+  }
+  /**
+   * <pre>
+   * Empty for old or incomplete observations. Process-local counters alone
+   * never qualify persisted health for reuse after process recreation.
+   * </pre>
+   *
+   * <code>string stable_underlay_sha256 = 9;</code>
+   * @param value The bytes for stableUnderlaySha256 to set.
+   */
+  private void setStableUnderlaySha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    stableUnderlaySha256_ = value.toStringUtf8();
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeNetworkContextSnapshot parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -326,7 +400,8 @@ public  final class RuntimeNetworkContextSnapshot extends
   /**
    * <pre>
    * Contains no Android Network handle, SSID/BSSID, carrier identity, interface
-   * name, or DNS address. Core derives the opaque context identity.
+   * name, or DNS address. Core derives the opaque context identity; Host may
+   * additionally supply a trusted opaque proof of the actual stable underlay.
    * </pre>
    *
    * Protobuf type {@code netpilot.v1.RuntimeNetworkContextSnapshot}
@@ -584,6 +659,80 @@ public  final class RuntimeNetworkContextSnapshot extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Empty for old or incomplete observations. Process-local counters alone
+     * never qualify persisted health for reuse after process recreation.
+     * </pre>
+     *
+     * <code>string stable_underlay_sha256 = 9;</code>
+     * @return The stableUnderlaySha256.
+     */
+    @java.lang.Override
+    public java.lang.String getStableUnderlaySha256() {
+      return instance.getStableUnderlaySha256();
+    }
+    /**
+     * <pre>
+     * Empty for old or incomplete observations. Process-local counters alone
+     * never qualify persisted health for reuse after process recreation.
+     * </pre>
+     *
+     * <code>string stable_underlay_sha256 = 9;</code>
+     * @return The bytes for stableUnderlaySha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getStableUnderlaySha256Bytes() {
+      return instance.getStableUnderlaySha256Bytes();
+    }
+    /**
+     * <pre>
+     * Empty for old or incomplete observations. Process-local counters alone
+     * never qualify persisted health for reuse after process recreation.
+     * </pre>
+     *
+     * <code>string stable_underlay_sha256 = 9;</code>
+     * @param value The stableUnderlaySha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setStableUnderlaySha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setStableUnderlaySha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Empty for old or incomplete observations. Process-local counters alone
+     * never qualify persisted health for reuse after process recreation.
+     * </pre>
+     *
+     * <code>string stable_underlay_sha256 = 9;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearStableUnderlaySha256() {
+      copyOnWrite();
+      instance.clearStableUnderlaySha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * Empty for old or incomplete observations. Process-local counters alone
+     * never qualify persisted health for reuse after process recreation.
+     * </pre>
+     *
+     * <code>string stable_underlay_sha256 = 9;</code>
+     * @param value The bytes for stableUnderlaySha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setStableUnderlaySha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setStableUnderlaySha256Bytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeNetworkContextSnapshot)
   }
   @java.lang.Override
@@ -608,10 +757,11 @@ public  final class RuntimeNetworkContextSnapshot extends
             "ipv6Available_",
             "dnsEpoch_",
             "routeEpoch_",
+            "stableUnderlaySha256_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0003\u0002\u0003\u0003\f" +
-              "\u0004\u0007\u0005\u0007\u0006\u0007\u0007\u0003\b\u0003";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0003\u0002\u0003\u0003\f" +
+              "\u0004\u0007\u0005\u0007\u0006\u0007\u0007\u0003\b\u0003\t\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

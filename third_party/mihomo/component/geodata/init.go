@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
 	mihomoHttp "github.com/metacubex/mihomo/component/http"
 	"github.com/metacubex/mihomo/component/mmdb"
+	"github.com/metacubex/mihomo/component/resource"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 
@@ -69,6 +72,10 @@ func SetASNUrl(url string) {
 }
 
 func downloadToPath(url string, path string) (err error) {
+	target, _, err := resource.ReadPublicationTargetWithParents(path)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*90)
 	defer cancel()
 	resp, err := mihomoHttp.HttpRequest(ctx, url, http.MethodGet, nil, nil)
@@ -77,14 +84,43 @@ func downloadToPath(url string, path string) (err error) {
 	}
 	defer resp.Body.Close()
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-
-	return err
+	name := filepath.Base(path)
+	var invalidate func()
+	switch {
+	case strings.EqualFold(name, "GeoIP.dat"), strings.EqualFold(name, "GeoSite.dat"):
+		if strings.EqualFold(name, "GeoIP.dat") {
+			err = VerifyGeoIPBytes(data)
+			invalidate = ClearGeoIPCache
+		} else {
+			err = VerifyGeoSiteBytes(data, SiteMatcherName())
+			invalidate = ClearGeoSiteCache
+		}
+		if err != nil {
+			return fmt.Errorf("invalid downloaded geodata: %w", err)
+		}
+	default:
+		if err := mmdb.VerifyBytes(data); err != nil {
+			return fmt.Errorf("invalid downloaded geodata: %w", err)
+		}
+		if strings.EqualFold(name, "ASN.mmdb") {
+			invalidate = mmdb.ReloadASN
+		} else {
+			invalidate = mmdb.ReloadIP
+		}
+	}
+	publication, err := PrepareDatabaseTarget(target, data)
+	if err != nil {
+		return err
+	}
+	defer publication.Close()
+	return publication.CommitWithInvalidation(invalidate)
 }
 
 func InitGeoSite() error {
@@ -101,10 +137,7 @@ func InitGeoSite() error {
 	}
 	if !initGeoSite {
 		if err := Verify(C.GeositeName); err != nil {
-			log.Warnln("GeoSite.dat invalid, remove and download: %s", err)
-			if err := os.Remove(C.Path.GeoSite()); err != nil {
-				return fmt.Errorf("can't remove invalid GeoSite.dat: %s", err.Error())
-			}
+			log.Warnln("GeoSite.dat invalid, prepare replacement: %s", err)
 			if err := downloadToPath(GeoSiteUrl(), C.Path.GeoSite()); err != nil {
 				return fmt.Errorf("can't download GeoSite.dat: %s", err.Error())
 			}
@@ -130,10 +163,7 @@ func InitGeoIP() error {
 
 		if initGeoIP != 1 {
 			if err := Verify(C.GeoipName); err != nil {
-				log.Warnln("GeoIP.dat invalid, remove and download: %s", err)
-				if err := os.Remove(C.Path.GeoIP()); err != nil {
-					return fmt.Errorf("can't remove invalid GeoIP.dat: %s", err.Error())
-				}
+				log.Warnln("GeoIP.dat invalid, prepare replacement: %s", err)
 				if err := downloadToPath(GeoIpUrl(), C.Path.GeoIP()); err != nil {
 					return fmt.Errorf("can't download GeoIP.dat: %s", err.Error())
 				}
@@ -152,10 +182,7 @@ func InitGeoIP() error {
 
 	if initGeoIP != 2 {
 		if !mmdb.Verify(C.Path.MMDB()) {
-			log.Warnln("MMDB invalid, remove and download")
-			if err := os.Remove(C.Path.MMDB()); err != nil {
-				return fmt.Errorf("can't remove invalid MMDB: %s", err.Error())
-			}
+			log.Warnln("MMDB invalid, prepare replacement")
 			if err := downloadToPath(MmdbUrl(), C.Path.MMDB()); err != nil {
 				return fmt.Errorf("can't download MMDB: %s", err.Error())
 			}
@@ -179,10 +206,7 @@ func InitASN() error {
 	}
 	if !initASN {
 		if !mmdb.Verify(C.Path.ASN()) {
-			log.Warnln("ASN invalid, remove and download")
-			if err := os.Remove(C.Path.ASN()); err != nil {
-				return fmt.Errorf("can't remove invalid ASN: %s", err.Error())
-			}
+			log.Warnln("ASN invalid, prepare replacement")
 			if err := downloadToPath(ASNUrl(), C.Path.ASN()); err != nil {
 				return fmt.Errorf("can't download ASN: %s", err.Error())
 			}

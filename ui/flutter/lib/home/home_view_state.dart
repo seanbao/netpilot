@@ -29,6 +29,8 @@ class HomeViewState {
     required this.runtimeRefreshInProgress,
     required this.lifecycleState,
     required this.tunnelAuthorityState,
+    this.tunnelStartInProgress = false,
+    this.canCancelLocalTunnelStart = false,
     required this.tunnelStopInProgress,
     required this.tunnelFailureResolutionInProgress,
     this.builtInPolicyCatalog,
@@ -55,6 +57,8 @@ class HomeViewState {
   final bool runtimeRefreshInProgress;
   final String lifecycleState;
   final TunnelAuthoritySyncState tunnelAuthorityState;
+  final bool tunnelStartInProgress;
+  final bool canCancelLocalTunnelStart;
   final bool tunnelStopInProgress;
   final bool tunnelFailureResolutionInProgress;
   final BuiltInPolicyCatalogView? builtInPolicyCatalog;
@@ -71,6 +75,9 @@ class HomeViewState {
   bool get tunnelAuthorityReady =>
       tunnelAuthorityState == TunnelAuthoritySyncState.ready;
   bool get tunnelMutationBlocked => !tunnelAuthorityReady;
+  TunnelStatusReadWarning? get tunnelReadWarning => operation.tunnelReadWarning;
+  bool get tunnelStatusUnconfirmed =>
+      !tunnelAuthorityReady || tunnelReadWarning != null;
   bool get showQuickSettingsHint =>
       tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running &&
       !quickSettingsHintAcknowledged;

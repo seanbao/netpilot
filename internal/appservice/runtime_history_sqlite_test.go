@@ -3,6 +3,7 @@ package appservice
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -555,9 +556,9 @@ func TestSQLiteRuntimeHistoryRejectsFutureSchemaBeforeCreatingCurrentObjects(t *
 	if err != nil {
 		t.Fatalf("open future-schema fixture: %v", err)
 	}
-	if _, err := db.Exec(`
+	if _, err := db.Exec(fmt.Sprintf(`
 CREATE TABLE future_owner (value TEXT NOT NULL);
-PRAGMA user_version = 5;`); err != nil {
+PRAGMA user_version = %d;`, runtimeHistoryDatabaseSchemaVersion+1)); err != nil {
 		_ = db.Close()
 		t.Fatalf("create future-schema fixture: %v", err)
 	}
@@ -566,7 +567,7 @@ PRAGMA user_version = 5;`); err != nil {
 	}
 
 	if _, err := newSQLiteRuntimeHistoryStore(directory); err == nil ||
-		!strings.Contains(err.Error(), "unsupported database schema 5") {
+		!strings.Contains(err.Error(), fmt.Sprintf("unsupported database schema %d", runtimeHistoryDatabaseSchemaVersion+1)) {
 		t.Fatalf("future-schema open error = %v", err)
 	}
 	inspect, err := sql.Open("sqlite3", path)

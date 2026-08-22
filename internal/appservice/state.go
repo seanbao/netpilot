@@ -36,23 +36,36 @@ const (
 )
 
 type storedProfile struct {
-	Profile    *model.Profile                 `json:"profile"`
-	ContentRef model.ProfileContentDescriptor `json:"content_ref"`
-	Content    string                         `json:"-"`
-	UpdatedAt  int64                          `json:"updated_at"`
+	TransferControls *storedTargetTransferControls      `json:"transfer_controls,omitempty"`
+	RepairInputs     *storedProfileRepairInputs         `json:"repair_inputs,omitempty"`
+	Profile          *model.Profile                     `json:"profile"`
+	ContentRef       model.ProfileContentDescriptor     `json:"content_ref"`
+	Content          string                             `json:"-"`
+	UpdatedAt        int64                              `json:"updated_at"`
+	Subscription     *model.ProfileSubscriptionMetadata `json:"subscription,omitempty"`
+	History          []storedProfileRevision            `json:"history,omitempty"`
 }
 
 type stateFile struct {
-	RuntimeHistoryRef runtimeHistoryReference        `json:"-"`
-	LastProfileID     string                         `json:"last_profile_id,omitempty"`
-	Profiles          map[string]storedProfile       `json:"profiles,omitempty"`
-	RuntimePolicy     map[string]model.RuntimePolicy `json:"runtime_policy,omitempty"`
+	// Desired grants are a SQLite28 business projection, never a legacy JSON
+	// execution capability. Old-format import materializes pending review only.
+	EnhancementGrants            *model.EnhancementGrantCollection   `json:"-"`
+	RuntimeScopedTargetCache     *runtimeEnhancementTargetCacheState `json:"-"`
+	RuntimePersistentRepairs     *runtimePersistentRepairState       `json:"runtime_persistent_repairs,omitempty"`
+	RuntimeTemporaryTargetRoutes *runtimeTemporaryTargetRouteState   `json:"runtime_temporary_target_routes,omitempty"`
+	RuntimeDNSEvidence           *runtimeDNSEvidenceState            `json:"runtime_dns_evidence,omitempty"`
+	RuntimeTargetLearning        *runtimeTargetLearningState         `json:"runtime_target_learning,omitempty"`
+	RuntimeHistoryRef            runtimeHistoryReference             `json:"-"`
+	LastProfileID                string                              `json:"last_profile_id,omitempty"`
+	Profiles                     map[string]storedProfile            `json:"profiles,omitempty"`
+	RuntimePolicy                map[string]model.RuntimePolicy      `json:"runtime_policy,omitempty"`
 	// RoutingPolicy is the schema-13 desired-state authority. RuntimePolicy is
 	// retained as a derived in-memory compatibility projection until all legacy
 	// consumers are retired.
 	RoutingPolicy                   map[string]model.RoutingPolicyBundle  `json:"-"`
 	RoutingPolicyAuthority          model.RoutingPolicyAuthority          `json:"-"`
 	RuleOverlays                    map[string][]model.RuleOverlay        `json:"rule_overlays,omitempty"`
+	AppVpnScopes                    map[string]model.AppVpnScope          `json:"app_vpn_scopes,omitempty"`
 	DecisionCache                   map[string][]model.DecisionCache      `json:"decision_cache,omitempty"`
 	Observations                    map[string][]model.RuntimeObservation `json:"observations,omitempty"`
 	MetricSamples                   map[string][]model.MetricSample       `json:"metric_samples,omitempty"`
@@ -71,9 +84,36 @@ type processRuntimeObservation struct {
 }
 
 type stateStore struct {
-	mu             sync.Mutex
-	backend        snapshotBackend
-	runtimeHistory runtimeHistoryStore
+	runtimeAuthority               *runtimeEnhancementAuthority
+	scopedEnhancementLearning      *runtimeEnhancementTargetLearningStore
+	scopedEnhancementCacheMutation *runtimeEnhancementTargetCacheMutation
+	enhancementGrantCommitted      map[string]enhancementGrantCommittedAnchor
+	// Verified current SQLite consent may be revalidated once against a newly
+	// admitted native source. This is not an execution anchor or raw history custody.
+	enhancementGrantResume             map[string]enhancementGrantResumeCandidate
+	enhancementGrantResumeOwners       map[string]struct{}
+	enhancementGrantResumeBlocked      map[string]struct{}
+	enhancementRuntimeClockUnixMS      int64
+	enhancementGrantPreviews           map[string]enhancementGrantReviewLease
+	enhancementGrantReviewClockUnixMS  int64
+	runtimePersistentRepairPreviews    map[string]runtimePersistentRepairPreviewLease
+	runtimePersistentRepairClockUnixMS int64
+	runtimeTemporaryTargetPreviews     map[string]runtimeTemporaryTargetPreviewLease
+	runtimeTemporaryTargetIssued       []runtimeTemporaryTargetIssued
+	runtimePersistentRepairIssued      []runtimePersistentRepairIssued
+	runtimeTemporaryTargetClockUnixMS  int64
+	runtimeArtifactIssued              []runtimeArtifactTicket
+	runtimeCatalogAccepted             *runtimeCatalogAccepted
+	runtimeCatalogIssued               []runtimeCatalogIssued
+	runtimeDNSClockUnixMS              int64
+	runtimeTargetIssued                []runtimeTargetIssuedSnapshot
+	runtimeTargetClockUnixMS           int64
+	// Native stream custody is process-local and bounded independently of the
+	// diagnostic event ring. Persisted raw telemetry cannot restore authority.
+	runtimeTargetTransfers map[runtimeTransferKey]*runtimeTargetTransferStream
+	mu                     sync.Mutex
+	backend                snapshotBackend
+	runtimeHistory         runtimeHistoryStore
 	// coreState is the schema-12 production authority. backend and the D2
 	// runtimeHistory interface remain available only for one-time JSON/SQLite
 	// migration and focused legacy backend tests.
@@ -89,7 +129,8 @@ type stateStore struct {
 	profileContentBlobs profileContentBlobStore
 	// liveObservations is process-local connection state: active Mihomo
 	// connections plus a short, bounded recent-closed window. It is deliberately
-	// kept outside stateFile and never participates in learning/history.
+	// kept outside stateFile. Only a separately committed native target admission
+	// can associate its raw transfer windows with target evidence.
 	liveObservations map[string]map[string]processRuntimeObservation
 	version          model.StateVersion
 	// businessVersion names the JSON snapshot in committedSnapshot. Runtime
@@ -169,13 +210,18 @@ func ReplaceDefaultStore(dataDir string) error {
 
 func newMemoryStore() *stateStore {
 	version := mustNewStateVersion()
-	return &stateStore{
-		state:                 emptyState(),
+	state := emptyState()
+	materializeEnhancementGrantState(&state)
+	store := &stateStore{
+		runtimeAuthority:      newRuntimeEnhancementAuthority(),
+		state:                 state,
 		version:               version,
 		businessVersion:       version,
 		profileContentStaging: newMemoryProfileContentStagingStore(),
 		profileContentBlobs:   newMemoryProfileContentBlobStore(),
 	}
+	publishRuntimeEnhancementAuthorityLocked(store)
+	return store
 }
 
 func newFileStore(dataDir string) (*stateStore, error) {
@@ -218,6 +264,7 @@ func newFileStore(dataDir string) (*stateStore, error) {
 		}
 	}()
 	store := &stateStore{
+		runtimeAuthority:      newRuntimeEnhancementAuthority(),
 		backend:               newFileSnapshotBackend(filepath.Join(dataDir, stateFileName)),
 		runtimeHistory:        runtimeHistory,
 		state:                 emptyState(),
@@ -267,7 +314,14 @@ func newFileStore(dataDir string) (*stateStore, error) {
 		return nil, err
 	}
 	store.mu.Lock()
+	if err := store.migrateOversizedDefaultPoliciesLocked(); err != nil {
+		store.mu.Unlock()
+		return nil, fmt.Errorf("initialize: migrate default policy paths: %w", err)
+	}
 	err = store.pruneProfileContentBlobsAtStartupLocked(time.Now())
+	if err == nil {
+		publishRuntimeEnhancementAuthorityLocked(store)
+	}
 	store.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("initialize: profile content GC: %w", err)
@@ -282,15 +336,15 @@ func (s *stateStore) loadInstalledCoreState(coreState *sqliteCoreStateStore) err
 		s.installSnapshot(loaded.state, loaded.version, nil)
 		currentErr = s.prepareLoadedProfileContentsLocked(&s.state)
 		if currentErr == nil {
-			if loaded.rewriteBaseline == nil {
-				return nil
+			if loaded.rewriteBaseline != nil {
+				s.mu.Lock()
+				err := s.writeLockedFrom(loaded.rewriteBaseline)
+				s.mu.Unlock()
+				if err != nil {
+					return fmt.Errorf("initialize: normalize core state: %w", err)
+				}
 			}
-			s.mu.Lock()
-			err := s.writeLockedFrom(loaded.rewriteBaseline)
-			s.mu.Unlock()
-			if err != nil {
-				return fmt.Errorf("initialize: normalize core state: %w", err)
-			}
+			retainLoadedEnhancementGrantCandidates(s)
 			return nil
 		}
 		currentErr = fmt.Errorf("hydrate current profile content: %w", currentErr)
@@ -321,6 +375,9 @@ func (s *stateStore) loadInstalledCoreState(coreState *sqliteCoreStateStore) err
 	// but cannot attest to the lost current lineage.
 	migrateRuntimeEvidenceProvenanceEpoch(&recovered)
 	ensureStateMaps(&recovered)
+	if err := suspendEnhancementGrantsForRecovery(&recovered); err != nil {
+		return fmt.Errorf("initialize: suspend recovered enhancement grants: %w", err)
+	}
 	targetVersion := model.StateVersion{Lineage: lineage, Generation: 1}
 	if err := coreState.ResetFromRecovery(
 		recovered,
@@ -344,6 +401,7 @@ func emptyState() stateFile {
 			MigrationState: model.RoutingPolicyMigrationLegacyHostPreferenceNeeded,
 		},
 		RuleOverlays:                    make(map[string][]model.RuleOverlay),
+		AppVpnScopes:                    make(map[string]model.AppVpnScope),
 		DecisionCache:                   make(map[string][]model.DecisionCache),
 		Observations:                    make(map[string][]model.RuntimeObservation),
 		MetricSamples:                   make(map[string][]model.MetricSample),
@@ -361,6 +419,17 @@ func (s *stateStore) saveLocked() error {
 }
 
 func (s *stateStore) saveLockedFrom(before *stateFile) error {
+	// An immediate business/scoped write also commits any deferred runtime
+	// batch. Its RAM predecessor already contains that batch, whereas SQLite
+	// (and the history delta) still starts at the original durable baseline.
+	// Keep the caller's predecessor for rollback in commitMutationLocked, but
+	// derive the successful write from the batch's persisted predecessor.
+	if before != nil && s.runtimeSavePending {
+		if s.runtimeSaveBaseline == nil {
+			return errors.New("state: pending runtime batch has no durable baseline")
+		}
+		before = s.runtimeSaveBaseline
+	}
 	err := s.writeLockedFrom(before)
 	if err != nil && !persistenceWasInstalled(err) {
 		return err
@@ -391,6 +460,9 @@ func ensureStateMaps(state *stateFile) {
 	}
 	if state.RuleOverlays == nil {
 		state.RuleOverlays = make(map[string][]model.RuleOverlay)
+	}
+	if state.AppVpnScopes == nil {
+		state.AppVpnScopes = make(map[string]model.AppVpnScope)
 	}
 	if state.DecisionCache == nil {
 		state.DecisionCache = make(map[string][]model.DecisionCache)
@@ -425,7 +497,7 @@ func defaultRuntimePolicy(profileID string, paths []model.PathRef) model.Runtime
 	return model.RuntimePolicy{
 		ProfileID:        profileID,
 		Enabled:          true,
-		CandidatePaths:   paths,
+		CandidatePaths:   model.DefaultPolicyPaths(paths),
 		Strategy:         defaultStrategy,
 		LogLevel:         defaultRuntimeLogLevel,
 		CacheTTLSeconds:  defaultCacheTTLSeconds,
@@ -467,7 +539,7 @@ func normalizeRuntimePolicy(policy model.RuntimePolicy, profileID string, paths 
 	if len(candidates) > 0 {
 		policy.CandidatePaths = candidates
 	} else {
-		policy.CandidatePaths = paths
+		policy.CandidatePaths = model.DefaultPolicyPaths(paths)
 	}
 	return policy
 }

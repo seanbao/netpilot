@@ -25,6 +25,7 @@ import app.netpilot.contract.v1.MutationRef
 import app.netpilot.contract.v1.Operation
 import app.netpilot.contract.v1.ProfileContentDescriptor
 import app.netpilot.contract.v1.ProfileContentLease
+import app.netpilot.contract.v1.ProfileCatalogMutationOwner
 import app.netpilot.contract.v1.PutProfileContentRequest
 import app.netpilot.contract.v1.PutProfileContentResponse
 import app.netpilot.contract.v1.PutProfileContentState
@@ -36,6 +37,7 @@ import app.netpilot.contract.v1.ReportRuntimeObservationsRequest
 import app.netpilot.contract.v1.ReportRuntimeObservationsResponse
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.RuntimeObservation
+import app.netpilot.contract.v1.RuntimeEvidenceProvenance
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.ResponseEnvelope
 import app.netpilot.contract.v1.ReleasePutProfileContentRequest
@@ -43,10 +45,17 @@ import app.netpilot.contract.v1.SaveProfileRequest
 import app.netpilot.contract.v1.SaveProfileResponse
 import app.netpilot.contract.v1.SelectBuiltInPolicyCommand
 import app.netpilot.contract.v1.SchemaMetadata
+import app.netpilot.contract.v1.StructuredError
 import com.google.protobuf.ByteString
 import io.nekohasekai.netpilot.Netpilot
 import java.security.MessageDigest
 import java.util.UUID
+
+/** Still an assertion failure; selected test reads may inspect its original typed evidence. */
+internal class CoreControlV1StructuredAssertionError(
+    val structuredError: StructuredError,
+    message: String,
+) : AssertionError(message)
 
 /** Direct production Go Mobile control.v1 client for connected-test Core setup and assertions. */
 internal class CoreControlV1ConnectedTestClient(
@@ -113,8 +122,17 @@ internal class CoreControlV1ConnectedTestClient(
 
     fun deleteProfile(profileID: String): DeleteProfileResponse {
         require(profileID.isNotBlank() && profileID == profileID.trim())
+        // Cleanup is a newly reviewed deletion, not a replay of the earlier
+        // save. Capture the current catalog owner after all fixture mutations.
+        val catalog = listProfiles(ListProfilesRequest.newBuilder().setPageSize(256).build())
+        check(catalog.nextPageToken.isEmpty()) { "cleanup requires a complete catalog" }
+        val summary = catalog.profilesList.single { it.id == profileID }
+        val owner = ProfileCatalogMutationOwner.newBuilder()
+            .setCatalogStateVersion(catalog.stateVersion)
+            .setCatalogActiveProfileId(catalog.activeProfileId)
+            .setSummary(summary)
         val execute = ExecuteRequest.newBuilder()
-            .setDeleteProfile(DeleteProfileRequest.newBuilder().setProfileId(profileID))
+            .setDeleteProfile(DeleteProfileRequest.newBuilder().setProfileId(profileID).setOwner(owner))
             .build()
         return this.execute(mutationEnvelope(execute, Operation.OPERATION_DELETE_PROFILE)).deleteProfile
     }
@@ -170,12 +188,14 @@ internal class CoreControlV1ConnectedTestClient(
         profileID: String,
         samples: List<MetricSample>,
         evidenceBatchID: String = "metric-batch-${UUID.randomUUID()}",
+        provenance: RuntimeEvidenceProvenance? = null,
     ): ReportMetricSamplesResponse {
         val execute = ExecuteRequest.newBuilder()
             .setReportMetricSamples(
                 ReportMetricSamplesRequest.newBuilder()
                     .setProfileId(profileID)
                     .setEvidenceBatchId(evidenceBatchID)
+                    .apply { provenance?.let { setProvenance(it) } }
                     .addAllSamples(
                         samples.map { sample -> sample.toBuilder().setProfileId(profileID).build() },
                     )
@@ -190,12 +210,14 @@ internal class CoreControlV1ConnectedTestClient(
         profileID: String,
         observations: List<RuntimeObservation>,
         evidenceBatchID: String = "observation-batch-${UUID.randomUUID()}",
+        provenance: RuntimeEvidenceProvenance? = null,
     ): ReportRuntimeObservationsResponse {
         val execute = ExecuteRequest.newBuilder()
             .setReportRuntimeObservations(
                 ReportRuntimeObservationsRequest.newBuilder()
                     .setProfileId(profileID)
                     .setEvidenceBatchId(evidenceBatchID)
+                    .apply { provenance?.let { setProvenance(it) } }
                     .addAllObservations(observations)
                     .setObservationLimit(RUNTIME_RESPONSE_LIMIT)
                     .setMetricSampleLimit(RUNTIME_RESPONSE_LIMIT),
@@ -405,7 +427,8 @@ internal class CoreControlV1ConnectedTestClient(
             val violations = response.error.fieldViolationsList.joinToString { violation ->
                 "${violation.field}: ${violation.description}"
             }
-            throw AssertionError(
+            throw CoreControlV1StructuredAssertionError(
+                response.error,
                 "Core control.v1 ${response.error.code}/${response.error.origin}: " +
                     response.error.message +
                     violations.takeIf(String::isNotBlank)?.let { "; $it" }.orEmpty(),
@@ -457,6 +480,8 @@ internal class CoreControlV1ConnectedTestClient(
             Operation.OPERATION_CLEAR_DECISION_CACHE,
             Operation.OPERATION_RESTORE_DECISION_CACHE,
             Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
         )
         val HOST_INTERNAL_OPERATION_CASES = setOf(
             ExecuteRequest.OperationCase.INITIALIZE_CORE,

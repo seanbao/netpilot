@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.RuntimeNetworkContextSnapshot
 import app.netpilot.contract.v1.RuntimeNetworkTransport
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class AndroidRoutingNetworkTransport {
     WIFI,
@@ -10,7 +11,7 @@ internal enum class AndroidRoutingNetworkTransport {
     OTHER,
 }
 
-/** Minimal context projection. It intentionally contains no framework Network or link identity. */
+/** Minimal projection; the private digest exposes no framework Network or raw link identity. */
 internal data class AndroidRoutingNetworkContext(
     val androidNetworkGeneration: Long,
     val revision: Long,
@@ -20,12 +21,14 @@ internal data class AndroidRoutingNetworkContext(
     val ipv6Available: Boolean,
     val dnsEpoch: Long,
     val routeEpoch: Long,
+    val stableUnderlaySHA256: String = "",
 ) {
     init {
         require(androidNetworkGeneration > 0)
         require(revision > 0)
         require(ipv4Available || ipv6Available)
         require(dnsEpoch > 0 && routeEpoch > 0)
+        require(stableUnderlaySHA256.isEmpty() || Regex("sha256:[0-9a-f]{64}").matches(stableUnderlaySHA256))
     }
 
     fun toProto(): RuntimeNetworkContextSnapshot = RuntimeNetworkContextSnapshot.newBuilder()
@@ -44,11 +47,16 @@ internal data class AndroidRoutingNetworkContext(
         .setIpv6Available(ipv6Available)
         .setDnsEpoch(dnsEpoch)
         .setRouteEpoch(routeEpoch)
+        .setStableUnderlaySha256(stableUnderlaySHA256)
         .build()
 }
 
+internal fun interface AndroidRoutingNetworkContextChangePort {
+    fun subscribe(onChange: () -> Unit): AutoCloseable
+}
+
 /** Process authority fenced by the physical-underlay owner generation and callback revision. */
-internal object AndroidRoutingNetworkContextAuthority {
+internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkContextChangePort {
     private data class Owner(
         val physicalEpoch: AndroidVpnPhysicalEpoch,
         val monitorGeneration: Long,
@@ -58,9 +66,25 @@ internal object AndroidRoutingNetworkContextAuthority {
     private val lock = Any()
     private var owner: Owner? = null
     private var context: AndroidRoutingNetworkContext? = null
+    private class Subscription(val onChange: () -> Unit) {
+        val closed = AtomicBoolean(false)
+    }
+    private val subscriptions = linkedSetOf<Subscription>()
+
+    override fun subscribe(onChange: () -> Unit): AutoCloseable {
+        val subscription = Subscription(onChange)
+        synchronized(lock) {
+            check(subscriptions.size < MAX_SUBSCRIPTIONS) { "routing network listener bound exhausted" }
+            subscriptions.add(subscription)
+        }
+        return AutoCloseable {
+            subscription.closed.set(true)
+            synchronized(lock) { subscriptions.remove(subscription) }
+        }
+    }
 
     fun publish(source: AndroidPhysicalUnderlaySourceUpdate<*>) {
-        synchronized(lock) {
+        val notify = synchronized(lock) {
             val update = source.update
             val previous = owner
             val newerOwner = previous == null ||
@@ -68,6 +92,7 @@ internal object AndroidRoutingNetworkContextAuthority {
                 update.ownerGeneration == previous.monitorGeneration &&
                 source.physicalEpoch == previous.physicalEpoch && update.revision > previous.revision
             if (!newerOwner) return
+            val previousContext = context
             owner = Owner(source.physicalEpoch, update.ownerGeneration, update.revision)
             context = when (update) {
                 is AndroidPhysicalNetworkReady<*> -> if (update.ipv4Available || update.ipv6Available) {
@@ -80,12 +105,20 @@ internal object AndroidRoutingNetworkContextAuthority {
                         ipv6Available = update.ipv6Available,
                         dnsEpoch = update.revision,
                         routeEpoch = update.revision,
+                        stableUnderlaySHA256 = update.stableUnderlaySHA256,
                     )
                 } else {
                     null
                 }
                 is AndroidPhysicalNetworkInvalidated -> null
             }
+            if (context == previousContext) emptyList() else subscriptions.toList()
+        }
+        // No authority lock is held across controller or native calls. Callbacks read the
+        // latest context again, so delayed delivery can never renew an earlier network.
+        notify.forEach { subscription ->
+            if (!subscription.closed.get()) runCatching { subscription.onChange() }
+                .onFailure { NetpilotLog.w("NetpilotNetwork", "routing context refresh failed", it) }
         }
     }
 
@@ -95,6 +128,10 @@ internal object AndroidRoutingNetworkContextAuthority {
         synchronized(lock) {
             owner = null
             context = null
+            subscriptions.forEach { it.closed.set(true) }
+            subscriptions.clear()
         }
     }
+
+    internal const val MAX_SUBSCRIPTIONS = 8
 }

@@ -84,6 +84,7 @@ class AndroidVpnTunDeviceTest {
                 selfExcluded = false,
                 tunGeneration = null,
                 lastTunGeneration = 1L,
+                lastClosedTunGeneration = 1L,
             ),
             resource.snapshot(),
         )
@@ -137,6 +138,7 @@ class AndroidVpnTunDeviceTest {
                 selfExcluded = false,
                 tunGeneration = null,
                 lastTunGeneration = 1L,
+                lastClosedTunGeneration = 1L,
             ),
             resource.snapshot(),
         )
@@ -234,6 +236,7 @@ class AndroidVpnTunDeviceTest {
         assertFalse(resource.cancelTunGenerationReservation(first))
         assertEquals(null, resource.snapshot().pendingTunGeneration)
         assertEquals(1L, resource.snapshot().lastTunGeneration)
+        assertFalse(resource.snapshot().confirmsClosed(first.tunGeneration))
 
         val second = resource.reserveTunGeneration()
 
@@ -290,10 +293,13 @@ class AndroidVpnTunDeviceTest {
                 tunGeneration = null,
                 lastTunGeneration = 2L,
                 pendingTunGeneration = 2L,
+                lastClosedTunGeneration = 1L,
             ),
             resource.snapshot(),
         )
 
+        assertFalse(resource.snapshot().confirmsClosed(1L))
+        assertFalse(resource.snapshot().confirmsClosed(pending.tunGeneration))
         resource.attach(pending, Any(), REF_B, selfExcluded = true)
 
         assertEquals(2L, resource.snapshot().tunGeneration)

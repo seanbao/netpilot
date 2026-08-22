@@ -94,6 +94,31 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
         )
     }
 
+    /** Cancels only the reviewed first pure preparation; native absence shares the final Host CAS. */
+    fun cancelPreparingStart(
+        current: AndroidPlatformStateAuthority,
+        command: AndroidHostCommandRecord,
+        stopEffectID: String,
+        stoppedCursor: AndroidTunnelSessionCursor,
+        reviewed: AndroidPreparingStartCancellationReview,
+        ownerFree: AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner,
+        nowUnixMs: Long,
+    ): AndroidPlatformStateAuthorityTransition {
+        AndroidPreparingStartCancellation.requireExact(current, reviewed)
+        AndroidPreparingStartCancellation.requireNativeAbsence(ownerFree.fence)
+        check(command.targetSession == reviewed.stoppedCursor && ownerFree.fence.observedUnixMs <= nowUnixMs) {
+            "preparing Start cancellation lost its original cursor or observation time"
+        }
+        val transition = reserveStop(current, command, stopEffectID, stoppedCursor, nowUnixMs,
+            clearPermissionRequests = false, cancelStoppedPreparation = true) as? AndroidPlatformStateAuthorityTransition.Commit
+            ?: fail("preparing Start cancellation must produce one new Stop commit")
+        check(transition.postCommitWork == null &&
+            transition.transaction.authority.host.commands[command.ref.logicalID]?.state == AndroidHostCommandState.Committed) {
+            "pure Start cancellation unexpectedly produced native work"
+        }
+        return transition.copy(transaction = transition.transaction.copy(nativeRuntimeTopologyFence = ownerFree.fence))
+    }
+
     /**
      * Atomically cancels a Start that is waiting on its exact VPN permission correlation.
      *
@@ -133,6 +158,7 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
         stoppedCursor: AndroidTunnelSessionCursor,
         nowUnixMs: Long,
         clearPermissionRequests: Boolean,
+        cancelStoppedPreparation: Boolean = false,
     ): AndroidPlatformStateAuthorityTransition {
         requireNewStopCommand(command)
         val contended = current.host.lifecycleOwnership.executionOwner != null ||
@@ -175,7 +201,17 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
                 nowUnixMs = nowUnixMs,
             )
         }
-        val projection = if (candidate.next.tunnelPhase == AndroidTunnelSessionPhase.Stopped) {
+        val projection = if (cancelStoppedPreparation) {
+            // A cancelled pure prepare still projects its pre-Start Stopped session. Advance only
+            // this exact fence; ordinary Stop cannot replace an already-stopped session.
+            val previous = current.tunnelSession
+                ?.takeIf { it.phase == AndroidTunnelSessionPhase.Stopped &&
+                    it.cursor() == command.targetSession && candidate.next.tunnelPhase == AndroidTunnelSessionPhase.Stopped }
+                ?: fail("pure preparation cancellation lost its original stopped projection")
+            AndroidPlatformTunnelSessionProjection(candidate.next.version,
+                previous.copy(ref = exactStoppedCursor.ref, revision = exactStoppedCursor.revision,
+                    updatedAt = exactStoppedCursor.updatedUnixMs), null)
+        } else if (candidate.next.tunnelPhase == AndroidTunnelSessionPhase.Stopped) {
             AndroidPlatformTunnelSessionTransitionPolicy.stopTombstone(
                 current = current.tunnelProjection(),
                 committedHostStateVersion = candidate.next.version,
@@ -275,6 +311,17 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
         command: AndroidHostCommandRecord,
         resultJSON: String = "{}",
         nowUnixMs: Long,
+    ): AndroidPlatformStateAuthorityTransition = completeAlreadyStoppedStopWithRecovery(
+        current, command, resultJSON, nowUnixMs, ownerFreeRecovery = null,
+    )
+
+    /** Separate entry keeps existing connected-test/default-argument bytecode linkable. */
+    fun completeAlreadyStoppedStopWithRecovery(
+        current: AndroidPlatformStateAuthority,
+        command: AndroidHostCommandRecord,
+        resultJSON: String = "{}",
+        nowUnixMs: Long,
+        ownerFreeRecovery: AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner?,
     ): AndroidPlatformStateAuthorityTransition {
         requireNewStopCommand(command)
         requireNoExternalContinuation(current)
@@ -290,16 +337,31 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
             resultJSON = resultJSON,
             nowUnixMs = nowUnixMs,
         )
-        val next = current.copy(
+        val retained = current.copy(
             host = candidate.next,
             dedupeFloorUnixMs = candidate.next.dedupeFloorUnixMs,
         )
-        return finish(
+        val recoveryRequired = AndroidPlatformStoppedRuntimeRecoveryPolicy.needsReconciliation(current)
+        val next = if (recoveryRequired) {
+            AndroidPlatformStoppedRuntimeRecoveryPolicy.settleExplicitOwnerFreeStop(
+                current,
+                retained,
+                ownerFreeRecovery ?: fail("stopped recovery requires an explicit disconnect with proven native owner absence"),
+            )
+        } else {
+            retained
+        }
+        val transition = finish(
             current = current,
             candidate = candidate,
             authority = next,
             wakeEffectID = null,
         )
+        return if (recoveryRequired && transition is AndroidPlatformStateAuthorityTransition.Commit) {
+            transition.copy(transaction = transition.transaction.copy(nativeRuntimeTopologyFence = ownerFreeRecovery?.fence))
+        } else {
+            transition
+        }
     }
 
     /**
@@ -323,9 +385,13 @@ internal object AndroidPlatformStopAuthorityTransitionPolicy {
             resultJSON = "{}",
             nowUnixMs = nowUnixMs,
         )
-        val next = current.copy(
-            host = candidate.next,
-            dedupeFloorUnixMs = candidate.next.dedupeFloorUnixMs,
+        val next = AndroidPlatformStoppedRuntimeRecoveryPolicy.settleSuccessfulCleanup(
+            current,
+            current.copy(
+                host = candidate.next,
+                dedupeFloorUnixMs = candidate.next.dedupeFloorUnixMs,
+            ),
+            proof,
         )
         if (candidate.changed) {
             val durable = next.host.commands[commandFence.ref.logicalID]

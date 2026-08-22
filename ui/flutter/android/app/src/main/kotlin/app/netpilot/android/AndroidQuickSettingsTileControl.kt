@@ -147,6 +147,10 @@ internal data class AndroidQuickSettingsTileStartBaseline(
     init {
         require(dedupeFloorUnixMs > 0) { "Quick Settings dedupe floor must be positive" }
     }
+
+    fun hasSameStoppedOwner(other: AndroidQuickSettingsTileStartBaseline): Boolean =
+        hostStateVersion.lineage == other.hostStateVersion.lineage &&
+            expectedTunnel == other.expectedTunnel
 }
 
 internal fun interface AndroidQuickSettingsTileActionSnapshotSource {
@@ -168,11 +172,19 @@ internal fun interface AndroidQuickSettingsActiveProfileSource {
     fun activeProfileID(): String?
 }
 
+internal data class AndroidSavedCoreProfile(
+    val id: String,
+    val contentSHA256: String,
+    val stateVersion: AndroidCoreStateVersion,
+)
+
 internal class AndroidQuickSettingsCoreActiveProfileSource(
     private val core: AndroidControlV1CoreRuntimeOperations,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : AndroidQuickSettingsActiveProfileSource {
-    override fun activeProfileID(): String? {
+    override fun activeProfileID(): String? = activeProfile()?.id
+
+    fun activeProfile(): AndroidSavedCoreProfile? {
         val nowUnixMs = checkedNow()
         val execute = ExecuteRequest.newBuilder()
             .setListProfiles(ListProfilesRequest.newBuilder().setPageSize(MAX_PROFILES))
@@ -191,7 +203,7 @@ internal class AndroidQuickSettingsCoreActiveProfileSource(
                 "Quick Settings requires one exact bounded Core profile catalog",
             )
         }
-        AndroidCoreStateVersion.fromProto(
+        val version = AndroidCoreStateVersion.fromProto(
             response.stateVersion,
             "list_profiles.state_version",
         )
@@ -216,7 +228,7 @@ internal class AndroidQuickSettingsCoreActiveProfileSource(
                 "Core profile catalog active identity is not exact",
             )
         }
-        return activeID
+        return AndroidSavedCoreProfile(activeID, matching.single().contentSha256, version)
     }
 
     private fun checkedNow(): Long = clock().also { now ->
@@ -263,7 +275,7 @@ internal class AndroidQuickSettingsTileStartCoordinator(
     private val nonceFactory: () -> String = AndroidQuickSettingsTileNonce::next,
     private val retryWait: () -> Unit = { Thread.sleep(RETRY_DELAY_MS) },
 ) {
-    fun start(): AndroidQuickSettingsTileStartResult {
+    fun start(presented: AndroidQuickSettingsTileStartBaseline): AndroidQuickSettingsTileStartResult {
         val profileID = try {
             activeProfile.activeProfileID()
         } catch (failure: Throwable) {
@@ -278,6 +290,9 @@ internal class AndroidQuickSettingsTileStartCoordinator(
             }
             val baseline = snapshot.startBaseline
                 ?: return AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase)
+            if (!baseline.hasSameStoppedOwner(presented)) {
+                return AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase)
+            }
             val envelope = try {
                 request(profileID, baseline)
             } catch (failure: Throwable) {
@@ -302,6 +317,33 @@ internal class AndroidQuickSettingsTileStartCoordinator(
             }
         }
         error("Quick Settings Start admission loop escaped its fixed bound")
+    }
+
+    /** Framework re-entry owns one exact reviewed stopped snapshot; it must not rebase a Start. */
+    fun startFromFramework(
+        baseline: AndroidQuickSettingsTileStartBaseline,
+        profileID: String,
+        smartRouting: Boolean,
+        expectedRoutingPolicySHA256: String,
+        isCurrent: () -> Boolean,
+    ): AndroidQuickSettingsTileStartResult {
+        val snapshot = snapshots.snapshot()
+        if (snapshot.startBaseline != baseline || !isCurrent()) {
+            return AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase)
+        }
+        val envelope = request(profileID, baseline, smartRouting, expectedRoutingPolicySHA256)
+        return try {
+            accepted(envelope, mutations.execute(envelope))
+        } catch (failure: AndroidControlV1OperationException) {
+            if (failure.isDurableWakeFailure()) {
+                // The original command may be committed. A replay must not manufacture a new
+                // identity, and a newer framework decision can still own subsequent recovery.
+                if (isCurrent()) replayDurableWake(envelope)
+                else AndroidQuickSettingsTileStartResult.Accepted(envelope.mutationRef.logicalId, false)
+            } else {
+                failed("system VPN Start admission failed", failure)
+            }
+        }
     }
 
     private fun replayDurableWake(
@@ -353,6 +395,8 @@ internal class AndroidQuickSettingsTileStartCoordinator(
     private fun request(
         profileID: String,
         baseline: AndroidQuickSettingsTileStartBaseline,
+        smartRouting: Boolean = baseline.smartRouting,
+        expectedRoutingPolicySHA256: String? = null,
     ): RequestEnvelope {
         val nowUnixMs = clock()
         require(nowUnixMs > baseline.dedupeFloorUnixMs) {
@@ -375,7 +419,8 @@ internal class AndroidQuickSettingsTileStartCoordinator(
                     .setExpectedHostStateVersion(baseline.hostStateVersion.protoVersion())
                     .setExpectedTunnel(expectedTunnel)
                     .setProfileId(profileID)
-                    .setSmartRouting(baseline.smartRouting),
+                    .setSmartRouting(smartRouting)
+                    .apply { expectedRoutingPolicySHA256?.let(::setExpectedRoutingPolicySha256) },
             )
             .build()
         val canonical = AndroidControlV1HostCommandCanonicalizer.canonicalize(execute)
@@ -465,15 +510,15 @@ internal sealed interface AndroidQuickSettingsTileToggleResult {
     ) : AndroidQuickSettingsTileToggleResult
 }
 
-/** One serialized user toggle over current durable state. */
+/** Revalidates the state and owner shown by the tile when the user tapped. */
 internal class AndroidQuickSettingsTileToggleCoordinator(
     private val recoverAuthority: () -> Unit,
     private val snapshots: AndroidQuickSettingsTileActionSnapshotSource,
     private val readiness: AndroidQuickSettingsTileStartReadinessSource,
-    private val startAction: () -> AndroidQuickSettingsTileStartResult,
+    private val startAction: (AndroidQuickSettingsTileStartBaseline) -> AndroidQuickSettingsTileStartResult,
     private val stopAction: AndroidQuickSettingsTileStopAction,
 ) {
-    fun toggle(): AndroidQuickSettingsTileToggleResult {
+    fun toggle(presented: AndroidQuickSettingsTileActionSnapshot): AndroidQuickSettingsTileToggleResult {
         try {
             recoverAuthority()
         } catch (failure: Throwable) {
@@ -484,9 +529,23 @@ internal class AndroidQuickSettingsTileToggleCoordinator(
         } catch (failure: Throwable) {
             return openFailure(failure)
         }
+        if (snapshot.phase != presented.phase) {
+            return AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
+        }
         return when (snapshot.phase) {
-            AndroidQuickSettingsTilePhase.On -> stopTunnel(checkNotNull(snapshot.stopTarget))
-            AndroidQuickSettingsTilePhase.Off -> startTunnel()
+            AndroidQuickSettingsTilePhase.On -> {
+                val target = checkNotNull(snapshot.stopTarget)
+                if (target == presented.stopTarget) stopTunnel(target)
+                else AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
+            }
+            AndroidQuickSettingsTilePhase.Off -> {
+                val baseline = checkNotNull(snapshot.startBaseline)
+                if (baseline.hasSameStoppedOwner(checkNotNull(presented.startBaseline))) {
+                    startTunnel(baseline)
+                } else {
+                    AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
+                }
+            }
             AndroidQuickSettingsTilePhase.Starting,
             AndroidQuickSettingsTilePhase.Stopping,
             -> AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
@@ -496,7 +555,9 @@ internal class AndroidQuickSettingsTileToggleCoordinator(
         }
     }
 
-    private fun startTunnel(): AndroidQuickSettingsTileToggleResult = when (readiness.readiness()) {
+    private fun startTunnel(
+        baseline: AndroidQuickSettingsTileStartBaseline,
+    ): AndroidQuickSettingsTileToggleResult = when (readiness.readiness()) {
         AndroidQuickSettingsTileStartReadiness.VpnPermissionRequired ->
             AndroidQuickSettingsTileToggleResult.OpenApp(
                 AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired,
@@ -505,7 +566,7 @@ internal class AndroidQuickSettingsTileToggleCoordinator(
             AndroidQuickSettingsTileToggleResult.OpenApp(
                 AndroidQuickSettingsTileOpenAppReason.NotificationPermissionRequired,
             )
-        AndroidQuickSettingsTileStartReadiness.Ready -> when (val result = startAction()) {
+        AndroidQuickSettingsTileStartReadiness.Ready -> when (val result = startAction(baseline)) {
             is AndroidQuickSettingsTileStartResult.Accepted ->
                 AndroidQuickSettingsTileToggleResult.Accepted(
                     AndroidQuickSettingsTileDirection.Start,

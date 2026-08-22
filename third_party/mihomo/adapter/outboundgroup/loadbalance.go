@@ -29,6 +29,7 @@ type LoadBalance struct {
 	strategyFn     strategyFn
 	testUrl        string
 	expectedStatus string
+	routeStrategy  string
 }
 
 type strategyFn = func(proxies []C.Proxy, metadata *C.Metadata, touch bool) C.Proxy
@@ -40,13 +41,13 @@ func getKey(metadata *C.Metadata) string {
 		return ""
 	}
 
-	if metadata.Host != "" {
+	if host := metadata.DialSelectionHost(); host != "" {
 		// ip host
-		if ip := net.ParseIP(metadata.Host); ip != nil {
-			return metadata.Host
+		if ip := net.ParseIP(host); ip != nil {
+			return host
 		}
 
-		if etld, err := publicsuffix.EffectiveTLDPlusOne(metadata.Host); err == nil {
+		if etld, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
 			return etld
 		}
 	}
@@ -249,8 +250,10 @@ func (lb *LoadBalance) Now() string {
 
 func NewLoadBalance(option GroupCommonOption, loadBalanceOption LoadBalanceOption, emptyFallback C.Proxy, providers []P.ProxyProvider) (lb *LoadBalance, err error) {
 	var strategyFn strategyFn
+	routeStrategy := loadBalanceOption.Strategy
 	switch loadBalanceOption.Strategy {
 	case "", "consistent-hashing":
+		routeStrategy = "consistent-hashing"
 		strategyFn = strategyConsistentHashing(option.URL)
 	case "round-robin":
 		strategyFn = strategyRoundRobin(option.URL)
@@ -272,10 +275,13 @@ func NewLoadBalance(option GroupCommonOption, loadBalanceOption LoadBalanceOptio
 			MaxFailedTimes: option.MaxFailedTimes,
 			EmptyFallback:  emptyFallback,
 			Providers:      providers,
+			Interval:       option.Interval,
+			Lazy:           option.Lazy,
 		}),
 		strategyFn:     strategyFn,
 		disableUDP:     option.DisableUDP,
 		testUrl:        option.URL,
 		expectedStatus: option.ExpectedStatus,
+		routeStrategy:  routeStrategy,
 	}, nil
 }

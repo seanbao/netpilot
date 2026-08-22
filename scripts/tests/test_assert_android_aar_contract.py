@@ -178,6 +178,17 @@ class AndroidAarContractTest(unittest.TestCase):
             with self.assertRaisesRegex(AarContractError, "deferred sing-box/libbox"):
                 verify_android_aar(aar, expected_abi="arm64-v8a")
 
+    def test_rejects_old_aar_missing_actual_scoped_status_or_owner_getter(self) -> None:
+        # Synthetic structural negative, not proof of generated JNI execution.
+        class_name = "io/nekohasekai/mihomo/Mihomo.class"
+        for missing in (b"scopedEnhancementExecutionStatusJSON", b"routeAuthorityOwnerJSON"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                tokens = REQUIRED_CLASS_TOKENS[class_name] - {missing}
+                payload = b"\xca\xfe\xba\xbe\x00\x00\x00\x34" + b"\x00".join(sorted(tokens))
+                aar = self._write_aar(Path(directory) / "old-getter.aar", abi="arm64-v8a", classes_payload=self._classes_jar(override={class_name: payload}))
+                with self.assertRaisesRegex(AarContractError, missing.decode("ascii")):
+                    verify_android_aar(aar, expected_abi="arm64-v8a")
+
     def test_rejects_non_zip_unsafe_path_and_symlink_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -239,6 +250,7 @@ class AndroidAarContractTest(unittest.TestCase):
             "go/Seq.class",
             "io/nekohasekai/mihomo/Mihomo.class",
             "io/nekohasekai/mihomo/Platform.class",
+            "io/nekohasekai/mihomo/ConnectionOwner.class",
             "io/nekohasekai/netpilot/Netpilot.class",
         )
         with warnings.catch_warnings():

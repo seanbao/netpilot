@@ -12,6 +12,7 @@ public  final class BuildRoutePlanSnapshotRequest extends
     // @@protoc_insertion_point(message_implements:netpilot.v1.BuildRoutePlanSnapshotRequest)
     BuildRoutePlanSnapshotRequestOrBuilder {
   private BuildRoutePlanSnapshotRequest() {
+    artifactSha256_ = "";
   }
   public static final int CONTEXT_FIELD_NUMBER = 1;
   private app.netpilot.contract.v1.RuntimePathPlanningContext context_;
@@ -56,6 +57,73 @@ public  final class BuildRoutePlanSnapshotRequest extends
    * <code>.netpilot.v1.RuntimePathPlanningContext context = 1;</code>
    */
   private void clearContext() {  context_ = null;
+    
+  }
+
+  public static final int ARTIFACT_SHA256_FIELD_NUMBER = 2;
+  private java.lang.String artifactSha256_;
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @return The artifactSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getArtifactSha256() {
+    return artifactSha256_;
+  }
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @return The bytes for artifactSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getArtifactSha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(artifactSha256_);
+  }
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @param value The artifactSha256 to set.
+   */
+  private void setArtifactSha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    artifactSha256_ = value;
+  }
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   */
+  private void clearArtifactSha256() {
+    
+    artifactSha256_ = getDefaultInstance().getArtifactSha256();
+  }
+  /**
+   * <pre>
+   * Actual successfully applied runtime artifact, not Profile source content.
+   * </pre>
+   *
+   * <code>string artifact_sha256 = 2;</code>
+   * @param value The bytes for artifactSha256 to set.
+   */
+  private void setArtifactSha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    artifactSha256_ = value.toStringUtf8();
     
   }
 
@@ -201,6 +269,75 @@ public  final class BuildRoutePlanSnapshotRequest extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Actual successfully applied runtime artifact, not Profile source content.
+     * </pre>
+     *
+     * <code>string artifact_sha256 = 2;</code>
+     * @return The artifactSha256.
+     */
+    @java.lang.Override
+    public java.lang.String getArtifactSha256() {
+      return instance.getArtifactSha256();
+    }
+    /**
+     * <pre>
+     * Actual successfully applied runtime artifact, not Profile source content.
+     * </pre>
+     *
+     * <code>string artifact_sha256 = 2;</code>
+     * @return The bytes for artifactSha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getArtifactSha256Bytes() {
+      return instance.getArtifactSha256Bytes();
+    }
+    /**
+     * <pre>
+     * Actual successfully applied runtime artifact, not Profile source content.
+     * </pre>
+     *
+     * <code>string artifact_sha256 = 2;</code>
+     * @param value The artifactSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setArtifactSha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setArtifactSha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Actual successfully applied runtime artifact, not Profile source content.
+     * </pre>
+     *
+     * <code>string artifact_sha256 = 2;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearArtifactSha256() {
+      copyOnWrite();
+      instance.clearArtifactSha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * Actual successfully applied runtime artifact, not Profile source content.
+     * </pre>
+     *
+     * <code>string artifact_sha256 = 2;</code>
+     * @param value The bytes for artifactSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setArtifactSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setArtifactSha256Bytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.BuildRoutePlanSnapshotRequest)
   }
   @java.lang.Override
@@ -218,9 +355,11 @@ public  final class BuildRoutePlanSnapshotRequest extends
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
             "context_",
+            "artifactSha256_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0000\u0000\u0001\t";
+              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\t\u0002\u0208" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

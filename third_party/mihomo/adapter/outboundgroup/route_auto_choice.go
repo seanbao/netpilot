@@ -1,0 +1,291 @@
+package outboundgroup
+
+import (
+	"context"
+	"sync/atomic"
+
+	"github.com/metacubex/mihomo/adapter"
+	C "github.com/metacubex/mihomo/constant"
+	"golang.org/x/exp/slices"
+)
+
+type nativeAutoChoiceState struct {
+	child      C.Proxy
+	generation uint64
+}
+type nativeAutoChoiceTracker struct {
+	state atomic.Pointer[nativeAutoChoiceState]
+}
+
+func (t *nativeAutoChoiceTracker) record(child C.Proxy, bounded bool) (*nativeAutoChoiceState, bool) {
+	if child == nil {
+		return nil, false
+	}
+	for attempts := 0; !bounded || attempts < 8; attempts++ {
+		old := t.state.Load()
+		if old != nil && old.child == child {
+			return old, true
+		}
+		generation := uint64(1)
+		if old != nil {
+			if old.generation == ^uint64(0) {
+				return nil, false
+			}
+			generation = old.generation + 1
+		}
+		next := &nativeAutoChoiceState{child: child, generation: generation}
+		if t.state.CompareAndSwap(old, next) {
+			return next, true
+		}
+	}
+	return nil, false
+}
+
+type nativeAutoHealth struct {
+	alive bool
+	delay uint16
+}
+
+// No filtering, cache warming, provider touches or URL tests happen here. The
+// ordinary native matcher must first have made its real effective cache ready.
+func (gb *GroupBase) tryCachedRouteMembers(ctx context.Context) ([]C.Proxy, error) {
+	if gb == nil || ctx == nil || ctx.Err() != nil || len(gb.providers) == 0 || len(gb.providers) > 8 || !gb.getProxiesMutex.TryLock() {
+		return nil, ErrRouteNativeGroupInspection
+	}
+	defer gb.getProxiesMutex.Unlock()
+	versions := make([]uint32, len(gb.providers))
+	for i, p := range gb.providers {
+		if _, err := routeInspectionProviderVehicle(p); err != nil {
+			return nil, err
+		}
+		versions[i] = p.Version()
+	}
+	if !slices.Equal(versions, gb.providerVersions) || len(gb.providerProxies) == 0 || len(gb.providerProxies) > 64 {
+		return nil, ErrRouteNativeGroupInspection
+	}
+	return append([]C.Proxy{}, gb.providerProxies...), nil
+}
+
+func nativeAutoHealthSnapshot(ctx context.Context, members []C.Proxy, previous C.Proxy, url string) (map[C.Proxy]nativeAutoHealth, error) {
+	values := make(map[C.Proxy]nativeAutoHealth, len(members)+1)
+	all := members
+	if previous != nil {
+		all = append(append([]C.Proxy{}, members...), previous)
+	}
+	for _, p := range all {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		actual, ok := p.(*adapter.Proxy)
+		if !ok || actual == nil {
+			return nil, ErrRouteNativeGroupInspection
+		}
+		alive, delay, known := actual.ReadNativeSelectionHealth(url)
+		if !known {
+			return nil, ErrRouteNativeGroupInspection
+		}
+		values[p] = nativeAutoHealth{alive, delay}
+	}
+	return values, nil
+}
+
+// The exact original URLTest helper is shared by ordinary and bounded native
+// selection, including its first-member/selected/tolerance semantics.
+func nativeSelectFast(proxies []C.Proxy, selected string, previous C.Proxy, tolerance uint16, alive func(C.Proxy) bool, delay func(C.Proxy) uint16) C.Proxy {
+	if selected != "" {
+		for _, p := range proxies {
+			if alive(p) && p.Name() == selected {
+				return p
+			}
+		}
+	}
+	fast, minDelay, fastNotExist := proxies[0], delay(proxies[0]), true
+	for _, p := range proxies[1:] {
+		if previous != nil && p.Name() == previous.Name() {
+			fastNotExist = false
+		}
+		if !alive(p) {
+			continue
+		}
+		if d := delay(p); d < minDelay {
+			fast, minDelay = p, d
+		}
+	}
+	if previous == nil || fastNotExist || !alive(previous) || delay(previous) > delay(fast)+tolerance {
+		return fast
+	}
+	return previous
+}
+
+func nativeSelectFirstAlive(proxies []C.Proxy, selected string, alive func(C.Proxy) bool, clear func(string) string) C.Proxy {
+	for _, p := range proxies {
+		if selected == "" {
+			if alive(p) {
+				return p
+			}
+		} else if p.Name() == selected {
+			if alive(p) {
+				return p
+			}
+			selected = clear(selected)
+		}
+	}
+	return proxies[0]
+}
+
+func (u *URLTest) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, error) {
+	if u == nil || u.selected.Load() != "" {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	members, err := u.tryCachedRouteMembers(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	choice, err, _, known := u.fastSingle.TryDoContext(ctx, func() (C.Proxy, error) {
+		if !u.selectionMutex.TryLock() {
+			return nil, ErrRouteNativeGroupInspection
+		}
+		defer u.selectionMutex.Unlock()
+		values, err := nativeAutoHealthSnapshot(ctx, members, u.fastNode, u.testUrl)
+		if err != nil {
+			return nil, err
+		}
+		u.fastNode = nativeSelectFast(members, "", u.fastNode, u.tolerance, func(p C.Proxy) bool { return values[p].alive }, func(p C.Proxy) uint16 { return values[p].delay })
+		return u.fastNode, nil
+	})
+	if err != nil || !known {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	found := false
+	for _, p := range members {
+		found = found || p == choice
+	}
+	if !found {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	state, ok := u.choiceTracker.record(choice, true)
+	if !ok {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	return state.child, state.generation, nil
+}
+
+func (f *Fallback) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, error) {
+	if f == nil || f.selected.Load() != "" {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	members, err := f.tryCachedRouteMembers(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	values, err := nativeAutoHealthSnapshot(ctx, members, nil, f.testUrl)
+	if err != nil {
+		return nil, 0, err
+	}
+	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, func(string) string { return "" })
+	state, ok := f.choiceTracker.record(choice, true)
+	if !ok {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	return state.child, state.generation, nil
+}
+
+func (u *URLTest) NativeAutoChoiceGeneration() uint64 {
+	if u == nil {
+		return 0
+	}
+	if s := u.choiceTracker.state.Load(); s != nil {
+		return s.generation
+	}
+	return 0
+}
+func (f *Fallback) NativeAutoChoiceGeneration() uint64 {
+	if f == nil {
+		return 0
+	}
+	if s := f.choiceTracker.state.Load(); s != nil {
+		return s.generation
+	}
+	return 0
+}
+
+// TryNativeAutoChoice on Selector reads only the already warmed effective
+// cache and preserves its ordered unresolved-name fallback.
+func (s *Selector) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, error) {
+	if s == nil {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	if ctx == nil || ctx.Err() != nil || !s.RouteScopedExecutionSmallInputs() {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	inspection, err := s.RouteNativeGroupInspection()
+	members := inspection.EffectiveMembers
+	if err != nil || len(members) == 0 {
+		return nil, 0, err
+	}
+	choice := members[0]
+	for _, member := range members {
+		if member.Name() == s.selected.Load() {
+			choice = member
+			break
+		}
+	}
+	state, ok := s.choiceTracker.record(choice, true)
+	if !ok {
+		return nil, 0, ErrRouteNativeGroupInspection
+	}
+	return state.child, state.generation, nil
+}
+
+// Pure readers are used while Core holds its store lock. They never refresh
+// Single, Touch providers, mutate a generation, or call back into Core.
+func (s *Selector) ReadNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, bool) {
+	if s == nil {
+		return nil, 0, false
+	}
+	state := s.choiceTracker.state.Load()
+	if ctx == nil || ctx.Err() != nil || !s.RouteScopedExecutionSmallInputs() {
+		return nil, 0, false
+	}
+	inspection, err := s.RouteNativeGroupInspection()
+	members := inspection.EffectiveMembers
+	if state == nil || err != nil || len(members) == 0 {
+		return nil, 0, false
+	}
+	choice := members[0]
+	for _, member := range members {
+		if member.Name() == s.selected.Load() {
+			choice = member
+			break
+		}
+	}
+	return choice, state.generation, true
+}
+
+func (u *URLTest) ReadNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, bool) {
+	if u == nil || u.selected.Load() != "" || ctx == nil || ctx.Err() != nil {
+		return nil, 0, false
+	}
+	state := u.choiceTracker.state.Load()
+	if state == nil {
+		return nil, 0, false
+	}
+	return state.child, state.generation, true
+}
+
+func (f *Fallback) ReadNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, bool) {
+	if f == nil || f.selected.Load() != "" {
+		return nil, 0, false
+	}
+	state := f.choiceTracker.state.Load()
+	members, err := f.tryCachedRouteMembers(ctx)
+	if state == nil || err != nil {
+		return nil, 0, false
+	}
+	values, err := nativeAutoHealthSnapshot(ctx, members, nil, f.testUrl)
+	if err != nil {
+		return nil, 0, false
+	}
+	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, func(string) string { return "" })
+	return choice, state.generation, true
+}

@@ -1,4 +1,5 @@
 import 'state_version_models.dart';
+import 'host_command_models.dart';
 
 enum TunnelLifecycleStateView {
   stopped,
@@ -646,6 +647,7 @@ enum AdaptiveRoutePlanReasonView {
   highestWeightedScore,
   preferenceTieBreak,
   previousPlanHysteresis,
+  targetTransferPreferred,
 }
 
 enum AdaptiveRoutePlanRefreshStateView {
@@ -675,17 +677,67 @@ final class AdaptiveRoutePlanStatusView {
     this.constraintSource,
     this.enforcementMode,
     this.reason,
+    this.defaultEntryAbsent = false,
+    this.catalogIdentitySha256,
+    this.templateCount,
+    this.targetPlanCount,
+    this.overlayPlanCount,
+    this.temporaryPlanCount,
+    this.persistentPlanCount,
+    this.fixedOperationCount,
   }) {
     final hash = RegExp(r'^sha256:[0-9a-f]{64}$');
-    final installedShape = profileId != null &&
+    final commonShape = profileId != null &&
         profileId!.isNotEmpty &&
         hash.hasMatch(profileContentSha256 ?? '') &&
         hash.hasMatch(canonicalPolicySha256 ?? '') &&
         networkContextId != null &&
         networkContextId!.isNotEmpty &&
         (generation ?? 0) > 0 &&
-        (planCount ?? 0) > 0 &&
+        (planCount ?? -1) >= 0 &&
+        (planCount ?? 4097) <= 4096 &&
         (droppedPlanCount ?? -1) >= 0 &&
+        (validUntilUnixMs ?? 0) > 0;
+    final catalogShape = defaultEntryAbsent &&
+        hash.hasMatch(catalogIdentitySha256 ?? '') &&
+        (templateCount ?? -1) >= 0 &&
+        (templateCount ?? 257) <= 256 &&
+        (targetPlanCount ?? -1) >= 0 &&
+        (targetPlanCount ?? 1025) <= 1024 &&
+        (overlayPlanCount ?? -1) >= 0 &&
+        (overlayPlanCount ?? 4097) <= 4096 &&
+        (temporaryPlanCount ?? 0) >= 0 &&
+        (temporaryPlanCount ?? 0) <= 16 &&
+        (persistentPlanCount ?? 0) >= 0 &&
+        (persistentPlanCount ?? 0) <= 64 &&
+        (fixedOperationCount ?? 0) >= 0 &&
+        (fixedOperationCount ?? 0) <= 1024 &&
+        planCount ==
+            templateCount! +
+                targetPlanCount! +
+                overlayPlanCount! +
+                (temporaryPlanCount ?? 0) +
+                (persistentPlanCount ?? 0) +
+                (fixedOperationCount ?? 0) &&
+        droppedPlanCount == 0 &&
+        primary == null &&
+        secondary == null &&
+        confidenceBps == null &&
+        hedgeDelayMs == null &&
+        eligibleCandidateCount == null &&
+        constraintClass == null &&
+        constraintSource == null &&
+        enforcementMode != null &&
+        reason == null;
+    final defaultShape = !defaultEntryAbsent &&
+        catalogIdentitySha256 == null &&
+        templateCount == null &&
+        targetPlanCount == null &&
+        overlayPlanCount == null &&
+        temporaryPlanCount == null &&
+        persistentPlanCount == null &&
+        fixedOperationCount == null &&
+        (planCount ?? 0) > 0 &&
         primary != null &&
         (confidenceBps ?? -1) >= 0 &&
         (confidenceBps ?? 10001) <= 10000 &&
@@ -697,6 +749,7 @@ final class AdaptiveRoutePlanStatusView {
         enforcementMode != null &&
         reason != null &&
         (secondary != null) == ((hedgeDelayMs ?? 0) > 0);
+    final installedShape = commonShape && (catalogShape || defaultShape);
     final carriesInstalledFields = profileId != null ||
         profileContentSha256 != null ||
         canonicalPolicySha256 != null ||
@@ -713,7 +766,15 @@ final class AdaptiveRoutePlanStatusView {
         constraintClass != null ||
         constraintSource != null ||
         enforcementMode != null ||
-        reason != null;
+        reason != null ||
+        defaultEntryAbsent ||
+        catalogIdentitySha256 != null ||
+        templateCount != null ||
+        targetPlanCount != null ||
+        overlayPlanCount != null ||
+        temporaryPlanCount != null ||
+        persistentPlanCount != null ||
+        fixedOperationCount != null;
     if ((installed && !installedShape) ||
         (!installed && carriesInstalledFields)) {
       throw const FormatException('adaptive RoutePlan status is invalid');
@@ -721,6 +782,14 @@ final class AdaptiveRoutePlanStatusView {
   }
 
   final bool installed;
+  final bool defaultEntryAbsent;
+  final String? catalogIdentitySha256;
+  final int? templateCount;
+  final int? targetPlanCount;
+  final int? overlayPlanCount;
+  final int? temporaryPlanCount;
+  final int? persistentPlanCount;
+  final int? fixedOperationCount;
   final String? profileId;
   final String? profileContentSha256;
   final String? canonicalPolicySha256;
@@ -796,6 +865,8 @@ final class RuntimeMonitorStatusView {
     this.adaptiveRoutePlan,
     this.adaptiveRoutePlanOutcome,
     this.adaptiveRoutePlanRefreshState = AdaptiveRoutePlanRefreshStateView.idle,
+    this.scopedEnhancement,
+    this.routeAuthoritySource,
   });
 
   final RuntimeMonitorConnectionStateView connectionState;
@@ -815,6 +886,38 @@ final class RuntimeMonitorStatusView {
   final AdaptiveRoutePlanStatusView? adaptiveRoutePlan;
   final AdaptiveRoutePlanOutcomeView? adaptiveRoutePlanOutcome;
   final AdaptiveRoutePlanRefreshStateView adaptiveRoutePlanRefreshState;
+  final ScopedEnhancementExecutionStatusView? scopedEnhancement;
+  final RouteAuthoritySourceView? routeAuthoritySource;
+}
+
+final class RouteAuthoritySourceView {
+  const RouteAuthoritySourceView(
+      {required this.ownerEpoch,
+      required this.artifactSha256,
+      required this.profileId});
+  final String ownerEpoch;
+  final String artifactSha256;
+  final String profileId;
+}
+
+/// Collection context availability is not confirmation that one saved grant,
+/// request, or website has been executed successfully.
+final class ScopedEnhancementExecutionStatusView {
+  const ScopedEnhancementExecutionStatusView(
+      {required this.installed,
+      required this.current,
+      required this.scopeCount,
+      required this.ownerEpoch,
+      required this.artifactSha256,
+      required this.validUntilUnixMs,
+      required this.tcpOnly});
+  final bool installed;
+  final bool current;
+  final int scopeCount;
+  final String ownerEpoch;
+  final String artifactSha256;
+  final int validUntilUnixMs;
+  final bool tcpOnly;
 }
 
 enum TunnelRuntimeEventKindView {
@@ -903,6 +1006,7 @@ final class TunnelStatusView {
   const TunnelStatusView({
     required this.lifecycle,
     required this.runtime,
+    this.preparingStart,
   });
 
   factory TunnelStatusView.stopped() => const TunnelStatusView(
@@ -940,6 +1044,7 @@ final class TunnelStatusView {
 
   final TunnelLifecycleView lifecycle;
   final TunnelRuntimeView runtime;
+  final TunnelPreparingStartView? preparingStart;
 
   bool get hasRuntimeEvidence => runtime.hasEvidence;
 }

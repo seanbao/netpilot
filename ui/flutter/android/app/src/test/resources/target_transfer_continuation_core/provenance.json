@@ -1,0 +1,175 @@
+{
+  "producer_test": "TestDefaultTransferNativeRepeatedRateReview",
+  "captured_at": "2026-09-27T08:45:33.727572+00:00",
+  "schema_fingerprint": "sha256:d079edeb772dd84c24d18ebffa71b828fa72eac2a05bbf7beb5cbda7d52954c0",
+  "producer_source_manifest": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/producer-source.json",
+  "producer_source_manifest_sha256": "20d6e3630189ab641e7b0c66fe7945bdef8961b34db92280bac51f94a688ff98",
+  "producer_source_sha256": "83d1a376e4a1525cf3c85e795cff2dce48b578049a075d3fe556137a6dbcf49d",
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/target_transfer_continuation_core.log",
+  "producer_log_sha256": "af78c753ee7374db1e97e3b8f4729b30c1e70888cf185fc220acd08f37864848",
+  "scope": "Fresh unedited output from passing actual Core/native producer under current schema. Controlled Linux integration only, not Android physical or public-network acceptance.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/subscription-import-20260927/fixture-refresh/historical/target_transfer_continuation_core",
+  "raw_files_unchanged": true,
+  "files": {
+    "direct_to_proxy_repeated/adopted.request.pb": {
+      "original": "direct_to_proxy_repeated/adopted.request.pb",
+      "sha256": "080d60972952d52201479c25968e7ac2de28b5697e86e1a003ef31cd6708fab9"
+    },
+    "direct_to_proxy_repeated/adopted.response.pb": {
+      "original": "direct_to_proxy_repeated/adopted.response.pb",
+      "sha256": "d6c13ee810bbddc35fef9a1cb113019bb7152efa387cf645f9e3979bb1ab52de"
+    },
+    "direct_to_proxy_repeated/first-review-1.request.pb": {
+      "original": "direct_to_proxy_repeated/first-review-1.request.pb",
+      "sha256": "57f45dd4644d61a44c31c4d6d113df372f1918f62685eb1bff7d85b1daf55c24"
+    },
+    "direct_to_proxy_repeated/first-review-1.response.pb": {
+      "original": "direct_to_proxy_repeated/first-review-1.response.pb",
+      "sha256": "ca542ba9b8109746df5778ee8da04d5cc412a47dae76a65676ba7de8637fe515"
+    },
+    "direct_to_proxy_repeated/first-review-2.request.pb": {
+      "original": "direct_to_proxy_repeated/first-review-2.request.pb",
+      "sha256": "687f0137032cad238cc3a294ef0f954c8e242d53a43a15f2369dcacd343e1af4"
+    },
+    "direct_to_proxy_repeated/first-review-2.response.pb": {
+      "original": "direct_to_proxy_repeated/first-review-2.response.pb",
+      "sha256": "e0d9dcffa11991a2652c8205157ea94c582d07e0dac6fc49f40f16b20cfa43f5"
+    },
+    "direct_to_proxy_repeated/first-review-3.request.pb": {
+      "original": "direct_to_proxy_repeated/first-review-3.request.pb",
+      "sha256": "54ce126569924c9e99c51a1e2bba1d2ec37dac6e866cf4f023a1e27d9122bd0b"
+    },
+    "direct_to_proxy_repeated/first-review-3.response.pb": {
+      "original": "direct_to_proxy_repeated/first-review-3.response.pb",
+      "sha256": "c28047d7c32eebfb7cd156fa15f8bc15af7282561ccdf0f6e7c9ad5ed1e39058"
+    },
+    "direct_to_proxy_repeated/held-complete.request.pb": {
+      "original": "direct_to_proxy_repeated/held-complete.request.pb",
+      "sha256": "231600e5eb7265f693cd21943d94053b3f39dfe5db03526bb2c132dc05eb429f"
+    },
+    "direct_to_proxy_repeated/held-complete.response.pb": {
+      "original": "direct_to_proxy_repeated/held-complete.response.pb",
+      "sha256": "eea5ec9aaba41d67a3554328a619f6597c2869c6c69576b85ba61ff4f6fe2de7"
+    },
+    "direct_to_proxy_repeated/initial.request.pb": {
+      "original": "direct_to_proxy_repeated/initial.request.pb",
+      "sha256": "c7dc3ea8018dc8458204fb33e073589e45ad1072b055e637ebde96770c8545ee"
+    },
+    "direct_to_proxy_repeated/initial.response.pb": {
+      "original": "direct_to_proxy_repeated/initial.response.pb",
+      "sha256": "0e22a23becce50a8153154e2d553082f8c360bd4d166a7e3c092d201e639c7a3"
+    },
+    "direct_to_proxy_repeated/second-review-1.request.pb": {
+      "original": "direct_to_proxy_repeated/second-review-1.request.pb",
+      "sha256": "83bfa611a54d878438b43abac3a8679583a525db13f5124699fb11b2202a87f3"
+    },
+    "direct_to_proxy_repeated/second-review-1.response.pb": {
+      "original": "direct_to_proxy_repeated/second-review-1.response.pb",
+      "sha256": "22df88050dbbd20128ddb4dad730ce1a9c3ea125635c43d78df84af4eb960eec"
+    },
+    "direct_to_proxy_repeated/second-review-2.request.pb": {
+      "original": "direct_to_proxy_repeated/second-review-2.request.pb",
+      "sha256": "b57773e89823ba448be49dad2f9f3a3f6e264cab5da1f11c4a33506613f921d3"
+    },
+    "direct_to_proxy_repeated/second-review-2.response.pb": {
+      "original": "direct_to_proxy_repeated/second-review-2.response.pb",
+      "sha256": "01937de08b03838a317a226c8b956573c27c7bade0d402fa673e8705fca8dbd2"
+    },
+    "direct_to_proxy_repeated/second-review-3.request.pb": {
+      "original": "direct_to_proxy_repeated/second-review-3.request.pb",
+      "sha256": "93c416550fcd58760ffcf3b4ad9b0f0fd1a6f40b67b0edbd681ee19b51667f52"
+    },
+    "direct_to_proxy_repeated/second-review-3.response.pb": {
+      "original": "direct_to_proxy_repeated/second-review-3.response.pb",
+      "sha256": "8f182a6c16fe9387cdfcfd393b9ec3a0564f158a0c26f18de45ffe469b0e93e9"
+    },
+    "direct_to_proxy_repeated/seeded.request.pb": {
+      "original": "direct_to_proxy_repeated/seeded.request.pb",
+      "sha256": "75462301cc1eb28151b54f7e17dec3702da4fe42125edf3f3cf3ac8a3b35846c"
+    },
+    "direct_to_proxy_repeated/seeded.response.pb": {
+      "original": "direct_to_proxy_repeated/seeded.response.pb",
+      "sha256": "33bed3782601fee0a8439431156900740903a49823fca17c13a3ac4269e1e64b"
+    },
+    "proxy_to_direct_repeated/adopted.request.pb": {
+      "original": "proxy_to_direct_repeated/adopted.request.pb",
+      "sha256": "785d8db2f859b1d833730f5b7edb01249ec18eb65e55186ed775680eef0e01e8"
+    },
+    "proxy_to_direct_repeated/adopted.response.pb": {
+      "original": "proxy_to_direct_repeated/adopted.response.pb",
+      "sha256": "d0172acd5027c8e4cd8726bdcb09d574ff58bc11d011ea364458d8276a2ca6e4"
+    },
+    "proxy_to_direct_repeated/first-review-1.request.pb": {
+      "original": "proxy_to_direct_repeated/first-review-1.request.pb",
+      "sha256": "adeb2315a4e1576ae86b497832f67e27626a0b3e6a24fec6a4e3813ec341ea61"
+    },
+    "proxy_to_direct_repeated/first-review-1.response.pb": {
+      "original": "proxy_to_direct_repeated/first-review-1.response.pb",
+      "sha256": "06b888425687f7f40986ff359c3fa61a21ff5aa834b8fc9f24de724bc3280f07"
+    },
+    "proxy_to_direct_repeated/first-review-2.request.pb": {
+      "original": "proxy_to_direct_repeated/first-review-2.request.pb",
+      "sha256": "e540c82dc775e02169eaee577783733656c05727f9eecef0e1f3249fb3fc81c2"
+    },
+    "proxy_to_direct_repeated/first-review-2.response.pb": {
+      "original": "proxy_to_direct_repeated/first-review-2.response.pb",
+      "sha256": "f6998ae72faee519d2bab8dbb3ab3721eb44436f43206c448f2ed0820d8dedf0"
+    },
+    "proxy_to_direct_repeated/first-review-3.request.pb": {
+      "original": "proxy_to_direct_repeated/first-review-3.request.pb",
+      "sha256": "52374049e8a3335e6c79bac5d2dfd5200f6a17a6e22fa7cf9d4c32071e2b0345"
+    },
+    "proxy_to_direct_repeated/first-review-3.response.pb": {
+      "original": "proxy_to_direct_repeated/first-review-3.response.pb",
+      "sha256": "f9e2f82f16f2e7e6b3dc2d3f094ea3f9233da87c384c4045afdfc928229a9d1f"
+    },
+    "proxy_to_direct_repeated/held-complete.request.pb": {
+      "original": "proxy_to_direct_repeated/held-complete.request.pb",
+      "sha256": "59f8e4657ff88f5faa657d831cf225bec4ad31569b8432f2ce034f29c89cf746"
+    },
+    "proxy_to_direct_repeated/held-complete.response.pb": {
+      "original": "proxy_to_direct_repeated/held-complete.response.pb",
+      "sha256": "75b2196612d648ef29e057856dfd97d9e24d0e753ec648a49b9a54759cb65259"
+    },
+    "proxy_to_direct_repeated/initial.request.pb": {
+      "original": "proxy_to_direct_repeated/initial.request.pb",
+      "sha256": "786be26d9860aa0c14ce756bbe8e76dc40994c2345445776eecb9046ad9287f3"
+    },
+    "proxy_to_direct_repeated/initial.response.pb": {
+      "original": "proxy_to_direct_repeated/initial.response.pb",
+      "sha256": "74e8e72bdcfb29f0aaf88ab6e247111c1271f917f81c0e0ca2024cbb9651b3cc"
+    },
+    "proxy_to_direct_repeated/second-review-1.request.pb": {
+      "original": "proxy_to_direct_repeated/second-review-1.request.pb",
+      "sha256": "c710d185ca6a616c58694f1e114209b5121a9b8a11b12b1dfb95072d21d031d8"
+    },
+    "proxy_to_direct_repeated/second-review-1.response.pb": {
+      "original": "proxy_to_direct_repeated/second-review-1.response.pb",
+      "sha256": "3326a2876656e159438d126fc99466cd0d45933a42b68f537e0180861272af91"
+    },
+    "proxy_to_direct_repeated/second-review-2.request.pb": {
+      "original": "proxy_to_direct_repeated/second-review-2.request.pb",
+      "sha256": "d654f4cd7851af51b743daae4d60207d0225eb52ecd4a683997dbff9bade9238"
+    },
+    "proxy_to_direct_repeated/second-review-2.response.pb": {
+      "original": "proxy_to_direct_repeated/second-review-2.response.pb",
+      "sha256": "507ad30130dafc3baeda06d5702f661a5f3b0bb9a55f62dcb0c1a673f09ccf36"
+    },
+    "proxy_to_direct_repeated/second-review-3.request.pb": {
+      "original": "proxy_to_direct_repeated/second-review-3.request.pb",
+      "sha256": "2914e8e0d19e6a4b02980bafc3be9a43e58b64c5fb4bc14f15b470ae3482cd06"
+    },
+    "proxy_to_direct_repeated/second-review-3.response.pb": {
+      "original": "proxy_to_direct_repeated/second-review-3.response.pb",
+      "sha256": "9fa4389b89005cb37dd9f182c150a69f8de528eaaddcf8297d589561845b101c"
+    },
+    "proxy_to_direct_repeated/seeded.request.pb": {
+      "original": "proxy_to_direct_repeated/seeded.request.pb",
+      "sha256": "3787ea944516f3d2a8f6cfdd7acc24ed19599497314887bf85a0f2b6f890f648"
+    },
+    "proxy_to_direct_repeated/seeded.response.pb": {
+      "original": "proxy_to_direct_repeated/seeded.response.pb",
+      "sha256": "150c82c092559cf4c6ed82b14fbd005375b4a81b62a4c2bab6634ccf376867ef"
+    }
+  }
+}

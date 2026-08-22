@@ -1,0 +1,41 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "targetOperationIntent": {
+      "create": {
+        "expectedRevision": "pti1_empty",
+        "intent": {
+          "clear": {
+            "command": {
+              "expectedConfigurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expectedScopeEpoch": "2",
+              "expectedScopeIdentitySha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "expectedTargetEpoch": "3",
+              "profileId": "profile-home",
+              "target": {
+                "family": "any",
+                "kind": "domain",
+                "port": 443,
+                "protocol": "tcp",
+                "value": "example.test"
+              }
+            },
+            "mutationRef": {
+              "createdUnixMs": "1735689600000",
+              "expiresUnixMs": "1738281600000",
+              "logicalId": "m1:1735689600000:1738281600000:88888888888888888888888888888888",
+              "operation": "OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE",
+              "payloadFingerprint": "sha256:345271cb989436d236f1dfd5cac2d96958b5d3dc7a7b56c2324ce9be4f35bfda"
+            }
+          },
+          "createdUnixMs": "1735689600000",
+          "intentId": "toi1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profileDisplayName": "Home"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "target-intent-create-clear",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

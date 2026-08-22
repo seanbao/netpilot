@@ -909,6 +909,56 @@ class AndroidPlatformIdleNativeRuntimeRecoveryTest {
     }
 
     @Test
+    fun `expired owner-free Stop crosses Unknown without renewing or dispatching its claim`() {
+        for (claimEpoch in listOf(EPOCH, AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"b".repeat(64)}"))) {
+            for (expireAfterSeal in listOf(false, true)) {
+                val store = FakeStateStore(activeAuthority(), conflicts = 0, requireDetachedFence = false)
+                val staged = AndroidRevokedVpnPermissionStopCoordinator(
+                    repository = AndroidPlatformStateRepository(store),
+                    outboxScheduler = AndroidPlatformOutboxScheduler { _, _ -> error("unexpected dispatch") },
+                    clock = { 10_000L },
+                    wakeMode = AndroidRevokedVpnPermissionStopCoordinator.WakeMode.DeferUntilOwnerFreeCheckpoint,
+                ).stageActiveTunnel() as AndroidVpnNotificationStopResult.Staged
+                val ready = store.authority.host.effectHistories.getValue(staged.logicalID).single()
+                store.authority = store.authority.copy(host = AndroidHostDurableAggregatePolicy.claimEffect(
+                    store.authority.host, ready.effectID, claimEpoch.leaseOwner(),
+                    leaseUntilUnixMs = 10_100L, nowUnixMs = 10_001L,
+                ).next)
+                val retained = store.authority.host.effectHistories.getValue(staged.logicalID).single()
+                store.committedAuthorities.clear()
+                var now = if (expireAfterSeal) 10_050L else 10_101L
+                val proofStore = FakeProofStore(detachedState(EPOCH)).apply {
+                    afterSeal = { now = 10_101L }
+                }
+                val coordinator = AndroidRevokedVpnPermissionStopConvergenceCoordinator(
+                    repository = AndroidPlatformStateRepository(store), proofStore = proofStore,
+                    processEpoch = EPOCH,
+                    recoveryWakeScheduler = object : AndroidPlatformDurableRecoveryWakeScheduler {
+                        override fun arm(request: AndroidPlatformDurableRecoveryWakeArmRequest) {
+                            error("expired claim must not be rearmed")
+                        }
+                    }, clock = { now },
+                )
+                val result = coordinator.converge(staged.logicalID, proofStore.state)
+                assertTrue(result is AndroidRevokedVpnPermissionStopConvergenceResult.Committed)
+                val history = store.committedAuthorities.map {
+                    it.host.effectHistories.getValue(staged.logicalID).single()
+                }
+                assertEquals(listOf(AndroidHostCommandEffectState.Unknown, AndroidHostCommandEffectState.Succeeded),
+                    history.map { it.state })
+                assertEquals(AndroidHostCommandEffectProofOutcome.Unknown, history.first().lastProof?.outcome)
+                assertEquals(retained.attempt, history.last().attempt)
+                assertEquals(retained.leaseOwner, history.first().leaseOwner)
+                assertEquals(retained.leaseUntilUnixMs, history.first().leaseUntilUnixMs)
+                assertEquals(AndroidHostCommandState.Committed, store.authority.host.commands.getValue(staged.logicalID).state)
+                assertNull(store.authority.host.lifecycleOwnership.executionOwner)
+                assertTrue(store.authority.host.artifactLifecycle.cleanupOwners.isEmpty())
+                assertTrue(store.lastCandidate?.nativeRuntimeFence != null)
+            }
+        }
+    }
+
+    @Test
     fun `owner-free revoke checkpoint commits deferred Stop before native lease expiry`() {
         val store = FakeStateStore(
             activeAuthority(),
@@ -1099,6 +1149,7 @@ class AndroidPlatformIdleNativeRuntimeRecoveryTest {
         var commitAttempts = 0
         var onConflict: () -> Unit = {}
         var lastCandidate: AndroidPlatformStateAuthorityCommit? = null
+        val committedAuthorities = mutableListOf<AndroidPlatformStateAuthority>()
 
         override fun load(): AndroidPlatformStateAuthority = authority
         override fun installIfAbsent(initial: AndroidPlatformStateAuthorityInstall) =
@@ -1119,6 +1170,7 @@ class AndroidPlatformIdleNativeRuntimeRecoveryTest {
                 assertTrue(candidate.nativeRuntimeDetachedFence != null)
             }
             authority = candidate.authority
+            committedAuthorities += authority
             return AndroidPlatformStateCommitResult.Committed(authority.host.version)
         }
 
@@ -1137,6 +1189,7 @@ class AndroidPlatformIdleNativeRuntimeRecoveryTest {
         AndroidPlatformNativeRuntimeProofStore {
         var lastSealedClaim: AndroidHostCommandEffectClaim? = null
         var lastSealUnixMs: Long = 0
+        var afterSeal: () -> Unit = {}
         private var sealedProof: AndroidPlatformNativeRuntimeProofSnapshot? = null
 
         override fun readRuntime() = state
@@ -1218,6 +1271,7 @@ class AndroidPlatformIdleNativeRuntimeRecoveryTest {
             state = next
             lastSealedClaim = claim
             lastSealUnixMs = nowUnixMs
+            afterSeal()
             return AndroidPlatformNativeRuntimeStoreWriteResult.Applied(
                 AndroidPlatformNativeRuntimeProofSnapshot(next, receipt, fence)
                     .also { sealedProof = it },

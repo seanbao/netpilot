@@ -95,6 +95,11 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refresh only structural observation metadata on this control lane.
+	// Old sources/permits remain invalid; no grant or in-flight I/O is renewed.
+	// Capture failure must not undo a successfully applied manual selection.
+	_, _ = tunnel.CaptureRouteAuthorityCatalog()
+
 	cachefile.Cache().SetSelected(proxy.Name(), req.Name)
 	if SwitchProxiesCallback != nil {
 		// refresh tray menu

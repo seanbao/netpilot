@@ -46,6 +46,19 @@ func (q *Queue[T]) Last() (last T) {
 	return last
 }
 
+// TryLast is a bounded read for native route selection. Contention is unknown,
+// never an invented zero delay; callers keep the original ordinary behaviour.
+func (q *Queue[T]) TryLast() (last T, ok bool) {
+	if q == nil || !q.lock.TryRLock() {
+		return last, false
+	}
+	defer q.lock.RUnlock()
+	if len(q.items) != 0 {
+		last = q.items[len(q.items)-1]
+	}
+	return last, true
+}
+
 // Copy get the copy of queue.
 func (q *Queue[T]) Copy() (items []T) {
 	q.lock.RLock()

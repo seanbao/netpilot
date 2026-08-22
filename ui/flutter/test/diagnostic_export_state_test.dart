@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_operation_state.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/diagnostics_export_failure.dart';
 import 'package:netpilot/diagnostics/diagnostic_export_state.dart';
 
 void main() {
@@ -42,6 +44,41 @@ void main() {
     expect(update.operation.error?.kind, UiMessageKind.bridgeError);
     expect(update.operation.error?.detail, contains('write failed'));
     expect(update.operation.notice, isNull);
+  });
+
+  test(
+      'typed export guidance renders in both languages without recursive export advice',
+      () {
+    for (final reason in DiagnosticsExportFailureReason.values) {
+      final update = diagnosticExportFailureUpdate(
+        current: const UiOperationState.idle(),
+        error: NetPilotDiagnosticsExportException(
+            reason: reason, message: 'private provider detail'),
+      );
+      final message = update.operation.error!;
+      final zh = message.text(const AppStrings(AppLanguage.zh));
+      final en = message.text(const AppStrings(AppLanguage.en));
+      expect(zh, isNot(contains('请导出诊断日志')));
+      expect(en, isNot(contains('export diagnostics')));
+      expect(zh, isNot(contains('private provider detail')));
+      expect(en, isNot(contains('private provider detail')));
+      expect(zh, contains('文件'));
+      expect(en, contains('file'));
+      expect(zh, isNot(en));
+      if (reason == DiagnosticsExportFailureReason.statusUnavailable ||
+          reason == DiagnosticsExportFailureReason.outcomeUnknown) {
+        expect(zh, contains('不会自动重发'));
+        expect(en, contains('will not resend'));
+      }
+      if (reason == DiagnosticsExportFailureReason.expired) {
+        expect(zh, contains('已过期'));
+        expect(en, contains('expired'));
+      }
+      if (reason == DiagnosticsExportFailureReason.writeFailed) {
+        expect(zh, contains('可能为空或不完整'));
+        expect(en, contains('may be empty or incomplete'));
+      }
+    }
   });
 
   test('finished update clears export progress without changing messages', () {

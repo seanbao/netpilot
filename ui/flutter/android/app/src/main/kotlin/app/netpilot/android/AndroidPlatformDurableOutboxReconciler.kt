@@ -593,15 +593,11 @@ internal class AndroidPlatformDurableOutboxReconciler(
             events += target.event(AndroidPlatformOutboxReconciliationDisposition.StillUnknown)
             return null
         }
-        val supported = when (route) {
-            ResolutionRoute.Unknown -> proof.outcome in RESOLVING_OUTCOMES
-            is ResolutionRoute.SupersededProcessClaim ->
-                proof.outcome in SUPERSEDED_PROCESS_RESOLVING_OUTCOMES
-        }
-        if (!supported) {
+        // Only a Stop takeover can cancel a claim. Observations use the effect policy below.
+        if (proof.outcome == AndroidHostCommandEffectProofOutcome.Cancelled) {
             events += target.event(
                 AndroidPlatformOutboxReconciliationDisposition.ObservationRejected,
-                "retained effect observation returned an unsupported outcome",
+                "an external observation cannot cancel an effect",
             )
             return null
         }
@@ -1122,18 +1118,8 @@ internal class AndroidPlatformDurableOutboxReconciler(
     ) : RuntimeException(cause)
 
     private companion object {
-        val RESOLVING_OUTCOMES = setOf(
-            AndroidHostCommandEffectProofOutcome.Succeeded,
-            AndroidHostCommandEffectProofOutcome.FailedTerminal,
-            AndroidHostCommandEffectProofOutcome.NotApplied,
-            AndroidHostCommandEffectProofOutcome.RuntimeLost,
-        )
         val READY_RESOLUTION_OUTCOMES = setOf(
             AndroidHostCommandEffectProofOutcome.NotApplied,
-            AndroidHostCommandEffectProofOutcome.RuntimeLost,
-        )
-        val SUPERSEDED_PROCESS_RESOLVING_OUTCOMES = setOf(
-            AndroidHostCommandEffectProofOutcome.Succeeded,
             AndroidHostCommandEffectProofOutcome.RuntimeLost,
         )
         val NATIVE_EFFECT_KINDS = setOf(

@@ -10,6 +10,7 @@ typedef DiagnosticExportWriter = Future<ExportDiagnosticsResultView> Function(
   required String fileName,
 });
 typedef DiagnosticExportClock = DateTime Function();
+typedef DiagnosticExportContinuationGuard = bool Function();
 
 class DiagnosticExportCoordinatorResult {
   const DiagnosticExportCoordinatorResult({
@@ -17,12 +18,26 @@ class DiagnosticExportCoordinatorResult {
     this.runtimeConfigSnapshot,
     this.bundle,
     this.exportResult,
+    this.isCancelled = false,
   });
+
+  DiagnosticExportCoordinatorResult.cancelled({
+    required UiOperationState current,
+    RuntimeConfigView? runtimeConfigSnapshot,
+  }) : this(
+          uiUpdate: DiagnosticExportUiUpdate(
+            exportInProgress: true,
+            operation: current,
+          ),
+          runtimeConfigSnapshot: runtimeConfigSnapshot,
+          isCancelled: true,
+        );
 
   final DiagnosticExportUiUpdate uiUpdate;
   final RuntimeConfigView? runtimeConfigSnapshot;
   final DiagnosticExportBundle? bundle;
   final ExportDiagnosticsResultView? exportResult;
+  final bool isCancelled;
 
   bool get shouldDismissNotice => uiUpdate.dismissNotice;
 }
@@ -71,6 +86,7 @@ class DiagnosticExportCoordinator {
 
   Future<DiagnosticExportCoordinatorResult> export({
     required UiOperationState current,
+    required DiagnosticExportContinuationGuard canContinue,
     required DiagnosticFlutterProfileCandidateV1? profile,
     DiagnosticFlutterPathProbeCandidateV1? pathProbe,
     DiagnosticFlutterCompiledPreviewCandidateV1? compiledPreview,
@@ -82,7 +98,13 @@ class DiagnosticExportCoordinator {
   }) async {
     RuntimeConfigView? runtimeConfigSnapshot;
     try {
+      if (!canContinue()) {
+        return DiagnosticExportCoordinatorResult.cancelled(current: current);
+      }
       await _sendHeartbeat('export_start');
+      if (!canContinue()) {
+        return DiagnosticExportCoordinatorResult.cancelled(current: current);
+      }
       final bundle = await buildDiagnosticExportBundle(
         evidenceLevel: evidenceLevel,
         profile: profile,
@@ -104,12 +126,28 @@ class DiagnosticExportCoordinator {
         captureClock: _now,
       );
       runtimeConfigSnapshot = bundle.runtimeConfigSnapshot;
+      // Collection contains multiple asynchronous Host/Core reads. Recheck
+      // the action owner before opening the external writer/SAF, not only
+      // after it returns: a disposed or replaced action must have no write
+      // side effects even when its frozen capture remains valid.
+      if (!canContinue()) {
+        return DiagnosticExportCoordinatorResult.cancelled(
+          current: current,
+          runtimeConfigSnapshot: runtimeConfigSnapshot,
+        );
+      }
       final exportResult = await _exportDiagnostics(
         bundle.text,
         fileName: diagnosticExportFileName(
           bundle.capture.reportGeneratedAt,
         ),
       );
+      if (!canContinue()) {
+        return DiagnosticExportCoordinatorResult.cancelled(
+          current: current,
+          runtimeConfigSnapshot: runtimeConfigSnapshot,
+        );
+      }
       return DiagnosticExportCoordinatorResult(
         uiUpdate: diagnosticExportResultUpdate(
           current: current,
@@ -120,6 +158,12 @@ class DiagnosticExportCoordinator {
         exportResult: exportResult,
       );
     } catch (error) {
+      if (!canContinue()) {
+        return DiagnosticExportCoordinatorResult.cancelled(
+          current: current,
+          runtimeConfigSnapshot: runtimeConfigSnapshot,
+        );
+      }
       return DiagnosticExportCoordinatorResult(
         uiUpdate: diagnosticExportFailureUpdate(
           current: current,

@@ -3,6 +3,7 @@ package app.netpilot.android
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -10,6 +11,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidPlatformCleanupAuthorityTransitionPolicyTest {
+    @Test
+    fun `only final proven cleanup clears stale recovery while intermediate and history remain exact`() {
+        val original = claimedCleanup(listOf(OWNER_A, OWNER_B))
+        val failure = AndroidRuntimeApplyOutcome.failed(
+            CORE_B, CORE_B, "historical reload failed", recoveryRequired = true,
+        )
+        val first = original.copy(authority = original.authority.copy(
+            tunnelSession = requireNotNull(original.authority.tunnelSession).copy(runtimeApply = failure),
+        ))
+        val once = policy.settleCleanup(first.authority, success(first.claim, NOW + 2), NOW + 3)
+            .commit().transaction.authority
+        assertEquals(failure, once.tunnelSession?.runtimeApply)
+        val successorID = AndroidPlatformHostCommandIdentityPolicy.effectID(COMMAND_REF, 2)
+        val second = claim(once, successorID, "cleanup-worker-2", NOW + 4)
+        val commit = policy.settleCleanup(second.authority, success(second.claim, NOW + 5), NOW + 6).commit()
+        val stopped = commit.transaction.authority
+        assertFalse(requireNotNull(stopped.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(failure.copy(appliedCoreStateVersion = null, recoveryRequired = false), stopped.tunnelSession?.runtimeApply)
+        assertEquals(STOPPED_CURSOR, stopped.tunnelSession?.cursor())
+        assertEquals(AndroidHostCommandState.Committed, stopped.command().state)
+        assertTrue(stopped.host.artifactLifecycle.cleanupOwners.isEmpty())
+        assertNull(stopped.host.lifecycleOwnership.executionOwner)
+        assertNull(commit.postCommitWork)
+        assertEquals(stopped, AndroidPlatformStateAuthoritySqlRowCodec.decode(
+            AndroidPlatformStateAuthoritySqlRowCodec.encode(stopped),
+        ))
+    }
+
     @Test
     fun `success releases stable first owner and atomically enqueues exact successor`() {
         val scenario = claimedCleanup(listOf(OWNER_B, OWNER_A))
@@ -112,6 +141,8 @@ class AndroidPlatformCleanupAuthorityTransitionPolicyTest {
             AndroidPlatformStateAuthoritySqlRowCodec.encode(failed),
         )
         assertEquals(failed, restarted)
+        assertSame(restarted, (AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(restarted)
+            as AndroidPlatformStateAuthorityTransition.Replay).authority)
         val rows = AndroidPlatformStateAuthoritySqlRowCodec.encode(failed)
         val forgedSession = requireNotNull(rows.base.session).copy(
             runtimeTargetLineage = OWNER_B.artifact.sourceStateVersion.lineage,
@@ -271,6 +302,8 @@ class AndroidPlatformCleanupAuthorityTransitionPolicyTest {
     private fun AndroidPlatformStateAuthority.command() = host.commands.values.single()
     private fun AndroidPlatformStateAuthority.history() = host.effectHistories.values.single()
     private fun AndroidPlatformStateAuthority.effect(id: String) = history().single { it.effectID == id }
+
+    private fun AndroidTunnelSession.cursor() = AndroidTunnelSessionCursor(ref, revision, updatedAt)
 
     private fun AndroidPlatformStateAuthorityTransition.commit() =
         this as AndroidPlatformStateAuthorityTransition.Commit

@@ -233,6 +233,11 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 semanticsID = PREVIEW_PROFILE_ARTIFACT_ID,
                 controlLabel = "pure OP126 profile artifact preview",
             )
+            clickFlutterIdentifier(
+                uiAutomation = uiAutomation,
+                semanticsID = PROFILE_ARTIFACT_PREVIEW_ID,
+                controlLabel = "generated runtime configuration details",
+            )
             val previewText = awaitFlutterSubtreeText(
                 uiAutomation = uiAutomation,
                 semanticsID = PROFILE_ARTIFACT_PREVIEW_ID,
@@ -4058,12 +4063,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             controlLabel = "Advanced destination",
             requiredRootPackage = requiredRootPackage,
         )
-        clickFlutterIdentifier(
-            uiAutomation = uiAutomation,
-            semanticsID = ADVANCED_PROFILES_ID,
-            controlLabel = "Advanced Profile section",
-            requiredRootPackage = requiredRootPackage,
-        )
+        awaitFlutterIdentifier(uiAutomation, CONFIG_SCROLL_ID)
     }
 
     private fun openAdvancedDiagnostics(
@@ -4072,7 +4072,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
     ) {
         clickFlutterIdentifier(
             uiAutomation = uiAutomation,
-            semanticsID = ADVANCED_NAV_ID,
+            semanticsID = ACTIVITY_NAV_ID,
             controlLabel = "Advanced destination",
             requiredRootPackage = requiredRootPackage,
         )
@@ -5974,9 +5974,9 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         const val IMPORT_PREVIEW_CANCEL_ID = "netpilot.import_preview.cancel"
         const val IMPORT_PREVIEW_CONFIRM_ID = "netpilot.import_preview.confirm"
         const val HOME_NAV_ID = "netpilot.nav.home"
-        const val ADVANCED_NAV_ID = "netpilot.nav.advanced"
-        const val ADVANCED_PROFILES_ID = "netpilot.advanced.profiles"
-        const val ADVANCED_DIAGNOSTICS_ID = "netpilot.advanced.diagnostics"
+        const val ADVANCED_NAV_ID = "netpilot.nav.profiles"
+        const val ACTIVITY_NAV_ID = "netpilot.nav.activity"
+        const val ADVANCED_DIAGNOSTICS_ID = "netpilot.activity.diagnostics"
         const val PREVIEW_PROFILE_ARTIFACT_ID =
             "netpilot.config.preview_profile_artifact"
         const val PROFILE_ARTIFACT_PREVIEW_ID =

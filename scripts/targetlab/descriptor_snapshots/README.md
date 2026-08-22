@@ -1,0 +1,77 @@
+# Exact historical descriptor snapshots
+
+These are retained public schema bytes, not descriptors regenerated from the
+current source. Each is accepted only by its explicitly named reader:
+
+- `owner-cycle-d4fd.schema.pb`: SHA-256 `d4fda0574594aeee54406b080a271a0fc9071cdd4fa4378b3edfb056f92e1c11`, 190248 bytes; original owner-cycle contract.
+- `authority-ccf9.schema.pb`: SHA-256 `ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46`, 192079 bytes; authority schema before profile-settings additions.
+- `six-count-d52e.schema.pb`: SHA-256 `d52e035864bb0c552f618cf6a44ad10ecf9d175604fd9b46ed6c695c961241ad`, 192867 bytes; six-count schema before P11 historical rule/source additions.
+- `p11-3080.schema.pb`: SHA-256 `3080db6d04f2b02132fd754bc1a506aa93b61a546a44ab61813b2662f0e9af48`, 193172 bytes; P11 schema before stable-underlay and RULE-SET-provider recovery proofs. Accepted only by `HistoricalP11Protocol`.
+
+- `pre-receipt-8c15.schema.pb`: SHA-256 `8c15be426843b79faec1f4105e4a3d9050e348b8c933d74d07224a6627e971c7`, 193293 bytes; exact recovery-proof schema before OP117 receipt-only projection. Accepted only by `HistoricalPreReceiptProtocol`.
+
+- `pre-draft-metadata-acec.schema.pb`: SHA-256 `acec89af195f7f17931dee75da2645327cf5c8bbfa3f9583695f4e47b3ae5479`, 193572 bytes; exact OP117-receipt schema before local draft metadata. Copied byte-for-byte from retained preparation-8202 source, not regenerated. Accepted only by `HistoricalPreDraftMetadataProtocol`.
+
+- `pre-address-lookup-5adc.schema.pb`: SHA-256 `5adc43c712acef43c49f40aafd9265576b6b3fb1da39098a4113f4b8b1fb20fa`, 193947 bytes. This is the descriptor copied byte-for-byte from the retained 8232 build source. Only `HistoricalPreAddressLookupProtocol` accepts it.
+
+- `pre-profile-introduction-66d6.schema.pb`: SHA-256 `66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8`, 194341 bytes. Copied byte-for-byte from the frozen 8239 build source. Only `HistoricalPreProfileIntroductionProtocol` accepts it.
+
+- `pre-subscription-check-ed03.schema.pb`: SHA-256 `ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504`, 194543 bytes. Copied byte-for-byte from the frozen 8250 build source. Only `HistoricalPreSubscriptionCheckProtocol` accepts it.
+
+- `pre-trusted-lan-subscription-75b9.schema.pb`: SHA-256 `75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b`, 195588 bytes. Verified identical to the frozen 8253 build source. `HistoricalPreTrustedLANSubscriptionProtocol` accepts these original bytes.
+
+The default `Protocol` accepts only current schema SHA-256
+`574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0`.
+Removing the five additive subscription consent and source-owner fields reproduces
+the exact frozen 8253 descriptor. Historical profile settings have no LAN consent.
+
+In the 8253 descriptor, removing OP228, its two messages and status enum, and `ProfileSubscriptionMetadata.source_id`
+recovers the exact frozen 8250 descriptor. The 225 pinned pairs retain their
+original bytes and decoded bodies. The historical replay allowlist excludes
+OP228. Historical OP134 responses lack a subscription source identity and
+provide no background-check consent or authority.
+
+In the 8250 descriptor, removing only the optional `profile_introduction_sha256` fields (6) and their
+synthetic oneofs from `UiPreferences` and `UpdateUiPreferencesRequest` recovers
+the exact frozen 8239 descriptor. UI preference operations are outside the
+historical fixture allowlist. The 225 pairs still decode identically.
+
+In the 8239 descriptor,
+Removing exactly `RuntimeTargetAddressFilter` and its four fields in the OP142
+and OP162 first-page selectors and responses recovers the exact 8232 descriptor.
+All 225 pinned pairs across the 14 historical families, plus the seven retained
+8232 proxy-to-direct pairs, have identical decoded facts across the addition.
+Their original envelopes and provenance retain the producer fingerprints.
+
+The earlier OP221 local draft catalog adds only
+`RuleDraftMetadata`, explicitly optional `ReadRuleDraftRequest.all_profiles_metadata`,
+`ReadRuleDraftResponse.metadata`, and the flag's synthetic oneof. Removing exactly
+these descriptors reproduces the complete acec snapshot. All 14 pinned historical
+fixture families exclude OP221 from their allowed-body closure, and original
+request/response bytes decode identically. Raw captures and provenance remain
+historical; only the test transport header is derived after this reviewed proof.
+
+The prior OP117 change remains proved against frozen acec and 8c15 snapshots.
+Removing only its receipt request flag, response receipt, receipt message and
+synthetic oneof reproduces every retained 8c15 byte. Historical requests do not
+become receipt-only acknowledgements.
+
+The frozen 8c15-to-P11 proof remains unchanged: removing only
+`RuntimeNetworkContextSnapshot.stable_underlay_sha256` (9) and
+`EnhancementGrantRuleBinding.rule_provider_semantic_sha256` (10) reproduces the
+complete pinned P11 bytes. Missing historical proofs remain absent and cannot
+establish current recovered authority. Tests retain both exact comparisons.
+
+The P11 snapshot was copied byte-for-byte from the retained original source at
+`tmp/consent-and-runtime-deadline-delivery-20261021/next-experience-batch/empty-selection-cross-group-preview/source/contracts/netpilot/v1/schema.pb`,
+not regenerated from current source. Its original reports and verifier identities
+remain historical.
+
+Tests require descriptor bytes and request/response fingerprints to match the
+same version; cross-version or mixed-header receipts are rejected. Historical
+readers can inspect original-version wire facts, not promote old reports to
+current acceptance. Old full-run evidence retains its original verifier identity.
+
+The upgrade-retention consumer selects one of these exact bytes from the retained
+original checkpoint fingerprint and checks every original request/response header
+against that same reader. There is no decoder probing or current-schema fallback.

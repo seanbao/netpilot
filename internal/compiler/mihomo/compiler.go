@@ -78,6 +78,7 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 	if cfg == nil || cfg.Raw == nil {
 		return nil, fmt.Errorf("compile mihomo: source config is nil")
 	}
+	var ownerRules bool
 	if options != nil {
 		if options.EvaluationUnixSeconds <= 0 {
 			return nil, fmt.Errorf("compile mihomo: evaluation time must be positive")
@@ -88,16 +89,28 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 		if options.HostExecutionCapability.RuleSetPolicy != model.TunnelArtifactRuleSetPolicyEngineManagedRemote {
 			return nil, fmt.Errorf("compile mihomo: Host rule-set policy must be engine-managed-remote")
 		}
-		if options.HostExecutionCapability.OwnerRuleResolution ==
-			model.TunnelArtifactOwnerRuleResolutionUnavailable {
-			requirements := clash.OwnerRuleRequirements(cfg)
-			if len(requirements) > 0 {
-				return nil, ownerRuleResolutionError(requirements)
-			}
+		requirements := clash.OwnerRuleRequirements(cfg)
+		if unsupported := unsupportedOwnerRules(cfg, requirements, options.HostExecutionCapability.OwnerRuleResolution); len(unsupported) > 0 {
+			return nil, ownerRuleResolutionError(unsupported)
 		}
+		ownerRules = len(requirements) > 0
 	}
 
 	out := copyMap(cfg.Raw)
+	// This flag is owned by the compiler, never by imported YAML. It keeps
+	// owner-aware UDP associations separate without touching ordinary profiles.
+	delete(out, "netpilot-android-owner-rules")
+	if ownerRules {
+		out["netpilot-android-owner-rules"] = true
+	}
+	if cfg.LocalDirectDefault {
+		out["rules"] = cfg.Rules
+		groups := make([]any, len(cfg.ProxyGroups))
+		for i, group := range cfg.ProxyGroups {
+			groups[i] = group
+		}
+		out["proxy-groups"] = groups
+	}
 	if _, ok := out["mode"]; !ok {
 		out["mode"] = "rule"
 	}
@@ -170,6 +183,23 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 		),
 		ExecutionSummary: executionSummary,
 	}, nil
+}
+
+func unsupportedOwnerRules(cfg *clash.Config, requirements []clash.OwnerRuleRequirement, resolution model.TunnelArtifactOwnerRuleResolution) []clash.OwnerRuleRequirement {
+	if resolution == model.TunnelArtifactOwnerRuleResolutionUnavailable ||
+		strings.EqualFold(strings.TrimSpace(fmt.Sprint(cfg.Raw["find-process-mode"])), "off") {
+		return requirements
+	}
+	// The embedded connection-owner capability provides an application name
+	// and UID, not a filesystem path. External classical content cannot prove
+	// at compile time that it avoids unsupported owner lookups.
+	unsupported := requirements[:0]
+	for _, requirement := range requirements {
+		if requirement.Unverified || strings.HasPrefix(requirement.Kind, "PROCESS-PATH") {
+			unsupported = append(unsupported, requirement)
+		}
+	}
+	return unsupported
 }
 
 func ownerRuleResolutionError(
@@ -372,26 +402,15 @@ func prependRuntimeRules(
 	if err != nil {
 		return nil, err
 	}
-	rules := make([]any, 0)
-	applied := make([]model.CompiledRuntimeRule, 0)
-	add := func(source, sourceID, kind, value string, path model.PathRef, reason string) error {
+	validate := func(source, sourceID, kind, value string, path model.PathRef) error {
 		target, err := mihomoPathTarget(path, knownPaths)
 		if err != nil {
 			return fmt.Errorf("runtime rule %s %q: %w", source, sourceID, err)
 		}
-		rule, normalizedKind, normalizedValue, err := mihomoRuntimeRule(kind, value, target)
+		_, _, _, err = mihomoRuntimeRule(kind, value, target)
 		if err != nil {
 			return fmt.Errorf("runtime rule %s %q: %w", source, sourceID, err)
 		}
-		rules = append(rules, rule)
-		applied = append(applied, model.CompiledRuntimeRule{
-			Source:     source,
-			SourceID:   strings.TrimSpace(sourceID),
-			MatchKind:  normalizedKind,
-			MatchValue: normalizedValue,
-			Path:       path,
-			Reason:     reason,
-		})
 		return nil
 	}
 
@@ -399,32 +418,21 @@ func prependRuntimeRules(
 		if !overlay.Enabled || overlay.FixedPath == nil {
 			continue
 		}
-		if err := add("fixed_overlay", overlay.ID, overlay.Kind, overlay.Value, *overlay.FixedPath, "manually fixed path"); err != nil {
+		if err := validate("fixed_overlay", overlay.ID, overlay.Kind, overlay.Value, *overlay.FixedPath); err != nil {
 			return nil, err
 		}
 	}
-	for _, overlay := range runtime.RuleOverlays {
-		if !overlay.Enabled || overlay.FixedPath != nil || len(overlay.CandidatePaths) == 0 {
-			continue
+	// Do not prepend even explicit fixed controls to the native rules. That
+	// would erase original REJECT/local first-match authority before the single
+	// post-match selector can see it. Core publishes fixed controls separately
+	// in a source-bound collection, and Mihomo evaluates them only after its
+	// genuine original resolution. Candidate/legacy records are not grants.
+	if imported, exists := out["rules"]; exists && imported != nil {
+		if _, ok := imported.([]any); !ok {
+			return nil, fmt.Errorf("source rules must be a sequence")
 		}
-		if err := add("overlay_primary", overlay.ID, overlay.Kind, overlay.Value, overlay.CandidatePaths[0], "first candidate before runtime metrics"); err != nil {
-			return nil, err
-		}
 	}
-	if len(rules) == 0 {
-		return nil, nil
-	}
-	imported, ok := out["rules"]
-	if !ok || imported == nil {
-		out["rules"] = rules
-		return applied, nil
-	}
-	importedRules, ok := imported.([]any)
-	if !ok {
-		return nil, fmt.Errorf("source rules must be a sequence")
-	}
-	out["rules"] = append(rules, importedRules...)
-	return applied, nil
+	return nil, nil
 }
 
 func knownMihomoPaths(cfg *clash.Config) (map[string]struct{}, error) {

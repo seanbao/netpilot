@@ -27,6 +27,8 @@ const runtimeObservationsFilterSummarySemanticsIdentifier =
     'netpilot.diagnostics.runtime_filter_summary';
 const runtimeObservationResultSemanticsIdentifier =
     'netpilot.diagnostics.runtime_filter_observation';
+const runtimeObservationDetailsSemanticsIdentifier =
+    'netpilot.diagnostics.runtime_observation_details';
 
 class RuntimeObservationsPanel extends StatefulWidget {
   const RuntimeObservationsPanel({
@@ -162,6 +164,15 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
                   ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                if (scope.hasIndependentCoreSnapshots) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    t.isZh
+                        ? '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。'
+                        : 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
                 if (!scope.hasCurrentTunnelOwner ||
                     scope.hasUnscopedRecords) ...[
                   const SizedBox(height: 4),
@@ -176,24 +187,31 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
                 ],
                 if (scope.sourceTrafficSummary.total > 0) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    t.runtimeReturnedTrafficSummary(
-                      classified: scope.sourceTrafficSummary.total,
-                      sourceTotal: scope.sourceObservationTotalCount,
-                      uploadOnly: scope.sourceTrafficSummary.uploadOnly,
-                      activeUploadOnly:
-                          scope.sourceTrafficSummary.activeUploadOnly,
-                      closedUploadOnly:
-                          scope.sourceTrafficSummary.closedUploadOnly,
-                      downloadOnly: scope.sourceTrafficSummary.downloadOnly,
-                      bidirectional: scope.sourceTrafficSummary.bidirectional,
-                      noTraffic: scope.sourceTrafficSummary.noTraffic,
-                      tcp: scope.sourceTrafficSummary.tcp,
-                      udp: scope.sourceTrafficSummary.udp,
-                      unknownTransport:
-                          scope.sourceTrafficSummary.unknownTransport,
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(t.diagnosticProtocolDetails),
+                    children: [
+                      Text(
+                        t.runtimeReturnedTrafficSummary(
+                          classified: scope.sourceTrafficSummary.total,
+                          sourceTotal: scope.sourceObservationTotalCount,
+                          uploadOnly: scope.sourceTrafficSummary.uploadOnly,
+                          activeUploadOnly:
+                              scope.sourceTrafficSummary.activeUploadOnly,
+                          closedUploadOnly:
+                              scope.sourceTrafficSummary.closedUploadOnly,
+                          downloadOnly: scope.sourceTrafficSummary.downloadOnly,
+                          bidirectional:
+                              scope.sourceTrafficSummary.bidirectional,
+                          noTraffic: scope.sourceTrafficSummary.noTraffic,
+                          tcp: scope.sourceTrafficSummary.tcp,
+                          udp: scope.sourceTrafficSummary.udp,
+                          unknownTransport:
+                              scope.sourceTrafficSummary.unknownTransport,
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      )
+                    ],
                   ),
                 ],
               ],
@@ -728,7 +746,7 @@ class _RuleExplanationActionButton extends StatelessWidget {
   }
 }
 
-class _RuntimeObservationTile extends StatelessWidget {
+class _RuntimeObservationTile extends StatefulWidget {
   const _RuntimeObservationTile({
     super.key,
     required this.observation,
@@ -741,9 +759,26 @@ class _RuntimeObservationTile extends StatelessWidget {
   final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
 
   @override
+  State<_RuntimeObservationTile> createState() =>
+      _RuntimeObservationTileState();
+}
+
+class _RuntimeObservationTileState extends State<_RuntimeObservationTile> {
+  bool _expanded = false;
+
+  void _toggle() => setState(() => _expanded = !_expanded);
+
+  @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final ruleDraft = draft;
+    final observation = widget.observation;
+    final ruleDraft = widget.draft;
+    final identifier = _runtimeObservationSemanticsIdentifier(observation);
+    final detailsIdentifier = identifier.replaceFirst(
+      runtimeObservationResultSemanticsIdentifier,
+      runtimeObservationDetailsSemanticsIdentifier,
+    );
+    final localizations = MaterialLocalizations.of(context);
     final trafficShape = runtimeTrafficShape(observation);
     final resolvedPathHops = runtimeResolvedPathHops(observation);
     final title = observation.host.isNotEmpty
@@ -779,34 +814,93 @@ class _RuntimeObservationTile extends StatelessWidget {
       if (observation.lastEventAt > 0)
         '${t.observedAt}: ${formatUnixTimestampMinute(observation.lastEventAt)}',
     ];
+    final stateAndProtocol = [
+      t.runtimeConnectionState(observation.state),
+      t.runtimeTransportProtocol(observation.network),
+    ].join(' · ');
+    final upload = formatByteCount(observation.uploadBytes);
+    final download = formatByteCount(observation.downloadBytes);
+    final summary = [
+      '$stateAndProtocol · ↑ $upload · ↓ $download',
+      if (observation.outbound.isNotEmpty)
+        '${t.outbound}: ${observation.outbound}',
+    ].join('\n');
+    final summarySemantics = [
+      '$stateAndProtocol · ${t.uploadTraffic} $upload · '
+          '${t.downloadTraffic} $download',
+      if (observation.outbound.isNotEmpty)
+        '${t.outbound}: ${observation.outbound}',
+    ].join('\n');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
-          identifier: _runtimeObservationSemanticsIdentifier(observation),
+          identifier: identifier,
           container: true,
-          excludeSemantics: true,
-          label: ([title, ...details]).join('\n'),
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              observation.suspect
-                  ? Icons.warning_amber_outlined
-                  : observation.active
-                      ? Icons.radio_button_checked
-                      : Icons.check_circle_outline,
+          button: true,
+          expanded: _expanded,
+          label: [
+            title,
+            summarySemantics,
+            if (observation.suspect) t.suspectConnections,
+          ].join('\n'),
+          onTap: _toggle,
+          onTapHint: _expanded
+              ? localizations.expansionTileExpandedTapHint
+              : localizations.expansionTileCollapsedTapHint,
+          child: ExcludeSemantics(
+            child: ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(vertical: NetPilotSpacing.xxs),
+              minTileHeight: NetPilotLayout.minimumTouchTarget,
+              onTap: _toggle,
+              leading: Icon(
+                observation.suspect
+                    ? Icons.warning_amber_outlined
+                    : observation.active
+                        ? Icons.radio_button_checked
+                        : Icons.check_circle_outline,
+                color: observation.suspect
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle:
+                  Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
             ),
-            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(details.join(' · ')),
           ),
         ),
-        if (ruleDraft != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
-              onPressed: () => onReviewAndAddRule(ruleDraft),
-              icon: const Icon(Icons.add_road_outlined),
-              label: Text(t.createRuleFromObservation),
+        if (_expanded)
+          Semantics(
+            identifier: detailsIdentifier,
+            container: true,
+            explicitChildNodes: true,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: NetPilotSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    t.diagnosticConnectionDetails,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: NetPilotSpacing.xs),
+                  SelectableText(details.join('\n')),
+                  if (ruleDraft != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: NetPilotSpacing.sm),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton.icon(
+                          onPressed: () => widget.onReviewAndAddRule(ruleDraft),
+                          icon: const Icon(Icons.add_road_outlined),
+                          label: Text(t.createRuleFromObservation),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
       ],

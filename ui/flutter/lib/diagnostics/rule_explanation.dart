@@ -198,7 +198,8 @@ RuleExplanation explainRoutingForQuery({
       matchKind: 'MATCH',
       matchValue: '',
       selectedPath: config.availablePaths.first,
-      candidatePaths: config.availablePaths,
+      candidatePaths:
+          config.availablePaths.take(runtimePolicyPathLimit).toList(),
       strategy: 'manual_order',
       reason: 'fallback to available paths',
       source: 'available_paths',

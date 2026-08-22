@@ -719,6 +719,20 @@ internal object AndroidTunnelArtifactLifecycle {
         )
     }
 
+    /** Advances a stopped fence only after cancellation of a Start that has prepared no artifact. */
+    fun cancelStoppedPreparation(
+        state: AndroidTunnelArtifactLifecycleState,
+        expectedCursor: AndroidTunnelSessionCursor,
+        stoppedCursor: AndroidTunnelSessionCursor,
+    ): AndroidTunnelArtifactLifecycleState {
+        requirePhase(state, "cancel stopped Start preparation", AndroidTunnelArtifactLifecyclePhase.Stopped)
+        check(state.durableCursor == expectedCursor && state.operation == null && state.transitionBaseCursor == null &&
+            state.prepared == null && state.desired == null && state.applied == null && state.rollback == null &&
+            state.cleanupOwners.isEmpty()) { "stopped preparation owns an artifact or a different cursor" }
+        validateReplacementCursor(expectedCursor, stoppedCursor, "cancel stopped Start preparation")
+        return restoreStopped(stoppedCursor, state.retainedArtifacts, nextEpoch(state))
+    }
+
     /**
      * Moves every possibly native owner into cleanup. Unknown/failed/in-flight evidence is retained
      * even after cleanup and requires [releaseRetained] before it becomes GC eligible.

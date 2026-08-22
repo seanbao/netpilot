@@ -25,10 +25,10 @@ defaults:
     shell: bash
 
 jobs:
-  go:
-    name: Go tests, vet, and race detector
+  go-tests:
+    name: Go tests and vet
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -46,13 +46,64 @@ jobs:
         run: go version
 
       - name: Run Go tests
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout=30m ./...
+
+      - name: Run complete native Host composition tests
+        run: make test-native-composition
 
       - name: Run patched Mihomo tests
         run: make test-mihomo-patch
 
       - name: Cross-compile Core portability gate
         run: scripts/check-go-portability.sh
+
+      - name: Run Go vet
+        run: go vet ./...
+
+  go-race:
+    name: Go race detector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run Go race detector
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -timeout=30m ./...
+
+      - name: Run patched Mihomo race detector
+        run: make test-mihomo-patch-race
+
+      - name: Run complete native Host composition race detector
+        run: make test-native-composition-race
+
+  go-coverage:
+    name: Go coverage and routing budget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
 
       - name: Enforce package coverage floors
         env:
@@ -62,16 +113,24 @@ jobs:
       - name: Enforce adaptive-routing latency budget
         run: make benchmark-routing
 
-      - name: Run Go vet
-        run: go vet ./...
-
-      - name: Run Go race detector
+  # Keep the existing required-check name while each complete suite gets its
+  # own runner budget. A skipped, cancelled or failed lane cannot turn green.
+  go:
+    name: Go tests, vet, and race detector
+    needs: [go-tests, go-race, go-coverage]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all Go lanes
         env:
-          CGO_ENABLED: "1"
-        run: go test -race -count=1 ./...
-
-      - name: Run patched Mihomo race detector
-        run: make test-mihomo-patch-race
+          TESTS_RESULT: ${{ needs['go-tests'].result }}
+          RACE_RESULT: ${{ needs['go-race'].result }}
+          COVERAGE_RESULT: ${{ needs['go-coverage'].result }}
+        run: |
+          test "$TESTS_RESULT" = success
+          test "$RACE_RESULT" = success
+          test "$COVERAGE_RESULT" = success
 
   fuzz:
     name: Scheduled Go fuzzing
@@ -104,9 +163,9 @@ jobs:
           summary="$RUNNER_TEMP/netpilot-go-fuzz-summary.txt"
           grep -Fx 'go_fuzz_contract=passed' "$summary"
           grep -Fx 'go_fuzz_duration_per_target=60s' "$summary"
-          grep -Fx 'go_fuzz_target_count=14' "$summary"
-          grep -Fx 'go_fuzz_completed_count=14' "$summary"
-          test "$(grep -c '^go_fuzz_target_[0-9]\+=' "$summary")" -eq 14
+          grep -Fx 'go_fuzz_target_count=15' "$summary"
+          grep -Fx 'go_fuzz_completed_count=15' "$summary"
+          test "$(grep -c '^go_fuzz_target_[0-9]\+=' "$summary")" -eq 15
 
       - name: Upload successful fuzz evidence
         if: steps.fuzz.outcome == 'success'
@@ -150,7 +209,7 @@ jobs:
   scripts:
     name: Python and shell script checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -208,7 +267,7 @@ jobs:
         run: python scripts/assert_gradle_wrapper.py
 
       - name: Check shell syntax
-        run: find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -r bash -n
+        run: find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -r -n 1 bash -n
 
   flutter:
     name: Dart format, analyze, and Flutter tests
@@ -383,6 +442,9 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@$mobile_version"
           gomobile init
 
+      - name: Install Android Go compiler with verified callback alignment fix
+        run: make android-go-toolchain
+
       - name: Build Android x64 and arm64 AARs
         run: |
           make android-aar-x64
@@ -479,16 +541,18 @@ jobs:
             cat "$OUT_DIR/strict-environment.txt" >&2
             exit 2
           fi
+          strict_serial=emulator-5554
+          emulator_started=false
           cleanup_emulator() {
-            while read -r serial state; do
-              if [[ "$serial" == emulator-* && "$state" == device ]]; then
-                adb -s "$serial" emu kill >/dev/null 2>&1 || true
-              fi
-            done < <(adb devices | awk 'NR > 1 {print $1, $2}')
+            if [[ "$emulator_started" == true ]]; then
+              adb -s "$strict_serial" emu kill >/dev/null 2>&1 || true
+            fi
           }
           trap cleanup_emulator EXIT
           EMULATOR_ACCEL=on scripts/android-verify.sh \
             --avd netpilot_atd_api35 \
+            --start-disposable-emulator "$strict_serial" \
+            --destructive-test-device "$strict_serial" \
             --out "$OUT_DIR" \
             --skip-local \
             --keep-emulator \
@@ -496,18 +560,19 @@ jobs:
             --cores 2 \
             --gpu swiftshader_indirect \
             --boot-timeout 300
+          emulator_started=true
           mapfile -t emulator_serials < <(
-            adb devices | awk 'NR > 1 && $1 ~ /^emulator-/ && $2 == "device" {print $1}'
+            adb devices | awk 'NR > 1 && $2 == "device" {print $1}'
           )
-          if [[ "${#emulator_serials[@]}" -ne 1 ]]; then
-            echo "Expected exactly one hardware-accelerated emulator after connected contracts." >&2
+          if [[ "${#emulator_serials[@]}" -ne 1 || "${emulator_serials[0]}" != "$strict_serial" ]]; then
+            echo "The dedicated hosted emulator must be the sole online device after connected contracts." >&2
             adb devices -l >&2
             exit 2
           fi
-          strict_serial="${emulator_serials[0]}"
           OUT_DIR="$RUNNER_TEMP/netpilot-android-forced-strict" \
             scripts/android-native-runtime-process-death-gate.sh \
               --serial "$strict_serial" \
+              --destructive-test-device "$strict_serial" \
               --force-deadline-watchdog
           {
             echo 'android_hosted_device_contract=passed'

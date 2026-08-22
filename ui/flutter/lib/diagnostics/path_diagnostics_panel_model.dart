@@ -57,8 +57,7 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
   required bool exportingDiagnostics,
 }) {
   final action = TunnelActionState(
-    state: tunnelStatus.lifecycle.state,
-    session: tunnelStatus.lifecycle.session,
+    status: tunnelStatus,
     hasProfile: profile != null,
     busy: busy,
     stopInProgress: stopInProgress,
@@ -71,10 +70,10 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
   );
   final showRuntimeAttention = runtimeStatusNeedsAttention(diagnosticStateKey);
   final showTunnelDetails =
-      action.isPending || action.isError || showRuntimeAttention;
+      action.hasCancelableStart || action.isError || showRuntimeAttention;
   final attention = !showTunnelDetails
       ? PathDiagnosticsAttentionKind.none
-      : action.isPending || action.isError
+      : action.hasCancelableStart || action.isError
           ? PathDiagnosticsAttentionKind.tunnel
           : PathDiagnosticsAttentionKind.runtime;
   final primaryAction = action.isRunning
@@ -87,10 +86,10 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
     primaryActionEnabled: action.isRunning ? !busy : action.canStart,
     primaryActionShowsProgress:
         primaryAction == PathDiagnosticsPrimaryActionKind.startTunnel &&
-            action.isPending,
+            (action.isPending || action.isPreparingStart),
     exportDiagnosticsEnabled: !busy && !exportingDiagnostics,
     exportDiagnosticsInProgress: exportingDiagnostics,
-    showSecondaryAction: action.isPending || action.isError,
+    showSecondaryAction: action.hasCancelableStart || action.isError,
     secondaryActionEnabled: action.canRunSecondaryAction,
     probeInputEnabled: !busy,
     probePresetEnabled: !busy,

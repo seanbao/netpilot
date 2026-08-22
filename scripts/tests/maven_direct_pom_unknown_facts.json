@@ -1,0 +1,237 @@
+[
+  {
+    "bom-ref": "maven:androidx.annotation:annotation:1.9.1",
+    "group": "androidx.annotation",
+    "name": "annotation",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.annotation/annotation@1.9.1",
+    "scope": "excluded",
+    "type": "library",
+    "version": "1.9.1"
+  },
+  {
+    "bom-ref": "maven:androidx.collection:collection:1.4.2",
+    "group": "androidx.collection",
+    "name": "collection",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.collection/collection@1.4.2",
+    "scope": "excluded",
+    "type": "library",
+    "version": "1.4.2"
+  },
+  {
+    "bom-ref": "maven:androidx.room:room-common:2.7.0",
+    "group": "androidx.room",
+    "name": "room-common",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.room/room-common@2.7.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "2.7.0"
+  },
+  {
+    "bom-ref": "maven:androidx.room:room-runtime:2.7.0",
+    "group": "androidx.room",
+    "name": "room-runtime",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.room/room-runtime@2.7.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "2.7.0"
+  },
+  {
+    "bom-ref": "maven:androidx.sqlite:sqlite-framework:2.5.0",
+    "group": "androidx.sqlite",
+    "name": "sqlite-framework",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.sqlite/sqlite-framework@2.5.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "2.5.0"
+  },
+  {
+    "bom-ref": "maven:androidx.sqlite:sqlite:2.5.0",
+    "group": "androidx.sqlite",
+    "name": "sqlite",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/androidx.sqlite/sqlite@2.5.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "2.5.0"
+  },
+  {
+    "bom-ref": "maven:com.google.guava:listenablefuture:1.0",
+    "group": "com.google.guava",
+    "hashes": [
+      {
+        "alg": "SHA-256",
+        "content": "e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069"
+      }
+    ],
+    "name": "listenablefuture",
+    "properties": [
+      {
+        "name": "netpilot:gradle:artifacts",
+        "value": "[{\"name\":\"listenablefuture-1.0.jar\",\"sha256\":\"e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069\",\"size\":3149}]"
+      },
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "module"
+      }
+    ],
+    "purl": "pkg:maven/com.google.guava/listenablefuture@1.0",
+    "scope": "required",
+    "type": "library",
+    "version": "1.0"
+  },
+  {
+    "bom-ref": "maven:com.google.protobuf:protobuf-javalite:4.35.1",
+    "group": "com.google.protobuf",
+    "hashes": [
+      {
+        "alg": "SHA-256",
+        "content": "45d3769189888e491ab7d58125f2014c2a86fb8104c7aa3878c723943fce7a14"
+      }
+    ],
+    "name": "protobuf-javalite",
+    "properties": [
+      {
+        "name": "netpilot:gradle:artifacts",
+        "value": "[{\"name\":\"protobuf-javalite-4.35.1.jar\",\"sha256\":\"45d3769189888e491ab7d58125f2014c2a86fb8104c7aa3878c723943fce7a14\",\"size\":1044075}]"
+      },
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "module"
+      }
+    ],
+    "purl": "pkg:maven/com.google.protobuf/protobuf-javalite@4.35.1",
+    "scope": "required",
+    "type": "library",
+    "version": "4.35.1"
+  },
+  {
+    "bom-ref": "maven:io.flutter:arm64_v8a_debug:1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030",
+    "group": "io.flutter",
+    "hashes": [
+      {
+        "alg": "SHA-256",
+        "content": "7a204d596bd58ba346dc09f333d4e7d4046ffd22b9eac5490bf705f3e09f3731"
+      }
+    ],
+    "name": "arm64_v8a_debug",
+    "properties": [
+      {
+        "name": "netpilot:gradle:artifacts",
+        "value": "[{\"name\":\"arm64_v8a_debug-1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030.jar\",\"native_libraries\":[{\"abi\":\"arm64-v8a\",\"name\":\"libVkLayer_khronos_validation.so\",\"sha256\":\"1ac4118142c80de85f27d2612bc68a439a58ff2f38e8fb4aca691b8bf10cfd7e\",\"size\":248644248},{\"abi\":\"arm64-v8a\",\"name\":\"libflutter.so\",\"sha256\":\"0d4e69cc8186dd3ec284140f39391b1ec35cc3e2006530d34f337853d9875e3d\",\"size\":392527680}],\"sha256\":\"7a204d596bd58ba346dc09f333d4e7d4046ffd22b9eac5490bf705f3e09f3731\",\"size\":179848942}]"
+      },
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "module"
+      }
+    ],
+    "purl": "pkg:maven/io.flutter/arm64_v8a_debug@1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030",
+    "scope": "required",
+    "type": "library",
+    "version": "1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030"
+  },
+  {
+    "bom-ref": "maven:io.flutter:flutter_embedding_debug:1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030",
+    "group": "io.flutter",
+    "hashes": [
+      {
+        "alg": "SHA-256",
+        "content": "58ab3f23b06d937a7922b9a66ffaa3da53111e5cc229f9e323d4265bf066e551"
+      }
+    ],
+    "name": "flutter_embedding_debug",
+    "properties": [
+      {
+        "name": "netpilot:gradle:artifacts",
+        "value": "[{\"name\":\"flutter_embedding_debug-1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030.jar\",\"sha256\":\"58ab3f23b06d937a7922b9a66ffaa3da53111e5cc229f9e323d4265bf066e551\",\"size\":1574983}]"
+      },
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "module"
+      }
+    ],
+    "purl": "pkg:maven/io.flutter/flutter_embedding_debug@1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030",
+    "scope": "required",
+    "type": "library",
+    "version": "1.0.0-a10d8ac38de835021c8d2f920dbf50a920ccc030"
+  },
+  {
+    "bom-ref": "maven:org.jetbrains.kotlin:kotlin-stdlib-common:2.3.20",
+    "group": "org.jetbrains.kotlin",
+    "name": "kotlin-stdlib-common",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-common@2.3.20",
+    "scope": "excluded",
+    "type": "library",
+    "version": "2.3.20"
+  },
+  {
+    "bom-ref": "maven:org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0",
+    "group": "org.jetbrains.kotlinx",
+    "name": "kotlinx-coroutines-bom",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-bom@1.9.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "1.9.0"
+  },
+  {
+    "bom-ref": "maven:org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
+    "group": "org.jetbrains.kotlinx",
+    "name": "kotlinx-coroutines-core",
+    "properties": [
+      {
+        "name": "netpilot:gradle:kind",
+        "value": "resolution-metadata"
+      }
+    ],
+    "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core@1.9.0",
+    "scope": "excluded",
+    "type": "library",
+    "version": "1.9.0"
+  }
+]

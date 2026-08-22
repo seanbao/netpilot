@@ -1,0 +1,50 @@
+{
+  "protocol_version":  1,
+  "schema_fingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "request_id":  "scoped-repeated-public-independent-rule-preview",
+  "completed_unix_ms":  "1791367293270",
+  "execute":  {
+    "preview_enhancement_grant":  {
+      "review":  {
+        "profile_id":  "profile_d3cf121f6c8ea65c16b45b380604e4a6",
+        "review_id":  "egrp1:322d54ad25967307489fafe24594ccbc",
+        "review_sha256":  "sha256:d2187636062fd4563827fc77c2e23ab79233ad134e22c9b7879396602b56300f",
+        "configuration_revision":  "sha256:819e2e8479cbbe8f9949ac4b24800a444e589a3f6f873b1a353a71e7b50b58a8",
+        "collection_revision":  "sha256:68b8aca08cf745d14ae38b550c49ad55d6ec9976df00962bb9f1a1e595c92921",
+        "slot_revision":  "sha256:9c87605323df24870ce62e916f0464ca1ec2dcb9a96954f29cf98906e2d6691d",
+        "scope_sha256":  "sha256:e5c224ae30c1ea641257e77b6f30b296559becb19b8b73e5f505c6e725e842a0",
+        "valid_until_unix_ms":  "1791367323269",
+        "scope":  {
+          "rule":  {
+            "rule_space":  "main",
+            "rule_fingerprint":  "sha256:b15f7d91db8abcbed703efb00176c122827459bfaa71272590f676919e97cc53",
+            "kind":  "Domain",
+            "value":  "download.example",
+            "original_adapter_type":  "group",
+            "original_adapter":  "Review",
+            "original_adapter_sha256":  "sha256:cb558e64cb549ae09c8c619914f9ef54ffdf313bd67c209563bcda59fe86a314",
+            "original_group":  {
+              "name":  "Review",
+              "semantic_sha256":  "sha256:cb558e64cb549ae09c8c619914f9ef54ffdf313bd67c209563bcda59fe86a314",
+              "member_set_sha256":  "sha256:c298e0cfebc12f02b40bd9084e2c80d7e5921c4266cae17ac16f1126e1415990"
+            }
+          }
+        },
+        "permissions":  {
+          "within_original_group":  false,
+          "direct_to_proxy":  false,
+          "proxy_to_direct":  true,
+          "active_probe":  false,
+          "hedge":  false
+        },
+        "original_group":  {
+          "name":  "Review",
+          "kind":  "Selector",
+          "strategy":  "manual-select",
+          "selection_mode":  "selector",
+          "effective_member_count":  1
+        }
+      }
+    }
+  }
+}

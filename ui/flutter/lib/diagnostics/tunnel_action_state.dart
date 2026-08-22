@@ -125,6 +125,12 @@ bool tunnelStatusInvalidatesPathProbeResult({
 }
 
 TunnelStatusEffect _effectFor(TunnelStatusView status) {
+  if (status.preparingStart != null) {
+    return TunnelStatusEffect.poll(
+      startupTimeoutKinds: const {},
+      startupAttemptKey: status.preparingStart!.command.handle.logicalId,
+    );
+  }
   return tunnelStatusEffect(
     state: status.lifecycle.state,
     transitionPhase: status.runtime.transition.phase,

@@ -3,6 +3,7 @@ package app.netpilot.android
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -290,6 +291,185 @@ class AndroidPlatformVpnServiceNativeEffectPortTest {
         assertTrue(runtime.commands.isEmpty())
     }
 
+    @Test
+    fun `pre-dispatch provider busy is classified without invocation or message leakage`() {
+        cases().forEach { case ->
+            var reads = 0
+            val runtime = RecordingRuntime { error("runtime must not be called") }
+            val result = port(
+                AndroidPlatformVpnServiceNativeRuntimeEvidenceProvider {
+                    reads += 1
+                    throw AndroidPlatformVpnServiceNativeOperationInFlightException()
+                },
+                runtime,
+            ).execute(case.request)
+
+            assertEquals(
+                "VpnService evidence unavailable: stage=pre_dispatch; " +
+                    "failure_kind=provider_throw; " +
+                    "exception_class=AndroidPlatformVpnServiceNativeOperationInFlightException",
+                evidenceDetail(result),
+            )
+            assertEquals(1, reads)
+            assertTrue(runtime.commands.isEmpty())
+        }
+    }
+
+    @Test
+    fun `real poisoned owner snapshot reports only exception class and remains uncertain`() {
+        val resources = ForbiddenResources()
+        val exact = AndroidPlatformVpnServiceExactOwnerRuntime(
+            resources = resources,
+            operationRunner = AndroidPlatformVpnServiceNativeOperationRunner { _, _ ->
+                error("poison must not admit native work")
+            },
+            witnessFactory = { "unused:private-witness" },
+        )
+        exact.markExternalUncertainty(PRIVATE_EVIDENCE)
+        var reads = 0
+        val runtime = RecordingRuntime { error("runtime must not be called") }
+        val result = port(
+            AndroidPlatformVpnServiceNativeRuntimeEvidenceProvider {
+                reads += 1
+                exact.snapshotOwner()
+                evidence(APPLIED_OWNER, witness = "service:unreachable")
+            },
+            runtime,
+        ).execute(cases()[3].request)
+
+        assertEquals(
+            "VpnService evidence unavailable: stage=pre_dispatch; " +
+                "failure_kind=provider_throw; exception_class=IllegalStateException",
+            evidenceDetail(result),
+        )
+        assertEquals(1, reads)
+        assertEquals(0, resources.snapshotReads)
+        assertTrue(runtime.commands.isEmpty())
+    }
+
+    @Test
+    fun `invalid evidence fields have distinct fixed reasons without disclosing their values`() {
+        cases().forEach { case ->
+            listOf(
+                evidence(case.ownerBefore, generation = 0, witness = PRIVATE_EVIDENCE) to
+                    "invalid_service_generation",
+                evidence(case.ownerBefore, witness = PRIVATE_EVIDENCE) to "invalid_witness",
+            ).forEach { (bad, reason) ->
+                val evidence = EvidenceQueue(bad)
+                val runtime = RecordingRuntime { error("invalid evidence must not dispatch") }
+                val result = port(evidence, runtime).execute(case.request)
+
+                assertEquals(
+                    "VpnService evidence unavailable: stage=pre_dispatch; " +
+                        "failure_kind=$reason; exception_class=none",
+                    evidenceDetail(result),
+                )
+                assertEquals(1, evidence.reads)
+                assertTrue(runtime.commands.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `post-success and post-failure evidence throws stay uncertain after one native call`() {
+        cases().forEach { case ->
+            listOf(false, true).forEach { failureOutcome ->
+                var reads = 0
+                val evidence = AndroidPlatformVpnServiceNativeRuntimeEvidenceProvider {
+                    reads += 1
+                    if (reads > 1) throw IllegalStateException(PRIVATE_EVIDENCE)
+                    evidence(case.ownerBefore, witness = "service:valid-pre")
+                }
+                val runtime = RecordingRuntime {
+                    if (failureOutcome) {
+                        AndroidPlatformVpnServiceNativeRuntimeOutcome.FailedTerminal(
+                            "runtime:terminal", "terminal before proof", case.ownerAfterFailure,
+                        )
+                    } else {
+                        AndroidPlatformVpnServiceNativeRuntimeOutcome.Succeeded(
+                            "runtime:success", case.ownerAfterSuccess, case.releasedOnSuccess,
+                        )
+                    }
+                }
+                val result = port(evidence, runtime).execute(case.request)
+                val stage = if (failureOutcome) "post_failure" else "post_success"
+
+                assertEquals(
+                    "VpnService evidence unavailable: stage=$stage; " +
+                        "failure_kind=provider_throw; exception_class=IllegalStateException",
+                    evidenceDetail(result),
+                )
+                assertEquals(2, reads)
+                assertEquals(1, runtime.commands.size)
+            }
+        }
+    }
+
+    @Test
+    fun `already absent Cleanup still needs second valid evidence and never becomes Stop shortcut`() {
+        val case = cases()[4]
+        val evidence = EvidenceQueue(
+            evidence(null, witness = "service:cleanup-pre"),
+            evidence(null, witness = PRIVATE_EVIDENCE),
+        )
+        val runtime = RecordingRuntime { error("already absent cleanup must not invoke runtime") }
+        val result = port(evidence, runtime).execute(case.request)
+
+        assertEquals(
+            "VpnService evidence unavailable: stage=already_released_cleanup; " +
+                "failure_kind=invalid_witness; exception_class=none",
+            evidenceDetail(result),
+        )
+        assertEquals(2, evidence.reads)
+        assertTrue(runtime.commands.isEmpty())
+    }
+
+    @Test
+    fun `anonymous provider failure uses bounded class fallback without cause or stack`() {
+        val result = port(
+            AndroidPlatformVpnServiceNativeRuntimeEvidenceProvider {
+                throw object : IllegalStateException(PRIVATE_EVIDENCE, IllegalArgumentException(PRIVATE_EVIDENCE)) {}
+            },
+            RecordingRuntime { error("provider failure must not invoke runtime") },
+        ).execute(cases().first().request)
+
+        assertEquals(
+            "VpnService evidence unavailable: stage=pre_dispatch; " +
+                "failure_kind=provider_throw; exception_class=Throwable",
+            evidenceDetail(result),
+        )
+    }
+
+    private fun evidenceDetail(result: AndroidPlatformNativeEffectOutcome): String {
+        assertTrue(result is AndroidPlatformNativeEffectOutcome.OutcomeUncertain)
+        assertTrue(result !is AndroidPlatformNativeEffectOutcome.RetryableRejectedBeforeDispatch)
+        val detail = (result as AndroidPlatformNativeEffectOutcome.OutcomeUncertain).detail
+        assertFalse(detail.contains(PRIVATE_EVIDENCE))
+        assertFalse(detail.contains("private-password"))
+        assertFalse(detail.contains("/private/provider"))
+        assertFalse(detail.contains("AndroidTunnelArtifactOwner"))
+        assertTrue(detail.length <= 256)
+        return detail
+    }
+
+    private class ForbiddenResources : AndroidPlatformVpnServiceExactOwnerResources {
+        var snapshotReads = 0
+            private set
+
+        override fun snapshot(): AndroidPlatformVpnServiceResourceEvidence {
+            snapshotReads += 1
+            error("poisoned snapshot must fail before reading resources")
+        }
+        override fun start(command: AndroidPlatformVpnServiceNativeCommand.Start, config: String) =
+            error("no resource operation allowed")
+        override fun reload(command: AndroidPlatformVpnServiceNativeCommand.Reload, config: String) =
+            error("no resource operation allowed")
+        override fun rollback(command: AndroidPlatformVpnServiceNativeCommand.Rollback, config: String) =
+            error("no resource operation allowed")
+        override fun release(owner: AndroidTunnelArtifactOwner) = error("no resource operation allowed")
+        override fun abandon() = error("no resource operation allowed")
+    }
+
     private fun port(
         evidence: AndroidPlatformVpnServiceNativeRuntimeEvidenceProvider,
         runtime: AndroidPlatformVpnServiceNativeRuntimePort,
@@ -481,6 +661,7 @@ class AndroidPlatformVpnServiceNativeEffectPortTest {
     )
 
     private companion object {
+        const val PRIVATE_EVIDENCE = "private-password@example.invalid /private/provider payload=owner-secret"
         const val NOW = 12_000_000L
         const val SERVICE_GENERATION = 7L
         const val PROFILE_ID = "vpn-runtime-profile"

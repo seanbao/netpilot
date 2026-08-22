@@ -1,0 +1,369 @@
+{
+  "schema": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "pairs": 15,
+  "files": [
+    {
+      "name": "actual-holder-confirmed-inactive.request.json",
+      "bytes": 553,
+      "sha256": "2425f4568995632ab95e33aeae1c5ca9c292840b9480ea7792200aea1be0ff91"
+    },
+    {
+      "name": "actual-holder-confirmed-inactive.request.pb",
+      "bytes": 196,
+      "sha256": "4c0f3de86c5939cd6def0e37f4b3bbec75fb45e0c0c697d7f5d702e56f8c1155"
+    },
+    {
+      "name": "actual-holder-confirmed-inactive.response.json",
+      "bytes": 8717,
+      "sha256": "d009b02d598dba177adc3f177ad643acb942cdd37eaa60d767796dce0aabf476"
+    },
+    {
+      "name": "actual-holder-confirmed-inactive.response.pb",
+      "bytes": 3267,
+      "sha256": "22fa970cdcdcda6589cf4cdfcfb87718053fbe8570b0e8a55810230297e52b52"
+    },
+    {
+      "name": "actual-holder-retirement-pending.request.json",
+      "bytes": 553,
+      "sha256": "2425f4568995632ab95e33aeae1c5ca9c292840b9480ea7792200aea1be0ff91"
+    },
+    {
+      "name": "actual-holder-retirement-pending.request.pb",
+      "bytes": 196,
+      "sha256": "4c0f3de86c5939cd6def0e37f4b3bbec75fb45e0c0c697d7f5d702e56f8c1155"
+    },
+    {
+      "name": "actual-holder-retirement-pending.response.json",
+      "bytes": 8711,
+      "sha256": "0e37c1a225221c7f3e946dc61cc4b95fc550c2940232b92a53dd978d2d403206"
+    },
+    {
+      "name": "actual-holder-retirement-pending.response.pb",
+      "bytes": 3264,
+      "sha256": "f9f4e830ea3478232322d41e2a4c06b5012fd5287b398058a75a069d1f0b3b27"
+    },
+    {
+      "name": "actual-opaque-holder-installed.request.json",
+      "bytes": 553,
+      "sha256": "2425f4568995632ab95e33aeae1c5ca9c292840b9480ea7792200aea1be0ff91"
+    },
+    {
+      "name": "actual-opaque-holder-installed.request.pb",
+      "bytes": 196,
+      "sha256": "4c0f3de86c5939cd6def0e37f4b3bbec75fb45e0c0c697d7f5d702e56f8c1155"
+    },
+    {
+      "name": "actual-opaque-holder-installed.response.json",
+      "bytes": 7803,
+      "sha256": "612ae715e6277ef41f410827c0dc95575beee1c52b54c5cfafc3c9d29beb1319"
+    },
+    {
+      "name": "actual-opaque-holder-installed.response.pb",
+      "bytes": 3001,
+      "sha256": "780bdc234cbe0bbf40ac98572f80d1fde4077e8dc101181458ffa782c3e23494"
+    },
+    {
+      "name": "actual-opaque-use-history.request.json",
+      "bytes": 553,
+      "sha256": "2425f4568995632ab95e33aeae1c5ca9c292840b9480ea7792200aea1be0ff91"
+    },
+    {
+      "name": "actual-opaque-use-history.request.pb",
+      "bytes": 196,
+      "sha256": "4c0f3de86c5939cd6def0e37f4b3bbec75fb45e0c0c697d7f5d702e56f8c1155"
+    },
+    {
+      "name": "actual-opaque-use-history.response.json",
+      "bytes": 8716,
+      "sha256": "bd4465f899685a99d0853d39c099de902f4c9f66c8ff67a69fa1e785bef4ad34"
+    },
+    {
+      "name": "actual-opaque-use-history.response.pb",
+      "bytes": 3269,
+      "sha256": "4d403b28f04488f3b0937c5a5bf717df49fc49492e14d8ef68747ca859b74977"
+    },
+    {
+      "name": "apply-replay.request.json",
+      "bytes": 966,
+      "sha256": "ef074669e1cd0f493954656cd54553a7ce0ee4999dcfb0482989d91eb2b64c90"
+    },
+    {
+      "name": "apply-replay.request.pb",
+      "bytes": 502,
+      "sha256": "6b21d51497b670b63d22286b6e8acf8144777a0001d6263d9c342282b841ddab"
+    },
+    {
+      "name": "apply-replay.response.json",
+      "bytes": 1558,
+      "sha256": "6b03774ee747168fd2f4f2f9a3baa03091e0a86d756aae95beb192e9cc616c3d"
+    },
+    {
+      "name": "apply-replay.response.pb",
+      "bytes": 614,
+      "sha256": "b185311125e19dd4c810d85e9d1de490b2331bea859f2a6d6f0304cc3d2c3ce8"
+    },
+    {
+      "name": "apply.request.json",
+      "bytes": 966,
+      "sha256": "ef074669e1cd0f493954656cd54553a7ce0ee4999dcfb0482989d91eb2b64c90"
+    },
+    {
+      "name": "apply.request.pb",
+      "bytes": 502,
+      "sha256": "6b21d51497b670b63d22286b6e8acf8144777a0001d6263d9c342282b841ddab"
+    },
+    {
+      "name": "apply.response.json",
+      "bytes": 1558,
+      "sha256": "7d3ac8413e3e35b02161723156e71b7a6e30c27d367c7ea09cc396fb1d80fb1c"
+    },
+    {
+      "name": "apply.response.pb",
+      "bytes": 614,
+      "sha256": "4861f182d8403ce5c90418710d99edfb27df0520c3dfea599f7e2c5d7c00bec2"
+    },
+    {
+      "name": "candidates-only.request.json",
+      "bytes": 1403,
+      "sha256": "f8e58e97d8ea34679884ae7425aed35be81e40ad1892cb8c6e47dcc4edba62f6"
+    },
+    {
+      "name": "candidates-only.request.pb",
+      "bytes": 684,
+      "sha256": "5ac1a57f6686a65491da8cba6d8e11c0c5614d408b0a1129de51964aa86377a8"
+    },
+    {
+      "name": "candidates-only.response.json",
+      "bytes": 5397,
+      "sha256": "319470b64470374f328460c91d121fb7b308dd4ad521b2566beb11c83f2af99d"
+    },
+    {
+      "name": "candidates-only.response.pb",
+      "bytes": 2275,
+      "sha256": "4b4f0928e8afe253f16345efefa753ac178410b002fe1561d16a41635906e12b"
+    },
+    {
+      "name": "installed-apply.request.json",
+      "bytes": 966,
+      "sha256": "01d62d687e70e33140385678c6d8d68e5dc8b80f9474a4c62b958d1b9d346c1a"
+    },
+    {
+      "name": "installed-apply.request.pb",
+      "bytes": 502,
+      "sha256": "4da9da558a6d76f5abf9ab57ddea64175133cf2e38bbd6d8d94a1c1c26c02db8"
+    },
+    {
+      "name": "installed-apply.response.json",
+      "bytes": 1558,
+      "sha256": "02f9eb494bd0c76eb0680f3ece67ca099fb8b6866f6d62de6c21ee4ee87a6aa6"
+    },
+    {
+      "name": "installed-apply.response.pb",
+      "bytes": 614,
+      "sha256": "baee6f1d20e5c5a0e5dd0f053b7413e247cb1198dd43c5846b456758596709a8"
+    },
+    {
+      "name": "installed-revoke.request.json",
+      "bytes": 1011,
+      "sha256": "42e11952af88fed8773e346433d2bc1d2ce5dea7584f20b8f41124b8fe67c0ca"
+    },
+    {
+      "name": "installed-revoke.request.pb",
+      "bytes": 503,
+      "sha256": "6a82b5767b21f0f1faecc55bf26110991d47ab70949c72833186931e2683a940"
+    },
+    {
+      "name": "installed-revoke.response.json",
+      "bytes": 1561,
+      "sha256": "c450fe8dea9c5ae19898c0084215c5fb56e93b325ba75b43759146f274541eaf"
+    },
+    {
+      "name": "installed-revoke.response.pb",
+      "bytes": 614,
+      "sha256": "c0904778d0afd14648e2c45d37785032eb4a4ab34306d0c5a8d8b1b7360e35ed"
+    },
+    {
+      "name": "installed-selected-preview.request.json",
+      "bytes": 1467,
+      "sha256": "d7dd97238950d7266b9831268e41012e9b056aa2dc7c1936bb91a7257af7cdb5"
+    },
+    {
+      "name": "installed-selected-preview.request.pb",
+      "bytes": 709,
+      "sha256": "82076286b4eab2d03f1652736c274e5d110a208f480f7ae43f444508451d63d6"
+    },
+    {
+      "name": "installed-selected-preview.response.json",
+      "bytes": 6208,
+      "sha256": "130387fd9b52721b630b7c40d4db7fb881ae0fada46959ba300a45597b369d22"
+    },
+    {
+      "name": "installed-selected-preview.response.pb",
+      "bytes": 2573,
+      "sha256": "60889989d9b130ac3b171ab0c1988e777ca4ea5add0c4580fbf87198bef7f049"
+    },
+    {
+      "name": "offline-revoke.request.json",
+      "bytes": 1011,
+      "sha256": "8e53a9b1b6a7d968edf872d365ed076e122a6d95f4d493ac05e47ca5445428d1"
+    },
+    {
+      "name": "offline-revoke.request.pb",
+      "bytes": 503,
+      "sha256": "1fd03a012842e8dee426339047d4ce338b65223f1366941df5c913173cae024c"
+    },
+    {
+      "name": "offline-revoke.response.json",
+      "bytes": 1561,
+      "sha256": "044f1b01a7e2ed3c4aab2177b2adfe7a4668ac125f6dc298fdb14800248114f8"
+    },
+    {
+      "name": "offline-revoke.response.pb",
+      "bytes": 614,
+      "sha256": "f9ced423df0d1f0c4a253b3a0e144f75882c4ec1b6acfb07952d41ca1825f602"
+    },
+    {
+      "name": "query.request.json",
+      "bytes": 633,
+      "sha256": "49926f14b60c8c5c6ebda4d5937734d20a2bcbcd4edf9decb7c788a5b824aea9"
+    },
+    {
+      "name": "query.request.pb",
+      "bytes": 271,
+      "sha256": "535c720777be58c590794c51d4bc85e3521feff6eae0912202ad5ee73c72a640"
+    },
+    {
+      "name": "query.response.json",
+      "bytes": 1558,
+      "sha256": "523b4c01ef0c3c886fb9f39c823a7f42c9c078055cf0baa38821603f0e5c5103"
+    },
+    {
+      "name": "query.response.pb",
+      "bytes": 611,
+      "sha256": "51d0ff01e61b7868f869b598fd3bb6d93ee7b22fe1a19af2e6a4c91fab93a144"
+    },
+    {
+      "name": "revoked-native-unavailable.request.json",
+      "bytes": 553,
+      "sha256": "dc94bf0d3709d74af75804b3df617390dcf58ba8073fe354a5452344b5a790df"
+    },
+    {
+      "name": "revoked-native-unavailable.request.pb",
+      "bytes": 196,
+      "sha256": "13c2fbaddb4f9222f181e4f25017b5f9dc00d95d68b37aa17961648c6c619f35"
+    },
+    {
+      "name": "revoked-native-unavailable.response.json",
+      "bytes": 7396,
+      "sha256": "1fea3badd6cf1fd9040f46dde97d4129a1179572e809eeee68a6585ec6928880"
+    },
+    {
+      "name": "revoked-native-unavailable.response.pb",
+      "bytes": 2806,
+      "sha256": "fd854e3a69849aa3517cbbdc853973c5245ca01287bd9f7d52ecb42b2504ca53"
+    },
+    {
+      "name": "saved-native-unavailable.request.json",
+      "bytes": 553,
+      "sha256": "dc94bf0d3709d74af75804b3df617390dcf58ba8073fe354a5452344b5a790df"
+    },
+    {
+      "name": "saved-native-unavailable.request.pb",
+      "bytes": 196,
+      "sha256": "13c2fbaddb4f9222f181e4f25017b5f9dc00d95d68b37aa17961648c6c619f35"
+    },
+    {
+      "name": "saved-native-unavailable.response.json",
+      "bytes": 7394,
+      "sha256": "f74994e92d7a0ece97f13d3e116d6cd9c112980f722108e9427045c8a216e35d"
+    },
+    {
+      "name": "saved-native-unavailable.response.pb",
+      "bytes": 2805,
+      "sha256": "d59c91d6ccae56af3ed70d5da8f2ba293806d0b320c51669023f36253d9ae89f"
+    },
+    {
+      "name": "selected-preview.request.json",
+      "bytes": 1467,
+      "sha256": "228dce3dcc7adff72a7921708a5e17af8cf4cca6ff218e9646261569998303aa"
+    },
+    {
+      "name": "selected-preview.request.pb",
+      "bytes": 709,
+      "sha256": "20a8eb28b22f8550790e7363d678b6bf77f9820e42c73ea5cb38a866e52b7084"
+    },
+    {
+      "name": "selected-preview.response.json",
+      "bytes": 6208,
+      "sha256": "1feedb7ced2d94031a1f095866aa4e88151c0139bf0b1bafce1ae04db1b07a05"
+    },
+    {
+      "name": "selected-preview.response.pb",
+      "bytes": 2573,
+      "sha256": "b35803c5a9f3d62e715c59dc21683fb1b21691aab8093d1b1356b18351bdbdb8"
+    }
+  ],
+  "producer": "internal/controlv1/runtime_temporary_target_scoped_operations_test.go",
+  "scope": "Actual Core/SQLite public transactions after explicit public enhancement review/confirm; trusted in-process preparation/holder/use test ports. Not actual Native sockets, JNI, Android VPN, business completion or whole Goal.",
+  "strict_json_pairs": 15,
+  "decoded_pb_files": 30,
+  "producer_tests": [
+    "TestScopedTemporaryBinaryPublicPreviewApplyReplayQueryReadOfflineRevoke",
+    "TestScopedTemporaryBinaryOpaqueExecutionInstallationUseAndRetirementAreSeparate"
+  ],
+  "producer_command": "CGO_ENABLED=1 GOMAXPROCS=2 GOTOOLCHAIN=local NETPILOT_SCOPED_TEMPORARY_EXPORT_DIR=<evidence>/producer go test -json -p=2 -count=1 ./internal/controlv1 -run '^(TestScopedTemporaryBinaryPublicPreviewApplyReplayQueryReadOfflineRevoke|TestScopedTemporaryBinaryOpaqueExecutionInstallationUseAndRetirementAreSeparate)$'",
+  "producer_normal": {
+    "raw_log": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas/producer-normal.jsonl",
+    "sha256": "f887ca5792f3cff8ea1ba2e67b496d07d44bdf08cb37a05f8804ef545dbce8bf",
+    "exit": 0,
+    "top_tests": 2,
+    "subtests": 0,
+    "package_elapsed_seconds": 0.126
+  },
+  "source_sha256": {
+    "internal/controlv1/runtime_temporary_target_scoped_operations_test.go": "a0fac42c108a1992e6018a51dbe6ba0f04301adfe8f84f403e284607b53642df",
+    "internal/controlv1/enhancement_grant_operations_test.go": "0356fa4bbeb27fd877a909630ddbc1c8052af10a5f33c595a03326e490655761",
+    "internal/contract/gen/netpilot/v1/schema_metadata.go": "773a0c721f93652c42a598b12881562305bb7d571a977261df915f10847ca896",
+    "contracts/netpilot/v1/control.proto": "b008b26716f61c2338a7451eea6331b397c4fc8e2e20531a5d61a7aa24845298",
+    "contracts/netpilot/v1/common.proto": "620bae9d12e9c00cc5ae84fc489856aebf9c86615284cc8a60aa8962f980120e",
+    "contracts/netpilot/v1/read_models.proto": "20eb1eb0f160e4f8cdd7d9e32e14c44bd89fa2b77d3507b5acba8a2b04d95122",
+    "ui/flutter/test/scoped_temporary_target_core_fixture_test.dart": "fb0c41cbf9f4791195fc87bdc213a7cd46fecfc21ce427f11b1313857ec68c2e"
+  },
+  "source_identity": {
+    "manifest": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas/go-source-before.manifest",
+    "sha256": "d7fbaa6a22feb200917db642843c1a3a12f18046038e09ba61a23223a459de34",
+    "entries": 1763,
+    "after_producer_identical": true
+  },
+  "independent_validation": {
+    "protoc": "libprotoc 3.20.1",
+    "raw_log": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas/independent-verification-final.log",
+    "sha256": "8c55f08e46b5c2cc0b4e116e84bca510367b1dd40d5ccd2bc3dee92190a00bc0",
+    "exit": 0,
+    "script": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas/verify_whole_family.py",
+    "script_sha256": "15a4ef84cca1269874c7c1fc8e29796eed2c899ce61603cef077d49348956003",
+    "checks": [
+      "Every whole protobuf decodes independently and structurally equals its producer JSON; no header edits",
+      "Exact protocol/schema/request IDs, response completion within original request deadline",
+      "Opaque source/grant/publication/target/candidate/chain/generation joins; no legacy PathRef authority",
+      "Apply replay and mutation query preserve exact original committed result",
+      "Original 30-second observed/source deadlines and 900-second desired-record deadlines; revoke does not renew immutable identity",
+      "Desired unavailable vs confirmed holder vs retirement pending vs confirmed inactive stay separate",
+      "Single deduplicated original opaque use, immutable record/candidate/chain, maximum uint64 upload and download retained after revoke"
+    ],
+    "limits": [
+      "Existing family has no emitted revoke-replay label; no new assertion or label invented",
+      "Four prior audit-script type/key setup failures remain archived separately; not business failures"
+    ]
+  },
+  "migration": {
+    "evidence_directory": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas",
+    "original_whole_family_archive": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-whole-current-pcdwas/original-family.archive",
+    "whole_producer_files": 60,
+    "header_or_payload_patch": false,
+    "legacy_temporary_target_core_unchanged": true,
+    "native_11_pair_family_not_substituted": true,
+    "readme_original_sha256": "a21815422b2227e26ba99e7ba57715651b7164f0392daa9b15ba7a5cd6c3baad",
+    "readme_historical_schema_label_preserved": true
+  }
+}

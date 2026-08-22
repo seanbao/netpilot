@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
@@ -397,48 +398,49 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
     }
 
     @Test
-    fun `first exact rebuilt Activity return automatically settles permission still required as denied`() {
+    fun `rebuilt Activity permission still required waits for a real denied callback`() {
         val fixture = fixture()
         val originalLauncher = RecordingLauncher()
         val original = fixture.registry.attach(originalLauncher)
         fixture.handler.handle(fixture.claim, NOW + 10)
         assertTrue(original.detach())
         val replacementLauncher = RecordingLauncher()
-        val callback = AtomicReference<AndroidPlatformActivityVpnPermissionCallbackResult?>()
-        val settled = CountDownLatch(1)
+        val pending = fixture.store.current
+        val execution = QueuedPermissionExecution()
         val coordinator = AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
             permissionRegistryLoader = {
                 RawLifecyclePermissionRegistry(fixture.registry)
             },
-            reporter = AndroidPlatformActivityVpnPermissionLifecycleReporter { event ->
-                val result =
-                    (event as? AndroidPlatformActivityVpnPermissionLifecycleEvent.Callback)?.result
-                if (result is AndroidPlatformActivityVpnPermissionCallbackResult.Settled) {
-                    callback.set(result)
-                    settled.countDown()
-                }
-            },
+            asyncOwner = AndroidActivityAsyncOwner("permission-rebuilt-denied-test", 10_000, 10_000,
+                execution = execution),
         )
 
         val generation = coordinator.created(replacementLauncher)
         coordinator.frameworkCreated(generation)
-        // One foreground edge adopts the exact pending request; no arbitrary later resume is used.
+        // Adopting the exact request is not evidence that the original dialog returned.
         coordinator.resumed(
             generation,
             AndroidActivityVpnPermissionGrantObservation.PermissionRequired,
         )
+        execution.runAll()
 
-        assertTrue(settled.await(2, TimeUnit.SECONDS))
-        val result = callback.get() as AndroidPlatformActivityVpnPermissionCallbackResult.Settled
+        assertEquals(pending, fixture.store.current)
+        assertEquals(0, fixture.store.permissionCalls)
+        assertTrue(fixture.scheduler.tickets.isEmpty())
         assertEquals(
-            AndroidPlatformVpnPermissionSettlementDecision.DeniedOrCancelled,
-            result.decision(),
+            AndroidPlatformActivityVpnPermissionCallbackAdmission.Buffered,
+            coordinator.captureCallback(generation, REQUEST_CODE, granted = false),
         )
+        execution.runAll()
+
         assertEquals(AndroidTunnelSessionPhase.Stopped, fixture.store.current.tunnelSession?.phase)
         assertTrue(fixture.store.current.permissionRequests.isEmpty())
+        assertEquals(1, fixture.store.permissionCalls)
         assertEquals(1, originalLauncher.requests.size)
         assertTrue(replacementLauncher.requests.isEmpty())
+        assertTrue(fixture.scheduler.tickets.isEmpty())
         coordinator.destroyed(generation)
+        execution.runAll()
         coordinator.close()
     }
 
@@ -1026,12 +1028,461 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
         assertEquals(0, fixture.store.authorityCommitAttempts)
     }
 
+    @Test
+    fun `two Main timeout then permission required preserves pending until real callback or Cancel`() {
+        for (cancelWins in listOf(false, true)) {
+            val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+            val fixture = fixture(ready = true, callbackMailbox = mailbox)
+            CoordinatorHarness(fixture, mailbox).use { original ->
+                original.start()
+                claimAndLaunch(fixture)
+                val request = original.launcher.requests.single()
+                original.pause()
+                val pending = fixture.store.current
+                val commits = fixture.store.authorityCommits
+                val handoffs = AtomicInteger(0)
+                val observations = AtomicInteger(0)
+                CoordinatorHarness(
+                    fixture,
+                    mailbox,
+                    permissionObserver = AndroidActivityVpnPermissionGrantObserver {
+                        observations.incrementAndGet()
+                        AndroidActivityVpnPermissionGrantObservation.PermissionRequired
+                    },
+                    observationHandoff = AndroidPlatformActivityVpnPermissionObservationHandoff { action ->
+                        if (handoffs.incrementAndGet() == 1) {
+                            throw AndroidActivityRequestMainThreadException(
+                                "Activity request main-thread work timed out before execution",
+                            )
+                        }
+                        action()
+                    },
+                ).use { current ->
+                    current.start()
+                    assertEquals(1, handoffs.get())
+                    assertEquals(0, observations.get())
+                    assertEquals(pending, fixture.store.current)
+
+                    current.pause()
+                    current.coordinator.resumed(current.generation)
+                    current.execution.runAll()
+
+                    assertEquals(2, handoffs.get())
+                    assertEquals(1, observations.get())
+                    assertEquals(pending, fixture.store.current)
+                    assertEquals(commits, fixture.store.authorityCommits)
+                    assertEquals(0, fixture.store.permissionCalls)
+                    assertTrue(current.launcher.requests.isEmpty())
+                    assertTrue(fixture.scheduler.tickets.isEmpty())
+                    assertTrue(fixture.store.current.host.effectHistories.values.flatten().none {
+                        it.kind == AndroidHostCommandEffectKind.StartNativeTunnel
+                    })
+
+                    // Cancel submits the exact owned Stop; a later grant must not revive it.
+                    val cancelled = if (cancelWins) {
+                        stopPendingPermission(fixture.repository, pending, fixture.claim, NOW + 20)
+                    } else null
+                    if (cancelWins) {
+                        assertEquals(AndroidTunnelSessionPhase.Stopped, cancelled?.tunnelSession?.phase)
+                        assertEquals(
+                            requireNotNull(pending.tunnelSession).ref.generation + 1,
+                            cancelled?.tunnelSession?.ref?.generation,
+                        )
+                        assertEquals(0, fixture.store.permissionCalls)
+                    }
+                    assertEquals(
+                        AndroidPlatformActivityVpnPermissionCallbackAdmission.Buffered,
+                        original.coordinator.captureCallback(
+                            original.generation,
+                            request.requestCode,
+                            granted = cancelWins,
+                        ),
+                    )
+                    current.execution.runAll()
+                    original.execution.runAll()
+
+                    if (cancelWins) assertEquals(cancelled, fixture.store.current)
+                    else assertEquals(1, fixture.store.permissionCalls)
+                    assertEquals(AndroidTunnelSessionPhase.Stopped, fixture.store.current.tunnelSession?.phase)
+                    assertTrue(fixture.store.current.permissionRequests.isEmpty())
+                    assertEquals(1, original.launcher.requests.size)
+                    assertTrue(current.launcher.requests.isEmpty())
+                    assertTrue(fixture.scheduler.tickets.isEmpty())
+                    assertTrue(fixture.store.current.host.effectHistories.values.flatten().none {
+                        it.kind == AndroidHostCommandEffectKind.StartNativeTunnel
+                    })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `paused original callback wakes stopped current Activity and settles once after lease expiry`() {
+        for (granted in listOf(false, true)) {
+            val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+            val fixture = fixture(ready = true, callbackMailbox = mailbox)
+            CoordinatorHarness(fixture, mailbox).use { original ->
+                original.start()
+                claimAndLaunch(fixture)
+                val request = original.launcher.requests.single()
+                original.pause()
+                CoordinatorHarness(fixture, mailbox).use { current ->
+                    current.start()
+                    current.pause()
+                    fixture.clock.value = LEASE_UNTIL + 1
+                    val commits = fixture.store.authorityCommits
+                    assertEquals(AndroidPlatformActivityVpnPermissionCallbackAdmission.Buffered,
+                        original.coordinator.captureCallback(original.generation, request.requestCode, granted))
+                    assertEquals(AndroidPlatformActivityVpnPermissionCallbackAdmission.Duplicate,
+                        original.coordinator.captureCallback(original.generation, request.requestCode, granted))
+                    current.execution.runAll()
+                    original.execution.runAll()
+                    assertEquals(1, fixture.store.permissionCalls)
+                    val settlementCommits = fixture.store.committedAuthorities.drop(commits)
+                    assertEquals(2, settlementCommits.size)
+                    assertEquals(listOf(AndroidHostCommandEffectState.Unknown, AndroidHostCommandEffectState.Succeeded),
+                        settlementCommits.map { it.permissionEffect().state })
+                    assertEquals(granted, settlementCommits[0].permissionRequests.single().resultGranted)
+                    assertTrue(settlementCommits[0].host.effectHistories.values.flatten().none {
+                        it.kind == AndroidHostCommandEffectKind.StartNativeTunnel
+                    })
+                    assertEquals(commits + 2, fixture.store.authorityCommits)
+                    assertEquals(if (granted) AndroidTunnelSessionPhase.Active else AndroidTunnelSessionPhase.Stopped,
+                        fixture.store.current.tunnelSession?.phase)
+                    assertEquals(1, original.launcher.requests.size)
+                    assertTrue(current.launcher.requests.isEmpty())
+                    assertNull(mailbox.pendingExact(request))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `resumed original receives fresh capability then its next Start launches only once`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(ready = true, callbackMailbox = mailbox)
+        CoordinatorHarness(fixture, mailbox).use { original ->
+            original.start()
+            claimAndLaunch(fixture)
+            val old = original.launcher.requests.single()
+            original.pause()
+            CoordinatorHarness(fixture, mailbox).use { replacement ->
+                replacement.start()
+                replacement.pause()
+                original.coordinator.captureCallback(original.generation, old.requestCode, false)
+                original.coordinator.resumed(original.generation)
+                original.execution.runAll()
+                replacement.execution.runAll()
+                assertEquals(AndroidTunnelSessionPhase.Stopped, fixture.store.current.tunnelSession?.phase)
+                assertTrue(fixture.handler.isReady())
+                val next = startNextPendingPermission(fixture.repository, fixture.store.current, 2, NOW + 30)
+                fixture.clock.value = NOW + 30
+                fixture.handler.handle(next.claim, NOW + 30)
+                assertEquals(2, original.launcher.requests.size)
+                assertTrue(replacement.launcher.requests.isEmpty())
+                assertEquals(1, fixture.store.permissionCalls)
+                val request = original.launcher.requests.last()
+                original.coordinator.captureCallback(original.generation, request.requestCode, false)
+                original.execution.runAll()
+                assertEquals(2, fixture.store.permissionCalls)
+                assertEquals(2, original.launcher.requests.size)
+                assertEquals(AndroidTunnelSessionPhase.Stopped, fixture.store.current.tunnelSession?.phase)
+            }
+        }
+    }
+
+    @Test
+    fun `granted original callback permits a fresh foreground capability without replaying prepare`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(ready = true, callbackMailbox = mailbox)
+        CoordinatorHarness(fixture, mailbox).use { original ->
+            original.start()
+            claimAndLaunch(fixture)
+            val request = original.launcher.requests.single()
+            original.pause()
+            CoordinatorHarness(fixture, mailbox).use { replacement ->
+                replacement.start()
+                replacement.pause()
+                original.coordinator.captureCallback(original.generation, request.requestCode, true)
+                original.coordinator.resumed(original.generation)
+                original.execution.runAll()
+                replacement.execution.runAll()
+                assertEquals(AndroidTunnelSessionPhase.Active, fixture.store.current.tunnelSession?.phase)
+                assertEquals(1, fixture.store.permissionCalls)
+                assertTrue(fixture.handler.isReady())
+                original.pause()
+                original.coordinator.resumed(original.generation)
+                original.execution.runAll()
+                assertTrue(fixture.handler.isReady())
+                assertEquals(1, original.launcher.requests.size)
+                assertTrue(replacement.launcher.requests.isEmpty())
+                assertEquals(1, fixture.scheduler.tickets.size)
+            }
+        }
+    }
+
+    @Test
+    fun `Stop winning two Activity callback handoff cannot revive native work`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(ready = true, callbackMailbox = mailbox)
+        CoordinatorHarness(fixture, mailbox).use { original ->
+            original.start()
+            claimAndLaunch(fixture)
+            val request = original.launcher.requests.single()
+            original.pause()
+            CoordinatorHarness(fixture, mailbox).use { replacement ->
+                replacement.start()
+                replacement.pause()
+                val stopped = stopPendingPermission(fixture.repository, fixture.store.current, fixture.claim, NOW + 20)
+                original.coordinator.captureCallback(original.generation, request.requestCode, true)
+                replacement.execution.runAll()
+                original.execution.runAll()
+                assertEquals(stopped, fixture.store.current)
+                assertTrue(fixture.scheduler.tickets.isEmpty())
+                assertEquals(1, original.launcher.requests.size)
+                assertTrue(replacement.launcher.requests.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `old full request cannot settle a later Start with the same framework request code`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(ready = true, callbackMailbox = mailbox)
+        CoordinatorHarness(fixture, mailbox).use { original ->
+            original.start()
+            claimAndLaunch(fixture)
+            val old = original.launcher.requests.single()
+            original.pause()
+            CoordinatorHarness(fixture, mailbox).use { replacement ->
+                replacement.start()
+                val stopped = stopPendingPermission(fixture.repository, fixture.store.current, fixture.claim, NOW + 20)
+                // This nonce collides under the real producer hash; no registration is overridden.
+                val next = startNextPendingPermission(fixture.repository, stopped, 2, NOW + 30,
+                    logicalNonce = "000000000000000000000000000005a5")
+                fixture.clock.value = NOW + 30
+                fixture.handler.handle(next.claim, NOW + 30)
+                val active = replacement.launcher.requests.single()
+                assertEquals(old.requestCode, active.requestCode)
+                assertTrue(old != active)
+                replacement.pause()
+                val before = fixture.store.current
+                original.coordinator.captureCallback(original.generation, old.requestCode, true)
+                original.coordinator.resumed(original.generation)
+                original.execution.runAll()
+                replacement.execution.runAll()
+                assertEquals(before, fixture.store.current)
+                assertEquals(0, fixture.store.permissionCalls)
+                assertNull(mailbox.pendingExact(active))
+                assertEquals(1, original.launcher.requests.size)
+                assertEquals(1, replacement.launcher.requests.size)
+                original.coordinator.captureCallback(original.generation, active.requestCode, false)
+                original.execution.runAll()
+                // The old Activity has not launched or adopted this new request as its own callback.
+                assertEquals(0, fixture.store.permissionCalls)
+                replacement.coordinator.captureCallback(replacement.generation, active.requestCode, false)
+                original.execution.runAll()
+                replacement.execution.runAll()
+                assertEquals(1, fixture.store.permissionCalls)
+                assertEquals(AndroidTunnelSessionPhase.Stopped, fixture.store.current.tunnelSession?.phase)
+                assertEquals(1, original.launcher.requests.size)
+                assertEquals(1, replacement.launcher.requests.size)
+            }
+        }
+    }
+
+    @Test
+    fun `another foreground owner cannot be replaced by an old callback or resume`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(ready = true, callbackMailbox = mailbox)
+        CoordinatorHarness(fixture, mailbox).use { original ->
+            original.start()
+            original.pause()
+            CoordinatorHarness(fixture, mailbox).use { current ->
+                current.start()
+                claimAndLaunch(fixture)
+                val request = current.launcher.requests.single()
+                val before = fixture.store.current
+                original.coordinator.captureCallback(original.generation, request.requestCode, false)
+                original.coordinator.resumed(original.generation)
+                original.execution.runAll()
+                current.execution.runAll()
+                assertEquals(before, fixture.store.current)
+                assertEquals(0, fixture.store.permissionCalls)
+                assertTrue(original.launcher.requests.isEmpty())
+                assertEquals(1, current.launcher.requests.size)
+                assertTrue(fixture.handler.isReady())
+            }
+        }
+    }
+
+    @Test
+    fun `current attachment replays a buffered mailbox edge and stale detach cannot remove it`() {
+        val mailbox = AndroidPlatformVpnPermissionCallbackMailbox()
+        val fixture = fixture(callbackMailbox = mailbox)
+        val launcher = RecordingLauncher()
+        val old = fixture.registry.attach(launcher)
+        fixture.handler.handle(fixture.claim, NOW + 10)
+        val request = launcher.requests.single()
+        val next = fixture.registry.stageAttachment(RecordingLauncher())
+        assertEquals(AndroidPlatformVpnPermissionCallbackMailbox.CaptureResult.Buffered,
+            mailbox.captureExact(request, false))
+        var wakes = 0
+        assertTrue(next.wakeOnPendingCallback { wakes += 1 })
+        assertEquals(1, wakes)
+        assertFalse(old.detach())
+        assertEquals(AndroidPlatformVpnPermissionCallbackMailbox.CaptureResult.Duplicate,
+            mailbox.captureExact(request, false))
+        assertEquals(2, wakes)
+        assertTrue(next.capturePendingCallback() is AndroidPlatformActivityVpnPermissionCallbackResult.Settled)
+        assertEquals(1, fixture.store.permissionCalls)
+        assertEquals(1, launcher.requests.size)
+    }
+
+    @Test
+    fun `pause and destroy during foreground restage cannot publish or detach a later current owner`() {
+        val fixture = fixture(ready = true)
+        val execution = QueuedPermissionExecution()
+        val eligibilityRead = CountDownLatch(1)
+        val allowEligibilityReturn = CountDownLatch(1)
+        val replacementStaged = CountDownLatch(1)
+        val allowPublication = CountDownLatch(1)
+        val firstCheck = AtomicBoolean(true)
+        val activationAttempts = AtomicInteger(0)
+        val replacement = AtomicReference<AndroidPlatformActivityVpnPermissionAttachment?>()
+        val workerFailure = AtomicReference<Throwable?>()
+        val normal = RawLifecyclePermissionRegistry(fixture.registry)
+        val gatedRegistry = object : AndroidPlatformActivityVpnPermissionLifecycleRegistry by normal {
+            override fun restageForeground(
+                previous: AndroidPlatformActivityVpnPermissionAttachment,
+                launchEligible: () -> Boolean,
+                launcher: AndroidActivityVpnPermissionLauncher,
+            ): AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment? {
+                val next = fixture.registry.restageForegroundAttachment(previous, launcher) {
+                    val eligible = launchEligible()
+                    if (firstCheck.compareAndSet(true, false)) {
+                        eligibilityRead.countDown()
+                        check(allowEligibilityReturn.await(2, TimeUnit.SECONDS))
+                    }
+                    eligible
+                } ?: return null
+                replacement.set(next)
+                replacementStaged.countDown()
+                check(allowPublication.await(2, TimeUnit.SECONDS))
+                return object : AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment {
+                    override val attachment = next
+                    override fun activate(): AndroidPlatformActivityVpnPermissionLifecycleActiveAttachment {
+                        activationAttempts.incrementAndGet()
+                        return RawLifecycleStagedAttachment(next).activate()
+                    }
+                }
+            }
+        }
+        val coordinator = AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
+            permissionRegistryLoader = { gatedRegistry },
+            asyncOwner = AndroidActivityAsyncOwner("permission-restage-race", 10_000, 10_000,
+                execution = execution),
+        )
+        val generation = coordinator.created(RecordingLauncher())
+        coordinator.frameworkCreated(generation)
+        coordinator.resumed(generation)
+        execution.runAll()
+        coordinator.paused(generation)
+        execution.runAll()
+        fixture.registry.stageAttachment(RecordingLauncher(), launchEligible = { false })
+        coordinator.resumed(generation)
+        val worker = thread(name = "permission-restage-race-worker", isDaemon = true) {
+            try { execution.runAll() } catch (failure: Throwable) { workerFailure.set(failure) }
+        }
+        var current: AndroidPlatformActivityVpnPermissionAttachment? = null
+        try {
+            assertTrue(eligibilityRead.await(2, TimeUnit.SECONDS))
+            // These lifecycle edges must remain available while Registry eligibility is queried.
+            coordinator.paused(generation)
+            coordinator.destroyed(generation)
+            allowEligibilityReturn.countDown()
+            assertTrue(replacementStaged.await(2, TimeUnit.SECONDS))
+            current = fixture.registry.stageAttachment(RecordingLauncher(), launchEligible = { true })
+            assertEquals(AndroidPlatformActivityVpnPermissionActivationResult.Activated, current.activate())
+            allowPublication.countDown()
+            worker.join(2_000)
+            assertFalse(worker.isAlive)
+            workerFailure.get()?.let { throw AssertionError("restage worker failed", it) }
+            assertEquals(0, activationAttempts.get())
+            assertFalse(requireNotNull(replacement.get()).isCurrent())
+            assertTrue(current.isCurrent())
+            assertTrue(fixture.handler.isReady())
+            assertEquals(0, fixture.store.permissionCalls)
+            assertEquals(0, fixture.store.authorityCommits)
+        } finally {
+            allowEligibilityReturn.countDown()
+            allowPublication.countDown()
+            worker.join(2_000)
+            current?.detach()
+            coordinator.close()
+        }
+    }
+
+    private fun claimAndLaunch(fixture: Fixture) {
+        val current = fixture.repository.snapshotAuthority()
+        val claimed = AndroidHostDurableAggregatePolicy.claimEffect(current.host, fixture.claim.effectID,
+            fixture.claim.leaseOwner, fixture.claim.leaseUntilUnixMs, NOW + 4)
+        fixture.repository.commit(claimed, current.copy(host = claimed.next,
+            dedupeFloorUnixMs = claimed.next.dedupeFloorUnixMs))
+        assertEquals(fixture.claim, claimed.claim)
+        fixture.handler.handle(requireNotNull(claimed.claim), NOW + 10)
+    }
+
+    private class CoordinatorHarness(
+        fixture: Fixture,
+        mailbox: AndroidPlatformVpnPermissionCallbackMailbox,
+        permissionObserver: AndroidActivityVpnPermissionGrantObserver =
+            AndroidActivityVpnPermissionGrantObserver { AndroidActivityVpnPermissionGrantObservation.Unavailable },
+        observationHandoff: AndroidPlatformActivityVpnPermissionObservationHandoff =
+            AndroidPlatformActivityVpnPermissionObservationHandoff { it() },
+    ) : java.io.Closeable {
+        val execution = QueuedPermissionExecution()
+        val launcher = RecordingLauncher()
+        val coordinator = AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
+            permissionRegistryLoader = { RawLifecyclePermissionRegistry(fixture.registry) },
+            callbackMailbox = mailbox,
+            asyncOwner = AndroidActivityAsyncOwner("permission-two-Main-test", 10_000, 10_000,
+                execution = execution),
+            permissionObservationHandoff = observationHandoff,
+        )
+        val generation = coordinator.created(launcher, permissionObserver)
+        fun start() {
+            coordinator.frameworkCreated(generation)
+            coordinator.resumed(generation)
+            execution.runAll()
+        }
+        fun pause() { coordinator.paused(generation); execution.runAll() }
+        override fun close() {
+            coordinator.destroyed(generation)
+            execution.runAll()
+            coordinator.close()
+        }
+    }
+
+    private class QueuedPermissionExecution : AndroidActivityAsyncExecutionPort {
+        private val tasks = java.util.ArrayDeque<AndroidBoundedAsyncTask>()
+        override fun execute(task: AndroidBoundedAsyncTask) { tasks.addLast(task) }
+        fun runAll() { while (tasks.isNotEmpty()) tasks.removeFirst().run() }
+        override fun remove(task: AndroidBoundedAsyncTask): Boolean = tasks.remove(task)
+        override fun taskFinished(task: AndroidBoundedAsyncTask) = Unit
+        override fun recoverAfterNeverStartedTask(task: AndroidBoundedAsyncTask) = AndroidBoundedAsyncRecoveryResult.Rotated
+        override fun recoverAfterUnresponsiveTask(task: AndroidBoundedAsyncTask) = AndroidBoundedAsyncRecoveryResult.Rotated
+        override fun shutdownNow(): List<Runnable> = buildList { while (tasks.isNotEmpty()) add(tasks.removeFirst()) }
+        override fun awaitTermination(timeoutMs: Long): Boolean = true
+    }
+
     private fun fixture(
+        ready: Boolean = false,
         callbackMailbox: AndroidPlatformVpnPermissionCallbackMailbox =
             AndroidPlatformVpnPermissionCallbackMailbox(),
     ): Fixture {
         val scenario = scenario()
-        val store = FakeStore(scenario.authority)
+        val store = FakeStore(if (ready) scenario.readyAuthority else scenario.authority)
         val repository = AndroidPlatformStateRepository(store)
         val clock = MutableClock(NOW + 10)
         val broker = AndroidActivityVpnPermissionBroker(repository, clock::now)
@@ -1129,6 +1580,7 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
         return Scenario(
             authority = pending.copy(host = permissionClaim.next),
             claim = requireNotNull(permissionClaim.claim),
+            readyAuthority = pending,
         )
     }
 
@@ -1170,11 +1622,12 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
         current: AndroidPlatformStateAuthority,
         commandNonce: Int,
         nowUnixMs: Long,
+        logicalNonce: String = commandNonce.toString(16).repeat(32),
     ): Scenario {
         val stopped = requireNotNull(current.tunnelSession).cursor()
         val payload = "{}"
         val ref = AndroidHostCommandRef(
-            logicalID = "m1:${nowUnixMs - 10}:${nowUnixMs + 120_000}:${commandNonce.toString(16).repeat(32)}",
+            logicalID = "m1:${nowUnixMs - 10}:${nowUnixMs + 120_000}:$logicalNonce",
             operation = AndroidHostCommandOperation.StartTunnel,
             payloadFingerprint = "sha256:${sha256(payload.toByteArray())}",
             createdUnixMs = nowUnixMs - 10,
@@ -1325,6 +1778,7 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
     private data class Scenario(
         val authority: AndroidPlatformStateAuthority,
         val claim: AndroidHostCommandEffectClaim,
+        val readyAuthority: AndroidPlatformStateAuthority = authority,
     )
 
     private data class Fixture(
@@ -1411,8 +1865,25 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
                     }
                     launcher.launch(request)
                 },
+                launchEligible = launchEligible,
             )
             return RawLifecycleStagedAttachment(attachment)
+        }
+
+        override fun restageForeground(
+            previous: AndroidPlatformActivityVpnPermissionAttachment,
+            launchEligible: () -> Boolean,
+            launcher: AndroidActivityVpnPermissionLauncher,
+        ): AndroidPlatformActivityVpnPermissionLifecycleStagedAttachment? {
+            val next = registry.restageForegroundAttachment(
+                previous = previous,
+                launcher = AndroidActivityVpnPermissionLauncher { request ->
+                    check(launchEligible())
+                    launcher.launch(request)
+                },
+                launchEligible = launchEligible,
+            ) ?: return null
+            return RawLifecycleStagedAttachment(next)
         }
     }
 
@@ -1464,6 +1935,7 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
         var authorityConflicts = 0
         var authorityCommitAttempts = 0
         var authorityCommits = 0
+        val committedAuthorities = mutableListOf<AndroidPlatformStateAuthority>()
         var permissionEntered: CountDownLatch? = null
         var permissionRelease: CountDownLatch? = null
 
@@ -1493,6 +1965,7 @@ class AndroidPlatformActivityVpnPermissionOutboxHandlerTest {
             }
             current = candidate.authority
             authorityCommits += 1
+            committedAuthorities += current
             return AndroidPlatformStateCommitResult.Committed(current.host.version)
         }
 

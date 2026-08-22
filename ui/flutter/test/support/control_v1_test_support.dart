@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:netpilot/bridge/control_v1_activity_request_adapter.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_diagnostics_export_adapter.dart';
 import 'package:netpilot/bridge/control_v1_host_binding.dart';
 import 'package:netpilot/bridge/control_v1_profile_file_adapter.dart';
 import 'package:netpilot/bridge/control_v1_transport.dart';
@@ -71,6 +72,7 @@ NetPilotControlV1Client testControlV1Client({
   Duration activityRequestPollInterval = const Duration(seconds: 1),
   int activityRequestMaxQueries = controlV1ActivityRequestDefaultMaxQueries,
   int profileFileMaxQueries = controlV1ProfileFileDefaultMaxQueries,
+  int diagnosticsExportMaxQueries = controlV1DiagnosticsExportDefaultMaxQueries,
   int profileCatalogPageSize = ProfileCatalogLoader.defaultPageSize,
 }) {
   return NetPilotControlV1Client(
@@ -88,6 +90,7 @@ NetPilotControlV1Client testControlV1Client({
     activityRequestPollInterval: activityRequestPollInterval,
     activityRequestMaxQueries: activityRequestMaxQueries,
     profileFileMaxQueries: profileFileMaxQueries,
+    diagnosticsExportMaxQueries: diagnosticsExportMaxQueries,
     profileCatalogPageSize: profileCatalogPageSize,
   );
 }

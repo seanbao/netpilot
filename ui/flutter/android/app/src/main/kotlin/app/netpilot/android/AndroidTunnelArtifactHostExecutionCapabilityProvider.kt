@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.os.Build
 import app.netpilot.contract.v1.Platform
 import app.netpilot.contract.v1.TunnelArtifactDNSCaptureMode
 import app.netpilot.contract.v1.TunnelArtifactHostExecutionCapability
@@ -13,10 +14,11 @@ import app.netpilot.contract.v1.TunnelArtifactTunExecutionCapability
  *
  * Keep this value at the Android Host boundary. Core receives every byte-shaping
  * choice explicitly and must never reconstruct this profile from [Platform].
+ * Capturing both families does not change the imported DNS/IPv6 resolver policy.
  */
 internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
     const val CAPABILITY_ID = "netpilot.android.mihomo"
-    const val REVISION = 5
+    const val REVISION = 7
 
     val capability: TunnelArtifactHostExecutionCapability =
         TunnelArtifactHostExecutionCapability.newBuilder()
@@ -27,12 +29,14 @@ internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
             .setTun(
                 TunnelArtifactTunExecutionCapability.newBuilder()
                     .addAddresses("172.19.0.1/30")
+                    .addAddresses("fdfe:dcba:9876::1/126")
                     .setMtu(9_000)
                     .setStack("system")
                     .setDnsCaptureMode(
                         TunnelArtifactDNSCaptureMode.TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
                     )
                     .addDnsAddresses("172.19.0.2")
+                    .addDnsAddresses("fdfe:dcba:9876::2")
                     .setAutoRoute(true)
                     .setStrictRoute(true),
             )
@@ -41,8 +45,10 @@ internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
                 TunnelArtifactRuleSetPolicy.TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE,
             )
             .setOwnerRuleResolution(
-                TunnelArtifactOwnerRuleResolution
-                    .TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    TunnelArtifactOwnerRuleResolution.TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_PROCESS_AND_UID
+                else
+                    TunnelArtifactOwnerRuleResolution.TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE,
             )
             .build()
 

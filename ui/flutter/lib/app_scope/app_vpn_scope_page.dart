@@ -1,0 +1,558 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+
+import '../app_strings.dart';
+import '../app/netpilot_theme.dart';
+import '../design/experience_components.dart';
+import '../design/connection_controls.dart';
+import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
+import '../bridge/control_v1_errors.dart';
+import '../bridge/daily_use_models.dart';
+
+/// Edits one captured profile. Running updates use the Host's durable artifact
+/// replacement path; the form never issues a separate implicit VPN Start.
+class AppVpnScopePage extends StatefulWidget {
+  const AppVpnScopePage(
+      {super.key,
+      required this.client,
+      required this.profileId,
+      this.onSaved,
+      this.connectionControlsBuilder});
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final DailyUseClientPort client;
+  final String profileId;
+  final Future<void> Function(RuntimeMutationCommit)? onSaved;
+
+  @override
+  State<AppVpnScopePage> createState() => _AppVpnScopePageState();
+}
+
+class _AppVpnScopePageState extends State<AppVpnScopePage> {
+  final _scrollController = ScrollController();
+  AppVpnScopeView? _baseline;
+  List<InstalledAppView> _apps = const [];
+  final Set<String> _selected = {};
+  String _mode = 'all';
+  String _search = '';
+  bool _loading = true;
+  bool _saving = false;
+  bool _failed = false;
+  bool _loadFailed = false;
+  bool _profileUnavailable = false;
+  bool _saved = false;
+  bool _leaveApproved = false;
+  bool _showingLeavePrompt = false;
+  int _readGeneration = 0;
+  ({AppVpnScopeView selection, NetPilotMutationHandle handle})? _pendingSave;
+
+  bool get _editingBlocked => _saving || _pendingSave != null;
+  bool get _dirty {
+    final baseline = _baseline;
+    return baseline != null &&
+        (_mode != baseline.mode ||
+            _mode != 'all' && !setEquals(_selected, baseline.packages.toSet()));
+  }
+
+  bool get _zh => context.appLanguage == AppLanguage.zh;
+  String text(String zh, String en) => _zh ? zh : en;
+
+  Future<T?> _showDialog<T>(
+          {required BuildContext context, required WidgetBuilder builder}) =>
+      showDialog<T>(
+          context: context,
+          builder: (context) => connectionAwareDialog(context,
+              controlsBuilder: widget.connectionControlsBuilder,
+              child: builder(context)));
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final generation = ++_readGeneration;
+    setState(() {
+      _loading = true;
+      _failed = false;
+      _loadFailed = false;
+      _profileUnavailable = false;
+    });
+    try {
+      final results = await Future.wait<Object>([
+        widget.client.appVpnScope(widget.profileId),
+        widget.client.installedApps(),
+      ]);
+      if (!mounted || generation != _readGeneration) return;
+      final scope = results[0] as AppVpnScopeView;
+      setState(() {
+        _baseline = scope;
+        _apps = results[1] as List<InstalledAppView>;
+        _mode = scope.mode;
+        _selected
+          ..clear()
+          ..addAll(scope.packages);
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted && generation == _readGeneration) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _loadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    final baseline = _baseline;
+    if (baseline == null ||
+        _loading ||
+        _failed ||
+        _editingBlocked ||
+        !_dirty ||
+        (_mode == 'include' && _selected.isEmpty)) {
+      return;
+    }
+    final selection = AppVpnScopeView(
+        mode: _mode,
+        packages: _mode == 'all' ? const [] : (_selected.toList()..sort()),
+        configurationRevision: baseline.configurationRevision);
+    setState(() {
+      _saving = true;
+      _failed = false;
+      _loadFailed = false;
+      _saved = false;
+    });
+    final confirmed = await _showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+              scrollable: true,
+              title: Text(text('应用到此配置？', 'Apply to this profile?')),
+              content: SingleChildScrollView(
+                  child: Text(text(
+                      '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。未纳入 VPN 的应用使用系统网络。此设置不会为应用选择不同出口。',
+                      'If the VPN is running, it will briefly disconnect and reconnect with the new application list. Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'))),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(text('取消', 'Cancel'))),
+                FilledButton(
+                    key: const Key('app-scope-confirm'),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(text('应用', 'Apply'))),
+              ],
+            ));
+    if (!mounted) return;
+    if (confirmed != true) {
+      setState(() => _saving = false);
+      return;
+    }
+    await _persistSelection(selection);
+  }
+
+  Future<void> _persistSelection(AppVpnScopeView selection,
+      {NetPilotMutationHandle? resumeHandle}) async {
+    setState(() {
+      _saving = true;
+      _failed = false;
+      _loadFailed = false;
+    });
+    var commitConfirmed = false;
+    try {
+      final commit = await widget.client.updateAppVpnScope(
+          widget.profileId, selection,
+          resumeHandle: resumeHandle);
+      commitConfirmed = true;
+      // A confirmed commit is not submitted again if hydration fails.
+      if (mounted) {
+        setState(() {
+          _pendingSave = null;
+          _baseline = selection;
+          _saved = true;
+        });
+      }
+      await widget.onSaved?.call(commit);
+      if (mounted) await _load();
+    } on NetPilotMutationPendingException catch (error) {
+      if (mounted) {
+        setState(() {
+          _pendingSave = (selection: selection, handle: error.handle);
+          _failed = true;
+        });
+      }
+    } catch (error) {
+      // This catch belongs to the original typed update/replay, never a
+      // QueryMutation NOT_FOUND. Only Core can establish a deleted target;
+      // missing Host results and retryable/unclassified errors keep custody.
+      final targetMissing = !commitConfirmed &&
+          error is NetPilotControlV1Exception &&
+          !error.retryable &&
+          error.origin == common.ErrorOrigin.ERROR_ORIGIN_CORE &&
+          error.code == common.ErrorCode.ERROR_CODE_NOT_FOUND;
+      if (mounted) {
+        setState(() {
+          _profileUnavailable = targetMissing;
+          if (targetMissing && resumeHandle != null ||
+              error is NetPilotControlV1Exception &&
+                  !error.retryable &&
+                  const {
+                    common.ErrorCode.ERROR_CODE_CONFLICT,
+                    common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+                  }.contains(error.code)) {
+            _pendingSave = null;
+          }
+          _failed = true;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scrollController.hasClients) {
+            _scrollController.jumpTo(0);
+          }
+        });
+      }
+    }
+  }
+
+  Future<bool> _confirmDiscard({required bool reload}) async =>
+      await _showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                scrollable: true,
+                title: Text(text('放弃未保存的选择？', 'Discard unsaved selection?')),
+                content: Text(text('已保存的应用范围不会改变。',
+                    'The saved application scope will stay unchanged.')),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: Text(text('继续编辑', 'Keep editing'))),
+                  FilledButton(
+                      key: const Key('app-scope-discard'),
+                      onPressed: () => Navigator.pop(context, true),
+                      child: Text(reload
+                          ? text('放弃并重新读取', 'Discard and reload')
+                          : text('放弃选择', 'Discard selection'))),
+                ],
+              )) ??
+      false;
+
+  Future<void> _requestLeave() async {
+    if (_editingBlocked || _showingLeavePrompt) return;
+    _showingLeavePrompt = true;
+    final discard = await _confirmDiscard(reload: false);
+    _showingLeavePrompt = false;
+    if (!mounted || !discard) return;
+    setState(() => _leaveApproved = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _requestReload() async {
+    if (_editingBlocked) return;
+    if (_dirty && !await _confirmDiscard(reload: true)) return;
+    if (mounted) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final byPackage = {for (final app in _apps) app.packageName: app};
+    final visible = [
+      ..._apps,
+      for (final name in _selected)
+        if (!byPackage.containsKey(name))
+          InstalledAppView(
+              packageName: name,
+              label: text('未在当前应用列表中找到', 'Not found in the current app list'))
+    ]
+        .where((app) => '${app.label} ${app.packageName}'
+            .toLowerCase()
+            .contains(_search.toLowerCase()))
+        .toList();
+    final pending = _pendingSave;
+    final settledSaved = _saved && !_failed && !_saving;
+    final settledErrorAtAction = _failed &&
+        pending == null &&
+        _baseline != null &&
+        (_saved || !_loadFailed);
+    final errorFeedback = _failed
+        ? Semantics(
+            liveRegion: true,
+            child: ExperienceMessage(
+              key: const Key('app-scope-error'),
+              icon: Icons.info_outline,
+              title: pending != null
+                  ? text('保存结果待确认', 'Save outcome unknown')
+                  : text('需要处理', 'Needs attention'),
+              body: pending != null
+                  ? text('这次保存尚未确认。请查询同一次操作，不要重复保存。已选应用会保留，确认结果后才可离开。',
+                      'This save is not confirmed. Check the same operation instead of saving again. Your selection is retained until the outcome is known.')
+                  : _profileUnavailable
+                      ? text('目标配置已不存在，本次保存未应用。可以返回并重新选择配置；不要重新提交原操作。',
+                          'The target configuration no longer exists. This save was not applied. Return and choose a configuration; do not submit the original operation anew.')
+                      : _saved
+                          ? text('设置已保存，刷新失败。请重新读取以确认当前状态。',
+                              'Settings were saved, but refresh failed. Reload to confirm the current state.')
+                          : _loadFailed
+                              ? text('暂时无法读取应用范围或应用名单。已保存的设置不受影响，请重新读取。',
+                                  'The application scope or app list could not be loaded. Saved settings are unchanged. Reload to try again.')
+                              : text('未能确认操作完成，选择仍保留在此页。重新读取当前配置后核对再试。',
+                                  'Could not confirm completion. Your selection is still here. Reload and review the current configuration before trying again.'),
+              action: pending != null
+                  ? null
+                  : TextButton(
+                      onPressed: _saving ? null : _requestReload,
+                      child: Text(text('重新读取配置', 'Reload configuration')),
+                    ),
+            ))
+        : null;
+    return PopScope(
+      canPop: !_editingBlocked && (!_dirty || _leaveApproved),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _requestLeave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+            toolbarHeight:
+                MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 104 : 64,
+            title: Text(text('VPN 应用范围', 'VPN application scope'))),
+        body: SafeArea(
+            child: ConnectionPageBody(
+                controlsBuilder: widget.connectionControlsBuilder,
+                localOperationInProgress: _loading || _editingBlocked,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                        maxWidth: NetPilotLayout.maximumContentWidth),
+                    child: _loading
+                        ? Center(
+                            child: ExperienceMotion.transition(context) ==
+                                    Duration.zero
+                                ? Text(text(
+                                    '正在读取应用范围…', 'Loading application scope…'))
+                                : const CircularProgressIndicator())
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                                Expanded(
+                                    child: ListView(
+                                  key: const Key('app-scope-scroll'),
+                                  controller: _scrollController,
+                                  padding: NetPilotLayout.pagePadding,
+                                  children: [
+                                    Text(
+                                        text('哪些应用使用 VPN',
+                                            'Which apps use the VPN'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall),
+                                    const SizedBox(height: 12),
+                                    Text(text(
+                                        '仅控制哪些应用进入 VPN。选中的配置决定 VPN 内的选路规则。',
+                                        'Choose which applications enter the VPN. Routing inside the VPN follows this profile.')),
+                                    if (errorFeedback != null &&
+                                        !settledErrorAtAction) ...[
+                                      const SizedBox(height: 16),
+                                      errorFeedback,
+                                    ],
+                                    if (_baseline != null) ...[
+                                      ExperienceSectionHeading(
+                                          text('范围模式', 'Scope mode')),
+                                      for (final (mode, title, description) in [
+                                        (
+                                          'all',
+                                          text('所有应用', 'All applications'),
+                                          text('所有应用都纳入 VPN。',
+                                              'Every application uses the VPN.')
+                                        ),
+                                        (
+                                          'include',
+                                          text('仅选中的应用',
+                                              'Only selected applications'),
+                                          text('名单以外的应用使用系统网络。',
+                                              'Applications outside this list use the system network.')
+                                        ),
+                                        (
+                                          'exclude',
+                                          text('绕过选中的应用',
+                                              'Bypass selected applications'),
+                                          text('名单内的应用使用系统网络，其余纳入 VPN。',
+                                              'Listed applications use the system network; all others use the VPN.')
+                                        ),
+                                      ])
+                                        Semantics(
+                                          checked: _mode == mode,
+                                          inMutuallyExclusiveGroup: true,
+                                          enabled: !_editingBlocked,
+                                          label: '$title. $description',
+                                          onTap: _editingBlocked
+                                              ? null
+                                              : () => _selectMode(mode),
+                                          child: ExcludeSemantics(
+                                              child: ExperienceSection(
+                                                  child: ListTile(
+                                            key: ValueKey(
+                                                'app-scope-mode-$mode'),
+                                            leading: Icon(
+                                                _mode == mode
+                                                    ? Icons.radio_button_checked
+                                                    : Icons.radio_button_off,
+                                                color: _mode == mode
+                                                    ? Theme.of(context)
+                                                        .colorScheme
+                                                        .primary
+                                                    : null),
+                                            title: Text(title),
+                                            subtitle: Text(description),
+                                            onTap: _editingBlocked
+                                                ? null
+                                                : () => _selectMode(mode),
+                                          ))),
+                                        ),
+                                      if (_mode != 'all') ...[
+                                        ExperienceSectionHeading(
+                                            text('应用名单', 'Applications')),
+                                        TextField(
+                                          key: const Key('app-scope-search'),
+                                          enabled: !_editingBlocked,
+                                          decoration: InputDecoration(
+                                              labelText: text('搜索应用或包名',
+                                                  'Search applications or package names'),
+                                              prefixIcon:
+                                                  const Icon(Icons.search)),
+                                          onChanged: (value) =>
+                                              setState(() => _search = value),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(text(
+                                            '已选择 ${_selected.length} 个应用。列表显示当前可启动的应用；已保存但不可见的包名会保留。',
+                                            '${_selected.length} selected. The list shows launchable apps; saved packages that are not visible are retained.')),
+                                        if (_mode == 'include' &&
+                                            _selected.isEmpty)
+                                          Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 8),
+                                              child: Text(
+                                                  text('至少选择一个应用。',
+                                                      'Select at least one application.'),
+                                                  style: TextStyle(
+                                                      color: Theme.of(context)
+                                                          .colorScheme
+                                                          .error))),
+                                        const SizedBox(height: 12),
+                                        for (final app in visible)
+                                          ExperienceSection(
+                                              child: CheckboxListTile(
+                                            key: ValueKey(
+                                                'app-scope-${app.packageName}'),
+                                            controlAffinity:
+                                                ListTileControlAffinity.leading,
+                                            value: _selected
+                                                .contains(app.packageName),
+                                            title: Text(app.label),
+                                            subtitle: Text(app.packageName),
+                                            onChanged: _editingBlocked
+                                                ? null
+                                                : (value) => setState(() {
+                                                      value == true
+                                                          ? _selected.add(
+                                                              app.packageName)
+                                                          : _selected.remove(
+                                                              app.packageName);
+                                                      _saved = false;
+                                                    }),
+                                          )),
+                                        if (visible.isEmpty)
+                                          ExperienceMessage(
+                                              icon: Icons.search_off,
+                                              title: text('没有匹配的应用。',
+                                                  'No matching applications.')),
+                                      ],
+                                    ],
+                                  ],
+                                )),
+                                if (settledErrorAtAction &&
+                                    errorFeedback != null)
+                                  Flexible(
+                                    child: SingleChildScrollView(
+                                      primary: false,
+                                      padding: const EdgeInsets.fromLTRB(
+                                          16, 0, 16, 8),
+                                      child: errorFeedback,
+                                    ),
+                                  ),
+                                if (_baseline != null)
+                                  ExperienceSection(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(16),
+                                      child: FilledButton(
+                                        key: const Key('app-scope-save'),
+                                        style: settledSaved
+                                            ? FilledButton.styleFrom(
+                                                disabledBackgroundColor:
+                                                    NetPilotTheme
+                                                        .healthySurface,
+                                                disabledForegroundColor:
+                                                    NetPilotTheme.healthy,
+                                              )
+                                            : null,
+                                        onPressed: _saving
+                                            ? null
+                                            : pending != null
+                                                ? () => _persistSelection(
+                                                    pending.selection,
+                                                    resumeHandle:
+                                                        pending.handle)
+                                                : _failed ||
+                                                        !_dirty ||
+                                                        (_mode == 'include' &&
+                                                            _selected.isEmpty)
+                                                    ? null
+                                                    : _save,
+                                        child: settledSaved
+                                            ? Semantics(
+                                                identifier:
+                                                    'netpilot.app_scope.saved',
+                                                liveRegion: true,
+                                                child: Text(
+                                                  text(
+                                                      '应用范围已保存', 'Scope saved'),
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                              )
+                                            : Text(
+                                                _saving
+                                                    ? text('正在应用…', 'Applying…')
+                                                    : pending != null
+                                                        ? text('查询保存结果',
+                                                            'Check save outcome')
+                                                        : text('保存应用范围',
+                                                            'Save application scope'),
+                                                textAlign: TextAlign.center),
+                                      ),
+                                    ),
+                                  ),
+                              ]),
+                  ),
+                ))),
+      ),
+    );
+  }
+
+  void _selectMode(String mode) => setState(() {
+        _mode = mode;
+        _saved = false;
+      });
+}

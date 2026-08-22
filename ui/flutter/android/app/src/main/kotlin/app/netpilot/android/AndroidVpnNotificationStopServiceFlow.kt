@@ -33,6 +33,34 @@ internal fun handOffAndroidVpnNotificationStopToForegroundService(
     }
 }
 
+/** Re-arming a consumed one-shot action never grants a different tunnel Stop authority. */
+internal sealed interface AndroidVpnNotificationStopRearmResult {
+    data object Rearmed : AndroidVpnNotificationStopRearmResult
+    data object NoLongerCurrent : AndroidVpnNotificationStopRearmResult
+    data class Failed(val failure: Throwable) : AndroidVpnNotificationStopRearmResult
+}
+
+/** Runs inside the existing notification publication lock and Service owner fence. */
+internal fun rearmFailedAndroidVpnNotificationStop(
+    expectedTarget: AndroidVpnNotificationStopTarget,
+    currentTarget: () -> AndroidVpnNotificationStopTarget?,
+    notificationTarget: () -> AndroidVpnNotificationStopTarget?,
+    publishSameTarget: () -> Unit,
+): AndroidVpnNotificationStopRearmResult = try {
+    if (
+        currentTarget() != expectedTarget ||
+        notificationTarget() != expectedTarget ||
+        currentTarget() != expectedTarget
+    ) {
+        AndroidVpnNotificationStopRearmResult.NoLongerCurrent
+    } else {
+        publishSameTarget()
+        AndroidVpnNotificationStopRearmResult.Rearmed
+    }
+} catch (failure: Throwable) {
+    AndroidVpnNotificationStopRearmResult.Failed(failure)
+}
+
 /** Exact Service-generation request; the locator itself still grants no mutation authority. */
 internal data class AndroidVpnNotificationStopServiceRequest(
     val target: AndroidVpnNotificationStopTarget,

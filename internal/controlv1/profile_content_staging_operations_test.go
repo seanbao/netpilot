@@ -299,7 +299,7 @@ func TestPutProfileContentRejectsOversizedChunkAndDescriptor(t *testing.T) {
 	}
 
 	tooLarge := proto.Clone(lease).(*contractv1.ProfileContentLease)
-	size := uint64(appservice.MaxProfileContentBytes + 1)
+	size := uint64(appservice.MaxProfileTransferBytes + 1)
 	tooLarge.Descriptor_.ContentSizeBytes = &size
 	oversizedDescriptor := putProfileContentEnvelopeForTest(
 		base,

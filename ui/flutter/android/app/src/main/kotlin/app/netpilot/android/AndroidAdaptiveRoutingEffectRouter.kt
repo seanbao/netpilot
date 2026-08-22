@@ -2,8 +2,12 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
+import app.netpilot.contract.v1.Operation
 
 internal sealed interface AndroidRuntimeMutationEffectResult {
+    // Core already owns the durable directive; the next active publication will reconcile it.
+    data object TemporaryRouteDeferred : AndroidRuntimeMutationEffectResult
+
     data class ArtifactConsequence(
         val result: AndroidCoreRuntimeCommitStageResult,
     ) : AndroidRuntimeMutationEffectResult
@@ -16,7 +20,8 @@ internal sealed interface AndroidRuntimeMutationEffectResult {
 /**
  * Routes one committed Core mutation to exactly one Host effect.
  *
- * The decision is made from the candidate artifact produced by the same OP109 compiler used by
+ * Temporary directives change only the separate route collection and can never reload a TUN.
+ * For configuration mutations, the decision is made from the candidate artifact produced by the same OP109 compiler used by
  * Start/Reload. Mutation names, strategy names, DecisionCache content, and global generation gaps
  * are never treated as executable-config evidence.
  */
@@ -27,6 +32,29 @@ internal class AndroidAdaptiveRoutingEffectRouter(
     private val routePlanRefresh: AndroidRoutePlanSnapshotRefreshPort,
 ) {
     fun route(commit: AndroidCommittedCoreMutation): AndroidRuntimeMutationEffectResult {
+        if (commit.operation == Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT ||
+            commit.operation == Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT ||
+            commit.operation == Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE ||
+            commit.operation == Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE ||
+            commit.operation == Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED ||
+            commit.operation == Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE ||
+            commit.operation == Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE ||
+            commit.operation == Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR ||
+            commit.operation == Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR ||
+            commit.operation == Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED
+        ) {
+            val profileID = commit.profileID ?: return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
+            stableActiveMaterialization(repository.snapshotAuthority(), profileID)
+                ?: return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
+            if (!routePlanRefresh.request(profileID, commit.stateVersion)) {
+                // A publication already in flight, a replaced monitor or a stale
+                // runtime read cannot undo the committed Core directive. Preserve
+                // its receipt; the normal publisher reconciles current Core state.
+                // OP146 independently reports pending/unavailable until installed.
+                return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
+            }
+            return AndroidRuntimeMutationEffectResult.RoutePlanRefresh(commit.stateVersion)
+        }
         val profileID = commit.profileID
             ?: return AndroidRuntimeMutationEffectResult.ArtifactConsequence(
                 artifactReload.stage(commit),

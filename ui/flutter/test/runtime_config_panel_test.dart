@@ -148,7 +148,8 @@ void main() {
       ),
     );
 
-    expect(find.text('还没有 NetPilot 规则'), findsOneWidget);
+    expect(find.text(const AppStrings(AppLanguage.zh).noNetpilotRulesBody),
+        findsOneWidget);
     expect(find.text('新建规则'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     expect(find.widgetWithText(OutlinedButton, '清除学习记录'), findsNothing);

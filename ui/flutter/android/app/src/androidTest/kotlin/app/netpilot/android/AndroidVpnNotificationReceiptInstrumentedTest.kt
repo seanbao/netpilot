@@ -264,6 +264,7 @@ class AndroidVpnNotificationReceiptInstrumentedTest {
                         true
                     },
                     scheduleStabilization = { false },
+                    onBootstrapFailure = { throw it },
                 ),
             )
             assertTrue(checkNotNull(acknowledged).actions.isNullOrEmpty())

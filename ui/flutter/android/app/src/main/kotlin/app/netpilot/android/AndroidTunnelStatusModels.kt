@@ -113,6 +113,10 @@ internal data class AndroidRuntimeMonitorSnapshot(
     val adaptiveRoutePlanOutcome: AndroidRoutePlanOutcomeStatus? = null,
     val adaptiveRoutePlanRefreshState: AndroidRoutePlanRefreshState =
         AndroidRoutePlanRefreshState.Idle,
+    /** Process-local admission diagnostics; intentionally absent from Host protobuf/UI. */
+    val targetEvidence: AndroidRuntimeTargetPumpStatus? = null,
+    val scopedEnhancement: AndroidScopedEnhancementExecutionStatus? = null,
+    val routeAuthoritySource: AndroidRouteAuthoritySource? = null,
 )
 
 internal enum class AndroidRoutePlanRefreshState {
@@ -176,7 +180,7 @@ internal data class AndroidTunnelStatusSnapshot(
     val runtime: AndroidTunnelRuntimeSnapshot,
 )
 
-/** Single durable lifecycle reducer shared by control.v1 and Android system presentation. */
+/** Durable lifecycle for admission and recovery. Live progress requires the runtime snapshot. */
 internal fun AndroidPlatformControlStateSnapshot.tunnelLifecycleState(): TunnelLifecycleState {
     if (corruptTunnelSnapshot != null) {
         return TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_FAILED
@@ -371,6 +375,13 @@ internal object AndroidTunnelStatusProjector {
             .setDroppedEventBatches(droppedEventBatches)
         adaptiveRoutePlan?.let { builder.adaptiveRoutePlan = it.toProto() }
         adaptiveRoutePlanOutcome?.let { builder.adaptiveRoutePlanOutcome = it.toProto() }
+        routeAuthoritySource?.let { builder.routeAuthoritySource = app.netpilot.contract.v1.RouteAuthoritySource.newBuilder().setOwnerEpoch(it.ownerEpoch).setArtifactSha256(it.artifactSHA256).setProfileId(it.profileID).build() }
+        scopedEnhancement?.let { s -> builder.scopedEnhancement = app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.newBuilder()
+            .setInstalled(s.installed).setCurrent(s.current).setScopeCount(s.scopeCount).setOwnerEpoch(s.ownerEpoch)
+            .setLoadedArtifactSha256(s.loadedArtifactSHA256).setValidUntilUnixMs(s.validUntilUnixMS).setTcpOnly(s.tcpOnly)
+            .setNetworkContextId(s.networkContextID).setAndroidNetworkGeneration(s.androidNetworkGeneration).setNetworkGeneration(s.networkGeneration)
+            .setDnsEpoch(s.dnsEpoch).setRouteEpoch(s.routeEpoch).setNativeEpoch(java.lang.Long.parseUnsignedLong(s.nativeEpoch))
+            .setRuleRevision(s.ruleRevision).setProxyRevision(s.proxyRevision).build() }
         builder.adaptiveRoutePlanRefreshState = adaptiveRoutePlanRefreshState.toProto()
         return builder.build()
     }
@@ -389,7 +400,6 @@ internal object AndroidTunnelStatusProjector {
     private fun AndroidRoutePlanSnapshotStatus.toProto(): AdaptiveRoutePlanStatus {
         val builder = AdaptiveRoutePlanStatus.newBuilder().setInstalled(installed)
         if (!installed) return builder.build()
-        val plan = requireNotNull(defaultPlan)
         builder
             .setProfileId(profileID)
             .setProfileContentSha256(profileContentSHA256)
@@ -398,6 +408,18 @@ internal object AndroidTunnelStatusProjector {
             .setGeneration(generation)
             .setPlanCount(planCount)
             .setDroppedPlanCount(droppedPlanCount)
+            .setValidUntilUnixMs(validUntilUnixMS)
+            .setDefaultEntryAbsent(defaultEntryAbsent)
+            .setCatalogIdentitySha256(catalogIdentitySHA256)
+            .setTemplateCount(templateCount)
+            .setTargetPlanCount(targetPlanCount)
+            .setOverlayPlanCount(overlayPlanCount)
+            .setTemporaryPlanCount(temporaryPlanCount)
+            .setPersistentPlanCount(persistentPlanCount)
+            .setFixedOperationCount(fixedOperationCount)
+        if (defaultEntryAbsent) builder.enforcementMode = enforcementMode.toEnforcementProto()
+        val plan = defaultPlan ?: return builder.build()
+        builder
             .setPrimary(plan.primary.toProto())
             .setConfidenceBps(plan.confidenceBPS)
             .setValidUntilUnixMs(plan.validUntilUnixMS)
@@ -467,6 +489,8 @@ internal object AndroidTunnelStatusProjector {
             AdaptiveRoutePlanReason.ADAPTIVE_ROUTE_PLAN_REASON_PREFERENCE_TIE_BREAK
         "previous_plan_hysteresis" ->
             AdaptiveRoutePlanReason.ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS
+        "target_transfer_preferred" ->
+            AdaptiveRoutePlanReason.ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED
         else -> error("unsupported adaptive route-plan reason")
     }
 

@@ -465,6 +465,8 @@ class AndroidVpnPermissionEndToEndGateTest(unittest.TestCase):
                     str(REPO_ROOT / "scripts/android-vpn-permission-e2e-gate.sh"),
                     "--serial",
                     "physical-serial",
+                    "--destructive-test-device",
+                    "physical-serial",
                     "--out",
                     str(out),
                     "--expected-abi",
@@ -539,7 +541,7 @@ class AndroidVpnPermissionEndToEndGateTest(unittest.TestCase):
         self.assertEqual(2, installed_verification.count('"$INSTALLED_APK_CONTRACT"'))
 
         rejected = subprocess.run(
-            [str(script_path), "--already-installed"],
+            [str(script_path), "--serial", "synthetic-test-device", "--destructive-test-device", "synthetic-test-device", "--already-installed"],
             cwd=REPO_ROOT,
             text=True,
             stdout=subprocess.PIPE,
@@ -600,7 +602,7 @@ class AndroidVpnPermissionEndToEndGateTest(unittest.TestCase):
             "\nandroid-live-yaml-smoke-x64:",
             1,
         )[0]
-        self.assertIn('test -n "$$ANDROID_SERIAL"', arm64_target)
+        self.assertIn("$(require-android-reset-scope)", arm64_target)
         self.assertIn("--expected-abi arm64-v8a", arm64_target)
         self.assertIn("--require-physical", arm64_target)
 

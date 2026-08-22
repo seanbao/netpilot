@@ -1,0 +1,107 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "readRuntimeDnsEvidence": {
+      "bufferSnapshots": [
+        {
+          "reportScope": {
+            "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "currentCaptureSource": {
+              "androidNetworkGeneration": "7",
+              "artifactSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "captureId": "cccccccccccccccccccccccccccccccc",
+              "dnsContextId": "dns-network-v1:7:3:dns:3",
+              "dnsEpoch": "3",
+              "networkContextId": "dns-network-v1:7:3",
+              "networkGeneration": "3",
+              "ownerEpoch": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"
+            },
+            "profileId": "profile-home"
+          },
+          "retainedAtUnixMs": "1735689600016",
+          "snapshot": {
+            "batchToken": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee:1:1",
+            "bufferEpoch": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bufferLastSequence": "1",
+            "capacity": 512,
+            "droppedCapacity": "2",
+            "evidenceKind": "native_dns_and_pre_match_facts_only",
+            "firstSequence": "1",
+            "lastSequence": "1",
+            "maxBatchBytes": 262144,
+            "offered": "3",
+            "pendingBatch": true,
+            "retained": 1
+          }
+        }
+      ],
+      "complete": true,
+      "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "historicalScopeOnly": true,
+      "offset": 1,
+      "profileId": "profile-home",
+      "recordLimit": 256,
+      "records": [
+        {
+          "batchToken": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee:2:2",
+          "bufferEpoch": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "contentSha256": "sha256:be807310e1f63c05012674dbcb9dea10059acd3b43c5a9cd3aa02045d6a67c5f",
+          "event": {
+            "elapsedNs": "1000000",
+            "endedUnixNs": "1735689600001000000",
+            "failureKind": "nxdomain",
+            "host": "example.com",
+            "observedUnixNs": "1735689600001000000",
+            "operationId": "dns:2",
+            "outcome": "failed",
+            "phase": "dns_exchange",
+            "queryClass": 1,
+            "queryType": 1,
+            "responseCode": 3,
+            "schemaVersion": 1,
+            "source": {
+              "androidNetworkGeneration": "7",
+              "artifactSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "captureId": "cccccccccccccccccccccccccccccccc",
+              "dnsContextId": "dns-network-v1:7:3:dns:3",
+              "dnsEpoch": "3",
+              "networkContextId": "dns-network-v1:7:3",
+              "networkGeneration": "3",
+              "ownerEpoch": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"
+            },
+            "stage": "completed",
+            "startedUnixNs": "1735689600000000000"
+          },
+          "evidenceClass": "configured_resolver_result",
+          "reportScope": {
+            "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "currentCaptureSource": {
+              "androidNetworkGeneration": "7",
+              "artifactSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "captureId": "cccccccccccccccccccccccccccccccc",
+              "dnsContextId": "dns-network-v1:7:3:dns:3",
+              "dnsEpoch": "3",
+              "networkContextId": "dns-network-v1:7:3",
+              "networkGeneration": "3",
+              "ownerEpoch": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"
+            },
+            "profileId": "profile-home"
+          },
+          "retainedAtUnixMs": "1735689600016",
+          "sequence": "2"
+        }
+      ],
+      "retentionMs": "300000",
+      "snapshotId": "dns1_11111111111111111111111111111111",
+      "snapshotUnixMs": "1735689600016",
+      "sourceStateVersion": {
+        "generation": "14",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "totalRetainedRecords": 2
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "dns-read_runtime_dns_evidence-continuation",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

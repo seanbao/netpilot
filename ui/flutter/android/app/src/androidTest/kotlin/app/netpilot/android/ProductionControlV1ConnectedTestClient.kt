@@ -31,14 +31,18 @@ import app.netpilot.contract.v1.StopTunnelRequest
 import app.netpilot.contract.v1.StructuredError
 import app.netpilot.contract.v1.TunnelArtifactClashAPI
 import app.netpilot.contract.v1.TunnelArtifactTarget
+import app.netpilot.contract.v1.TunnelLifecycleState
 import app.netpilot.contract.v1.TunnelSessionExpectation
 import app.netpilot.contract.v1.TunnelStatusRequest
 import app.netpilot.contract.v1.TunnelStatusResponse
 import app.netpilot.contract.v1.TunnelStopReason
+import app.netpilot.contract.v1.TargetOperationIntentRequest
+import app.netpilot.contract.v1.TargetOperationIntentSnapshot
 import app.netpilot.contract.v1.UpsertRuntimePolicyRequest
 import app.netpilot.contract.v1.UpsertCustomRoutingPolicyCommand
 import app.netpilot.contract.v1.UiPreferences
 import io.nekohasekai.netpilot.Netpilot
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
@@ -83,6 +87,9 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
                     AndroidNetpilotCoreRuntime.ensureInitialized(applicationContext)
                 },
                 executeCoreControlV1 = Netpilot::executeCoreControlV1,
+                currentTargetEvidenceNetwork = {
+                    AndroidRoutingNetworkContextAuthority.snapshot()?.toProto()
+                },
                 onCommittedRuntimeMutation = { commit ->
                     try {
                         adaptiveRoutingEffectRouter.route(commit)
@@ -98,6 +105,9 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
                 diagnosticSchemaVersion = AndroidRuntimeDiagnosticsCollector.DIAGNOSTIC_SCHEMA_VERSION,
             ),
             platformState = platformStateBundle,
+            targetOperationIntents = AndroidTargetOperationIntentStore(
+                File(applicationContext.noBackupFilesDir, "netpilot-target-intent/intent.pb"),
+            ),
             unexpectedFailureReporter = lastPlatformFailure::set,
         )
         negotiate()
@@ -108,20 +118,68 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
         smartRouting: Boolean,
     ): HostCommandReceipt {
         require(profileID.isNotBlank() && profileID.trim() == profileID)
-        val status = tunnelStatus()
+        return startTunnelAtStatus(profileID, smartRouting, tunnelStatus())
+    }
+
+    /** One Start against the caller's reviewed stopped cursor; never adopt a later owner. */
+    fun startStoppedTunnel(
+        profileID: String,
+        smartRouting: Boolean,
+        expectedStoppedStatus: TunnelStatusResponse,
+    ): HostCommandReceipt {
+        require(profileID.isNotBlank() && profileID.trim() == profileID)
+        requireStoppedStart(expectedStoppedStatus)
+        return startTunnelAtStatus(profileID, smartRouting, expectedStoppedStatus)
+    }
+
+    /** One fixture Start with its original policy and ref captured before any dispatch. */
+    fun startOwnedStoppedTunnel(
+        profileID: String,
+        smartRouting: Boolean,
+        expectedStoppedStatus: TunnelStatusResponse,
+        expectedRoutingPolicySHA256: String,
+        beforeDispatch: (MutationRef) -> Unit,
+    ): HostCommandReceipt {
+        require(profileID.isNotBlank() && profileID.trim() == profileID)
+        require(Regex("sha256:[0-9a-f]{64}").matches(expectedRoutingPolicySHA256))
+        requireStoppedStart(expectedStoppedStatus)
+        return startTunnelAtStatus(profileID, smartRouting, expectedStoppedStatus,
+            expectedRoutingPolicySHA256, beforeDispatch)
+    }
+
+    private fun requireStoppedStart(expectedStoppedStatus: TunnelStatusResponse) {
+        check(expectedStoppedStatus.hasLifecycle() &&
+            expectedStoppedStatus.hasRuntime() &&
+            expectedStoppedStatus.lifecycle.state == TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED &&
+            (expectedStoppedStatus.lifecycle.session.hasSession() ||
+                expectedStoppedStatus.lifecycle.session.currentCase == TunnelSessionExpectation.CurrentCase.ABSENT && expectedStoppedStatus.lifecycle.session.absent) &&
+            !expectedStoppedStatus.runtime.hostRuntimeActive &&
+            !expectedStoppedStatus.runtime.ingressActive &&
+            !expectedStoppedStatus.runtime.controlEndpointActive) {
+            "owned Start requires the reviewed stopped runtime"
+        }
+    }
+
+    private fun startTunnelAtStatus(
+        profileID: String,
+        smartRouting: Boolean,
+        status: TunnelStatusResponse,
+        expectedRoutingPolicySHA256: String? = null,
+        beforeDispatch: ((MutationRef) -> Unit)? = null,
+    ): HostCommandReceipt {
         check(status.lifecycle.hasHostStateVersion()) {
             "durable tunnel status omitted HostStateVersion"
         }
-        val execute = ExecuteRequest.newBuilder()
-            .setStartTunnel(
-                StartTunnelRequest.newBuilder()
+        val start = StartTunnelRequest.newBuilder()
                     .setProfileId(profileID)
                     .setSmartRouting(smartRouting)
                     .setExpectedTunnel(tunnelExpectation(status))
-                    .setExpectedHostStateVersion(status.lifecycle.hostStateVersion),
-            )
+                    .setExpectedHostStateVersion(status.lifecycle.hostStateVersion)
+        if (expectedRoutingPolicySHA256 != null) start.setExpectedRoutingPolicySha256(expectedRoutingPolicySHA256)
+        val execute = ExecuteRequest.newBuilder().setStartTunnel(start)
             .build()
         val request = hostMutationEnvelope(execute, Operation.OPERATION_START_TUNNEL)
+        beforeDispatch?.invoke(request.mutationRef)
         val response = exchange(request)
         check(
             response.hasExecute() &&
@@ -178,6 +236,30 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
         }
     }
 
+    /** A preservation cleanup may stop only the caller's exact already-audited owner.
+     * A changed Host/session fails once; it cannot adopt a freshly-read foreign tunnel.
+     */
+    fun stopOwnedTunnel(expectedProfileID: String, expectedStatus: TunnelStatusResponse): HostCommandReceipt =
+        stopOwnedTunnelAtStatus(expectedProfileID, expectedStatus, null)
+
+    fun stopOwnedTunnel(expectedProfileID: String, expectedStatus: TunnelStatusResponse,
+        beforeDispatch: (MutationRef) -> Unit): HostCommandReceipt =
+        stopOwnedTunnelAtStatus(expectedProfileID, expectedStatus, beforeDispatch)
+
+    private fun stopOwnedTunnelAtStatus(expectedProfileID: String, expectedStatus: TunnelStatusResponse,
+        beforeDispatch: ((MutationRef) -> Unit)?): HostCommandReceipt {
+        val execute = ownedTunnelStopRequest(expectedProfileID, expectedStatus)
+        val request = hostMutationEnvelope(execute, Operation.OPERATION_STOP_TUNNEL)
+        beforeDispatch?.invoke(request.mutationRef)
+        val response = exchange(request)
+        check(response.hasExecute() && response.execute.hasStopTunnel() &&
+            response.execute.stopTunnel.hasCommand() && response.execute.stopTunnel.command.hasRef() &&
+            response.execute.stopTunnel.command.ref == request.mutationRef) {
+            "owned Stop returned no exact command receipt"
+        }
+        return awaitHostCommandTerminal(response.execute.stopTunnel.command)
+    }
+
     fun upsertRuntimePolicy(
         profileID: String,
         policy: RuntimePolicyCommand,
@@ -221,6 +303,17 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
             .build(),
     )
 
+    /** Freeze the original Core intent before the existing Host dispatch; never infer it from a later read. */
+    fun upsertOwnedCustomRoutingPolicy(
+        profileID: String,
+        custom: UpsertCustomRoutingPolicyCommand,
+        beforeDispatch: (MutationRef) -> Unit,
+    ): RuntimeMutationResponse = commitRoutingPolicy(
+        profileID = profileID,
+        request = UpsertRuntimePolicyRequest.newBuilder().setProfileId(profileID).setCustom(custom).build(),
+        beforeDispatch = beforeDispatch,
+    )
+
     fun routingPolicyBundle(
         profileID: String,
         minimumStateVersion: AndroidCoreStateVersion,
@@ -229,6 +322,7 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
     private fun commitRoutingPolicy(
         profileID: String,
         request: UpsertRuntimePolicyRequest,
+        beforeDispatch: ((MutationRef) -> Unit)? = null,
     ): RuntimeMutationResponse {
         require(profileID.isNotBlank() && profileID.trim() == profileID) {
             "profileID must be non-blank and trimmed"
@@ -240,6 +334,7 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
             .setUpsertRuntimePolicy(request)
             .build()
         val request = mutationEnvelope(execute, Operation.OPERATION_UPSERT_RUNTIME_POLICY)
+        beforeDispatch?.invoke(request.mutationRef)
         val response = exchangeCoreMutation(request)
         check(response.hasExecute() && response.execute.hasUpsertRuntimePolicy()) {
             "control.v1 returned ${response.responseCase}/${response.execute.resultCase} for upsert_runtime_policy"
@@ -277,6 +372,33 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
             "control.v1 returned ${response.responseCase}/${response.execute.resultCase} for get_tunnel_status"
         }
         return response.execute.getTunnelStatus
+    }
+
+    fun appVpnScope(profileID: String): app.netpilot.contract.v1.GetAppVpnScopeResponse {
+        val execute = ExecuteRequest.newBuilder().setGetAppVpnScope(
+            app.netpilot.contract.v1.GetAppVpnScopeRequest.newBuilder().setProfileId(profileID),
+        )
+        val response = exchange(envelope(requestID("app-scope-read")).setExecute(execute).build())
+        check(response.hasExecute() && response.execute.hasGetAppVpnScope())
+        return response.execute.getAppVpnScope
+    }
+
+    fun updateAppVpnScope(
+        profileID: String,
+        scope: app.netpilot.contract.v1.AppVpnScope,
+        expectedConfigurationRevision: String,
+    ): RuntimeMutationResponse {
+        val execute = ExecuteRequest.newBuilder().setUpdateAppVpnScope(
+            app.netpilot.contract.v1.UpdateAppVpnScopeRequest.newBuilder().setProfileId(profileID)
+                .setScope(scope).setExpectedConfigurationRevision(expectedConfigurationRevision),
+        ).build()
+        val request = mutationEnvelope(execute, Operation.OPERATION_UPDATE_APP_VPN_SCOPE)
+        val response = exchangeCoreMutation(request)
+        check(response.hasExecute() && response.execute.hasUpdateAppVpnScope())
+        return response.execute.updateAppVpnScope.also {
+            check(it.profileId == profileID && it.hasMutation() && it.mutation.ref == request.mutationRef &&
+                it.mutation.state == MutationState.MUTATION_STATE_COMMITTED && it.mutation.hasStateVersion())
+        }
     }
 
     fun uiPreferences(): UiPreferences {
@@ -420,11 +542,24 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
                     .setClientVersion("1")
                     .setPlatform(Platform.PLATFORM_ANDROID)
                     .addRequestedOperations(Operation.OPERATION_UPSERT_RUNTIME_POLICY)
+                    .addRequestedOperations(Operation.OPERATION_GET_APP_VPN_SCOPE)
+                    .addRequestedOperations(Operation.OPERATION_UPDATE_APP_VPN_SCOPE)
                     .addRequestedOperations(Operation.OPERATION_GET_RUNTIME_CONFIG)
                     .addRequestedOperations(Operation.OPERATION_GET_TUNNEL_STATUS)
                     .addRequestedOperations(Operation.OPERATION_LOAD_UI_PREFERENCES)
                     .addRequestedOperations(Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT)
                     .addRequestedOperations(Operation.OPERATION_START_TUNNEL)
+                    .addRequestedOperations(Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE)
+                    .addRequestedOperations(Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE)
+                    .addRequestedOperations(Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE)
+                    .addRequestedOperations(Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE)
+                    .addRequestedOperations(Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS)
+                    .addRequestedOperations(Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR)
+                    .addRequestedOperations(Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR)
+                    .addRequestedOperations(Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR)
+                    .addRequestedOperations(Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED)
+                    .addRequestedOperations(Operation.OPERATION_QUERY_MUTATION)
+                    .addRequestedOperations(Operation.OPERATION_TARGET_OPERATION_INTENT)
                     .addRequestedOperations(Operation.OPERATION_STOP_TUNNEL),
             )
             .build()
@@ -453,6 +588,52 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
         ) {
             "control.v1 negotiation omitted or misplaced the Android tunnel artifact capability"
         }
+    }
+
+    /** One exact physical acceptance exchange, with production effects and no automatic resend. */
+    fun temporaryTargetRouteExchange(request: RequestEnvelope): ResponseEnvelope {
+        check(request.hasExecute() && (request.execute.operationCase in setOf(
+            ExecuteRequest.OperationCase.READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+        ) || request.execute.hasQueryMutation() && request.execute.queryMutation.ref.operation in setOf(
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+        )))
+        return exchangeValidated(request)
+    }
+
+    /** Exact persistent-repair exchange through the production effect router; no resend. */
+    fun persistentRepairExchange(request: RequestEnvelope): ResponseEnvelope {
+        val persistentQuery = request.execute.hasQueryMutation() && request.execute.queryMutation.ref.operation in setOf(
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+        )
+        check(request.hasExecute() && (persistentQuery || request.execute.operationCase in setOf(
+            ExecuteRequest.OperationCase.READ_RUNTIME_PERSISTENT_REPAIRS,
+            ExecuteRequest.OperationCase.PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+        )))
+        return exchangeValidated(request)
+    }
+
+    /** Production global-slot API only; callers must retain and compare its exact CAS owner. */
+    fun targetIntentExchange(request: RequestEnvelope): ResponseEnvelope {
+        check(request.hasExecute() && request.execute.hasTargetOperationIntent())
+        return exchangeValidated(request)
+    }
+
+    fun readTargetIntentSnapshot(): TargetOperationIntentSnapshot {
+        val execute = ExecuteRequest.newBuilder().setTargetOperationIntent(
+            TargetOperationIntentRequest.newBuilder().setRead(true)).build()
+        val response = exchange(envelope(requestID("target-intent-read")).setExecute(execute).build())
+        check(response.hasExecute() && response.execute.hasTargetOperationIntent() &&
+            response.execute.targetOperationIntent.hasSnapshot()) { "pending operation read is unknown" }
+        return response.execute.targetOperationIntent.snapshot
     }
 
     private fun mutationEnvelope(

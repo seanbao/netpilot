@@ -87,7 +87,7 @@ class AndroidVpnMihomoUnderlayEffectsTest {
             },
         )
 
-        assertTrue(effects.clearAppliedRoute().isSuccess)
+        assertTrue(effects.clearAppliedRoute(KEY.physicalEpoch).isSuccess)
         assertNull(resetArgument)
         assertEquals(listOf("underlay-reset", "dns-clear:"), events)
     }
@@ -106,7 +106,7 @@ class AndroidVpnMihomoUnderlayEffectsTest {
             },
         )
 
-        val result = effects.clearAppliedRoute()
+        val result = effects.clearAppliedRoute(KEY.physicalEpoch)
 
         assertFalse(result.isSuccess)
         assertTrue(result.exceptionOrNull() is IllegalStateException)
@@ -125,10 +125,10 @@ class AndroidVpnMihomoUnderlayEffectsTest {
             updateSystemDns = { servers ->
                 events += "dns-clear:$servers"
             },
-            platformOwnerRevoked = { true },
+            platformRouteReleased = { true },
         )
 
-        assertTrue(effects.clearAppliedRoute().isSuccess)
+        assertTrue(effects.clearAppliedRoute(KEY.physicalEpoch).isSuccess)
         assertEquals(listOf("dns-clear:"), events)
     }
 
@@ -142,11 +142,27 @@ class AndroidVpnMihomoUnderlayEffectsTest {
                 true
             },
             updateSystemDns = { throw dnsFailure },
-            platformOwnerRevoked = { true },
+            platformRouteReleased = { true },
         )
 
-        assertSame(dnsFailure, effects.clearAppliedRoute().exceptionOrNull())
+        assertSame(dnsFailure, effects.clearAppliedRoute(KEY.physicalEpoch).exceptionOrNull())
         assertEquals(0, resetCalls)
+    }
+
+    @Test
+    fun failedOwnershipReadStillClearsDnsForTheRetiringRoute() {
+        val failure = IllegalStateException("owner unavailable")
+        val dns = mutableListOf<String>()
+        val effects = AndroidVpnMihomoUnderlayEffects<String>(
+            setUnderlyingNetworks = { error("cannot reset an unconfirmed route") },
+            updateSystemDns = dns::add,
+            platformRouteReleased = { epoch ->
+                assertEquals(KEY.physicalEpoch, epoch)
+                throw failure
+            },
+        )
+        assertSame(failure, effects.clearAppliedRoute(KEY.physicalEpoch).exceptionOrNull())
+        assertEquals(listOf(""), dns)
     }
 
     @Test
@@ -167,7 +183,7 @@ class AndroidVpnMihomoUnderlayEffectsTest {
             },
         )
 
-        val result = effects.clearAppliedRoute()
+        val result = effects.clearAppliedRoute(KEY.physicalEpoch)
 
         assertSame(resetFailure, result.exceptionOrNull())
         assertEquals(listOf(dnsFailure), resetFailure.suppressed.toList())

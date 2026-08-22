@@ -1,0 +1,156 @@
+{
+  "schema": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "pairs": 8,
+  "pair_count": 8,
+  "capture_source": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte.wyLWovF5",
+  "payloads_unmodified": true,
+  "files": [
+    {
+      "name": "direct_to_proxy/before.request.pb",
+      "bytes": 206,
+      "sha256": "3046377d363b77a51dfa5bf3fc06ebd69a0049eb4ae622638e2e5fe015f9e1bf"
+    },
+    {
+      "name": "direct_to_proxy/before.response.json",
+      "bytes": 10100,
+      "sha256": "8a1bab3b94f2ca68e78aae47e77131719f74c30280d00a762ba7382e0b1f1c45"
+    },
+    {
+      "name": "direct_to_proxy/before.response.pb",
+      "bytes": 3374,
+      "sha256": "eb67919612d7b372396a9ec388bf086aa5e1265635a3cfe8e77317200c0501a7"
+    },
+    {
+      "name": "direct_to_proxy/held-complete.request.pb",
+      "bytes": 213,
+      "sha256": "14eba629c3b7220a9b2e2856e8fb72a07e5721c264c01be1b074b52c856854c4"
+    },
+    {
+      "name": "direct_to_proxy/held-complete.response.json",
+      "bytes": 15756,
+      "sha256": "71f7b8d11fc3f85e6c305a1e34ee918142eaf5f26f2c3c563766575dbd5d68b3"
+    },
+    {
+      "name": "direct_to_proxy/held-complete.response.pb",
+      "bytes": 5083,
+      "sha256": "5f2558cd71df08cceda19be0d75b7b49e7f51ec51f9d9a5bdb09c3f63f010246"
+    },
+    {
+      "name": "direct_to_proxy/repeated-read.request.pb",
+      "bytes": 213,
+      "sha256": "ca215db180004c8e3b1864c5c54fe1436d9a037ba934cc2a70bb2f2726dac1bf"
+    },
+    {
+      "name": "direct_to_proxy/repeated-read.response.json",
+      "bytes": 15756,
+      "sha256": "1f3379f4870b88edc8370aaa192615accab307641662f3dfdf3f17c1b4c17ed3"
+    },
+    {
+      "name": "direct_to_proxy/repeated-read.response.pb",
+      "bytes": 5083,
+      "sha256": "3a83571b213c6c640e13b402afb72063c5d0899c083c4c10e1d239ab66e50d37"
+    },
+    {
+      "name": "direct_to_proxy/stopped.request.pb",
+      "bytes": 207,
+      "sha256": "055b90f7c158a048f1e521661037d8aa6be1950e660bfd600556767f2f393079"
+    },
+    {
+      "name": "direct_to_proxy/stopped.response.json",
+      "bytes": 14129,
+      "sha256": "bf12424e7aa0fe2d544ff1e58d45e7e128b00d3c9e25c19b1f53220a19d91c89"
+    },
+    {
+      "name": "direct_to_proxy/stopped.response.pb",
+      "bytes": 4559,
+      "sha256": "7d354625575e046af51475372f4430db1930cc51b62b1d9ea5bb5696e8cf135c"
+    },
+    {
+      "name": "proxy_to_direct/before.request.pb",
+      "bytes": 206,
+      "sha256": "ada3d05ebc64fc742f34e8705e5b3a343ef1c8767c87937955434841f0b4b9e1"
+    },
+    {
+      "name": "proxy_to_direct/before.response.json",
+      "bytes": 11232,
+      "sha256": "5e7da01140374a6b77593f189021df0c196911ac172a1bc8e6402341e7c9c6c1"
+    },
+    {
+      "name": "proxy_to_direct/before.response.pb",
+      "bytes": 3797,
+      "sha256": "41b3038c6badf6a890c1ebc8d2d4f0d32e589492f18d80aeed00a8c3b37f9d2b"
+    },
+    {
+      "name": "proxy_to_direct/held-complete.request.pb",
+      "bytes": 213,
+      "sha256": "4fc75057eb4a3abe0f5324d516e82147cf4e22e99520f382ebc3156e3c78881d"
+    },
+    {
+      "name": "proxy_to_direct/held-complete.response.json",
+      "bytes": 16123,
+      "sha256": "fd50d7dc1c6accf7946cf62bbb27fa9ddd71c8ac86fcf83ac03ab11211f53d49"
+    },
+    {
+      "name": "proxy_to_direct/held-complete.response.pb",
+      "bytes": 5211,
+      "sha256": "03e3ca94bf510f36f13c2a471977a2817621fb84757a1b66c0a3b78e25e5b6cb"
+    },
+    {
+      "name": "proxy_to_direct/repeated-read.request.pb",
+      "bytes": 213,
+      "sha256": "be13dca7e28a855bd03485eddf18983b0fadd8453032cb47ab2e25dbbb25ab7e"
+    },
+    {
+      "name": "proxy_to_direct/repeated-read.response.json",
+      "bytes": 16123,
+      "sha256": "64445d80279a17a0f884b42f83b5fc825ddce8014c039683204c25f61464a02e"
+    },
+    {
+      "name": "proxy_to_direct/repeated-read.response.pb",
+      "bytes": 5211,
+      "sha256": "14ee9b3e0a959ef1b4e4f92cfe023590656e8f1968b12f8099d11324528f8bff"
+    },
+    {
+      "name": "proxy_to_direct/stopped.request.pb",
+      "bytes": 207,
+      "sha256": "47b4c4bf44db268070165d389a7449f6e35a8698dc8e0dfd7d0cb13d854fc136"
+    },
+    {
+      "name": "proxy_to_direct/stopped.response.json",
+      "bytes": 14376,
+      "sha256": "9ef2fb8046f25b7c2f860344c7a184d268ff2ab4ddc875e9f627633604977157"
+    },
+    {
+      "name": "proxy_to_direct/stopped.response.pb",
+      "bytes": 4647,
+      "sha256": "f115b4d049b97499e48356ce4b09aa8670342d59d004835ed412e3af4044e6b9"
+    }
+  ],
+  "import_producer_source_identity": {
+    "capture_path": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte.wyLWovF5",
+    "log_path": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte.log",
+    "root_session": 37971,
+    "terminal_exit": 0,
+    "build_tags": "netpilot_transfer_lab",
+    "snapshot_kind": "before",
+    "source_manifest": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte-source-before.sha256",
+    "source_manifest_sha256": "9d4ac4f29522722daf552315c3dec57c865a3014cff886c58c704fcda42a608f",
+    "source_after_manifest": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte-source-after.sha256",
+    "source_after_manifest_sha256": "9d4ac4f29522722daf552315c3dec57c865a3014cff886c58c704fcda42a608f",
+    "scope": "Actual current successful host STOP producer; first-I/O measurement synchronization only, not product concurrency or Android acceptance",
+    "during_to_after_delta": {},
+    "after_to_live_delta": {},
+    "excluded_tagged_STOP_harness": false
+  },
+  "import_successful_section": {
+    "log": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/stop-firstbyte.log",
+    "log_sha256": "75c9857f9fc95e5da76a5657f1b88524a91e8a050a2ab3d56be38b3250c59c6e",
+    "successful_tests": [
+      "TestScopedTransferDirectionStopWholeExporter",
+      "TestScopedTransferDirectionStopWholeExporter/proxy_to_direct",
+      "TestScopedTransferDirectionStopWholeExporter/direct_to_proxy"
+    ],
+    "whole_package_passed": true,
+    "failed_original_STOP_preserved": false
+  }
+}

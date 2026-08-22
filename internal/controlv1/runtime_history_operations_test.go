@@ -68,15 +68,26 @@ func TestExecutorListsRuntimeMetricSamplesAndChangesWithFrozenContinuations(
 	}
 	reported := report.GetExecute().GetReportMetricSamples()
 	if reported.GetAcceptedCount() != 3 ||
-		reported.GetRuntimeConfig().GetChangeHistoryTotal() < 3 ||
+		len(reported.GetRuntimeConfig().GetDecisionCache()) != 0 ||
 		uint32(len(reported.GetRuntimeConfig().GetChangeHistory())) >
 			reported.GetRuntimeConfig().GetChangeHistoryTotal() {
 		t.Fatalf("seeded OP128/OP129 runtime config = %#v", reported)
 	}
+	// Gen-zero/unbound connection-monitor evidence is retained diagnostics.
+	// Seed the positive business history with explicit journaled commands;
+	// samples cannot manufacture legacy decisions or permissions.
+	for index, host := range []string{"change-a.example", "change-b.example", "change-c.example"} {
+		executeRuntimeMutationForTest(t, executor, base, fmt.Sprintf("op129-business-seed-%d", index), contractv1.Operation_OPERATION_UPSERT_RULE_OVERLAY,
+			&contractv1.UpsertRuleOverlayRequest{ProfileId: profileID, Action: &contractv1.UpsertRuleOverlayRequest_Create{Create: runtimeRuleCommandForTest(host)}}, 893200+index)
+	}
+	current := executeRuntimeReadForTest(t, executor, profileID, base, "op128-op129-current-source")
+	if current.GetChangeHistoryTotal() < 3 {
+		t.Fatal("explicit business mutations did not create history", current)
+	}
 
 	owner := runtimeEvidenceOwnerForOP127Test(provenance)
 	minimum := proto.Clone(
-		reported.GetCommittedStateVersion(),
+		current.GetStateVersion(),
 	).(*contractv1.StateVersion)
 	firstMetricEnvelope := executeEnvelopeForTest(
 		t,
@@ -127,6 +138,18 @@ func TestExecutorListsRuntimeMetricSamplesAndChangesWithFrozenContinuations(
 			t.Fatalf("OP128 sample %d owner = %#v", index, sample)
 		}
 	}
+	// A later diagnostic with the same exact owner belongs to a new live page,
+	// while this continuation must retain the first page's three-row snapshot.
+	newMetric := executeEnvelopeForTest(t, executor, coreReadEnvelopeForTest(base, "op128-after-snapshot", &contractv1.ExecuteRequest{
+		Operation: &contractv1.ExecuteRequest_ReportMetricSamples{ReportMetricSamples: &contractv1.ReportMetricSamplesRequest{
+			ProfileId: profileID, EvidenceBatchId: "op128-after-snapshot-batch", Provenance: provenance,
+			Samples:          []*contractv1.MetricSample{typedMetricSampleForTest(profileID, "op128-metric-d", "d.example", 40)},
+			ObservationLimit: 32, MetricSampleLimit: 32,
+		}},
+	}))
+	if newMetric.GetError() != nil || newMetric.GetExecute().GetReportMetricSamples().GetAcceptedCount() != 1 {
+		t.Fatal("later same-owner diagnostic failed", newMetric)
+	}
 
 	secondMetric := executeEnvelopeForTest(
 		t,
@@ -147,8 +170,14 @@ func TestExecutorListsRuntimeMetricSamplesAndChangesWithFrozenContinuations(
 		secondMetric.GetSourceTotal() != firstMetric.GetSourceTotal() ||
 		secondMetric.GetMatchedTotal() != firstMetric.GetMatchedTotal() ||
 		secondMetric.GetSnapshotId() != firstMetric.GetSnapshotId() ||
-		!proto.Equal(secondMetric.GetOwner(), firstMetric.GetOwner()) {
+		!proto.Equal(secondMetric.GetOwner(), firstMetric.GetOwner()) || secondMetric.GetSamples()[0].GetId() == "op128-metric-d" {
 		t.Fatalf("OP128 continuation = %#v", secondMetric)
+	}
+	freshMetric := executeEnvelopeForTest(t, executor, listRuntimeMetricSamplesEnvelopeForTest(base, "op128-new-live-page", &contractv1.ListRuntimeMetricSamplesRequest{
+		Page: &contractv1.ListRuntimeMetricSamplesRequest_Start{Start: &contractv1.ListRuntimeMetricSamplesStart{Owner: owner, PageSize: 8}},
+	})).GetExecute().GetListRuntimeMetricSamples()
+	if freshMetric == nil || freshMetric.SourceTotal != 4 || len(freshMetric.Samples) != 4 || freshMetric.SnapshotId == firstMetric.SnapshotId {
+		t.Fatal("new metric page failed to observe the later real diagnostic", freshMetric)
 	}
 
 	firstChangeEnvelope := executeEnvelopeForTest(
@@ -184,6 +213,15 @@ func TestExecutorListsRuntimeMetricSamplesAndChangesWithFrozenContinuations(
 		firstChange.GetSourceRetentionSaturated() {
 		t.Fatalf("OP129 first page = %#v", firstChange)
 	}
+	executeRuntimeMutationForTest(t, executor, base, "op129-after-snapshot", contractv1.Operation_OPERATION_UPSERT_RULE_OVERLAY,
+		&contractv1.UpsertRuleOverlayRequest{ProfileId: profileID, Action: &contractv1.UpsertRuleOverlayRequest_Create{Create: runtimeRuleCommandForTest("change-after-snapshot.example")}}, 893203)
+	freshChange := executeEnvelopeForTest(t, executor, listRuntimeChangesEnvelopeForTest(base, "op129-new-live-page", &contractv1.ListRuntimeChangesRequest{
+		Page: &contractv1.ListRuntimeChangesRequest_Start{Start: &contractv1.ListRuntimeChangesStart{ProfileId: profileID, PageSize: 8}},
+	})).GetExecute().GetListRuntimeChanges()
+	if freshChange == nil || freshChange.SourceTotal != firstChange.SourceTotal+1 || len(freshChange.Changes) != int(freshChange.SourceTotal) || freshChange.SnapshotId == firstChange.SnapshotId {
+		t.Fatal("new change page failed to observe the later committed business mutation", freshChange)
+	}
+	laterChangeID := freshChange.Changes[0].GetId()
 	secondChange := executeEnvelopeForTest(
 		t,
 		executor,
@@ -202,8 +240,23 @@ func TestExecutorListsRuntimeMetricSamplesAndChangesWithFrozenContinuations(
 		secondChange.GetSourceTotal() != firstChange.GetSourceTotal() ||
 		secondChange.GetSnapshotId() != firstChange.GetSnapshotId() ||
 		secondChange.GetSnapshotUnixMs() != firstChange.GetSnapshotUnixMs() ||
-		secondChange.GetProfileId() != profileID {
+		secondChange.GetProfileId() != profileID || secondChange.GetChanges()[0].GetId() == laterChangeID {
 		t.Fatalf("OP129 continuation = %#v", secondChange)
+	}
+	seen := map[string]bool{firstChange.Changes[0].GetId(): true, secondChange.Changes[0].GetId(): true}
+	page := secondChange
+	for page.NextPageToken != "" {
+		page = executeEnvelopeForTest(t, executor, listRuntimeChangesEnvelopeForTest(base, "op129-frozen-drain", &contractv1.ListRuntimeChangesRequest{
+			Page: &contractv1.ListRuntimeChangesRequest_PageToken{PageToken: page.NextPageToken},
+		})).GetExecute().GetListRuntimeChanges()
+		if page == nil || len(page.Changes) != 1 || page.SourceTotal != firstChange.SourceTotal || page.SnapshotId != firstChange.SnapshotId || page.SnapshotUnixMs != firstChange.SnapshotUnixMs ||
+			page.Changes[0].GetId() == laterChangeID || seen[page.Changes[0].GetId()] {
+			t.Fatal("frozen change continuation lost original unique rows", page)
+		}
+		seen[page.Changes[0].GetId()] = true
+	}
+	if len(seen) != int(firstChange.SourceTotal) {
+		t.Fatal("frozen change snapshot omitted original business history", seen)
 	}
 
 	withMutationRef := listRuntimeChangesEnvelopeForTest(

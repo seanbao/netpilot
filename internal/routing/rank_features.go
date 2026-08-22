@@ -2,6 +2,24 @@ package routing
 
 import "sort"
 
+// Separate proxy command waiting can supply a latency prior ONLY after real
+// target availability and three independent ACKs. It is never copied into the
+// target TCP fields or used to create health; normal DIRECT timing stays exact.
+func observedConnectionWaitingMS(h PathHealth) uint32 {
+	// When both paths have the same independently observed full waiting phase,
+	// compare that phase instead of mixing relay/target connect measurements.
+	if h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3 {
+		return h.ResponseStartWaitingP50MS
+	}
+	if h.ConnectLatencyP50MS > 0 {
+		return h.ConnectLatencyP50MS
+	}
+	if h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ProxySetupSampleCount >= 3 {
+		return h.ProxySetupLatencyP50MS
+	}
+	return 0
+}
+
 // normalizeRankFeatures is split from Rank so every strategy shares the same
 // feature vocabulary and normalization bounds.
 func normalizeRankFeaturesWithHealth(
@@ -9,12 +27,26 @@ func normalizeRankFeaturesWithHealth(
 	healthByPath map[pathIdentity]PathHealth,
 	metered bool,
 ) []normalizedFeatures {
+	responsePhase := false
+	for _, path := range paths {
+		h := healthByPath[pathIdentityOf(path)]
+		responsePhase = responsePhase || h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3
+	}
+	waiting := func(h PathHealth) uint32 {
+		if responsePhase {
+			if h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3 {
+				return h.ResponseStartWaitingP50MS
+			}
+			return 0 // Other phases are not a comparable full response-start time.
+		}
+		return observedConnectionWaitingMS(h)
+	}
 	latencies := make([]uint64, 0, len(paths))
 	throughputs := make([]uint64, 0, len(paths))
 	for _, path := range paths {
 		health := healthByPath[pathIdentityOf(path)]
-		if health.EvidenceCount > 0 && health.ConnectLatencyP50MS > 0 {
-			latencies = append(latencies, uint64(health.ConnectLatencyP50MS))
+		if health.EvidenceCount > 0 && waiting(health) > 0 {
+			latencies = append(latencies, uint64(waiting(health)))
 		}
 		if health.EvidenceCount > 0 && health.ThroughputEWMABPS > 0 {
 			throughputs = append(throughputs, health.ThroughputEWMABPS)
@@ -28,7 +60,7 @@ func normalizeRankFeaturesWithHealth(
 		health, observed := healthByPath[identity]
 		result[index] = normalizedFeatures{
 			availability:   availabilityFeature(health, observed),
-			connectLatency: inverseNormalizedFeature(uint64(health.ConnectLatencyP50MS), latencyMin, latencyMax, health.EvidenceCount > 0),
+			connectLatency: inverseNormalizedFeature(uint64(waiting(health)), latencyMin, latencyMax, health.EvidenceCount > 0 && waiting(health) > 0),
 			jitterLoss:     jitterLossFeature(health, observed),
 			meteredCost:    meteredCostFeature(path, health, observed, metered),
 			stability:      stabilityFeature(health, observed),

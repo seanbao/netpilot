@@ -1,11 +1,15 @@
 import 'dart:async';
-import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/material.dart';
 
+import '../app_route.dart';
 import '../bridge/netpilot_bridge.dart';
+import '../activity/target_operation_pending_card.dart';
+import '../design/connection_controls.dart';
+import '../diagnostics/connection_readiness.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
+import 'home_connection_controls.dart';
 import 'home_page_presenter.dart';
 import 'home_shell.dart';
 
@@ -17,10 +21,19 @@ class HomeScreen extends StatefulWidget {
     this.bridge,
     this.controllerFactory,
     this.enableDevelopmentSampleProfile = false,
-  }) : assert((bridge == null) != (controllerFactory == null));
+  })  : controller = null,
+        assert((bridge == null) != (controllerFactory == null));
+
+  const HomeScreen.withController(
+      {super.key,
+      required HomeController this.controller,
+      this.enableDevelopmentSampleProfile = false})
+      : bridge = null,
+        controllerFactory = null;
 
   final NetPilotBridge? bridge;
   final HomeControllerFactory? controllerFactory;
+  final HomeController? controller;
   final bool enableDevelopmentSampleProfile;
 
   @override
@@ -29,14 +42,24 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final HomeController _controller;
+  final _activityBrowseStorage = PageStorageBucket();
+  PageStorageBucket? _recentProblemsBrowseStorage;
+  bool _spatialAccess = false;
+
+  void _openRecentProblems() {
+    setState(() {
+      _recentProblemsBrowseStorage = PageStorageBucket();
+    });
+    _controller.selectRoute(HomeRoute.activity);
+  }
 
   @override
   void initState() {
     super.initState();
-    _controller = widget.controllerFactory?.call() ??
+    _controller = widget.controller ??
+        widget.controllerFactory?.call() ??
         HomeController(bridge: widget.bridge!);
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addTimingsCallback(_handleFrameTimings);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_controller.start());
@@ -47,13 +70,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    WidgetsBinding.instance.removeTimingsCallback(_handleFrameTimings);
-    _controller.dispose();
+    if (widget.controller == null) _controller.dispose();
     super.dispose();
-  }
-
-  void _handleFrameTimings(List<FrameTiming> timings) {
-    _controller.recordFrameTimings(timings);
   }
 
   @override
@@ -63,40 +81,87 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
-        final state = _controller.state;
-        final page = HomePagePresenter(
-          controller: _controller,
-          dialogs: HomeDialogs(context),
-          enableDevelopmentSampleProfile: widget.enableDevelopmentSampleProfile,
-        ).build(context);
-        return PopScope<void>(
-          canPop: !state.route.isAdvanced,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && state.route.isAdvanced) {
-              _controller.showHome();
-            }
-          },
-          child: HomeShell(
-            route: state.route,
-            page: page,
-            operation: state.operation,
-            tunnelAuthorityState: state.tunnelAuthorityState,
-            onRetryTunnelAuthority: () {
-              unawaited(
-                _controller.syncTunnelStatus(ensureFreshAfterActive: true),
-              );
+    return ConnectionControlsScope(
+      controlsBuilder: (context,
+              {required localOperationInProgress, required compact}) =>
+          HomeConnectionControls(
+              controller: _controller,
+              localOperationInProgress: localOperationInProgress,
+              compact: compact),
+      child: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) {
+          final state = _controller.state;
+          final recentProblems = _recentProblemsBrowseStorage;
+          final page = HomePagePresenter(
+            controller: _controller,
+            activityBrowseStorage: recentProblems ?? _activityBrowseStorage,
+            preferRecentProblems: recentProblems != null,
+            spatialAccess: recentProblems == null && _spatialAccess,
+            onSpatialAccessChanged: recentProblems != null
+                ? null
+                : (value) => setState(() => _spatialAccess = value),
+            onOpenRecentProblems: _openRecentProblems,
+            dialogs: HomeDialogs(context,
+                androidConnectionOwnerRulesAvailable: () =>
+                    _controller.androidConnectionOwnerRulesAvailable,
+                connectionControlsBuilder: (context,
+                        {required localOperationInProgress,
+                        required compact}) =>
+                    HomeConnectionControls(
+                        controller: _controller,
+                        localOperationInProgress: localOperationInProgress,
+                        compact: compact)),
+            enableDevelopmentSampleProfile:
+                widget.enableDevelopmentSampleProfile,
+          ).build(context);
+          return PopScope<void>(
+            canPop: _controller.backRoute == null,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) {
+                _controller.navigateBack();
+              }
             },
-            onPrimaryDestinationSelected: _controller.selectPrimaryDestination,
-            onPointerDown: _controller.recordPointerDown,
-            onPointerUp: _controller.recordPointerUp,
-            onPointerCancel: _controller.recordPointerCancel,
-            appDiagnostics: state.hostDiagnostics?.app,
-          ),
-        );
-      },
+            child: HomeShell(
+              route: state.route,
+              page: page,
+              pendingTargetOperation: _controller.targetOperations == null
+                  ? null
+                  : TargetOperationPendingCard(
+                      coordinator: _controller.targetOperations!,
+                      compact: true,
+                      connectionControlsBuilder: (context,
+                              {required localOperationInProgress,
+                              required compact}) =>
+                          HomeConnectionControls(
+                              controller: _controller,
+                              localOperationInProgress:
+                                  localOperationInProgress,
+                              compact: compact)),
+              operation: state.operation,
+              tunnelAuthorityState: state.tunnelAuthorityState,
+              stopAwaitingConfirmation: state.tunnelAuthorityReady &&
+                  tunnelStopAwaitingReconciliation(state.tunnelStatus,
+                      stopInProgress: state.tunnelStopInProgress),
+              onRetryTunnelAuthority: () {
+                unawaited(
+                  _controller.syncTunnelStatus(ensureFreshAfterActive: true),
+                );
+              },
+              onRouteSelected: (route) {
+                if (_recentProblemsBrowseStorage != null) {
+                  setState(() => _recentProblemsBrowseStorage = null);
+                }
+                _controller.selectDestination(route);
+              },
+              onOpenDiagnostics: () =>
+                  _controller.selectRoute(HomeRoute.advancedDiagnostics),
+              onBack: _controller.navigateBack,
+              appDiagnostics: state.hostDiagnostics?.app,
+            ),
+          );
+        },
+      ),
     );
   }
 }

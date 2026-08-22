@@ -72,6 +72,41 @@ void main() {
     );
   });
 
+  for (final brokerCode in [
+    'PROFILE_FILE_SOURCE_INVALID',
+    'PROFILE_FILE_TOO_LARGE',
+  ]) {
+    test(
+        'Host file $brokerCode preserves the broker code without rebinding or retrying',
+        () async {
+      final host = _ProfileFileHost(
+          failureOnFirstQuery: true, failureBrokerCode: brokerCode);
+      final client = testControlV1Client(
+        exchange: host.exchange,
+        nowMs: () => _now,
+        activityRequestNonce: () => _nonce,
+        profileFileMaxQueries: 2,
+        activityRequestDelay: (_) async {},
+      );
+      await expectLater(
+        client.pickProfileFile(),
+        throwsA(isA<NetPilotControlV1Exception>()
+            .having(
+                (e) => e.activityRequestBrokerCode, 'broker code', brokerCode)
+            .having((e) => e.code, 'code',
+                common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION)
+            .having((e) => e.origin, 'origin',
+                common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST)
+            .having((e) => e.retryable, 'retryable', isFalse)),
+      );
+      expect(host.actions, [
+        pb.PickProfileFileRequest_Action.begin,
+        pb.PickProfileFileRequest_Action.query,
+      ]);
+      expect(host.logicalIds.toSet(), hasLength(1));
+    });
+  }
+
   test('client requires OP211 negotiation and enforces query budget', () async {
     final missing = _ProfileFileHost(omitOperation: true);
     final missingClient = testControlV1Client(
@@ -120,11 +155,15 @@ final class _ProfileFileHost {
   _ProfileFileHost({
     this.completeAfterQueries = 1,
     this.cancelOnFirstQuery = false,
+    this.failureOnFirstQuery = false,
+    this.failureBrokerCode = 'PROFILE_FILE_SOURCE_INVALID',
     this.omitOperation = false,
   });
 
   final int completeAfterQueries;
   final bool cancelOnFirstQuery;
+  final bool failureOnFirstQuery;
+  final String failureBrokerCode;
   final bool omitOperation;
   final List<pb.PickProfileFileRequest_Action> actions = [];
   final List<String> logicalIds = [];
@@ -212,12 +251,15 @@ final class _ProfileFileHost {
     }
     logicalIds.add(_ref!.logicalId);
     final cancelled = cancelOnFirstQuery && _queries >= 1;
-    final completed = !cancelled && _queries >= completeAfterQueries;
-    final state = cancelled
-        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
-        : completed
-            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
-            : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
+    final failed = failureOnFirstQuery && _queries >= 1;
+    final completed = !cancelled && !failed && _queries >= completeAfterQueries;
+    final state = failed
+        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_FAILED
+        : cancelled
+            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
+            : completed
+                ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
+                : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
     final updated = _now + _sequence;
     return _envelope(
       request,
@@ -232,6 +274,14 @@ final class _ProfileFileHost {
                 state == pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING
                     ? null
                     : Int64(updated),
+            terminalError: failed
+                ? common.StructuredError(
+                    code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+                    origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                    message: 'selected profile file is invalid',
+                    retryable: false,
+                    metadata: [MapEntry('broker_code', failureBrokerCode)])
+                : null,
           ),
           completed: completed
               ? pb.PickedProfileFile(
@@ -279,6 +329,15 @@ pb.ProfileContentLease _lease() => pb.ProfileContentLease(
     );
 
 const Set<common.Operation> _mutationOperations = {
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
+  common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+  common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+  common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
   common.Operation.OPERATION_SAVE_PROFILE,
   common.Operation.OPERATION_ACTIVATE_PROFILE,
   common.Operation.OPERATION_RENAME_PROFILE,
@@ -289,6 +348,13 @@ const Set<common.Operation> _mutationOperations = {
   common.Operation.OPERATION_CLEAR_DECISION_CACHE,
   common.Operation.OPERATION_RESTORE_DECISION_CACHE,
   common.Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
   common.Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
   common.Operation.OPERATION_START_TUNNEL,

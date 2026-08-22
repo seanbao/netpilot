@@ -160,6 +160,9 @@ internal class AndroidMainActivityComposition private constructor(
                         AndroidNetpilotCoreRuntime.ensureInitialized(applicationContext)
                     },
                     executeCoreControlV1 = Netpilot::executeCoreControlV1,
+                    currentTargetEvidenceNetwork = {
+                        AndroidRoutingNetworkContextAuthority.snapshot()?.toProto()
+                    },
                     onCommittedRuntimeMutation = { commit ->
                         adaptiveRoutingEffectRouter.route(commit)
                     },
@@ -184,15 +187,22 @@ internal class AndroidMainActivityComposition private constructor(
                 // negotiation readiness budget instead of charging the first 5-second business
                 // request and making cold startup depend on OS page-cache warmth.
                 AndroidNetpilotCoreRuntime.ensureInitialized(applicationContext)
-                val platformState = composition.providerBoundary.controlV1PlatformStateBundle(
+                val platformState = composition.providerBoundary.controlV1PlatformStateBundleWithNativeTopology(
                     runtimeTunnelStatus = { AndroidVpnProcessController.runtimeSnapshot() },
                     nativeRuntimeConfirmed = AndroidVpnProcessController::hasRuntimeSession,
+                    nativeRuntimeTopology = composition.nativeRuntimeTopology,
                 )
                 AndroidControlV1ProductionBindings(
                     uiTelemetrySink = activityDiagnosticsOwner.value.uiTelemetrySink,
                     hostDiagnostics = activityDiagnosticsOwner.value,
                     notificationPermissionStatus = notificationPermissionStatus::statusMap,
                     coreRuntimeOperations = coreRuntimeOperations,
+                    dailyUseOperations = AndroidDailyUseProcessRuntime.acquire(applicationContext),
+                    dnsRecoveryOperations = AndroidProductionDNSRecoveryOperations,
+                    targetVerificationOperations = AndroidProductionTargetVerificationOperations,
+                    targetOperationIntents = AndroidTargetOperationIntentStore(
+                        java.io.File(activity.noBackupFilesDir, "netpilot-target-intent/intent.pb"),
+                    ),
                     pathProbeOperations = AndroidTypedControlV1PathProbeOperations(
                         NetpilotPathDiagnostics.typedRunner,
                     ),

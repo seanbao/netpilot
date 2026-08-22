@@ -50,6 +50,41 @@ public  final class ExecuteRequest extends
     LIST_BUILT_IN_POLICIES(131),
     ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY(132),
     BUILD_ROUTE_PLAN_SNAPSHOT(133),
+    REPORT_RUNTIME_TARGET_EVIDENCE(141),
+    READ_RUNTIME_TARGET_EVIDENCE(142),
+    REPORT_RUNTIME_DNS_EVIDENCE(144),
+    READ_RUNTIME_DNS_EVIDENCE(145),
+    READ_RUNTIME_TEMPORARY_TARGET_ROUTE(146),
+    PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE(147),
+    APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE(148),
+    REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE(149),
+    READ_RUNTIME_PERSISTENT_REPAIRS(150),
+    PREVIEW_RUNTIME_PERSISTENT_REPAIR(151),
+    APPLY_RUNTIME_PERSISTENT_REPAIR(152),
+    REVOKE_RUNTIME_PERSISTENT_REPAIR(153),
+    SET_RUNTIME_PERSISTENT_REPAIR_ENABLED(154),
+    READ_PROFILE_REPAIR_INPUTS(155),
+    DELETE_PROFILE_REPAIR_INPUT(156),
+    READ_ENHANCEMENT_GRANT_CHOICES(157),
+    PREVIEW_ENHANCEMENT_GRANT(158),
+    CONFIRM_ENHANCEMENT_GRANT(159),
+    REVOKE_ENHANCEMENT_GRANT(160),
+    READ_ENHANCEMENT_GRANTS(161),
+    READ_RUNTIME_ENHANCEMENT_TARGET_CACHE(162),
+    CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE(163),
+    RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE(164),
+    SET_RUNTIME_TARGET_TRANSFER_PAUSED(165),
+    RECOVER_RUNTIME_DNS(225),
+    VERIFY_RUNTIME_TARGET(226),
+    TARGET_OPERATION_INTENT(227),
+    CLEAR_RUNTIME_TARGET_EVIDENCE(143),
+    GET_PROFILE_LIFECYCLE(134),
+    GET_PROFILE_REVISION(135),
+    PREVIEW_PROFILE_UPDATE(136),
+    APPLY_PROFILE_UPDATE(137),
+    UPDATE_PROFILE_SUBSCRIPTION(138),
+    GET_APP_VPN_SCOPE(139),
+    UPDATE_APP_VPN_SCOPE(140),
     REPORT_UI_HEARTBEAT(200),
     REPORT_UI_SESSION_END(201),
     PROBE_PATHS(202),
@@ -70,6 +105,12 @@ public  final class ExecuteRequest extends
     LIST_HOST_COMMANDS(217),
     GET_HOST_DIAGNOSTICS(218),
     GET_HOST_SNAPSHOT(219),
+    LIST_INSTALLED_APPS(220),
+    READ_RULE_DRAFT(221),
+    WRITE_RULE_DRAFT(222),
+    DELETE_RULE_DRAFT(223),
+    FETCH_PROFILE_SUBSCRIPTION(224),
+    PROFILE_SUBSCRIPTION_CHECK_SETTINGS(228),
     OPERATION_NOT_SET(0);
     private final int value;
     private OperationCase(int value) {
@@ -119,6 +160,41 @@ public  final class ExecuteRequest extends
         case 131: return LIST_BUILT_IN_POLICIES;
         case 132: return ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY;
         case 133: return BUILD_ROUTE_PLAN_SNAPSHOT;
+        case 141: return REPORT_RUNTIME_TARGET_EVIDENCE;
+        case 142: return READ_RUNTIME_TARGET_EVIDENCE;
+        case 144: return REPORT_RUNTIME_DNS_EVIDENCE;
+        case 145: return READ_RUNTIME_DNS_EVIDENCE;
+        case 146: return READ_RUNTIME_TEMPORARY_TARGET_ROUTE;
+        case 147: return PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE;
+        case 148: return APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE;
+        case 149: return REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE;
+        case 150: return READ_RUNTIME_PERSISTENT_REPAIRS;
+        case 151: return PREVIEW_RUNTIME_PERSISTENT_REPAIR;
+        case 152: return APPLY_RUNTIME_PERSISTENT_REPAIR;
+        case 153: return REVOKE_RUNTIME_PERSISTENT_REPAIR;
+        case 154: return SET_RUNTIME_PERSISTENT_REPAIR_ENABLED;
+        case 155: return READ_PROFILE_REPAIR_INPUTS;
+        case 156: return DELETE_PROFILE_REPAIR_INPUT;
+        case 157: return READ_ENHANCEMENT_GRANT_CHOICES;
+        case 158: return PREVIEW_ENHANCEMENT_GRANT;
+        case 159: return CONFIRM_ENHANCEMENT_GRANT;
+        case 160: return REVOKE_ENHANCEMENT_GRANT;
+        case 161: return READ_ENHANCEMENT_GRANTS;
+        case 162: return READ_RUNTIME_ENHANCEMENT_TARGET_CACHE;
+        case 163: return CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE;
+        case 164: return RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE;
+        case 165: return SET_RUNTIME_TARGET_TRANSFER_PAUSED;
+        case 225: return RECOVER_RUNTIME_DNS;
+        case 226: return VERIFY_RUNTIME_TARGET;
+        case 227: return TARGET_OPERATION_INTENT;
+        case 143: return CLEAR_RUNTIME_TARGET_EVIDENCE;
+        case 134: return GET_PROFILE_LIFECYCLE;
+        case 135: return GET_PROFILE_REVISION;
+        case 136: return PREVIEW_PROFILE_UPDATE;
+        case 137: return APPLY_PROFILE_UPDATE;
+        case 138: return UPDATE_PROFILE_SUBSCRIPTION;
+        case 139: return GET_APP_VPN_SCOPE;
+        case 140: return UPDATE_APP_VPN_SCOPE;
         case 200: return REPORT_UI_HEARTBEAT;
         case 201: return REPORT_UI_SESSION_END;
         case 202: return PROBE_PATHS;
@@ -139,6 +215,12 @@ public  final class ExecuteRequest extends
         case 217: return LIST_HOST_COMMANDS;
         case 218: return GET_HOST_DIAGNOSTICS;
         case 219: return GET_HOST_SNAPSHOT;
+        case 220: return LIST_INSTALLED_APPS;
+        case 221: return READ_RULE_DRAFT;
+        case 222: return WRITE_RULE_DRAFT;
+        case 223: return DELETE_RULE_DRAFT;
+        case 224: return FETCH_PROFILE_SUBSCRIPTION;
+        case 228: return PROFILE_SUBSCRIPTION_CHECK_SETTINGS;
         case 0: return OPERATION_NOT_SET;
         default: return null;
       }
@@ -1860,6 +1942,1756 @@ public  final class ExecuteRequest extends
     }
   }
 
+  public static final int REPORT_RUNTIME_TARGET_EVIDENCE_FIELD_NUMBER = 141;
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   */
+  @java.lang.Override
+  public boolean hasReportRuntimeTargetEvidence() {
+    return operationCase_ == 141;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest getReportRuntimeTargetEvidence() {
+    if (operationCase_ == 141) {
+       return (app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   */
+  private void setReportRuntimeTargetEvidence(app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 141;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   */
+  private void mergeReportRuntimeTargetEvidence(app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  if (operationCase_ == 141 &&
+        operation_ != app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest.newBuilder((app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 141;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   */
+  private void clearReportRuntimeTargetEvidence() {
+    if (operationCase_ == 141) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RUNTIME_TARGET_EVIDENCE_FIELD_NUMBER = 142;
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuntimeTargetEvidence() {
+    return operationCase_ == 142;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest getReadRuntimeTargetEvidence() {
+    if (operationCase_ == 142) {
+       return (app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   */
+  private void setReadRuntimeTargetEvidence(app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 142;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   */
+  private void mergeReadRuntimeTargetEvidence(app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  if (operationCase_ == 142 &&
+        operation_ != app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest.newBuilder((app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 142;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   */
+  private void clearReadRuntimeTargetEvidence() {
+    if (operationCase_ == 142) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int REPORT_RUNTIME_DNS_EVIDENCE_FIELD_NUMBER = 144;
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   */
+  @java.lang.Override
+  public boolean hasReportRuntimeDnsEvidence() {
+    return operationCase_ == 144;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest getReportRuntimeDnsEvidence() {
+    if (operationCase_ == 144) {
+       return (app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   */
+  private void setReportRuntimeDnsEvidence(app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 144;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   */
+  private void mergeReportRuntimeDnsEvidence(app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest value) {
+    value.getClass();
+  if (operationCase_ == 144 &&
+        operation_ != app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.newBuilder((app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 144;
+  }
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   */
+  private void clearReportRuntimeDnsEvidence() {
+    if (operationCase_ == 144) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RUNTIME_DNS_EVIDENCE_FIELD_NUMBER = 145;
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuntimeDnsEvidence() {
+    return operationCase_ == 145;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest getReadRuntimeDnsEvidence() {
+    if (operationCase_ == 145) {
+       return (app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   */
+  private void setReadRuntimeDnsEvidence(app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 145;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   */
+  private void mergeReadRuntimeDnsEvidence(app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest value) {
+    value.getClass();
+  if (operationCase_ == 145 &&
+        operation_ != app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest.newBuilder((app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 145;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   */
+  private void clearReadRuntimeDnsEvidence() {
+    if (operationCase_ == 145) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RUNTIME_TEMPORARY_TARGET_ROUTE_FIELD_NUMBER = 146;
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuntimeTemporaryTargetRoute() {
+    return operationCase_ == 146;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest getReadRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 146) {
+       return (app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   */
+  private void setReadRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 146;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   */
+  private void mergeReadRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  if (operationCase_ == 146 &&
+        operation_ != app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest.newBuilder((app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 146;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   */
+  private void clearReadRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 146) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE_FIELD_NUMBER = 147;
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   */
+  @java.lang.Override
+  public boolean hasPreviewRuntimeTemporaryTargetRoute() {
+    return operationCase_ == 147;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest getPreviewRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 147) {
+       return (app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest) operation_;
+    }
+    return app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   */
+  private void setPreviewRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 147;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   */
+  private void mergePreviewRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  if (operationCase_ == 147 &&
+        operation_ != app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest.newBuilder((app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 147;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   */
+  private void clearPreviewRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 147) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE_FIELD_NUMBER = 148;
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   */
+  @java.lang.Override
+  public boolean hasApplyRuntimeTemporaryTargetRoute() {
+    return operationCase_ == 148;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest getApplyRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 148) {
+       return (app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   */
+  private void setApplyRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 148;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   */
+  private void mergeApplyRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  if (operationCase_ == 148 &&
+        operation_ != app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest.newBuilder((app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 148;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   */
+  private void clearApplyRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 148) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE_FIELD_NUMBER = 149;
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   */
+  @java.lang.Override
+  public boolean hasRevokeRuntimeTemporaryTargetRoute() {
+    return operationCase_ == 149;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest getRevokeRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 149) {
+       return (app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest) operation_;
+    }
+    return app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   */
+  private void setRevokeRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 149;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   */
+  private void mergeRevokeRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest value) {
+    value.getClass();
+  if (operationCase_ == 149 &&
+        operation_ != app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest.newBuilder((app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 149;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   */
+  private void clearRevokeRuntimeTemporaryTargetRoute() {
+    if (operationCase_ == 149) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RUNTIME_PERSISTENT_REPAIRS_FIELD_NUMBER = 150;
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuntimePersistentRepairs() {
+    return operationCase_ == 150;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest getReadRuntimePersistentRepairs() {
+    if (operationCase_ == 150) {
+       return (app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   */
+  private void setReadRuntimePersistentRepairs(app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 150;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   */
+  private void mergeReadRuntimePersistentRepairs(app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest value) {
+    value.getClass();
+  if (operationCase_ == 150 &&
+        operation_ != app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest.newBuilder((app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 150;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   */
+  private void clearReadRuntimePersistentRepairs() {
+    if (operationCase_ == 150) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int PREVIEW_RUNTIME_PERSISTENT_REPAIR_FIELD_NUMBER = 151;
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   */
+  @java.lang.Override
+  public boolean hasPreviewRuntimePersistentRepair() {
+    return operationCase_ == 151;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest getPreviewRuntimePersistentRepair() {
+    if (operationCase_ == 151) {
+       return (app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest) operation_;
+    }
+    return app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   */
+  private void setPreviewRuntimePersistentRepair(app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 151;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   */
+  private void mergePreviewRuntimePersistentRepair(app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest value) {
+    value.getClass();
+  if (operationCase_ == 151 &&
+        operation_ != app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest.newBuilder((app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 151;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   */
+  private void clearPreviewRuntimePersistentRepair() {
+    if (operationCase_ == 151) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int APPLY_RUNTIME_PERSISTENT_REPAIR_FIELD_NUMBER = 152;
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   */
+  @java.lang.Override
+  public boolean hasApplyRuntimePersistentRepair() {
+    return operationCase_ == 152;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest getApplyRuntimePersistentRepair() {
+    if (operationCase_ == 152) {
+       return (app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   */
+  private void setApplyRuntimePersistentRepair(app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 152;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   */
+  private void mergeApplyRuntimePersistentRepair(app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest value) {
+    value.getClass();
+  if (operationCase_ == 152 &&
+        operation_ != app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest.newBuilder((app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 152;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   */
+  private void clearApplyRuntimePersistentRepair() {
+    if (operationCase_ == 152) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int REVOKE_RUNTIME_PERSISTENT_REPAIR_FIELD_NUMBER = 153;
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   */
+  @java.lang.Override
+  public boolean hasRevokeRuntimePersistentRepair() {
+    return operationCase_ == 153;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest getRevokeRuntimePersistentRepair() {
+    if (operationCase_ == 153) {
+       return (app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest) operation_;
+    }
+    return app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   */
+  private void setRevokeRuntimePersistentRepair(app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 153;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   */
+  private void mergeRevokeRuntimePersistentRepair(app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest value) {
+    value.getClass();
+  if (operationCase_ == 153 &&
+        operation_ != app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest.newBuilder((app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 153;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   */
+  private void clearRevokeRuntimePersistentRepair() {
+    if (operationCase_ == 153) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int SET_RUNTIME_PERSISTENT_REPAIR_ENABLED_FIELD_NUMBER = 154;
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   */
+  @java.lang.Override
+  public boolean hasSetRuntimePersistentRepairEnabled() {
+    return operationCase_ == 154;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest getSetRuntimePersistentRepairEnabled() {
+    if (operationCase_ == 154) {
+       return (app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest) operation_;
+    }
+    return app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   */
+  private void setSetRuntimePersistentRepairEnabled(app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 154;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   */
+  private void mergeSetRuntimePersistentRepairEnabled(app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest value) {
+    value.getClass();
+  if (operationCase_ == 154 &&
+        operation_ != app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest.newBuilder((app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 154;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   */
+  private void clearSetRuntimePersistentRepairEnabled() {
+    if (operationCase_ == 154) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_PROFILE_REPAIR_INPUTS_FIELD_NUMBER = 155;
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadProfileRepairInputs() {
+    return operationCase_ == 155;
+  }
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadProfileRepairInputsRequest getReadProfileRepairInputs() {
+    if (operationCase_ == 155) {
+       return (app.netpilot.contract.v1.ReadProfileRepairInputsRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadProfileRepairInputsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   */
+  private void setReadProfileRepairInputs(app.netpilot.contract.v1.ReadProfileRepairInputsRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 155;
+  }
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   */
+  private void mergeReadProfileRepairInputs(app.netpilot.contract.v1.ReadProfileRepairInputsRequest value) {
+    value.getClass();
+  if (operationCase_ == 155 &&
+        operation_ != app.netpilot.contract.v1.ReadProfileRepairInputsRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadProfileRepairInputsRequest.newBuilder((app.netpilot.contract.v1.ReadProfileRepairInputsRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 155;
+  }
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   */
+  private void clearReadProfileRepairInputs() {
+    if (operationCase_ == 155) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int DELETE_PROFILE_REPAIR_INPUT_FIELD_NUMBER = 156;
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   */
+  @java.lang.Override
+  public boolean hasDeleteProfileRepairInput() {
+    return operationCase_ == 156;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.DeleteProfileRepairInputRequest getDeleteProfileRepairInput() {
+    if (operationCase_ == 156) {
+       return (app.netpilot.contract.v1.DeleteProfileRepairInputRequest) operation_;
+    }
+    return app.netpilot.contract.v1.DeleteProfileRepairInputRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   */
+  private void setDeleteProfileRepairInput(app.netpilot.contract.v1.DeleteProfileRepairInputRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 156;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   */
+  private void mergeDeleteProfileRepairInput(app.netpilot.contract.v1.DeleteProfileRepairInputRequest value) {
+    value.getClass();
+  if (operationCase_ == 156 &&
+        operation_ != app.netpilot.contract.v1.DeleteProfileRepairInputRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.DeleteProfileRepairInputRequest.newBuilder((app.netpilot.contract.v1.DeleteProfileRepairInputRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 156;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   */
+  private void clearDeleteProfileRepairInput() {
+    if (operationCase_ == 156) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_ENHANCEMENT_GRANT_CHOICES_FIELD_NUMBER = 157;
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadEnhancementGrantChoices() {
+    return operationCase_ == 157;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest getReadEnhancementGrantChoices() {
+    if (operationCase_ == 157) {
+       return (app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   */
+  private void setReadEnhancementGrantChoices(app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 157;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   */
+  private void mergeReadEnhancementGrantChoices(app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest value) {
+    value.getClass();
+  if (operationCase_ == 157 &&
+        operation_ != app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest.newBuilder((app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 157;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   */
+  private void clearReadEnhancementGrantChoices() {
+    if (operationCase_ == 157) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int PREVIEW_ENHANCEMENT_GRANT_FIELD_NUMBER = 158;
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   */
+  @java.lang.Override
+  public boolean hasPreviewEnhancementGrant() {
+    return operationCase_ == 158;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.PreviewEnhancementGrantRequest getPreviewEnhancementGrant() {
+    if (operationCase_ == 158) {
+       return (app.netpilot.contract.v1.PreviewEnhancementGrantRequest) operation_;
+    }
+    return app.netpilot.contract.v1.PreviewEnhancementGrantRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   */
+  private void setPreviewEnhancementGrant(app.netpilot.contract.v1.PreviewEnhancementGrantRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 158;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   */
+  private void mergePreviewEnhancementGrant(app.netpilot.contract.v1.PreviewEnhancementGrantRequest value) {
+    value.getClass();
+  if (operationCase_ == 158 &&
+        operation_ != app.netpilot.contract.v1.PreviewEnhancementGrantRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.PreviewEnhancementGrantRequest.newBuilder((app.netpilot.contract.v1.PreviewEnhancementGrantRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 158;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   */
+  private void clearPreviewEnhancementGrant() {
+    if (operationCase_ == 158) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int CONFIRM_ENHANCEMENT_GRANT_FIELD_NUMBER = 159;
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   */
+  @java.lang.Override
+  public boolean hasConfirmEnhancementGrant() {
+    return operationCase_ == 159;
+  }
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ConfirmEnhancementGrantRequest getConfirmEnhancementGrant() {
+    if (operationCase_ == 159) {
+       return (app.netpilot.contract.v1.ConfirmEnhancementGrantRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ConfirmEnhancementGrantRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   */
+  private void setConfirmEnhancementGrant(app.netpilot.contract.v1.ConfirmEnhancementGrantRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 159;
+  }
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   */
+  private void mergeConfirmEnhancementGrant(app.netpilot.contract.v1.ConfirmEnhancementGrantRequest value) {
+    value.getClass();
+  if (operationCase_ == 159 &&
+        operation_ != app.netpilot.contract.v1.ConfirmEnhancementGrantRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ConfirmEnhancementGrantRequest.newBuilder((app.netpilot.contract.v1.ConfirmEnhancementGrantRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 159;
+  }
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   */
+  private void clearConfirmEnhancementGrant() {
+    if (operationCase_ == 159) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int REVOKE_ENHANCEMENT_GRANT_FIELD_NUMBER = 160;
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   */
+  @java.lang.Override
+  public boolean hasRevokeEnhancementGrant() {
+    return operationCase_ == 160;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RevokeEnhancementGrantRequest getRevokeEnhancementGrant() {
+    if (operationCase_ == 160) {
+       return (app.netpilot.contract.v1.RevokeEnhancementGrantRequest) operation_;
+    }
+    return app.netpilot.contract.v1.RevokeEnhancementGrantRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   */
+  private void setRevokeEnhancementGrant(app.netpilot.contract.v1.RevokeEnhancementGrantRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 160;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   */
+  private void mergeRevokeEnhancementGrant(app.netpilot.contract.v1.RevokeEnhancementGrantRequest value) {
+    value.getClass();
+  if (operationCase_ == 160 &&
+        operation_ != app.netpilot.contract.v1.RevokeEnhancementGrantRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.RevokeEnhancementGrantRequest.newBuilder((app.netpilot.contract.v1.RevokeEnhancementGrantRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 160;
+  }
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   */
+  private void clearRevokeEnhancementGrant() {
+    if (operationCase_ == 160) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_ENHANCEMENT_GRANTS_FIELD_NUMBER = 161;
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadEnhancementGrants() {
+    return operationCase_ == 161;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadEnhancementGrantsRequest getReadEnhancementGrants() {
+    if (operationCase_ == 161) {
+       return (app.netpilot.contract.v1.ReadEnhancementGrantsRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadEnhancementGrantsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   */
+  private void setReadEnhancementGrants(app.netpilot.contract.v1.ReadEnhancementGrantsRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 161;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   */
+  private void mergeReadEnhancementGrants(app.netpilot.contract.v1.ReadEnhancementGrantsRequest value) {
+    value.getClass();
+  if (operationCase_ == 161 &&
+        operation_ != app.netpilot.contract.v1.ReadEnhancementGrantsRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadEnhancementGrantsRequest.newBuilder((app.netpilot.contract.v1.ReadEnhancementGrantsRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 161;
+  }
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   */
+  private void clearReadEnhancementGrants() {
+    if (operationCase_ == 161) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RUNTIME_ENHANCEMENT_TARGET_CACHE_FIELD_NUMBER = 162;
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuntimeEnhancementTargetCache() {
+    return operationCase_ == 162;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest getReadRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 162) {
+       return (app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   */
+  private void setReadRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 162;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   */
+  private void mergeReadRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  if (operationCase_ == 162 &&
+        operation_ != app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest.newBuilder((app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 162;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   */
+  private void clearReadRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 162) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE_FIELD_NUMBER = 163;
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   */
+  @java.lang.Override
+  public boolean hasClearRuntimeEnhancementTargetCache() {
+    return operationCase_ == 163;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest getClearRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 163) {
+       return (app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   */
+  private void setClearRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 163;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   */
+  private void mergeClearRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  if (operationCase_ == 163 &&
+        operation_ != app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.newBuilder((app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 163;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   */
+  private void clearClearRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 163) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE_FIELD_NUMBER = 164;
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   */
+  @java.lang.Override
+  public boolean hasRestoreRuntimeEnhancementTargetCache() {
+    return operationCase_ == 164;
+  }
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest getRestoreRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 164) {
+       return (app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest) operation_;
+    }
+    return app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   */
+  private void setRestoreRuntimeEnhancementTargetCache(app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 164;
+  }
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   */
+  private void mergeRestoreRuntimeEnhancementTargetCache(app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest value) {
+    value.getClass();
+  if (operationCase_ == 164 &&
+        operation_ != app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.newBuilder((app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 164;
+  }
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   */
+  private void clearRestoreRuntimeEnhancementTargetCache() {
+    if (operationCase_ == 164) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int SET_RUNTIME_TARGET_TRANSFER_PAUSED_FIELD_NUMBER = 165;
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   */
+  @java.lang.Override
+  public boolean hasSetRuntimeTargetTransferPaused() {
+    return operationCase_ == 165;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest getSetRuntimeTargetTransferPaused() {
+    if (operationCase_ == 165) {
+       return (app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest) operation_;
+    }
+    return app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   */
+  private void setSetRuntimeTargetTransferPaused(app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 165;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   */
+  private void mergeSetRuntimeTargetTransferPaused(app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest value) {
+    value.getClass();
+  if (operationCase_ == 165 &&
+        operation_ != app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.newBuilder((app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 165;
+  }
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   */
+  private void clearSetRuntimeTargetTransferPaused() {
+    if (operationCase_ == 165) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int RECOVER_RUNTIME_DNS_FIELD_NUMBER = 225;
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   */
+  @java.lang.Override
+  public boolean hasRecoverRuntimeDns() {
+    return operationCase_ == 225;
+  }
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RecoverRuntimeDNSRequest getRecoverRuntimeDns() {
+    if (operationCase_ == 225) {
+       return (app.netpilot.contract.v1.RecoverRuntimeDNSRequest) operation_;
+    }
+    return app.netpilot.contract.v1.RecoverRuntimeDNSRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   */
+  private void setRecoverRuntimeDns(app.netpilot.contract.v1.RecoverRuntimeDNSRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 225;
+  }
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   */
+  private void mergeRecoverRuntimeDns(app.netpilot.contract.v1.RecoverRuntimeDNSRequest value) {
+    value.getClass();
+  if (operationCase_ == 225 &&
+        operation_ != app.netpilot.contract.v1.RecoverRuntimeDNSRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.RecoverRuntimeDNSRequest.newBuilder((app.netpilot.contract.v1.RecoverRuntimeDNSRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 225;
+  }
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   */
+  private void clearRecoverRuntimeDns() {
+    if (operationCase_ == 225) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int VERIFY_RUNTIME_TARGET_FIELD_NUMBER = 226;
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   */
+  @java.lang.Override
+  public boolean hasVerifyRuntimeTarget() {
+    return operationCase_ == 226;
+  }
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.VerifyRuntimeTargetRequest getVerifyRuntimeTarget() {
+    if (operationCase_ == 226) {
+       return (app.netpilot.contract.v1.VerifyRuntimeTargetRequest) operation_;
+    }
+    return app.netpilot.contract.v1.VerifyRuntimeTargetRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   */
+  private void setVerifyRuntimeTarget(app.netpilot.contract.v1.VerifyRuntimeTargetRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 226;
+  }
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   */
+  private void mergeVerifyRuntimeTarget(app.netpilot.contract.v1.VerifyRuntimeTargetRequest value) {
+    value.getClass();
+  if (operationCase_ == 226 &&
+        operation_ != app.netpilot.contract.v1.VerifyRuntimeTargetRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.VerifyRuntimeTargetRequest.newBuilder((app.netpilot.contract.v1.VerifyRuntimeTargetRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 226;
+  }
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   */
+  private void clearVerifyRuntimeTarget() {
+    if (operationCase_ == 226) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int TARGET_OPERATION_INTENT_FIELD_NUMBER = 227;
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   */
+  @java.lang.Override
+  public boolean hasTargetOperationIntent() {
+    return operationCase_ == 227;
+  }
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.TargetOperationIntentRequest getTargetOperationIntent() {
+    if (operationCase_ == 227) {
+       return (app.netpilot.contract.v1.TargetOperationIntentRequest) operation_;
+    }
+    return app.netpilot.contract.v1.TargetOperationIntentRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   */
+  private void setTargetOperationIntent(app.netpilot.contract.v1.TargetOperationIntentRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 227;
+  }
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   */
+  private void mergeTargetOperationIntent(app.netpilot.contract.v1.TargetOperationIntentRequest value) {
+    value.getClass();
+  if (operationCase_ == 227 &&
+        operation_ != app.netpilot.contract.v1.TargetOperationIntentRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.TargetOperationIntentRequest.newBuilder((app.netpilot.contract.v1.TargetOperationIntentRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 227;
+  }
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   */
+  private void clearTargetOperationIntent() {
+    if (operationCase_ == 227) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int CLEAR_RUNTIME_TARGET_EVIDENCE_FIELD_NUMBER = 143;
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   */
+  @java.lang.Override
+  public boolean hasClearRuntimeTargetEvidence() {
+    return operationCase_ == 143;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest getClearRuntimeTargetEvidence() {
+    if (operationCase_ == 143) {
+       return (app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   */
+  private void setClearRuntimeTargetEvidence(app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 143;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   */
+  private void mergeClearRuntimeTargetEvidence(app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest value) {
+    value.getClass();
+  if (operationCase_ == 143 &&
+        operation_ != app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest.newBuilder((app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 143;
+  }
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   */
+  private void clearClearRuntimeTargetEvidence() {
+    if (operationCase_ == 143) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int GET_PROFILE_LIFECYCLE_FIELD_NUMBER = 134;
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   */
+  @java.lang.Override
+  public boolean hasGetProfileLifecycle() {
+    return operationCase_ == 134;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.GetProfileLifecycleRequest getGetProfileLifecycle() {
+    if (operationCase_ == 134) {
+       return (app.netpilot.contract.v1.GetProfileLifecycleRequest) operation_;
+    }
+    return app.netpilot.contract.v1.GetProfileLifecycleRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   */
+  private void setGetProfileLifecycle(app.netpilot.contract.v1.GetProfileLifecycleRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 134;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   */
+  private void mergeGetProfileLifecycle(app.netpilot.contract.v1.GetProfileLifecycleRequest value) {
+    value.getClass();
+  if (operationCase_ == 134 &&
+        operation_ != app.netpilot.contract.v1.GetProfileLifecycleRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.GetProfileLifecycleRequest.newBuilder((app.netpilot.contract.v1.GetProfileLifecycleRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 134;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   */
+  private void clearGetProfileLifecycle() {
+    if (operationCase_ == 134) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int GET_PROFILE_REVISION_FIELD_NUMBER = 135;
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   */
+  @java.lang.Override
+  public boolean hasGetProfileRevision() {
+    return operationCase_ == 135;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.GetProfileRevisionRequest getGetProfileRevision() {
+    if (operationCase_ == 135) {
+       return (app.netpilot.contract.v1.GetProfileRevisionRequest) operation_;
+    }
+    return app.netpilot.contract.v1.GetProfileRevisionRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   */
+  private void setGetProfileRevision(app.netpilot.contract.v1.GetProfileRevisionRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 135;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   */
+  private void mergeGetProfileRevision(app.netpilot.contract.v1.GetProfileRevisionRequest value) {
+    value.getClass();
+  if (operationCase_ == 135 &&
+        operation_ != app.netpilot.contract.v1.GetProfileRevisionRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.GetProfileRevisionRequest.newBuilder((app.netpilot.contract.v1.GetProfileRevisionRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 135;
+  }
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   */
+  private void clearGetProfileRevision() {
+    if (operationCase_ == 135) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int PREVIEW_PROFILE_UPDATE_FIELD_NUMBER = 136;
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   */
+  @java.lang.Override
+  public boolean hasPreviewProfileUpdate() {
+    return operationCase_ == 136;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.PreviewProfileUpdateRequest getPreviewProfileUpdate() {
+    if (operationCase_ == 136) {
+       return (app.netpilot.contract.v1.PreviewProfileUpdateRequest) operation_;
+    }
+    return app.netpilot.contract.v1.PreviewProfileUpdateRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   */
+  private void setPreviewProfileUpdate(app.netpilot.contract.v1.PreviewProfileUpdateRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 136;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   */
+  private void mergePreviewProfileUpdate(app.netpilot.contract.v1.PreviewProfileUpdateRequest value) {
+    value.getClass();
+  if (operationCase_ == 136 &&
+        operation_ != app.netpilot.contract.v1.PreviewProfileUpdateRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.PreviewProfileUpdateRequest.newBuilder((app.netpilot.contract.v1.PreviewProfileUpdateRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 136;
+  }
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   */
+  private void clearPreviewProfileUpdate() {
+    if (operationCase_ == 136) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int APPLY_PROFILE_UPDATE_FIELD_NUMBER = 137;
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   */
+  @java.lang.Override
+  public boolean hasApplyProfileUpdate() {
+    return operationCase_ == 137;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ApplyProfileUpdateRequest getApplyProfileUpdate() {
+    if (operationCase_ == 137) {
+       return (app.netpilot.contract.v1.ApplyProfileUpdateRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ApplyProfileUpdateRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   */
+  private void setApplyProfileUpdate(app.netpilot.contract.v1.ApplyProfileUpdateRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 137;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   */
+  private void mergeApplyProfileUpdate(app.netpilot.contract.v1.ApplyProfileUpdateRequest value) {
+    value.getClass();
+  if (operationCase_ == 137 &&
+        operation_ != app.netpilot.contract.v1.ApplyProfileUpdateRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ApplyProfileUpdateRequest.newBuilder((app.netpilot.contract.v1.ApplyProfileUpdateRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 137;
+  }
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   */
+  private void clearApplyProfileUpdate() {
+    if (operationCase_ == 137) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int UPDATE_PROFILE_SUBSCRIPTION_FIELD_NUMBER = 138;
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   */
+  @java.lang.Override
+  public boolean hasUpdateProfileSubscription() {
+    return operationCase_ == 138;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.UpdateProfileSubscriptionRequest getUpdateProfileSubscription() {
+    if (operationCase_ == 138) {
+       return (app.netpilot.contract.v1.UpdateProfileSubscriptionRequest) operation_;
+    }
+    return app.netpilot.contract.v1.UpdateProfileSubscriptionRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   */
+  private void setUpdateProfileSubscription(app.netpilot.contract.v1.UpdateProfileSubscriptionRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 138;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   */
+  private void mergeUpdateProfileSubscription(app.netpilot.contract.v1.UpdateProfileSubscriptionRequest value) {
+    value.getClass();
+  if (operationCase_ == 138 &&
+        operation_ != app.netpilot.contract.v1.UpdateProfileSubscriptionRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.UpdateProfileSubscriptionRequest.newBuilder((app.netpilot.contract.v1.UpdateProfileSubscriptionRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 138;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   */
+  private void clearUpdateProfileSubscription() {
+    if (operationCase_ == 138) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int GET_APP_VPN_SCOPE_FIELD_NUMBER = 139;
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   */
+  @java.lang.Override
+  public boolean hasGetAppVpnScope() {
+    return operationCase_ == 139;
+  }
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.GetAppVpnScopeRequest getGetAppVpnScope() {
+    if (operationCase_ == 139) {
+       return (app.netpilot.contract.v1.GetAppVpnScopeRequest) operation_;
+    }
+    return app.netpilot.contract.v1.GetAppVpnScopeRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   */
+  private void setGetAppVpnScope(app.netpilot.contract.v1.GetAppVpnScopeRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 139;
+  }
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   */
+  private void mergeGetAppVpnScope(app.netpilot.contract.v1.GetAppVpnScopeRequest value) {
+    value.getClass();
+  if (operationCase_ == 139 &&
+        operation_ != app.netpilot.contract.v1.GetAppVpnScopeRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.GetAppVpnScopeRequest.newBuilder((app.netpilot.contract.v1.GetAppVpnScopeRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 139;
+  }
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   */
+  private void clearGetAppVpnScope() {
+    if (operationCase_ == 139) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int UPDATE_APP_VPN_SCOPE_FIELD_NUMBER = 140;
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   */
+  @java.lang.Override
+  public boolean hasUpdateAppVpnScope() {
+    return operationCase_ == 140;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.UpdateAppVpnScopeRequest getUpdateAppVpnScope() {
+    if (operationCase_ == 140) {
+       return (app.netpilot.contract.v1.UpdateAppVpnScopeRequest) operation_;
+    }
+    return app.netpilot.contract.v1.UpdateAppVpnScopeRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   */
+  private void setUpdateAppVpnScope(app.netpilot.contract.v1.UpdateAppVpnScopeRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 140;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   */
+  private void mergeUpdateAppVpnScope(app.netpilot.contract.v1.UpdateAppVpnScopeRequest value) {
+    value.getClass();
+  if (operationCase_ == 140 &&
+        operation_ != app.netpilot.contract.v1.UpdateAppVpnScopeRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.UpdateAppVpnScopeRequest.newBuilder((app.netpilot.contract.v1.UpdateAppVpnScopeRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 140;
+  }
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   */
+  private void clearUpdateAppVpnScope() {
+    if (operationCase_ == 140) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
   public static final int REPORT_UI_HEARTBEAT_FIELD_NUMBER = 200;
   /**
    * <code>.netpilot.v1.ReportUiHeartbeatRequest report_ui_heartbeat = 200;</code>
@@ -2855,6 +4687,306 @@ public  final class ExecuteRequest extends
    */
   private void clearGetHostSnapshot() {
     if (operationCase_ == 219) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int LIST_INSTALLED_APPS_FIELD_NUMBER = 220;
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   */
+  @java.lang.Override
+  public boolean hasListInstalledApps() {
+    return operationCase_ == 220;
+  }
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ListInstalledAppsRequest getListInstalledApps() {
+    if (operationCase_ == 220) {
+       return (app.netpilot.contract.v1.ListInstalledAppsRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ListInstalledAppsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   */
+  private void setListInstalledApps(app.netpilot.contract.v1.ListInstalledAppsRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 220;
+  }
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   */
+  private void mergeListInstalledApps(app.netpilot.contract.v1.ListInstalledAppsRequest value) {
+    value.getClass();
+  if (operationCase_ == 220 &&
+        operation_ != app.netpilot.contract.v1.ListInstalledAppsRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ListInstalledAppsRequest.newBuilder((app.netpilot.contract.v1.ListInstalledAppsRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 220;
+  }
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   */
+  private void clearListInstalledApps() {
+    if (operationCase_ == 220) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int READ_RULE_DRAFT_FIELD_NUMBER = 221;
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadRuleDraft() {
+    return operationCase_ == 221;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadRuleDraftRequest getReadRuleDraft() {
+    if (operationCase_ == 221) {
+       return (app.netpilot.contract.v1.ReadRuleDraftRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ReadRuleDraftRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   */
+  private void setReadRuleDraft(app.netpilot.contract.v1.ReadRuleDraftRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 221;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   */
+  private void mergeReadRuleDraft(app.netpilot.contract.v1.ReadRuleDraftRequest value) {
+    value.getClass();
+  if (operationCase_ == 221 &&
+        operation_ != app.netpilot.contract.v1.ReadRuleDraftRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ReadRuleDraftRequest.newBuilder((app.netpilot.contract.v1.ReadRuleDraftRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 221;
+  }
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   */
+  private void clearReadRuleDraft() {
+    if (operationCase_ == 221) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int WRITE_RULE_DRAFT_FIELD_NUMBER = 222;
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   */
+  @java.lang.Override
+  public boolean hasWriteRuleDraft() {
+    return operationCase_ == 222;
+  }
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.WriteRuleDraftRequest getWriteRuleDraft() {
+    if (operationCase_ == 222) {
+       return (app.netpilot.contract.v1.WriteRuleDraftRequest) operation_;
+    }
+    return app.netpilot.contract.v1.WriteRuleDraftRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   */
+  private void setWriteRuleDraft(app.netpilot.contract.v1.WriteRuleDraftRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 222;
+  }
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   */
+  private void mergeWriteRuleDraft(app.netpilot.contract.v1.WriteRuleDraftRequest value) {
+    value.getClass();
+  if (operationCase_ == 222 &&
+        operation_ != app.netpilot.contract.v1.WriteRuleDraftRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.WriteRuleDraftRequest.newBuilder((app.netpilot.contract.v1.WriteRuleDraftRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 222;
+  }
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   */
+  private void clearWriteRuleDraft() {
+    if (operationCase_ == 222) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int DELETE_RULE_DRAFT_FIELD_NUMBER = 223;
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   */
+  @java.lang.Override
+  public boolean hasDeleteRuleDraft() {
+    return operationCase_ == 223;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.DeleteRuleDraftRequest getDeleteRuleDraft() {
+    if (operationCase_ == 223) {
+       return (app.netpilot.contract.v1.DeleteRuleDraftRequest) operation_;
+    }
+    return app.netpilot.contract.v1.DeleteRuleDraftRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   */
+  private void setDeleteRuleDraft(app.netpilot.contract.v1.DeleteRuleDraftRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 223;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   */
+  private void mergeDeleteRuleDraft(app.netpilot.contract.v1.DeleteRuleDraftRequest value) {
+    value.getClass();
+  if (operationCase_ == 223 &&
+        operation_ != app.netpilot.contract.v1.DeleteRuleDraftRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.DeleteRuleDraftRequest.newBuilder((app.netpilot.contract.v1.DeleteRuleDraftRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 223;
+  }
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   */
+  private void clearDeleteRuleDraft() {
+    if (operationCase_ == 223) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int FETCH_PROFILE_SUBSCRIPTION_FIELD_NUMBER = 224;
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   */
+  @java.lang.Override
+  public boolean hasFetchProfileSubscription() {
+    return operationCase_ == 224;
+  }
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.FetchProfileSubscriptionRequest getFetchProfileSubscription() {
+    if (operationCase_ == 224) {
+       return (app.netpilot.contract.v1.FetchProfileSubscriptionRequest) operation_;
+    }
+    return app.netpilot.contract.v1.FetchProfileSubscriptionRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   */
+  private void setFetchProfileSubscription(app.netpilot.contract.v1.FetchProfileSubscriptionRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 224;
+  }
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   */
+  private void mergeFetchProfileSubscription(app.netpilot.contract.v1.FetchProfileSubscriptionRequest value) {
+    value.getClass();
+  if (operationCase_ == 224 &&
+        operation_ != app.netpilot.contract.v1.FetchProfileSubscriptionRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.FetchProfileSubscriptionRequest.newBuilder((app.netpilot.contract.v1.FetchProfileSubscriptionRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 224;
+  }
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   */
+  private void clearFetchProfileSubscription() {
+    if (operationCase_ == 224) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int PROFILE_SUBSCRIPTION_CHECK_SETTINGS_FIELD_NUMBER = 228;
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   */
+  @java.lang.Override
+  public boolean hasProfileSubscriptionCheckSettings() {
+    return operationCase_ == 228;
+  }
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest getProfileSubscriptionCheckSettings() {
+    if (operationCase_ == 228) {
+       return (app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest) operation_;
+    }
+    return app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   */
+  private void setProfileSubscriptionCheckSettings(app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 228;
+  }
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   */
+  private void mergeProfileSubscriptionCheckSettings(app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest value) {
+    value.getClass();
+  if (operationCase_ == 228 &&
+        operation_ != app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.newBuilder((app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 228;
+  }
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   */
+  private void clearProfileSubscriptionCheckSettings() {
+    if (operationCase_ == 228) {
       operationCase_ = 0;
       operation_ = null;
     }
@@ -4600,6 +6732,1686 @@ public  final class ExecuteRequest extends
     }
 
     /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    @java.lang.Override
+    public boolean hasReportRuntimeTargetEvidence() {
+      return instance.hasReportRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest getReportRuntimeTargetEvidence() {
+      return instance.getReportRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    public Builder setReportRuntimeTargetEvidence(app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.setReportRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    public Builder setReportRuntimeTargetEvidence(
+        app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReportRuntimeTargetEvidence(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    public Builder mergeReportRuntimeTargetEvidence(app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.mergeReportRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+     */
+    public Builder clearReportRuntimeTargetEvidence() {
+      copyOnWrite();
+      instance.clearReportRuntimeTargetEvidence();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuntimeTargetEvidence() {
+      return instance.hasReadRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest getReadRuntimeTargetEvidence() {
+      return instance.getReadRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    public Builder setReadRuntimeTargetEvidence(app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.setReadRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    public Builder setReadRuntimeTargetEvidence(
+        app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuntimeTargetEvidence(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    public Builder mergeReadRuntimeTargetEvidence(app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+     */
+    public Builder clearReadRuntimeTargetEvidence() {
+      copyOnWrite();
+      instance.clearReadRuntimeTargetEvidence();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    @java.lang.Override
+    public boolean hasReportRuntimeDnsEvidence() {
+      return instance.hasReportRuntimeDnsEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest getReportRuntimeDnsEvidence() {
+      return instance.getReportRuntimeDnsEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    public Builder setReportRuntimeDnsEvidence(app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest value) {
+      copyOnWrite();
+      instance.setReportRuntimeDnsEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    public Builder setReportRuntimeDnsEvidence(
+        app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReportRuntimeDnsEvidence(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    public Builder mergeReportRuntimeDnsEvidence(app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest value) {
+      copyOnWrite();
+      instance.mergeReportRuntimeDnsEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+     */
+    public Builder clearReportRuntimeDnsEvidence() {
+      copyOnWrite();
+      instance.clearReportRuntimeDnsEvidence();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuntimeDnsEvidence() {
+      return instance.hasReadRuntimeDnsEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest getReadRuntimeDnsEvidence() {
+      return instance.getReadRuntimeDnsEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    public Builder setReadRuntimeDnsEvidence(app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest value) {
+      copyOnWrite();
+      instance.setReadRuntimeDnsEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    public Builder setReadRuntimeDnsEvidence(
+        app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuntimeDnsEvidence(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    public Builder mergeReadRuntimeDnsEvidence(app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuntimeDnsEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+     */
+    public Builder clearReadRuntimeDnsEvidence() {
+      copyOnWrite();
+      instance.clearReadRuntimeDnsEvidence();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuntimeTemporaryTargetRoute() {
+      return instance.hasReadRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest getReadRuntimeTemporaryTargetRoute() {
+      return instance.getReadRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    public Builder setReadRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.setReadRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    public Builder setReadRuntimeTemporaryTargetRoute(
+        app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuntimeTemporaryTargetRoute(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    public Builder mergeReadRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+     */
+    public Builder clearReadRuntimeTemporaryTargetRoute() {
+      copyOnWrite();
+      instance.clearReadRuntimeTemporaryTargetRoute();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    @java.lang.Override
+    public boolean hasPreviewRuntimeTemporaryTargetRoute() {
+      return instance.hasPreviewRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest getPreviewRuntimeTemporaryTargetRoute() {
+      return instance.getPreviewRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    public Builder setPreviewRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.setPreviewRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    public Builder setPreviewRuntimeTemporaryTargetRoute(
+        app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPreviewRuntimeTemporaryTargetRoute(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    public Builder mergePreviewRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.mergePreviewRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+     */
+    public Builder clearPreviewRuntimeTemporaryTargetRoute() {
+      copyOnWrite();
+      instance.clearPreviewRuntimeTemporaryTargetRoute();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    @java.lang.Override
+    public boolean hasApplyRuntimeTemporaryTargetRoute() {
+      return instance.hasApplyRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest getApplyRuntimeTemporaryTargetRoute() {
+      return instance.getApplyRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    public Builder setApplyRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.setApplyRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    public Builder setApplyRuntimeTemporaryTargetRoute(
+        app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setApplyRuntimeTemporaryTargetRoute(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    public Builder mergeApplyRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.mergeApplyRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+     */
+    public Builder clearApplyRuntimeTemporaryTargetRoute() {
+      copyOnWrite();
+      instance.clearApplyRuntimeTemporaryTargetRoute();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    @java.lang.Override
+    public boolean hasRevokeRuntimeTemporaryTargetRoute() {
+      return instance.hasRevokeRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest getRevokeRuntimeTemporaryTargetRoute() {
+      return instance.getRevokeRuntimeTemporaryTargetRoute();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    public Builder setRevokeRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.setRevokeRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    public Builder setRevokeRuntimeTemporaryTargetRoute(
+        app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRevokeRuntimeTemporaryTargetRoute(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    public Builder mergeRevokeRuntimeTemporaryTargetRoute(app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest value) {
+      copyOnWrite();
+      instance.mergeRevokeRuntimeTemporaryTargetRoute(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+     */
+    public Builder clearRevokeRuntimeTemporaryTargetRoute() {
+      copyOnWrite();
+      instance.clearRevokeRuntimeTemporaryTargetRoute();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuntimePersistentRepairs() {
+      return instance.hasReadRuntimePersistentRepairs();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest getReadRuntimePersistentRepairs() {
+      return instance.getReadRuntimePersistentRepairs();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    public Builder setReadRuntimePersistentRepairs(app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest value) {
+      copyOnWrite();
+      instance.setReadRuntimePersistentRepairs(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    public Builder setReadRuntimePersistentRepairs(
+        app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuntimePersistentRepairs(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    public Builder mergeReadRuntimePersistentRepairs(app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuntimePersistentRepairs(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+     */
+    public Builder clearReadRuntimePersistentRepairs() {
+      copyOnWrite();
+      instance.clearReadRuntimePersistentRepairs();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    @java.lang.Override
+    public boolean hasPreviewRuntimePersistentRepair() {
+      return instance.hasPreviewRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest getPreviewRuntimePersistentRepair() {
+      return instance.getPreviewRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    public Builder setPreviewRuntimePersistentRepair(app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.setPreviewRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    public Builder setPreviewRuntimePersistentRepair(
+        app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPreviewRuntimePersistentRepair(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    public Builder mergePreviewRuntimePersistentRepair(app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.mergePreviewRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+     */
+    public Builder clearPreviewRuntimePersistentRepair() {
+      copyOnWrite();
+      instance.clearPreviewRuntimePersistentRepair();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    @java.lang.Override
+    public boolean hasApplyRuntimePersistentRepair() {
+      return instance.hasApplyRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest getApplyRuntimePersistentRepair() {
+      return instance.getApplyRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    public Builder setApplyRuntimePersistentRepair(app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.setApplyRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    public Builder setApplyRuntimePersistentRepair(
+        app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setApplyRuntimePersistentRepair(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    public Builder mergeApplyRuntimePersistentRepair(app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.mergeApplyRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+     */
+    public Builder clearApplyRuntimePersistentRepair() {
+      copyOnWrite();
+      instance.clearApplyRuntimePersistentRepair();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    @java.lang.Override
+    public boolean hasRevokeRuntimePersistentRepair() {
+      return instance.hasRevokeRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest getRevokeRuntimePersistentRepair() {
+      return instance.getRevokeRuntimePersistentRepair();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    public Builder setRevokeRuntimePersistentRepair(app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.setRevokeRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    public Builder setRevokeRuntimePersistentRepair(
+        app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRevokeRuntimePersistentRepair(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    public Builder mergeRevokeRuntimePersistentRepair(app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest value) {
+      copyOnWrite();
+      instance.mergeRevokeRuntimePersistentRepair(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+     */
+    public Builder clearRevokeRuntimePersistentRepair() {
+      copyOnWrite();
+      instance.clearRevokeRuntimePersistentRepair();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    @java.lang.Override
+    public boolean hasSetRuntimePersistentRepairEnabled() {
+      return instance.hasSetRuntimePersistentRepairEnabled();
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest getSetRuntimePersistentRepairEnabled() {
+      return instance.getSetRuntimePersistentRepairEnabled();
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    public Builder setSetRuntimePersistentRepairEnabled(app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest value) {
+      copyOnWrite();
+      instance.setSetRuntimePersistentRepairEnabled(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    public Builder setSetRuntimePersistentRepairEnabled(
+        app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetRuntimePersistentRepairEnabled(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    public Builder mergeSetRuntimePersistentRepairEnabled(app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest value) {
+      copyOnWrite();
+      instance.mergeSetRuntimePersistentRepairEnabled(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+     */
+    public Builder clearSetRuntimePersistentRepairEnabled() {
+      copyOnWrite();
+      instance.clearSetRuntimePersistentRepairEnabled();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadProfileRepairInputs() {
+      return instance.hasReadProfileRepairInputs();
+    }
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadProfileRepairInputsRequest getReadProfileRepairInputs() {
+      return instance.getReadProfileRepairInputs();
+    }
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    public Builder setReadProfileRepairInputs(app.netpilot.contract.v1.ReadProfileRepairInputsRequest value) {
+      copyOnWrite();
+      instance.setReadProfileRepairInputs(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    public Builder setReadProfileRepairInputs(
+        app.netpilot.contract.v1.ReadProfileRepairInputsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadProfileRepairInputs(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    public Builder mergeReadProfileRepairInputs(app.netpilot.contract.v1.ReadProfileRepairInputsRequest value) {
+      copyOnWrite();
+      instance.mergeReadProfileRepairInputs(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+     */
+    public Builder clearReadProfileRepairInputs() {
+      copyOnWrite();
+      instance.clearReadProfileRepairInputs();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    @java.lang.Override
+    public boolean hasDeleteProfileRepairInput() {
+      return instance.hasDeleteProfileRepairInput();
+    }
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.DeleteProfileRepairInputRequest getDeleteProfileRepairInput() {
+      return instance.getDeleteProfileRepairInput();
+    }
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    public Builder setDeleteProfileRepairInput(app.netpilot.contract.v1.DeleteProfileRepairInputRequest value) {
+      copyOnWrite();
+      instance.setDeleteProfileRepairInput(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    public Builder setDeleteProfileRepairInput(
+        app.netpilot.contract.v1.DeleteProfileRepairInputRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDeleteProfileRepairInput(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    public Builder mergeDeleteProfileRepairInput(app.netpilot.contract.v1.DeleteProfileRepairInputRequest value) {
+      copyOnWrite();
+      instance.mergeDeleteProfileRepairInput(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+     */
+    public Builder clearDeleteProfileRepairInput() {
+      copyOnWrite();
+      instance.clearDeleteProfileRepairInput();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadEnhancementGrantChoices() {
+      return instance.hasReadEnhancementGrantChoices();
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest getReadEnhancementGrantChoices() {
+      return instance.getReadEnhancementGrantChoices();
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    public Builder setReadEnhancementGrantChoices(app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest value) {
+      copyOnWrite();
+      instance.setReadEnhancementGrantChoices(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    public Builder setReadEnhancementGrantChoices(
+        app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadEnhancementGrantChoices(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    public Builder mergeReadEnhancementGrantChoices(app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest value) {
+      copyOnWrite();
+      instance.mergeReadEnhancementGrantChoices(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+     */
+    public Builder clearReadEnhancementGrantChoices() {
+      copyOnWrite();
+      instance.clearReadEnhancementGrantChoices();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    @java.lang.Override
+    public boolean hasPreviewEnhancementGrant() {
+      return instance.hasPreviewEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.PreviewEnhancementGrantRequest getPreviewEnhancementGrant() {
+      return instance.getPreviewEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    public Builder setPreviewEnhancementGrant(app.netpilot.contract.v1.PreviewEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.setPreviewEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    public Builder setPreviewEnhancementGrant(
+        app.netpilot.contract.v1.PreviewEnhancementGrantRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPreviewEnhancementGrant(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    public Builder mergePreviewEnhancementGrant(app.netpilot.contract.v1.PreviewEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.mergePreviewEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+     */
+    public Builder clearPreviewEnhancementGrant() {
+      copyOnWrite();
+      instance.clearPreviewEnhancementGrant();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    @java.lang.Override
+    public boolean hasConfirmEnhancementGrant() {
+      return instance.hasConfirmEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ConfirmEnhancementGrantRequest getConfirmEnhancementGrant() {
+      return instance.getConfirmEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    public Builder setConfirmEnhancementGrant(app.netpilot.contract.v1.ConfirmEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.setConfirmEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    public Builder setConfirmEnhancementGrant(
+        app.netpilot.contract.v1.ConfirmEnhancementGrantRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setConfirmEnhancementGrant(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    public Builder mergeConfirmEnhancementGrant(app.netpilot.contract.v1.ConfirmEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.mergeConfirmEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+     */
+    public Builder clearConfirmEnhancementGrant() {
+      copyOnWrite();
+      instance.clearConfirmEnhancementGrant();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    @java.lang.Override
+    public boolean hasRevokeEnhancementGrant() {
+      return instance.hasRevokeEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RevokeEnhancementGrantRequest getRevokeEnhancementGrant() {
+      return instance.getRevokeEnhancementGrant();
+    }
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    public Builder setRevokeEnhancementGrant(app.netpilot.contract.v1.RevokeEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.setRevokeEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    public Builder setRevokeEnhancementGrant(
+        app.netpilot.contract.v1.RevokeEnhancementGrantRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRevokeEnhancementGrant(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    public Builder mergeRevokeEnhancementGrant(app.netpilot.contract.v1.RevokeEnhancementGrantRequest value) {
+      copyOnWrite();
+      instance.mergeRevokeEnhancementGrant(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+     */
+    public Builder clearRevokeEnhancementGrant() {
+      copyOnWrite();
+      instance.clearRevokeEnhancementGrant();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadEnhancementGrants() {
+      return instance.hasReadEnhancementGrants();
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadEnhancementGrantsRequest getReadEnhancementGrants() {
+      return instance.getReadEnhancementGrants();
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    public Builder setReadEnhancementGrants(app.netpilot.contract.v1.ReadEnhancementGrantsRequest value) {
+      copyOnWrite();
+      instance.setReadEnhancementGrants(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    public Builder setReadEnhancementGrants(
+        app.netpilot.contract.v1.ReadEnhancementGrantsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadEnhancementGrants(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    public Builder mergeReadEnhancementGrants(app.netpilot.contract.v1.ReadEnhancementGrantsRequest value) {
+      copyOnWrite();
+      instance.mergeReadEnhancementGrants(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+     */
+    public Builder clearReadEnhancementGrants() {
+      copyOnWrite();
+      instance.clearReadEnhancementGrants();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuntimeEnhancementTargetCache() {
+      return instance.hasReadRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest getReadRuntimeEnhancementTargetCache() {
+      return instance.getReadRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    public Builder setReadRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.setReadRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    public Builder setReadRuntimeEnhancementTargetCache(
+        app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuntimeEnhancementTargetCache(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    public Builder mergeReadRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+     */
+    public Builder clearReadRuntimeEnhancementTargetCache() {
+      copyOnWrite();
+      instance.clearReadRuntimeEnhancementTargetCache();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    @java.lang.Override
+    public boolean hasClearRuntimeEnhancementTargetCache() {
+      return instance.hasClearRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest getClearRuntimeEnhancementTargetCache() {
+      return instance.getClearRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    public Builder setClearRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.setClearRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    public Builder setClearRuntimeEnhancementTargetCache(
+        app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClearRuntimeEnhancementTargetCache(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    public Builder mergeClearRuntimeEnhancementTargetCache(app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.mergeClearRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+     */
+    public Builder clearClearRuntimeEnhancementTargetCache() {
+      copyOnWrite();
+      instance.clearClearRuntimeEnhancementTargetCache();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    @java.lang.Override
+    public boolean hasRestoreRuntimeEnhancementTargetCache() {
+      return instance.hasRestoreRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest getRestoreRuntimeEnhancementTargetCache() {
+      return instance.getRestoreRuntimeEnhancementTargetCache();
+    }
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    public Builder setRestoreRuntimeEnhancementTargetCache(app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.setRestoreRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    public Builder setRestoreRuntimeEnhancementTargetCache(
+        app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRestoreRuntimeEnhancementTargetCache(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    public Builder mergeRestoreRuntimeEnhancementTargetCache(app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest value) {
+      copyOnWrite();
+      instance.mergeRestoreRuntimeEnhancementTargetCache(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+     */
+    public Builder clearRestoreRuntimeEnhancementTargetCache() {
+      copyOnWrite();
+      instance.clearRestoreRuntimeEnhancementTargetCache();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    @java.lang.Override
+    public boolean hasSetRuntimeTargetTransferPaused() {
+      return instance.hasSetRuntimeTargetTransferPaused();
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest getSetRuntimeTargetTransferPaused() {
+      return instance.getSetRuntimeTargetTransferPaused();
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    public Builder setSetRuntimeTargetTransferPaused(app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest value) {
+      copyOnWrite();
+      instance.setSetRuntimeTargetTransferPaused(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    public Builder setSetRuntimeTargetTransferPaused(
+        app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetRuntimeTargetTransferPaused(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    public Builder mergeSetRuntimeTargetTransferPaused(app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest value) {
+      copyOnWrite();
+      instance.mergeSetRuntimeTargetTransferPaused(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+     */
+    public Builder clearSetRuntimeTargetTransferPaused() {
+      copyOnWrite();
+      instance.clearSetRuntimeTargetTransferPaused();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    @java.lang.Override
+    public boolean hasRecoverRuntimeDns() {
+      return instance.hasRecoverRuntimeDns();
+    }
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RecoverRuntimeDNSRequest getRecoverRuntimeDns() {
+      return instance.getRecoverRuntimeDns();
+    }
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    public Builder setRecoverRuntimeDns(app.netpilot.contract.v1.RecoverRuntimeDNSRequest value) {
+      copyOnWrite();
+      instance.setRecoverRuntimeDns(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    public Builder setRecoverRuntimeDns(
+        app.netpilot.contract.v1.RecoverRuntimeDNSRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRecoverRuntimeDns(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    public Builder mergeRecoverRuntimeDns(app.netpilot.contract.v1.RecoverRuntimeDNSRequest value) {
+      copyOnWrite();
+      instance.mergeRecoverRuntimeDns(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+     */
+    public Builder clearRecoverRuntimeDns() {
+      copyOnWrite();
+      instance.clearRecoverRuntimeDns();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    @java.lang.Override
+    public boolean hasVerifyRuntimeTarget() {
+      return instance.hasVerifyRuntimeTarget();
+    }
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.VerifyRuntimeTargetRequest getVerifyRuntimeTarget() {
+      return instance.getVerifyRuntimeTarget();
+    }
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    public Builder setVerifyRuntimeTarget(app.netpilot.contract.v1.VerifyRuntimeTargetRequest value) {
+      copyOnWrite();
+      instance.setVerifyRuntimeTarget(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    public Builder setVerifyRuntimeTarget(
+        app.netpilot.contract.v1.VerifyRuntimeTargetRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setVerifyRuntimeTarget(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    public Builder mergeVerifyRuntimeTarget(app.netpilot.contract.v1.VerifyRuntimeTargetRequest value) {
+      copyOnWrite();
+      instance.mergeVerifyRuntimeTarget(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+     */
+    public Builder clearVerifyRuntimeTarget() {
+      copyOnWrite();
+      instance.clearVerifyRuntimeTarget();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    @java.lang.Override
+    public boolean hasTargetOperationIntent() {
+      return instance.hasTargetOperationIntent();
+    }
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.TargetOperationIntentRequest getTargetOperationIntent() {
+      return instance.getTargetOperationIntent();
+    }
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    public Builder setTargetOperationIntent(app.netpilot.contract.v1.TargetOperationIntentRequest value) {
+      copyOnWrite();
+      instance.setTargetOperationIntent(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    public Builder setTargetOperationIntent(
+        app.netpilot.contract.v1.TargetOperationIntentRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTargetOperationIntent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    public Builder mergeTargetOperationIntent(app.netpilot.contract.v1.TargetOperationIntentRequest value) {
+      copyOnWrite();
+      instance.mergeTargetOperationIntent(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+     */
+    public Builder clearTargetOperationIntent() {
+      copyOnWrite();
+      instance.clearTargetOperationIntent();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    @java.lang.Override
+    public boolean hasClearRuntimeTargetEvidence() {
+      return instance.hasClearRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest getClearRuntimeTargetEvidence() {
+      return instance.getClearRuntimeTargetEvidence();
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    public Builder setClearRuntimeTargetEvidence(app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.setClearRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    public Builder setClearRuntimeTargetEvidence(
+        app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClearRuntimeTargetEvidence(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    public Builder mergeClearRuntimeTargetEvidence(app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest value) {
+      copyOnWrite();
+      instance.mergeClearRuntimeTargetEvidence(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+     */
+    public Builder clearClearRuntimeTargetEvidence() {
+      copyOnWrite();
+      instance.clearClearRuntimeTargetEvidence();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    @java.lang.Override
+    public boolean hasGetProfileLifecycle() {
+      return instance.hasGetProfileLifecycle();
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.GetProfileLifecycleRequest getGetProfileLifecycle() {
+      return instance.getGetProfileLifecycle();
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    public Builder setGetProfileLifecycle(app.netpilot.contract.v1.GetProfileLifecycleRequest value) {
+      copyOnWrite();
+      instance.setGetProfileLifecycle(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    public Builder setGetProfileLifecycle(
+        app.netpilot.contract.v1.GetProfileLifecycleRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGetProfileLifecycle(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    public Builder mergeGetProfileLifecycle(app.netpilot.contract.v1.GetProfileLifecycleRequest value) {
+      copyOnWrite();
+      instance.mergeGetProfileLifecycle(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+     */
+    public Builder clearGetProfileLifecycle() {
+      copyOnWrite();
+      instance.clearGetProfileLifecycle();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    @java.lang.Override
+    public boolean hasGetProfileRevision() {
+      return instance.hasGetProfileRevision();
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.GetProfileRevisionRequest getGetProfileRevision() {
+      return instance.getGetProfileRevision();
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    public Builder setGetProfileRevision(app.netpilot.contract.v1.GetProfileRevisionRequest value) {
+      copyOnWrite();
+      instance.setGetProfileRevision(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    public Builder setGetProfileRevision(
+        app.netpilot.contract.v1.GetProfileRevisionRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGetProfileRevision(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    public Builder mergeGetProfileRevision(app.netpilot.contract.v1.GetProfileRevisionRequest value) {
+      copyOnWrite();
+      instance.mergeGetProfileRevision(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+     */
+    public Builder clearGetProfileRevision() {
+      copyOnWrite();
+      instance.clearGetProfileRevision();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    @java.lang.Override
+    public boolean hasPreviewProfileUpdate() {
+      return instance.hasPreviewProfileUpdate();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.PreviewProfileUpdateRequest getPreviewProfileUpdate() {
+      return instance.getPreviewProfileUpdate();
+    }
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    public Builder setPreviewProfileUpdate(app.netpilot.contract.v1.PreviewProfileUpdateRequest value) {
+      copyOnWrite();
+      instance.setPreviewProfileUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    public Builder setPreviewProfileUpdate(
+        app.netpilot.contract.v1.PreviewProfileUpdateRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPreviewProfileUpdate(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    public Builder mergePreviewProfileUpdate(app.netpilot.contract.v1.PreviewProfileUpdateRequest value) {
+      copyOnWrite();
+      instance.mergePreviewProfileUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+     */
+    public Builder clearPreviewProfileUpdate() {
+      copyOnWrite();
+      instance.clearPreviewProfileUpdate();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    @java.lang.Override
+    public boolean hasApplyProfileUpdate() {
+      return instance.hasApplyProfileUpdate();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ApplyProfileUpdateRequest getApplyProfileUpdate() {
+      return instance.getApplyProfileUpdate();
+    }
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    public Builder setApplyProfileUpdate(app.netpilot.contract.v1.ApplyProfileUpdateRequest value) {
+      copyOnWrite();
+      instance.setApplyProfileUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    public Builder setApplyProfileUpdate(
+        app.netpilot.contract.v1.ApplyProfileUpdateRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setApplyProfileUpdate(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    public Builder mergeApplyProfileUpdate(app.netpilot.contract.v1.ApplyProfileUpdateRequest value) {
+      copyOnWrite();
+      instance.mergeApplyProfileUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+     */
+    public Builder clearApplyProfileUpdate() {
+      copyOnWrite();
+      instance.clearApplyProfileUpdate();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    @java.lang.Override
+    public boolean hasUpdateProfileSubscription() {
+      return instance.hasUpdateProfileSubscription();
+    }
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.UpdateProfileSubscriptionRequest getUpdateProfileSubscription() {
+      return instance.getUpdateProfileSubscription();
+    }
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    public Builder setUpdateProfileSubscription(app.netpilot.contract.v1.UpdateProfileSubscriptionRequest value) {
+      copyOnWrite();
+      instance.setUpdateProfileSubscription(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    public Builder setUpdateProfileSubscription(
+        app.netpilot.contract.v1.UpdateProfileSubscriptionRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setUpdateProfileSubscription(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    public Builder mergeUpdateProfileSubscription(app.netpilot.contract.v1.UpdateProfileSubscriptionRequest value) {
+      copyOnWrite();
+      instance.mergeUpdateProfileSubscription(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+     */
+    public Builder clearUpdateProfileSubscription() {
+      copyOnWrite();
+      instance.clearUpdateProfileSubscription();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    @java.lang.Override
+    public boolean hasGetAppVpnScope() {
+      return instance.hasGetAppVpnScope();
+    }
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.GetAppVpnScopeRequest getGetAppVpnScope() {
+      return instance.getGetAppVpnScope();
+    }
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    public Builder setGetAppVpnScope(app.netpilot.contract.v1.GetAppVpnScopeRequest value) {
+      copyOnWrite();
+      instance.setGetAppVpnScope(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    public Builder setGetAppVpnScope(
+        app.netpilot.contract.v1.GetAppVpnScopeRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGetAppVpnScope(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    public Builder mergeGetAppVpnScope(app.netpilot.contract.v1.GetAppVpnScopeRequest value) {
+      copyOnWrite();
+      instance.mergeGetAppVpnScope(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+     */
+    public Builder clearGetAppVpnScope() {
+      copyOnWrite();
+      instance.clearGetAppVpnScope();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    @java.lang.Override
+    public boolean hasUpdateAppVpnScope() {
+      return instance.hasUpdateAppVpnScope();
+    }
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.UpdateAppVpnScopeRequest getUpdateAppVpnScope() {
+      return instance.getUpdateAppVpnScope();
+    }
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    public Builder setUpdateAppVpnScope(app.netpilot.contract.v1.UpdateAppVpnScopeRequest value) {
+      copyOnWrite();
+      instance.setUpdateAppVpnScope(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    public Builder setUpdateAppVpnScope(
+        app.netpilot.contract.v1.UpdateAppVpnScopeRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setUpdateAppVpnScope(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    public Builder mergeUpdateAppVpnScope(app.netpilot.contract.v1.UpdateAppVpnScopeRequest value) {
+      copyOnWrite();
+      instance.mergeUpdateAppVpnScope(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+     */
+    public Builder clearUpdateAppVpnScope() {
+      copyOnWrite();
+      instance.clearUpdateAppVpnScope();
+      return this;
+    }
+
+    /**
      * <code>.netpilot.v1.ReportUiHeartbeatRequest report_ui_heartbeat = 200;</code>
      */
     @java.lang.Override
@@ -5559,6 +9371,294 @@ public  final class ExecuteRequest extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    @java.lang.Override
+    public boolean hasListInstalledApps() {
+      return instance.hasListInstalledApps();
+    }
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ListInstalledAppsRequest getListInstalledApps() {
+      return instance.getListInstalledApps();
+    }
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    public Builder setListInstalledApps(app.netpilot.contract.v1.ListInstalledAppsRequest value) {
+      copyOnWrite();
+      instance.setListInstalledApps(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    public Builder setListInstalledApps(
+        app.netpilot.contract.v1.ListInstalledAppsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListInstalledApps(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    public Builder mergeListInstalledApps(app.netpilot.contract.v1.ListInstalledAppsRequest value) {
+      copyOnWrite();
+      instance.mergeListInstalledApps(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+     */
+    public Builder clearListInstalledApps() {
+      copyOnWrite();
+      instance.clearListInstalledApps();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadRuleDraft() {
+      return instance.hasReadRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadRuleDraftRequest getReadRuleDraft() {
+      return instance.getReadRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    public Builder setReadRuleDraft(app.netpilot.contract.v1.ReadRuleDraftRequest value) {
+      copyOnWrite();
+      instance.setReadRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    public Builder setReadRuleDraft(
+        app.netpilot.contract.v1.ReadRuleDraftRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadRuleDraft(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    public Builder mergeReadRuleDraft(app.netpilot.contract.v1.ReadRuleDraftRequest value) {
+      copyOnWrite();
+      instance.mergeReadRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+     */
+    public Builder clearReadRuleDraft() {
+      copyOnWrite();
+      instance.clearReadRuleDraft();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    @java.lang.Override
+    public boolean hasWriteRuleDraft() {
+      return instance.hasWriteRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.WriteRuleDraftRequest getWriteRuleDraft() {
+      return instance.getWriteRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    public Builder setWriteRuleDraft(app.netpilot.contract.v1.WriteRuleDraftRequest value) {
+      copyOnWrite();
+      instance.setWriteRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    public Builder setWriteRuleDraft(
+        app.netpilot.contract.v1.WriteRuleDraftRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWriteRuleDraft(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    public Builder mergeWriteRuleDraft(app.netpilot.contract.v1.WriteRuleDraftRequest value) {
+      copyOnWrite();
+      instance.mergeWriteRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+     */
+    public Builder clearWriteRuleDraft() {
+      copyOnWrite();
+      instance.clearWriteRuleDraft();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    @java.lang.Override
+    public boolean hasDeleteRuleDraft() {
+      return instance.hasDeleteRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.DeleteRuleDraftRequest getDeleteRuleDraft() {
+      return instance.getDeleteRuleDraft();
+    }
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    public Builder setDeleteRuleDraft(app.netpilot.contract.v1.DeleteRuleDraftRequest value) {
+      copyOnWrite();
+      instance.setDeleteRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    public Builder setDeleteRuleDraft(
+        app.netpilot.contract.v1.DeleteRuleDraftRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDeleteRuleDraft(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    public Builder mergeDeleteRuleDraft(app.netpilot.contract.v1.DeleteRuleDraftRequest value) {
+      copyOnWrite();
+      instance.mergeDeleteRuleDraft(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+     */
+    public Builder clearDeleteRuleDraft() {
+      copyOnWrite();
+      instance.clearDeleteRuleDraft();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    @java.lang.Override
+    public boolean hasFetchProfileSubscription() {
+      return instance.hasFetchProfileSubscription();
+    }
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.FetchProfileSubscriptionRequest getFetchProfileSubscription() {
+      return instance.getFetchProfileSubscription();
+    }
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    public Builder setFetchProfileSubscription(app.netpilot.contract.v1.FetchProfileSubscriptionRequest value) {
+      copyOnWrite();
+      instance.setFetchProfileSubscription(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    public Builder setFetchProfileSubscription(
+        app.netpilot.contract.v1.FetchProfileSubscriptionRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFetchProfileSubscription(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    public Builder mergeFetchProfileSubscription(app.netpilot.contract.v1.FetchProfileSubscriptionRequest value) {
+      copyOnWrite();
+      instance.mergeFetchProfileSubscription(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+     */
+    public Builder clearFetchProfileSubscription() {
+      copyOnWrite();
+      instance.clearFetchProfileSubscription();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    @java.lang.Override
+    public boolean hasProfileSubscriptionCheckSettings() {
+      return instance.hasProfileSubscriptionCheckSettings();
+    }
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest getProfileSubscriptionCheckSettings() {
+      return instance.getProfileSubscriptionCheckSettings();
+    }
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    public Builder setProfileSubscriptionCheckSettings(app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest value) {
+      copyOnWrite();
+      instance.setProfileSubscriptionCheckSettings(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    public Builder setProfileSubscriptionCheckSettings(
+        app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setProfileSubscriptionCheckSettings(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    public Builder mergeProfileSubscriptionCheckSettings(app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest value) {
+      copyOnWrite();
+      instance.mergeProfileSubscriptionCheckSettings(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+     */
+    public Builder clearProfileSubscriptionCheckSettings() {
+      copyOnWrite();
+      instance.clearProfileSubscriptionCheckSettings();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.ExecuteRequest)
   }
   @java.lang.Override
@@ -5611,6 +9711,38 @@ public  final class ExecuteRequest extends
             app.netpilot.contract.v1.ListBuiltInPoliciesRequest.class,
             app.netpilot.contract.v1.AdoptLegacyRoutingPolicyAuthorityRequest.class,
             app.netpilot.contract.v1.BuildRoutePlanSnapshotRequest.class,
+            app.netpilot.contract.v1.GetProfileLifecycleRequest.class,
+            app.netpilot.contract.v1.GetProfileRevisionRequest.class,
+            app.netpilot.contract.v1.PreviewProfileUpdateRequest.class,
+            app.netpilot.contract.v1.ApplyProfileUpdateRequest.class,
+            app.netpilot.contract.v1.UpdateProfileSubscriptionRequest.class,
+            app.netpilot.contract.v1.GetAppVpnScopeRequest.class,
+            app.netpilot.contract.v1.UpdateAppVpnScopeRequest.class,
+            app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest.class,
+            app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest.class,
+            app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest.class,
+            app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.class,
+            app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest.class,
+            app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest.class,
+            app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest.class,
+            app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest.class,
+            app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest.class,
+            app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest.class,
+            app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest.class,
+            app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest.class,
+            app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest.class,
+            app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest.class,
+            app.netpilot.contract.v1.ReadProfileRepairInputsRequest.class,
+            app.netpilot.contract.v1.DeleteProfileRepairInputRequest.class,
+            app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest.class,
+            app.netpilot.contract.v1.PreviewEnhancementGrantRequest.class,
+            app.netpilot.contract.v1.ConfirmEnhancementGrantRequest.class,
+            app.netpilot.contract.v1.RevokeEnhancementGrantRequest.class,
+            app.netpilot.contract.v1.ReadEnhancementGrantsRequest.class,
+            app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest.class,
+            app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.class,
+            app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.class,
+            app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.class,
             app.netpilot.contract.v1.ReportUiHeartbeatRequest.class,
             app.netpilot.contract.v1.ReportUiSessionEndRequest.class,
             app.netpilot.contract.v1.ProbePathsRequest.class,
@@ -5631,16 +9763,31 @@ public  final class ExecuteRequest extends
             app.netpilot.contract.v1.ListHostCommandsRequest.class,
             app.netpilot.contract.v1.HostDiagnosticsRequest.class,
             app.netpilot.contract.v1.HostSnapshotRequest.class,
+            app.netpilot.contract.v1.ListInstalledAppsRequest.class,
+            app.netpilot.contract.v1.ReadRuleDraftRequest.class,
+            app.netpilot.contract.v1.WriteRuleDraftRequest.class,
+            app.netpilot.contract.v1.DeleteRuleDraftRequest.class,
+            app.netpilot.contract.v1.FetchProfileSubscriptionRequest.class,
+            app.netpilot.contract.v1.RecoverRuntimeDNSRequest.class,
+            app.netpilot.contract.v1.VerifyRuntimeTargetRequest.class,
+            app.netpilot.contract.v1.TargetOperationIntentRequest.class,
+            app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.class,
           };
           java.lang.String info =
-              "\u00006\u0001\u0000d\u00db6\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
+              "\u0000_\u0001\u0000d\u00e4_\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
               "i<\u0000j<\u0000k<\u0000l<\u0000m<\u0000n<\u0000o<\u0000p<\u0000q<\u0000r<\u0000" +
               "s<\u0000t<\u0000u<\u0000v<\u0000w<\u0000x<\u0000y<\u0000z<\u0000{<\u0000|<\u0000" +
               "}<\u0000~<\u0000<\u0000\u0080<\u0000\u0081<\u0000\u0082<\u0000\u0083<\u0000\u0084" +
-              "<\u0000\u0085<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00cc<\u0000" +
-              "\u00cd<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3" +
-              "<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9<\u0000" +
-              "\u00da<\u0000\u00db<\u0000";
+              "<\u0000\u0085<\u0000\u0086<\u0000\u0087<\u0000\u0088<\u0000\u0089<\u0000\u008a<\u0000" +
+              "\u008b<\u0000\u008c<\u0000\u008d<\u0000\u008e<\u0000\u008f<\u0000\u0090<\u0000\u0091" +
+              "<\u0000\u0092<\u0000\u0093<\u0000\u0094<\u0000\u0095<\u0000\u0096<\u0000\u0097<\u0000" +
+              "\u0098<\u0000\u0099<\u0000\u009a<\u0000\u009b<\u0000\u009c<\u0000\u009d<\u0000\u009e" +
+              "<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000\u00a4<\u0000" +
+              "\u00a5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00cc<\u0000\u00cd" +
+              "<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000" +
+              "\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9<\u0000\u00da" +
+              "<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000\u00de<\u0000\u00df<\u0000\u00e0<\u0000" +
+              "\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

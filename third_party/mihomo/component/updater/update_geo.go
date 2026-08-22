@@ -17,7 +17,6 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 
-	"github.com/oschwald/maxminddb-golang"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -44,32 +43,60 @@ func SetGeoUpdateInterval(newGeoUpdateInterval int) {
 	updateInterval = newGeoUpdateInterval
 }
 
+// A verified unchanged body/conditional response may still carry accepted
+// metadata. Its original file version stays observed; no file touch or route
+// source publication is implied by committing those control-plane effects.
+func commitUnchangedGeoReceipt(target resource.PublicationTarget, receipt *resource.HTTPReceipt) error {
+	publication, err := geodata.PrepareDatabaseObservation(target)
+	if err != nil {
+		return err
+	}
+	defer publication.Close()
+	if err := publication.PrepareHTTPReceipt(receipt); err != nil {
+		return err
+	}
+	return publication.Commit()
+}
+
 func UpdateMMDB() (err error) {
 	vehicle := resource.NewHTTPVehicle(geodata.MmdbUrl(), C.Path.MMDB(), "", nil, defaultHttpTimeout, 0)
-	var oldHash utils.HashType
-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
-		oldHash = utils.MakeHash(buf)
+	target, original, err := resource.ReadPublicationTargetWithParents(vehicle.Path())
+	if err != nil {
+		return fmt.Errorf("can't capture MMDB database file: %w", err)
 	}
-	data, hash, err := vehicle.Read(context.Background(), oldHash)
+	var oldHash utils.HashType
+	if target.Exists() {
+		oldHash = utils.MakeHash(original)
+	}
+	data, hash, receipt, err := vehicle.ReadWithReceipt(context.Background(), oldHash, "")
 	if err != nil {
 		return fmt.Errorf("can't download MMDB database file: %w", err)
 	}
 	if oldHash.Equal(hash) { // same hash, ignored
-		return nil
+		if err := mmdb.VerifyBytes(original); err != nil {
+			return fmt.Errorf("invalid unchanged MMDB database file: %w", err)
+		}
+		return commitUnchangedGeoReceipt(target, receipt)
 	}
 	if len(data) == 0 {
 		return fmt.Errorf("can't download MMDB database file: no data")
 	}
 
-	instance, err := maxminddb.FromBytes(data)
-	if err != nil {
+	if err := mmdb.VerifyBytes(data); err != nil {
 		return fmt.Errorf("invalid MMDB database file: %s", err)
 	}
-	_ = instance.Close()
 
-	defer mmdb.ReloadIP()
-	mmdb.IPInstance().Reader.Close() //  mmdb is loaded with mmap, so it needs to be closed before overwriting the file
-	if err = vehicle.Write(data); err != nil {
+	publication, err := geodata.PrepareDatabaseTarget(target, data)
+	if err != nil {
+		return fmt.Errorf("can't prepare MMDB database file: %w", err)
+	}
+	defer publication.Close()
+	if err := publication.PrepareHTTPReceipt(receipt); err != nil {
+		return err
+	}
+	// Atomic replacement keeps existing mmap readers valid during publication.
+	// Reload directs new lookups to the replacement without closing connections.
+	if err = publication.CommitWithInvalidation(mmdb.ReloadIP); err != nil {
 		return fmt.Errorf("can't save MMDB database file: %w", err)
 	}
 	return nil
@@ -77,90 +104,125 @@ func UpdateMMDB() (err error) {
 
 func UpdateASN() (err error) {
 	vehicle := resource.NewHTTPVehicle(geodata.ASNUrl(), C.Path.ASN(), "", nil, defaultHttpTimeout, 0)
-	var oldHash utils.HashType
-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
-		oldHash = utils.MakeHash(buf)
+	target, original, err := resource.ReadPublicationTargetWithParents(vehicle.Path())
+	if err != nil {
+		return fmt.Errorf("can't capture ASN database file: %w", err)
 	}
-	data, hash, err := vehicle.Read(context.Background(), oldHash)
+	var oldHash utils.HashType
+	if target.Exists() {
+		oldHash = utils.MakeHash(original)
+	}
+	data, hash, receipt, err := vehicle.ReadWithReceipt(context.Background(), oldHash, "")
 	if err != nil {
 		return fmt.Errorf("can't download ASN database file: %w", err)
 	}
 	if oldHash.Equal(hash) { // same hash, ignored
-		return nil
+		if err := mmdb.VerifyBytes(original); err != nil {
+			return fmt.Errorf("invalid unchanged ASN database file: %w", err)
+		}
+		return commitUnchangedGeoReceipt(target, receipt)
 	}
 	if len(data) == 0 {
 		return fmt.Errorf("can't download ASN database file: no data")
 	}
 
-	instance, err := maxminddb.FromBytes(data)
-	if err != nil {
+	if err := mmdb.VerifyBytes(data); err != nil {
 		return fmt.Errorf("invalid ASN database file: %s", err)
 	}
-	_ = instance.Close()
 
-	defer mmdb.ReloadASN()
-	mmdb.ASNInstance().Reader.Close() //  mmdb is loaded with mmap, so it needs to be closed before overwriting the file
-	if err = vehicle.Write(data); err != nil {
+	publication, err := geodata.PrepareDatabaseTarget(target, data)
+	if err != nil {
+		return fmt.Errorf("can't prepare ASN database file: %w", err)
+	}
+	defer publication.Close()
+	if err := publication.PrepareHTTPReceipt(receipt); err != nil {
+		return err
+	}
+	if err = publication.CommitWithInvalidation(mmdb.ReloadASN); err != nil {
 		return fmt.Errorf("can't save ASN database file: %w", err)
 	}
 	return nil
 }
 
 func UpdateGeoIp() (err error) {
-	geoLoader, err := geodata.GetGeoDataLoader("standard")
-
 	vehicle := resource.NewHTTPVehicle(geodata.GeoIpUrl(), C.Path.GeoIP(), "", nil, defaultHttpTimeout, 0)
-	var oldHash utils.HashType
-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
-		oldHash = utils.MakeHash(buf)
+	target, original, err := resource.ReadPublicationTargetWithParents(vehicle.Path())
+	if err != nil {
+		return fmt.Errorf("can't capture GeoIP database file: %w", err)
 	}
-	data, hash, err := vehicle.Read(context.Background(), oldHash)
+	var oldHash utils.HashType
+	if target.Exists() {
+		oldHash = utils.MakeHash(original)
+	}
+	data, hash, receipt, err := vehicle.ReadWithReceipt(context.Background(), oldHash, "")
 	if err != nil {
 		return fmt.Errorf("can't download GeoIP database file: %w", err)
 	}
 	if oldHash.Equal(hash) { // same hash, ignored
-		return nil
+		if err := geodata.VerifyGeoIPBytes(original); err != nil {
+			return fmt.Errorf("invalid unchanged GeoIP database file: %w", err)
+		}
+		return commitUnchangedGeoReceipt(target, receipt)
 	}
 	if len(data) == 0 {
 		return fmt.Errorf("can't download GeoIP database file: no data")
 	}
 
-	if _, err = geoLoader.LoadIPByBytes(data, "cn"); err != nil {
+	if err = geodata.VerifyGeoIPBytes(data); err != nil {
 		return fmt.Errorf("invalid GeoIP database file: %s", err)
 	}
 
-	defer geodata.ClearGeoIPCache()
-	if err = vehicle.Write(data); err != nil {
+	publication, err := geodata.PrepareDatabaseTarget(target, data)
+	if err != nil {
+		return fmt.Errorf("can't prepare GeoIP database file: %w", err)
+	}
+	defer publication.Close()
+	if err := publication.PrepareHTTPReceipt(receipt); err != nil {
+		return err
+	}
+	if err = publication.CommitWithInvalidation(geodata.ClearGeoIPCache); err != nil {
 		return fmt.Errorf("can't save GeoIP database file: %w", err)
 	}
 	return nil
 }
 
 func UpdateGeoSite() (err error) {
-	geoLoader, err := geodata.GetGeoDataLoader("standard")
-
 	vehicle := resource.NewHTTPVehicle(geodata.GeoSiteUrl(), C.Path.GeoSite(), "", nil, defaultHttpTimeout, 0)
-	var oldHash utils.HashType
-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
-		oldHash = utils.MakeHash(buf)
+	target, original, err := resource.ReadPublicationTargetWithParents(vehicle.Path())
+	if err != nil {
+		return fmt.Errorf("can't capture GeoSite database file: %w", err)
 	}
-	data, hash, err := vehicle.Read(context.Background(), oldHash)
+	var oldHash utils.HashType
+	if target.Exists() {
+		oldHash = utils.MakeHash(original)
+	}
+	data, hash, receipt, err := vehicle.ReadWithReceipt(context.Background(), oldHash, "")
 	if err != nil {
 		return fmt.Errorf("can't download GeoSite database file: %w", err)
 	}
 	if oldHash.Equal(hash) { // same hash, ignored
-		return nil
+		if err := geodata.VerifyGeoSiteBytes(original, geodata.SiteMatcherName()); err != nil {
+			return fmt.Errorf("invalid unchanged GeoSite database file: %w", err)
+		}
+		return commitUnchangedGeoReceipt(target, receipt)
 	}
 	if len(data) == 0 {
 		return fmt.Errorf("can't download GeoSite database file: no data")
 	}
 
-	if _, err = geoLoader.LoadSiteByBytes(data, "cn"); err != nil {
+	if err = geodata.VerifyGeoSiteBytes(data, geodata.SiteMatcherName()); err != nil {
 		return fmt.Errorf("invalid GeoSite database file: %s", err)
 	}
 
-	defer geodata.ClearGeoSiteCache()
-	if err = vehicle.Write(data); err != nil {
+	publication, err := geodata.PrepareDatabaseTarget(target, data)
+	if err != nil {
+		return fmt.Errorf("can't prepare GeoSite database file: %w", err)
+	}
+	defer publication.Close()
+	if err := publication.PrepareHTTPReceipt(receipt); err != nil {
+		return err
+	}
+	if err = publication.CommitWithInvalidation(geodata.ClearGeoSiteCache); err != nil {
 		return fmt.Errorf("can't save GeoSite database file: %w", err)
 	}
 	return nil

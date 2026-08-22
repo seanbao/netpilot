@@ -5,6 +5,8 @@ import '../runtime_helpers.dart';
 import 'state_version_models.dart';
 import 'tunnel_models.dart';
 
+const runtimePolicyPathLimit = 256;
+
 enum RoutingPolicyModeView { builtIn, custom }
 
 enum RoutingPolicyCompatibilityView {
@@ -204,7 +206,7 @@ final class RoutingPolicyBundleView {
       dynamicRulesEnabled != null && policySha256.isNotEmpty;
 }
 
-enum AdaptiveRoutingScopeView { fallbackOnly, selectedRules }
+enum AdaptiveRoutingScopeView { fallbackOnly, selectedRules, allRules }
 
 enum AdaptiveRoutingEnforcementModeView { observe, enforce }
 
@@ -399,6 +401,7 @@ class RuntimeConfigView {
   RuntimeConfigView({
     this.profileId = '',
     required this.stateVersion,
+    this.configurationRevision = '',
     required this.runtimePolicy,
     this.routingPolicy,
     this.adaptiveRoutingPolicy,
@@ -495,6 +498,10 @@ class RuntimeConfigView {
 
   final String profileId;
   final CoreStateVersionView stateVersion;
+
+  /// Core-issued editable-content identity; telemetry does not advance it.
+  /// Empty is reserved for older Hosts and retains their StateVersion fence.
+  final String configurationRevision;
   final RuntimePolicyView runtimePolicy;
   final RoutingPolicyBundleView? routingPolicy;
   final AdaptiveRoutingPolicySummaryView? adaptiveRoutingPolicy;
@@ -524,6 +531,7 @@ class RuntimeConfigView {
   RuntimeConfigView copyWith({
     String? profileId,
     CoreStateVersionView? stateVersion,
+    String? configurationRevision,
     RuntimePolicyView? runtimePolicy,
     RoutingPolicyBundleView? routingPolicy,
     AdaptiveRoutingPolicySummaryView? adaptiveRoutingPolicy,
@@ -544,6 +552,8 @@ class RuntimeConfigView {
       RuntimeConfigView(
         profileId: profileId ?? this.profileId,
         stateVersion: stateVersion ?? this.stateVersion,
+        configurationRevision:
+            configurationRevision ?? this.configurationRevision,
         runtimePolicy: runtimePolicy ?? this.runtimePolicy,
         routingPolicy: routingPolicy ?? this.routingPolicy,
         adaptiveRoutingPolicy:
@@ -1230,6 +1240,7 @@ class RuleOverlayDraft {
     this.cacheTtlSeconds = 604800,
     required Iterable<PathRefView> candidatePaths,
     this.fixedPath,
+    this.expectedConfigurationRevision = '',
   }) : candidatePaths = List<PathRefView>.unmodifiable(candidatePaths);
 
   final String id;
@@ -1241,9 +1252,26 @@ class RuleOverlayDraft {
   final int cacheTtlSeconds;
   final List<PathRefView> candidatePaths;
   final PathRefView? fixedPath;
+  final String expectedConfigurationRevision;
+
+  RuleOverlayDraft copyWithConfigurationRevision(String revision) =>
+      RuleOverlayDraft(
+        id: id,
+        name: name,
+        enabled: enabled,
+        kind: kind,
+        value: value,
+        strategy: strategy,
+        cacheTtlSeconds: cacheTtlSeconds,
+        candidatePaths: candidatePaths,
+        fixedPath: fixedPath,
+        expectedConfigurationRevision: revision,
+      );
 
   Map<String, dynamic> toJson() => {
         if (id.isNotEmpty) 'id': id,
+        if (expectedConfigurationRevision.isNotEmpty)
+          'expected_configuration_revision': expectedConfigurationRevision,
         if (name.isNotEmpty) 'name': name,
         'enabled': enabled,
         'kind': kind,
@@ -1459,6 +1487,7 @@ class RuntimeObservationView {
     required this.suspect,
     required this.reason,
     this.provenance,
+    this.transfer,
   }) : chain = List<String>.unmodifiable(chain);
 
   final String id;
@@ -1479,6 +1508,7 @@ class RuntimeObservationView {
   final bool suspect;
   final String reason;
   final RuntimeEvidenceProvenanceView? provenance;
+  final RuntimeTransferObservationView? transfer;
 
   int get lastEventAt => observedAt > 0
       ? observedAt
@@ -1512,6 +1542,38 @@ class RuntimeObservationView {
           : RuntimeEvidenceProvenanceView.fromJson(json['provenance']),
     );
   }
+}
+
+/// Retained adapter stream samples attached to one observed connection.
+final class RuntimeTransferObservationView {
+  RuntimeTransferObservationView({
+    required this.nativeOwnerEpoch,
+    required this.attemptId,
+    required List<RuntimeTransferWindowView> windows,
+  }) : windows = List.unmodifiable(windows);
+
+  final String nativeOwnerEpoch;
+  final String attemptId;
+  final List<RuntimeTransferWindowView> windows;
+}
+
+final class RuntimeTransferWindowView {
+  const RuntimeTransferWindowView({
+    required this.sequence,
+    required this.startedUnixNs,
+    required this.observedUnixNs,
+    required this.elapsedNs,
+    required this.uploadStartBytes,
+    required this.uploadEndBytes,
+    required this.downloadStartBytes,
+    required this.downloadEndBytes,
+    required this.terminal,
+  });
+
+  final int sequence, startedUnixNs, observedUnixNs, elapsedNs;
+  final int uploadStartBytes, uploadEndBytes;
+  final int downloadStartBytes, downloadEndBytes;
+  final bool terminal;
 }
 
 class MetricSampleView {

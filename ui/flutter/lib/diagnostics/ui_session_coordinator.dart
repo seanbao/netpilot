@@ -33,12 +33,22 @@ class UiSessionCoordinator {
   final int Function() _nowMs;
 
   Timer? _heartbeatTimer;
+  Future<void>? _activeHeartbeat;
+  bool _heartbeatRequested = false;
+  bool _lifecycleHeartbeatPending = false;
+  int _lifecycleGeneration = 0;
   bool _disposed = false;
 
   bool get heartbeatActive => _heartbeatTimer != null;
 
   void startHeartbeat({bool sendImmediately = true}) {
-    if (_disposed || _heartbeatTimer != null) {
+    if (_disposed) {
+      return;
+    }
+    _heartbeatRequested = true;
+    if (_heartbeatTimer != null ||
+        _lifecycleHeartbeatPending ||
+        _context().lifecycle != 'resumed') {
       return;
     }
     _heartbeatTimer = _periodicTimerFactory(
@@ -54,7 +64,50 @@ class UiSessionCoordinator {
     if (_disposed) {
       return Future<void>.value();
     }
-    return _reporter.reportHeartbeat(context: _context(), reason: reason);
+    if (reason == 'lifecycle') {
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = null;
+      _lifecycleHeartbeatPending = true;
+      return _sendLifecycleHeartbeat(++_lifecycleGeneration);
+    }
+    if (_lifecycleHeartbeatPending || _context().lifecycle != 'resumed') {
+      return Future<void>.value();
+    }
+    return _reportHeartbeat(reason);
+  }
+
+  Future<void> _sendLifecycleHeartbeat(int generation) async {
+    // A final background notification must reach the native watchdog even if
+    // the previous heartbeat is still in flight. Keep only the latest state.
+    final active = _activeHeartbeat;
+    if (active != null) {
+      await active;
+    }
+    if (_disposed || generation != _lifecycleGeneration) {
+      return;
+    }
+    diagnostics.resetHeartbeatSchedule();
+    await _reportHeartbeat('lifecycle');
+    if (_disposed || generation != _lifecycleGeneration) {
+      return;
+    }
+    _lifecycleHeartbeatPending = false;
+    if (_heartbeatRequested) {
+      startHeartbeat(sendImmediately: false);
+    }
+  }
+
+  Future<void> _reportHeartbeat(String reason) {
+    final report =
+        _reporter.reportHeartbeat(context: _context(), reason: reason);
+    if (_activeHeartbeat != null) {
+      // The reporter accounts for skipped diagnostic samples. Do not replace
+      // the actual in-flight request with the immediately completed skip.
+      return report;
+    }
+    final tracked = report.whenComplete(() => _activeHeartbeat = null);
+    _activeHeartbeat = tracked;
+    return tracked;
   }
 
   Future<void> sendSessionEnd({required String reason}) {
@@ -106,6 +159,8 @@ class UiSessionCoordinator {
 
   void dispose() {
     _disposed = true;
+    _lifecycleGeneration++;
+    _heartbeatRequested = false;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
   }

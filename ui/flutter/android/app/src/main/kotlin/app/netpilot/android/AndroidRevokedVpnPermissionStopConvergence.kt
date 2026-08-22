@@ -161,7 +161,8 @@ internal class AndroidRevokedVpnPermissionStopConvergenceCoordinator(
                 retained.effect.state == AndroidHostCommandEffectState.Claimed &&
                 sealNow >= retained.claim.leaseUntilUnixMs
             ) {
-                error("revoked Stop owner-free proof missed its active claim lease")
+                expireRetainedClaimToUnknown(retained, sealNow)
+                return@repeat
             }
             val witness = witnessFactory(retained.claim)
             require(witness.isNotBlank() && witness == witness.trim()) {
@@ -187,7 +188,8 @@ internal class AndroidRevokedVpnPermissionStopConvergenceCoordinator(
                 retained.effect.state == AndroidHostCommandEffectState.Claimed &&
                 proofNow >= retained.claim.leaseUntilUnixMs
             ) {
-                error("revoked Stop owner-free settlement missed its active claim lease")
+                expireRetainedClaimToUnknown(retained, proofNow)
+                return@repeat
             }
             val proof = AndroidHostCommandEffectProof(
                 proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(
@@ -230,6 +232,45 @@ internal class AndroidRevokedVpnPermissionStopConvergenceCoordinator(
             error("revoked Stop command terminated without committing")
         }
         return false
+    }
+
+    /** Lease expiry removes worker authority; it does not erase the pending cleanup. */
+    private fun expireRetainedClaimToUnknown(retained: RetainedClaim, nowUnixMs: Long) {
+        try {
+            repository.applyAuthorityTransition { current ->
+                val effect = current.host.effectHistories[retained.claim.commandRef.logicalID]
+                    .orEmpty().singleOrNull { it.effectID == retained.claim.effectID }
+                if (effect != retained.effect) {
+                    return@applyAuthorityTransition AndroidPlatformStateAuthorityTransition.Replay(current)
+                }
+                val proof = AndroidHostCommandEffectProof(
+                    proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(
+                        retained.claim, AndroidHostCommandEffectProofOutcome.Unknown,
+                    ),
+                    claim = retained.claim,
+                    outcome = AndroidHostCommandEffectProofOutcome.Unknown,
+                    observedUnixMs = nowUnixMs,
+                    externalWitnessID = "owner-free-stop:expired-claim",
+                    detail = "Stop worker lease elapsed; retained cleanup requires independent owner-free proof",
+                )
+                val candidate = AndroidHostDurableAggregatePolicy.expireEffectToUnknown(
+                    aggregate = current.host, effectID = retained.claim.effectID,
+                    proof = proof, nowUnixMs = nowUnixMs,
+                )
+                check(candidate.changed && candidate.expectedVersion == current.host.version)
+                AndroidPlatformStateAuthorityTransition.Commit(
+                    transaction = AndroidPlatformStateAuthorityCommit(
+                        expectedHostStateVersion = candidate.expectedVersion,
+                        expectedArtifactFence = candidate.expectedArtifactFence,
+                        authority = current.copy(host = candidate.next,
+                            dedupeFloorUnixMs = candidate.next.dedupeFloorUnixMs),
+                    ),
+                    postCommitWork = null,
+                )
+            }
+        } catch (_: AndroidPlatformStateConflictException) {
+            // The bounded convergence loop re-reads the winner before sealing any proof.
+        }
     }
 
     private fun retainClaim(logicalID: String): RetainedClaim? {

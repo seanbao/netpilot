@@ -7,6 +7,7 @@ import app.netpilot.contract.v1.ClearRuntimeDiagnosticsRequest
 import app.netpilot.contract.v1.DecisionCacheMatch
 import app.netpilot.contract.v1.DeleteRuleOverlayRequest
 import app.netpilot.contract.v1.ExecuteRequest
+import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.MutationRef
 import app.netpilot.contract.v1.MutationState
@@ -16,17 +17,28 @@ import app.netpilot.contract.v1.PathType
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.RestoreDecisionCacheRequest
 import app.netpilot.contract.v1.RuleOverlayCommand
+import app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest
+import app.netpilot.contract.v1.RuntimeTemporaryTargetSlotSelector
+import app.netpilot.contract.v1.RuntimeTemporaryTargetExecutionState
+import app.netpilot.contract.v1.RuntimeTargetIdentity
 import app.netpilot.contract.v1.RuntimeConfigRequest
 import app.netpilot.contract.v1.RuntimeConfigResponse
 import app.netpilot.contract.v1.RuntimeLogLevel
 import app.netpilot.contract.v1.RuntimeMatchKind
 import app.netpilot.contract.v1.RuntimeMutationResponse
 import app.netpilot.contract.v1.RuntimeObservation
+import app.netpilot.contract.v1.RuntimeEvidenceProvenance
+import app.netpilot.contract.v1.RuntimeEvidenceProducerKind
+import app.netpilot.contract.v1.RuntimeEvidenceProducerRef
+import app.netpilot.contract.v1.TunnelArtifactIdentity
+import app.netpilot.contract.v1.TunnelSessionCursor
+import app.netpilot.contract.v1.TunnelSessionRef
 import app.netpilot.contract.v1.RuntimePolicyCommand
 import app.netpilot.contract.v1.RuntimeStrategy
 import app.netpilot.contract.v1.SchemaMetadata
 import app.netpilot.contract.v1.UpsertRuleOverlayRequest
 import app.netpilot.contract.v1.UpsertRuntimePolicyRequest
+import app.netpilot.contract.v1.UpsertCustomRoutingPolicyCommand
 import io.nekohasekai.netpilot.Netpilot
 import java.security.MessageDigest
 import java.util.UUID
@@ -34,6 +46,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -56,10 +69,24 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
             executeCoreControlV1 = Netpilot::executeCoreControlV1,
             onCommittedRuntimeMutation = {},
         )
+        var primaryFailure: Throwable? = null
         try {
             val initial = runtimeConfig(core, profileID)
             assertEquals(profileID, initial.profileId)
             stateVersion(initial, "initial_runtime")
+
+            val temporary = core.execute(readEnvelope(ExecuteRequest.newBuilder()
+                .setReadRuntimeTemporaryTargetRoute(ReadRuntimeTemporaryTargetRouteRequest.newBuilder()
+                    .setTargetSlot(RuntimeTemporaryTargetSlotSelector.newBuilder().setProfileId(profileID)
+                        .setTarget(RuntimeTargetIdentity.newBuilder().setKind("domain").setValue("example.test")
+                            .setPort(443).setProtocol("tcp").setFamily("any"))))
+                .build())).readRuntimeTemporaryTargetRoute
+            assertEquals(profileID, temporary.profileId)
+            assertTrue(temporary.complete)
+            assertEquals(0, temporary.recordsCount)
+            assertTrue(temporary.hasEmptySlotExecutionStatus())
+            assertEquals(RuntimeTemporaryTargetExecutionState.RUNTIME_TEMPORARY_TARGET_EXECUTION_STATE_UNAVAILABLE,
+                temporary.emptySlotExecutionStatus.state)
 
             val direct = PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT).build()
             val policy = UpsertRuntimePolicyRequest.newBuilder()
@@ -77,11 +104,25 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
                         .setBandwidthBytes(524_288),
                 )
                 .build()
-            val policyExecute = ExecuteRequest.newBuilder().setUpsertRuntimePolicy(policy).build()
+            val legacyExecute = ExecuteRequest.newBuilder().setUpsertRuntimePolicy(policy).build()
+            val legacyFailure = assertThrows(AndroidControlV1OperationException::class.java) {
+                core.execute(mutationEnvelope(legacyExecute, Operation.OPERATION_UPSERT_RUNTIME_POLICY, canonicalPolicy(profileID)))
+            }
+            assertEquals(ErrorCode.ERROR_CODE_FAILED_PRECONDITION, legacyFailure.code)
+            assertEquals(initial.routingPolicy.policySha256, runtimeConfig(core, profileID).routingPolicy.policySha256)
+            val summary = binary.listProfiles().profilesList.single { it.id == profileID }
+            val policyExecute = ExecuteRequest.newBuilder().setUpsertRuntimePolicy(
+                UpsertRuntimePolicyRequest.newBuilder().setProfileId(profileID).setCustom(
+                    UpsertCustomRoutingPolicyCommand.newBuilder().setRuntimePolicy(policy.policy)
+                        .setDynamicRulesEnabled(true)
+                        .setExpectedProfileContentSha256(summary.contentSha256)
+                        .setExpectedCurrentPolicySha256(initial.routingPolicy.policySha256),
+                ),
+            ).build()
             val policyEnvelope = mutationEnvelope(
                 policyExecute,
                 Operation.OPERATION_UPSERT_RUNTIME_POLICY,
-                canonicalPolicy(profileID),
+                AndroidControlV1MutationCanonicalizer.canonicalize(policyExecute).canonicalJSON,
             )
             val policyFirst = core.execute(policyEnvelope).upsertRuntimePolicy
             assertCommitted(policyEnvelope.mutationRef, profileID, policyFirst)
@@ -136,6 +177,27 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
             )
 
             val beforeMetricReport = stateVersion(hydrated, "runtime_before_metric_report")
+            val missingProvenance = assertThrows(AssertionError::class.java) {
+                binary.reportMetricSamples(profileID, emptyList())
+            }
+            assertTrue(missingProvenance.message.orEmpty().contains("ERROR_CODE_INVALID_ARGUMENT"))
+            assertTrue(missingProvenance.message.orEmpty().contains("provenance"))
+            assertEquals(hydrated.stateVersion, runtimeConfig(core, profileID).stateVersion)
+            // This is a controlled Core ingestion fixture, not a native tunnel or
+            // evidence of real traffic. It lives only in this disposable profile.
+            val fixtureProvenance = RuntimeEvidenceProvenance.newBuilder()
+                .setProfileId(profileID)
+                .setTunnelSession(TunnelSessionCursor.newBuilder()
+                    .setRef(TunnelSessionRef.newBuilder().setOpaqueId("a".repeat(64)).setGeneration(1))
+                    .setRevision(1).setUpdatedUnixMs(System.currentTimeMillis()))
+                .setTunnelArtifact(TunnelArtifactIdentity.newBuilder()
+                    .setConfigSha256("b".repeat(64)).setSourceStateVersion(hydrated.stateVersion)
+                    .setSmartRouting(true).setRoutingPolicySha256(hydrated.routingPolicy.policySha256))
+                .setProducer(RuntimeEvidenceProducerRef.newBuilder()
+                    .setOpaqueId("rm1:${UUID.randomUUID().toString().replace("-", "")}")
+                    .setGeneration(1)
+                    .setKind(RuntimeEvidenceProducerKind.RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR))
+                .build()
             val metricReceipt = binary.reportMetricSamples(
                 profileID,
                 listOf(
@@ -149,6 +211,7 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
                         .setLatencyMs(12)
                         .build(),
                 ),
+                provenance = fixtureProvenance,
             )
             assertEquals(1, metricReceipt.acceptedCount)
             assertEquals(0, metricReceipt.duplicateCount)
@@ -217,6 +280,12 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
             assertFalse(hydrated.ruleOverlaysList.any { it.id == createdRule.id })
 
             val beforeObservationReport = stateVersion(hydrated, "runtime_before_observation_report")
+            val missingObservationProvenance = assertThrows(AssertionError::class.java) {
+                binary.reportRuntimeObservations(profileID, emptyList())
+            }
+            assertTrue(missingObservationProvenance.message.orEmpty().contains("ERROR_CODE_INVALID_ARGUMENT"))
+            assertTrue(missingObservationProvenance.message.orEmpty().contains("provenance"))
+            assertEquals(hydrated.stateVersion, runtimeConfig(core, profileID).stateVersion)
             val observationReceipt = binary.reportRuntimeObservations(
                 profileID,
                 listOf(
@@ -229,6 +298,7 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
                         .setDownloadBytes(256)
                         .build(),
                 ),
+                provenance = fixtureProvenance,
             )
             assertEquals(1, observationReceipt.acceptedCount)
             assertEquals(0, observationReceipt.duplicateCount)
@@ -259,9 +329,16 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
                     stateVersion(diagnosticsCleared, "diagnostics_clear_receipt"),
                 ),
             )
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            val deleted = binary.deleteProfile(profileID)
-            assertEquals(profileID, deleted.profileId)
+            try {
+                val deleted = binary.deleteProfile(profileID)
+                assertEquals(profileID, deleted.profileId)
+            } catch (cleanupFailure: Throwable) {
+                primaryFailure?.addSuppressed(cleanupFailure) ?: throw cleanupFailure
+            }
         }
     }
 

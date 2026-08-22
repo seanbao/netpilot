@@ -21,10 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type testPlatform struct{}
-
-func (testPlatform) ProtectSocket(int32) bool { return true }
-
 type descriptorCloser struct{ fd int }
 
 func (c descriptorCloser) Close() error { return closeFileDescriptor(c.fd) }
@@ -38,14 +34,27 @@ func TestStartTunBorrowsOriginalDescriptorAndStopIsIdempotent(t *testing.T) {
 	defer writeEnd.Close()
 
 	originalFactory := newTunListener
-	defer func() { newTunListener = originalFactory }()
+	originalReclaim := reclaimStartupMemory
+	defer func() {
+		newTunListener = originalFactory
+		reclaimStartupMemory = originalReclaim
+	}()
 	var duplicate int
+	reclaimCalls := 0
 	newTunListener = func(options LC.Tun) (tunListenerStartResult, error) {
 		duplicate = options.FileDescriptor
 		return tunListenerStartResult{
 			listener:                       descriptorCloser{fd: duplicate},
 			descriptorOwnershipTransferred: true,
 		}, nil
+	}
+	reclaimStartupMemory = func() {
+		reclaimCalls++
+		state.mu.RLock()
+		defer state.mu.RUnlock()
+		if state.tun == nil {
+			t.Fatal("startup memory reclaim ran before the TUN was published")
+		}
 	}
 
 	state.mu.Lock()
@@ -72,6 +81,15 @@ func TestStartTunBorrowsOriginalDescriptorAndStopIsIdempotent(t *testing.T) {
 	if duplicate == int(original) || duplicate < 0 {
 		t.Fatalf("StartTun passed non-duplicate descriptor %d for original %d", duplicate, original)
 	}
+	if reclaimCalls != 1 {
+		t.Fatalf("successful StartTun reclaim calls = %d, want 1", reclaimCalls)
+	}
+	if err := StartTun(original, "system", "172.19.0.1/30", "172.19.0.2", 9000); err == nil {
+		t.Fatal("second StartTun succeeded while the first TUN is active")
+	}
+	if reclaimCalls != 1 {
+		t.Fatalf("rejected repeated StartTun reclaim calls = %d, want 1", reclaimCalls)
+	}
 	StopTun()
 	StopTun()
 
@@ -92,7 +110,13 @@ func TestStartTunDoesNotDoubleCloseDescriptorTransferredToFailingFactory(t *test
 	defer writeEnd.Close()
 
 	originalFactory := newTunListener
-	defer func() { newTunListener = originalFactory }()
+	originalReclaim := reclaimStartupMemory
+	defer func() {
+		newTunListener = originalFactory
+		reclaimStartupMemory = originalReclaim
+	}()
+	reclaimCalls := 0
+	reclaimStartupMemory = func() { reclaimCalls++ }
 	transferred := -1
 	var replacementRead *os.File
 	var replacementWrite *os.File
@@ -143,6 +167,9 @@ func TestStartTunDoesNotDoubleCloseDescriptorTransferredToFailingFactory(t *test
 	if err := StartTun(int32(readEnd.Fd()), "system", "172.19.0.1/30", "172.19.0.2", 9000); err == nil {
 		t.Fatal("StartTun succeeded with failing listener factory")
 	}
+	if reclaimCalls != 0 {
+		t.Fatalf("failed StartTun reclaim calls = %d, want 0", reclaimCalls)
+	}
 	if _, err := unix.FcntlInt(uintptr(transferred), unix.F_GETFD, 0); err != nil {
 		t.Fatalf("StartTun double-closed a descriptor reused after factory cleanup: %v", err)
 	}
@@ -157,7 +184,13 @@ func TestStartTunClosesDescriptorRejectedBeforeOwnershipTransfer(t *testing.T) {
 	defer writeEnd.Close()
 
 	originalFactory := newTunListener
-	defer func() { newTunListener = originalFactory }()
+	originalReclaim := reclaimStartupMemory
+	defer func() {
+		newTunListener = originalFactory
+		reclaimStartupMemory = originalReclaim
+	}()
+	reclaimCalls := 0
+	reclaimStartupMemory = func() { reclaimCalls++ }
 	rejected := -1
 	newTunListener = func(options LC.Tun) (tunListenerStartResult, error) {
 		rejected = options.FileDescriptor
@@ -175,6 +208,9 @@ func TestStartTunClosesDescriptorRejectedBeforeOwnershipTransfer(t *testing.T) {
 	original := int32(readEnd.Fd())
 	if err := StartTun(original, "system", "172.19.0.1/30", "172.19.0.2", 9000); err == nil {
 		t.Fatal("StartTun succeeded with a factory that rejected descriptor ownership")
+	}
+	if reclaimCalls != 0 {
+		t.Fatalf("rejected StartTun reclaim calls = %d, want 0", reclaimCalls)
 	}
 	if rejected < 0 {
 		t.Fatal("listener factory did not receive the duplicate descriptor")
@@ -585,49 +621,6 @@ func TestControllerApplyLifecycleOrdering(t *testing.T) {
 			)
 		}
 	})
-}
-
-func testConfigWithController(address string, logLevel string) string {
-	return `
-mixed-port: 0
-log-level: ` + logLevel + `
-proxies:
-  - name: direct-node
-    type: direct
-proxy-groups:
-  - name: select
-    type: select
-    proxies: [direct-node]
-rules:
-  - MATCH,select
-external-controller: ` + address + `
-secret: netpilot-host-secret
-`
-}
-
-func setInitializedRuntimeStateForTest() {
-	state.mu.Lock()
-	state.initialized = true
-	state.configLoaded = false
-	state.platform = testPlatform{}
-	state.mu.Unlock()
-}
-
-func resetRuntimeStateForTest() {
-	state.mu.Lock()
-	listener := state.tun
-	state.initialized = false
-	state.configLoaded = false
-	state.homeDir = ""
-	state.tempDir = ""
-	state.platform = nil
-	state.tun = nil
-	state.controller = controllerIdentity{}
-	state.routeConfig = ""
-	state.mu.Unlock()
-	if listener != nil {
-		_ = listener.Close()
-	}
 }
 
 func TestTrafficJSONHasStableCounters(t *testing.T) {

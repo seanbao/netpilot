@@ -86,6 +86,7 @@ internal object AndroidPlatformNativeServiceIntentCodec {
             componentPackage = component?.packageName,
             componentClass = component?.className,
             extras = extras,
+            targetPackage = value.`package`,
         )
     }
 

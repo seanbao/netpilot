@@ -5,6 +5,7 @@ import io.nekohasekai.mihomo.Mihomo
 /** One exact embedded-engine instance owned by a VpnService generation. */
 internal interface AndroidEngineRuntimeHandle {
     fun start(config: String)
+    fun startWithObservation(config: String, context: AndroidPrestackObservationContext?) = start(config)
     fun reload(config: String)
     fun close()
 }
@@ -42,12 +43,15 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val stopTun: () -> Unit = Mihomo::stopTun,
     private val shutdown: () -> Unit = Mihomo::shutdown,
     private val reportStartStage: (AndroidMihomoNativeStartStage) -> Unit = {},
+    private val startTunWithObservation: ((Int, AndroidPrestackObservationContext) -> Unit)? = null,
 ) : AndroidEngineRuntimeHandle {
     private val lock = Any()
     private var started = false
     private var closed = false
 
-    override fun start(config: String) {
+    override fun start(config: String) = startWithObservation(config, null)
+
+    override fun startWithObservation(config: String, context: AndroidPrestackObservationContext?) {
         synchronized(lock) {
             check(!closed) { "Mihomo runtime handle is closed" }
             check(!started) { "Mihomo runtime handle is already started" }
@@ -66,7 +70,9 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
                 loadConfig(config)
                 reportStage(AndroidMihomoNativeStartStage.StartingTun)
-                startTun(fd)
+                if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
+                    "source-aware TUN start port unavailable"
+                }(fd, context)
                 started = true
                 reportStage(AndroidMihomoNativeStartStage.Completed)
             } catch (failure: Throwable) {
@@ -176,7 +182,7 @@ internal class AndroidCommandServerCoordinator(
         currentLease?.handle
     }
 
-    fun start(config: String): AndroidEngineRuntimeHandle {
+    fun start(config: String, context: AndroidPrestackObservationContext? = null): AndroidEngineRuntimeHandle {
         val (attempt, previous) = synchronized(stateLock) {
             attemptGeneration += 1
             currentAttempt = attemptGeneration
@@ -228,7 +234,7 @@ internal class AndroidCommandServerCoordinator(
                 error("stale Mihomo runtime start attempt")
             }
 
-            handle.start(config)
+            handle.startWithObservation(config, context)
             if (!owns(attempt, handle)) {
                 closeHandle(handle)
                 created = null

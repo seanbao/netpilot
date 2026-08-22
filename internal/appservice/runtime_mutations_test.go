@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
 )
 
 func TestClearRuntimeDiagnosticsClearsRuntimeEvidence(t *testing.T) {
@@ -203,6 +204,10 @@ func TestClearDecisionCacheAlsoRemovesMatchingMetricSamples(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "clear-one.example", SelectedPath: model.PathRef{Type: "direct"}},
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "keep.example", SelectedPath: model.PathRef{Type: "proxy_group", Name: "AUTO"}},
+	)
 	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN",
 		MatchValue: "clear-one.example",
@@ -276,6 +281,9 @@ func TestRestoreDecisionCacheUsesCoreOwnedClearSnapshotUntilTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "restore-cache.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	original := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
 		MatchKind:  "DOMAIN",
 		MatchValue: "restore-cache.example",
@@ -348,6 +356,9 @@ func TestClearDecisionCacheAllAlsoRemovesMetricSamples(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "clear-all.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	if len(config.DecisionCache) == 0 || len(config.MetricSamples) == 0 {
 		t.Fatalf("test setup did not build cache and samples: %#v", config)
 	}
@@ -463,6 +474,9 @@ func TestDisabledRuntimePolicyClearsAndSuppressesDecisionCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report initial metric samples: %v", err)
 	}
+	config = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "disabled.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 	if len(config.DecisionCache) != 1 {
 		t.Fatalf("decision cache count = %d, want 1", len(config.DecisionCache))
 	}
@@ -524,7 +538,7 @@ func TestDisabledRuntimePolicyClearsAndSuppressesDecisionCache(t *testing.T) {
 	}
 }
 
-func TestRuntimePolicyLearningChangeInvalidatesStaleCacheBeforeRelearning(t *testing.T) {
+func TestRuntimePolicyLearningChangeInvalidatesHistoricalCacheWithoutGrantingManualProbe(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -563,10 +577,12 @@ func TestRuntimePolicyLearningChangeInvalidatesStaleCacheBeforeRelearning(t *tes
 	if err != nil {
 		t.Fatalf("seed decision cache: %v", err)
 	}
-	if seed.ExecutableRouteChanged || seed.CommittedUnixSeconds != 0 || len(seed.RuntimeConfig.DecisionCache) != 1 ||
-		seed.RuntimeConfig.DecisionCache[0].SelectedPath.Type != "direct" {
+	if seed.ExecutableRouteChanged || seed.CommittedUnixSeconds != 0 || len(seed.RuntimeConfig.DecisionCache) != 0 {
 		t.Fatalf("seed route evidence = %#v", seed)
 	}
+	seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "policy.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 
 	logOnly := basePolicy
 	logOnly.LogLevel = "debug"
@@ -599,11 +615,8 @@ func TestRuntimePolicyLearningChangeInvalidatesStaleCacheBeforeRelearning(t *tes
 		relearned.AcceptedCount != 2 || relearned.IgnoredCount != 0 {
 		t.Fatalf("updated policy report evidence = %#v", relearned)
 	}
-	cache := findCacheForSamples(t, relearned.RuntimeConfig.DecisionCache, []model.MetricSample{{
-		MatchKind: "DOMAIN", MatchValue: "policy.example",
-	}})
-	if cache.SelectedPath != (model.PathRef{Type: "proxy_group", Name: "AUTO"}) {
-		t.Fatalf("relearned path = %#v, want AUTO", cache.SelectedPath)
+	if len(relearned.RuntimeConfig.DecisionCache) != 0 {
+		t.Fatalf("policy metadata update granted ManualProbe cache authority: %#v", relearned.RuntimeConfig.DecisionCache)
 	}
 }
 
@@ -651,140 +664,96 @@ func TestRuntimePolicyLearningSemanticsClassification(t *testing.T) {
 func TestDeleteRuleOverlayRemovesRuntimeRule(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "basic.yaml",
-		Content:    string(content),
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
+	paths := []model.PathRef{{Type: "direct"}, {Type: "proxy_group", Name: "AUTO"}}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: paths, Strategy: "manual_order", CacheTTLSeconds: 600}, []model.RuleOverlay{{Enabled: true, Kind: "DOMAIN", Value: "delete.example", CandidatePaths: paths, Strategy: "manual_order"}}, "rule", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "delete.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	f.sample(t, 0, "delete-actual-body", "transport_closed", 12)
+	if f.selected(t) != paths[0] {
+		t.Fatal("live explicitly permitted overlay baseline not selected")
 	}
-	config, ruleID := createRuleOverlayForTest(t, svc, profile.ID, model.RuleOverlay{
-		Enabled: true,
-		Kind:    "DOMAIN",
-		Value:   "delete.example",
-		CandidatePaths: []model.PathRef{
-			{Type: "direct"},
-			{Type: "proxy_group", Name: "AUTO"},
-		},
-		Strategy: "manual_order",
-	})
-	if len(config.RuleOverlays) != 1 {
-		t.Fatalf("rule overlay count = %d, want 1", len(config.RuleOverlays))
+	before := cloneStateFile(f.svc.stateStore().state)
+	f.mutate(t, CoreMutationDeleteRuleOverlay, deleteRuleOverlayMutationPayload{ProfileID: f.profile, RuleID: f.ruleID}, 934100)
+	config := runtimeConfigForMutationTest(t, f.svc, f.profile)
+	if len(config.RuleOverlays) != 0 || f.lease.Current() || f.learner.Current() {
+		t.Fatal("deleted overlay left old scoped execution active")
 	}
-	config, err = reportMetricSamplesForTest(svc, context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Samples: []model.MetricSample{
-			{ID: "test-metric-runtime-mutations-468", MatchKind: "DOMAIN",
-				MatchValue: "delete.example",
-				Path:       model.PathRef{Type: "direct"},
-				Success:    true,
-				LatencyMS:  12,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report metric samples for deleted rule: %v", err)
+	if !reflect.DeepEqual(before.Profiles[f.profile].Profile, f.svc.stateStore().state.Profiles[f.profile].Profile) || !reflect.DeepEqual(before.Profiles[f.profile].ContentRef, f.svc.stateStore().state.Profiles[f.profile].ContentRef) {
+		t.Fatal("overlay delete rewrote imported profile")
 	}
-	_ = findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "delete.example",
-	}})
-
-	config = deleteRuleOverlayForTest(t, svc, profile.ID, ruleID)
-	if len(config.RuleOverlays) != 0 {
-		t.Fatalf("rule overlay count = %d, want 0", len(config.RuleOverlays))
-	}
-	for _, cache := range config.DecisionCache {
-		if cache.MatchKind == "DOMAIN" && cache.MatchValue == "delete.example" {
-			t.Fatalf("deleted rule cache survived: %#v", cache)
+	for _, s := range config.MetricSamples {
+		if s.MatchValue == "delete.example" {
+			t.Fatal("deleted match global metric survived")
 		}
 	}
-	for _, sample := range config.MetricSamples {
-		if sample.MatchKind == "DOMAIN" && sample.MatchValue == "delete.example" {
-			t.Fatalf("deleted rule metric sample survived: %#v", sample)
-		}
-	}
-	result, err := svc.CompileProfile(context.Background(), model.CompileProfileRequest{
-		ProfileID:                    profile.ID,
-		Target:                       "mihomo",
-		RuntimeEvaluationUnixSeconds: testRuntimeEvaluationUnixSeconds,
-		HostExecutionCapability:      testTunnelArtifactHostExecutionCapability(),
-	})
+	result, err := f.svc.CompileProfile(t.Context(), model.CompileProfileRequest{ProfileID: f.profile, Target: "mihomo", RuntimeEvaluationUnixSeconds: time.Now().Unix(), HostExecutionCapability: testTunnelArtifactHostExecutionCapability()})
 	if err != nil {
-		t.Fatalf("compile after delete: %v", err)
+		t.Fatal(err)
 	}
 	if strings.Contains(result.ConfigYAML, "delete.example") {
-		t.Fatalf("deleted rule leaked into compiled config:\n%s", result.ConfigYAML)
+		t.Fatal("deleted adaptive rule leaked into original YAML")
+	}
+	// A different fresh scope must obtain its own current review/confirmation;
+	// the old deleted record/ticket is never restored from its name.
+	g := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: paths, Strategy: "manual_order", CacheTTLSeconds: 600}, nil, "target", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "fresh.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	if g.selected(t) != paths[0] {
+		t.Fatal("fresh independent target cannot execute")
 	}
 }
 
 func TestRuleOverlayNormalizesCandidateAndFixedPaths(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		t.Fatal(err)
 	}
-	svc := New()
-	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "basic.yaml",
-		Content:    string(content),
-	})
+	paths := []model.PathRef{{Type: "proxy_group", Name: "AUTO"}, {Type: "direct"}}
+	overlay := model.RuleOverlay{Enabled: true, Kind: "DOMAIN", Value: "normalize.example", CandidatePaths: []model.PathRef{{Type: "proxy_group", Name: "MISSING"}, paths[0], paths[1]}, FixedPath: &model.PathRef{Type: "node", Name: "missing-node"}, Strategy: "manual_order"}
+	f := currentManual(t, nil, string(content), model.RuntimePolicy{Enabled: true, CandidatePaths: paths, Strategy: "manual_order", CacheTTLSeconds: 600}, []model.RuleOverlay{overlay}, "rule", routing.TargetIdentity{Kind: routing.TargetDomain, Value: "normalize.example", Port: 443, Protocol: routing.TargetTCP, Family: routing.TargetFamilyAny}, paths)
+	config := runtimeConfigForMutationTest(t, f.svc, f.profile)
+	if len(config.RuleOverlays) != 1 || !reflect.DeepEqual(config.RuleOverlays[0].CandidatePaths, paths) || config.RuleOverlays[0].FixedPath != nil {
+		t.Fatal("candidate/fixed normalization lost")
+	}
+	before := cloneStateFile(f.svc.stateStore().state)
+	f.sample(t, 0, "normalize-real-original", "transport_closed", 20)
+	if f.selected(t) != paths[0] {
+		t.Fatal("normalized current real scope primary missing")
+	}
+	result, err := f.svc.CompileProfile(t.Context(), model.CompileProfileRequest{ProfileID: f.profile, Target: "mihomo", RuntimeEvaluationUnixSeconds: time.Now().Unix(), HostExecutionCapability: testTunnelArtifactHostExecutionCapability()})
 	if err != nil {
-		t.Fatalf("save profile: %v", err)
+		t.Fatal(err)
 	}
-	config, _ := createRuleOverlayForTest(t, svc, profile.ID, model.RuleOverlay{
-		Enabled: true,
-		Kind:    "DOMAIN",
-		Value:   "normalize.example",
-		CandidatePaths: []model.PathRef{
-			{Type: "proxy_group", Name: "MISSING"},
-			{Type: "proxy_group", Name: "AUTO"},
-			{Type: "direct"},
-		},
-		FixedPath: &model.PathRef{Type: "node", Name: "missing-node"},
-		Strategy:  "manual_order",
-	})
-	if len(config.RuleOverlays) != 1 {
-		t.Fatalf("rule overlay count = %d, want 1", len(config.RuleOverlays))
-	}
-	rule := config.RuleOverlays[0]
-	want := []model.PathRef{
-		{Type: "proxy_group", Name: "AUTO"},
-		{Type: "direct"},
-	}
-	if !reflect.DeepEqual(rule.CandidatePaths, want) {
-		t.Fatalf("candidate paths = %#v, want %#v", rule.CandidatePaths, want)
-	}
-	if rule.FixedPath != nil {
-		t.Fatalf("fixed path = %#v, want dropped unknown path", *rule.FixedPath)
-	}
-	result, err := svc.CompileProfile(context.Background(), model.CompileProfileRequest{
-		ProfileID:                    profile.ID,
-		Target:                       "mihomo",
-		RuntimeEvaluationUnixSeconds: testRuntimeEvaluationUnixSeconds,
-		HostExecutionCapability:      testTunnelArtifactHostExecutionCapability(),
-	})
-	if err != nil {
-		t.Fatalf("compile after normalized overlay: %v", err)
-	}
-	for _, warning := range result.Warnings {
-		if strings.Contains(warning, "MISSING") || strings.Contains(warning, "missing-node") {
-			t.Fatalf("normalized overlay leaked unknown path warning: %s", warning)
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "MISSING") || strings.Contains(w, "missing-node") {
+			t.Fatal("unknown role leaked warning", w)
 		}
 	}
-	var foundOverlayPrimary bool
-	for _, runtimeRule := range result.RuntimeRulesApplied {
-		if runtimeRule.Source == "overlay_primary" &&
-			runtimeRule.MatchKind == "DOMAIN" &&
-			runtimeRule.MatchValue == "normalize.example" &&
-			runtimeRule.Path.Type == "proxy_group" &&
-			runtimeRule.Path.Name == "AUTO" {
-			foundOverlayPrimary = true
+	if strings.Contains(result.ConfigYAML, "MISSING") || strings.Contains(result.ConfigYAML, "missing-node") {
+		t.Fatal("unknown role leaked YAML")
+	}
+	f.unchanged(t, before)
+}
+func seedHistoricalDecisionCachesForLifecycleTest(t *testing.T, svc *Service, profileID string, caches ...model.DecisionCache) *model.RuntimeConfig {
+	t.Helper()
+	if err := svc.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	store := svc.stateStore()
+	store.mu.Lock()
+	err := store.mutateAndSaveLocked(func() {
+		for index := range caches {
+			caches[index].ID = cacheID(profileID, caches[index].MatchKind, caches[index].MatchValue)
+			caches[index].ProfileID = profileID
+			caches[index].Source = "runtime"
+			caches[index].Strategy = "balanced"
+			caches[index].CreatedAt = testRuntimeEvaluationUnixSeconds
+			caches[index].UpdatedAt = testRuntimeEvaluationUnixSeconds
+			caches[index].ExpiresAt = time.Now().Unix() + defaultCacheTTLSeconds
 		}
+		store.state.DecisionCache[profileID] = cloneDecisionCaches(caches)
+	})
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !foundOverlayPrimary {
-		t.Fatalf("normalized overlay primary not applied: %#v", result.RuntimeRulesApplied)
-	}
+	return runtimeConfigForMutationTest(t, svc, profileID)
 }

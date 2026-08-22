@@ -70,13 +70,17 @@ class AndroidPlatformNativeServiceIntentContractTest {
             componentPackage = null,
             componentClass = null,
             extras = emptyMap(),
+            targetPackage = AndroidPlatformNativeServiceIntentContract.SERVICE_PACKAGE,
         )
         assertEquals(
             AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(7),
             AndroidPlatformNativeServiceIntentContract.decodeStart(application),
         )
         assertEquals(
-            AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(null),
+            AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
+                null,
+                AndroidFrameworkAlwaysOnStartSource.SystemVpnService,
+            ),
             AndroidPlatformNativeServiceIntentContract.decodeStart(system),
         )
         assertEquals(
@@ -117,6 +121,8 @@ class AndroidPlatformNativeServiceIntentContractTest {
             application.copy(componentClass = "app.netpilot.android.AnotherService"),
             application.copy(action = null),
             system.copy(extras = application.extras),
+            system.copy(targetPackage = null),
+            system.copy(targetPackage = "other.package"),
             system.copy(
                 componentPackage = AndroidPlatformNativeServiceIntentContract.SERVICE_PACKAGE,
             ),
@@ -131,6 +137,32 @@ class AndroidPlatformNativeServiceIntentContractTest {
         listOf(0L, -1L).forEach { invalidGeneration ->
             assertThrows(IllegalArgumentException::class.java) {
                 AndroidPlatformNativeServiceIntentContract.encodeRecovery(invalidGeneration)
+            }
+        }
+    }
+
+    @Test
+    fun `post unlock fallback uses only its private explicit empty wake envelope`() {
+        val fallback = AndroidPlatformNativeServiceIntentShape(
+            action = AndroidPlatformNativeServiceIntentContract.ACTION_POST_UNLOCK_RECOVERY,
+            componentPackage = AndroidPlatformNativeServiceIntentContract.SERVICE_PACKAGE,
+            componentClass = AndroidPlatformNativeServiceIntentContract.SERVICE_CLASS,
+            extras = emptyMap(),
+        )
+        assertEquals(
+            AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
+                null,
+                AndroidFrameworkAlwaysOnStartSource.PostUnlockFallback,
+            ),
+            AndroidPlatformNativeServiceIntentContract.decodeStart(fallback),
+        )
+        listOf(
+            fallback.copy(componentPackage = null, componentClass = null),
+            fallback.copy(componentPackage = "other.package"),
+            fallback.copy(extras = AndroidPlatformNativeServiceIntentContract.encodeRecovery(1).extras),
+        ).forEach { invalid ->
+            assertThrows(AndroidPlatformNativeServiceDispatchException::class.java) {
+                AndroidPlatformNativeServiceIntentContract.decodeStart(invalid)
             }
         }
     }

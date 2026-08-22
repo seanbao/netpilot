@@ -29,21 +29,27 @@ const (
 	schemaRoot            = contractRoot + "/netpilot/v1"
 	contractPackage       = "netpilot.v1."
 	protocolVersion       = 1
-	canonicalFixtureCount = 143
+	canonicalFixtureCount = 207
 )
 
 var fixtureMutationOperations = map[protoreflect.Name]protoreflect.EnumNumber{
-	"save_profile":                          104,
-	"activate_profile":                      106,
-	"rename_profile":                        107,
-	"delete_profile":                        108,
-	"upsert_runtime_policy":                 111,
-	"upsert_rule_overlay":                   112,
-	"delete_rule_overlay":                   113,
-	"clear_decision_cache":                  114,
-	"restore_decision_cache":                115,
-	"clear_runtime_diagnostics":             116,
-	"adopt_legacy_routing_policy_authority": 132,
+	"save_profile":                             104,
+	"activate_profile":                         106,
+	"rename_profile":                           107,
+	"delete_profile":                           108,
+	"upsert_runtime_policy":                    111,
+	"upsert_rule_overlay":                      112,
+	"delete_rule_overlay":                      113,
+	"clear_decision_cache":                     114,
+	"restore_decision_cache":                   115,
+	"clear_runtime_diagnostics":                116,
+	"clear_runtime_target_evidence":            143,
+	"adopt_legacy_routing_policy_authority":    132,
+	"confirm_enhancement_grant":                159,
+	"revoke_enhancement_grant":                 160,
+	"clear_runtime_enhancement_target_cache":   163,
+	"restore_runtime_enhancement_target_cache": 164,
+	"set_runtime_target_transfer_paused":       165,
 }
 
 var fixtureHostCommandOperations = map[protoreflect.Name]protoreflect.EnumNumber{
@@ -65,12 +71,145 @@ var fixtureMutationOperationNumbers = map[protoreflect.EnumNumber]protoreflect.N
 	114: "clear_decision_cache",
 	115: "restore_decision_cache",
 	116: "clear_runtime_diagnostics",
+	143: "clear_runtime_target_evidence",
 	132: "adopt_legacy_routing_policy_authority",
+	159: "confirm_enhancement_grant",
+	160: "revoke_enhancement_grant",
+	163: "clear_runtime_enhancement_target_cache",
+	164: "restore_runtime_enhancement_target_cache",
+	165: "set_runtime_target_transfer_paused",
 	204: "update_ui_preferences",
 	205: "apply_tunnel_preferences",
 	212: "start_tunnel",
 	213: "stop_tunnel",
 	215: "recover_tunnel_session",
+}
+
+func TestDailyUseOperationsPreserveTypedConfigurationAndWorkingDocumentBoundaries(t *testing.T) {
+	_, files := loadSchema(t)
+	for name, fields := range map[string]map[protoreflect.Name]protoreflect.FieldNumber{
+		"ProfileRevisionSummary":                   {"revision_id": 1, "source_name": 2, "content_sha256": 3, "saved_unix_seconds": 4, "node_count": 5, "rule_count": 6},
+		"ProfileSubscriptionMetadata":              {"url": 1, "display_url": 2, "url_sha256": 3, "last_applied_unix_seconds": 4, "last_content_sha256": 5, "source_id": 6},
+		"GetProfileLifecycleRequest":               {"profile_id": 1},
+		"GetProfileLifecycleResponse":              {"profile_id": 1, "configuration_revision": 2, "revisions": 3, "subscription": 4, "repair_state_revision": 5},
+		"GetProfileRevisionRequest":                {"profile_id": 1, "revision_id": 2, "expected_configuration_revision": 3, "offset_bytes": 4, "max_chunk_bytes": 5},
+		"GetProfileRevisionResponse":               {"backup_descriptor": 1, "offset_bytes": 2, "chunk": 3, "complete": 4},
+		"ProfileUpdateCommand":                     {"profile_id": 1, "expected_configuration_revision": 2, "kind": 3, "source_name": 4, "content_descriptor": 5, "revision_id": 6, "subscription_url_sha256": 7, "expected_repair_state_revision": 8, "new_subscription_url": 9},
+		"PreviewProfileUpdateRequest":              {"command": 1},
+		"PreviewProfileUpdateResponse":             {"profile": 1, "expected_configuration_revision": 2, "preserves_user_configuration": 3, "restored_rule_count": 4, "warnings": 5, "expected_repair_state_revision": 6, "restored_repair_input_count": 7, "current_settings": 8, "candidate_settings": 9, "overlay_rules_changed": 10, "app_scope_selection_changed": 11},
+		"ProfileUpdateSettingsSummary":             {"routing_policy": 1, "overlay_rule_count": 2, "app_scope_mode": 3, "app_scope_package_count": 4},
+		"ApplyProfileUpdateRequest":                {"command": 1},
+		"UpdateProfileSubscriptionRequest":         {"profile_id": 1, "expected_configuration_revision": 2, "url": 3},
+		"AppVpnScope":                              {"mode": 1, "package_names": 2},
+		"GetAppVpnScopeRequest":                    {"profile_id": 1},
+		"GetAppVpnScopeResponse":                   {"profile_id": 1, "scope": 2, "configuration_revision": 3},
+		"UpdateAppVpnScopeRequest":                 {"profile_id": 1, "scope": 2, "expected_configuration_revision": 3},
+		"ListInstalledAppsRequest":                 {},
+		"InstalledApp":                             {"package_name": 1, "label": 2},
+		"ListInstalledAppsResponse":                {"apps": 1},
+		"RuleDraftKey":                             {"profile_id": 1, "rule_id": 2},
+		"RuleDraftDocument":                        {"profile_id": 1, "rule_id": 2, "write_id": 3, "updated_unix_ms": 4, "json": 5},
+		"RuleDraftMetadata":                        {"profile_id": 1, "rule_id": 2, "write_id": 3, "updated_unix_ms": 4, "content_size_bytes": 5, "content_sha256": 6},
+		"ReadRuleDraftRequest":                     {"profile_id": 1, "rule_id": 2, "all_profiles_metadata": 3},
+		"ReadRuleDraftResponse":                    {"documents": 1, "metadata": 2},
+		"WriteRuleDraftRequest":                    {"document": 1, "expected_write_id": 2},
+		"WriteRuleDraftResponse":                   {"document": 1},
+		"DeleteRuleDraftRequest":                   {"key": 1, "expected_write_id": 2},
+		"DeleteRuleDraftResponse":                  {},
+		"FetchProfileSubscriptionRequest":          {"url": 1, "expected_url_sha256": 2},
+		"FetchProfileSubscriptionResponse":         {"lease": 1, "source_url_sha256": 2},
+		"ProfileSubscriptionCheckSettingsRequest":  {"profile_id": 1, "expected_url_sha256": 2, "enabled": 3, "expected_source_id": 4},
+		"ProfileSubscriptionCheckSettingsResponse": {"profile_id": 1, "url_sha256": 2, "enabled": 3, "last_checked_unix_ms": 4, "status": 5, "source_id": 6},
+	} {
+		assertExactFields(t, messageDescriptor(t, files, protoreflect.Name(name)), fields)
+	}
+	for name, fieldNames := range map[string][]protoreflect.Name{
+		"ProfileUpdateCommand":             {"profile_id"},
+		"UpdateProfileSubscriptionRequest": {"url"},
+		"ReadRuleDraftRequest":             {"rule_id"},
+		"UpsertRuleOverlayRequest":         {"expected_configuration_revision"},
+		"DeleteRuleOverlayRequest":         {"expected_configuration_revision"},
+	} {
+		for _, fieldName := range fieldNames {
+			field := messageDescriptor(t, files, protoreflect.Name(name)).Fields().ByName(fieldName)
+			if field.Kind() != protoreflect.StringKind || !field.HasOptionalKeyword() {
+				t.Errorf("%s.%s must retain optional string presence", name, fieldName)
+			}
+		}
+	}
+	for _, item := range []struct{ message, field, target string }{
+		{"ProfileUpdateCommand", "content_descriptor", "ProfileContentDescriptor"},
+		{"GetProfileRevisionResponse", "backup_descriptor", "ProfileContentDescriptor"},
+		{"FetchProfileSubscriptionResponse", "lease", "ProfileContentLease"},
+		{"PrepareTunnelArtifactResponse", "app_scope", "AppVpnScope"},
+		{"PreviewProfileUpdateResponse", "current_settings", "ProfileUpdateSettingsSummary"},
+		{"PreviewProfileUpdateResponse", "candidate_settings", "ProfileUpdateSettingsSummary"},
+		{"ProfileUpdateSettingsSummary", "routing_policy", "RoutingPolicyBundle"},
+	} {
+		field := messageDescriptor(t, files, protoreflect.Name(item.message)).Fields().ByName(protoreflect.Name(item.field))
+		if messageName(field) != protoreflect.FullName(contractPackage+item.target) {
+			t.Errorf("%s.%s must use typed %s", item.message, item.field, item.target)
+		}
+	}
+	metadataQuery := messageDescriptor(t, files, "ReadRuleDraftRequest").Fields().ByName("all_profiles_metadata")
+	if metadataQuery.Kind() != protoreflect.BoolKind || !metadataQuery.HasOptionalKeyword() || !metadataQuery.HasPresence() || metadataQuery.Cardinality() != protoreflect.Optional {
+		t.Error("ReadRuleDraftRequest.all_profiles_metadata must require explicit boolean query presence")
+	}
+	enabled := messageDescriptor(t, files, "ProfileSubscriptionCheckSettingsRequest").Fields().ByName("enabled")
+	if enabled.Kind() != protoreflect.BoolKind || !enabled.HasOptionalKeyword() || !enabled.HasPresence() {
+		t.Error("ProfileSubscriptionCheckSettingsRequest.enabled must distinguish disabling from a read")
+	}
+	for _, item := range []struct {
+		message, field protoreflect.Name
+		number         protoreflect.FieldNumber
+	}{
+		{"ProfileSubscriptionMetadata", "source_id", 6},
+		{"ProfileSubscriptionCheckSettingsRequest", "expected_source_id", 4},
+		{"ProfileSubscriptionCheckSettingsResponse", "source_id", 6},
+	} {
+		field := messageDescriptor(t, files, item.message).Fields().ByName(item.field)
+		if field == nil || field.Kind() != protoreflect.StringKind || field.Number() != item.number {
+			t.Errorf("%s.%s must preserve the subscription owner", item.message, item.field)
+		}
+	}
+	metadata := messageDescriptor(t, files, "ReadRuleDraftResponse").Fields().ByName("metadata")
+	if metadata.Cardinality() != protoreflect.Repeated || messageName(metadata) != contractPackage+"RuleDraftMetadata" {
+		t.Error("ReadRuleDraftResponse.metadata must retain the typed bounded metadata list")
+	}
+	metadataSize := messageDescriptor(t, files, "RuleDraftMetadata").Fields().ByName("content_size_bytes")
+	if metadataSize.Kind() != protoreflect.Uint32Kind || metadataSize.HasPresence() || metadataSize.Cardinality() != protoreflect.Optional {
+		t.Error("RuleDraftMetadata.content_size_bytes must remain an implicit-presence uint32 byte count")
+	}
+	preview := messageDescriptor(t, files, "PreviewProfileUpdateResponse")
+	for _, name := range []protoreflect.Name{"overlay_rules_changed", "app_scope_selection_changed"} {
+		field := preview.Fields().ByName(name)
+		if field.Kind() != protoreflect.BoolKind || !field.HasOptionalKeyword() || !field.HasPresence() || field.Cardinality() != protoreflect.Optional {
+			t.Errorf("PreviewProfileUpdateResponse.%s must distinguish explicit false from an omitted review", name)
+		}
+	}
+	settings := messageDescriptor(t, files, "ProfileUpdateSettingsSummary")
+	for _, name := range []protoreflect.Name{"overlay_rule_count", "app_scope_package_count"} {
+		field := settings.Fields().ByName(name)
+		if field.Kind() != protoreflect.Uint32Kind || field.HasPresence() || field.Cardinality() != protoreflect.Optional || field.ContainingOneof() != nil {
+			t.Errorf("ProfileUpdateSettingsSummary.%s must remain a singular implicit-presence uint32 count", name)
+		}
+	}
+	appScopeMode := settings.Fields().ByName("app_scope_mode")
+	if appScopeMode.Kind() != protoreflect.EnumKind || appScopeMode.Enum().FullName() != contractPackage+"AppVpnScopeMode" || appScopeMode.HasPresence() || appScopeMode.Cardinality() != protoreflect.Optional || appScopeMode.ContainingOneof() != nil {
+		t.Error("ProfileUpdateSettingsSummary.app_scope_mode must retain the typed implicit-presence AppVpnScopeMode")
+	}
+	for _, item := range []struct{ message, field string }{{"GetProfileRevisionResponse", "chunk"}, {"RuleDraftDocument", "json"}} {
+		field := messageDescriptor(t, files, protoreflect.Name(item.message)).Fields().ByName(protoreflect.Name(item.field))
+		if field.Kind() != protoreflect.BytesKind {
+			t.Errorf("%s.%s must remain bounded transport bytes", item.message, item.field)
+		}
+	}
+	results := oneofDescriptor(t, files, "ExecuteResponse", "result")
+	for _, operation := range []protoreflect.Name{"apply_profile_update", "update_profile_subscription", "update_app_vpn_scope"} {
+		if messageName(results.Fields().ByName(operation)) != contractPackage+"RuntimeMutationResponse" {
+			t.Errorf("%s must retain durable mutation receipt", operation)
+		}
+	}
 }
 
 func TestCommittedDescriptorAndSourceFingerprints(t *testing.T) {
@@ -110,60 +249,101 @@ func TestOperationInventoryMatchesBothExecuteOneofs(t *testing.T) {
 	responseResult := oneofDescriptor(t, files, "ExecuteResponse", "result")
 
 	expected := map[protoreflect.Name]protoreflect.EnumNumber{
-		"OPERATION_INITIALIZE_CORE":                       100,
-		"OPERATION_FLUSH_CORE":                            101,
-		"OPERATION_CLOSE_CORE":                            102,
-		"OPERATION_IMPORT_PROFILE":                        103,
-		"OPERATION_SAVE_PROFILE":                          104,
-		"OPERATION_LIST_PROFILES":                         105,
-		"OPERATION_ACTIVATE_PROFILE":                      106,
-		"OPERATION_RENAME_PROFILE":                        107,
-		"OPERATION_DELETE_PROFILE":                        108,
-		"OPERATION_PREPARE_TUNNEL_ARTIFACT":               109,
-		"OPERATION_GET_RUNTIME_CONFIG":                    110,
-		"OPERATION_UPSERT_RUNTIME_POLICY":                 111,
-		"OPERATION_UPSERT_RULE_OVERLAY":                   112,
-		"OPERATION_DELETE_RULE_OVERLAY":                   113,
-		"OPERATION_CLEAR_DECISION_CACHE":                  114,
-		"OPERATION_RESTORE_DECISION_CACHE":                115,
-		"OPERATION_CLEAR_RUNTIME_DIAGNOSTICS":             116,
-		"OPERATION_REPORT_METRIC_SAMPLES":                 117,
-		"OPERATION_REPORT_RUNTIME_OBSERVATIONS":           118,
-		"OPERATION_REDACT_TEXT":                           119,
-		"OPERATION_QUERY_MUTATION":                        120,
-		"OPERATION_LIST_MUTATIONS":                        121,
-		"OPERATION_RECONCILE_EXPIRED_DECISION_CACHES":     122,
-		"OPERATION_PLAN_RUNTIME_PATHS":                    123,
-		"OPERATION_GET_PROFILE_CONTENT":                   124,
-		"OPERATION_PUT_PROFILE_CONTENT":                   125,
-		"OPERATION_PREVIEW_PROFILE_ARTIFACT":              126,
-		"OPERATION_LIST_RUNTIME_OBSERVATIONS":             127,
-		"OPERATION_LIST_RUNTIME_METRIC_SAMPLES":           128,
-		"OPERATION_LIST_RUNTIME_CHANGES":                  129,
-		"OPERATION_GET_PROFILE_DETAIL":                    130,
-		"OPERATION_LIST_BUILT_IN_POLICIES":                131,
-		"OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY": 132,
-		"OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT":             133,
-		"OPERATION_REPORT_UI_HEARTBEAT":                   200,
-		"OPERATION_REPORT_UI_SESSION_END":                 201,
-		"OPERATION_PROBE_PATHS":                           202,
-		"OPERATION_LOAD_UI_PREFERENCES":                   203,
-		"OPERATION_UPDATE_UI_PREFERENCES":                 204,
-		"OPERATION_APPLY_TUNNEL_PREFERENCES":              205,
-		"OPERATION_GET_NOTIFICATION_PERMISSION_STATUS":    206,
-		"OPERATION_ENSURE_NOTIFICATION_PERMISSION":        207,
-		"OPERATION_OPEN_APP_SETTINGS":                     208,
-		"OPERATION_OPEN_BATTERY_OPTIMIZATION_SETTINGS":    209,
-		"OPERATION_EXPORT_DIAGNOSTICS":                    210,
-		"OPERATION_PICK_PROFILE_FILE":                     211,
-		"OPERATION_START_TUNNEL":                          212,
-		"OPERATION_STOP_TUNNEL":                           213,
-		"OPERATION_GET_TUNNEL_STATUS":                     214,
-		"OPERATION_RECOVER_TUNNEL_SESSION":                215,
-		"OPERATION_QUERY_HOST_COMMAND":                    216,
-		"OPERATION_LIST_HOST_COMMANDS":                    217,
-		"OPERATION_GET_HOST_DIAGNOSTICS":                  218,
-		"OPERATION_GET_HOST_SNAPSHOT":                     219,
+		"OPERATION_INITIALIZE_CORE":                          100,
+		"OPERATION_FLUSH_CORE":                               101,
+		"OPERATION_CLOSE_CORE":                               102,
+		"OPERATION_IMPORT_PROFILE":                           103,
+		"OPERATION_SAVE_PROFILE":                             104,
+		"OPERATION_LIST_PROFILES":                            105,
+		"OPERATION_ACTIVATE_PROFILE":                         106,
+		"OPERATION_RENAME_PROFILE":                           107,
+		"OPERATION_DELETE_PROFILE":                           108,
+		"OPERATION_PREPARE_TUNNEL_ARTIFACT":                  109,
+		"OPERATION_GET_RUNTIME_CONFIG":                       110,
+		"OPERATION_UPSERT_RUNTIME_POLICY":                    111,
+		"OPERATION_UPSERT_RULE_OVERLAY":                      112,
+		"OPERATION_DELETE_RULE_OVERLAY":                      113,
+		"OPERATION_CLEAR_DECISION_CACHE":                     114,
+		"OPERATION_RESTORE_DECISION_CACHE":                   115,
+		"OPERATION_CLEAR_RUNTIME_DIAGNOSTICS":                116,
+		"OPERATION_REPORT_METRIC_SAMPLES":                    117,
+		"OPERATION_REPORT_RUNTIME_OBSERVATIONS":              118,
+		"OPERATION_REDACT_TEXT":                              119,
+		"OPERATION_QUERY_MUTATION":                           120,
+		"OPERATION_LIST_MUTATIONS":                           121,
+		"OPERATION_RECONCILE_EXPIRED_DECISION_CACHES":        122,
+		"OPERATION_PLAN_RUNTIME_PATHS":                       123,
+		"OPERATION_GET_PROFILE_CONTENT":                      124,
+		"OPERATION_PUT_PROFILE_CONTENT":                      125,
+		"OPERATION_PREVIEW_PROFILE_ARTIFACT":                 126,
+		"OPERATION_LIST_RUNTIME_OBSERVATIONS":                127,
+		"OPERATION_LIST_RUNTIME_METRIC_SAMPLES":              128,
+		"OPERATION_LIST_RUNTIME_CHANGES":                     129,
+		"OPERATION_GET_PROFILE_DETAIL":                       130,
+		"OPERATION_LIST_BUILT_IN_POLICIES":                   131,
+		"OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY":    132,
+		"OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT":                133,
+		"OPERATION_GET_PROFILE_LIFECYCLE":                    134,
+		"OPERATION_GET_PROFILE_REVISION":                     135,
+		"OPERATION_PREVIEW_PROFILE_UPDATE":                   136,
+		"OPERATION_APPLY_PROFILE_UPDATE":                     137,
+		"OPERATION_UPDATE_PROFILE_SUBSCRIPTION":              138,
+		"OPERATION_GET_APP_VPN_SCOPE":                        139,
+		"OPERATION_UPDATE_APP_VPN_SCOPE":                     140,
+		"OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE":           141,
+		"OPERATION_READ_RUNTIME_TARGET_EVIDENCE":             142,
+		"OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE":            143,
+		"OPERATION_REPORT_RUNTIME_DNS_EVIDENCE":              144,
+		"OPERATION_READ_RUNTIME_DNS_EVIDENCE":                145,
+		"OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE":      146,
+		"OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE":   147,
+		"OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE":     148,
+		"OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE":    149,
+		"OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS":          150,
+		"OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR":        151,
+		"OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR":          152,
+		"OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR":         153,
+		"OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED":    154,
+		"OPERATION_READ_PROFILE_REPAIR_INPUTS":               155,
+		"OPERATION_DELETE_PROFILE_REPAIR_INPUT":              156,
+		"OPERATION_READ_ENHANCEMENT_GRANT_CHOICES":           157,
+		"OPERATION_PREVIEW_ENHANCEMENT_GRANT":                158,
+		"OPERATION_CONFIRM_ENHANCEMENT_GRANT":                159,
+		"OPERATION_REVOKE_ENHANCEMENT_GRANT":                 160,
+		"OPERATION_READ_ENHANCEMENT_GRANTS":                  161,
+		"OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE":    162,
+		"OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE":   163,
+		"OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE": 164,
+		"OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED":       165,
+		"OPERATION_RECOVER_RUNTIME_DNS":                      225,
+		"OPERATION_VERIFY_RUNTIME_TARGET":                    226,
+		"OPERATION_TARGET_OPERATION_INTENT":                  227,
+		"OPERATION_REPORT_UI_HEARTBEAT":                      200,
+		"OPERATION_REPORT_UI_SESSION_END":                    201,
+		"OPERATION_PROBE_PATHS":                              202,
+		"OPERATION_LOAD_UI_PREFERENCES":                      203,
+		"OPERATION_UPDATE_UI_PREFERENCES":                    204,
+		"OPERATION_APPLY_TUNNEL_PREFERENCES":                 205,
+		"OPERATION_GET_NOTIFICATION_PERMISSION_STATUS":       206,
+		"OPERATION_ENSURE_NOTIFICATION_PERMISSION":           207,
+		"OPERATION_OPEN_APP_SETTINGS":                        208,
+		"OPERATION_OPEN_BATTERY_OPTIMIZATION_SETTINGS":       209,
+		"OPERATION_EXPORT_DIAGNOSTICS":                       210,
+		"OPERATION_PICK_PROFILE_FILE":                        211,
+		"OPERATION_START_TUNNEL":                             212,
+		"OPERATION_STOP_TUNNEL":                              213,
+		"OPERATION_GET_TUNNEL_STATUS":                        214,
+		"OPERATION_RECOVER_TUNNEL_SESSION":                   215,
+		"OPERATION_QUERY_HOST_COMMAND":                       216,
+		"OPERATION_LIST_HOST_COMMANDS":                       217,
+		"OPERATION_GET_HOST_DIAGNOSTICS":                     218,
+		"OPERATION_GET_HOST_SNAPSHOT":                        219,
+		"OPERATION_LIST_INSTALLED_APPS":                      220,
+		"OPERATION_READ_RULE_DRAFT":                          221,
+		"OPERATION_WRITE_RULE_DRAFT":                         222,
+		"OPERATION_DELETE_RULE_DRAFT":                        223,
+		"OPERATION_FETCH_PROFILE_SUBSCRIPTION":               224,
+		"OPERATION_PROFILE_SUBSCRIPTION_CHECK_SETTINGS":      228,
 	}
 	if got, want := operation.Values().Len()-1, len(expected); got != want {
 		t.Fatalf("operation inventory size = %d, want %d", got, want)
@@ -479,6 +659,9 @@ func TestPhaseOneReadOperationsAreFullyTyped(t *testing.T) {
 		"host_execution_capability": 9,
 		"execution_summary":         10,
 		"routing_policy_evidence":   11,
+		"app_scope":                 12,
+		"profile_content_sha256":    13,
+		"configuration_revision":    14,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "PreviewProfileArtifactRequest"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"source_name":                          1,
@@ -942,6 +1125,117 @@ func TestDecisionCacheExpiryMaintenanceContractIsFullyTyped(t *testing.T) {
 	}
 }
 
+func TestOriginalSourceIdentityAndOrdinaryObservationFieldContracts(t *testing.T) {
+	_, files := loadSchema(t)
+	type fieldContract struct {
+		name     protoreflect.Name
+		number   protoreflect.FieldNumber
+		kind     protoreflect.Kind
+		presence bool
+		optional bool
+		message  protoreflect.FullName
+	}
+	contracts := map[protoreflect.Name][]fieldContract{
+		"PrepareTunnelArtifactResponse": {
+			{"profile_content_sha256", 13, protoreflect.StringKind, false, false, ""},
+			{"configuration_revision", 14, protoreflect.StringKind, false, false, ""},
+		},
+		"RuntimeConfigResponse": {
+			{"profile_content_sha256", 17, protoreflect.StringKind, false, false, ""},
+		},
+		"RuntimeTargetEvent": {
+			{"ordinary_observation", 57, protoreflect.MessageKind, true, false, contractPackage + "RuntimeOrdinaryTargetObservationMetadata"},
+			{"rule_type", 58, protoreflect.StringKind, false, false, ""},
+			{"rule_provider_name", 59, protoreflect.StringKind, false, false, ""},
+			{"rule_provider_revision", 60, protoreflect.StringKind, false, false, ""},
+		},
+		"RuntimeOrdinaryTargetObservationSource": {
+			{"profile_id", 1, protoreflect.StringKind, false, false, ""},
+			{"profile_content_sha256", 2, protoreflect.StringKind, false, false, ""},
+			{"configuration_revision", 3, protoreflect.StringKind, false, false, ""},
+			{"publication", 4, protoreflect.MessageKind, true, false, contractPackage + "RuntimeEnhancementTargetCachePublication"},
+			{"network_context", 5, protoreflect.MessageKind, true, false, contractPackage + "RuntimeNetworkContextSnapshot"},
+			{"dns_context_id", 6, protoreflect.StringKind, false, false, ""},
+			{"issued_at_unix_ms", 7, protoreflect.Int64Kind, false, false, ""},
+			{"valid_until_unix_ms", 8, protoreflect.Int64Kind, false, false, ""},
+			{"identity_sha256", 9, protoreflect.StringKind, false, false, ""},
+		},
+		"RuntimeOrdinaryTargetObservationMetadata": {
+			{"source", 1, protoreflect.MessageKind, true, false, contractPackage + "RuntimeOrdinaryTargetObservationSource"},
+			{"uid", 2, protoreflect.Uint32Kind, true, true, ""},
+			{"inbound_id", 3, protoreflect.StringKind, false, false, ""},
+			{"peer_ip", 4, protoreflect.StringKind, false, false, ""},
+			{"peer_port", 5, protoreflect.Uint32Kind, false, false, ""},
+			{"sent_bytes", 6, protoreflect.Uint64Kind, false, false, ""},
+			{"received_bytes", 7, protoreflect.Uint64Kind, false, false, ""},
+			{"diagnostic_until_unix_ms", 8, protoreflect.Int64Kind, false, false, ""},
+			{"matched_datagram", 9, protoreflect.BoolKind, false, false, ""},
+			{"configuration_source_kind", 10, protoreflect.StringKind, false, false, ""},
+			{"configuration_source_name", 11, protoreflect.StringKind, false, false, ""},
+			{"subscription_url_sha256", 12, protoreflect.StringKind, false, false, ""},
+		},
+	}
+	for name, fields := range contracts {
+		message := messageDescriptor(t, files, name)
+		// Ordinary metadata contains only inert raw source/transport facts. An
+		// extra grant, learning ticket or application-success field must fail.
+		if name == "RuntimeOrdinaryTargetObservationSource" || name == "RuntimeOrdinaryTargetObservationMetadata" {
+			expected := make(map[protoreflect.Name]protoreflect.FieldNumber, len(fields))
+			for _, want := range fields {
+				expected[want.name] = want.number
+			}
+			assertExactFields(t, message, expected)
+		}
+		for _, want := range fields {
+			field := message.Fields().ByName(want.name)
+			if field == nil {
+				t.Errorf("%s.%s is missing", name, want.name)
+				continue
+			}
+			if field.Number() != want.number || field.Kind() != want.kind || field.Cardinality() != protoreflect.Optional ||
+				field.HasPresence() != want.presence || field.HasOptionalKeyword() != want.optional || messageName(field) != want.message {
+				t.Errorf("%s.%s must retain field %d, singular %s, presence=%t, optional=%t, message=%s: %v",
+					name, want.name, want.number, want.kind, want.presence, want.optional, want.message, field)
+			}
+			oneof := field.ContainingOneof()
+			if want.optional {
+				if oneof == nil || !oneof.IsSynthetic() || oneof.Fields().Len() != 1 || oneof.Fields().Get(0) != field {
+					t.Errorf("%s.%s must retain only its synthetic optional-presence oneof", name, want.name)
+				}
+			} else if oneof != nil {
+				t.Errorf("%s.%s must not enter a command/authority oneof", name, want.name)
+			}
+		}
+	}
+	if t.Failed() {
+		return // Reject a changed descriptor before constructing typed wire values.
+	}
+	// Unknown UID is absent, but a real UID zero must survive binary transport;
+	// large byte counters must remain exact and must not pass through doubles.
+	metadata := messageDescriptor(t, files, "RuntimeOrdinaryTargetObservationMetadata")
+	uid := metadata.Fields().ByName("uid")
+	sent, received := metadata.Fields().ByName("sent_bytes"), metadata.Fields().ByName("received_bytes")
+	for _, known := range []bool{false, true} {
+		message := dynamicpb.NewMessage(metadata)
+		if known {
+			message.Set(uid, protoreflect.ValueOfUint32(0))
+		}
+		message.Set(sent, protoreflect.ValueOfUint64(^uint64(0)))
+		message.Set(received, protoreflect.ValueOfUint64(^uint64(0)-1))
+		wire, err := proto.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := dynamicpb.NewMessage(metadata)
+		if err := proto.Unmarshal(wire, decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Has(uid) != known || decoded.Get(uid).Uint() != 0 || decoded.Get(sent).Uint() != ^uint64(0) || decoded.Get(received).Uint() != ^uint64(0)-1 {
+			t.Fatal("ordinary raw binary projection lost UID presence or exact uint64 counters")
+		}
+	}
+}
+
 func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 	_, files := loadSchema(t)
 	type fieldContract struct {
@@ -1010,6 +1304,15 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 		{"observation_limit", 4, protoreflect.Uint32Kind, scalar, false, "", ""},
 		{"metric_sample_limit", 5, protoreflect.Uint32Kind, scalar, false, "", ""},
 		{"provenance", 6, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimeEvidenceProvenance", ""},
+		{"receipt_only", 7, protoreflect.BoolKind, scalar, true, "", ""},
+	})
+	receiptOnlyField := messageDescriptor(t, files, "ReportRuntimeObservationsRequest").Fields().ByName("receipt_only")
+	if !receiptOnlyField.HasOptionalKeyword() || receiptOnlyField.ContainingOneof() == nil || !receiptOnlyField.ContainingOneof().IsSynthetic() {
+		t.Fatal("receipt_only must retain proto3 optional scalar presence")
+	}
+	assertMessage("RuntimeObservationReportReceipt", []fieldContract{
+		{"profile_id", 1, protoreflect.StringKind, scalar, false, "", ""},
+		{"committed_state_version", 2, protoreflect.MessageKind, scalar, true, contractPackage + "StateVersion", ""},
 	})
 	assertMessage("ReportRuntimeObservationsResponse", []fieldContract{
 		{"evidence_batch_id", 1, protoreflect.StringKind, scalar, false, "", ""},
@@ -1018,6 +1321,7 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 		{"ignored_count", 4, protoreflect.Uint32Kind, scalar, false, "", ""},
 		{"duplicate_count", 5, protoreflect.Uint32Kind, scalar, false, "", ""},
 		{"provenance", 6, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimeEvidenceProvenance", ""},
+		{"receipt", 7, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimeObservationReportReceipt", ""},
 	})
 	assertMessage("RuntimeEvidenceOwner", []fieldContract{
 		{"profile_id", 1, protoreflect.StringKind, scalar, false, "", ""},
@@ -1125,6 +1429,7 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 	})
 	assertMessage("BuildRoutePlanSnapshotRequest", []fieldContract{
 		{"context", 1, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimePathPlanningContext", ""},
+		{"artifact_sha256", 2, protoreflect.StringKind, scalar, false, "", ""},
 	})
 	assertMessage("BuildRoutePlanSnapshotResponse", []fieldContract{
 		{"profile_id", 1, protoreflect.StringKind, scalar, false, "", ""},
@@ -1142,6 +1447,7 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 		{"graph_generation", 13, protoreflect.Uint64Kind, scalar, false, "", ""},
 		{"android_network_generation", 14, protoreflect.Uint64Kind, scalar, false, "", ""},
 		{"network_generation", 15, protoreflect.Uint64Kind, scalar, false, "", ""},
+		{"configuration_revision", 16, protoreflect.StringKind, scalar, false, "", ""},
 	})
 	assertMessage("RuntimePathMatchKey", []fieldContract{
 		{"kind", 1, protoreflect.EnumKind, scalar, false, "", contractPackage + "RuntimeMatchKind"},
@@ -1546,9 +1852,15 @@ func TestMutationRecoveryContractIsFullyTyped(t *testing.T) {
 	}
 	queryResponse := messageDescriptor(t, files, "QueryMutationResponse")
 	assertExactFields(t, queryResponse, map[protoreflect.Name]protoreflect.FieldNumber{
-		"receipt":              1,
-		"committed_profile_id": 2,
-		"terminal_error":       13,
+		"receipt":                  1,
+		"committed_profile_id":     2,
+		"target_clear":             3,
+		"temporary_target_route":   4,
+		"persistent_repair":        5,
+		"enhancement_grant":        6,
+		"enhancement_target_cache": 7,
+		"target_transfer_control":  8,
+		"terminal_error":           13,
 	})
 	if got := queryResponse.Oneofs().Len(); got != 1 {
 		t.Errorf("QueryMutationResponse oneof count = %d, want 1 synthetic optional", got)
@@ -1669,9 +1981,10 @@ func TestRuntimeMutationOperationsAreFullyTyped(t *testing.T) {
 	}
 	ruleRequest := messageDescriptor(t, files, "UpsertRuleOverlayRequest")
 	assertExactFields(t, ruleRequest, map[protoreflect.Name]protoreflect.FieldNumber{
-		"profile_id": 1,
-		"create":     2,
-		"update":     3,
+		"profile_id":                      1,
+		"create":                          2,
+		"update":                          3,
+		"expected_configuration_revision": 4,
 	})
 	ruleAction := oneofDescriptor(t, files, "UpsertRuleOverlayRequest", "action")
 	if got := ruleAction.Fields().Len(); got != 2 {
@@ -1685,8 +1998,9 @@ func TestRuntimeMutationOperationsAreFullyTyped(t *testing.T) {
 	}
 
 	assertExactFields(t, messageDescriptor(t, files, "DeleteRuleOverlayRequest"), map[protoreflect.Name]protoreflect.FieldNumber{
-		"profile_id": 1,
-		"rule_id":    2,
+		"profile_id":                      1,
+		"rule_id":                         2,
+		"expected_configuration_revision": 3,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "DecisionCacheMatch"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"match_kind":  1,
@@ -1925,6 +2239,104 @@ func TestCanonicalTypedMutationJSONIsPresenceAwareAndStable(t *testing.T) {
 	}
 }
 
+func TestAllRulesCatalogStatusAndNativePublicationFieldContracts(t *testing.T) {
+	_, files := loadSchema(t)
+	assertEnumValues(t, enumDescriptor(t, files, "AdaptiveRoutingScope"), map[protoreflect.Name]protoreflect.EnumNumber{
+		"ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED":    0,
+		"ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY":  1,
+		"ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES": 2,
+		"ADAPTIVE_ROUTING_SCOPE_ALL_RULES":      3,
+	})
+	scope := messageDescriptor(t, files, "AdaptiveRoutingPolicySummary").Fields().ByName("adaptive_scope")
+	if scope == nil || scope.Number() != 3 || scope.Kind() != protoreflect.EnumKind || scope.Enum().FullName() != contractPackage+"AdaptiveRoutingScope" {
+		t.Fatalf("adaptive policy must expose the Core-owned scope enum at field 3: %v", scope)
+	}
+
+	// Counts describe separate template, observed-target, overlay, temporary,
+	// persistent and fixed-operation populations. An absent global default is
+	// explicit, not a fabricated path.
+	status := messageDescriptor(t, files, "AdaptiveRoutePlanStatus")
+	for name, kind := range map[protoreflect.Name]protoreflect.Kind{
+		"default_entry_absent":    protoreflect.BoolKind,
+		"catalog_identity_sha256": protoreflect.StringKind,
+		"template_count":          protoreflect.Uint32Kind,
+		"target_plan_count":       protoreflect.Uint32Kind,
+		"overlay_plan_count":      protoreflect.Uint32Kind,
+		"temporary_plan_count":    protoreflect.Uint32Kind,
+		"persistent_plan_count":   protoreflect.Uint32Kind,
+		"fixed_operation_count":   protoreflect.Uint32Kind,
+	} {
+		field := status.Fields().ByName(name)
+		if field == nil || field.Kind() != kind || field.Cardinality() != protoreflect.Optional || field.HasPresence() || field.ContainingOneof() != nil {
+			t.Errorf("AdaptiveRoutePlanStatus.%s must remain a singular implicit-presence %s: %v", name, kind, field)
+		}
+	}
+	if field := status.Fields().ByName("installed"); field == nil || field.Kind() != protoreflect.BoolKind || !field.HasPresence() {
+		t.Fatal("observed installed=false must remain distinct from an unspecified installation state")
+	}
+	for _, name := range []protoreflect.Name{"primary", "secondary"} {
+		field := status.Fields().ByName(name)
+		if field == nil || !field.HasPresence() || messageName(field) != contractPackage+"PathRef" {
+			t.Errorf("catalog-only status must be able to omit global %s", name)
+		}
+	}
+
+	event := messageDescriptor(t, files, "RuntimeTargetEvent")
+	assertExactFields(t, event, map[protoreflect.Name]protoreflect.FieldNumber{
+		"schema_version": 1, "attempt_id": 2, "stage": 3,
+		"host": 4, "host_source": 5, "host_confidence": 6,
+		"dns_valid_until_unix_ms": 7, "original_ip": 8,
+		"destination_is_fake_ip": 9, "destination_ip": 10,
+		"destination_port": 11, "transport": 12, "inbound_type": 13,
+		"resolution_kind": 14, "resolution_mode": 15,
+		"rule_fingerprint": 16, "original_adapter": 17,
+		"plan_identity": 18, "plan_generation": 19,
+		"target_scope_identity": 20, "target_scope_epoch": 21, "target_epoch": 22,
+		"candidate_adapter": 23, "actual_adapter": 24, "adapter_chain": 25,
+		"started_unix_ns": 26, "observed_unix_ns": 27, "ended_unix_ns": 28, "elapsed_ns": 29,
+		"dial_outcome": 30, "failure_kind": 31, "context_state": 32,
+		"disposition": 33, "cancellation_reason": 34,
+		"connection_close_requested": 35, "close_failure_kind": 36,
+		"identity_omitted": 37, "owner_epoch": 38,
+		"catalog_identity_sha256": 39, "template_identity_sha256": 40,
+		"rule_space": 41, "rule_index": 42, "rule_index_known": 43,
+		"native_epoch": 44, "rule_revision": 45, "proxy_revision": 46,
+		"route_selection_kind": 47, "temporary_record_id": 48,
+		"temporary_record_revision": 49, "temporary_execution_identity_sha256": 50,
+		"temporary_routes_epoch":               51,
+		"persistent_record_id":                 52,
+		"persistent_record_revision":           53,
+		"persistent_execution_identity_sha256": 54,
+		"persistent_routes_epoch":              55,
+		"transfer_trial_identity_sha256":       56,
+		"ordinary_observation":                 57,
+		"rule_type":                            58,
+		"rule_provider_name":                   59,
+		"rule_provider_revision":               60,
+	})
+	// Rule zero is valid only with the separate known flag. Native epochs are
+	// uint64 publication fences and must not become a lossy floating-point ID.
+	for name, kind := range map[protoreflect.Name]protoreflect.Kind{
+		"catalog_identity_sha256":        protoreflect.StringKind,
+		"template_identity_sha256":       protoreflect.StringKind,
+		"rule_space":                     protoreflect.StringKind,
+		"rule_index":                     protoreflect.Uint32Kind,
+		"rule_index_known":               protoreflect.BoolKind,
+		"native_epoch":                   protoreflect.Uint64Kind,
+		"rule_revision":                  protoreflect.StringKind,
+		"proxy_revision":                 protoreflect.StringKind,
+		"transfer_trial_identity_sha256": protoreflect.StringKind,
+		"rule_type":                      protoreflect.StringKind,
+		"rule_provider_name":             protoreflect.StringKind,
+		"rule_provider_revision":         protoreflect.StringKind,
+	} {
+		field := event.Fields().ByName(name)
+		if field == nil || field.Kind() != kind || field.Cardinality() != protoreflect.Optional || field.HasPresence() || field.ContainingOneof() != nil {
+			t.Errorf("RuntimeTargetEvent.%s must remain a singular implicit-presence %s: %v", name, kind, field)
+		}
+	}
+}
+
 func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 	_, files := loadSchema(t)
 	assertExactFields(t, messageDescriptor(t, files, "RuntimeConfigResponse"), map[protoreflect.Name]protoreflect.FieldNumber{
@@ -1943,6 +2355,8 @@ func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 		"routing_policy":             13,
 		"adaptive_routing_policy":    14,
 		"adaptive_routing_migration": 15,
+		"configuration_revision":     16,
+		"profile_content_sha256":     17,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "RuntimeChange"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"id":                      1,
@@ -1979,6 +2393,8 @@ func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 		"adaptive_route_plan":               17,
 		"adaptive_route_plan_outcome":       18,
 		"adaptive_route_plan_refresh_state": 19,
+		"scoped_enhancement":                20,
+		"route_authority_source":            21,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "AdaptiveRoutingPolicySummary"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"schema_version":              1,
@@ -2021,6 +2437,14 @@ func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 		"constraint_source":        16,
 		"enforcement_mode":         17,
 		"reason":                   18,
+		"default_entry_absent":     19,
+		"catalog_identity_sha256":  20,
+		"template_count":           21,
+		"target_plan_count":        22,
+		"overlay_plan_count":       23,
+		"temporary_plan_count":     24,
+		"persistent_plan_count":    25,
+		"fixed_operation_count":    26,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "AdaptiveRoutePlanOutcome"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"generation":             1,
@@ -2857,6 +3281,17 @@ func validateCanonicalRuntimeEvidencePair(
 	if count != uint64(items.Len()) {
 		t.Fatalf("%s response count sum = %d, want %d", operation, count, items.Len())
 	}
+	if operation == "report_runtime_observations" {
+		if err := canonicalObservationProjectionError(request, response); err != nil {
+			t.Fatal(err)
+		}
+		receiptOnly := request.Descriptor().Fields().ByName("receipt_only")
+		if request.Get(receiptOnly).Bool() {
+			receipt := response.Get(response.Descriptor().Fields().ByName("receipt")).Message()
+			validateCanonicalStateVersion(t, receipt.Get(receipt.Descriptor().Fields().ByName("committed_state_version")).Message())
+			return
+		}
+	}
 	runtimeConfigField := response.Descriptor().Fields().ByName("runtime_config")
 	if runtimeConfigField == nil || !response.Has(runtimeConfigField) {
 		t.Fatalf("%s response omitted runtime_config", operation)
@@ -2878,6 +3313,127 @@ func validateCanonicalRuntimeEvidencePair(
 			t.Fatal("report_metric_samples committed state does not match runtime config")
 		}
 	}
+}
+
+// The opt-in projection is a receipt, never a partially populated RuntimeConfig.
+// Omitted and explicitly false requests retain the complete legacy response.
+func TestObservationReportProjectionModesRejectMalformedPairs(t *testing.T) {
+	_, files := loadSchema(t)
+	newPair := func(mode *bool) (protoreflect.Message, protoreflect.Message) {
+		request := dynamicpb.NewMessage(messageDescriptor(t, files, "ReportRuntimeObservationsRequest"))
+		response := dynamicpb.NewMessage(messageDescriptor(t, files, "ReportRuntimeObservationsResponse"))
+		request.Set(request.Descriptor().Fields().ByName("profile_id"), protoreflect.ValueOfString("profile-home"))
+		if mode != nil {
+			request.Set(request.Descriptor().Fields().ByName("receipt_only"), protoreflect.ValueOfBool(*mode))
+		}
+		provenance := request.Mutable(request.Descriptor().Fields().ByName("provenance")).Message()
+		artifact := provenance.Mutable(provenance.Descriptor().Fields().ByName("tunnel_artifact")).Message()
+		source := artifact.Mutable(artifact.Descriptor().Fields().ByName("source_state_version")).Message()
+		source.Set(source.Descriptor().Fields().ByName("lineage"), protoreflect.ValueOfString("s1:11111111111111111111111111111111"))
+		source.Set(source.Descriptor().Fields().ByName("generation"), protoreflect.ValueOfUint64(8))
+		response.Set(response.Descriptor().Fields().ByName("provenance"), protoreflect.ValueOfMessage(proto.Clone(provenance.Interface()).ProtoReflect()))
+		if mode != nil && *mode {
+			receipt := response.Mutable(response.Descriptor().Fields().ByName("receipt")).Message()
+			receipt.Set(receipt.Descriptor().Fields().ByName("profile_id"), protoreflect.ValueOfString("profile-home"))
+			version := receipt.Mutable(receipt.Descriptor().Fields().ByName("committed_state_version")).Message()
+			version.Set(version.Descriptor().Fields().ByName("lineage"), source.Get(source.Descriptor().Fields().ByName("lineage")))
+			version.Set(version.Descriptor().Fields().ByName("generation"), protoreflect.ValueOfUint64(9))
+		} else {
+			response.Mutable(response.Descriptor().Fields().ByName("runtime_config"))
+		}
+		return request, response
+	}
+	yes, no := true, false
+	for _, mode := range []*bool{nil, &no, &yes} {
+		request, response := newPair(mode)
+		field := request.Descriptor().Fields().ByName("receipt_only")
+		wire, err := proto.Marshal(request.Interface())
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := dynamicpb.NewMessage(request.Descriptor())
+		if err := proto.Unmarshal(wire, decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Has(field) != (mode != nil) || decoded.Get(field).Bool() != (mode != nil && *mode) {
+			t.Fatal("receipt_only omitted/explicit false/true presence changed in binary round trip")
+		}
+		if err := canonicalObservationProjectionError(request, response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"missing", "both", "wrong-profile", "missing-version", "wrong-lineage", "old-generation", "wrong-provenance"} {
+		t.Run(name, func(t *testing.T) {
+			request, response := newPair(&yes)
+			receiptField := response.Descriptor().Fields().ByName("receipt")
+			receipt := response.Get(receiptField).Message()
+			versionField := receipt.Descriptor().Fields().ByName("committed_state_version")
+			switch name {
+			case "missing":
+				response.Clear(receiptField)
+			case "both":
+				response.Mutable(response.Descriptor().Fields().ByName("runtime_config"))
+			case "wrong-profile":
+				receipt.Set(receipt.Descriptor().Fields().ByName("profile_id"), protoreflect.ValueOfString("another-profile"))
+			case "missing-version":
+				receipt.Clear(versionField)
+			case "wrong-lineage":
+				version := receipt.Get(versionField).Message()
+				version.Set(version.Descriptor().Fields().ByName("lineage"), protoreflect.ValueOfString("s1:22222222222222222222222222222222"))
+			case "old-generation":
+				version := receipt.Get(versionField).Message()
+				version.Set(version.Descriptor().Fields().ByName("generation"), protoreflect.ValueOfUint64(7))
+			case "wrong-provenance":
+				response.Clear(response.Descriptor().Fields().ByName("provenance"))
+			}
+			if err := canonicalObservationProjectionError(request, response); err == nil {
+				t.Fatal("malformed receipt projection accepted")
+			}
+		})
+	}
+	for _, mode := range []*bool{nil, &no} {
+		request, response := newPair(mode)
+		response.Mutable(response.Descriptor().Fields().ByName("receipt"))
+		if err := canonicalObservationProjectionError(request, response); err == nil {
+			t.Fatal("legacy request accepted an unexpected receipt")
+		}
+	}
+}
+
+func canonicalObservationProjectionError(request, response protoreflect.Message) error {
+	receiptOnly := request.Get(request.Descriptor().Fields().ByName("receipt_only")).Bool()
+	receiptField := response.Descriptor().Fields().ByName("receipt")
+	configField := response.Descriptor().Fields().ByName("runtime_config")
+	if !receiptOnly {
+		if response.Has(receiptField) || !response.Has(configField) {
+			return fmt.Errorf("legacy observation response must contain only runtime_config")
+		}
+		return nil
+	}
+	if !response.Has(receiptField) || response.Has(configField) {
+		return fmt.Errorf("receipt-only observation response must contain only receipt")
+	}
+	receipt := response.Get(receiptField).Message()
+	if receipt.Get(receipt.Descriptor().Fields().ByName("profile_id")).String() != request.Get(request.Descriptor().Fields().ByName("profile_id")).String() {
+		return fmt.Errorf("observation receipt profile differs")
+	}
+	versionField := receipt.Descriptor().Fields().ByName("committed_state_version")
+	if !receipt.Has(versionField) {
+		return fmt.Errorf("observation receipt omitted committed_state_version")
+	}
+	provenance := request.Get(request.Descriptor().Fields().ByName("provenance")).Message()
+	echo := response.Get(response.Descriptor().Fields().ByName("provenance")).Message()
+	if !proto.Equal(provenance.Interface(), echo.Interface()) {
+		return fmt.Errorf("observation receipt provenance differs")
+	}
+	artifact := provenance.Get(provenance.Descriptor().Fields().ByName("tunnel_artifact")).Message()
+	source := artifact.Get(artifact.Descriptor().Fields().ByName("source_state_version")).Message()
+	version := receipt.Get(versionField).Message()
+	if version.Get(version.Descriptor().Fields().ByName("lineage")).String() != source.Get(source.Descriptor().Fields().ByName("lineage")).String() ||
+		version.Get(version.Descriptor().Fields().ByName("generation")).Uint() < source.Get(source.Descriptor().Fields().ByName("generation")).Uint() {
+		return fmt.Errorf("observation receipt committed version does not cover artifact source")
+	}
+	return nil
 }
 
 func validateCanonicalRuntimePathPlanPair(
@@ -2990,11 +3546,34 @@ func validateCanonicalMutationExecutePair(
 		}
 		return
 	}
-	profileIDField := response.Descriptor().Fields().ByName("profile_id")
+	if operation.Name() == "confirm_enhancement_grant" || operation.Name() == "revoke_enhancement_grant" {
+		validateCanonicalEnhancementGrantMutationResult(t, request, response, operation)
+		return
+	}
+	profileResponse := response
+	if operation.Name() == "clear_runtime_enhancement_target_cache" || operation.Name() == "restore_runtime_enhancement_target_cache" {
+		resultField := response.Descriptor().Fields().ByName("result")
+		if resultField == nil || !response.Has(resultField) {
+			t.Fatal("scoped cache mutation omitted its compact result")
+		}
+		profileResponse = response.Get(resultField).Message()
+		count := profileResponse.Descriptor().Fields().ByName("affected_targets")
+		if profileResponse.Get(count).Uint() > 256 {
+			t.Fatal("scoped cache mutation exceeds the retained target limit")
+		}
+		if operation.Name() == "restore_runtime_enhancement_target_cache" {
+			snapshot := profileResponse.Descriptor().Fields().ByName("snapshot_id")
+			requestBody := request.message.Get(request.selected).Message().Get(operation).Message()
+			if profileResponse.Get(snapshot).String() != requestBody.Get(requestBody.Descriptor().Fields().ByName("snapshot_id")).String() {
+				t.Fatal("scoped cache restore changed the recorded snapshot reference")
+			}
+		}
+	}
+	profileIDField := profileResponse.Descriptor().Fields().ByName("profile_id")
 	if profileIDField == nil {
 		t.Fatalf("mutation fixture %s response omitted profile_id from its schema", operation.Name())
 	}
-	profileID := response.Get(profileIDField).String()
+	profileID := profileResponse.Get(profileIDField).String()
 	if strings.TrimSpace(profileID) == "" {
 		t.Fatalf("successful mutation fixture %s omitted profile_id", operation.Name())
 	}

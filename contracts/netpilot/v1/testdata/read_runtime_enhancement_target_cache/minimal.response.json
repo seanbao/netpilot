@@ -1,0 +1,20 @@
+{
+  "completedUnixMs": "1735689600014",
+  "execute": {
+    "readRuntimeEnhancementTargetCache": {
+      "cacheRevision": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "complete": true,
+      "profileId": "profile-home",
+      "readRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshotId": "recps1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "snapshotUnixMs": "1735689600000",
+      "sourceStateVersion": {
+        "generation": "12",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-read_runtime_enhancement_target_cache-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

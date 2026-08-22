@@ -52,6 +52,7 @@ internal object AndroidProfileFilePickerIntentCodec {
         "application/x-yaml",
         "application/yml",
         "application/x-yml",
+        "application/json",
         "application/octet-stream",
     )
 
@@ -157,6 +158,20 @@ internal class AndroidFrameworkActivityRequestPort(
 }
 
 private const val POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+
+/** Android can end the prompt with empty arrays when the permission interaction is interrupted. */
+internal fun notificationPermissionDecision(
+    permissions: Array<out String>,
+    grantResults: IntArray,
+): Boolean? {
+    if (permissions.size != grantResults.size) return null
+    val index = permissions.indexOf(POST_NOTIFICATIONS_PERMISSION)
+    return when (grantResults.getOrNull(index)) {
+        PackageManager.PERMISSION_GRANTED -> true
+        PackageManager.PERMISSION_DENIED -> false
+        else -> null
+    }
+}
 
 /** Typed notification-permission read boundary. */
 internal class AndroidFrameworkNotificationPermissionStatusSource(

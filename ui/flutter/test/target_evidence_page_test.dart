@@ -1,0 +1,1557 @@
+import 'support/target_address_finder.dart';
+import 'dart:async';
+import 'package:fixnum/fixnum.dart';
+import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
+import 'support/enhancement_cache_fixtures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/target_evidence_page.dart';
+import 'package:netpilot/activity/target_details_page.dart';
+import 'package:netpilot/activity/target_operation_coordinator.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_operation_state.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/mock_bridge.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/bridge/target_operation_intent_models.dart';
+import 'package:netpilot/app_route.dart';
+import 'package:netpilot/bridge/mock_control_v1_client.dart';
+import 'package:netpilot/diagnostics/diagnostics_page.dart';
+import 'package:netpilot/home/home_screen.dart';
+import 'package:netpilot/home/home_shell.dart';
+import 'package:netpilot/home/home_controller.dart';
+import 'package:netpilot/home/home_connection_controls.dart';
+import 'package:netpilot/fixtures/sample_config.dart';
+import 'support/control_v1_test_support.dart';
+import 'support/controller_owner.dart';
+import 'support/product_test_fonts.dart';
+import 'support/target_evidence_fixtures.dart';
+
+void main() {
+  setUpAll(loadProductTestFonts);
+  testWidgets('folded visit keeps the same open details and selection',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(900, 980);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final client = TargetEvidenceFixtureClient();
+    await t.pumpWidget(_app(client));
+    await t.pumpAndSettle();
+    final row = find.byWidgetPredicate((w) =>
+        w.key is ValueKey<String> &&
+        (w.key as ValueKey<String>).value.startsWith('target-domain-'));
+    await _tap(t, row.first);
+    expect(find.byKey(const Key('visit-companion-list')), findsOneWidget);
+    final state = t.state(find.byType(TargetDetailsPage));
+    final target =
+        t.widget<TargetDetailsPage>(find.byType(TargetDetailsPage)).target;
+    t.view.physicalSize = const Size(380, 800);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('visit-companion-list')), findsNothing);
+    expect(t.state(find.byType(TargetDetailsPage)), same(state));
+    t.view.physicalSize = const Size(900, 980);
+    await t.pumpAndSettle();
+    expect(t.widget<TargetDetailsPage>(find.byType(TargetDetailsPage)).target,
+        target);
+    expect(t.state(find.byType(TargetDetailsPage)), same(state));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final language in AppLanguage.values) {
+    for (final (size, scale) in [
+      (const Size(393, 873), 1.0),
+      (const Size(360, 640), 2.0),
+      (const Size(844, 390), 1.0),
+    ]) {
+      testWidgets(
+          'access workspace keeps records, pending review and Stop usable ${language.name} $size $scale',
+          (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        MockBridge.reset();
+        final client = TargetEvidenceFixtureClient()
+          ..queryState = common.MutationState.MUTATION_STATE_UNKNOWN;
+        final command = TargetClearCommandView(
+            profileId: client.profile.id,
+            configurationRevision: targetFixtureHash,
+            scopeIdentitySha256: targetFixtureHash,
+            scopeEpoch: 7,
+            target: targetFixtureIdentity,
+            targetEpoch: 1);
+        final intent = PendingTargetOperationView.clear(
+            command: command,
+            handle: client.prepareClear(command),
+            profileDisplayName: 'Prior configuration');
+        final host = _TargetHost()..fixture = client;
+        await host.intentStore.create('pti1_empty', intent);
+        final bridge = testNetPilotBridge(controlV1Client: host);
+        final saved =
+            await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
+        MockBridge.startTunnelSnapshot(saved.profileId);
+        final controller = HomeController(bridge: bridge);
+        await tester.pumpWidget(AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                theme: NetPilotTheme.data(),
+                builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: TextScaler.linear(scale)),
+                    child: child!),
+                home: RepaintBoundary(
+                    key: const Key('access-workspace-preview'),
+                    child: HomeScreen(controllerFactory: () => controller)))));
+        await tester.pumpAndSettle();
+        client.profile = controller.state.workspace.profile!;
+        client.firstList = targetFixturePage(profile: client.profile, items: [
+          for (var n = 0; n < 4; n++)
+            TargetEvidenceItemView(
+                target: targetFixtureSummary(TargetIdentityView(
+                    kind: 'domain',
+                    value: 'download$n.example',
+                    port: 443,
+                    protocol: 'tcp',
+                    family: 'any')))
+        ]);
+        await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final pending = find.byKey(const Key('pending-target-operation'));
+        final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+        expect(pending.hitTestable(), findsOneWidget);
+        expect(stop.hitTestable(), findsOneWidget);
+        final view = find.byKey(const Key('target-toggle-spatial'));
+        if (scale == 1) {
+          final map = find.byKey(const Key('target-access-path-map'));
+          final listMode = find.descendant(
+              of: view,
+              matching: find.text(language == AppLanguage.zh ? '列表' : 'List'));
+          final mapMode = find.descendant(
+              of: view,
+              matching:
+                  find.text(language == AppLanguage.zh ? '线路图' : 'Path map'));
+          expect(map, findsNothing);
+          await _tap(tester, mapMode);
+          await _reveal(tester, map);
+          expect(map, findsOneWidget);
+          await _tap(tester, listMode);
+          expect(find.byKey(const Key('target-access-path-map')), findsNothing);
+        } else {
+          expect(view, findsNothing);
+        }
+        if (scale == 1 && size.height > 440) {
+          expect(targetAddressFinder('download2.example:443').hitTestable(),
+              findsOneWidget,
+              reason:
+                  'Three actual records must be visible with the full shell and unresolved operation.');
+          await expectLater(
+              find.byKey(const Key('access-workspace-preview')),
+              matchesGoldenFile(
+                  'goldens/access_workspace_${language.name}.png'));
+        }
+        await _tap(tester, find.byKey(const Key('target-list-filters')));
+        expect(stop.hitTestable(), findsOneWidget);
+        await _tap(tester, find.text('UDP'));
+        await _reveal(tester, find.byKey(const Key('target-list-empty')));
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(host.intentStore.value.intent!.facts, intent.facts);
+        expect(client.clearCalls, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  testWidgets(
+      'production startup shows an old-profile intent globally and only exact terminal acknowledgement removes it',
+      (tester) async {
+    MockBridge.reset();
+    final client = TargetEvidenceFixtureClient()
+      ..queryState = common.MutationState.MUTATION_STATE_UNKNOWN;
+    final oldCommand = TargetClearCommandView(
+        profileId: client.profile.id,
+        configurationRevision: targetFixtureHash,
+        scopeIdentitySha256: targetFixtureHash,
+        scopeEpoch: 7,
+        target: targetFixtureIdentity,
+        targetEpoch: 1);
+    final oldIntent = PendingTargetOperationView.clear(
+        command: oldCommand,
+        handle: client.prepareClear(oldCommand),
+        profileDisplayName: 'Previous profile');
+    final host = _TargetHost()..fixture = client;
+    await host.intentStore.create('pti1_empty', oldIntent);
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'current.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final controller = HomeController(bridge: bridge);
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: HomeScreen(controllerFactory: () => controller))));
+    await tester.pumpAndSettle();
+    expect(controller.state.workspace.profile!.id, isNot(oldIntent.profileId));
+    expect(controller.targetOperations!.pending!.facts, oldIntent.facts);
+    expect(client.queryCalls.single.$1.profileId, oldIntent.profileId);
+    expect(
+        client.queryCalls.single.$2.toProto(), oldIntent.clearHandle.toProto());
+    expect(client.clearCalls, isEmpty);
+    final card = find.byKey(const Key('pending-target-operation'));
+    expect(card, findsOneWidget);
+    expect(find.textContaining('Previous profile'), findsNothing);
+    expect(
+        find.descendant(
+            of: card, matching: find.textContaining(oldIntent.target.value)),
+        findsOneWidget);
+    await tester.tap(find.descendant(of: card, matching: find.text('Review')));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('pending-outcome-details')));
+    expect(find.textContaining('Previous profile'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('pending-outcome-details')));
+    expect(find.byKey(const Key('pending-target-dismiss')), findsNothing);
+    expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+        findsOneWidget);
+    client.queryState = common.MutationState.MUTATION_STATE_COMMITTED;
+    await tester.tap(find.text('Check result'));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('does not establish website or download recovery'),
+        findsOneWidget);
+    expect(host.intentStore.value.intent!.facts, oldIntent.facts);
+    await tester.tap(find.byKey(const Key('pending-target-dismiss')));
+    await tester.pumpAndSettle();
+    expect(host.intentStore.value.intent, isNull);
+    expect(card, findsNothing);
+    expect(client.clearCalls, isEmpty);
+    expect(client.queryCalls, hasLength(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'unavailable recovery storage blocks clear and offers a read-only retry',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient();
+    final store = _UnavailableStore();
+    final coordinator = TargetOperationCoordinator(
+        store: store, clearClient: client, verificationClient: null);
+    addTearDown(coordinator.dispose);
+    await coordinator.refresh();
+    await tester
+        .pumpWidget(_app(client, details: true, operations: coordinator));
+    await tester.pumpAndSettle();
+    expect(find.text('Operation record unavailable'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('target-troubleshoot')));
+    await _reveal(tester, find.byKey(const Key('target-clear')));
+    expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('target-clear')))
+            .onPressed,
+        isNull);
+    store.unavailable = false;
+    await _tap(tester, find.text('Retry'));
+    await _reveal(tester, find.byKey(const Key('target-clear')));
+    expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('target-clear')))
+            .onPressed,
+        isNotNull);
+    expect(client.clearCalls, isEmpty);
+    expect(client.queryCalls, isEmpty);
+    expect(store.value.intent, isNull);
+  });
+
+  testWidgets(
+      'a locally aborted clear is explicitly marked not sent and can end tracking safely',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient();
+    var ownerCurrent = true;
+    final store = _OwnerChangeStore(() => ownerCurrent = false);
+    final coordinator = TargetOperationCoordinator(
+        store: store, clearClient: client, verificationClient: null);
+    addTearDown(coordinator.dispose);
+    await coordinator.refresh();
+    final command = TargetClearCommandView(
+        profileId: client.profile.id,
+        configurationRevision: targetFixtureHash,
+        scopeIdentitySha256: targetFixtureHash,
+        scopeEpoch: 7,
+        target: targetFixtureIdentity,
+        targetEpoch: 1);
+    await expectLater(
+        coordinator.clear(command,
+            profileDisplayName: 'previous profile',
+            isCurrentOwner: () => ownerCurrent),
+        throwsStateError);
+    await tester
+        .pumpWidget(_app(client, details: true, operations: coordinator));
+    await tester.pumpAndSettle();
+    expect(find.text('Operation was not sent'), findsOneWidget);
+    await _tap(tester, find.text('Review'));
+    expect(find.textContaining('The request was not sent'), findsOneWidget);
+    expect(find.byKey(const Key('pending-target-dismiss')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pending-target-dismiss')));
+    await tester.pumpAndSettle();
+    expect(coordinator.pending, isNull);
+    expect(store.value.intent, isNull);
+    expect(client.clearCalls, isEmpty);
+  });
+
+  testWidgets(
+      'production home access entry opens targets, retains pending clear on Back, and keeps diagnostics direct',
+      (tester) async {
+    MockBridge.reset();
+    final host = _TargetHost();
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    final saved = await bridge.saveProfile(sampleConfig,
+        sourceName: 'activity-route.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final client = TargetEvidenceFixtureClient()..pendingClear = true;
+    host.fixture = client;
+    final controller = HomeController(bridge: bridge);
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: HomeScreen(controllerFactory: () => controller))));
+    await tester.pumpAndSettle();
+    client.profile = controller.state.workspace.profile!;
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+        find.text('Troubleshoot a recent visit'), 160,
+        scrollable: find
+            .descendant(
+                of: find.byKey(const ValueKey('simple-home-page')),
+                matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Troubleshoot a recent visit').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Troubleshoot a recent visit'));
+    await tester.pumpAndSettle();
+    expect(controller.state.route, HomeRoute.activity);
+    final open = targetAddressFinder('example.test:443');
+    await _tap(tester, open);
+    expect(find.byType(TargetDetailsPage), findsOneWidget);
+    await _reviewClear(tester);
+    await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(TargetDetailsPage), findsNothing);
+    expect(find.byKey(const Key('pending-target-operation')), findsOneWidget);
+    await _tap(tester, open);
+    expect(client.clearCalls, hasLength(1));
+    await tester.tap(find.byKey(const Key('target-clear-query')));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-troubleshoot')));
+    await _tap(tester, find.byKey(const Key('target-detail-diagnostics')));
+    expect(controller.state.route, HomeRoute.advancedDiagnostics);
+    expect(find.byType(TargetDetailsPage), findsNothing);
+    expect(find.byType(DiagnosticsPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'access browse conditions survive diagnostics Back and tab changes with fresh records',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    MockBridge.reset();
+    final host = _TargetHost();
+    final client = TargetEvidenceFixtureClient();
+    host.fixture = client;
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    final saved = await bridge.saveProfile(sampleConfig,
+        sourceName: 'browse-return.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final controller = HomeController(bridge: bridge);
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: HomeScreen(controllerFactory: () => controller))));
+    await tester.pumpAndSettle();
+    client.profile = controller.state.workspace.profile!;
+    client.firstList = targetFixturePage(profile: client.profile, items: [
+      TargetEvidenceItemView(
+          target: targetFixtureSummary(targetFixtureIdentity)),
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther)),
+    ]);
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    final search = find.byKey(ValueKey('target-search-${saved.profileId}'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'example');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-list-filters')));
+    await _tap(tester, find.widgetWithText(FilterChip, 'No clear result'));
+    await _tap(tester, find.widgetWithText(FilterChip, 'TCP'));
+    expect(tester.widget<TextField>(search).controller!.text, 'example');
+    final reads = client.listReads;
+    await _tap(tester, find.byKey(const Key('target-open-diagnostics')));
+    expect(controller.state.route, HomeRoute.advancedDiagnostics);
+    const fresh = TargetIdentityView(
+        kind: 'domain',
+        value: 'example.fresh',
+        port: 443,
+        protocol: 'tcp',
+        family: 'any');
+    client.firstList = targetFixturePage(
+        profile: client.profile,
+        snapshot: 'fresh-after-diagnostics',
+        items: [
+          TargetEvidenceItemView(target: targetFixtureSummary(fresh)),
+        ]);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(controller.state.route, HomeRoute.activity);
+    expect(tester.widget<TextField>(search).controller!.text, 'example');
+    expect(
+        tester
+            .widget<FilterChip>(
+                find.widgetWithText(FilterChip, 'No clear result'))
+            .selected,
+        isTrue);
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'TCP'))
+            .selected,
+        isTrue);
+    expect(client.listReads, reads + 1);
+    await _reveal(tester, targetAddressFinder('example.fresh:443'));
+    expect(targetAddressFinder('example.test:443'), findsNothing);
+    expect(client.clearCalls, isEmpty);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'example');
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'TCP'))
+            .selected,
+        isTrue);
+    await _reveal(tester, search);
+    await tester.enterText(search, 'fresh');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.widgetWithText(FilterChip, 'UDP'));
+    final readsBeforeSwitch = client.listReads;
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'fresh');
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'UDP'))
+            .selected,
+        isTrue);
+    expect(client.listReads, readsBeforeSwitch + 1);
+
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
+    await tester.pumpAndSettle();
+    final problems = find.byKey(const Key('home-recent-access-problem'));
+    await tester.scrollUntilVisible(problems, 160,
+        scrollable: find
+            .descendant(
+                of: find.byKey(const ValueKey('simple-home-page')),
+                matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    await tester.tap(problems);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(find.widgetWithText(FilterChip, 'UDP'), findsNothing);
+
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'fresh');
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'UDP'))
+            .selected,
+        isTrue);
+    await _tap(tester, find.byKey(const Key('target-reset-browse')));
+    await _reveal(tester, targetAddressFinder('example.fresh:443'));
+    expect(client.clearCalls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final change in ['profile', 'content', 'revision', 'client']) {
+    testWidgets('access browse conditions do not cross $change identity',
+        (tester) async {
+      final storage = PageStorageBucket();
+      var client = TargetEvidenceFixtureClient();
+      await tester.pumpWidget(
+          _app(client, revision: targetFixtureHash, browseStorage: storage));
+      await tester.pumpAndSettle();
+      await _reveal(
+          tester, find.byKey(const ValueKey('target-search-profile-a')));
+      await tester.enterText(
+          find.byKey(const ValueKey('target-search-profile-a')), 'example');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byKey(const Key('target-list-filters')));
+      await _tap(tester, find.widgetWithText(FilterChip, 'TCP'));
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      var revision = targetFixtureHash;
+      if (change == 'profile') {
+        client.profile = targetFixtureProfile('profile-b');
+      } else if (change == 'content') {
+        client.profile = ProfileView.fromJson({
+          'id': client.profile.id,
+          'source_name': client.profile.sourceName,
+          'content_sha256': 'sha256:${'b' * 64}',
+        });
+      } else if (change == 'revision') {
+        revision = 'sha256:${'b' * 64}';
+      } else {
+        client = TargetEvidenceFixtureClient(profile: client.profile);
+      }
+      client.firstList =
+          targetFixturePage(profile: client.profile, revision: revision);
+      await tester
+          .pumpWidget(_app(client, revision: revision, browseStorage: storage));
+      await tester.pumpAndSettle();
+      final search = find.byKey(ValueKey('target-search-${client.profile.id}'));
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      expect(find.widgetWithText(FilterChip, 'TCP'), findsNothing);
+      expect(client.clearCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('explicit repair search stays local to its own page',
+      (tester) async {
+    final storage = PageStorageBucket();
+    final client = TargetEvidenceFixtureClient();
+    await tester.pumpWidget(_app(client, browseStorage: storage));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'example');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-list-filters')));
+    await _tap(tester, find.widgetWithText(FilterChip, 'TCP'));
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Production repair entry has an explicit search and no primary bucket.
+    await tester.pumpWidget(_app(client, initialSearch: 'repair.example'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'repair.example');
+    await _reveal(tester, search);
+    await tester.enterText(search, 'edited-repair.example');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await tester.pumpWidget(_app(client, browseStorage: storage));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'example');
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'TCP'))
+            .selected,
+        isTrue);
+    expect(client.clearCalls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('mismatched continuation cannot append another scope snapshot',
+      (tester) async {
+    final first = targetFixturePage(complete: false, total: 2);
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = first
+      ..continuation = targetFixturePage(
+          snapshot: 'other-snapshot',
+          offset: 1,
+          total: 2,
+          items: [
+            TargetEvidenceItemView(
+                target: targetFixtureSummary(targetFixtureOther))
+          ]);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-load-more')));
+    await _reveal(tester, find.byKey(const Key('target-list-error')));
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+    await _reveal(tester, find.byKey(const Key('target-list-count')));
+    expect(find.text('1 of 2 retained targets loaded'), findsOneWidget);
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsNothing);
+  });
+
+  testWidgets('only verified terminal rejection releases a pending clear',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient()..pendingClear = true;
+    await tester.pumpWidget(_app(client, details: true));
+    await tester.pumpAndSettle();
+    await _reviewClear(tester);
+    await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+    client.queryError = TargetClearRejectedException('scope changed',
+        code: common.ErrorCode.ERROR_CODE_CONFLICT,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+        fieldViolations: const {});
+    await tester.tap(find.byKey(const Key('target-clear-query')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('target-clear-query')), findsNothing);
+    expect(find.byKey(const Key('target-clear-success')), findsNothing);
+    expect(client.clearCalls, hasLength(1));
+    await _reveal(tester, find.byKey(const Key('target-clear')));
+    expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('target-clear')))
+            .onPressed,
+        isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'target list long IPv6 identities remain readable at 2x ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final client = TargetEvidenceFixtureClient()
+        ..firstList = targetFixturePage(items: [
+          TargetEvidenceItemView(
+              target: targetFixtureSummary(targetFixtureOther))
+        ]);
+      await tester.pumpWidget(_app(client, language: language, scale: 2));
+      await tester.pumpAndSettle();
+      await _tap(tester, targetAddressFinder('[2001:db8::1]:8443'));
+      expect(find.byType(TargetDetailsPage), findsOneWidget);
+      expect(targetAddressFinder('[2001:db8::1]:8443'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('empty retained records and failed read are different outcomes',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = targetFixturePage(items: []);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    await _reveal(tester, find.byKey(const Key('target-list-empty')));
+    expect(find.text('No targets retained in this scope'), findsOneWidget);
+    expect(find.textContaining('No records does not prove'), findsOneWidget);
+    client.listError = StateError('unavailable');
+    await _tap(tester, find.byKey(const Key('target-list-refresh')));
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+    expect(client.listReads, 2);
+    await _reveal(
+        tester,
+        find.textContaining(
+            'This read failed; any displayed records were not refreshed'));
+    expect(
+        find.textContaining(
+            'This read failed; any displayed records were not refreshed'),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'pagination retains frozen snapshot and filters only loaded identities',
+      (tester) async {
+    final first = targetFixturePage(complete: false, total: 2);
+    final second = targetFixturePage(offset: 1, total: 2, items: [
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+    ]);
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = first
+      ..continuation = second;
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    await _reveal(tester, find.byKey(const Key('target-list-count')));
+    expect(find.text('1 of 2 retained targets loaded'), findsOneWidget);
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    await _reveal(tester, search);
+    await tester.enterText(search, '2001:db8');
+    await tester.pumpAndSettle();
+    await _reveal(tester, find.byKey(const Key('target-list-empty')));
+    expect(find.textContaining('Filters cover loaded records only'),
+        findsOneWidget);
+    client.nextError = StateError('temporary');
+    await _tap(tester, find.byKey(const Key('target-load-more')));
+    expect(client.nextCalls.single, same(first));
+    client.nextError = null;
+    await _tap(tester, find.byKey(const Key('target-load-more')));
+    expect(client.nextCalls.last, same(first));
+    await _reveal(tester, targetAddressFinder('[2001:db8::1]:8443'));
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsOneWidget);
+    expect(targetAddressFinder('example.test:443'), findsNothing);
+  });
+
+  testWidgets(
+      'expired pagination offers a fresh read beside the retained targets',
+      (tester) async {
+    final first = targetFixturePage(complete: false, total: 2);
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = first
+      ..nextError = NetPilotControlV1Exception.withFieldViolations(
+          'target evidence page expired; restart from the first page',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+          fieldViolations: const {
+            'read_runtime_target_evidence.page_token': ''
+          });
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'example');
+    await tester.pumpAndSettle();
+    final loadMore = find.byKey(const Key('target-load-more'));
+    await _tap(tester, loadMore);
+
+    expect(client.nextCalls.single, same(first));
+    expect(client.listReads, 1);
+    expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    final reload = find.byKey(const Key('target-reload-from-pagination'));
+    expect(reload.hitTestable(), findsOneWidget);
+    expect(loadMore, findsNothing);
+
+    client.firstList = targetFixturePage(snapshot: 'fresh-snapshot', items: [
+      TargetEvidenceItemView(
+          target: targetFixtureSummary(targetFixtureIdentity)),
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+    ]);
+    await _tap(tester, reload);
+    expect(client.nextCalls, hasLength(1));
+    expect(client.listReads, 2);
+    expect(find.byKey(const Key('target-list-error')), findsNothing);
+    expect(tester.widget<TextField>(search).controller!.text, 'example');
+    expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsNothing);
+    expect(client.clearCalls, isEmpty);
+  });
+
+  testWidgets('failed refresh cannot continue the superseded snapshot',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = targetFixturePage(complete: false, total: 2)
+      ..continuation = targetFixturePage(offset: 1, total: 2, items: [
+        TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+      ]);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    client.listError = StateError('first page unavailable');
+    await _tap(tester, find.byKey(const Key('target-list-refresh')));
+    expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+    expect(find.byKey(const Key('target-load-more')), findsNothing);
+    final reload = find.byKey(const Key('target-reload-from-pagination'));
+    await _tap(tester, reload);
+    expect(client.listReads, 3);
+    expect(client.nextCalls, isEmpty);
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+
+    client.listError = null;
+    await _tap(tester, reload);
+    expect(find.byKey(const Key('target-list-error')), findsNothing);
+    expect(find.byKey(const Key('target-load-more')), findsOneWidget);
+    expect(client.listReads, 4);
+    expect(client.nextCalls, isEmpty);
+  });
+
+  testWidgets(
+      'target search accepts complete endpoints and retains host and port lookup',
+      (tester) async {
+    const ipv4 = TargetIdentityView(
+        kind: 'ipv4',
+        value: '192.0.2.17',
+        port: 8080,
+        protocol: 'tcp',
+        family: 'ipv4');
+    const alternatePort = TargetIdentityView(
+        kind: 'domain',
+        value: 'example.test',
+        port: 4430,
+        protocol: 'udp',
+        family: 'any');
+    final endpoints = [
+      'example.test:443',
+      '192.0.2.17:8080',
+      '[2001:db8::1]:8443',
+      'example.test:4430',
+    ];
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = targetFixturePage(items: [
+        for (final target in [
+          targetFixtureIdentity,
+          ipv4,
+          targetFixtureOther,
+          alternatePort,
+        ])
+          TargetEvidenceItemView(target: targetFixtureSummary(target))
+      ]);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    for (final (query, endpoint) in [
+      (' \tEXAMPLE.TEST:443\n ', endpoints[0]),
+      (' 192.0.2.17:8080 ', endpoints[1]),
+      (' [2001:DB8::1]:8443 ', endpoints[2]),
+      ('https://EXAMPLE.TEST./account?tab=one#top', endpoints[0]),
+      ('http://192.0.2.17:8080/status', endpoints[1]),
+      ('https://[2001:0DB8:0:0:0:0:0:1]:8443/status', endpoints[2]),
+      ('::ffff:192.0.2.17', endpoints[1]),
+      ('192.0.2.17', endpoints[1]),
+      ('2001:DB8::1', endpoints[2]),
+      ('8080', endpoints[1]),
+      ('example.test 443', endpoints[0]),
+    ]) {
+      await _reveal(tester, search);
+      await tester.enterText(search, query);
+      await tester.pumpAndSettle();
+      await _reveal(tester, targetAddressFinder(endpoint));
+      expect(targetAddressFinder(endpoint), findsOneWidget, reason: query);
+      for (final other in endpoints.where((other) => other != endpoint)) {
+        expect(targetAddressFinder(other), findsNothing, reason: query);
+      }
+      expect(find.byKey(const Key('target-list-empty')), findsNothing);
+    }
+    for (final query in [
+      'example.test:444',
+      'http://example.test/account',
+      '192.0.2.17:8081',
+      '[2001:db8::2]:8443'
+    ]) {
+      await _reveal(tester, search);
+      await tester.enterText(search, query);
+      await tester.pumpAndSettle();
+      await _reveal(tester, find.byKey(const Key('target-list-empty')));
+      expect(
+          find.text('No matching targets in loaded records'), findsOneWidget);
+      for (final endpoint in endpoints) {
+        expect(targetAddressFinder(endpoint), findsNothing, reason: query);
+      }
+    }
+    await _reveal(tester, search);
+    await tester.enterText(search, 'EXAMPLE.TEST');
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 2 of 4 loaded targets'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('target-list-filters')));
+    await _tap(tester, find.text('UDP'));
+    await _reveal(tester, find.byKey(const Key('target-list-count')));
+    expect(find.text('Showing 1 of 4 loaded targets'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('target-clear-search')));
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'UDP'))
+            .selected,
+        isTrue);
+    expect(find.text('Showing 2 of 4 loaded targets'), findsOneWidget);
+    await _tap(tester, find.text('All protocols'));
+    await _reveal(tester, search);
+    await tester.enterText(search, ' \t ');
+    await tester.pumpAndSettle();
+    for (final endpoint in endpoints) {
+      await _reveal(tester, targetAddressFinder(endpoint));
+      expect(targetAddressFinder(endpoint), findsOneWidget);
+    }
+    expect(client.listReads, 1);
+    expect(client.clearCalls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'pasted URLs query retained records by address and discard a replaced query',
+      (tester) async {
+    final client = _AddressFixtureClient()
+      ..firstList = targetFixturePage(complete: false, total: 2);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'https://example.test/a?query=private');
+    await tester.pump(const Duration(milliseconds: 301));
+    expect(client.addressReads.single,
+        (kind: 'domain', value: 'example.test', port: 443));
+
+    await tester.enterText(search, '[2001:db8::1]');
+    await tester.pump(const Duration(milliseconds: 301));
+    final address = client.addressReads.last;
+    expect(address, (kind: 'ipv6', value: '2001:db8::1', port: 0));
+    client.addressWaits.last.complete(
+        targetFixturePage(address: address, items: [
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+    ]));
+    await tester.pumpAndSettle();
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsOneWidget);
+    expect(client.nextCalls, isEmpty);
+
+    client.addressWaits.first
+        .complete(targetFixturePage(address: client.addressReads.first));
+    await tester.pumpAndSettle();
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsOneWidget);
+    expect(targetAddressFinder('example.test:443'), findsNothing);
+  });
+
+  testWidgets('empty and failed target reads keep the address field available',
+      (tester) async {
+    final client = _AddressFixtureClient()
+      ..firstList = targetFixturePage(items: [], scopeStatus: 'uninitialized');
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    expect(search.hitTestable(), findsOneWidget);
+    await tester.enterText(search, 'example.test:443');
+    await tester.pump(const Duration(milliseconds: 301));
+    client.addressWaits.single.completeError(StateError('read unavailable'));
+    await tester.pumpAndSettle();
+    expect(search.hitTestable(), findsOneWidget);
+    expect(
+        tester.widget<TextField>(search).controller!.text, 'example.test:443');
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+    expect(find.text('No retained records for this address'), findsNothing);
+  });
+
+  testWidgets(
+      'records semantic owner retains its scroll container and target action',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final client = TargetEvidenceFixtureClient()
+        ..firstList = targetFixturePage(items: [
+          for (var index = 0; index < 8; index++)
+            TargetEvidenceItemView(
+                target: targetFixtureSummary(TargetIdentityView(
+                    kind: 'domain',
+                    value: 'example$index.test',
+                    port: 443,
+                    protocol: 'tcp',
+                    family: 'any')))
+        ]);
+      await tester.pumpWidget(_app(client));
+      await tester.pumpAndSettle();
+      final records = find.bySemanticsIdentifier('netpilot.activity.records');
+      expect(records, findsOneWidget);
+      expect(
+          find.descendant(
+              of: records,
+              matching: find.byKey(const Key('target-list-scroll'))),
+          findsOneWidget);
+      await _reveal(tester, targetAddressFinder('example0.test:443'));
+      final owner = tester.getSemantics(records);
+      final nodes = <SemanticsNode>[];
+      void collect(SemanticsNode node) {
+        nodes.add(node);
+        node.visitChildren((child) {
+          collect(child);
+          return true;
+        });
+      }
+
+      collect(owner);
+      expect(owner.identifier, 'netpilot.activity.records');
+      expect(owner.label, isEmpty);
+      expect(owner.value, isEmpty);
+      expect(
+          nodes.where((node) =>
+              node.getSemanticsData().hasAction(SemanticsAction.scrollUp) ||
+              node.getSemanticsData().hasAction(SemanticsAction.scrollDown)),
+          hasLength(1));
+      expect(nodes.any((node) => node.label.startsWith('example0.test:443')),
+          isTrue);
+      await _tap(tester, targetAddressFinder('example0.test:443'));
+      expect(find.byType(TargetDetailsPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets(
+      'initial three records remain discoverable and actionable in the production shell without requiring scroll actions',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final height in [873.0, 1400.0]) {
+        tester.view.physicalSize = Size(393, height);
+        final client = TargetEvidenceFixtureClient()
+          ..firstList = targetFixturePage(items: [
+            for (var index = 0; index < 3; index++)
+              TargetEvidenceItemView(
+                  target: targetFixtureSummary(TargetIdentityView(
+                      kind: 'domain',
+                      value: 'example$index.test',
+                      port: 443,
+                      protocol: 'tcp',
+                      family: 'any')))
+          ]);
+        await tester.pumpWidget(_app(client, useHomeShell: true));
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeShell), findsOneWidget);
+        expect(find.text('3 of 3 retained targets loaded'), findsOneWidget);
+        final records = find.bySemanticsIdentifier('netpilot.activity.records');
+        expect(records, findsOneWidget);
+        final list = find.byKey(const Key('target-list-scroll'));
+        final scroll =
+            find.descendant(of: list, matching: find.byType(Scrollable)).first;
+        final position = tester.state<ScrollableState>(scroll).position;
+        expect(position.hasContentDimensions, isTrue);
+        final geometry = 'initial records shell: height=$height '
+            'viewport=${position.viewportDimension} '
+            'min=${position.minScrollExtent} max=${position.maxScrollExtent} '
+            'pixels=${position.pixels}';
+        debugPrint(geometry);
+        expect(position.viewportDimension, greaterThan(0), reason: geometry);
+        expect(position.pixels, position.minScrollExtent, reason: geometry);
+
+        // Inspect the initial tree before any reveal, ensureVisible, drag,
+        // focus change or scroll action. A fitted list remains a usable scope.
+        final owner = tester.getSemantics(records);
+        final nodes = <SemanticsNode>[];
+        void collect(SemanticsNode node) {
+          nodes.add(node);
+          node.visitChildren((child) {
+            collect(child);
+            return true;
+          });
+        }
+
+        collect(owner);
+        expect(owner.identifier, 'netpilot.activity.records');
+        final verticalScrollNodes = nodes.where((node) =>
+            node.getSemanticsData().hasAction(SemanticsAction.scrollUp) ||
+            node.getSemanticsData().hasAction(SemanticsAction.scrollDown));
+        expect(
+            verticalScrollNodes,
+            hasLength(
+                position.maxScrollExtent > position.minScrollExtent ? 1 : 0),
+            reason: geometry);
+        if (height == 1400) {
+          expect(position.maxScrollExtent, position.minScrollExtent,
+              reason: geometry);
+          expect(verticalScrollNodes, isEmpty, reason: geometry);
+        }
+        final targets = nodes
+            .where((node) => node.label.startsWith('example0.test:443'))
+            .toList();
+        expect(targets, hasLength(1), reason: geometry);
+        expect(targetAddressFinder('example0.test:443').hitTestable(),
+            findsOneWidget,
+            reason: geometry);
+        SemanticsNode? action = targets.single;
+        while (action != null &&
+            action != owner &&
+            !action.getSemanticsData().hasAction(SemanticsAction.tap)) {
+          action = action.parent;
+        }
+        expect(action, isNotNull, reason: geometry);
+        expect(nodes, contains(action), reason: geometry);
+        expect(
+            action!.getSemanticsData().hasAction(SemanticsAction.tap), isTrue,
+            reason: geometry);
+        tester.binding.renderViews.first.owner!.semanticsOwner!
+            .performAction(action.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(find.byType(TargetDetailsPage), findsOneWidget);
+        expect(client.detailReads, 1);
+        expect(client.listReads, 1);
+        expect(client.clearCalls, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('late list response cannot replace a newly selected profile',
+      (tester) async {
+    final old = TargetEvidenceFixtureClient()
+      ..listWait = Completer<TargetEvidencePageView>();
+    final next =
+        TargetEvidenceFixtureClient(profile: targetFixtureProfile('profile-b'));
+    await tester.pumpWidget(_app(old));
+    await tester.pump();
+    await tester.pumpWidget(_app(next));
+    await tester.pumpAndSettle();
+    old.listWait!.complete(targetFixturePage(items: [
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+    ]));
+    await tester.pumpAndSettle();
+    await _reveal(tester, targetAddressFinder('example.test:443'));
+    expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsNothing);
+  });
+
+  testWidgets('dial evidence never claims TLS HTTP or website access success',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient();
+    await tester.pumpWidget(_app(client, details: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Adapter dial · Direct'), findsNothing);
+    await _tap(tester, find.byKey(const Key('target-observations')));
+    await _tap(tester, find.text('Adapter dial · Direct'));
+    await _reveal(tester, find.text('Adapter returned a connection object'));
+    expect(find.text('Adapter returned a connection object'), findsOneWidget);
+    expect(find.textContaining('does not confirm a remote TCP handshake'),
+        findsOneWidget);
+    expect(find.text('This TLS check passed'), findsNothing);
+    expect(find.text('This HTTP check passed'), findsNothing);
+    await _reveal(tester, find.text('Actual outbound: DIRECT'));
+    expect(find.text('Actual outbound: DIRECT'), findsOneWidget);
+  });
+
+  testWidgets('same Profile revision change rejects a late old snapshot',
+      (tester) async {
+    const nextRevision =
+        'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final client = TargetEvidenceFixtureClient()
+      ..listWait = Completer<TargetEvidencePageView>();
+    final oldRequest = client.listWait!;
+    await tester.pumpWidget(_app(client, revision: targetFixtureHash));
+    await tester.pump();
+    client
+      ..listWait = null
+      ..firstList = targetFixturePage(revision: nextRevision);
+    await tester.pumpWidget(_app(client, revision: nextRevision));
+    await tester.pumpAndSettle();
+    oldRequest.complete(targetFixturePage(items: [
+      TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther))
+    ]));
+    await tester.pumpAndSettle();
+    await _reveal(tester, targetAddressFinder('example.test:443'));
+    expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    expect(targetAddressFinder('[2001:db8::1]:8443'), findsNothing);
+    client.firstList = targetFixturePage();
+    await _tap(tester, find.byKey(const Key('target-list-refresh')));
+    expect(find.byKey(const Key('target-list-error')), findsOneWidget);
+    expect(client.listReads, 3);
+  });
+
+  testWidgets(
+      'detail pagination keeps layers separate and attempts chronological',
+      (tester) async {
+    TargetEvidenceItemView record(TargetEvidenceDetailView detail) =>
+        TargetEvidenceItemView(
+            target: targetFixtureSummary(targetFixtureIdentity),
+            detail: detail);
+    final first =
+        targetFixturePage(details: true, complete: false, total: 3, items: [
+      record(targetFixtureDetail(
+          adapter: 'later-outbound', attempt: 'later', time: 1788830000010))
+    ]);
+    final client = TargetEvidenceFixtureClient()
+      ..firstDetails = first
+      ..continuation =
+          targetFixturePage(details: true, offset: 1, total: 3, items: [
+        record(targetFixtureDetail(
+            adapter: 'earlier-outbound',
+            attempt: 'earlier',
+            time: 1788830000000)),
+        record(targetFixtureDetail(level: 'tls', outcome: 'failure')),
+      ]);
+    await tester.pumpWidget(_app(client, details: true));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-observations')));
+    await _tap(tester, find.byKey(const Key('target-details-more')));
+    expect(client.nextCalls.single, same(first));
+    await _tap(tester, find.byKey(const Key('target-attempt-timeline')));
+    final titles = tester
+        .widgetList<ListTile>(find.descendant(
+            of: find.byKey(const Key('target-attempt-timeline')),
+            matching: find.byType(ListTile)))
+        .map((tile) => (tile.title as Text).data)
+        .toList();
+    expect(titles, [
+      'Attempt order · loaded records',
+      'earlier-outbound',
+      'later-outbound'
+    ]);
+    await _tap(tester, find.text('TLS verification · Direct'));
+    expect(find.text('This TLS check passed'), findsNothing);
+    await _reveal(tester, find.text('Failed at this layer'));
+    expect(find.text('Failed at this layer'), findsOneWidget);
+    await _tap(tester, find.text('Inspect this evidence'));
+    expect(
+        find.byWidgetPredicate((widget) =>
+            widget is SelectableText &&
+            (widget.data?.contains('certificate_error') ?? false)),
+        findsOneWidget);
+    await _reveal(tester, find.byKey(const Key('target-detail-count')));
+    expect(find.text('3 of 3 retained evidence rows loaded'), findsOneWidget);
+  });
+
+  testWidgets('owner change during clear review cannot submit to old profile',
+      (tester) async {
+    final owner = ValueNotifier(true);
+    addTearDown(owner.dispose);
+    final client = TargetEvidenceFixtureClient();
+    await tester.pumpWidget(_app(client, details: true, owner: owner));
+    await tester.pumpAndSettle();
+    await _reviewClear(tester);
+    owner.value = false;
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+    expect(client.clearCalls, isEmpty);
+    await _reveal(tester, find.byKey(const Key('target-previous-owner')));
+    expect(find.byKey(const Key('target-previous-owner')), findsOneWidget);
+  });
+
+  testWidgets('confirmed clear then failed reload cannot replay the command',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient()..failReadAfterClear = true;
+    CoreStateVersionView? changed;
+    await tester.pumpWidget(
+        _app(client, details: true, onChanged: (version) => changed = version));
+    await tester.pumpAndSettle();
+    await _reviewClear(tester);
+    await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+    await _reveal(tester, find.byKey(const Key('target-clear-success')));
+    expect(changed, targetFixtureCommittedVersion);
+    expect(client.clearCalls, hasLength(1));
+    expect(client.detailMinimumVersions.last, targetFixtureCommittedVersion);
+    await _reveal(tester, find.byKey(const Key('target-details-error')));
+    expect(find.textContaining('clear was confirmed, but refresh failed'),
+        findsOneWidget);
+    client.failReadAfterClear = false;
+    await _tap(tester, find.byKey(const Key('target-details-refresh')));
+    expect(client.clearCalls, hasLength(1));
+    await _tap(tester, find.byKey(const Key('target-observations')));
+    await _reveal(tester, find.byKey(const Key('target-detail-empty')));
+    expect(find.text('No retained path evidence'), findsOneWidget);
+  });
+
+  testWidgets(
+      'pending clear keeps exact command through transport failure and independent Stop',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'target-owner.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final controller = HomeController(bridge: bridge);
+    await controller.start();
+    final client = TargetEvidenceFixtureClient(
+        profile: controller.state.workspace.profile!)
+      ..pendingClear = true;
+    await tester
+        .pumpWidget(_app(client, details: true, controller: controller));
+    await tester.pumpAndSettle();
+    await _reviewClear(tester);
+    await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+    expect(client.clearCalls, hasLength(1));
+    final command = client.clearCalls.single.$1;
+    expect(command.profileId, client.profile.id);
+    expect(command.configurationRevision, targetFixtureHash);
+    expect(command.scopeIdentitySha256, targetFixtureHash);
+    expect(command.scopeEpoch, 7);
+    expect(command.target, targetFixtureIdentity);
+    expect(command.targetEpoch, 1);
+    await tester
+        .tap(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable());
+    await tester.pumpAndSettle();
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopping);
+    expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
+    expect(client.clearCalls, hasLength(1));
+    client.queryError = const NetPilotControlV1Exception('malformed query',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_TRANSPORT);
+    await tester.tap(find.byKey(const Key('target-clear-query')));
+    await tester.pumpAndSettle();
+    expect(
+        _commandFields(client.queryCalls.single.$1), _commandFields(command));
+    expect(client.queryCalls.single.$2.toProto(),
+        client.clearCalls.single.$2!.toProto());
+    expect(find.byKey(const Key('target-clear-query')), findsOneWidget);
+    client.queryError = null;
+    await tester.tap(find.byKey(const Key('target-clear-query')));
+    await tester.pumpAndSettle();
+    expect(_commandFields(client.queryCalls.last.$1), _commandFields(command));
+    expect(client.queryCalls.last.$2.toProto(),
+        client.clearCalls.single.$2!.toProto());
+    expect(client.clearCalls, hasLength(1));
+    expect(find.byKey(const Key('target-clear-query')), findsNothing);
+    await _reveal(tester, find.byKey(const Key('target-clear-success')));
+    expect(find.byKey(const Key('target-clear-success')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final terminal in [
+    common.MutationState.MUTATION_STATE_OUTCOME_EVICTED,
+    common.MutationState.MUTATION_STATE_EXPIRED
+  ]) {
+    testWidgets('$terminal does not claim a successful clear or submit anew',
+        (tester) async {
+      final client = TargetEvidenceFixtureClient()
+        ..pendingClear = true
+        ..queryState = terminal;
+      await tester.pumpWidget(_app(client, details: true));
+      await tester.pumpAndSettle();
+      await _reviewClear(tester);
+      await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+      await tester.tap(find.byKey(const Key('target-clear-query')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('target-clear-success')), findsNothing);
+      expect(find.byKey(const Key('target-clear-query')), findsNothing);
+      expect(client.clearCalls, hasLength(1));
+      await _reveal(tester, find.byKey(const Key('target-clear')));
+      expect(
+          tester
+              .widget<OutlinedButton>(find.byKey(const Key('target-clear')))
+              .onPressed,
+          isNull);
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'target details pending clear and Stop remain reachable 2x keyboard ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      var stopped = 0;
+      final client = TargetEvidenceFixtureClient()..pendingClear = true;
+      await tester.pumpWidget(_app(client,
+          details: true,
+          scale: 2,
+          language: language,
+          onStop: () => stopped++));
+      await tester.pumpAndSettle();
+      await _reviewClear(tester);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      final stop =
+          find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable();
+      expect(stop, findsOneWidget);
+      final rect = tester.getRect(stop);
+      await _tap(tester, find.byKey(const Key('target-clear-confirm')));
+      final query = find.byKey(const Key('target-clear-query')).hitTestable();
+      expect(query, findsOneWidget);
+      expect(tester.getRect(query).bottom, lessThanOrEqualTo(420));
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(420));
+      expect(rect.height, greaterThanOrEqualTo(48));
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+      expect(stopped, 1);
+      expect(client.clearCalls, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+class _AddressFixtureClient extends TargetEvidenceFixtureClient
+    implements TargetEvidenceAddressClientPort {
+  final addressReads = <TargetAddressFilterView>[];
+  final addressWaits = <Completer<TargetEvidencePageView>>[];
+
+  @override
+  Future<TargetEvidencePageView> listAddress(
+      String profileId, TargetAddressFilterView address,
+      {CoreStateVersionView? minimumStateVersion}) {
+    addressReads.add(address);
+    final request = Completer<TargetEvidencePageView>();
+    addressWaits.add(request);
+    return request.future;
+  }
+}
+
+Widget _app(TargetEvidenceFixtureClient client,
+    {bool details = false,
+    bool useHomeShell = false,
+    AppLanguage language = AppLanguage.en,
+    double scale = 1,
+    String revision = '',
+    PageStorageBucket? browseStorage,
+    String initialSearch = '',
+    ValueNotifier<bool>? owner,
+    HomeController? controller,
+    TargetOperationCoordinator? operations,
+    ValueChanged<CoreStateVersionView>? onChanged,
+    VoidCallback? onStop}) {
+  Widget controls(BuildContext context,
+          {required bool localOperationInProgress, required bool compact}) =>
+      controller == null
+          ? Material(
+              child: SizedBox(
+                  width: double.infinity,
+                  child: Semantics(
+                      identifier: 'netpilot.stop_tunnel',
+                      child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(64, 48)),
+                          onPressed: onStop ?? () {},
+                          child: Text(language == AppLanguage.en
+                              ? 'Disconnect'
+                              : '断开连接')))))
+          : HomeConnectionControls(
+              controller: controller,
+              localOperationInProgress: localOperationInProgress,
+              compact: compact);
+  final recordsPage = TargetEvidencePage(
+      client: client,
+      browseStorage: browseStorage,
+      initialSearch: initialSearch,
+      targetOperations: operations ?? client.targetOperations,
+      profile: client.profile,
+      configurationRevision: revision,
+      connectionControlsBuilder: controls,
+      onOpenDiagnostics: () {},
+      onOpenConfiguration: () {});
+  return TestControllerOwner(
+      controller: controller,
+      child: AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(scale),
+                    disableAnimations: true),
+                child: child!),
+            home: details
+                ? TargetDetailsPage(
+                    client: client,
+                    targetOperations: operations ?? client.targetOperations,
+                    profile: client.profile,
+                    target: targetFixtureIdentity,
+                    connectionControlsBuilder: controls,
+                    onOpenDiagnostics: () {},
+                    onChanged: onChanged ?? (_) {},
+                    isCurrentOwner: () => owner?.value ?? true,
+                    authority: owner)
+                : useHomeShell
+                    ? HomeShell(
+                        route: HomeRoute.activity,
+                        page: recordsPage,
+                        operation: const UiOperationState.idle(),
+                        onRouteSelected: (_) {})
+                    : Scaffold(body: recordsPage),
+          )));
+}
+
+Future<void> _reveal(WidgetTester tester, Finder target) async {
+  final scroll = find.descendant(
+      of: find.byKey(const Key('target-details-scroll')),
+      matching: find.byType(Scrollable));
+  final list = find.descendant(
+      of: find.byKey(const Key('target-list-scroll')),
+      matching: find.byType(Scrollable));
+  if (target.evaluate().isEmpty) {
+    final source = (scroll.evaluate().isNotEmpty ? scroll : list).first;
+    tester.state<ScrollableState>(source).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    if (target.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(target, 200, scrollable: source);
+    } else {
+      await tester.ensureVisible(target);
+    }
+  } else {
+    await tester.ensureVisible(target);
+  }
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await _reveal(tester, target);
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _reviewClear(WidgetTester tester) async {
+  await _tap(tester, find.byKey(const Key('target-troubleshoot')));
+  await _tap(tester, find.byKey(const Key('target-clear')));
+  expect(find.byKey(const Key('target-clear-confirm')), findsOneWidget);
+}
+
+class _TargetHost extends MockNetPilotControlV1Client
+    implements TargetOperationIntentClientProvider {
+  _TargetHost() : super(hostBinding: testControlV1HostBinding());
+  TargetEvidenceClientPort? fixture;
+  final _emptyScoped = _EmptyScopedHistory();
+  @override
+  EnhancementTargetCacheClientPort get enhancementTargetCache => _emptyScoped;
+  final intentStore = TargetIntentFixtureStore();
+  @override
+  TargetOperationIntentClientPort get targetOperationIntentClient =>
+      intentStore;
+  @override
+  TargetEvidenceClientPort? get targetEvidenceClient => fixture;
+}
+
+// This focused Host has no scoped history. It advertises a valid detached
+// empty read instead of inheriting the legacy Mock service's unsupported162.
+class _EmptyScopedHistory extends CacheFixtureClient {
+  @override
+  Future<EnhancementTargetCachePage> read(String profileId,
+      {TargetIdentityView? target,
+      int? limit,
+      CoreStateVersionView? minimumStateVersion}) async {
+    reads++;
+    readTargets.add(target);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final version = minimumStateVersion ?? targetFixtureVersion;
+    final result =
+        cacheRead(entries: [], selectedTarget: target, snapshotUnixMs: now)
+          ..profileId = profileId
+          ..sourceStateVersion = common.StateVersion(
+              lineage: version.lineage, generation: Int64(version.generation));
+    return EnhancementTargetCachePage(result,
+        target: target,
+        limit: limit ?? (target == null ? 8 : 2),
+        receivedUnixMs: now);
+  }
+}
+
+class _UnavailableStore extends TargetIntentFixtureStore {
+  bool unavailable = true;
+  @override
+  Future<TargetOperationIntentSnapshotView> read() async {
+    if (unavailable) throw StateError('storage unavailable');
+    return super.read();
+  }
+}
+
+class _OwnerChangeStore extends TargetIntentFixtureStore {
+  _OwnerChangeStore(this.afterCreate);
+  final VoidCallback afterCreate;
+  @override
+  Future<TargetOperationIntentSnapshotView> create(
+      String revision, PendingTargetOperationView intent) async {
+    final saved = await super.create(revision, intent);
+    afterCreate();
+    return saved;
+  }
+}
+
+Object _commandFields(TargetClearCommandView command) => (
+      command.profileId,
+      command.configurationRevision,
+      command.scopeIdentitySha256,
+      command.scopeEpoch,
+      command.target,
+      command.targetEpoch
+    );

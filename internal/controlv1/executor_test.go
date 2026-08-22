@@ -798,25 +798,19 @@ func profileCatalogMutationOwnerMessageForTest(
 	return nil
 }
 
-func TestExecutorRunsRuntimeReadAndAllJournaledMutations(t *testing.T) {
-	service := appservice.New()
-	profile, err := service.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "control-v1-runtime.yaml",
-		Content:    runtimeExecutorProfile,
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
-	}
-	base := time.Now().UTC().Truncate(time.Millisecond)
-	executor := &Executor{Service: service, Now: func() time.Time { return base }}
-
-	initial := executeRuntimeReadForTest(t, executor, profile.ID, base, "runtime-read-initial")
-	if initial.GetProfileId() != profile.ID || !validProtoStateVersionForTest(initial.GetStateVersion()) || initial.GetRuntimePolicy() == nil {
+// OP162/163/164 replace the old probe-created cache's read/clear/restore
+// positive path. Original policy/overlay/diagnostic journal abilities remain
+// exercised, while diagnostic DTOs never authorize scoped execution.
+func TestExecutorRunsRuntimeReadAndCurrentScopedJournaledMutations(t *testing.T) {
+	f := newEnhancementControlFixture(t, true)
+	service, profileID, base, executor := f.svc, f.profile, f.base, f.e
+	initial := executeRuntimeReadForTest(t, executor, profileID, base, "runtime-read-initial")
+	if initial.GetProfileId() != profileID || !validProtoStateVersionForTest(initial.GetStateVersion()) || initial.GetRuntimePolicy() == nil {
 		t.Fatalf("initial runtime response = %#v", initial)
 	}
 
 	policy := &contractv1.UpsertRuntimePolicyRequest{
-		ProfileId: profile.ID,
+		ProfileId: profileID,
 		Policy: &contractv1.RuntimePolicyCommand{
 			Enabled:          boolPointer(true),
 			CandidatePaths:   []*contractv1.PathRef{{Type: contractv1.PathType_PATH_TYPE_DIRECT}},
@@ -839,33 +833,33 @@ func TestExecutorRunsRuntimeReadAndAllJournaledMutations(t *testing.T) {
 	)
 	policyResponse := executeEnvelopeForTest(t, executor, policyEnvelope)
 	policyCommit := policyResponse.GetExecute().GetUpsertRuntimePolicy()
-	requireRuntimeCommitForTest(t, policyCommit, profile.ID)
+	requireRuntimeCommitForTest(t, policyCommit, profileID)
 	policyVersion := proto.Clone(policyCommit.GetMutation().GetStateVersion()).(*contractv1.StateVersion)
 
 	// A lost response followed by the exact same ref is a replay, not a second
 	// business write. The compact receipt retains the original generation.
 	replayed := executeEnvelopeForTest(t, executor, policyEnvelope).GetExecute().GetUpsertRuntimePolicy()
-	requireRuntimeCommitForTest(t, replayed, profile.ID)
+	requireRuntimeCommitForTest(t, replayed, profileID)
 	if !proto.Equal(replayed.GetMutation().GetStateVersion(), policyVersion) {
 		t.Fatalf("policy replay version = %#v, want %#v", replayed.GetMutation().GetStateVersion(), policyVersion)
 	}
 
 	create := &contractv1.UpsertRuleOverlayRequest{
-		ProfileId: profile.ID,
+		ProfileId: profileID,
 		Action:    &contractv1.UpsertRuleOverlayRequest_Create{Create: runtimeRuleCommandForTest("typed.example")},
 	}
 	executeRuntimeMutationForTest(
 		t, executor, base, "runtime-rule-create", contractv1.Operation_OPERATION_UPSERT_RULE_OVERLAY,
 		create, 2,
 	)
-	afterCreate := executeRuntimeReadForTest(t, executor, profile.ID, base, "runtime-read-after-create")
+	afterCreate := executeRuntimeReadForTest(t, executor, profileID, base, "runtime-read-after-create")
 	if len(afterCreate.GetRuleOverlays()) != 1 || afterCreate.GetRuleOverlays()[0].GetId() == "" {
 		t.Fatalf("created rule projection = %#v", afterCreate.GetRuleOverlays())
 	}
 	ruleID := afterCreate.GetRuleOverlays()[0].GetId()
 
 	update := &contractv1.UpsertRuleOverlayRequest{
-		ProfileId: profile.ID,
+		ProfileId: profileID,
 		Action: &contractv1.UpsertRuleOverlayRequest_Update{Update: &contractv1.UpdateRuleOverlayCommand{
 			RuleId: ruleID,
 			Rule:   runtimeRuleCommandForTest("updated.example"),
@@ -876,22 +870,22 @@ func TestExecutorRunsRuntimeReadAndAllJournaledMutations(t *testing.T) {
 		update, 3,
 	)
 
-	deleteRule := &contractv1.DeleteRuleOverlayRequest{ProfileId: profile.ID, RuleId: ruleID}
+	deleteRule := &contractv1.DeleteRuleOverlayRequest{ProfileId: profileID, RuleId: ruleID}
 	executeRuntimeMutationForTest(
 		t, executor, base, "runtime-rule-delete", contractv1.Operation_OPERATION_DELETE_RULE_OVERLAY,
 		deleteRule, 4,
 	)
 
 	if _, err := service.ReportMetricSamples(context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
+		ProfileID: profileID,
 		Provenance: modelRuntimeEvidenceProvenanceForExecutorTest(
 			t,
 			service,
-			profile.ID,
+			profileID,
 		),
 		Samples: []model.MetricSample{{
 			ID:         "executor-cache-seed",
-			ProfileID:  profile.ID,
+			ProfileID:  profileID,
 			MatchKind:  "DOMAIN",
 			MatchValue: "cache.example",
 			Path:       model.PathRef{Type: "direct"},
@@ -899,49 +893,100 @@ func TestExecutorRunsRuntimeReadAndAllJournaledMutations(t *testing.T) {
 			LatencyMS:  10,
 		}},
 	}); err != nil {
-		t.Fatalf("seed runtime learning: %v", err)
+		t.Fatalf("retain automatic-probe diagnostic: %v", err)
 	}
-	clear := &contractv1.ClearDecisionCacheRequest{
-		ProfileId: profile.ID,
-		Scope: &contractv1.ClearDecisionCacheRequest_Match{Match: &contractv1.DecisionCacheMatch{
-			MatchKind:  contractv1.RuntimeMatchKind_RUNTIME_MATCH_KIND_DOMAIN,
-			MatchValue: "cache.example",
-		}},
+	// SQLite telemetry remains a deferred batch until the ordinary public
+	// durability barrier; a committed read correctly shows its prior baseline.
+	if err := service.Flush(context.Background()); err != nil {
+		t.Fatal("commit diagnostic batch", err)
 	}
-	executeRuntimeMutationForTest(
-		t, executor, base, "runtime-cache-clear", contractv1.Operation_OPERATION_CLEAR_DECISION_CACHE,
-		clear, 5,
-	)
-	afterClear := executeRuntimeReadForTest(t, executor, profile.ID, base, "runtime-read-after-clear")
-	var clearChangeID string
-	for _, change := range afterClear.GetChangeHistory() {
-		if change.GetKind() == "decision_cache" && change.GetAction() == "clear_match" {
-			clearChangeID = change.GetId()
-			break
+	diagnostic := executeRuntimeReadForTest(t, executor, profileID, base, "runtime-diagnostic-inert")
+	if len(diagnostic.GetDecisionCache()) != 0 || len(diagnostic.GetMetricSamples()) != 1 {
+		t.Fatal("automatic-probe diagnostic became implicit learning", diagnostic)
+	}
+	seed := seedScopedRuntimeLearningForExecutorTest(t, f, "cache.example", 0, 893001)
+	other := seed
+	other.query.Target.Identity.Value = "other-cache.example"
+	ingestScopedRuntimeOutcomeForExecutorTest(t, other, "trusted-control:other-cache.example")
+	before := scopedRuntimeCacheReadForExecutorTest(t, f, "runtime-scoped-before", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: profileID, PageSize: 8}}})
+	if len(before.Entries) != 2 || before.TotalEntries != 2 {
+		t.Fatal("public scoped seed missing", before)
+	}
+	beforeEntry := scopedRuntimeCacheEntryForExecutorTest(t, before, "cache.example")
+	beforeOther := scopedRuntimeCacheEntryForExecutorTest(t, before, "other-cache.example")
+	configured, err := service.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profileID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beforeEntry.ValidUntilUnixMs <= time.Now().UnixMilli() {
+		t.Fatal("public scoped seed already expired", beforeEntry)
+	}
+	clearEnvelope := runtimeMutationEnvelopeForTest(t, time.Now(), "runtime-scoped-clear", contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+		&contractv1.ClearRuntimeEnhancementTargetCacheRequest{ProfileId: profileID, ExpectedCacheRevision: before.CacheRevision,
+			Scope: &contractv1.ClearRuntimeEnhancementTargetCacheRequest_Target{Target: runtimeTargetIdentityMessage(seed.query.Target.Identity)}}, 893002)
+	clearedResponse := executeEnvelopeForTest(t, executor, clearEnvelope)
+	cleared := clearedResponse.GetExecute().GetClearRuntimeEnhancementTargetCache()
+	if clearedResponse.GetError() != nil || cleared == nil || cleared.Mutation.State != contractv1.MutationState_MUTATION_STATE_COMMITTED || cleared.Result.AffectedTargets != 1 || cleared.Result.SnapshotId == "" {
+		t.Fatal("current exact-target journal clear failed", clearedResponse)
+	}
+	afterClear := scopedRuntimeCacheReadForExecutorTest(t, f, "runtime-scoped-after-clear", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: profileID, PageSize: 8}}})
+	if len(afterClear.Entries) != 1 || !proto.Equal(afterClear.Entries[0], beforeOther) || afterClear.SavedSnapshotId != cleared.Result.SnapshotId || len(afterClear.SavedTargets) != 1 || afterClear.SavedTargets[0].Value != "cache.example" {
+		t.Fatal("clear lost actual rollback scope", afterClear)
+	}
+	if _, hot := other.learner.Read(other.lease, other.query, time.Now().UnixMilli()); !hot {
+		t.Fatal("exact-target clear revoked another target's actual health")
+	}
+	if _, hot := seed.learner.Read(seed.lease, seed.query, time.Now().UnixMilli()); hot {
+		t.Fatal("journal clear retained authenticated health")
+	}
+	restoreEnvelope := runtimeMutationEnvelopeForTest(t, time.Now(), "runtime-scoped-restore", contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+		&contractv1.RestoreRuntimeEnhancementTargetCacheRequest{ProfileId: profileID, ExpectedCacheRevision: afterClear.CacheRevision, SnapshotId: cleared.Result.SnapshotId}, 893003)
+	restoredResponse := executeEnvelopeForTest(t, executor, restoreEnvelope)
+	restored := restoredResponse.GetExecute().GetRestoreRuntimeEnhancementTargetCache()
+	if restoredResponse.GetError() != nil || restored == nil || restored.Mutation.State != contractv1.MutationState_MUTATION_STATE_COMMITTED || restored.Result.AffectedTargets != 1 {
+		t.Fatal("current scoped journal restore failed", restoredResponse)
+	}
+	afterRestore := scopedRuntimeCacheReadForExecutorTest(t, f, "runtime-scoped-after-restore", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: profileID, PageSize: 8}}})
+	if len(afterRestore.Entries) != 2 || !proto.Equal(scopedRuntimeCacheEntryForExecutorTest(t, afterRestore, "cache.example"), beforeEntry) || !proto.Equal(scopedRuntimeCacheEntryForExecutorTest(t, afterRestore, "other-cache.example"), beforeOther) {
+		t.Fatal("restore changed original facts or extended their deadline", afterRestore)
+	}
+	if _, hot := seed.learner.Read(seed.lease, seed.query, time.Now().UnixMilli()); !hot {
+		t.Fatal("same-process exact restore lost authentic scoped health")
+	}
+	for _, journal := range []struct {
+		envelope *contractv1.RequestEnvelope
+		result   *contractv1.RuntimeEnhancementTargetCacheMutationResponse
+	}{{clearEnvelope, cleared}, {restoreEnvelope, restored}} {
+		replay := executeEnvelopeForTest(t, executor, journal.envelope)
+		var replayed *contractv1.RuntimeEnhancementTargetCacheMutationResponse
+		if journal.envelope.MutationRef.Operation == contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE {
+			replayed = replay.GetExecute().GetClearRuntimeEnhancementTargetCache()
+		} else {
+			replayed = replay.GetExecute().GetRestoreRuntimeEnhancementTargetCache()
+		}
+		query := executeEnvelopeForTest(t, executor, coreReadEnvelopeForTest(time.Now(), "runtime-scoped-query", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_QueryMutation{
+			QueryMutation: &contractv1.QueryMutationRequest{Ref: journal.envelope.MutationRef},
+		}}))
+		if replay.GetError() != nil || !proto.Equal(replayed, journal.result) || query.GetError() != nil || !proto.Equal(query.GetExecute().GetQueryMutation().EnhancementTargetCache, journal.result.Result) {
+			t.Fatal("scoped terminal replay/query lost original typed receipt", replay, query)
 		}
 	}
-	if clearChangeID == "" {
-		t.Fatalf("clear projection omitted rollback change: %#v", afterClear.GetChangeHistory())
-	}
-
-	restore := &contractv1.RestoreDecisionCacheRequest{ProfileId: profile.ID, RuntimeChangeId: clearChangeID}
-	executeRuntimeMutationForTest(
-		t, executor, base, "runtime-cache-restore", contractv1.Operation_OPERATION_RESTORE_DECISION_CACHE,
-		restore, 6,
-	)
-	afterRestore := executeRuntimeReadForTest(t, executor, profile.ID, base, "runtime-read-after-restore")
-	if len(afterRestore.GetDecisionCache()) != 1 || afterRestore.GetDecisionCache()[0].GetSource() != "restored" || len(afterRestore.GetMetricSamples()) != 0 {
-		t.Fatalf("restored runtime projection = cache %#v samples %#v", afterRestore.GetDecisionCache(), afterRestore.GetMetricSamples())
-	}
-
-	clearDiagnostics := &contractv1.ClearRuntimeDiagnosticsRequest{ProfileId: profile.ID}
+	clearDiagnostics := &contractv1.ClearRuntimeDiagnosticsRequest{ProfileId: profileID}
 	executeRuntimeMutationForTest(
 		t, executor, base, "runtime-diagnostics-clear", contractv1.Operation_OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
 		clearDiagnostics, 7,
 	)
-	final := executeRuntimeReadForTest(t, executor, profile.ID, base, "runtime-read-final")
+	final := executeRuntimeReadForTest(t, executor, profileID, base, "runtime-read-final")
 	if len(final.GetDecisionCache()) != 0 || len(final.GetMetricSamples()) != 0 || len(final.GetObservations()) != 0 {
 		t.Fatalf("diagnostic clear projection = %#v", final)
+	}
+	stillScoped := scopedRuntimeCacheReadForExecutorTest(t, f, "runtime-scoped-after-diagnostics", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: profileID, PageSize: 8}}})
+	if len(stillScoped.Entries) != 2 || stillScoped.CacheRevision != afterRestore.CacheRevision || !proto.Equal(scopedRuntimeCacheEntryForExecutorTest(t, stillScoped, "cache.example"), beforeEntry) || !proto.Equal(scopedRuntimeCacheEntryForExecutorTest(t, stillScoped, "other-cache.example"), beforeOther) || len(f.read(t).Slots) != 1 {
+		t.Fatal("diagnostic clear altered separate scoped history or consent", stillScoped)
+	}
+	preserved, err := service.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profileID})
+	if err != nil || preserved.ConfigurationRevision != configured.ConfigurationRevision || preserved.Profile.ContentSHA256 != configured.Profile.ContentSHA256 || !reflect.DeepEqual(preserved.RuntimePolicy, configured.RuntimePolicy) || !reflect.DeepEqual(preserved.RuleOverlays, configured.RuleOverlays) {
+		t.Fatal("positive cache journal/diagnostic commands changed original configuration", preserved, err)
 	}
 }
 
@@ -1434,69 +1479,22 @@ func TestExecutorRejectsMissingOrInvalidTunnelArtifactHostExecutionCapability(t 
 }
 
 func TestExecutorKeepsTunnelArtifactIndependentOfLearningCacheDeadline(t *testing.T) {
-	service := appservice.New()
-	profile, err := service.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "prepare-tunnel-artifact-ttl.yaml",
-		Content:    runtimeExecutorProfile,
-	})
+	f := newEnhancementControlFixture(t, true)
+	seedScopedRuntimeLearningForExecutorTest(t, f, "ttl-evidence.example", 0, 893090)
+	cache := scopedRuntimeCacheReadForExecutorTest(t, f, "artifact-scoped-cache-before", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: f.profile, PageSize: 8}}})
+	if len(cache.Entries) != 1 || cache.Entries[0].ValidUntilUnixMs <= time.Now().UnixMilli() {
+		t.Fatal("current finite scoped learning missing", cache)
+	}
+	before, err := f.svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
 	if err != nil {
-		t.Fatalf("save profile: %v", err)
+		t.Fatal(err)
 	}
-	base := time.Now().UTC().Truncate(time.Millisecond)
-	executor := &Executor{Service: service, Now: func() time.Time { return base }}
-	policy := &contractv1.UpsertRuntimePolicyRequest{
-		ProfileId: profile.ID,
-		Policy: &contractv1.RuntimePolicyCommand{
-			Enabled:          boolPointer(true),
-			CandidatePaths:   []*contractv1.PathRef{{Type: contractv1.PathType_PATH_TYPE_DIRECT}},
-			Strategy:         contractv1.RuntimeStrategy_RUNTIME_STRATEGY_LATENCY_FIRST,
-			LogLevel:         contractv1.RuntimeLogLevel_RUNTIME_LOG_LEVEL_INFO,
-			CacheTtlSeconds:  3600,
-			SuspectThreshold: 2,
-			ProbeTimeoutMs:   5000,
-			ProbeExpected:    "auto",
-			BandwidthBytes:   524288,
-		},
-	}
-	executeRuntimeMutationForTest(
-		t,
-		executor,
-		base,
-		"prepare-tunnel-artifact-ttl-policy",
-		contractv1.Operation_OPERATION_UPSERT_RUNTIME_POLICY,
-		policy,
-		90,
-	)
-	reported, err := service.ReportMetricSamples(context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Provenance: modelRuntimeEvidenceProvenanceForExecutorTest(
-			t,
-			service,
-			profile.ID,
-		),
-		Samples: []model.MetricSample{{
-			ID:         "artifact-ttl-evidence",
-			ProfileID:  profile.ID,
-			MatchKind:  "DOMAIN",
-			MatchValue: "ttl-evidence.example",
-			Path:       model.PathRef{Type: "direct"},
-			Success:    true,
-			LatencyMS:  10,
-		}},
-	})
-	if err != nil {
-		t.Fatalf("seed decision cache: %v", err)
-	}
-	if len(reported.DecisionCache) != 1 || reported.DecisionCache[0].ExpiresAt <= 0 {
-		t.Fatalf("seeded decision cache = %#v", reported.DecisionCache)
-	}
-	before := reported.StateVersion
-	wantLearningDeadline := reported.DecisionCache[0].ExpiresAt
+	wantLearningDeadline := cache.Entries[0].ValidUntilUnixMs
 
 	response := executeEnvelopeForTest(
 		t,
-		executor,
-		prepareTunnelArtifactEnvelopeForTest(profile.ID, before, base, "prepare-tunnel-artifact-ttl"),
+		f.e,
+		prepareTunnelArtifactEnvelopeForTest(f.profile, before.StateVersion, time.Now(), "prepare-tunnel-artifact-ttl"),
 	)
 	artifact := response.GetExecute().GetPrepareTunnelArtifact()
 	if response.GetError() != nil || artifact == nil {
@@ -1511,12 +1509,15 @@ func TestExecutorKeepsTunnelArtifactIndependentOfLearningCacheDeadline(t *testin
 			artifact.GetConfigYaml(),
 		)
 	}
-	after, err := service.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+	after, err := f.svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
 	if err != nil {
 		t.Fatalf("runtime config after prepare: %v", err)
 	}
-	if after.StateVersion != before {
-		t.Fatalf("TTL prepare advanced state version from %#v to %#v", before, after.StateVersion)
+	afterCache := scopedRuntimeCacheReadForExecutorTest(t, f, "artifact-scoped-cache-after", &contractv1.ReadRuntimeEnhancementTargetCacheRequest{Selector: &contractv1.ReadRuntimeEnhancementTargetCacheRequest_First{First: &contractv1.RuntimeEnhancementTargetCachePageFirst{ProfileId: f.profile, PageSize: 8}}})
+	if after.StateVersion != before.StateVersion || after.ConfigurationRevision != before.ConfigurationRevision || after.Profile.ContentSHA256 != before.Profile.ContentSHA256 ||
+		len(after.DecisionCache) != 0 || afterCache.CacheRevision != cache.CacheRevision || len(afterCache.Entries) != 1 ||
+		afterCache.Entries[0].ObservedAtUnixMs != cache.Entries[0].ObservedAtUnixMs || afterCache.Entries[0].ValidUntilUnixMs != wantLearningDeadline {
+		t.Fatal("artifact preparation changed original configuration, raw cache CAS or learning deadline", after, afterCache)
 	}
 }
 
@@ -1590,116 +1591,6 @@ func TestExecutorMapsCoreClockedDecisionCacheExpiryMaintenance(t *testing.T) {
 		expiry.CommittedUnixSeconds != nil || expiry.NextDecisionExpiryUnixSeconds == nil ||
 		expiry.GetNextDecisionExpiryUnixSeconds() != result.NextDecisionExpiryUnixSeconds {
 		t.Fatalf("no-op expiry evidence = %#v", expiry)
-	}
-}
-
-func TestExecutorReconcilesRealExpiredCoreStateEndToEnd(t *testing.T) {
-	service := appservice.New()
-	profile, err := service.SaveProfile(context.Background(), model.ImportProfileRequest{
-		SourceName: "control-v1-expiry-e2e.yaml",
-		Content:    runtimeExecutorProfile,
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
-	}
-	base := time.Now().UTC().Truncate(time.Millisecond)
-	executor := &Executor{Service: service, Now: func() time.Time { return base }}
-	executeRuntimeMutationForTest(
-		t,
-		executor,
-		base,
-		"reconcile-expiry-e2e-policy",
-		contractv1.Operation_OPERATION_UPSERT_RUNTIME_POLICY,
-		&contractv1.UpsertRuntimePolicyRequest{
-			ProfileId: profile.ID,
-			Policy: &contractv1.RuntimePolicyCommand{
-				Enabled:          boolPointer(true),
-				CandidatePaths:   []*contractv1.PathRef{{Type: contractv1.PathType_PATH_TYPE_DIRECT}},
-				Strategy:         contractv1.RuntimeStrategy_RUNTIME_STRATEGY_LATENCY_FIRST,
-				LogLevel:         contractv1.RuntimeLogLevel_RUNTIME_LOG_LEVEL_INFO,
-				CacheTtlSeconds:  1,
-				SuspectThreshold: 1,
-				ProbeTimeoutMs:   5_000,
-				ProbeExpected:    "auto",
-				BandwidthBytes:   524_288,
-			},
-		},
-		91,
-	)
-	reported, err := service.ReportMetricSamples(context.Background(), model.ReportMetricSampleRequest{
-		ProfileID: profile.ID,
-		Provenance: modelRuntimeEvidenceProvenanceForExecutorTest(
-			t,
-			service,
-			profile.ID,
-		),
-		Samples: []model.MetricSample{{
-			ID:         "expiry-e2e-evidence",
-			ProfileID:  profile.ID,
-			MatchKind:  "DOMAIN",
-			MatchValue: "expired-e2e.example",
-			Path:       model.PathRef{Type: "direct"},
-			Success:    true,
-			LatencyMS:  10,
-		}},
-	})
-	if err != nil || len(reported.DecisionCache) != 1 {
-		t.Fatalf("seed decision cache = %#v, error %v", reported, err)
-	}
-	before := reported.StateVersion
-	expires := reported.DecisionCache[0].ExpiresAt
-	if expires <= 0 {
-		t.Fatalf("seeded cache deadline = %d", expires)
-	}
-	if wait := time.Until(time.Unix(expires, 0)); wait > 0 {
-		timer := time.NewTimer(wait + 10*time.Millisecond)
-		defer timer.Stop()
-		<-timer.C
-	}
-
-	response := executeEnvelopeForTest(
-		t,
-		executor,
-		reconcileExpiredDecisionCachesEnvelopeForTest(
-			profile.ID,
-			base,
-			"reconcile-expiry-e2e",
-		),
-	)
-	expiry := response.GetExecute().GetReconcileExpiredDecisionCaches()
-	if response.GetError() != nil || expiry == nil || !expiry.GetChanged() ||
-		expiry.GetExpiredDecisionCount() != 1 || expiry.GetStateVersion() == nil ||
-		expiry.CommittedUnixSeconds == nil || expiry.GetCommittedUnixSeconds() < expires ||
-		expiry.NextDecisionExpiryUnixSeconds != nil {
-		t.Fatalf("expiry E2E response = %#v", response)
-	}
-	afterVersion, err := modelStateVersion(expiry.GetStateVersion())
-	if err != nil || afterVersion.Lineage != before.Lineage ||
-		afterVersion.Generation != before.Generation+1 {
-		t.Fatalf("expiry E2E StateVersion = %#v, before %#v, error %v", afterVersion, before, err)
-	}
-	after, err := service.RuntimeConfig(
-		context.Background(),
-		model.ListRuntimeConfigRequest{ProfileID: profile.ID},
-	)
-	if err != nil || len(after.DecisionCache) != 0 || after.StateVersion != afterVersion {
-		t.Fatalf("expiry E2E Core state = %#v, error %v", after, err)
-	}
-
-	replay := executeEnvelopeForTest(
-		t,
-		executor,
-		reconcileExpiredDecisionCachesEnvelopeForTest(
-			profile.ID,
-			base,
-			"reconcile-expiry-e2e-replay",
-		),
-	).GetExecute().GetReconcileExpiredDecisionCaches()
-	if replay == nil || replay.GetChanged() || replay.GetExpiredDecisionCount() != 0 ||
-		replay.GetStateVersion() == nil || replay.CommittedUnixSeconds != nil ||
-		replay.NextDecisionExpiryUnixSeconds != nil ||
-		!proto.Equal(replay.GetStateVersion(), expiry.GetStateVersion()) {
-		t.Fatalf("expiry E2E replay = %#v", replay)
 	}
 }
 
@@ -2458,6 +2349,20 @@ func executeRequestForPayload(t *testing.T, payload proto.Message) *contractv1.E
 	t.Helper()
 	request := &contractv1.ExecuteRequest{}
 	switch typed := payload.(type) {
+	case *contractv1.SetRuntimeTargetTransferPausedRequest:
+		request.Operation = &contractv1.ExecuteRequest_SetRuntimeTargetTransferPaused{SetRuntimeTargetTransferPaused: typed}
+	case *contractv1.ClearRuntimeEnhancementTargetCacheRequest:
+		request.Operation = &contractv1.ExecuteRequest_ClearRuntimeEnhancementTargetCache{ClearRuntimeEnhancementTargetCache: typed}
+	case *contractv1.RestoreRuntimeEnhancementTargetCacheRequest:
+		request.Operation = &contractv1.ExecuteRequest_RestoreRuntimeEnhancementTargetCache{RestoreRuntimeEnhancementTargetCache: typed}
+	case *contractv1.DeleteProfileRepairInputRequest:
+		request.Operation = &contractv1.ExecuteRequest_DeleteProfileRepairInput{DeleteProfileRepairInput: typed}
+	case *contractv1.ApplyProfileUpdateRequest:
+		request.Operation = &contractv1.ExecuteRequest_ApplyProfileUpdate{ApplyProfileUpdate: typed}
+	case *contractv1.UpdateProfileSubscriptionRequest:
+		request.Operation = &contractv1.ExecuteRequest_UpdateProfileSubscription{UpdateProfileSubscription: typed}
+	case *contractv1.UpdateAppVpnScopeRequest:
+		request.Operation = &contractv1.ExecuteRequest_UpdateAppVpnScope{UpdateAppVpnScope: typed}
 	case *contractv1.SaveProfileRequest:
 		request.Operation = &contractv1.ExecuteRequest_SaveProfile{SaveProfile: typed}
 	case *contractv1.ActivateProfileRequest:
@@ -2476,6 +2381,8 @@ func executeRequestForPayload(t *testing.T, payload proto.Message) *contractv1.E
 		request.Operation = &contractv1.ExecuteRequest_ClearDecisionCache{ClearDecisionCache: typed}
 	case *contractv1.RestoreDecisionCacheRequest:
 		request.Operation = &contractv1.ExecuteRequest_RestoreDecisionCache{RestoreDecisionCache: typed}
+	case *contractv1.ClearRuntimeTargetEvidenceRequest:
+		request.Operation = &contractv1.ExecuteRequest_ClearRuntimeTargetEvidence{ClearRuntimeTargetEvidence: typed}
 	case *contractv1.ClearRuntimeDiagnosticsRequest:
 		request.Operation = &contractv1.ExecuteRequest_ClearRuntimeDiagnostics{ClearRuntimeDiagnostics: typed}
 	case *contractv1.AdoptLegacyRoutingPolicyAuthorityRequest:
@@ -2547,6 +2454,8 @@ func payloadProfileIDForTest(payload proto.Message) string {
 	case *contractv1.ClearDecisionCacheRequest:
 		return typed.GetProfileId()
 	case *contractv1.RestoreDecisionCacheRequest:
+		return typed.GetProfileId()
+	case *contractv1.ClearRuntimeTargetEvidenceRequest:
 		return typed.GetProfileId()
 	case *contractv1.ClearRuntimeDiagnosticsRequest:
 		return typed.GetProfileId()

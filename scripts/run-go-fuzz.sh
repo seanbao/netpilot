@@ -18,6 +18,7 @@ targets=(
     "./internal/routing|FuzzCompileCanonicalPolicyIsDeterministic"
     "./internal/routing|FuzzRankIsDeterministicAndBounded"
     "./internal/routing|FuzzParseCanonicalRoutePlanSnapshot"
+    "./internal/routing|FuzzParseCanonicalRouteCatalog"
     "./internal/redaction|FuzzString"
     "./mobile/mihomo|FuzzParseConnectProbeRequest"
 )

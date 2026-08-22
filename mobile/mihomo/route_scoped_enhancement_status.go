@@ -1,0 +1,120 @@
+package mihomo
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+type scopedEnhancementExecutionStatus struct {
+	SchemaVersion            uint32 `json:"schema_version"`
+	Installed                bool   `json:"installed"`
+	Current                  bool   `json:"current"`
+	ScopeCount               int    `json:"scope_count"`
+	OwnerEpoch               string `json:"owner_epoch"`
+	LoadedArtifactSHA256     string `json:"loaded_artifact_sha256"`
+	ValidUntilUnixMS         int64  `json:"valid_until_unix_ms"`
+	TCPOnly                  bool   `json:"tcp_only"`
+	NetworkContextID         string `json:"network_context_id"`
+	AndroidNetworkGeneration uint64 `json:"android_network_generation"`
+	NetworkGeneration        uint64 `json:"network_generation"`
+	DNSEpoch                 uint64 `json:"dns_epoch"`
+	RouteEpoch               uint64 `json:"route_epoch"`
+	NativeEpoch              uint64 `json:"native_epoch"`
+	RuleRevision             string `json:"rule_revision"`
+	ProxyRevision            string `json:"proxy_revision"`
+}
+
+// Status is detached display/maintenance metadata. It cannot export/recreate
+// a lease, select a route, renew a capture or grant consent. Current describes
+// the retained Core/native/network/DNS context fence, not a promise that any
+// particular flow or unsupported branch will execute. The actual occurrence
+// and branch guards remain mandatory on every selected flow.
+func ScopedEnhancementExecutionStatusJSON() (encoded string, err error) {
+	defer func() {
+		if recover() != nil {
+			encoded, err = "", ErrScopedEnhancementUnavailable
+		}
+	}()
+	status := scopedEnhancementExecutionStatus{SchemaVersion: 1, TCPOnly: true}
+	set := installedScopedEnhancements.Load()
+	if set == nil || len(set.sessions) == 0 {
+		value, err := json.Marshal(status)
+		return string(value), err
+	}
+	if len(set.sessions) > MaxScopedEnhancementCollectionSessions || set.sessions[0] == nil {
+		return "", ErrScopedEnhancementUnavailable
+	}
+	first := set.sessions[0]
+	status.Installed, status.ScopeCount = true, len(set.sessions)
+	status.OwnerEpoch, status.LoadedArtifactSHA256 = first.facts.OwnerEpoch, first.facts.ArtifactSHA256
+	status.ValidUntilUnixMS = first.binding.ValidUntilUnixMS
+	status.NetworkContextID = first.context.Network.OpaqueID
+	status.AndroidNetworkGeneration, status.NetworkGeneration = first.context.Network.AndroidNetworkGeneration, first.context.Network.Generation
+	status.DNSEpoch, status.RouteEpoch = first.context.Network.DNSEpoch, first.context.Network.RouteEpoch
+	status.NativeEpoch, status.RuleRevision, status.ProxyRevision = first.facts.Source.NativeEpoch, first.facts.Source.RuleRevision, first.facts.Source.ProxyRevision
+	for _, session := range set.sessions {
+		if session == nil || session.native != first.native || session.dns != first.dns || session.owner != first.owner ||
+			session.facts.Source != first.facts.Source || session.context.Network != first.context.Network {
+			return "", ErrScopedEnhancementUnavailable
+		}
+		if session.binding.ValidUntilUnixMS < status.ValidUntilUnixMS {
+			status.ValidUntilUnixMS = session.binding.ValidUntilUnixMS
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if set.collection != nil {
+		status.Current = currentScopedEnhancementCollection(ctx, set.collection)
+	} else {
+		status.Current = true
+		for _, session := range set.sessions {
+			if ctx.Err() != nil || !session.Current() {
+				status.Current = false
+				break
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		status.Current = false
+	}
+	if installedScopedEnhancements.Load() != set {
+		return "", ErrScopedEnhancementCollectionConflict
+	}
+	value, err := json.Marshal(status)
+	return string(value), err
+}
+
+// A shorter independently installed scope window must wake the existing Host
+// control maintenance lane even if its baseline snapshot lives longer. This
+// is metadata only: no Core Current, graph/page read, refresh or rehash. It
+// neither changes canonical snapshot bytes nor asserts scoped readiness.
+func scopedEnhancementMaintenanceDeadline(current *installedRoutePlanSnapshotState, deadline int64) int64 {
+	set := installedScopedEnhancements.Load()
+	if current == nil || current.catalog == nil || current.snapshot.CatalogExecution == nil || set == nil || set.collection == nil ||
+		set.collection.set != set || !set.collection.installed.Load() || set.collection.retired.Load() ||
+		len(set.sessions) == 0 || len(set.sessions) > MaxScopedEnhancementCollectionSessions || set.sessions[0] == nil {
+		return deadline
+	}
+	p, first, snapshot := set.collection, set.sessions[0], current.snapshot
+	binding, network, execution := p.binding, first.context.Network, snapshot.CatalogExecution
+	owner := currentRouteAuthorityOwner.Load()
+	if owner == nil || owner != first.owner || owner.OwnerEpoch != binding.Publication.OwnerEpoch ||
+		owner.ArtifactSHA256 != binding.Publication.ArtifactSHA256 || current.ownerEpoch != binding.Publication.OwnerEpoch ||
+		snapshot.ProfileIdentity != first.context.Profile || snapshot.ProfileIdentity.ID != binding.ProfileID ||
+		snapshot.ProfileIdentity.ContentSHA256 != binding.ProfileContentSHA256 || snapshot.GraphGeneration != first.context.Generation ||
+		execution.CatalogIdentitySHA256 != binding.CatalogIdentitySHA256 || execution.Source.OwnerEpoch != binding.Publication.OwnerEpoch ||
+		execution.Source.ArtifactSHA256 != binding.Publication.ArtifactSHA256 || execution.Source.NativeEpoch != binding.Publication.NativeEpoch ||
+		execution.Source.RuleRevision != binding.Publication.RuleRevision || execution.Source.ProxyRevision != binding.Publication.ProxyRevision ||
+		current.catalog.source != first.facts.Source || snapshot.NetworkContextID != network.OpaqueID ||
+		snapshot.AndroidNetworkGeneration != network.AndroidNetworkGeneration || snapshot.NetworkGeneration != network.Generation ||
+		snapshot.DNSEpoch != network.DNSEpoch || snapshot.PolicySHA256 != network.PolicySHA256 {
+		return deadline
+	}
+	// RouteEpoch has no separate snapshot scalar; the exact canonical
+	// network:<hash> identity already commits it along with observed context.
+	if p.deadline > 0 && p.deadline < deadline {
+		return p.deadline
+	}
+	return deadline
+}

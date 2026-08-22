@@ -3,6 +3,7 @@ package nat
 import (
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/metacubex/mihomo/common/xsync"
 	C "github.com/metacubex/mihomo/constant"
@@ -14,17 +15,53 @@ type Table struct {
 
 type entry struct {
 	PacketSender    C.PacketSender
+	nativeSource    atomic.Pointer[nativeSourceValue]
 	LocalUDPConnMap xsync.Map[string, *net.UDPConn]
 	LocalLockMap    xsync.Map[string, *sync.Cond]
 }
 
+// The opaque source belongs to this actual sender's lifetime, not a separate
+// bounded index whose overflow could erase the need for routing checks.
+type nativeSourceValue struct{ value any }
+
 func (t *Table) GetOrCreate(key string, maker func() C.PacketSender) (C.PacketSender, bool) {
+	return t.GetOrCreateWithNativeSource(key, func() (C.PacketSender, any) { return maker(), nil })
+}
+
+func (t *Table) GetOrCreateWithNativeSource(key string, maker func() (C.PacketSender, any)) (C.PacketSender, bool) {
 	item, loaded := t.mapping.LoadOrStoreFn(key, func() *entry {
-		return &entry{
-			PacketSender: maker(),
+		sender, source := maker()
+		item := &entry{PacketSender: sender}
+		if source != nil {
+			item.nativeSource.Store(&nativeSourceValue{value: source})
 		}
+		return item
 	})
 	return item.PacketSender, loaded
+}
+
+func (t *Table) LoadNativeSource(key string) (C.PacketSender, any, bool) {
+	item, exists := t.getEntry(key)
+	if !exists {
+		return nil, nil, false
+	}
+	if source := item.nativeSource.Load(); source != nil {
+		return item.PacketSender, source.value, true
+	}
+	return item.PacketSender, nil, true
+}
+
+func (t *Table) StoreNativeSource(key string, sender C.PacketSender, source any) bool {
+	item, exists := t.getEntry(key)
+	if !exists || item.PacketSender != sender {
+		return false
+	}
+	if source == nil {
+		item.nativeSource.Store(nil)
+	} else {
+		item.nativeSource.Store(&nativeSourceValue{value: source})
+	}
+	return true
 }
 
 func (t *Table) Delete(key string) {

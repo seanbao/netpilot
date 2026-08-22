@@ -561,7 +561,8 @@ class LiveClashMetaAndroidInstrumentedTest {
         }
         assumeTrue(
             "physical private-YAML acceptance is not part of the broad connected-test suite; " +
-                "run make android-live-yaml-smoke-arm64",
+                "run make android-live-yaml-smoke-arm64 " +
+                "ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1 on a disposable test device",
             enabled,
         )
     }
@@ -1441,7 +1442,12 @@ class LiveClashMetaAndroidInstrumentedTest {
 
     private fun expectedNetpilotTunAddresses(): Set<String> =
         AndroidTunnelArtifactHostExecutionCapabilityProvider.capability.tun.addressesList
-            .mapTo(linkedSetOf()) { address -> address.trim() }
+            .mapTo(linkedSetOf()) { address ->
+                val parts = address.trim().split('/')
+                check(parts.size == 2) { "physical VPN proof requires an address and prefix" }
+                val host = InetAddress.getByName(parts[0]).hostAddress
+                "${canonicalInterfaceAddress(host)}/${parts[1]}"
+            }
             .also { addresses ->
                 check(addresses.isNotEmpty() && addresses.none(String::isEmpty)) {
                     "physical VPN retirement proof has no canonical TUN addresses"

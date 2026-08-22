@@ -5,12 +5,136 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/profile/profile_workspace_state.dart';
 import 'package:netpilot/rules/runtime_mutation_action_coordinator.dart';
+import 'package:netpilot/rules/rule_draft_store.dart';
 import 'package:netpilot/rules/runtime_mutation_coordinator.dart';
 import 'package:netpilot/rules/runtime_mutation_state.dart';
 import 'package:netpilot/rules/runtime_rule_action_coordinator.dart';
 import 'package:netpilot/rules/runtime_rule_command_coordinator.dart';
 
 void main() {
+  test('configuration revision survives telemetry and stamps reviewed draft',
+      () async {
+    final harness = _Harness(
+        runtimeConfig:
+            _runtimeConfig().copyWith(configurationRevision: 'config-a'));
+    await harness.action.reviewAndAddRuleOverlay(
+      draft: _draft(),
+      currentProfile: () => harness.profile,
+      currentRuntimeConfig: () => harness.runtimeConfig,
+      isActive: () => true,
+      editRule: (draft, paths, {required isCurrent, draftSession}) async {
+        harness.runtimeConfig =
+            harness.runtimeConfig!.copyWith(stateVersion: _version(99));
+        expect(isCurrent(), isTrue);
+        return draft;
+      },
+      commands: harness.commands,
+      saveMutation: harness.saveMutation,
+    );
+    expect(harness.lastDraft!.expectedConfigurationRevision, 'config-a');
+    expect(harness.events, contains('upsert_rule:profile-a:rule-1'));
+  });
+
+  test(
+      'configuration change requires review and a changed Profile cannot adopt',
+      () async {
+    final harness = _Harness(
+        runtimeConfig:
+            _runtimeConfig().copyWith(configurationRevision: 'config-a'));
+    var expired = false;
+    await harness.action.reviewAndAddRuleOverlay(
+      draft: _draft(),
+      currentProfile: () => harness.profile,
+      currentRuntimeConfig: () => harness.runtimeConfig,
+      isActive: () => true,
+      draftStore: _DraftStore(),
+      onExpired: () => expired = true,
+      editRule: (draft, paths, {required isCurrent, draftSession}) async {
+        final previous = draftSession!.reviewedBaseline;
+        harness.runtimeConfig =
+            harness.runtimeConfig!.copyWith(configurationRevision: 'config-b');
+        expect(isCurrent(), isFalse);
+        final newBaseline = draftSession.currentBaseline()!;
+        harness.profile = _profile('profile-b');
+        harness.runtimeConfig = _runtimeConfig(profileId: 'profile-b')
+            .copyWith(configurationRevision: 'other');
+        expect(draftSession.adoptReview(newBaseline), isFalse);
+        expect(draftSession.reviewedBaseline, same(previous));
+        return draft;
+      },
+      commands: harness.commands,
+      saveMutation: harness.saveMutation,
+    );
+    expect(expired, isTrue);
+    expect(harness.lastDraft, isNull);
+  });
+
+  for (final failCommit in [false, true]) {
+    test('draft cleanup requires an actual commit: fail=$failCommit', () async {
+      final harness = _Harness(
+          runtimeConfig:
+              _runtimeConfig().copyWith(configurationRevision: 'config-a'))
+        ..failUpsert = failCommit;
+      final store = _DraftStore();
+      final operation = harness.action.reviewAndAddRuleOverlay(
+        draft: _draft(),
+        currentProfile: () => harness.profile,
+        currentRuntimeConfig: () => harness.runtimeConfig,
+        isActive: () => true,
+        draftStore: store,
+        editRule: (draft, paths, {required isCurrent, draftSession}) async {
+          await draftSession!.save(RuleDraftRecord(
+              baseline: draftSession.reviewedBaseline,
+              input: draft,
+              writeId: 'draft-a',
+              updatedAtMs: 1));
+          return draft;
+        },
+        commands: harness.commands,
+        saveMutation: harness.saveMutation,
+      );
+      if (failCommit) {
+        await expectLater(operation, throwsStateError);
+      } else {
+        await operation;
+      }
+      expect(await store.load('profile-a', 'rule-1'),
+          failCommit ? isNotNull : isNull);
+    });
+  }
+
+  test(
+      'post-commit draft deletion failure reports a notice without retrying Core',
+      () async {
+    final harness = _Harness(
+        runtimeConfig:
+            _runtimeConfig().copyWith(configurationRevision: 'config-a'));
+    final store = _DraftStore()..failRemove = true;
+    var noticed = false;
+    await harness.action.reviewAndAddRuleOverlay(
+      draft: _draft(),
+      currentProfile: () => harness.profile,
+      currentRuntimeConfig: () => harness.runtimeConfig,
+      isActive: () => true,
+      draftStore: store,
+      onDraftCleanupError: () => noticed = true,
+      editRule: (draft, paths, {required isCurrent, draftSession}) async {
+        await draftSession!.save(RuleDraftRecord(
+            baseline: draftSession.reviewedBaseline,
+            input: draft,
+            writeId: 'draft-a',
+            updatedAtMs: 1));
+        return draft;
+      },
+      commands: harness.commands,
+      saveMutation: harness.saveMutation,
+    );
+    expect(noticed, isTrue);
+    expect(harness.events.where((event) => event.startsWith('upsert_rule:')),
+        hasLength(1));
+    expect(await store.load('profile-a', 'rule-1'), isNotNull);
+  });
+
   test('updates policy through mutation saver and command coordinator',
       () async {
     final harness = _Harness();
@@ -53,7 +177,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __, {required isCurrent}) async {
+      editRule: (_, __, {required isCurrent, draftSession}) async {
         harness.events.add('edit');
         return _draft(id: 'rule-1');
       },
@@ -73,7 +197,8 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (rule, availablePaths, {required isCurrent}) async {
+      editRule: (rule, availablePaths,
+          {required isCurrent, draftSession}) async {
         harness.events.add(
           'edit:${rule.id}:${availablePaths.map((path) => path.label).join('|')}',
         );
@@ -100,7 +225,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => active,
-      editRule: (_, __, {required isCurrent}) async {
+      editRule: (_, __, {required isCurrent, draftSession}) async {
         harness.events.add('edit');
         active = false;
         return _draft(id: 'edited-rule');
@@ -120,7 +245,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __, {required isCurrent}) async {
+      editRule: (_, __, {required isCurrent, draftSession}) async {
         harness.events.add('edit');
         harness.runtimeConfig = _runtimeConfig(generation: 9);
         return _draft(id: 'edited-rule');
@@ -141,7 +266,8 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (draft, availablePaths, {required isCurrent}) async {
+      editRule: (draft, availablePaths,
+          {required isCurrent, draftSession}) async {
         harness.events.add(
           'review:${draft.kind}:${availablePaths.map((path) => path.label).join('|')}',
         );
@@ -167,7 +293,7 @@ void main() {
       currentProfile: () => harness.profile,
       currentRuntimeConfig: () => harness.runtimeConfig,
       isActive: () => true,
-      editRule: (_, __, {required isCurrent}) async {
+      editRule: (_, __, {required isCurrent, draftSession}) async {
         harness.events.add('review');
         harness
           ..profile = _profile('profile-b')
@@ -459,6 +585,8 @@ class _Harness {
   ProfileView? profile;
   RuntimeConfigView? runtimeConfig;
   final events = <String>[];
+  RuleOverlayDraft? lastDraft;
+  bool failUpsert = false;
   late final RuntimeRuleCommandCoordinator commands;
 
   Future<void> saveMutation(RuntimeConfigMutationAction action) async {
@@ -486,6 +614,8 @@ class _Harness {
     RuleOverlayDraft draft, {
     NetPilotMutationHandle? resumeHandle,
   }) async {
+    if (failUpsert) throw StateError('Core rejected rule');
+    lastDraft = draft;
     events.add('upsert_rule:$profileId:${draft.id}');
     return _commit(
       profileId,
@@ -665,4 +795,28 @@ RuntimeChangeView _changeWithCache() {
 
 PathRefView _path({required String type, required String name}) {
   return PathRefView(type: type, name: name);
+}
+
+class _DraftStore implements RuleDraftStore {
+  final records = <String, RuleDraftRecord>{};
+  bool failRemove = false;
+  @override
+  Future<List<RuleDraftRecord>> list(String profileId) async =>
+      records.values.where((record) => record.profileId == profileId).toList();
+  @override
+  Future<RuleDraftRecord?> load(String profileId, String ruleId) async =>
+      records['$profileId/$ruleId'];
+  @override
+  Future<void> save(RuleDraftRecord record) async {
+    records['${record.profileId}/${record.ruleId}'] = record;
+  }
+
+  @override
+  Future<void> remove(
+      String profileId, String ruleId, String expectedWriteId) async {
+    if (failRemove) throw StateError('disk unavailable');
+    if (records['$profileId/$ruleId']?.writeId == expectedWriteId) {
+      records.remove('$profileId/$ruleId');
+    }
+  }
 }

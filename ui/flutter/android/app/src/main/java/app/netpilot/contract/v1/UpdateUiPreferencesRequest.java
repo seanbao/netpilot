@@ -19,6 +19,7 @@ public  final class UpdateUiPreferencesRequest extends
     UpdateUiPreferencesRequestOrBuilder {
   private UpdateUiPreferencesRequest() {
     languageTag_ = "";
+    profileIntroductionSha256_ = "";
   }
   private int bitField0_;
   public static final int EXPECTED_GENERATION_FIELD_NUMBER = 1;
@@ -222,6 +223,85 @@ public  final class UpdateUiPreferencesRequest extends
   private void clearQuickSettingsHintAcknowledged() {
     bitField0_ = (bitField0_ & ~0x00000002);
     quickSettingsHintAcknowledged_ = false;
+  }
+
+  public static final int PROFILE_INTRODUCTION_SHA256_FIELD_NUMBER = 6;
+  private java.lang.String profileIntroductionSha256_;
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return Whether the profileIntroductionSha256 field is set.
+   */
+  @java.lang.Override
+  public boolean hasProfileIntroductionSha256() {
+    return ((bitField0_ & 0x00000004) != 0);
+  }
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The profileIntroductionSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getProfileIntroductionSha256() {
+    return profileIntroductionSha256_;
+  }
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The bytes for profileIntroductionSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileIntroductionSha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profileIntroductionSha256_);
+  }
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @param value The profileIntroductionSha256 to set.
+   */
+  private void setProfileIntroductionSha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000004;
+    profileIntroductionSha256_ = value;
+  }
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   */
+  private void clearProfileIntroductionSha256() {
+    bitField0_ = (bitField0_ & ~0x00000004);
+    profileIntroductionSha256_ = getDefaultInstance().getProfileIntroductionSha256();
+  }
+  /**
+   * <pre>
+   * Omit to preserve the checkpoint, or set an empty string to clear it.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @param value The bytes for profileIntroductionSha256 to set.
+   */
+  private void setProfileIntroductionSha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profileIntroductionSha256_ = value.toStringUtf8();
+    bitField0_ |= 0x00000004;
   }
 
   public static app.netpilot.contract.v1.UpdateUiPreferencesRequest parseFrom(
@@ -539,6 +619,87 @@ public  final class UpdateUiPreferencesRequest extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return Whether the profileIntroductionSha256 field is set.
+     */
+    @java.lang.Override
+    public boolean hasProfileIntroductionSha256() {
+      return instance.hasProfileIntroductionSha256();
+    }
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return The profileIntroductionSha256.
+     */
+    @java.lang.Override
+    public java.lang.String getProfileIntroductionSha256() {
+      return instance.getProfileIntroductionSha256();
+    }
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return The bytes for profileIntroductionSha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileIntroductionSha256Bytes() {
+      return instance.getProfileIntroductionSha256Bytes();
+    }
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @param value The profileIntroductionSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileIntroductionSha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfileIntroductionSha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfileIntroductionSha256() {
+      copyOnWrite();
+      instance.clearProfileIntroductionSha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * Omit to preserve the checkpoint, or set an empty string to clear it.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @param value The bytes for profileIntroductionSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileIntroductionSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileIntroductionSha256Bytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.UpdateUiPreferencesRequest)
   }
   @java.lang.Override
@@ -561,10 +722,11 @@ public  final class UpdateUiPreferencesRequest extends
             "expectedHostStateVersion_",
             "experienceMode_",
             "quickSettingsHintAcknowledged_",
+            "profileIntroductionSha256_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0001\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0003\u0002\u1208" +
-              "\u0000\u0003\t\u0004\f\u0005\u1007\u0001";
+              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0003\u0002\u1208" +
+              "\u0000\u0003\t\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

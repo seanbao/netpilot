@@ -5,6 +5,7 @@ import app.netpilot.contract.v1.RuntimeObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 private const val RELIABILITY_PROFILE = "profile-reliable"
@@ -30,6 +31,67 @@ class RuntimeConnectionMonitorReliabilityTest {
         assertEquals(1L, monitor.statusSnapshot().observationsReported)
         assertEquals(listOf("new", "new"), evidence.attempts.map { it.single().state })
         monitor.stop()
+    }
+
+    @Test
+    fun `empty connection poll does not duplicate independent target evidence wake`() {
+        val reads = AtomicInteger(0)
+        val epoch = "f".repeat(32)
+        val native = object : AndroidNativeRouteAttemptPort {
+            override fun read(limit: Int): String {
+                assertEquals(128, limit)
+                reads.incrementAndGet()
+                return """{"buffer_epoch":"$epoch","batch_token":"","first_sequence":0,"last_sequence":0,
+                  "entries":[],"status":{"buffer_epoch":"$epoch","capacity":512,"max_batch_bytes":262144,
+                  "retained":0,"acknowledged_through":0,"last_sequence":0,"offered":0,"pending_batch":false,
+                  "evidence_kind":"adapter_transport_facts_only","dropped":{"capacity":0,"contended":0,
+                  "invalid":0,"sequence_exhausted":0}}}"""
+            }
+            override fun acknowledge(encoded: String): String = error("empty batch must not acknowledge")
+            override fun status(): String = error("empty batch must not read live status")
+        }
+        val core = object : AndroidRuntimeTargetEvidencePort {
+            override fun prepareTargetEvidence(
+                provenance: AndroidRuntimeEvidenceProvenance,
+                network: AndroidRoutingNetworkContext,
+                events: List<app.netpilot.contract.v1.RuntimeTargetEvent>,
+                batchID: String,
+            ): AndroidPreparedHostInternalCoreCall<AndroidRuntimeTargetEvidenceReceipt> =
+                error("empty native batch must not call Core")
+        }
+        val deadlines = TestRoutePlanSnapshotDeadlines()
+        val monitor = monitor(
+            evidence = RecordingRuntimeEvidencePort(),
+            telemetry = ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE),
+            targetEvidenceCore = core,
+            nativeRouteAttempts = native,
+            routePlanNetworkContextProvider = {
+                AndroidRoutingNetworkContext(
+                    androidNetworkGeneration = 1L,
+                    revision = 1L,
+                    transport = AndroidRoutingNetworkTransport.WIFI,
+                    metered = false,
+                    ipv4Available = true,
+                    ipv6Available = false,
+                    dnsEpoch = 1L,
+                    routeEpoch = 1L,
+                )
+            },
+            routePlanDeadlines = deadlines,
+        )
+        monitor.start()
+        monitor.connected()
+
+        monitor.writeConnectionSnapshots(emptyList())
+
+        assertEquals(0, reads.get())
+        val wake = deadlines.latest
+        assertEquals(2_000L, wake.delayMs)
+        wake.action()
+        assertEquals(1, reads.get())
+        assertEquals(1, deadlines.pendingCount)
+        monitor.stop()
+        assertEquals(0, deadlines.pendingCount)
     }
 
     @Test
@@ -80,6 +142,10 @@ class RuntimeConnectionMonitorReliabilityTest {
         evidence: AndroidRuntimeEvidencePort,
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
         nowMs: () -> Long = { 2_000L },
+        targetEvidenceCore: AndroidRuntimeTargetEvidencePort? = null,
+        nativeRouteAttempts: AndroidNativeRouteAttemptPort = AndroidNativeRouteAttempts,
+        routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? = { null },
+        routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = TestRoutePlanSnapshotDeadlines(),
     ): RuntimeConnectionMonitor {
         val owner = exactRuntimeTestOwner()
         return RuntimeConnectionMonitor(
@@ -91,6 +157,10 @@ class RuntimeConnectionMonitorReliabilityTest {
             connectionOwner = NoopRuntimeMonitorConnectionOwner,
             telemetryOwner = telemetry,
             runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider { error("runtime snapshot is not used") },
+            targetEvidenceCore = targetEvidenceCore,
+            nativeRouteAttempts = nativeRouteAttempts,
+            routePlanNetworkContextProvider = routePlanNetworkContextProvider,
+            routePlanDeadlines = routePlanDeadlines,
             nowMs = nowMs,
             logWarning = {},
             logError = { _, _ -> },

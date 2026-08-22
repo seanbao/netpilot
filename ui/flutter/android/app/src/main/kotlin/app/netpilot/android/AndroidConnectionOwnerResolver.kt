@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.os.Build
 import java.net.InetSocketAddress
 
@@ -18,7 +19,7 @@ internal data class AndroidConnectionOwnerResolution(
     val packageNames: List<String>,
 ) {
     val userName: String
-        get() = packageNames.firstOrNull().orEmpty()
+        get() = packageNames.singleOrNull().orEmpty()
 }
 
 internal interface AndroidConnectionOwnerProvider {
@@ -38,13 +39,23 @@ internal class AndroidSystemConnectionOwnerProvider(
         }
         return connectivity.getConnectionOwnerUid(
             query.ipProtocol,
-            InetSocketAddress(query.sourceAddress, query.sourcePort),
-            InetSocketAddress(query.destinationAddress, query.destinationPort),
+            InetSocketAddress(InetAddresses.parseNumericAddress(query.sourceAddress), query.sourcePort),
+            InetSocketAddress(InetAddresses.parseNumericAddress(query.destinationAddress), query.destinationPort),
         )
     }
 
     override fun packageNamesForUid(uid: Int): List<String> {
-        return packageManager.getPackagesForUid(uid).orEmpty().toList()
+        val packageName = packageManager.getPackagesForUid(uid)?.singleOrNull() ?: return emptyList()
+        // Package visibility can hide another member of a shared UID. A lone
+        // visible name does not establish a unique application on its own.
+        @Suppress("DEPRECATION")
+        val application = packageManager.getPackageInfo(packageName, 0)
+        @Suppress("DEPRECATION")
+        val shared = !application.sharedUserId.isNullOrEmpty()
+        if (shared || application.applicationInfo?.uid != uid || application.packageName != packageName) {
+            return emptyList()
+        }
+        return listOf(packageName)
     }
 }
 
@@ -60,13 +71,15 @@ internal object AndroidConnectionOwnerResolver {
         if (sdkInt < Build.VERSION_CODES.Q) {
             error("connection owner lookup requires Android 10+")
         }
+        require(query.ipProtocol == 6 || query.ipProtocol == 17)
+        require(query.sourcePort in 1..65535 && query.destinationPort in 1..65535)
         val uid = provider.lookupUid(query)
-        if (uid == invalidUid) {
+        if (uid == invalidUid || uid <= 0) {
             error("connection owner not found")
         }
         return AndroidConnectionOwnerResolution(
             uid = uid,
-            packageNames = provider.packageNamesForUid(uid),
+            packageNames = runCatching { provider.packageNamesForUid(uid) }.getOrDefault(emptyList()),
         )
     }
 }

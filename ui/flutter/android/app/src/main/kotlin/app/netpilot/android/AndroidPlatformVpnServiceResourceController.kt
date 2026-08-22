@@ -32,6 +32,8 @@ internal class AndroidPlatformVpnServiceResourceController(
     private val abandonAll: () -> Unit,
     private val beginTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
     private val endTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
+    private val requiresTunRestart: (String) -> Boolean = { false },
+    private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?) -> AndroidEngineRuntimeHandle)? = null,
 ) : AndroidPlatformVpnServiceExactOwnerResources {
     private val mutationStateLock = Any()
 
@@ -149,7 +151,9 @@ internal class AndroidPlatformVpnServiceResourceController(
                 }
             },
         ) {
-            val handle = startCommandServer(config)
+            val context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
+                command.profileID, command.desiredOwner, command.appliedSourceReceipt) else null
+            val handle = startCommandServerWithObservation?.invoke(config, context) ?: startCommandServer(config)
             commandHandle = handle
             try {
                 check(currentCommandServer() === handle) {
@@ -162,6 +166,8 @@ internal class AndroidPlatformVpnServiceResourceController(
                         clashPort = command.clashPort,
                         sessionRef = command.desiredOwner.sessionCursor.ref,
                         artifactOwner = command.desiredOwner,
+                        appliedSourceReceipt = command.appliedSourceReceipt,
+                        observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
                     ),
                 ) ?: error("native start did not create a runtime monitor")
                 monitorLease = monitor
@@ -183,6 +189,7 @@ internal class AndroidPlatformVpnServiceResourceController(
         profileID = command.profileID,
         clashPort = command.clashPort,
         config = config,
+        appliedSourceReceipt = command.appliedSourceReceipt,
     )
 
     override fun rollback(
@@ -194,6 +201,7 @@ internal class AndroidPlatformVpnServiceResourceController(
         profileID = command.profileID,
         clashPort = command.clashPort,
         config = config,
+        appliedSourceReceipt = command.appliedSourceReceipt,
     )
 
     override fun release(owner: AndroidTunnelArtifactOwner) {
@@ -299,6 +307,7 @@ internal class AndroidPlatformVpnServiceResourceController(
         profileID: String,
         clashPort: Int,
         config: String,
+        appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt?,
     ) {
         withOperation(
             owner = desired,
@@ -326,12 +335,31 @@ internal class AndroidPlatformVpnServiceResourceController(
                     "durable native replacement retained its old runtime monitor owner"
                 }
                 monitorLease = null
-                reloadCommandServer(config)
+                var context: AndroidPrestackObservationContext? = null
+                val replacementHandle = if (requiresTunRestart(config)) {
+                    // Android applies application lists only at establish(). Release the exact
+                    // old runtime before admitting a new TUN under the desired artifact owner.
+                    check(stopCommandServer(handle)) { "application selection could not stop its old runtime" }
+                    commandHandle = null
+                    check(closeTunOwnerAndProveReleased(expected.sessionCursor.ref)) {
+                        "application selection could not release its old TUN"
+                    }
+                    check(externalPhysicalResourcesAreEmpty()) {
+                        "application selection retained old physical resources"
+                    }
+                    declaredOwner = desired
+                    context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
+                        profileID, desired, appliedSourceReceipt) else null
+                    (startCommandServerWithObservation?.invoke(config, context) ?: startCommandServer(config)).also { commandHandle = it }
+                } else {
+                    reloadCommandServer(config)
+                    handle
+                }
                 // A returned reload acknowledgement is the first point at which the command
                 // runtime can be attributed to the desired artifact. Every later failure must
                 // therefore retain the desired owner as cleanup authority.
                 declaredOwner = desired
-                check(currentCommandServer() === handle) {
+                check(currentCommandServer() === replacementHandle) {
                     "native replacement lost its command-server handle"
                 }
                 claimTunOwner(desired.sessionCursor.ref)
@@ -341,6 +369,8 @@ internal class AndroidPlatformVpnServiceResourceController(
                         clashPort = clashPort,
                         sessionRef = desired.sessionCursor.ref,
                         artifactOwner = desired,
+                        appliedSourceReceipt = appliedSourceReceipt,
+                        observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
                     ),
                 ) ?: error("native replacement did not create a runtime monitor")
                 monitorLease = monitor
@@ -502,15 +532,6 @@ internal class AndroidPlatformVpnServiceResourceController(
      */
     private fun closeTunOwnerAndProveReleased(owner: AndroidTunnelSessionRef): Boolean =
         closeTunOwner(owner) && tunSnapshot().isFullyReleased()
-
-    private fun AndroidVpnTunResourceSnapshot.isFullyReleased(): Boolean =
-        !open &&
-            owner == null &&
-            tunGeneration == null &&
-            pendingTunGeneration == null &&
-            closingOwner == null &&
-            closingTunGeneration == null &&
-            !closeAttemptInProgress
 
     /**
      * Starts or preserves one exact cleanup plan. Existing pending evidence is never widened,

@@ -36,12 +36,80 @@ fetch 与 health-check producer 结束。
 `tunnel/statistic/manager.go` 为 Go Mobile 观察者短暂保留已关闭连接，并在 runtime 结束时清空；普通
 Mihomo controller 仍只展示活动连接。
 
+`tunnel/statistic/transfer.go` 从已有原子计数器生成每连接最多8个收发字节时间窗口，
+普通快照读取不消费记录，关闭时冻结终态，时钟或计数器异常时停用该连接的传输采样。
+采样仅发生在快照读取，数据复制路径不增加计时器、锁或额外读写。窗口描述加密流/报文字节进展，
+不代表下载有效内容、应用完成、路径优劣或QUIC成功；这些判断由后续Core证据与对照承担。
+
+`tunnel/route_attempt_observation.go` 仅在 TCP 胜出或已观测的 UDP 关联创建后，把该次尝试 ID
+和开始拨号时的 owner 绑定到选中连接元数据。重试、竞速失败者、取消、缺失观测身份及普通
+未观测 UDP 不产生此绑定；连接快照携带绑定与字节窗口供上层关联。该关联不是选路权限，
+Core 仍须独立接纳对应的终态事件并校验目标、实际出口、网络范围与配置来源。
+
+`tunnel/route_selection_diagnostic.go` 使用默认关闭的有界观察者记录已执行的试探准备、拨号门禁和
+握手前后检查结果。事件只保留固定阶段码及原检查的结果，不重新调用权限检查、预留额度或时钟，
+不改变检查顺序、连接预算、出口和释放行为。未采样的时钟保留为未知；mobile 的采集器只为精确
+事件、原生来源、owner、规则及 TCP 端口匹配的记录保留这类事实，仍受 60 秒、128 行和 64 KiB 上限约束。
+缺失、丢弃或未知记录不能证明某个阶段没有发生，准备成功也不表示连接、完整下载或学习已经成功。
+
+### Scoped validation occurrence budget
+
+Scoped 同步选路校验的单次硬上限统一为 50 毫秒，selector 与 apply 共用 Native 原始发生期；
+内部检查只能继承剩余期限，不能在返回或重试时续期。此调整为真实设备上 20.832/26.182 毫秒的
+已观察选路过程保留有限余量，代价是失效检查最坏等待上限增加 25 毫秒；不把耗时归因于未证实的
+CPU 或锁，也不改变来源、权限、取消、租约、连接额度及业务请求期限。已建立传输与终端归属不受
+这个同步校验子期的取消影响；新的来源或权限失效仍必须拒绝。
+
+### Ordinary UDP association observations
+
+`tunnel/route_packet_observation.go` 在普通 UDP 关联的真实收发位置观察一次有界的双向交换。
+`route_temporary_packet.go` 将关联创建与收到响应分开；临时/持久指令仍使用各自的关联使用回执。
+发送必须完整成功、回包实际 IP/端口必须匹配，且原始目标未混用。使用源地址关联的另一个目标、不同
+实际目的地址、兼容回包地址或无响应不会成为第一个域名成功/失败的证据。匹配在 DNAT 前完成，不保留
+报文，不探测、不复制、不重放，也不改变已有会话出口。观察不持锁跨越 socket I/O；每个关联至多一次
+成功，受最初计划和 DNS 期限约束。关闭时若匹配回包已经收到、原发送尚未返回，只等待该次发送的
+原始结果再确定观察终态；真实 socket 仍立即关闭，后来的目标或回包不能替换已冻结的事实。
+完整发送成功才保留双向证据，发送失败、不完整、来源混用或过期仍只保留关闭的诊断事实。
+
+Core 将匹配回复消费为 UDP 的双向数据层证据，而不是 TCP 建连、QUIC 握手或应用请求成功。
+相邻测试包含真实 IPv4/IPv6 socket、共享 peer 负对照和通过实际 native 入口/Direct 适配器的关联保持；
+它们不代表 Android TUN 或完整 QUIC 业务已验收。
+
+### Scoped UDP setup diagnostics
+
+`tunnel/route_scoped_packet.go` 在 DEBUG 模式下以固定阶段、候选序号和 typed 错误类别记录
+原关联建连失败，不输出原始错误文本、目标或节点。容量16的队列和至多一个懒启动日志 worker
+将慢订阅者与数据面清理隔离；队列满时丢弃诊断，不等待日志发送，也不改变尝试预算或授权。
+这些日志可能缺失，只用于排障，不代表 adapter 已执行、业务成功、学习证据或失败根因已确定。
+
+### Transfer path freshness
+
+`constant/transfer_trial.go` 与 `tunnel/route_transfer_trial.go` 为发送业务数据前的有限试用提供
+失败退休回调。候选建连报错、返回空连接或耗尽自己的建连预算时，原生 owner 登记表停止该轮后续
+额度；同一运行实例内的计划重发和 owner 重绑不恢复额度。已有连接及关闭所有权保持不变，原始
+调用方取消不触发退休。该限制不新增后台探测，不将拨号结果解释为完整下载结果，也不证明跨运行
+实例冷却或业务数据发送后的恢复。
+
+`constant/transfer_path.go` 与 `adapter.Proxy.DialContext` 核对真实的组到节点拨号链。
+Core 在目标计划中下发已观测链的限制；native 可以撤销旧比较，不能自行扩大候选权限或计算排名。
+普通 Unwrap 检查覆盖比较双方，实际拨号检查避免自动组在检查之后换成员而沿用旧证据。
+控制撤销不计为网络失败、不触发组健康惩罚；tunnel 在业务数据写入前最多刷新一次已匹配规则的选择，
+取消原有建连竞速。既有连接不迁移，请求不重放。失效记录由 mobile 的有界原生登记表保存，
+跨快照发布保持失效，并经同进程可信 reader 进入 Core；结构化规则/提供者版本不因自动换组成员改变。
+
 ### Sensitive URL handling
 
 `component/http/http.go`、`log/log.go` 与 `log/redact.go` 在错误进入 GoLog、Android receipt 或诊断
 前移除 URL userinfo、query 和 fragment，同时保留 `url.Error` 的分类语义。
 
 相邻 `*_test.go` 文件是这些扩展的回归合同，不得作为“上游附带测试”删除。
+
+### Fixed-address target verification
+
+`constant/metadata.go` 的 `WithFixedDialAddress` 为手动验证复制元数据，将最终出口编码改为
+已经校验的 IP，同时私有保留原域名。`adapter/outboundgroup/loadbalance.go` 用这个原域名
+保持配置中的节点哈希选择方式；普通流量继续使用原来的 Host。调用方仍须先匹配真实规则并
+校验候选许可，TLS/HTTP 的域名身份由验证器单独保留。该方法不添加路由权限或学习记录。
 
 ## Repository boundary
 
@@ -51,3 +119,17 @@ workflow、issue template、Docker/Nix 打包、独立 CLI 构建脚本、图片
 
 升级 Mihomo 时必须重新核对上游 version/commit/sum、逐项验证以上扩展、运行完整主机与真机门禁，
 并同步更新第三方许可证和对应源码制品。
+
+### VLESS TCP error identity
+
+`adapter/outbound/vless.go` preserves the original dial and stream-setup error
+with Go error wrapping while retaining its existing message. Existing probe and
+scoped-attempt callers can therefore recognize cancellation, deadlines, network
+errors and transfer-path changes. This prevents canceled work from contributing
+a scoped failure and stops a transfer-path change before another attempt.
+
+The adapter and tunnel regression tests exercise constructor/dialer/socket and
+TLS failure paths, scoped outcome exclusion, original-message preservation and
+resource closure. Both ordinary and race patch gates include the outbound package.
+UDP and gRPC wrappers are unchanged. This correction does not establish why a
+particular remote VLESS endpoint closed a connection.

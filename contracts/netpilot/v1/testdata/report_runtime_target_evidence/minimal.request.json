@@ -1,0 +1,63 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "reportRuntimeTargetEvidence": {
+      "events": [
+        {
+          "attemptId": "native:0001",
+          "destinationPort": 443,
+          "dialOutcome": "pending",
+          "host": "example.com",
+          "hostConfidence": "observed",
+          "hostSource": "explicit",
+          "inboundType": "TUN",
+          "observedUnixNs": "1735689600000000000",
+          "ownerEpoch": "rm1:cccccccccccccccccccccccccccccccc:1",
+          "schemaVersion": 1,
+          "stage": "started",
+          "startedUnixNs": "1735689600000000000",
+          "transport": "tcp"
+        }
+      ],
+      "evidenceBatchId": "native-batch:0001",
+      "networkContext": {
+        "androidNetworkGeneration": "7",
+        "dnsEpoch": "3",
+        "ipv4Available": true,
+        "ipv6Available": true,
+        "metered": false,
+        "revision": "3",
+        "routeEpoch": "3",
+        "transport": "RUNTIME_NETWORK_TRANSPORT_WIFI"
+      },
+      "profileId": "profile-home",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-report-runtime-target-evidence-minimal",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

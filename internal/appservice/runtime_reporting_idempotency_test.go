@@ -50,8 +50,8 @@ func TestMetricEvidenceStableIDsAreBoundedAndIdempotent(t *testing.T) {
 	if second.RuntimeConfig.StateVersion != firstVersion {
 		t.Fatalf("duplicate report state version = %#v, want unchanged %#v", second.RuntimeConfig.StateVersion, firstVersion)
 	}
-	if len(second.RuntimeConfig.DecisionCache) != 1 || second.RuntimeConfig.DecisionCache[0].SampleCount != 1 {
-		t.Fatalf("duplicate changed learning weight: %#v", second.RuntimeConfig.DecisionCache)
+	if len(first.RuntimeConfig.DecisionCache) != 0 || len(second.RuntimeConfig.DecisionCache) != 0 {
+		t.Fatalf("ManualProbe report or retry gained learning authority: first=%#v second=%#v", first.RuntimeConfig.DecisionCache, second.RuntimeConfig.DecisionCache)
 	}
 }
 

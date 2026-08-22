@@ -1,0 +1,20 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "requestId":  "scoped-temporary-read",
+  "deadlineUnixMs":  "1790963709723",
+  "execute":  {
+    "readRuntimeTemporaryTargetRoute":  {
+      "targetSlot":  {
+        "profileId":  "profile_95744cfd9a45a12bdf54c8615a06d75c",
+        "target":  {
+          "kind":  "domain",
+          "value":  "temporary.example",
+          "port":  443,
+          "protocol":  "tcp",
+          "family":  "any"
+        }
+      }
+    }
+  }
+}

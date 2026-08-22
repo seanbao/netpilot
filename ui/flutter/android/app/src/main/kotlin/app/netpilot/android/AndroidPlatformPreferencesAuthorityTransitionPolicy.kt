@@ -3,7 +3,7 @@ package app.netpilot.android
 /** Pure full-Authority transactions for preference mutations and their durable side effects. */
 internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
     /**
-     * Updates the language preference while preserving the exact smart-routing value supplied by
+     * Updates UI preferences while preserving the exact smart-routing value supplied by
      * the complete preference projection. A missing preference row is initialized at generation 1.
      */
     fun updateUiPreferences(
@@ -14,6 +14,7 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
         newLanguageTag: String,
         smartRouting: Boolean,
         quickSettingsHintAcknowledged: Boolean? = null,
+        profileIntroductionSha256: String? = null,
         publishEffectID: String,
         nowUnixMs: Long,
     ): AndroidPlatformStateAuthorityTransition {
@@ -34,6 +35,8 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
             quickSettingsHintAcknowledged = quickSettingsHintAcknowledged
                 ?: current.preferences?.quickSettingsHintAcknowledged
                 ?: false,
+            profileIntroductionSha256 = profileIntroductionSha256
+                ?: current.preferences?.profileIntroductionSha256.orEmpty(),
         )
         return reserveAndPublishNotification(
             current = current,
@@ -67,11 +70,9 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
             operation = AndroidHostCommandOperation.ApplyTunnelPreferences,
             expectedTunnel = current.tunnelSession?.cursor(),
         )
-        val desired = desiredPreferences(
-            expectedGeneration = expectedPreferencesGeneration,
-            languageTag = preferences.languageTag,
+        val desired = preferences.copy(
             smartRouting = newSmartRouting,
-            quickSettingsHintAcknowledged = preferences.quickSettingsHintAcknowledged,
+            generation = nextPreferencesGeneration(expectedPreferencesGeneration),
         )
         return reserveAndCompleteWithoutEffect(
             current = current,
@@ -298,11 +299,13 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
         languageTag: String,
         smartRouting: Boolean,
         quickSettingsHintAcknowledged: Boolean,
+        profileIntroductionSha256: String,
     ): AndroidPlatformPreferences = AndroidPlatformPreferences(
         languageTag = languageTag,
         smartRouting = smartRouting,
         generation = nextPreferencesGeneration(expectedGeneration),
         quickSettingsHintAcknowledged = quickSettingsHintAcknowledged,
+        profileIntroductionSha256 = profileIntroductionSha256,
     )
 
     private fun nextPreferencesGeneration(generation: Long): Long {

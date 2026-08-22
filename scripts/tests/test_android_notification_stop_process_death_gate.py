@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,15 +46,37 @@ class AndroidNotificationStopProcessDeathGateStructureTest(unittest.TestCase):
         self.assertIn("assert_android_notification_stop_process_death.py", shell)
 
     def test_debug_manifest_separates_dispatch_and_reopen_from_default_receiver_process(self) -> None:
-        manifest = (ROOT / "ui/flutter/android/app/src/debug/AndroidManifest.xml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('android:process=":notification_stop_dispatch"', manifest)
-        self.assertIn('android:process=":notification_stop_probe"', manifest)
-        self.assertNotIn('android:process=":notification-stop-', manifest)
-        self.assertEqual(5, manifest.count('android:permission="android.permission.DUMP"'))
-        self.assertIn(".NativeRuntimeProcessDeathKillReceiver", manifest)
-        self.assertIn(".NotificationStopProcessDeathDebugProvider", manifest)
+        android = "{http://schemas.android.com/apk/res/android}"
+        root = ET.parse(ROOT / "ui/flutter/android/app/src/debug/AndroidManifest.xml").getroot()
+        applications = root.findall("application")
+        self.assertEqual(1, len(applications))
+        application = applications[0]
+        main = ET.parse(ROOT / "ui/flutter/android/app/src/main/AndroidManifest.xml").getroot().find("application")
+        self.assertIsNotNone(main)
+        self.assertIsNone(application.get(android + "process"))
+        self.assertIsNone(main.get(android + "process"))
+        # Check each original component, not a package-wide permission count.
+        # Unrelated debug components must not weaken or invalidate these owners.
+        owners = {
+            ".NativeRuntimeProcessDeathProbeReceiver": None,
+            ".NativeRuntimeProcessDeathKillReceiver": ":native_runtime_killer",
+            ".NotificationStopProcessDeathControlReceiver": None,
+            ".NotificationStopProcessDeathDispatchReceiver": ":notification_stop_dispatch",
+            ".NotificationStopProcessDeathProbeReceiver": ":notification_stop_probe",
+        }
+        for name, process in owners.items():
+            with self.subTest(component=name):
+                nodes = [node for node in application.findall("receiver") if node.get(android + "name") == name]
+                self.assertEqual(1, len(nodes))
+                node = nodes[0]
+                self.assertEqual("true", node.get(android + "exported"))
+                self.assertEqual("android.permission.DUMP", node.get(android + "permission"))
+                self.assertEqual(process, node.get(android + "process"))
+        providers = [node for node in application.findall("provider")
+                     if node.get(android + "name") == ".NotificationStopProcessDeathDebugProvider"]
+        self.assertEqual(1, len(providers))
+        self.assertEqual("false", providers[0].get(android + "exported"))
+        self.assertIsNone(providers[0].get(android + "process"))
 
     def test_both_connected_device_profiles_require_the_destructive_gate(self) -> None:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")

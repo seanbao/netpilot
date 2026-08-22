@@ -1,6 +1,7 @@
 package mmdb
 
 import (
+	"os"
 	"sync"
 
 	mihomoOnce "github.com/metacubex/mihomo/common/once"
@@ -44,11 +45,17 @@ func LoadFromBytes(buffer []byte) {
 }
 
 func Verify(path string) bool {
-	instance, err := maxminddb.Open(path)
-	if err == nil {
-		instance.Close()
+	data, err := os.ReadFile(path)
+	return err == nil && VerifyBytes(data) == nil
+}
+
+func VerifyBytes(data []byte) error {
+	instance, err := maxminddb.FromBytes(data)
+	if err != nil {
+		return err
 	}
-	return err == nil
+	defer instance.Close()
+	return verifyReader(instance, data)
 }
 
 func IPInstance() IPReader {

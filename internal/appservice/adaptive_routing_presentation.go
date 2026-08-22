@@ -42,12 +42,7 @@ func adaptiveRoutingPolicySummary(
 			err,
 		)
 	}
-	spec, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
-		AdaptiveScope:   routing.AdaptiveScopeFallbackOnly,
-		EnforcementMode: routing.RouteEnforcementEnforce,
-		Graph:           graph,
-		RuntimePolicy:   policy,
-	})
+	spec, err := runtimeCanonicalPolicy(profile, graph, policy, nil)
 	if err != nil {
 		return model.AdaptiveRoutingPolicySummary{}, fmt.Errorf(
 			"adaptive routing presentation: compile CanonicalPolicySpec: %w",

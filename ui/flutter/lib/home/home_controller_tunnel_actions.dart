@@ -3,7 +3,7 @@ part of 'home_controller.dart';
 extension HomeTunnelActions on HomeController {
   void _wireTunnelCoordinators() {
     _tunnelCommand = TunnelCommandCoordinator(
-      requestNotificationPermission: _bridge.ensureNotificationPermission,
+      requestNotificationPermission: _requestStartNotificationPermission,
       startTunnel: _bridge.startTunnel,
       stopTunnel: () => _submitTunnelStop(TunnelStopReasonView.user),
     );
@@ -38,12 +38,88 @@ extension HomeTunnelActions on HomeController {
     );
   }
 
+  Future<NotificationPermissionView> _requestStartNotificationPermission() {
+    // Local cancellation withdraws the Start intent. Android still owns the
+    // prompt, so a retry joins its result instead of opening a second prompt.
+    return _startNotificationPermissionRequest ??=
+        Future<NotificationPermissionView>.sync(
+      _bridge.ensureNotificationPermission,
+    ).whenComplete(() {
+      _startNotificationPermissionRequest = null;
+    });
+  }
+
+  Future<TunnelNotificationPermissionUpdate?> _runStartNotificationPreflight({
+    required UiOperationState current,
+  }) async {
+    final cancellation = Completer<TunnelNotificationPermissionUpdate?>();
+    _commit(() => _tunnelStartNotificationPreflight = cancellation);
+    if (cancellation.isCompleted) {
+      return null;
+    }
+    try {
+      return await Future.any([
+        cancellation.future,
+        _tunnelCommand.requestNotificationPermission(current: current),
+      ]);
+    } finally {
+      if (identical(_tunnelStartNotificationPreflight, cancellation)) {
+        _commit(() => _tunnelStartNotificationPreflight = null);
+      }
+    }
+  }
+
+  bool get _canCancelLocalTunnelStart {
+    final lifecycle = _tunnelStatus.lifecycle;
+    return _tunnelStartNotificationPreflight != null &&
+        _tunnelStartOperationId != null &&
+        !_tunnelStopInProgress &&
+        _tunnelStatus.preparingStart == null &&
+        lifecycle.session is! CorruptTunnelSessionIdentityView &&
+        !tunnelStartMutationBlockedByAuthority(
+          state: lifecycle.state,
+          session: lifecycle.session,
+        );
+  }
+
+  void _cancelLocalTunnelStart() {
+    _commit(() {
+      ++_tunnelCommandGeneration;
+      _releaseTunnelStartOperation();
+      if (_activeOperations.isEmpty) {
+        _replaceOperationPreservingRuntimeApplyOwner(_operation.complete());
+      }
+    });
+  }
+
+  String? _capturedStartRoutingPolicySha256(String profileId) {
+    final profile = _workspace.profile;
+    final config = _workspace.runtimeConfig;
+    final policy = config?.routingPolicy;
+    if (profile == null ||
+        profile.id != profileId ||
+        config?.profileId != profileId ||
+        policy == null ||
+        !policy.authoritative ||
+        policy.profileId != profileId ||
+        policy.resolvedProfileContentSha256 != profile.contentSha256) {
+      return null;
+    }
+    return policy.policySha256;
+  }
+
   Future<void> startTunnel({
     required Future<bool> Function() confirmRecovery,
     int tabIndexAfterStart = 0,
   }) async {
     final lifecycle = _tunnelStatus.lifecycle;
+    // Ordinary repeated taps share the in-flight Start. A corrupt session still
+    // allows a newer explicit recovery choice to invalidate an older consent.
     if (_tunnelStopInProgress ||
+        _profileSwitchInProgress ||
+        _tunnelStatus.preparingStart != null ||
+        (_tunnelStartOperationId != null &&
+            lifecycle.session is! CorruptTunnelSessionIdentityView) ||
         !_guardTunnelAuthorityMutation() ||
         tunnelStartMutationBlockedByAuthority(
           state: lifecycle.state,
@@ -58,15 +134,28 @@ extension HomeTunnelActions on HomeController {
     if (profile == null) {
       return;
     }
+    // The original Start intent owns this policy before recovery or permission
+    // waits. Later workspace refreshes cannot replace its expectation.
+    final expectedRoutingPolicySha256 =
+        _capturedStartRoutingPolicySha256(profile.id);
     final startAction = TunnelStartActionCoordinator(
       prepareTunnelStart: () => _recoverTunnelSessionIfRequired(
         confirmRecovery,
         isCurrent: () =>
             isActive && commandGeneration == _tunnelCommandGeneration,
       ),
-      requestNotificationPermission:
-          _tunnelCommand.requestNotificationPermission,
-      startSavedProfile: _tunnelCommand.startSavedProfile,
+      requestNotificationPermission: _runStartNotificationPreflight,
+      startSavedProfile: ({
+        required profile,
+        required smartRouting,
+        required tabIndexAfterStart,
+      }) =>
+          _tunnelCommand.startSavedProfile(
+        profile: profile,
+        smartRouting: smartRouting,
+        tabIndexAfterStart: tabIndexAfterStart,
+        expectedRoutingPolicySha256: expectedRoutingPolicySha256,
+      ),
     );
     await runOperation(() async {
       await startAction.start(
@@ -82,6 +171,7 @@ extension HomeTunnelActions on HomeController {
               profileActionGeneration == _profileActionGeneration &&
               smartRouting == _smartRouting &&
               _statusRefresh.hasAuthority &&
+              _tunnelStatus.preparingStart == null &&
               !tunnelStartMutationBlockedByAuthority(
                 state: currentLifecycle.state,
                 session: currentLifecycle.session,
@@ -153,8 +243,10 @@ extension HomeTunnelActions on HomeController {
 
   Future<void> resolveTunnelFailure({
     required Future<bool> Function() confirmRecovery,
+    Future<bool> Function()? confirmStopRecovery,
   }) async {
     if (!isActive ||
+        _tunnelStopInProgress ||
         _tunnelFailureResolutionInProgress ||
         _tunnelStatus.lifecycle.state != TunnelLifecycleStateView.failed) {
       return;
@@ -163,6 +255,44 @@ extension HomeTunnelActions on HomeController {
         _tunnelStatus.lifecycle.session is CorruptTunnelSessionIdentityView;
     _commit(() => _tunnelFailureResolutionInProgress = true);
     try {
+      final statusOwner = _tunnelStatus;
+      final session = statusOwner.lifecycle.session;
+      if (session is ActiveTunnelSessionIdentityView) {
+        if (confirmStopRecovery == null || !_guardTunnelAuthorityMutation()) {
+          return;
+        }
+        final commandGeneration = ++_tunnelCommandGeneration;
+        final profileActionGeneration = _profileActionGeneration;
+        final profileOwner = _workspace.profile;
+        final catalogSourceOwner = _workspace.catalogStateVersion;
+        final runtimeSourceOwner = _workspace.runtimeConfig?.stateVersion;
+        final confirmed = await confirmStopRecovery();
+        final currentLifecycle = _tunnelStatus.lifecycle;
+        // Read-only refreshes may rebuild equal objects. Consent follows the
+        // failed session and source values, never their presentation identity.
+        if (!confirmed ||
+            !isActive ||
+            _tunnelStopInProgress ||
+            commandGeneration != _tunnelCommandGeneration ||
+            profileActionGeneration != _profileActionGeneration ||
+            _workspace.profile?.id != profileOwner?.id ||
+            _workspace.profile?.contentSha256 != profileOwner?.contentSha256 ||
+            _workspace.catalogStateVersion != catalogSourceOwner ||
+            _workspace.runtimeConfig?.stateVersion != runtimeSourceOwner ||
+            !_statusRefresh.hasAuthority ||
+            currentLifecycle.state != TunnelLifecycleStateView.failed ||
+            currentLifecycle.session is! ActiveTunnelSessionIdentityView ||
+            currentLifecycle.sessionCursor != session.cursor ||
+            currentLifecycle.profileId != statusOwner.lifecycle.profileId ||
+            currentLifecycle.hostStateVersion !=
+                statusOwner.lifecycle.hostStateVersion ||
+            _tunnelStatus.runtime.transition.phase !=
+                statusOwner.runtime.transition.phase) {
+          return;
+        }
+        await stopTunnel(expectedSessionCursor: session.cursor);
+        return;
+      }
       if (!corrupt) {
         // Failed + absent has no exact Host mutation that can safely "clear"
         // it. Re-read authority and leave the failed state visible unless the
@@ -188,9 +318,17 @@ extension HomeTunnelActions on HomeController {
 
   Future<void> runTunnelSecondaryAction({
     required Future<bool> Function() confirmRecovery,
+    Future<bool> Function()? confirmStopRecovery,
   }) {
+    if (_canCancelLocalTunnelStart) {
+      _cancelLocalTunnelStart();
+      return Future<void>.value();
+    }
     if (_tunnelStatus.lifecycle.state == TunnelLifecycleStateView.failed) {
-      return resolveTunnelFailure(confirmRecovery: confirmRecovery);
+      return resolveTunnelFailure(
+        confirmRecovery: confirmRecovery,
+        confirmStopRecovery: confirmStopRecovery,
+      );
     }
     return stopTunnel();
   }
@@ -207,12 +345,23 @@ extension HomeTunnelActions on HomeController {
     );
   }
 
-  Future<void> stopTunnel() async {
+  Future<void> stopTunnel({
+    TunnelSessionCursorView? expectedSessionCursor,
+  }) async {
+    if (_profileSwitchInProgress) {
+      ++_profileSwitchEpoch;
+    }
     final lifecycle = _tunnelStatus.lifecycle;
+    final preparing = _tunnelStatus.preparingStart;
     if (_tunnelStopInProgress ||
-        lifecycle.state == TunnelLifecycleStateView.stopped ||
+        (lifecycle.state == TunnelLifecycleStateView.stopped &&
+            preparing == null) ||
         lifecycle.state == TunnelLifecycleStateView.stopping ||
-        lifecycle.session is! ActiveTunnelSessionIdentityView) {
+        lifecycle.session is! ActiveTunnelSessionIdentityView ||
+        (expectedSessionCursor != null &&
+            (lifecycle.state != TunnelLifecycleStateView.failed ||
+                lifecycle.sessionCursor != expectedSessionCursor ||
+                !_statusRefresh.hasAuthority))) {
       return;
     }
     final commandGeneration = ++_tunnelCommandGeneration;
@@ -221,7 +370,17 @@ extension HomeTunnelActions on HomeController {
     // UI busy or prevent this fenced Stop from being submitted.
     _releaseTunnelStartOperation();
     await runOperation(() async {
-      final update = await _tunnelCommand.stop();
+      final update = preparing != null
+          ? tunnelStopActionUpdate(await _submitTunnelStop(
+              TunnelStopReasonView.user,
+              preparingStart: preparing,
+            ))
+          : expectedSessionCursor == null
+              ? await _tunnelCommand.stop()
+              : tunnelStopActionUpdate(await _submitTunnelStop(
+                  TunnelStopReasonView.user,
+                  expectedSessionCursor: expectedSessionCursor,
+                ));
       if (!isActive || commandGeneration != _tunnelCommandGeneration) {
         return;
       }
@@ -230,20 +389,37 @@ extension HomeTunnelActions on HomeController {
     }, busyPhase: 'stop_tunnel');
   }
 
-  Future<TunnelStatusView> _submitTunnelStop(TunnelStopReasonView reason) {
+  Future<TunnelStatusView> _submitTunnelStop(
+    TunnelStopReasonView reason, {
+    TunnelSessionCursorView? expectedSessionCursor,
+    TunnelPreparingStartView? preparingStart,
+  }) {
     final pending = _tunnelStopRequest;
     if (pending != null) {
+      if (expectedSessionCursor != null &&
+          expectedSessionCursor != _tunnelStopExpectedSessionCursor) {
+        return Future<TunnelStatusView>.error(StateError(
+          'a different StopTunnel target already owns lifecycle recovery',
+        ));
+      }
       return pending;
     }
+    _tunnelStopExpectedSessionCursor = expectedSessionCursor;
     _commit(() => _tunnelStopInProgress = true);
     late final Future<TunnelStatusView> tracked;
     tracked = Future<TunnelStatusView>.sync(
-      () => _bridge.stopTunnel(reason: reason),
+      () => preparingStart != null
+          ? _bridge.cancelPreparingTunnelStart(preparingStart)
+          : _bridge.stopTunnel(
+              reason: reason,
+              expectedSessionCursor: expectedSessionCursor,
+            ),
     ).whenComplete(() {
       if (!identical(_tunnelStopRequest, tracked)) {
         return;
       }
       _tunnelStopRequest = null;
+      _tunnelStopExpectedSessionCursor = null;
       _commit(() => _tunnelStopInProgress = false);
     });
     _tunnelStopRequest = tracked;
@@ -253,10 +429,18 @@ extension HomeTunnelActions on HomeController {
   Future<void> syncTunnelStatus({
     bool ensureFreshAfterActive = false,
   }) {
+    Object? runtimeApplyReadOwner;
     return _statusRefresh.sync(
-      fetchStatus: _bridge.tunnelStatus,
+      fetchStatus: () {
+        runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;
+        return _bridge.tunnelStatus();
+      },
       isActive: () => isActive,
       currentStatus: () => _tunnelStatus,
+      currentOperation: () => _operation,
+      applyOperation: (operation) => _commit(
+        () => _replaceOperationPreservingRuntimeApplyOwner(operation),
+      ),
       ensureFreshAfterActive: ensureFreshAfterActive,
       applyAuthoritySyncStarted: () => _commit(() {
         _operation = _operation.begin(
@@ -282,7 +466,10 @@ extension HomeTunnelActions on HomeController {
       },
       applyStatusUpdate: (update) {
         _commit(() {
-          _applyTunnelActionState(update);
+          _applyTunnelActionState(
+            update,
+            runtimeApplyReadOwner: runtimeApplyReadOwner,
+          );
           var operation = _operation;
           if (operation.busy &&
               operation.busyPhase == tunnelAuthoritySyncBusyPhase) {
@@ -335,28 +522,34 @@ extension HomeTunnelActions on HomeController {
   }
 
   Future<void> _pollTunnelStatus() {
+    Object? runtimeApplyReadOwner;
     return _statusRefresh.poll(
       lifecycleState: _lifecycleState,
-      fetchStatus: _bridge.tunnelStatus,
+      fetchStatus: () {
+        runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;
+        return _bridge.tunnelStatus();
+      },
       isActive: () => isActive && _lifecycleState == 'resumed',
       currentStatus: () => _tunnelStatus,
       currentOperation: () => _operation,
+      onReadFailure: (error) =>
+          _logTunnelPhaseFailure('host_authority_poll', error),
       applyStatusUpdate: (update) {
         final applyLifecycleEffect = _statusPolling.isPollingFor(
           TunnelStatusPollReason.tunnelLifecycle,
         );
-        _commit(() => _applyTunnelActionState(update));
+        _commit(() => _applyTunnelActionState(
+              update,
+              runtimeApplyReadOwner: runtimeApplyReadOwner,
+            ));
         if (applyLifecycleEffect) {
           _applyTunnelActionEffect(update);
         }
       },
       applyOperation: (operation) {
-        if (_operation.busy &&
-            _operation.busyPhase == tunnelStartBusyPhase &&
-            !operation.busy) {
-          _releaseTunnelStartOperation();
-        }
-        _commit(() => _operation = operation);
+        // Read-warning publication preserves the lifecycle operation lease.
+        // Only a genuine command/lifecycle settlement can release Start.
+        _commit(() => _replaceOperationPreservingRuntimeApplyOwner(operation));
       },
       stopPolling: () => _stopStatusPolling(
         reason: TunnelStatusPollReason.tunnelLifecycle,
@@ -500,12 +693,14 @@ extension HomeTunnelActions on HomeController {
   }
 
   void _applyTunnelActionState(
-    TunnelActionStateUpdate update,
-  ) {
+    TunnelActionStateUpdate update, {
+    Object? runtimeApplyReadOwner,
+  }) {
     final lifecycle = update.status.lifecycle;
     if (_operation.busy &&
         _operation.busyPhase == tunnelStartBusyPhase &&
-        isPendingTunnelState(lifecycle.state) &&
+        (isPendingTunnelState(lifecycle.state) ||
+            update.status.preparingStart != null) &&
         lifecycle.session is ActiveTunnelSessionIdentityView) {
       // A status carrying an exact active cursor proves that Start is durably
       // pending. Polling owns the remaining lifecycle; the request Future no
@@ -521,7 +716,10 @@ extension HomeTunnelActions on HomeController {
           result: _workspace.pathProbeResult,
         );
     _tunnelStatus = update.status;
-    _observeRuntimeApply(update.status.lifecycle.artifactApply);
+    _observeRuntimeApply(
+      update.status,
+      readCommitOwner: runtimeApplyReadOwner,
+    );
     if (clearPathProbe) {
       _workspace = _workspace.clearPathProbe();
     }
@@ -567,9 +765,16 @@ extension HomeTunnelActions on HomeController {
     });
   }
 
-  void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
+  void _observeRuntimeApply(
+    TunnelStatusView status, {
+    Object? readCommitOwner,
+  }) {
     final previous = _runtimeApplyPresentation;
-    final next = _runtimeApplyTracker.observe(outcome);
+    final next = _runtimeApplyTracker.observe(
+      status.lifecycle.artifactApply,
+      status: status,
+      readCommitOwner: readCommitOwner,
+    );
     _runtimeApplyPresentation = next;
     if (next.shouldPoll) {
       _startStatusPolling(

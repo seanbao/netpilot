@@ -1,6 +1,63 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    cat <<'EOF'
+Usage: scripts/android-notification-stop-process-death-gate.sh [options]
+
+Publish a real notification Stop action, resolve that exact one-shot PendingIntent with
+FLAG_NO_CREATE in an independent debug app process under the same app UID, SIGKILL the old
+default process without force-stop, send the framework token, and prove a cold receiver PID
+either durably staged StopTunnel or lost the race to the exact process-start ownership-loss Stop.
+The gate then kills that receiver PID, reopens SQLite from a third process, and requires the same
+command to be Settled with the tunnel Stopped.
+
+Options:
+  --destructive-test-device SERIAL
+                   Required reset opt-in for the same explicit --serial dedicated test device.
+                   Skip-build/already-installed do not authorize data clearing.
+  --serial SERIAL  Required explicit dedicated-device serial matching --destructive-test-device.
+  --out DIR        Evidence directory.
+  --skip-build     Skip AAR/APK builds, reinstall existing app/test APKs in order, then verify them.
+  --already-reinstalled
+                   With --skip-build, reuse the caller's immediately preceding ordered reinstall.
+  -h, --help       Show this help.
+EOF
+}
+
+# Reset-only gate: authorization is per invocation and exact dedicated device.
+# Neither environment serials nor skip-build/already-installed authorize reset.
+_np_reset_args=("$@")
+_np_reset_scope=""; _np_reset_serial=""; _np_reset_scope_count=0; _np_reset_serial_count=0
+for ((_np_reset_i=0; _np_reset_i<${#_np_reset_args[@]}; _np_reset_i++)); do
+    case "${_np_reset_args[_np_reset_i]}" in
+        -h|--help) usage; exit 0;;
+        --serial|--destructive-test-device)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing explicit destructive device scope value.' >&2; exit 2; }
+            if [[ "${_np_reset_args[_np_reset_i]}" == '--serial' ]]; then
+                _np_reset_serial="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_serial_count=$((_np_reset_serial_count + 1))
+            else
+                _np_reset_scope="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_scope_count=$((_np_reset_scope_count + 1))
+            fi
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+        --out|--expected-abi|--arm-timeout|--recovery-timeout)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing gate option value.' >&2; exit 2; }
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+    esac
+done
+if [[ "$_np_reset_scope_count" -ne 1 || "$_np_reset_serial_count" -ne 1 ||
+      ! "$_np_reset_scope" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ||
+      "$_np_reset_scope" != "$_np_reset_serial" ]]; then
+    echo 'Reset-only gate refused: pass --serial SERIAL --destructive-test-device SERIAL for one dedicated disposable test device.' >&2
+    exit 2
+fi
+unset _np_reset_args _np_reset_scope _np_reset_serial _np_reset_scope_count _np_reset_serial_count _np_reset_i
+
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -51,29 +108,12 @@ RUN_BUILD=1
 APKS_ALREADY_REINSTALLED=0
 PACKAGE_INSTALLED=0
 
-usage() {
-    cat <<'EOF'
-Usage: scripts/android-notification-stop-process-death-gate.sh [options]
-
-Publish a real notification Stop action, resolve that exact one-shot PendingIntent with
-FLAG_NO_CREATE in an independent debug app process under the same app UID, SIGKILL the old
-default process without force-stop, send the framework token, and prove a cold receiver PID
-either durably staged StopTunnel or lost the race to the exact process-start ownership-loss Stop.
-The gate then kills that receiver PID, reopens SQLite from a third process, and requires the same
-command to be Settled with the tunnel Stopped.
-
-Options:
-  --serial SERIAL  adb device/emulator. Auto-selects the only online device.
-  --out DIR        Evidence directory.
-  --skip-build     Skip AAR/APK builds, reinstall existing app/test APKs in order, then verify them.
-  --already-reinstalled
-                   With --skip-build, reuse the caller's immediately preceding ordered reinstall.
-  -h, --help       Show this help.
-EOF
-}
 
 while (($#)); do
     case "$1" in
+        --destructive-test-device)
+            shift 2
+            ;;
         --serial)
             ADB_SERIAL="$2"
             shift 2

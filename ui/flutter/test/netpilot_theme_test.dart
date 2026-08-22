@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_app.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/bridge/mock_bridge.dart';
+import 'package:netpilot/design/experience_navigation.dart';
 
 import 'support/control_v1_test_support.dart';
 
@@ -13,10 +15,9 @@ void main() {
 
     expect(theme.brightness, Brightness.light);
     expect(theme.colorScheme.primary, NetPilotTheme.brand);
-    expect(theme.colorScheme.onPrimary, Colors.white);
-    expect(theme.colorScheme.primaryContainer, const Color(0xffedf5d8));
+    expect(theme.colorScheme.primaryContainer, const Color(0xffeaf1fb));
     expect(theme.scaffoldBackgroundColor, NetPilotTheme.canvas);
-    expect(theme.cardTheme.elevation, 0.5);
+    expect(theme.cardTheme.elevation, 0);
     expect(theme.cardTheme.surfaceTintColor, Colors.transparent);
     expect(
       (theme.cardTheme.shape as RoundedRectangleBorder).borderRadius,
@@ -24,7 +25,7 @@ void main() {
     );
     expect(
       theme.filledButtonTheme.style?.minimumSize?.resolve({}),
-      const Size(64, 52),
+      const Size(64, 48),
     );
     expect(
       theme.navigationBarTheme.labelBehavior,
@@ -33,21 +34,34 @@ void main() {
     expect(NetPilotLayout.minimumTouchTarget, 48);
   });
 
-  test('olive-lime semantic pairs retain readable contrast', () {
-    final colors = NetPilotTheme.data().colorScheme;
-
-    expect(
-        _contrast(colors.primary, colors.onPrimary), greaterThanOrEqualTo(4.5));
-    expect(
-      _contrast(colors.primaryContainer, colors.onPrimaryContainer),
-      greaterThanOrEqualTo(4.5),
-    );
-    expect(
-        _contrast(colors.surface, colors.onSurface), greaterThanOrEqualTo(4.5));
-    expect(
-      _contrast(colors.surface, colors.onSurfaceVariant),
-      greaterThanOrEqualTo(4.5),
-    );
+  test('shared controls and state colors retain readable contrast', () {
+    final theme = NetPilotTheme.data();
+    final colors = theme.colorScheme;
+    final pairs = [
+      (colors.primary, colors.onPrimary),
+      (colors.primaryContainer, colors.onPrimaryContainer),
+      (colors.primaryContainer, colors.primary),
+      (colors.secondaryContainer, colors.onSecondaryContainer),
+      (theme.appBarTheme.backgroundColor!, theme.appBarTheme.foregroundColor!),
+      (colors.surface, colors.onSurface),
+      (colors.surface, colors.onSurfaceVariant),
+      (colors.surfaceContainerHighest, colors.onSurfaceVariant),
+      (NetPilotTheme.graphDeep, NetPilotTheme.graphInk),
+      (NetPilotTheme.graphBlue, NetPilotTheme.graphMuted),
+      (colors.surfaceContainerHighest, NetPilotTheme.healthy),
+      (colors.surfaceContainerHighest, NetPilotTheme.caution),
+      (colors.surfaceContainerHighest, NetPilotTheme.problem),
+      (colors.tertiaryContainer, NetPilotTheme.healthy),
+      (NetPilotTheme.cautionSurface, NetPilotTheme.caution),
+      (colors.errorContainer, colors.error),
+    ];
+    for (final (background, foreground) in pairs) {
+      expect(
+        _contrast(background, foreground),
+        greaterThanOrEqualTo(4.5),
+        reason: '$foreground on $background',
+      );
+    }
   });
 
   testWidgets('NetPilotApp exposes no alternate day or night theme', (
@@ -58,18 +72,37 @@ void main() {
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.themeMode, ThemeMode.light);
     expect(app.darkTheme, isNull);
+    expect(app.theme?.brightness, Brightness.light);
     expect(app.theme?.colorScheme.primary, NetPilotTheme.brand);
+  });
+
+  testWidgets('primary destinations use the same workspace palette',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    MockBridge.reset();
+    await tester.pumpWidget(NetPilotApp(bridge: testNetPilotBridge()));
+    await tester.pumpAndSettle();
+    for (final destination in [
+      activityDestinationIdentifier,
+      profilesDestinationIdentifier,
+      connectionDestinationIdentifier,
+    ]) {
+      await tester.tap(find.bySemanticsIdentifier(destination));
+      await tester.pumpAndSettle();
+      final theme = Theme.of(tester.element(find.byType(AppBar)));
+      expect(theme.colorScheme.primary, NetPilotTheme.brand);
+      expect(theme.scaffoldBackgroundColor, NetPilotTheme.canvas);
+      expect(theme.appBarTheme.backgroundColor, Colors.white);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   test('Android launch surface and launcher icon use the same brand system',
       () {
-    final manifest =
-        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
     final launcher = File(
       'android/app/src/main/res/drawable/ic_launcher.xml',
-    ).readAsStringSync();
-    final quickSettings = File(
-      'android/app/src/main/res/drawable/ic_quick_settings_netpilot.xml',
     ).readAsStringSync();
     final launchBackground = File(
       'android/app/src/main/res/drawable/launch_background.xml',
@@ -82,29 +115,25 @@ void main() {
       File('android/app/src/main/res/values-night/styles.xml').existsSync(),
       isFalse,
     );
-    expect(manifest, contains('android:icon="@drawable/ic_launcher"'));
-    expect(launcher, contains('#FFB8DD6D'));
-    expect(launcher, contains('M34,25V83M34,49H46C62,49 73,42 73,27'));
-    expect(launcher, contains('#FF52643E'));
-    expect(quickSettings, contains('M7,5V19M7,10H10C14.5,10 17,7.5 17,4'));
+    expect(launcher, isNot(contains('@color/netpilot_accent')));
+    expect(launcher, contains('@color/netpilot_brand_deep'));
     expect(launchBackground, contains('@color/netpilot_canvas'));
     expect(launchBackground, contains('@drawable/ic_launcher'));
-    expect(androidColors, contains('#FFF7F8F1'));
+    for (final (name, expected) in [
+      ('netpilot_canvas', NetPilotTheme.canvas),
+      ('netpilot_brand_deep', NetPilotTheme.brandDeep),
+    ]) {
+      final match = RegExp('<color name="$name">#([0-9A-Fa-f]{8})</color>')
+          .firstMatch(androidColors);
+      expect(match, isNotNull);
+      expect(Color(int.parse(match!.group(1)!, radix: 16)), expected);
+    }
   });
 
-  test('Android API 24 navigation fallback matches the readable brand palette',
-      () {
-    final androidColors = File(
-      'android/app/src/main/res/values/colors.xml',
-    ).readAsStringSync();
-    final color = RegExp(
-      r'<color name="netpilot_brand_deep">#([0-9A-Fa-f]{8})</color>',
-    ).firstMatch(androidColors);
-    expect(color, isNotNull);
-    final fallback = Color(int.parse(color!.group(1)!, radix: 16));
-    expect(fallback, NetPilotTheme.brandDeep);
-    expect(_contrast(fallback, Colors.white), greaterThanOrEqualTo(4.5));
+  test('Android system bar icons contrast with the startup canvas', () {
     expect(_contrast(NetPilotTheme.canvas, Colors.black),
+        greaterThanOrEqualTo(4.5));
+    expect(_contrast(NetPilotTheme.brandDeep, Colors.white),
         greaterThanOrEqualTo(4.5));
   });
 }

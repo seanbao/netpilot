@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,33 +46,42 @@ class AndroidControlV1HostCoordinatorTest {
             replyStartGraceMs = 20L,
             replyRunningTimeoutMs = 30L,
         )
-        negotiate(coordinator)
-
-        val firstAdmission = coordinator.submit(
-            executeRequest("blocked-flutter-reply", NOW + 500L),
-        ) { bytes ->
-            blockedReplyCount.incrementAndGet()
-            blockedReplyThread.set(Thread.currentThread().name)
-            ResponseEnvelope.parseFrom(bytes)
-            blockedReplyStarted.countDown()
-            awaitIgnoringInterrupts(releaseBlockedReply)
-        }
-        assertEquals(AndroidControlV1Admission.ACCEPTED, firstAdmission)
-        assertTrue(blockedReplyStarted.await(1, TimeUnit.SECONDS))
-
-        val deadlineReplyThread = AtomicReference<String>()
-        val deadline = submit(
-            coordinator,
-            executeRequest("deadline-behind-blocked-reply", NOW + 100L),
-            replyThread = deadlineReplyThread,
-        )
-        assertTrue(secondProviderStarted.await(1, TimeUnit.SECONDS))
-
+        var replies: ManualReplyFixture? = null
+        var primaryFailure: Throwable? = null
         try {
+            replies = installManualReplyOwner(coordinator, startGraceMs = 20L, runningTimeoutMs = 30L)
+            negotiate(coordinator)
+
+            val firstAdmission = coordinator.submit(
+                executeRequest("blocked-flutter-reply", NOW + 500L),
+            ) { bytes ->
+                blockedReplyCount.incrementAndGet()
+                blockedReplyThread.set(Thread.currentThread().name)
+                ResponseEnvelope.parseFrom(bytes)
+                blockedReplyStarted.countDown()
+                awaitIgnoringInterrupts(releaseBlockedReply)
+            }
+            assertEquals(AndroidControlV1Admission.ACCEPTED, firstAdmission)
+            assertTrue(blockedReplyStarted.await(1, TimeUnit.SECONDS))
+
+            val deadlineReplyThread = AtomicReference<String>()
+            val deadline = submit(
+                coordinator,
+                executeRequest("deadline-behind-blocked-reply", NOW + 100L),
+                replyThread = deadlineReplyThread,
+            )
+            assertTrue(secondProviderStarted.await(1, TimeUnit.SECONDS))
+
+            // The handshake and the actual blocked callback have entered before the
+            // same 30ms running deadline fires. Keep the real bounded reply executor.
+            assertEquals(2L, replies.owner.snapshot().running?.requestNumber)
+            replies.deadlines.fireRunningTimeout(30L)
             assertError(
                 deadline.response.get(1, TimeUnit.SECONDS),
                 ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
             )
+            assertEquals(1L, replies.owner.snapshot().runningTimeoutCount)
+            assertEquals(1L, replies.owner.snapshot().laneRotationCount)
             assertEquals("netpilot-control-v1-reply", blockedReplyThread.get())
             assertEquals("netpilot-control-v1-reply", deadlineReplyThread.get())
 
@@ -80,12 +90,17 @@ class AndroidControlV1HostCoordinatorTest {
             val closeElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStarted)
             assertTrue("coordinator close blocked for ${closeElapsedMs}ms", closeElapsedMs < 300L)
             assertEquals(1, blockedReplyCount.get())
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
         } finally {
-            releaseSecondProvider.countDown()
-            releaseBlockedReply.countDown()
+            closeCoordinatorPreservingFailure(coordinator, primaryFailure, replies?.owner) {
+                releaseSecondProvider.countDown()
+                releaseBlockedReply.countDown()
+            }
         }
-        assertTrue(coordinator.awaitTermination(2_000L))
         assertEquals(1, blockedReplyCount.get())
+        assertEquals(1L, requireNotNull(replies).owner.snapshot().lateCompletionCount)
     }
 
     @Test
@@ -110,27 +125,26 @@ class AndroidControlV1HostCoordinatorTest {
                 }
             },
         )
-        negotiate(coordinator)
-
         val firstReplies = AtomicInteger(0)
         val firstReplyThread = AtomicReference<String>()
-        val first = submit(
-            coordinator,
-            executeRequest("blocked-1", NOW + 250),
-            firstReplies,
-            firstReplyThread,
-        )
-        assertTrue(providerStarted.await(1, TimeUnit.SECONDS))
-
         val queuedReplies = List(9) { AtomicInteger(0) }
-        val queued = queuedReplies.mapIndexed { index, replies ->
-            submit(
-                coordinator,
-                executeRequest("queued-${index + 2}", NOW + 350),
-                replies,
-            )
-        }
+        var primaryFailure: Throwable? = null
         try {
+            negotiate(coordinator)
+            val first = submit(
+                coordinator,
+                executeRequest("blocked-1", NOW + 250),
+                firstReplies,
+                firstReplyThread,
+            )
+            assertTrue(providerStarted.await(1, TimeUnit.SECONDS))
+            val queued = queuedReplies.mapIndexed { index, replies ->
+                submit(
+                    coordinator,
+                    executeRequest("queued-${index + 2}", NOW + 350),
+                    replies,
+                )
+            }
             val fastQuery = submit(
                 coordinator,
                 cancelRequest("cancel-while-blocked", "blocked-1", NOW + 5_000),
@@ -150,31 +164,41 @@ class AndroidControlV1HostCoordinatorTest {
             assertEquals(AndroidControlV1Admission.REJECTED_CAPACITY, capacity.admission)
             assertError(first.response.get(2, TimeUnit.SECONDS), ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED)
             assertTrue(awaitBytesCleared(requireNotNull(ownedRequests["blocked-1"])))
-            queued.forEach { submission ->
+            queued.forEachIndexed { index, submission ->
                 assertEquals(AndroidControlV1Admission.ACCEPTED, submission.admission)
                 val response = submission.response.get(2, TimeUnit.SECONDS)
-                assertEquals(
-                    "queued provider response=$response",
-                    ResponseEnvelope.ResponseCase.EXECUTE,
-                    response.responseCase,
-                )
+                assertEquals("queued-${index + 2}", response.requestId)
+                // Recovery has only the original 350-250ms scheduling window.
+                // A timely result or this exact request's deadline is valid; an
+                // unrelated error, missing reply or unfinished journal is not.
+                if (response.responseCase == ResponseEnvelope.ResponseCase.EXECUTE) {
+                    assertTrue(response.execute.hasLoadUiPreferences())
+                } else {
+                    assertError(response, ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED)
+                }
             }
             assertEquals(1, firstReplies.get())
             queuedReplies.forEach { replies -> assertEquals(1, replies.get()) }
             assertEquals("netpilot-control-v1-reply", firstReplyThread.get())
-        } finally {
             releaseProvider.countDown()
+            for (requestID in listOf("blocked-1") + (2..10).map { "queued-$it" }) {
+                assertEquals(
+                    CancelDisposition.CANCEL_DISPOSITION_ALREADY_COMPLETED,
+                    awaitCancelDisposition(coordinator, requestID),
+                )
+                assertTrue(awaitBytesCleared(requireNotNull(ownedRequests[requestID])))
+            }
+            assertEquals(10, providerCalls.get())
+            assertEquals(1, firstReplies.get())
+            queuedReplies.forEach { replies -> assertEquals(1, replies.get()) }
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
+        } finally {
+            closeCoordinatorPreservingFailure(coordinator, primaryFailure) {
+                releaseProvider.countDown()
+            }
         }
-        val disposition = awaitCancelDisposition(coordinator, "queued-10")
-        assertEquals(CancelDisposition.CANCEL_DISPOSITION_ALREADY_COMPLETED, disposition)
-        assertEquals(1, firstReplies.get())
-        queuedReplies.forEach { replies -> assertEquals(1, replies.get()) }
-        assertTrue(
-            (2..10).all { index ->
-                awaitBytesCleared(requireNotNull(ownedRequests["queued-$index"]))
-            },
-        )
-        coordinator.close()
     }
 
     @Test
@@ -592,6 +616,149 @@ class AndroidControlV1HostCoordinatorTest {
         assertTrue(coordinator.awaitTermination(2_000))
         assertEquals(1, replyCount.get())
         coordinator.close()
+    }
+
+    private data class ManualReplyFixture(
+        val owner: AndroidControlV1ReplyOwner,
+        val deadlines: ManualReplyDeadlines,
+    )
+
+    /** Replace only a fresh test coordinator's owner; production wiring and budgets stay intact. */
+    private fun installManualReplyOwner(
+        coordinator: AndroidControlV1HostCoordinator,
+        startGraceMs: Long,
+        runningTimeoutMs: Long,
+    ): ManualReplyFixture {
+        val coordinatorClass = AndroidControlV1HostCoordinator::class.java
+        val next = coordinatorClass.getDeclaredField("nextRequest").apply { isAccessible = true }
+        check(next.type == AtomicLong::class.java)
+        check((next.get(coordinator) as AtomicLong).get() == 0L) { "reply fixture requires no submissions" }
+        val pending = coordinatorClass.getDeclaredField("pending").apply { isAccessible = true }
+        check(Map::class.java.isAssignableFrom(pending.type))
+        check((pending.get(coordinator) as Map<*, *>).isEmpty())
+        val field = coordinatorClass.getDeclaredField("replyOwner").apply { isAccessible = true }
+        check(field.type == AndroidControlV1ReplyOwner::class.java)
+        val original = field.get(coordinator) as AndroidControlV1ReplyOwner
+        val before = original.snapshot()
+        check(before.state == AndroidControlV1ReplyOwnerState.Open && before.activeCount == 0 &&
+            before.acceptedCount == 0L && before.rejectedCount == 0L && before.running == null &&
+            before.lastTerminal == null && before.lastLateCompletion == null)
+        val capacityField = AndroidControlV1ReplyOwner::class.java.getDeclaredField("capacity")
+            .apply { isAccessible = true }
+        check(capacityField.type == Int::class.javaPrimitiveType)
+        val capacity = capacityField.getInt(original)
+        original.seal()
+        check(original.awaitTermination(1_000L)) { "unused original reply owner did not terminate" }
+
+        val elapsed = AtomicLong(1_000L)
+        val deadlines = ManualReplyDeadlines(elapsed)
+        val owner = AndroidControlV1ReplyOwner(
+            capacity = capacity,
+            startGraceMs = startGraceMs,
+            runningTimeoutMs = runningTimeoutMs,
+            elapsedMs = elapsed::get,
+            execution = AndroidControlV1ReplyBoundedExecutionPort(capacity),
+            deadlines = deadlines,
+        )
+        try {
+            field.set(coordinator, owner)
+            check(field.get(coordinator) === owner)
+            return ManualReplyFixture(owner, deadlines)
+        } catch (error: Throwable) {
+            runCatching {
+                owner.seal()
+                check(owner.awaitTermination(1_000L))
+            }
+                .exceptionOrNull()?.let(error::addSuppressed)
+            throw error
+        }
+    }
+
+    private class ManualReplyDeadlines(private val elapsed: AtomicLong) : AndroidControlV1ReplyDeadlinePort {
+        private val tasks = mutableListOf<ManualReplyDeadline>()
+        private var closed = false
+
+        override fun schedule(delayMs: Long, action: () -> Unit): AndroidBoundedDeadlineHandle? =
+            synchronized(tasks) {
+                if (closed) null else ManualReplyDeadline(delayMs, elapsed.get() + delayMs, action)
+                    .also(tasks::add)
+            }
+
+        fun fireRunningTimeout(delayMs: Long) {
+            val task = synchronized(tasks) { tasks.single { it.delayMs == delayMs && it.isActive } }
+            elapsed.updateAndGet { current -> maxOf(current, task.dueElapsedMs) }
+            task.fire()
+        }
+
+        override fun shutdownNow() {
+            val pending = synchronized(tasks) { closed = true; tasks.toList() }
+            pending.forEach { it.cancelAndAwait(0) }
+        }
+
+        override fun awaitTermination(timeoutMs: Long): Boolean =
+            synchronized(tasks) { closed && tasks.all { it.finished.count == 0L } }
+    }
+
+    private class ManualReplyDeadline(
+        val delayMs: Long,
+        val dueElapsedMs: Long,
+        private val action: () -> Unit,
+    ) : AndroidBoundedDeadlineHandle {
+        private val lock = Any()
+        private var started = false
+        private var cancelled = false
+        private var runner: Thread? = null
+        val finished = CountDownLatch(1)
+        val isActive: Boolean get() = synchronized(lock) { !started && !cancelled }
+
+        fun fire() {
+            synchronized(lock) {
+                check(!started && !cancelled) { "reply deadline is no longer active" }
+                started = true
+                runner = Thread.currentThread()
+            }
+            try {
+                action()
+            } finally {
+                synchronized(lock) { runner = null }
+                finished.countDown()
+            }
+        }
+
+        override fun cancelAndAwait(timeoutMs: Long): Boolean {
+            val sameThread = synchronized(lock) {
+                cancelled = true
+                if (!started) finished.countDown()
+                runner === Thread.currentThread()
+            }
+            return sameThread || finished.await(timeoutMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun closeCoordinatorPreservingFailure(
+        coordinator: AndroidControlV1HostCoordinator,
+        primaryFailure: Throwable?,
+        replyOwner: AndroidControlV1ReplyOwner? = null,
+        release: () -> Unit,
+    ) {
+        var cleanupFailure: Throwable? = null
+        fun attempt(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Throwable) {
+                if (cleanupFailure == null) cleanupFailure = error else cleanupFailure!!.addSuppressed(error)
+            }
+        }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_000L)
+        fun remaining() = TimeUnit.NANOSECONDS.toMillis((deadline - System.nanoTime()).coerceAtLeast(0L))
+        attempt(release)
+        attempt(coordinator::close)
+        attempt { replyOwner?.seal() }
+        attempt { assertTrue("coordinator did not terminate", coordinator.awaitTermination(remaining())) }
+        attempt { replyOwner?.let { assertTrue("test reply owner did not terminate", it.awaitTermination(remaining())) } }
+        cleanupFailure?.let { error ->
+            if (primaryFailure != null) primaryFailure.addSuppressed(error) else throw error
+        }
     }
 
     private fun negotiate(coordinator: AndroidControlV1HostCoordinator) {

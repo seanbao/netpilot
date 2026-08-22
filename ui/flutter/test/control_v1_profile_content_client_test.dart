@@ -10,10 +10,86 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
 import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
 
 import 'support/control_v1_test_support.dart';
 
 void main() {
+  test(
+      'daily mutations retain Core canonical scalar presence and empty subscription removal',
+      () async {
+    final host = _ProfileContentHost();
+    final actual = <String>[];
+    final client = testControlV1Client(
+        nowMs: () => _now,
+        exchange: (bytes, timeout) async {
+          final request = control.RequestEnvelope.fromBuffer(bytes);
+          if (!request.hasExecute()) return host.exchange(bytes, timeout);
+          actual.add(request.mutationRef.payloadFingerprint);
+          return Uint8List.fromList(control.ResponseEnvelope(
+            protocolVersion: netPilotProtocolVersion,
+            schemaFingerprint: netPilotSchemaFingerprint,
+            requestId: request.requestId,
+            completedUnixMs: Int64(_now + 1),
+            error: common.StructuredError(
+                code: common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+                message: 'fixture terminal rejection',
+                retryable: false),
+          ).writeToBuffer());
+        });
+    final lease = host.registerCompleted('{}',
+        token: 'pc1:$_now:${_now + 600000}:${'a' * 32}');
+    final operations = <Future<Object?> Function()>[
+      () => client.dailyUse!.applyProfileUpdate(ProfileUpdateView(
+          kind: ProfileUpdateKindView.backup,
+          sourceName: '',
+          configurationRevision: '',
+          contentLease: lease)),
+      () => client.dailyUse!
+          .updateSubscription('profile-a', _oldContentSha256, ''),
+      () => client.dailyUse!.updateAppVpnScope(
+          'profile-a',
+          AppVpnScopeView(
+              mode: 'all',
+              packages: const [],
+              configurationRevision: _oldContentSha256)),
+    ];
+    for (final operation in operations) {
+      await expectLater(
+          operation(),
+          throwsA(isA<NetPilotControlV1Exception>().having(
+              (e) => e.code,
+              'terminal rejection',
+              common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT)));
+    }
+    final expected = [
+      {
+        'command': {
+          'content_descriptor': {
+            'content_sha256': lease.descriptor.contentSha256,
+            'content_size_bytes': 2
+          },
+          'kind': 'PROFILE_UPDATE_KIND_BACKUP'
+        }
+      },
+      {
+        'expected_configuration_revision': _oldContentSha256,
+        'profile_id': 'profile-a',
+        'url': ''
+      },
+      {
+        'expected_configuration_revision': _oldContentSha256,
+        'profile_id': 'profile-a',
+        'scope': {'mode': 'APP_VPN_SCOPE_MODE_ALL'}
+      },
+    ]
+        .map((value) =>
+            'sha256:${sha256.convert(utf8.encode(jsonEncode(value)))}')
+        .toList();
+    expect(actual, expected);
+  });
+
   test('OP125 uploads at most 48 KiB and resumes an accepted append by query',
       () async {
     final host = _ProfileContentHost(failAfterAcceptingFirstAppend: true);
@@ -565,6 +641,15 @@ const _lineage = 's1:11111111111111111111111111111111';
 const _oldContentSha256 =
     'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _mutationOperations = <common.Operation>{
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
+  common.Operation.OPERATION_APPLY_PROFILE_UPDATE,
+  common.Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+  common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
   common.Operation.OPERATION_SAVE_PROFILE,
   common.Operation.OPERATION_ACTIVATE_PROFILE,
   common.Operation.OPERATION_RENAME_PROFILE,
@@ -575,6 +660,13 @@ const _mutationOperations = <common.Operation>{
   common.Operation.OPERATION_CLEAR_DECISION_CACHE,
   common.Operation.OPERATION_RESTORE_DECISION_CACHE,
   common.Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
   common.Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
   common.Operation.OPERATION_START_TUNNEL,

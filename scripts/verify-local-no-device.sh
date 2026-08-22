@@ -284,7 +284,9 @@ if [[ "$mode" == "gate" ]]; then
 fi
 
 mkdir -p "$REPO_ROOT/tmp"
-work_dir="$(mktemp -d "$REPO_ROOT/tmp/verify-local-no-device.XXXXXX")"
+# Go ignores dot-prefixed directories during ./... discovery. An interrupted
+# run may retain generated cgo files here; they must never become test packages.
+work_dir="$(mktemp -d "$REPO_ROOT/tmp/.verify-local-no-device.XXXXXX")"
 cleanup() {
     rm -rf -- "$work_dir"
 }
@@ -303,8 +305,10 @@ gradle_ro_dep_cache="$work_dir/gradle-ro-dep-cache"
 gradle_project_cache="$gradle_home/project-cache"
 marker_source="$work_dir/marker-source"
 marker_target="$work_dir/marker-target"
-marker_token="netpilot-no-device-v1:$(basename "$work_dir")"
-completion_token="netpilot-no-device-complete-v1:$(basename "$work_dir")"
+run_id="$(basename "$work_dir")"
+run_id="${run_id#.}"
+marker_token="netpilot-no-device-v1:$run_id"
+completion_token="netpilot-no-device-complete-v1:$run_id"
 # The namespace has no host network, but pin the conventional ADB client socket
 # as a second fail-closed layer. /dev/null cannot be a parent directory.
 blocked_adb_server_socket="localfilesystem:/dev/null/netpilot-verify-local-adb-server"
@@ -611,13 +615,16 @@ fi
 
 echo "verify_local_no_device_gate_start=1"
 echo "verify_local_no_device_isolation=linux_bubblewrap_v1"
-echo "verify_local_no_device_run_id=$(basename "$work_dir")"
+echo "verify_local_no_device_run_id=$run_id"
 if [[ "$mode" == "gate" ]]; then
     echo "verify_local_source_sha256_start=$source_sha256_start"
 fi
 
 namespace_log="$work_dir/namespace.log"
 touch "$namespace_log"
+# --clearenv also discards the caller's Go resource limits. Pin the child to
+# the host gate's two CPU / 6 GiB envelope, and run one package job at a time
+# rather than multiplying runtime workers across simultaneous test binaries.
 set +e
 "$bwrap_bin" \
     --die-with-parent \
@@ -687,13 +694,15 @@ set +e
     --setenv ANDROID_ADB_SERVER_PORT 0 \
     --setenv GRADLE_USER_HOME "$gradle_home" \
     --setenv GRADLE_RO_DEP_CACHE "$gradle_ro_dep_cache" \
-    --setenv GRADLE_OPTS "-Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process -Dorg.gradle.projectcachedir=$gradle_project_cache" \
+    --setenv GRADLE_OPTS "-XX:ActiveProcessorCount=2 -Dorg.gradle.jvmargs=\"-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=256m -XX:ActiveProcessorCount=2\" -Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process -Dorg.gradle.projectcachedir=$gradle_project_cache" \
     --setenv KOTLIN_DAEMON_RUN_FILES_PATH "$gradle_home/kotlin-daemon" \
     --setenv TMPDIR "$gradle_home/tmp" \
     --setenv GOPROXY off \
     --setenv GOSUMDB off \
     --setenv GOENV off \
-    --setenv GOFLAGS "" \
+    --setenv GOFLAGS -p=1 \
+    --setenv GOMAXPROCS 2 \
+    --setenv GOMEMLIMIT 4GiB \
     --setenv GOTOOLCHAIN local \
     --setenv GOWORK off \
     --setenv GO111MODULE on \

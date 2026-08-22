@@ -1,0 +1,1354 @@
+{
+  "actual_private_outcome_traces": [
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:1",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 98467,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370076125447738,
+          "observed_unix_ns": 1791370077176896255,
+          "elapsed_ns": 1051448521,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 0,
+          "download_end_bytes": 98467,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 164003,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 2,
+          "started_unix_ns": 1791370077176896255,
+          "observed_unix_ns": 1791370078227672951,
+          "elapsed_ns": 1050776696,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 98467,
+          "download_end_bytes": 164003,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 229539,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 3,
+          "started_unix_ns": 1791370078227672951,
+          "observed_unix_ns": 1791370079278440791,
+          "elapsed_ns": 1050767856,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 164003,
+          "download_end_bytes": 229539,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 4,
+          "started_unix_ns": 1791370079278440791,
+          "observed_unix_ns": 1791370080328772639,
+          "elapsed_ns": 1050331852,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 229539,
+          "download_end_bytes": 295075,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:2",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 5,
+          "started_unix_ns": 1791370080328772639,
+          "observed_unix_ns": 1791370080329522187,
+          "elapsed_ns": 749533,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 295075,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 98467,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370080333722046,
+          "observed_unix_ns": 1791370081385333109,
+          "elapsed_ns": 1051611067,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 0,
+          "download_end_bytes": 98467,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 164003,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 2,
+          "started_unix_ns": 1791370081385333109,
+          "observed_unix_ns": 1791370082436488376,
+          "elapsed_ns": 1051155291,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 98467,
+          "download_end_bytes": 164003,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 229539,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 3,
+          "started_unix_ns": 1791370082436488376,
+          "observed_unix_ns": 1791370083487228154,
+          "elapsed_ns": 1050739765,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 164003,
+          "download_end_bytes": 229539,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 4,
+          "started_unix_ns": 1791370083487228154,
+          "observed_unix_ns": 1791370084537983683,
+          "elapsed_ns": 1050755531,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 229539,
+          "download_end_bytes": 295075,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:3",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 5,
+          "started_unix_ns": 1791370084537983683,
+          "observed_unix_ns": 1791370084538626429,
+          "elapsed_ns": 642739,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 295075,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 98467,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370084544648151,
+          "observed_unix_ns": 1791370085595869433,
+          "elapsed_ns": 1051221286,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 0,
+          "download_end_bytes": 98467,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 164003,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 2,
+          "started_unix_ns": 1791370085595869433,
+          "observed_unix_ns": 1791370086646838121,
+          "elapsed_ns": 1050968707,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 98467,
+          "download_end_bytes": 164003,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 229539,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 3,
+          "started_unix_ns": 1791370086646838121,
+          "observed_unix_ns": 1791370087697335530,
+          "elapsed_ns": 1050497388,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 164003,
+          "download_end_bytes": 229539,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 4,
+          "started_unix_ns": 1791370087697335530,
+          "observed_unix_ns": 1791370088747825263,
+          "elapsed_ns": 1050489793,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 229539,
+          "download_end_bytes": 295075,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:4",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_baseline_collecting",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 93,
+      "windows": [
+        {
+          "sequence": 5,
+          "started_unix_ns": 1791370088747825263,
+          "observed_unix_ns": 1791370088748415542,
+          "elapsed_ns": 590231,
+          "upload_start_bytes": 93,
+          "upload_end_bytes": 93,
+          "download_start_bytes": 295075,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 0,
+      "kind": "target_tcp_connected",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 123,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 97,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370088764049876,
+          "observed_unix_ns": 1791370092765442010,
+          "elapsed_ns": 4001392147,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 97,
+          "download_start_bytes": 0,
+          "download_end_bytes": 123,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 124,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 97,
+      "windows": [
+        {
+          "sequence": 2,
+          "started_unix_ns": 1791370092765442010,
+          "observed_unix_ns": 1791370096765670404,
+          "elapsed_ns": 4000228388,
+          "upload_start_bytes": 97,
+          "upload_end_bytes": 97,
+          "download_start_bytes": 123,
+          "download_end_bytes": 124,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 125,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 97,
+      "windows": [
+        {
+          "sequence": 3,
+          "started_unix_ns": 1791370096765670404,
+          "observed_unix_ns": 1791370100764799119,
+          "elapsed_ns": 3999128700,
+          "upload_start_bytes": 97,
+          "upload_end_bytes": 97,
+          "download_start_bytes": 124,
+          "download_end_bytes": 125,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "DIRECT"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:5",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+      "download_bytes": 295034,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_collecting",
+        "ActualAttemptLane": "trial_candidate",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9"
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 97,
+      "windows": [
+        {
+          "sequence": 4,
+          "started_unix_ns": 1791370100764799119,
+          "observed_unix_ns": 1791370100770877398,
+          "elapsed_ns": 6078280,
+          "upload_start_bytes": 97,
+          "upload_end_bytes": 97,
+          "download_start_bytes": 125,
+          "download_end_bytes": 295034,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:6",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_ended",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:6",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_ended",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 95,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370100776718888,
+          "observed_unix_ns": 1791370100778251354,
+          "elapsed_ns": 1532472,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 95,
+          "download_start_bytes": 0,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:7",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 0,
+      "kind": "adapter_return",
+      "original_adapter": "Review",
+      "requested_address": "",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_ended",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 0,
+      "windows": null
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:7",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "transfer_trial_ended",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 95,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370100784564770,
+          "observed_unix_ns": 1791370100786684963,
+          "elapsed_ns": 2120185,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 95,
+          "download_start_bytes": 0,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:1",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 32932,
+      "kind": "transport_progress",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 96,
+      "windows": [
+        {
+          "sequence": 1,
+          "started_unix_ns": 1791370076121892102,
+          "observed_unix_ns": 1791370100793046296,
+          "elapsed_ns": 24671154346,
+          "upload_start_bytes": 0,
+          "upload_end_bytes": 96,
+          "download_start_bytes": 0,
+          "download_end_bytes": 32932,
+          "terminal": false
+        }
+      ]
+    },
+    {
+      "adapter_chain": [
+        "local-proxy",
+        "Inner",
+        "Review"
+      ],
+      "attempt_id": "native-scoped-tcp-v1:1",
+      "binding_ordinal": 0,
+      "candidate_identity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+      "download_bytes": 295075,
+      "kind": "transport_closed",
+      "original_adapter": "Review",
+      "requested_address": "8.8.8.8",
+      "rule_fingerprint": "sha256:2d4f47c41fdaa36a249edb8ecb38e42710b64341b0d1496028f370b1dc4003c2",
+      "selection": {
+        "RankBasis": "original_rule_preferred",
+        "ActualAttemptLane": "rank_selected",
+        "SelectedCandidateIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+        "ComparisonIdentitySHA256": "",
+        "TrialIdentitySHA256": ""
+      },
+      "target": {
+        "kind": "domain",
+        "value": "direction.example",
+        "port": 43761,
+        "protocol": "tcp",
+        "family": "any"
+      },
+      "upload_bytes": 96,
+      "windows": [
+        {
+          "sequence": 2,
+          "started_unix_ns": 1791370100793046296,
+          "observed_unix_ns": 1791370100794316679,
+          "elapsed_ns": 1270245,
+          "upload_start_bytes": 96,
+          "upload_end_bytes": 96,
+          "download_start_bytes": 32932,
+          "download_end_bytes": 295075,
+          "terminal": true
+        }
+      ]
+    }
+  ],
+  "client_receipts": [
+    {
+      "ID": "denied-original",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-1",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-2",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-3",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "candidate-stop",
+      "Path": "DIRECT",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "after-stop-1",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "after-stop-2",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "unrelated-proxy-only",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "held-original",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    }
+  ],
+  "direction": "proxy_to_direct",
+  "original_trial": {
+    "IdentitySHA256": "sha256:1f0dbe6342462c56b36a2a3014250dfb69086d3c5b1fe35dbcbbee123cf84fe9",
+    "BaselineIdentity": "rn1:6e86d2eae33e4a39a8c724c92fe5da59/rn1:6b7dc30ca1c440cdbe8028f20845f209",
+    "CandidateIdentity": "rn1:bc83d02570684066bd10649fc07b116d/rn1:bc83d02570684066bd10649fc07b116d",
+    "IssuedAtUnixMS": 1791370087697,
+    "ValidUntilUnixMS": 1791370147697,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "proof_scope": "actual isolated namespace current exact-rule independently authorized sockets/full bodies; no Android/causal-gain/repeated-review claim",
+  "schema_fingerprint": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "server_receipts": [
+    {
+      "ID": "denied-original",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-1",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-2",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "baseline-3",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "candidate-stop",
+      "Path": "DIRECT",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "after-stop-1",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "after-stop-2",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "unrelated-proxy-only",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    },
+    {
+      "ID": "held-original",
+      "Path": "Review",
+      "SHA256": "e316233ef1de03ee1c000426d7e484bc9804d617f34c02a1f5f1942a654cb16b",
+      "Bytes": 294912
+    }
+  ]
+}

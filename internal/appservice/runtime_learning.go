@@ -196,7 +196,7 @@ func (s *Service) rebuildDecisionCachesLockedAt(store *stateStore, profileID str
 	grouped := make(map[string][]model.MetricSample)
 	for _, sample := range store.state.MetricSamples[profileID] {
 		normalized, ok := normalizeMetricSample(sample, profileID, knownPaths, sample.RecordedAt)
-		if !ok {
+		if !ok || !runtimeMetricSampleEligibleForPathLearning(normalized) {
 			continue
 		}
 		key := strings.ToUpper(normalized.MatchKind) + "\x00" + normalized.MatchValue

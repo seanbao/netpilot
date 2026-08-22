@@ -1,5 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/android-vpn-takeover-e2e-gate.sh [options]
+
+Clear the debug app/test data, start NetPilot with pre-authorized VPN access, grant a real
+system consent to a distinct androidTest package, and prove NetPilot promptly converges to a
+durable Stopped state while the competing VPN remains the Android owner for five seconds.
+
+Options:
+  --destructive-test-device SERIAL
+                   Required reset opt-in for the same explicit --serial dedicated test device.
+                   Skip-build/already-installed do not authorize data clearing.
+  --serial SERIAL  Required explicit dedicated-device serial matching --destructive-test-device.
+  --out DIR             Evidence directory.
+  --expected-abi ABI    arm64-v8a (default) or x86_64.
+  --require-physical    Reject an emulator; valid only with arm64-v8a.
+  --skip-build          Reuse only when source, AAR, app APK, and test APK match build evidence.
+  --already-installed   With --skip-build, verify and reuse the exact installed app/test APKs.
+  -h, --help            Show this help.
+EOF
+}
+
+# Reset-only gate: authorization is per invocation and exact dedicated device.
+# Neither environment serials nor skip-build/already-installed authorize reset.
+_np_reset_args=("$@")
+_np_reset_scope=""; _np_reset_serial=""; _np_reset_scope_count=0; _np_reset_serial_count=0
+for ((_np_reset_i=0; _np_reset_i<${#_np_reset_args[@]}; _np_reset_i++)); do
+    case "${_np_reset_args[_np_reset_i]}" in
+        -h|--help) usage; exit 0;;
+        --serial|--destructive-test-device)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing explicit destructive device scope value.' >&2; exit 2; }
+            if [[ "${_np_reset_args[_np_reset_i]}" == '--serial' ]]; then
+                _np_reset_serial="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_serial_count=$((_np_reset_serial_count + 1))
+            else
+                _np_reset_scope="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_scope_count=$((_np_reset_scope_count + 1))
+            fi
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+        --out|--expected-abi|--arm-timeout|--recovery-timeout)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing gate option value.' >&2; exit 2; }
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+    esac
+done
+if [[ "$_np_reset_scope_count" -ne 1 || "$_np_reset_serial_count" -ne 1 ||
+      ! "$_np_reset_scope" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ||
+      "$_np_reset_scope" != "$_np_reset_serial" ]]; then
+    echo 'Reset-only gate refused: pass --serial SERIAL --destructive-test-device SERIAL for one dedicated disposable test device.' >&2
+    exit 2
+fi
+unset _np_reset_args _np_reset_scope _np_reset_serial _np_reset_scope_count _np_reset_serial_count _np_reset_i
+
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -50,27 +105,12 @@ TEST_VPN_APPOP_SNAPSHOT_TAKEN=0
 GATE_DEVICE_MUTATION_STARTED=0
 device_api=""
 
-usage() {
-    cat <<'EOF'
-Usage: scripts/android-vpn-takeover-e2e-gate.sh [options]
-
-Clear the debug app/test data, start NetPilot with pre-authorized VPN access, grant a real
-system consent to a distinct androidTest package, and prove NetPilot promptly converges to a
-durable Stopped state while the competing VPN remains the Android owner for five seconds.
-
-Options:
-  --serial SERIAL       adb device/emulator. Auto-selects the only online device.
-  --out DIR             Evidence directory.
-  --expected-abi ABI    arm64-v8a (default) or x86_64.
-  --require-physical    Reject an emulator; valid only with arm64-v8a.
-  --skip-build          Reuse only when source, AAR, app APK, and test APK match build evidence.
-  --already-installed   With --skip-build, verify and reuse the exact installed app/test APKs.
-  -h, --help            Show this help.
-EOF
-}
 
 while (($#)); do
     case "$1" in
+        --destructive-test-device)
+            shift 2
+            ;;
         --serial)
             [[ $# -ge 2 && -n "$2" ]] || { echo "--serial requires a value" >&2; exit 2; }
             ADB_SERIAL="$2"

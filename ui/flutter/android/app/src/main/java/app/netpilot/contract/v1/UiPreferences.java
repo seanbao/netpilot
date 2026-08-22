@@ -13,6 +13,7 @@ public  final class UiPreferences extends
     UiPreferencesOrBuilder {
   private UiPreferences() {
     languageTag_ = "";
+    profileIntroductionSha256_ = "";
   }
   private int bitField0_;
   public static final int LANGUAGE_TAG_FIELD_NUMBER = 1;
@@ -220,6 +221,91 @@ public  final class UiPreferences extends
   private void clearQuickSettingsHintAcknowledged() {
     bitField0_ = (bitField0_ & ~0x00000002);
     quickSettingsHintAcknowledged_ = false;
+  }
+
+  public static final int PROFILE_INTRODUCTION_SHA256_FIELD_NUMBER = 6;
+  private java.lang.String profileIntroductionSha256_;
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return Whether the profileIntroductionSha256 field is set.
+   */
+  @java.lang.Override
+  public boolean hasProfileIntroductionSha256() {
+    return ((bitField0_ & 0x00000004) != 0);
+  }
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The profileIntroductionSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getProfileIntroductionSha256() {
+    return profileIntroductionSha256_;
+  }
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @return The bytes for profileIntroductionSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileIntroductionSha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profileIntroductionSha256_);
+  }
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @param value The profileIntroductionSha256 to set.
+   */
+  private void setProfileIntroductionSha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000004;
+    profileIntroductionSha256_ = value;
+  }
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   */
+  private void clearProfileIntroductionSha256() {
+    bitField0_ = (bitField0_ & ~0x00000004);
+    profileIntroductionSha256_ = getDefaultInstance().getProfileIntroductionSha256();
+  }
+  /**
+   * <pre>
+   * UI-only checkpoint for the last unfinished import guide. An empty value
+   * means there is no pending guide. No profile identifier or YAML is stored.
+   * </pre>
+   *
+   * <code>optional string profile_introduction_sha256 = 6;</code>
+   * @param value The bytes for profileIntroductionSha256 to set.
+   */
+  private void setProfileIntroductionSha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profileIntroductionSha256_ = value.toStringUtf8();
+    bitField0_ |= 0x00000004;
   }
 
   public static app.netpilot.contract.v1.UiPreferences parseFrom(
@@ -536,6 +622,93 @@ public  final class UiPreferences extends
       return this;
     }
 
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return Whether the profileIntroductionSha256 field is set.
+     */
+    @java.lang.Override
+    public boolean hasProfileIntroductionSha256() {
+      return instance.hasProfileIntroductionSha256();
+    }
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return The profileIntroductionSha256.
+     */
+    @java.lang.Override
+    public java.lang.String getProfileIntroductionSha256() {
+      return instance.getProfileIntroductionSha256();
+    }
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return The bytes for profileIntroductionSha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileIntroductionSha256Bytes() {
+      return instance.getProfileIntroductionSha256Bytes();
+    }
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @param value The profileIntroductionSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileIntroductionSha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfileIntroductionSha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfileIntroductionSha256() {
+      copyOnWrite();
+      instance.clearProfileIntroductionSha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * UI-only checkpoint for the last unfinished import guide. An empty value
+     * means there is no pending guide. No profile identifier or YAML is stored.
+     * </pre>
+     *
+     * <code>optional string profile_introduction_sha256 = 6;</code>
+     * @param value The bytes for profileIntroductionSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileIntroductionSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileIntroductionSha256Bytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.UiPreferences)
   }
   @java.lang.Override
@@ -558,10 +731,11 @@ public  final class UiPreferences extends
             "generation_",
             "experienceMode_",
             "quickSettingsHintAcknowledged_",
+            "profileIntroductionSha256_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0001\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u1007" +
-              "\u0000\u0003\u0003\u0004\f\u0005\u1007\u0001";
+              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u1007" +
+              "\u0000\u0003\u0003\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

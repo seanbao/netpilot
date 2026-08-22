@@ -63,7 +63,7 @@ void main() {
         expect(controller.state.profile?.id, second.profileId);
       }
       if (outcome == 'cancel') {
-        await tester.tap(find.widgetWithText(TextButton, '取消'));
+        await tester.tap(find.byTooltip('取消'));
       } else {
         await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
       }

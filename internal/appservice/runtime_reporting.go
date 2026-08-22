@@ -366,6 +366,9 @@ func (s *Service) reportMetricSamplesWithEvidenceAtHook(
 }
 
 func (s *Service) ReportRuntimeObservations(ctx context.Context, req model.ReportRuntimeObservationRequest) (*model.RuntimeConfig, error) {
+	// This convenience method promises a complete RuntimeConfig. The explicit
+	// receipt-only option belongs to ReportRuntimeObservationsWithEvidence.
+	req.ReceiptOnly = false
 	result, err := s.ReportRuntimeObservationsWithEvidence(ctx, req)
 	if err != nil {
 		return nil, err
@@ -415,7 +418,8 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		store.mu.Unlock()
 		return nil, err
 	}
-	now := time.Now().Unix()
+	observedNow := time.Now()
+	now := observedNow.Unix()
 	nextObservations := append([]model.RuntimeObservation(nil), store.state.Observations[profileID]...)
 	byID := make(map[string]model.RuntimeObservation, len(nextObservations)+len(req.Observations))
 	for _, observation := range nextObservations {
@@ -508,10 +512,30 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	} else {
 		store.liveObservations[profileID] = nextLive
 	}
+	// This uses only process-local windows plus an independently committed
+	// native admission. A history write failure grants no execution authority.
+	reconcileRuntimeTargetTransfersLocked(store, profileID, observedNow.UnixMilli())
+	if err == nil {
+		err = commitRuntimeTransferSamplesLocked(store, observedNow.UnixMilli())
+	}
 	configRequest := runtimeConfigRequestForReport(profileID, req.MaxObservations, req.MaxMetricSamples)
 	var snapshot runtimeConfigSnapshot
+	var receipt *model.RuntimeObservationReportReceipt
 	if err == nil {
-		snapshot, err = captureRuntimeConfigSnapshotLocked(store, configRequest)
+		if req.ReceiptOnly {
+			// versionLocked is the committed baseline even when a batched runtime
+			// save remains pending. Keep the exact same linearization as the full
+			// response without cloning history or preparing a discarded query.
+			if store.runtimeSavePending && store.runtimeSaveBaseline == nil {
+				err = errors.New("runtime config: pending runtime baseline is missing")
+			} else {
+				receipt = &model.RuntimeObservationReportReceipt{
+					ProfileID: profileID, CommittedStateVersion: store.versionLocked(),
+				}
+			}
+		} else {
+			snapshot, err = captureRuntimeConfigSnapshotLocked(store, configRequest)
+		}
 	}
 	store.mu.Unlock()
 	if err != nil {
@@ -520,14 +544,18 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &model.ReportRuntimeObservationsResult{
+	result := &model.ReportRuntimeObservationsResult{
 		EvidenceBatchID: req.EvidenceBatchID,
 		Provenance:      cloneRuntimeEvidenceProvenance(provenance),
-		RuntimeConfig:   projectRuntimeConfigSnapshot(snapshot, configRequest),
+		Receipt:         receipt,
 		AcceptedCount:   acceptedCount,
 		IgnoredCount:    ignoredCount,
 		DuplicateCount:  duplicateCount,
-	}, nil
+	}
+	if !req.ReceiptOnly {
+		result.RuntimeConfig = projectRuntimeConfigSnapshot(snapshot, configRequest)
+	}
+	return result, nil
 }
 
 func compactLiveRuntimeObservations(
@@ -569,6 +597,7 @@ func cloneLiveRuntimeObservationMap(
 	for id, entry := range observations {
 		entry.observation.Chain = append([]string(nil), entry.observation.Chain...)
 		entry.observation.Provenance = cloneRuntimeEvidenceProvenance(entry.observation.Provenance)
+		entry.observation.Transfer = model.CloneRuntimeTransferObservation(entry.observation.Transfer)
 		cloned[id] = entry
 	}
 	return cloned
@@ -676,15 +705,19 @@ func normalizeRuntimeObservation(
 	if hasPrevious && runtimeObservationRegresses(previous, observation) {
 		return model.RuntimeObservation{}, false
 	}
+	if model.ValidateRuntimeTransfer(observation) != nil || (hasPrevious && runtimeTransferRegresses(previous, observation)) {
+		return model.RuntimeObservation{}, false
+	}
 	// Failure classification belongs to the platform observer. Core cannot tell
 	// a network failure from an intentional stop/reload that closes an active
 	// connection with upload but no download, so it must not infer Suspect from
 	// byte counters alone.
 	// Runtime observations outlive the reporting call in either the process-local
-	// realtime window or durable history. Detach the only mutable nested field at
+	// realtime window or durable history. Detach mutable nested fields at
 	// this ownership boundary so callers cannot mutate Core state after return.
 	observation.Chain = append([]string(nil), observation.Chain...)
 	observation.Provenance = cloneRuntimeEvidenceProvenance(observation.Provenance)
+	observation.Transfer = model.CloneRuntimeTransferObservation(observation.Transfer)
 	return observation, true
 }
 
@@ -730,6 +763,11 @@ func upsertRuntimeObservation(observations []model.RuntimeObservation, next mode
 }
 
 func mergeRuntimeObservation(previous model.RuntimeObservation, next model.RuntimeObservation) model.RuntimeObservation {
+	if next.Transfer == nil {
+		// Keep the last known windows and their original timestamps. Missing
+		// telemetry supplies neither zero progress nor a refreshed measurement.
+		next.Transfer = model.CloneRuntimeTransferObservation(previous.Transfer)
+	}
 	if next.Provenance == nil {
 		next.Provenance = cloneRuntimeEvidenceProvenance(previous.Provenance)
 	}

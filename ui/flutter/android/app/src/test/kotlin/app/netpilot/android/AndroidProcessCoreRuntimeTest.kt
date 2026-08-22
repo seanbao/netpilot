@@ -1,14 +1,73 @@
 package app.netpilot.android
 
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class AndroidProcessCoreRuntimeTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun storageFailurePreventsInitializerCreationAndSameRootRecoveryInitializesOnce() {
+        val root = temporary.newFolder("core-no-backup")
+        val marker = File(root, ANDROID_ENGINE_RUNTIME_MARKER).apply { mkdir() }
+        val blocked = File(marker, "blocked").apply { writeText("retained marker blocker") }
+        val retained = listOf(
+            ".netpilot-mihomo-controller-key-v1",
+            "netpilot-profile-example.pb",
+            "netpilot-runtime-history.sqlite3-wal",
+        ).associateWith { name ->
+            File(root, name).apply { writeBytes(ByteArray(32) { it.toByte() }) }.readBytes()
+        }
+        var preparations = 0
+        val bootstrap = AndroidApplicationStorageBootstrap {
+            preparations++
+            AndroidEngineFamilyMigration.migrate(it)
+        }
+        var factoryCount = 0
+        var initializationCount = 0
+        val runtime = AndroidProcessCoreRuntime<File>(
+            prepareStorage = bootstrap::ensureReady,
+        ) { directory ->
+            assertEquals(root.canonicalFile, directory.canonicalFile)
+            factoryCount++
+            AndroidCoreInitialization { initializationCount++ }
+        }
+
+        assertFalse(bootstrap.prepareForApplication(root))
+        assertThrows(AndroidApplicationStorageUnavailableException::class.java) {
+            runtime.ensureInitialized(root)
+        }
+        assertEquals(0, factoryCount)
+        assertEquals(0, initializationCount)
+        retained.forEach { (name, bytes) -> assertArrayEquals(bytes, File(root, name).readBytes()) }
+        assertEquals("retained marker blocker", blocked.readText())
+
+        assertTrue(blocked.delete())
+        assertTrue(marker.delete())
+        runtime.ensureInitialized(root)
+        runtime.ensureInitialized(root)
+
+        assertEquals(3, preparations)
+        assertEquals(1, factoryCount)
+        assertEquals(1, initializationCount)
+        assertEquals(
+            AndroidEngineRuntimeMigrationIdentity.markerContent,
+            marker.readText(),
+        )
+        retained.forEach { (name, bytes) -> assertArrayEquals(bytes, File(root, name).readBytes()) }
+    }
+
     @Test
     fun activityAndServiceCallsShareOneProcessInitialization() {
         val createdFor = mutableListOf<String>()

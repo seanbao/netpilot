@@ -20,7 +20,7 @@ type (
 	middleware func(next handler) handler
 )
 
-func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
+func withHosts(mapping *lru.LruCache[netip.Addr, hostMappingRecord]) middleware {
 	return func(next handler) handler {
 		return func(ctx *icontext.DNSContext, r *D.Msg) (*D.Msg, error) {
 			q := r.Question[0]
@@ -62,7 +62,8 @@ func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
 						rr.A = ipAddr.AsSlice()
 						msg.Answer = append(msg.Answer, rr)
 						if mapping != nil {
-							mapping.SetWithExpire(ipAddr, host, time.Now().Add(time.Second*10))
+							now := time.Now().UnixMilli()
+							recordHostMapping(mapping, ipAddr, host, "hosts", now+10_000, now, false)
 						}
 					} else if ipAddr.Is6() && q.Qtype == D.TypeAAAA {
 						rr := &D.AAAA{}
@@ -70,7 +71,8 @@ func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
 						rr.AAAA = ipAddr.AsSlice()
 						msg.Answer = append(msg.Answer, rr)
 						if mapping != nil {
-							mapping.SetWithExpire(ipAddr, host, time.Now().Add(time.Second*10))
+							now := time.Now().UnixMilli()
+							recordHostMapping(mapping, ipAddr, host, "hosts", now+10_000, now, false)
 						}
 					}
 				}
@@ -96,7 +98,7 @@ func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
 	}
 }
 
-func withMapping(mapping *lru.LruCache[netip.Addr, string]) middleware {
+func withMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord]) middleware {
 	return func(next handler) handler {
 		return func(ctx *icontext.DNSContext, r *D.Msg) (*D.Msg, error) {
 			q := r.Question[0]
@@ -134,16 +136,58 @@ func withMapping(mapping *lru.LruCache[netip.Addr, string]) middleware {
 				}
 				ip = ip.Unmap()
 
-				if ttl < 1 {
-					ttl = 1
+				// Mapping evidence uses the real answer/CNAME lifetime, including
+				// zero. The native reverse cache remains an LRU without maxAge,
+				// exactly as before; this deadline only constrains target identity.
+				ttl, verified := mappingAnswerTTL(q.Name, ans.Header().Name, ttl, msg.Answer)
+				now := time.Now().UnixMilli()
+				validUntil := int64(0)
+				if verified {
+					validUntil = now + int64(ttl)*1000
 				}
-
-				mapping.SetWithExpire(ip, host, time.Now().Add(time.Second*time.Duration(ttl)))
+				recordHostMapping(mapping, ip, host, "dns", validUntil, now, !verified)
 			}
 
 			return msg, nil
 		}
 	}
+}
+
+// mappingAnswerTTL follows only the question's CNAME chain. An unrelated A/AAAA
+// in the answer section must not corroborate the question's target identity.
+func mappingAnswerTTL(question, owner string, ttl uint32, answers []D.RR) (uint32, bool) {
+	canonical := func(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }
+	current, wanted := canonical(question), canonical(owner)
+	seen := make(map[string]struct{}, 8)
+	for depth := 0; depth < 32; depth++ {
+		if current == wanted {
+			return ttl, true
+		}
+		if _, duplicate := seen[current]; duplicate {
+			return ttl, false
+		}
+		seen[current] = struct{}{}
+		target := ""
+		for _, answer := range answers {
+			cname, ok := answer.(*D.CNAME)
+			if !ok || canonical(cname.Hdr.Name) != current {
+				continue
+			}
+			next := canonical(cname.Target)
+			if target != "" && next != target {
+				return ttl, false
+			}
+			target = next
+			if cname.Hdr.Ttl < ttl {
+				ttl = cname.Hdr.Ttl
+			}
+		}
+		if target == "" {
+			return ttl, false
+		}
+		current = target
+	}
+	return ttl, false
 }
 
 func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakeip.Pool, fakeIPTTL int) middleware {
@@ -162,7 +206,10 @@ func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakei
 				if fakePool == nil {
 					return handleMsgWithEmptyAnswer(r), nil
 				}
-				ip := fakePool.Lookup(host)
+				ip, err := fakePool.TryLookup(host)
+				if err != nil {
+					return nil, err
+				}
 				rr = &D.A{
 					Hdr: D.RR_Header{Name: q.Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: dnsDefaultTTL},
 					A:   ip.AsSlice(),
@@ -171,7 +218,10 @@ func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakei
 				if fakePool6 == nil {
 					return handleMsgWithEmptyAnswer(r), nil
 				}
-				ip := fakePool6.Lookup(host)
+				ip, err := fakePool6.TryLookup(host)
+				if err != nil {
+					return nil, err
+				}
 				rr = &D.AAAA{
 					Hdr:  D.RR_Header{Name: q.Name, Rrtype: D.TypeAAAA, Class: D.ClassINET, Ttl: dnsDefaultTTL},
 					AAAA: ip.AsSlice(),

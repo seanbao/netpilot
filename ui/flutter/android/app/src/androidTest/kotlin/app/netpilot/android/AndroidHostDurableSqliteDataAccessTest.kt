@@ -44,6 +44,74 @@ class AndroidHostDurableSqliteDataAccessTest {
     }
 
     @Test
+    fun changedBundleReplacementKeepsUnrelatedHistoryPhysicallyUntouched() {
+        val projection = projection()
+        seedCommandsAndArtifacts(projection)
+        val before = AndroidHostDurableSqlRowsCodec.encode(projection)
+        val next = before.copy(effects = before.effects.map {
+            if (it.effectID == EFFECT_RELOAD) it.copy(updatedUnixMs = it.updatedUnixMs + 1) else it
+        })
+        AndroidHostDurableSqlRowsCodec.decode(projection.commands, next)
+        transaction {
+            access.insert(before)
+            access.sealMutationWitness()
+        }
+        for (table in listOf("host_command_effects", "host_command_effect_manifests")) {
+            for (operation in listOf("DELETE", "UPDATE", "INSERT")) {
+                val row = if (operation == "INSERT") "NEW" else "OLD"
+                database.execSQL(
+                    "CREATE TRIGGER test_keep_${table}_$operation BEFORE $operation ON $table " +
+                        "WHEN $row.command_logical_id <> '$APPLY_ID' " +
+                        "BEGIN SELECT RAISE(ABORT, 'unrelated history rewritten'); END",
+                )
+            }
+        }
+
+        transaction {
+            access.requireSealedMutationWitness()
+            val changed = access.clearChangedDependents(before, next)
+            assertEquals(setOf(APPLY_ID), changed)
+            access.insertChangedDependents(next, changed)
+            access.sealMutationWitness()
+        }
+
+        assertEquals(next, access.read(projection.commands))
+        assertEquals(0L, scalarLong("SELECT count(*) FROM pragma_foreign_key_check"))
+    }
+
+    @Test
+    fun failedChangedBundleInsertRollsBackHistoryOwnershipAndMutationWitness() {
+        val projection = projection()
+        seedCommandsAndArtifacts(projection)
+        val before = AndroidHostDurableSqlRowsCodec.encode(projection)
+        val next = before.copy(effects = before.effects.map {
+            if (it.effectID == EFFECT_RELOAD) it.copy(updatedUnixMs = it.updatedUnixMs + 1) else it
+        })
+        transaction {
+            access.insert(before)
+            access.sealMutationWitness()
+        }
+        val revision = scalarLong("SELECT mutation_revision FROM host_history_cardinality")
+        database.execSQL(
+            "CREATE TRIGGER test_fail_changed_insert BEFORE INSERT ON host_command_effects " +
+                "BEGIN SELECT RAISE(ABORT, 'injected changed bundle failure'); END",
+        )
+
+        assertThrows(AndroidHostDurableSqliteDataAccessException::class.java) {
+            transaction {
+                val changed = access.clearChangedDependents(before, next)
+                access.insertChangedDependents(next, changed)
+                access.sealMutationWitness()
+            }
+        }
+
+        assertEquals(before, access.read(projection.commands))
+        assertEquals(revision, scalarLong("SELECT mutation_revision FROM host_history_cardinality"))
+        transaction { access.requireSealedMutationWitness() }
+        assertEquals(0L, scalarLong("SELECT count(*) FROM pragma_foreign_key_check"))
+    }
+
+    @Test
     fun realDdlRoundTripPreservesEmptyHistoryProofPresenceAndCompleteDescriptors() {
         val projection = projection()
         seedCommandsAndArtifacts(projection)

@@ -382,6 +382,391 @@ public interface ExecuteRequestOrBuilder extends
   app.netpilot.contract.v1.BuildRoutePlanSnapshotRequest getBuildRoutePlanSnapshot();
 
   /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   * @return Whether the reportRuntimeTargetEvidence field is set.
+   */
+  boolean hasReportRuntimeTargetEvidence();
+  /**
+   * <code>.netpilot.v1.ReportRuntimeTargetEvidenceRequest report_runtime_target_evidence = 141;</code>
+   * @return The reportRuntimeTargetEvidence.
+   */
+  app.netpilot.contract.v1.ReportRuntimeTargetEvidenceRequest getReportRuntimeTargetEvidence();
+
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   * @return Whether the readRuntimeTargetEvidence field is set.
+   */
+  boolean hasReadRuntimeTargetEvidence();
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTargetEvidenceRequest read_runtime_target_evidence = 142;</code>
+   * @return The readRuntimeTargetEvidence.
+   */
+  app.netpilot.contract.v1.ReadRuntimeTargetEvidenceRequest getReadRuntimeTargetEvidence();
+
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   * @return Whether the reportRuntimeDnsEvidence field is set.
+   */
+  boolean hasReportRuntimeDnsEvidence();
+  /**
+   * <code>.netpilot.v1.ReportRuntimeDNSEvidenceRequest report_runtime_dns_evidence = 144;</code>
+   * @return The reportRuntimeDnsEvidence.
+   */
+  app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest getReportRuntimeDnsEvidence();
+
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   * @return Whether the readRuntimeDnsEvidence field is set.
+   */
+  boolean hasReadRuntimeDnsEvidence();
+  /**
+   * <code>.netpilot.v1.ReadRuntimeDNSEvidenceRequest read_runtime_dns_evidence = 145;</code>
+   * @return The readRuntimeDnsEvidence.
+   */
+  app.netpilot.contract.v1.ReadRuntimeDNSEvidenceRequest getReadRuntimeDnsEvidence();
+
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   * @return Whether the readRuntimeTemporaryTargetRoute field is set.
+   */
+  boolean hasReadRuntimeTemporaryTargetRoute();
+  /**
+   * <code>.netpilot.v1.ReadRuntimeTemporaryTargetRouteRequest read_runtime_temporary_target_route = 146;</code>
+   * @return The readRuntimeTemporaryTargetRoute.
+   */
+  app.netpilot.contract.v1.ReadRuntimeTemporaryTargetRouteRequest getReadRuntimeTemporaryTargetRoute();
+
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   * @return Whether the previewRuntimeTemporaryTargetRoute field is set.
+   */
+  boolean hasPreviewRuntimeTemporaryTargetRoute();
+  /**
+   * <code>.netpilot.v1.PreviewRuntimeTemporaryTargetRouteRequest preview_runtime_temporary_target_route = 147;</code>
+   * @return The previewRuntimeTemporaryTargetRoute.
+   */
+  app.netpilot.contract.v1.PreviewRuntimeTemporaryTargetRouteRequest getPreviewRuntimeTemporaryTargetRoute();
+
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   * @return Whether the applyRuntimeTemporaryTargetRoute field is set.
+   */
+  boolean hasApplyRuntimeTemporaryTargetRoute();
+  /**
+   * <code>.netpilot.v1.ApplyRuntimeTemporaryTargetRouteRequest apply_runtime_temporary_target_route = 148;</code>
+   * @return The applyRuntimeTemporaryTargetRoute.
+   */
+  app.netpilot.contract.v1.ApplyRuntimeTemporaryTargetRouteRequest getApplyRuntimeTemporaryTargetRoute();
+
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   * @return Whether the revokeRuntimeTemporaryTargetRoute field is set.
+   */
+  boolean hasRevokeRuntimeTemporaryTargetRoute();
+  /**
+   * <code>.netpilot.v1.RevokeRuntimeTemporaryTargetRouteRequest revoke_runtime_temporary_target_route = 149;</code>
+   * @return The revokeRuntimeTemporaryTargetRoute.
+   */
+  app.netpilot.contract.v1.RevokeRuntimeTemporaryTargetRouteRequest getRevokeRuntimeTemporaryTargetRoute();
+
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   * @return Whether the readRuntimePersistentRepairs field is set.
+   */
+  boolean hasReadRuntimePersistentRepairs();
+  /**
+   * <code>.netpilot.v1.ReadRuntimePersistentRepairsRequest read_runtime_persistent_repairs = 150;</code>
+   * @return The readRuntimePersistentRepairs.
+   */
+  app.netpilot.contract.v1.ReadRuntimePersistentRepairsRequest getReadRuntimePersistentRepairs();
+
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   * @return Whether the previewRuntimePersistentRepair field is set.
+   */
+  boolean hasPreviewRuntimePersistentRepair();
+  /**
+   * <code>.netpilot.v1.PreviewRuntimePersistentRepairRequest preview_runtime_persistent_repair = 151;</code>
+   * @return The previewRuntimePersistentRepair.
+   */
+  app.netpilot.contract.v1.PreviewRuntimePersistentRepairRequest getPreviewRuntimePersistentRepair();
+
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   * @return Whether the applyRuntimePersistentRepair field is set.
+   */
+  boolean hasApplyRuntimePersistentRepair();
+  /**
+   * <code>.netpilot.v1.ApplyRuntimePersistentRepairRequest apply_runtime_persistent_repair = 152;</code>
+   * @return The applyRuntimePersistentRepair.
+   */
+  app.netpilot.contract.v1.ApplyRuntimePersistentRepairRequest getApplyRuntimePersistentRepair();
+
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   * @return Whether the revokeRuntimePersistentRepair field is set.
+   */
+  boolean hasRevokeRuntimePersistentRepair();
+  /**
+   * <code>.netpilot.v1.RevokeRuntimePersistentRepairRequest revoke_runtime_persistent_repair = 153;</code>
+   * @return The revokeRuntimePersistentRepair.
+   */
+  app.netpilot.contract.v1.RevokeRuntimePersistentRepairRequest getRevokeRuntimePersistentRepair();
+
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   * @return Whether the setRuntimePersistentRepairEnabled field is set.
+   */
+  boolean hasSetRuntimePersistentRepairEnabled();
+  /**
+   * <code>.netpilot.v1.SetRuntimePersistentRepairEnabledRequest set_runtime_persistent_repair_enabled = 154;</code>
+   * @return The setRuntimePersistentRepairEnabled.
+   */
+  app.netpilot.contract.v1.SetRuntimePersistentRepairEnabledRequest getSetRuntimePersistentRepairEnabled();
+
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   * @return Whether the readProfileRepairInputs field is set.
+   */
+  boolean hasReadProfileRepairInputs();
+  /**
+   * <code>.netpilot.v1.ReadProfileRepairInputsRequest read_profile_repair_inputs = 155;</code>
+   * @return The readProfileRepairInputs.
+   */
+  app.netpilot.contract.v1.ReadProfileRepairInputsRequest getReadProfileRepairInputs();
+
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   * @return Whether the deleteProfileRepairInput field is set.
+   */
+  boolean hasDeleteProfileRepairInput();
+  /**
+   * <code>.netpilot.v1.DeleteProfileRepairInputRequest delete_profile_repair_input = 156;</code>
+   * @return The deleteProfileRepairInput.
+   */
+  app.netpilot.contract.v1.DeleteProfileRepairInputRequest getDeleteProfileRepairInput();
+
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   * @return Whether the readEnhancementGrantChoices field is set.
+   */
+  boolean hasReadEnhancementGrantChoices();
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantChoicesRequest read_enhancement_grant_choices = 157;</code>
+   * @return The readEnhancementGrantChoices.
+   */
+  app.netpilot.contract.v1.ReadEnhancementGrantChoicesRequest getReadEnhancementGrantChoices();
+
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   * @return Whether the previewEnhancementGrant field is set.
+   */
+  boolean hasPreviewEnhancementGrant();
+  /**
+   * <code>.netpilot.v1.PreviewEnhancementGrantRequest preview_enhancement_grant = 158;</code>
+   * @return The previewEnhancementGrant.
+   */
+  app.netpilot.contract.v1.PreviewEnhancementGrantRequest getPreviewEnhancementGrant();
+
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   * @return Whether the confirmEnhancementGrant field is set.
+   */
+  boolean hasConfirmEnhancementGrant();
+  /**
+   * <code>.netpilot.v1.ConfirmEnhancementGrantRequest confirm_enhancement_grant = 159;</code>
+   * @return The confirmEnhancementGrant.
+   */
+  app.netpilot.contract.v1.ConfirmEnhancementGrantRequest getConfirmEnhancementGrant();
+
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   * @return Whether the revokeEnhancementGrant field is set.
+   */
+  boolean hasRevokeEnhancementGrant();
+  /**
+   * <code>.netpilot.v1.RevokeEnhancementGrantRequest revoke_enhancement_grant = 160;</code>
+   * @return The revokeEnhancementGrant.
+   */
+  app.netpilot.contract.v1.RevokeEnhancementGrantRequest getRevokeEnhancementGrant();
+
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   * @return Whether the readEnhancementGrants field is set.
+   */
+  boolean hasReadEnhancementGrants();
+  /**
+   * <code>.netpilot.v1.ReadEnhancementGrantsRequest read_enhancement_grants = 161;</code>
+   * @return The readEnhancementGrants.
+   */
+  app.netpilot.contract.v1.ReadEnhancementGrantsRequest getReadEnhancementGrants();
+
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   * @return Whether the readRuntimeEnhancementTargetCache field is set.
+   */
+  boolean hasReadRuntimeEnhancementTargetCache();
+  /**
+   * <code>.netpilot.v1.ReadRuntimeEnhancementTargetCacheRequest read_runtime_enhancement_target_cache = 162;</code>
+   * @return The readRuntimeEnhancementTargetCache.
+   */
+  app.netpilot.contract.v1.ReadRuntimeEnhancementTargetCacheRequest getReadRuntimeEnhancementTargetCache();
+
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   * @return Whether the clearRuntimeEnhancementTargetCache field is set.
+   */
+  boolean hasClearRuntimeEnhancementTargetCache();
+  /**
+   * <code>.netpilot.v1.ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;</code>
+   * @return The clearRuntimeEnhancementTargetCache.
+   */
+  app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest getClearRuntimeEnhancementTargetCache();
+
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   * @return Whether the restoreRuntimeEnhancementTargetCache field is set.
+   */
+  boolean hasRestoreRuntimeEnhancementTargetCache();
+  /**
+   * <code>.netpilot.v1.RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;</code>
+   * @return The restoreRuntimeEnhancementTargetCache.
+   */
+  app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest getRestoreRuntimeEnhancementTargetCache();
+
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   * @return Whether the setRuntimeTargetTransferPaused field is set.
+   */
+  boolean hasSetRuntimeTargetTransferPaused();
+  /**
+   * <code>.netpilot.v1.SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;</code>
+   * @return The setRuntimeTargetTransferPaused.
+   */
+  app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest getSetRuntimeTargetTransferPaused();
+
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   * @return Whether the recoverRuntimeDns field is set.
+   */
+  boolean hasRecoverRuntimeDns();
+  /**
+   * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
+   * @return The recoverRuntimeDns.
+   */
+  app.netpilot.contract.v1.RecoverRuntimeDNSRequest getRecoverRuntimeDns();
+
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   * @return Whether the verifyRuntimeTarget field is set.
+   */
+  boolean hasVerifyRuntimeTarget();
+  /**
+   * <code>.netpilot.v1.VerifyRuntimeTargetRequest verify_runtime_target = 226;</code>
+   * @return The verifyRuntimeTarget.
+   */
+  app.netpilot.contract.v1.VerifyRuntimeTargetRequest getVerifyRuntimeTarget();
+
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   * @return Whether the targetOperationIntent field is set.
+   */
+  boolean hasTargetOperationIntent();
+  /**
+   * <code>.netpilot.v1.TargetOperationIntentRequest target_operation_intent = 227;</code>
+   * @return The targetOperationIntent.
+   */
+  app.netpilot.contract.v1.TargetOperationIntentRequest getTargetOperationIntent();
+
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   * @return Whether the clearRuntimeTargetEvidence field is set.
+   */
+  boolean hasClearRuntimeTargetEvidence();
+  /**
+   * <code>.netpilot.v1.ClearRuntimeTargetEvidenceRequest clear_runtime_target_evidence = 143;</code>
+   * @return The clearRuntimeTargetEvidence.
+   */
+  app.netpilot.contract.v1.ClearRuntimeTargetEvidenceRequest getClearRuntimeTargetEvidence();
+
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   * @return Whether the getProfileLifecycle field is set.
+   */
+  boolean hasGetProfileLifecycle();
+  /**
+   * <code>.netpilot.v1.GetProfileLifecycleRequest get_profile_lifecycle = 134;</code>
+   * @return The getProfileLifecycle.
+   */
+  app.netpilot.contract.v1.GetProfileLifecycleRequest getGetProfileLifecycle();
+
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   * @return Whether the getProfileRevision field is set.
+   */
+  boolean hasGetProfileRevision();
+  /**
+   * <code>.netpilot.v1.GetProfileRevisionRequest get_profile_revision = 135;</code>
+   * @return The getProfileRevision.
+   */
+  app.netpilot.contract.v1.GetProfileRevisionRequest getGetProfileRevision();
+
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   * @return Whether the previewProfileUpdate field is set.
+   */
+  boolean hasPreviewProfileUpdate();
+  /**
+   * <code>.netpilot.v1.PreviewProfileUpdateRequest preview_profile_update = 136;</code>
+   * @return The previewProfileUpdate.
+   */
+  app.netpilot.contract.v1.PreviewProfileUpdateRequest getPreviewProfileUpdate();
+
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   * @return Whether the applyProfileUpdate field is set.
+   */
+  boolean hasApplyProfileUpdate();
+  /**
+   * <code>.netpilot.v1.ApplyProfileUpdateRequest apply_profile_update = 137;</code>
+   * @return The applyProfileUpdate.
+   */
+  app.netpilot.contract.v1.ApplyProfileUpdateRequest getApplyProfileUpdate();
+
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   * @return Whether the updateProfileSubscription field is set.
+   */
+  boolean hasUpdateProfileSubscription();
+  /**
+   * <code>.netpilot.v1.UpdateProfileSubscriptionRequest update_profile_subscription = 138;</code>
+   * @return The updateProfileSubscription.
+   */
+  app.netpilot.contract.v1.UpdateProfileSubscriptionRequest getUpdateProfileSubscription();
+
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   * @return Whether the getAppVpnScope field is set.
+   */
+  boolean hasGetAppVpnScope();
+  /**
+   * <code>.netpilot.v1.GetAppVpnScopeRequest get_app_vpn_scope = 139;</code>
+   * @return The getAppVpnScope.
+   */
+  app.netpilot.contract.v1.GetAppVpnScopeRequest getGetAppVpnScope();
+
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   * @return Whether the updateAppVpnScope field is set.
+   */
+  boolean hasUpdateAppVpnScope();
+  /**
+   * <code>.netpilot.v1.UpdateAppVpnScopeRequest update_app_vpn_scope = 140;</code>
+   * @return The updateAppVpnScope.
+   */
+  app.netpilot.contract.v1.UpdateAppVpnScopeRequest getUpdateAppVpnScope();
+
+  /**
    * <code>.netpilot.v1.ReportUiHeartbeatRequest report_ui_heartbeat = 200;</code>
    * @return Whether the reportUiHeartbeat field is set.
    */
@@ -600,6 +985,72 @@ public interface ExecuteRequestOrBuilder extends
    * @return The getHostSnapshot.
    */
   app.netpilot.contract.v1.HostSnapshotRequest getGetHostSnapshot();
+
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   * @return Whether the listInstalledApps field is set.
+   */
+  boolean hasListInstalledApps();
+  /**
+   * <code>.netpilot.v1.ListInstalledAppsRequest list_installed_apps = 220;</code>
+   * @return The listInstalledApps.
+   */
+  app.netpilot.contract.v1.ListInstalledAppsRequest getListInstalledApps();
+
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   * @return Whether the readRuleDraft field is set.
+   */
+  boolean hasReadRuleDraft();
+  /**
+   * <code>.netpilot.v1.ReadRuleDraftRequest read_rule_draft = 221;</code>
+   * @return The readRuleDraft.
+   */
+  app.netpilot.contract.v1.ReadRuleDraftRequest getReadRuleDraft();
+
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   * @return Whether the writeRuleDraft field is set.
+   */
+  boolean hasWriteRuleDraft();
+  /**
+   * <code>.netpilot.v1.WriteRuleDraftRequest write_rule_draft = 222;</code>
+   * @return The writeRuleDraft.
+   */
+  app.netpilot.contract.v1.WriteRuleDraftRequest getWriteRuleDraft();
+
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   * @return Whether the deleteRuleDraft field is set.
+   */
+  boolean hasDeleteRuleDraft();
+  /**
+   * <code>.netpilot.v1.DeleteRuleDraftRequest delete_rule_draft = 223;</code>
+   * @return The deleteRuleDraft.
+   */
+  app.netpilot.contract.v1.DeleteRuleDraftRequest getDeleteRuleDraft();
+
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   * @return Whether the fetchProfileSubscription field is set.
+   */
+  boolean hasFetchProfileSubscription();
+  /**
+   * <code>.netpilot.v1.FetchProfileSubscriptionRequest fetch_profile_subscription = 224;</code>
+   * @return The fetchProfileSubscription.
+   */
+  app.netpilot.contract.v1.FetchProfileSubscriptionRequest getFetchProfileSubscription();
+
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   * @return Whether the profileSubscriptionCheckSettings field is set.
+   */
+  boolean hasProfileSubscriptionCheckSettings();
+  /**
+   * <code>.netpilot.v1.ProfileSubscriptionCheckSettingsRequest profile_subscription_check_settings = 228;</code>
+   * @return The profileSubscriptionCheckSettings.
+   */
+  app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest getProfileSubscriptionCheckSettings();
 
   public app.netpilot.contract.v1.ExecuteRequest.OperationCase getOperationCase();
 }

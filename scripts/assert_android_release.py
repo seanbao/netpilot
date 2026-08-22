@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that a release APK is signed by the explicitly trusted certificate."""
+"""Verify the signing and packaging contracts of a release APK."""
 
 from __future__ import annotations
 
@@ -51,6 +51,11 @@ FLUTTER_VERSION_PATTERN = re.compile(
     r"^version:\s*(?P<name>[^+\s]+)\+(?P<code>[1-9][0-9]*)\s*$",
     re.MULTILINE,
 )
+DEX_INSTANCE_FIELDS_PATTERN = re.compile(
+    r"^  Instance fields[ \t]+-\n(.*?)^  Direct methods[ \t]+-",
+    re.MULTILINE | re.DOTALL,
+)
+DEX_MEMBER_NAME_PATTERN = re.compile(r"^      name[ \t]+: '([^']+)'$", re.MULTILINE)
 ABI_ELF_CONTRACTS: dict[str, tuple[int, int]] = {
     "armeabi-v7a": (1, 40),
     "arm64-v8a": (2, 183),
@@ -124,22 +129,26 @@ def parse_apksigner_output(output: str, expected_certificate_sha256: str) -> tup
     return actual, certificate_dn
 
 
-def find_apksigner() -> Path:
-    executable = shutil.which("apksigner")
+def find_android_build_tool(tool_name: str) -> Path:
+    executable = shutil.which(tool_name)
     if executable:
         return Path(executable)
     sdk_root = os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME")
     if sdk_root:
         candidates = sorted(
-            Path(sdk_root).glob("build-tools/*/apksigner"),
+            Path(sdk_root).glob(f"build-tools/*/{tool_name}"),
             key=lambda path: tuple(int(part) for part in re.findall(r"[0-9]+", path.parent.name)),
             reverse=True,
         )
         if candidates:
             return candidates[0]
     raise AndroidReleaseVerificationError(
-        "apksigner is unavailable; install Android SDK build-tools or configure ANDROID_SDK_ROOT"
+        f"{tool_name} is unavailable; install Android SDK build-tools or configure ANDROID_SDK_ROOT"
     )
+
+
+def find_apksigner() -> Path:
+    return find_android_build_tool("apksigner")
 
 
 def find_apkanalyzer() -> Path:
@@ -185,6 +194,44 @@ def run_apkanalyzer(apkanalyzer: Path, apk_path: Path, *arguments: str) -> str:
     return output
 
 
+def verify_control_v1_protobuf_fields(apk_path: Path, dexdump: Path | None = None) -> None:
+    dexdump = dexdump or find_android_build_tool("dexdump")
+    result = subprocess.run(
+        [str(dexdump), str(apk_path)],
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        raise AndroidReleaseVerificationError(
+            f"dexdump failed with exit code {result.returncode}: {result.stderr.strip()}"
+        )
+    assert_control_v1_protobuf_fields(result.stdout)
+
+
+def assert_control_v1_protobuf_fields(dexdump_output: str) -> None:
+    # Protobuf Lite reads these instance fields by name even when R8 renames their classes.
+    fields_by_class = [
+        set(DEX_MEMBER_NAME_PATTERN.findall(block))
+        for block in DEX_INSTANCE_FIELDS_PATTERN.findall(dexdump_output)
+    ]
+    common_fields = {"protocolVersion_", "schemaFingerprint_", "requestId_"}
+    envelopes = {
+        "RequestEnvelope": common_fields | {"requestCase_", "request_"},
+        "ResponseEnvelope": common_fields | {"responseCase_", "response_"},
+    }
+    missing = [
+        envelope
+        for envelope, required in envelopes.items()
+        if not any(required <= fields for fields in fields_by_class)
+    ]
+    if missing:
+        raise AndroidReleaseVerificationError(
+            f"release APK DEX is missing Protobuf Lite fields for {', '.join(missing)}"
+        )
+
+
 def expected_flutter_version(pubspec: Path) -> tuple[str, int]:
     try:
         content = pubspec.read_text(encoding="utf-8")
@@ -216,13 +263,7 @@ def flutter_split_version_code(base_version_code: int, abi: str) -> int:
     return split_version_code
 
 
-def verify_manifest_contract(
-    apk_path: Path,
-    apkanalyzer: Path,
-    expected_application_id: str,
-    expected_version_name: str,
-    expected_version_code: int,
-) -> tuple[str, str, int]:
+def read_release_manifest_identity(apk_path: Path, apkanalyzer: Path) -> tuple[str, str, int]:
     verify_not_debuggable(apk_path, apkanalyzer)
     application_id = run_apkanalyzer(
         apkanalyzer, apk_path, "manifest", "application-id"
@@ -239,6 +280,17 @@ def verify_manifest_contract(
         raise AndroidReleaseVerificationError(
             f"release APK has an invalid version code: {version_code_text!r}"
         ) from error
+    return application_id, version_name, version_code
+
+
+def verify_manifest_contract(
+    apk_path: Path,
+    apkanalyzer: Path,
+    expected_application_id: str,
+    expected_version_name: str,
+    expected_version_code: int,
+) -> tuple[str, str, int]:
+    application_id, version_name, version_code = read_release_manifest_identity(apk_path, apkanalyzer)
     if application_id != expected_application_id:
         raise AndroidReleaseVerificationError(
             f"release application ID mismatch: got {application_id!r}, "
@@ -384,17 +436,9 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_android_release(
-    apk_path: Path,
-    expected_certificate_sha256: str,
-    apksigner: Path | None = None,
-    apkanalyzer: Path | None = None,
-    expected_application_id: str = "app.netpilot.android",
-    expected_version_name: str | None = None,
-    expected_version_code: int | None = None,
-    expected_abi: str | None = None,
-    flutter_split_per_abi: bool = False,
-) -> AndroidReleaseVerification:
+def verify_apk_release_signer(
+    apk_path: Path, expected_certificate_sha256: str, apksigner: Path | None = None
+) -> tuple[str, str]:
     if not apk_path.is_file():
         raise AndroidReleaseVerificationError(f"release APK does not exist: {apk_path}")
     if not expected_certificate_sha256.strip():
@@ -413,8 +457,22 @@ def verify_android_release(
         raise AndroidReleaseVerificationError(
             f"apksigner rejected release APK with exit code {completed.returncode}: {output.strip()}"
         )
-    certificate_sha256, certificate_dn = parse_apksigner_output(
-        output, expected_certificate_sha256
+    return parse_apksigner_output(output, expected_certificate_sha256)
+
+
+def verify_android_release(
+    apk_path: Path,
+    expected_certificate_sha256: str,
+    apksigner: Path | None = None,
+    apkanalyzer: Path | None = None,
+    expected_application_id: str = "app.netpilot.android",
+    expected_version_name: str | None = None,
+    expected_version_code: int | None = None,
+    expected_abi: str | None = None,
+    flutter_split_per_abi: bool = False,
+) -> AndroidReleaseVerification:
+    certificate_sha256, certificate_dn = verify_apk_release_signer(
+        apk_path, expected_certificate_sha256, apksigner
     )
     abi = verify_native_libraries(apk_path, expected_abi)
     if expected_version_name is None or expected_version_code is None:
@@ -469,6 +527,7 @@ def main() -> int:
             expected_abi=args.expected_abi,
             flutter_split_per_abi=args.flutter_split_per_abi,
         )
+        verify_control_v1_protobuf_fields(args.apk)
         verify_mihomo_geodata_apk(args.apk)
         verify_android_legal_assets(args.apk)
     except (
@@ -489,6 +548,7 @@ def main() -> int:
     print(f"android_release_application_id={result.application_id}")
     print(f"android_release_version={result.version_name}+{result.version_code}")
     print(f"android_release_abi={result.abi}")
+    print("android_release_control_v1_protobuf_fields=verified")
     print("android_release_mihomo_geodata=verified")
     print("android_release_legal_assets=verified")
     return 0

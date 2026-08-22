@@ -183,6 +183,29 @@ class AndroidControlV1UsageTrackerTest {
         }
     }
 
+    @Test
+    fun recordsEveryActualVerificationActionIncludingContextWithoutRetainingPayload() {
+        AndroidControlV1UsageTracker.resetForConnectedTest()
+        val actions = app.netpilot.contract.v1.VerifyRuntimeTargetRequest.ActionCase.values()
+        for (action in actions) {
+            AndroidControlV1UsageTracker.observedAction(
+                action.name,
+                false,
+                Operation.OPERATION_VERIFY_RUNTIME_TARGET,
+            )
+        }
+        val original = AndroidControlV1UsageTracker.snapshot()
+        assertEquals(actions.associate { it.name to 1L }, original.verificationActionAttempts)
+        assertEquals(1L, original.verificationActionAttempts["CONTEXT"])
+        assertEquals(emptyMap<Operation, Long>(), original.mutationRefAttempts)
+        assertEquals(emptyMap<Operation, Long>(), original.attemptCounts)
+        AndroidControlV1UsageTracker.observedAction("CONTEXT", false, Operation.OPERATION_VERIFY_RUNTIME_TARGET)
+        assertEquals(1L, original.verificationActionAttempts["CONTEXT"])
+        assertEquals(2L, AndroidControlV1UsageTracker.snapshot().verificationActionAttempts["CONTEXT"])
+        AndroidControlV1UsageTracker.resetForConnectedTest()
+        assertEquals(emptyMap<String, Long>(), AndroidControlV1UsageTracker.snapshot().verificationActionAttempts)
+    }
+
     private fun failure(
         code: ErrorCode = ErrorCode.ERROR_CODE_INTERNAL,
         origin: ErrorOrigin = ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,

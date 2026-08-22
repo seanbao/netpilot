@@ -95,6 +95,35 @@ void main() {
     expect(deleted, isFalse);
   });
 
+  testWidgets('running profile only offers the confirmed connection switch',
+      (tester) async {
+    _useLargeViewport(tester);
+    final active = _summary('profile-a', 'home.yaml', active: true);
+    final inactive = _summary('profile-b', 'work.yaml');
+    final switches = <ProfileSummaryView>[];
+    await tester.pumpWidget(_wrap(ProfileManagerCard(
+      profiles: [active, inactive],
+      currentProfile: _profile('profile-a', 'home.yaml'),
+      busy: false,
+      tunnelStatus: tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running,
+        profileId: 'profile-a',
+        hostStateVersion: HostStateVersionView(
+            lineage: 'h1:11111111111111111111111111111111', generation: 1),
+      ),
+      onSelectProfile: (_) => fail('ordinary selection is blocked'),
+      onSwitchConnectedProfile: switches.add,
+      onRenameProfile: (_) => fail('rename is blocked'),
+      onDeleteProfile: (_) => fail('delete is blocked'),
+    )));
+
+    expect(find.text('切换并连接'), findsOneWidget);
+    expect(find.byTooltip('配置操作：work.yaml'), findsNothing);
+    expect(find.text('重命名配置'), findsNothing);
+    await tester.tap(find.byTooltip('切换配置'));
+    expect(switches, [inactive]);
+  });
+
   testWidgets(
       'ProfileManagerCard disables mutation for failed retained session',
       (tester) async {
@@ -175,6 +204,91 @@ void main() {
     expect(selected, isFalse);
     expect(renamed, isFalse);
     expect(deleted, isFalse);
+  });
+
+  testWidgets('catalog selection and loaded editor are distinct states',
+      (tester) async {
+    _useLargeViewport(tester);
+    final selected = _summary('profile-a', 'selected.yaml', active: true);
+    final loaded = _summary('profile-b', 'loaded.yaml');
+    ProfileSummaryView? requested;
+    await tester.pumpWidget(_wrap(ProfileManagerCard(
+      profiles: [selected, loaded],
+      currentProfile: _profile('profile-b', 'loaded.yaml'),
+      busy: false,
+      tunnelStatus: tunnelStatusFixture(),
+      onSelectProfile: (value) => requested = value,
+      onRenameProfile: (_) {},
+      onDeleteProfile: (_) {},
+    )));
+    expect(find.text('当前选择'), findsOneWidget);
+    expect(find.text('编辑器已载入'), findsOneWidget);
+    await tester.tap(find.text('loaded.yaml'));
+    expect(requested, loaded);
+    expect(find.text('运行中'), findsNothing);
+  });
+
+  testWidgets('RenameProfileDialog keyboard completion validates then returns',
+      (tester) async {
+    String? result;
+    await tester.pumpWidget(_wrap(Builder(
+        builder: (context) => FilledButton(
+              onPressed: () async {
+                result = await showDialog<String>(
+                    context: context,
+                    builder: (_) =>
+                        const RenameProfileDialog(initialName: 'home.yaml'));
+              },
+              child: const Text('open'),
+            ))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.text('请输入配置名称。'), findsOneWidget);
+    expect(result, isNull);
+    await tester.enterText(find.byType(TextField), '  新名称  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(result, '新名称');
+    expect(find.byType(RenameProfileDialog), findsNothing);
+  });
+
+  testWidgets('Profile library preserves long names and actions at 2x text',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const longName = 'netpilot-optimization-20260907-892a635f1656';
+    final item = _summary('profile-b', longName);
+    ProfileSummaryView? selected;
+    ProfileSummaryView? renamed;
+    await tester.pumpWidget(_wrap(MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      child: SingleChildScrollView(
+          child: ProfileManagerCard(
+        profiles: [item],
+        currentProfile: null,
+        busy: false,
+        tunnelStatus: tunnelStatusFixture(),
+        onSelectProfile: (value) => selected = value,
+        onRenameProfile: (value) => renamed = value,
+        onDeleteProfile: (_) {},
+      )),
+    )));
+    final title = tester.widget<Text>(find.text(longName));
+    expect(title.maxLines, isNull);
+    expect(title.overflow, isNot(TextOverflow.ellipsis));
+    await tester.tap(find.text(longName));
+    expect(selected, item);
+    await tester.tap(find.byTooltip('配置操作：$longName'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重命名配置'));
+    await tester.pumpAndSettle();
+    expect(renamed, item);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('RenameProfileDialog validates and trims names', (tester) async {

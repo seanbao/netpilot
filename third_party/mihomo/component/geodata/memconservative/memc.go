@@ -1,12 +1,13 @@
 package memconservative
 
 import (
-	"errors"
+	"bytes"
 	"fmt"
 	"runtime"
 
 	"github.com/metacubex/mihomo/component/geodata"
 	"github.com/metacubex/mihomo/component/geodata/router"
+	"google.golang.org/protobuf/proto"
 )
 
 type memConservativeLoader struct {
@@ -24,7 +25,15 @@ func (m *memConservativeLoader) LoadIPByPath(filename, country string) ([]*route
 }
 
 func (m *memConservativeLoader) LoadIPByBytes(geoipBytes []byte, country string) ([]*router.CIDR, error) {
-	return nil, errors.New("memConservative do not support LoadIPByBytes")
+	data, err := emitBytes(bytes.NewReader(geoipBytes), country)
+	if err != nil {
+		return nil, err
+	}
+	var entry router.GeoIP
+	if err := proto.Unmarshal(data, &entry); err != nil {
+		return nil, err
+	}
+	return entry.Cidr, nil
 }
 
 func (m *memConservativeLoader) LoadSiteByPath(filename, list string) ([]*router.Domain, error) {
@@ -37,7 +46,15 @@ func (m *memConservativeLoader) LoadSiteByPath(filename, list string) ([]*router
 }
 
 func (m *memConservativeLoader) LoadSiteByBytes(geositeBytes []byte, list string) ([]*router.Domain, error) {
-	return nil, errors.New("memConservative do not support LoadSiteByBytes")
+	data, err := emitBytes(bytes.NewReader(geositeBytes), list)
+	if err != nil {
+		return nil, err
+	}
+	var entry router.GeoSite
+	if err := proto.Unmarshal(data, &entry); err != nil {
+		return nil, err
+	}
+	return entry.Domain, nil
 }
 
 func newMemConservativeLoader() geodata.LoaderImplementation {

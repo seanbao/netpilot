@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/common/dnspublication"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/iface/anet"
@@ -46,7 +48,10 @@ type Tailscale struct {
 
 	serverStarted bool
 
-	unregisterDNSResolver func()
+	dnsPublication        *dnspublication.Participant
+	dnsPublicationMu      sync.Mutex
+	dnsPublicationClosed  bool
+	unregisterDNSResolver func() // Only guarded memory publication; never Start/Close.
 }
 
 type TailscaleOption struct {
@@ -176,8 +181,33 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 	}
 	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
 	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
-	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
+	// A candidate may legitimately use this private resolver while bootstrapping
+	// provider I/O. Neither construction nor lazy Start/Dial publishes its name.
+	outbound.dnsPublication = dnspublication.NewParticipant(option.Name, outbound.publishDNSRegistration, outbound.retireDNSRegistration)
 	return outbound, nil
+}
+
+func (t *Tailscale) DNSPublicationParticipant() *dnspublication.Participant {
+	return t.dnsPublication
+}
+
+// Actual table/member publication calls these bounded memory-only callbacks.
+// The control writer and exact owner gate belong to that actual publisher.
+func (t *Tailscale) publishDNSRegistration() {
+	t.dnsPublicationMu.Lock()
+	defer t.dnsPublicationMu.Unlock()
+	if !t.dnsPublicationClosed && t.unregisterDNSResolver == nil {
+		t.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(t.Name(), tailscaleDNSTransport{tailscale: t})
+	}
+}
+
+func (t *Tailscale) retireDNSRegistration() {
+	t.dnsPublicationMu.Lock()
+	defer t.dnsPublicationMu.Unlock()
+	if t.unregisterDNSResolver != nil {
+		t.unregisterDNSResolver()
+		t.unregisterDNSResolver = nil
+	}
 }
 
 func (t *Tailscale) start() error {
@@ -462,10 +492,21 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
 }
 
 func (t *Tailscale) Close() error {
-	t.cancel()
+	// Retirement of a registry entry never invokes this native Close. Explicit
+	// Close withdraws only this exact registration, releasing publication locks
+	// before cancellation/startOnce/server.Close can wait for backend work.
+	ruleauthority.ControlWriter.Lock()
+	t.dnsPublicationMu.Lock()
+	t.dnsPublicationClosed = true
 	if t.unregisterDNSResolver != nil {
+		end := ruleauthority.Begin(ruleauthority.Proxies)
 		t.unregisterDNSResolver()
+		t.unregisterDNSResolver = nil
+		end()
 	}
+	t.dnsPublicationMu.Unlock()
+	ruleauthority.ControlWriter.Unlock()
+	t.cancel()
 	t.startOnce.Do(func() {
 		t.startErr = errors.New("tailscale outbound closed")
 	})

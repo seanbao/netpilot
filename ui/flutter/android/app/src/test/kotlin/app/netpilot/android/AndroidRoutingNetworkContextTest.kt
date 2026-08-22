@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -56,9 +57,51 @@ class AndroidRoutingNetworkContextTest {
         assertEquals(8L, AndroidRoutingNetworkContextAuthority.snapshot()?.androidNetworkGeneration)
     }
 
+    @Test
+    fun `bounded subscription reads latest context outside lock and detaches on close`() {
+        val revisions = mutableListOf<Long?>()
+        val subscription = AndroidRoutingNetworkContextAuthority.subscribe {
+            // A callback may safely re-enter the authority; it receives no stale owner DTO.
+            revisions += AndroidRoutingNetworkContextAuthority.snapshot()?.revision
+        }
+        AndroidRoutingNetworkContextAuthority.publish(ready(revision = 5))
+        AndroidRoutingNetworkContextAuthority.publish(invalidated(revision = 4))
+        AndroidRoutingNetworkContextAuthority.publish(invalidated(revision = 6))
+        assertEquals(listOf(5L, null), revisions)
+        subscription.close()
+        subscription.close()
+        AndroidRoutingNetworkContextAuthority.publish(ready(revision = 7))
+        assertEquals(listOf(5L, null), revisions)
+    }
+
+    @Test
+    fun `subscription bound fails closed and a detached slot is reusable`() {
+        val subscriptions = List(AndroidRoutingNetworkContextAuthority.MAX_SUBSCRIPTIONS) {
+            AndroidRoutingNetworkContextAuthority.subscribe {}
+        }
+        assertThrows(IllegalStateException::class.java) {
+            AndroidRoutingNetworkContextAuthority.subscribe { error("must not admit ninth listener") }
+        }
+        subscriptions.first().close()
+        AndroidRoutingNetworkContextAuthority.subscribe {}.close()
+        subscriptions.forEach(AutoCloseable::close)
+    }
+
+    @Test
+    fun `fresh proof is projected and an older owner cannot restore a prior proof`() {
+        val proof = "sha256:" + "a".repeat(64)
+        AndroidRoutingNetworkContextAuthority.publish(ready(5, stableUnderlaySHA256 = proof))
+        assertEquals(proof, AndroidRoutingNetworkContextAuthority.snapshot()?.toProto()?.stableUnderlaySha256)
+        AndroidRoutingNetworkContextAuthority.publish(ready(1, ownerGeneration = 8))
+        assertEquals("", AndroidRoutingNetworkContextAuthority.snapshot()?.stableUnderlaySHA256)
+        AndroidRoutingNetworkContextAuthority.publish(ready(99, stableUnderlaySHA256 = proof))
+        assertEquals("", AndroidRoutingNetworkContextAuthority.snapshot()?.stableUnderlaySHA256)
+    }
+
     private fun ready(
         revision: Long,
         ownerGeneration: Long = 7,
+        stableUnderlaySHA256: String = "",
     ): AndroidPhysicalUnderlaySourceUpdate<String> = AndroidPhysicalUnderlaySourceUpdate(
         physicalEpoch = epoch,
         update = AndroidPhysicalNetworkReady(
@@ -75,6 +118,7 @@ class AndroidRoutingNetworkContextTest {
             transport = AndroidRoutingNetworkTransport.WIFI,
             ipv4Available = true,
             ipv6Available = false,
+            stableUnderlaySHA256 = stableUnderlaySHA256,
         ),
     )
 

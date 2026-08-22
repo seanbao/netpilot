@@ -46,7 +46,7 @@ void main() {
     );
 
     expect(find.text('先导入一个配置'), findsOneWidget);
-    expect(find.textContaining('选择 Clash/mihomo YAML'), findsOneWidget);
+    expect(find.textContaining('在“配置”中导入 YAML、HTTPS 订阅或备份'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, '选择 YAML 文件'));
     await tester.tap(find.widgetWithText(OutlinedButton, '打开配置'));

@@ -1,0 +1,27 @@
+{
+  "deadlineUnixMs": "1710000060000",
+  "execute": {
+    "previewEnhancementGrant": {
+      "catalogIdentitySha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "expectedConfigurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expectedStateVersion": {
+        "generation": "12",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "permissions": {
+        "activeProbe": false,
+        "directToProxy": false,
+        "hedge": false,
+        "proxyToDirect": false,
+        "withinOriginalGroup": true
+      },
+      "profileId": "profile_fixture",
+      "rule": {
+        "bindingOrdinal": 2
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-158",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

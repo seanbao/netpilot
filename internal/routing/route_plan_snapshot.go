@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	RoutePlanSnapshotSchemaVersion uint32 = 1
+	RoutePlanSnapshotSchemaVersion uint32 = 5
 	MaxRoutePlanSnapshotPlans             = 4_096
 	MaxRoutePlanSnapshotInputPlans        = 8_192
 	MaxRoutePlanSnapshotBytes             = 1024 * 1024
@@ -26,6 +26,7 @@ var (
 )
 
 type RoutePlanSnapshotEntry struct {
+	Target *RoutePlanTargetBinding `json:"target,omitempty"`
 	// BuildPolicy is a Core-only input attachment. It is consumed and cleared by
 	// BuildRoutePlanSnapshot and never serialized into the 1 MiB data-plane payload.
 	BuildPolicy        *CanonicalPolicySpec `json:"-"`
@@ -36,6 +37,10 @@ type RoutePlanSnapshotEntry struct {
 }
 
 type RoutePlanSnapshot struct {
+	DefaultEntryAbsent       bool                     `json:"default_entry_absent,omitempty"`
+	CatalogExecution         *RouteCatalogExecution   `json:"catalog_execution,omitempty"`
+	LearningScope            *RoutePlanLearningScope  `json:"learning_scope,omitempty"`
+	DNSEpoch                 uint64                   `json:"dns_epoch,omitempty"`
 	AndroidNetworkGeneration uint64                   `json:"android_network_generation"`
 	ContentSHA256            string                   `json:"content_sha256"`
 	DefaultEntry             RoutePlanSnapshotEntry   `json:"default_entry"`
@@ -53,12 +58,13 @@ type RoutePlanSnapshot struct {
 }
 
 type RoutePlanSnapshotBuildInput struct {
-	DefaultEntry RoutePlanSnapshotEntry
-	Entries      []RoutePlanSnapshotEntry
-	Generation   uint64
-	Graph        PathGraph
-	Network      NetworkContext
-	Policy       CanonicalPolicySpec
+	LearningScope *RoutePlanLearningScope
+	DefaultEntry  RoutePlanSnapshotEntry
+	Entries       []RoutePlanSnapshotEntry
+	Generation    uint64
+	Graph         PathGraph
+	Network       NetworkContext
+	Policy        CanonicalPolicySpec
 }
 
 type routePlanSnapshotLimits struct {
@@ -122,7 +128,7 @@ func buildRoutePlanSnapshotWithLimits(
 	}
 	prepared := make([]RoutePlanSnapshotEntry, len(input.Entries))
 	seen := map[string]struct{}{routePlanSnapshotEntryKey(defaultEntry): {}}
-	seenFingerprints := map[string]struct{}{defaultEntry.Constraint.MatchedRuleFingerprint: {}}
+	seenFingerprints := map[string]struct{}{routePlanSnapshotRuleKey(defaultEntry): {}}
 	for index, entry := range input.Entries {
 		entryPolicy := input.Policy
 		if entry.BuildPolicy != nil {
@@ -149,7 +155,7 @@ func buildRoutePlanSnapshotWithLimits(
 			return RoutePlanSnapshot{}, fmt.Errorf("%w: duplicate plan identity", ErrInvalidRoutePlanSnapshot)
 		}
 		seen[key] = struct{}{}
-		fingerprint := prepared[index].Constraint.MatchedRuleFingerprint
+		fingerprint := routePlanSnapshotRuleKey(prepared[index])
 		if _, duplicate := seenFingerprints[fingerprint]; duplicate {
 			return RoutePlanSnapshot{}, fmt.Errorf("%w: duplicate rule fingerprint", ErrInvalidRoutePlanSnapshot)
 		}
@@ -167,6 +173,8 @@ func buildRoutePlanSnapshotWithLimits(
 	})
 	maximumEntries := min(len(prepared), limits.maxPlans-1)
 	base := RoutePlanSnapshot{
+		LearningScope:            cloneRoutePlanLearningScope(input.LearningScope),
+		DNSEpoch:                 input.Network.DNSEpoch,
 		AndroidNetworkGeneration: input.Network.AndroidNetworkGeneration,
 		DefaultEntry:             defaultEntry,
 		Generation:               input.Generation,
@@ -289,27 +297,40 @@ func ValidateRoutePlanSnapshot(
 		snapshot.GraphSHA256 != graphSHA256 || snapshot.PolicySHA256 != policySHA256 ||
 		snapshot.NetworkContextID != network.OpaqueID ||
 		snapshot.AndroidNetworkGeneration != network.AndroidNetworkGeneration ||
-		snapshot.NetworkGeneration != network.Generation || network.PolicySHA256 != policySHA256 ||
+		snapshot.NetworkGeneration != network.Generation || snapshot.DNSEpoch != network.DNSEpoch || network.PolicySHA256 != policySHA256 ||
 		network.ProfileContentSHA256 != graph.ProfileIdentity.ContentSHA256 {
 		return fmt.Errorf("%w: snapshot identity differs from graph, policy, or network", ErrRoutePlanSnapshotFence)
 	}
 	if err := validateRoutePlanSnapshotShape(snapshot); err != nil {
 		return err
 	}
-	if snapshot.DefaultEntry.Plan.MatchKey != (RouteMatchKey{Kind: "MATCH"}) ||
-		snapshot.DefaultEntry.Constraint.Class != RuleConstraintFallback {
+	if execution := snapshot.CatalogExecution; execution != nil {
+		if err := validateFixedRouteSnapshotPolicy(graph, network, execution.FixedRouteOperations); err != nil {
+			return err
+		}
+		if err := validatePersistentTargetSnapshotPolicy(graph, policy, network, execution.PersistentTargetRoutes); err != nil {
+			return err
+		}
+		if err := validateTemporaryTargetSnapshotPolicy(graph, policy, network, execution.TemporaryTargetRoutes); err != nil {
+			return err
+		}
+	}
+	if !snapshot.DefaultEntryAbsent && (snapshot.DefaultEntry.Plan.MatchKey != (RouteMatchKey{Kind: "MATCH"}) ||
+		snapshot.DefaultEntry.Constraint.Class != RuleConstraintFallback) {
 		return fmt.Errorf("%w: default entry is invalid", ErrInvalidRoutePlanSnapshot)
 	}
 	seen := make(map[string]struct{}, 1+len(snapshot.Entries))
 	seenFingerprints := make(map[string]struct{}, 1+len(snapshot.Entries))
-	if err := validateRoutePlanSnapshotEntry(
-		graph, policy, network, snapshot.Generation, graphSHA256, policySHA256, snapshot.DefaultEntry,
-	); err != nil {
-		return fmt.Errorf("entry 0: %w", err)
+	if !snapshot.DefaultEntryAbsent {
+		if err := validateRoutePlanSnapshotEntry(
+			graph, policy, network, snapshot.Generation, graphSHA256, policySHA256, snapshot.DefaultEntry,
+		); err != nil {
+			return fmt.Errorf("entry 0: %w", err)
+		}
 	}
-	entries := append([]RoutePlanSnapshotEntry{snapshot.DefaultEntry}, snapshot.Entries...)
+	entries := routePlanSnapshotEntriesWithDefault(snapshot)
 	for index, entry := range entries {
-		if index > 0 {
+		if snapshot.DefaultEntryAbsent || index > 0 {
 			if err := validateSerializedRoutePlanSnapshotEntry(
 				graph, network, snapshot.Generation, graphSHA256, policy.EnforcementMode, entry,
 			); err != nil {
@@ -321,7 +342,7 @@ func ValidateRoutePlanSnapshot(
 			return fmt.Errorf("%w: duplicate entry", ErrInvalidRoutePlanSnapshot)
 		}
 		seen[key] = struct{}{}
-		fingerprint := entry.Constraint.MatchedRuleFingerprint
+		fingerprint := routePlanSnapshotRuleKey(entry)
 		if _, duplicate := seenFingerprints[fingerprint]; duplicate {
 			return fmt.Errorf("%w: duplicate rule fingerprint", ErrInvalidRoutePlanSnapshot)
 		}
@@ -479,7 +500,13 @@ func validateSerializedRoutePlanSnapshotEntry(
 }
 
 func validateRoutePlanSnapshotShape(snapshot RoutePlanSnapshot) error {
-	retained := 1 + len(snapshot.Entries)
+	if err := validateRoutePlanLearningScope(snapshot); err != nil {
+		return err
+	}
+	if err := validateRouteCatalogExecutionShape(snapshot); err != nil {
+		return err
+	}
+	retained := RoutePlanSnapshotPlanCount(snapshot)
 	if snapshot.SchemaVersion != RoutePlanSnapshotSchemaVersion || snapshot.Generation == 0 ||
 		snapshot.GraphGeneration == 0 || snapshot.NetworkGeneration == 0 || !validProfileIdentity(
 		snapshot.ProfileIdentity.ID, snapshot.ProfileIdentity.ContentSHA256,
@@ -487,22 +514,59 @@ func validateRoutePlanSnapshotShape(snapshot RoutePlanSnapshot) error {
 		!validSHA256(snapshot.ContentSHA256) || snapshot.NetworkContextID == "" {
 		return fmt.Errorf("%w: snapshot identity is invalid", ErrInvalidRoutePlanSnapshot)
 	}
-	if snapshot.Entries == nil || retained <= 0 || retained > MaxRoutePlanSnapshotPlans ||
+	if snapshot.Entries == nil || retained < 0 || (retained == 0 && !snapshot.DefaultEntryAbsent) || retained > MaxRoutePlanSnapshotPlans ||
 		snapshot.SourcePlanCount < uint32(retained) ||
 		snapshot.DroppedPlanCount != snapshot.SourcePlanCount-uint32(retained) ||
 		snapshot.SourcePlanCount > MaxRoutePlanSnapshotInputPlans {
 		return fmt.Errorf("%w: snapshot plan counts are invalid", ErrRoutePlanSnapshotCapacity)
 	}
-	entries := append([]RoutePlanSnapshotEntry{snapshot.DefaultEntry}, snapshot.Entries...)
+	entries := routePlanSnapshotEntriesWithDefault(snapshot)
+	if snapshot.DefaultEntryAbsent && (snapshot.CatalogExecution == nil || !reflect.DeepEqual(snapshot.DefaultEntry, RoutePlanSnapshotEntry{})) {
+		return fmt.Errorf("%w: absent default requires catalog-only authority", ErrRoutePlanSnapshotFence)
+	}
+	if !snapshot.DefaultEntryAbsent && (snapshot.DefaultEntry.Plan.MatchKey != (RouteMatchKey{Kind: "MATCH"}) ||
+		snapshot.DefaultEntry.Constraint.Class != RuleConstraintFallback ||
+		snapshot.DefaultEntry.Plan.PolicySHA256 != snapshot.PolicySHA256) {
+		return fmt.Errorf("%w: default authority differs from snapshot", ErrRoutePlanSnapshotFence)
+	}
+	seenRules := make(map[string]struct{}, len(entries))
+	previousKey := ""
 	for index, entry := range entries {
 		if err := validateRoutePlanSnapshotEntryShape(entry); err != nil {
 			return fmt.Errorf("entry %d: %w", index, err)
+		}
+		// The native parser does not own the full PathGraph. It must still
+		// reject individually valid entries copied from a different snapshot;
+		// content hashes establish consistency, not cross-entry authority.
+		if entry.Plan.Generation != snapshot.Generation ||
+			entry.Plan.GraphGeneration != snapshot.GraphGeneration ||
+			entry.Plan.GraphSHA256 != snapshot.GraphSHA256 ||
+			entry.Plan.NetworkContextID != snapshot.NetworkContextID ||
+			entry.Constraint.ProfileIdentity != snapshot.ProfileIdentity ||
+			entry.Constraint.GraphGeneration != snapshot.GraphGeneration ||
+			entry.Constraint.EnforcementMode != RoutePlanSnapshotEnforcementMode(snapshot) {
+			return fmt.Errorf("%w: entry %d authority differs from snapshot", ErrRoutePlanSnapshotFence, index)
+		}
+		ruleKey := routePlanSnapshotRuleKey(entry)
+		if _, duplicate := seenRules[ruleKey]; duplicate {
+			return fmt.Errorf("%w: duplicate rule or target entry", ErrInvalidRoutePlanSnapshot)
+		}
+		seenRules[ruleKey] = struct{}{}
+		if snapshot.DefaultEntryAbsent || index > 0 {
+			key := routePlanSnapshotEntryKey(entry)
+			if previousKey != "" && key <= previousKey {
+				return fmt.Errorf("%w: entries are not uniquely canonical", ErrInvalidRoutePlanSnapshot)
+			}
+			previousKey = key
 		}
 	}
 	return nil
 }
 
 func validateRoutePlanSnapshotEntryShape(entry RoutePlanSnapshotEntry) error {
+	if err := validateRoutePlanTargetBinding(entry); err != nil {
+		return err
+	}
 	if err := validateRuleConstraintShape(entry.Constraint); err != nil {
 		return fmt.Errorf("%w: constraint shape: %v", ErrInvalidRoutePlanSnapshot, err)
 	}
@@ -587,12 +651,21 @@ func routePlanSnapshotEntrySHA256(entry RoutePlanSnapshotEntry) (string, error) 
 
 func routePlanSnapshotEntryKey(entry RoutePlanSnapshotEntry) string {
 	return entry.Plan.MatchKey.Kind + "\x00" + entry.Plan.MatchKey.Value + "\x00" +
-		entry.Constraint.MatchedRuleFingerprint
+		routePlanSnapshotRuleKey(entry)
 }
 
 func cloneRoutePlanSnapshot(value RoutePlanSnapshot) RoutePlanSnapshot {
+	value.LearningScope = cloneRoutePlanLearningScope(value.LearningScope)
 	value.DefaultEntry = cloneRoutePlanSnapshotEntry(value.DefaultEntry)
 	value.Entries = cloneRoutePlanSnapshotEntries(value.Entries)
+	if value.CatalogExecution != nil {
+		encoded, _ := json.Marshal(value.CatalogExecution)
+		var clone RouteCatalogExecution
+		if err := json.Unmarshal(encoded, &clone); err != nil {
+			panic(err)
+		}
+		value.CatalogExecution = &clone
+	}
 	return value
 }
 
@@ -605,6 +678,10 @@ func cloneRoutePlanSnapshotEntries(values []RoutePlanSnapshotEntry) []RoutePlanS
 }
 
 func cloneRoutePlanSnapshotEntry(value RoutePlanSnapshotEntry) RoutePlanSnapshotEntry {
+	if value.Target != nil {
+		target := *value.Target
+		value.Target = &target
+	}
 	value.Constraint.AllowedPaths = cloneSlicePreservingNil(value.Constraint.AllowedPaths)
 	value.Constraint.ForbiddenPaths = cloneSlicePreservingNil(value.Constraint.ForbiddenPaths)
 	value.Scope.Candidates = cloneSlicePreservingNil(value.Scope.Candidates)

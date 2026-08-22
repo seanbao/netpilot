@@ -33,7 +33,7 @@ func TestCanonicalPolicyValidatorRejectsNonCanonicalOrContradictoryShapes(t *tes
 		{name: "zero failure threshold", mutate: func(value *CanonicalPolicySpec) { value.ProbeBudget.FailureThreshold = 0 }, want: ErrInvalidPolicy},
 		{name: "empty expectation", mutate: func(value *CanonicalPolicySpec) { value.ProbeBudget.ExpectedOutcome = "" }, want: ErrInvalidPolicy},
 		{name: "direct permission contradiction", mutate: func(value *CanonicalPolicySpec) { value.FallbackPermissions.AllowDirect = false }, want: ErrInvalidPolicy},
-		{name: "all-rules scope", mutate: func(value *CanonicalPolicySpec) { value.AdaptiveScope = "all_rules" }, want: ErrInvalidPolicy},
+		{name: "unknown scope", mutate: func(value *CanonicalPolicySpec) { value.AdaptiveScope = "all_paths_without_constraints" }, want: ErrInvalidPolicy},
 		{name: "unknown enforcement", mutate: func(value *CanonicalPolicySpec) { value.EnforcementMode = "automatic" }, want: ErrInvalidPolicy},
 		{name: "unknown graph path", mutate: func(value *CanonicalPolicySpec) {
 			for index := range value.AllowedPaths {

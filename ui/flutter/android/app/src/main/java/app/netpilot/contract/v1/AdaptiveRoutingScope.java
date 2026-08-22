@@ -26,6 +26,10 @@ public enum AdaptiveRoutingScope
    * <code>ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES = 2;</code>
    */
   ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES(2),
+  /**
+   * <code>ADAPTIVE_ROUTING_SCOPE_ALL_RULES = 3;</code>
+   */
+  ADAPTIVE_ROUTING_SCOPE_ALL_RULES(3),
   UNRECOGNIZED(-1),
   ;
 
@@ -41,6 +45,10 @@ public enum AdaptiveRoutingScope
    * <code>ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES = 2;</code>
    */
   public static final int ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES_VALUE = 2;
+  /**
+   * <code>ADAPTIVE_ROUTING_SCOPE_ALL_RULES = 3;</code>
+   */
+  public static final int ADAPTIVE_ROUTING_SCOPE_ALL_RULES_VALUE = 3;
 
 
   @java.lang.Override
@@ -67,6 +75,7 @@ public enum AdaptiveRoutingScope
       case 0: return ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED;
       case 1: return ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY;
       case 2: return ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES;
+      case 3: return ADAPTIVE_ROUTING_SCOPE_ALL_RULES;
       default: return null;
     }
   }

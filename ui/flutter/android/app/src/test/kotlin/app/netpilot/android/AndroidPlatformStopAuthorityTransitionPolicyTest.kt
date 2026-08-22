@@ -3,6 +3,7 @@ package app.netpilot.android
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -10,6 +11,173 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidPlatformStopAuthorityTransitionPolicyTest {
+    @Test
+    fun `last real native Stop clears only current recovery flag in its original CAS`() {
+        val stopped = completedStopWithHistoricalFailure()
+        val session = requireNotNull(stopped.tunnelSession)
+        assertFalse(session.runtimeApply.recoveryRequired)
+        assertEquals(AndroidRuntimeApplyState.Failed, session.runtimeApply.state)
+        assertEquals("old native apply failure", session.runtimeApply.error)
+        assertEquals(CORE_VERSION, session.runtimeApply.targetCoreStateVersion)
+        assertNull(session.runtimeApply.appliedCoreStateVersion)
+        assertEquals(STOPPED_CURSOR, session.cursor())
+        assertEquals(AndroidHostCommandState.Committed, stopped.command().state)
+        assertEquals(AndroidHostCommandEffectState.Succeeded, stopped.effect().state)
+        assertTrue(stopped.host.artifactLifecycle.cleanupOwners.isEmpty())
+        assertNull(stopped.host.lifecycleOwnership.executionOwner)
+        assertEquals(stopped, AndroidPlatformStateAuthoritySqlRowCodec.decode(
+            AndroidPlatformStateAuthoritySqlRowCodec.encode(stopped),
+        ))
+    }
+
+    @Test
+    fun `legacy owner-free stopped recovery needs exact retained completed native proof and is idempotent`() {
+        val legacy = historicalFailure(completedStopWithHistoricalFailure())
+        val commit = AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(legacy).commit()
+        val next = commit.transaction.authority
+        assertEquals(legacy.host.version, commit.transaction.expectedHostStateVersion)
+        assertEquals(legacy.host.version.generation + 1, next.host.version.generation)
+        assertEquals(legacy.host.commands, next.host.commands)
+        assertEquals(legacy.host.effectHistories, next.host.effectHistories)
+        assertEquals(legacy.host.artifactLifecycle, next.host.artifactLifecycle)
+        assertEquals(legacy.preferences, next.preferences)
+        assertEquals(legacy.tunnelSession?.copy(runtimeApply =
+            requireNotNull(legacy.tunnelSession).runtimeApply.copy(appliedCoreStateVersion = null, recoveryRequired = false)), next.tunnelSession)
+        assertNull(commit.postCommitWork)
+        assertTrue(commit.transaction.artifactWrites.isEmpty())
+        assertSame(next, (AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(next)
+            as AndroidPlatformStateAuthorityTransition.Replay).authority)
+
+        val restarted = AndroidPlatformStateAuthoritySqlRowCodec.decode(
+            AndroidPlatformStateAuthoritySqlRowCodec.encode(legacy),
+        )
+        assertEquals(next, AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(restarted)
+            .commit().transaction.authority)
+    }
+
+    @Test
+    fun `legacy missing proof unrelated stopped cursor and in-flight cleanup never clear recovery`() {
+        val noProof = historicalFailure(stoppedAuthority())
+        val completed = historicalFailure(completedStopWithHistoricalFailure())
+        val differentCursor = requireNotNull(completed.tunnelSession).cursor().copy(
+            ref = AndroidTunnelSessionRef("7".repeat(64), STOPPED_CURSOR.ref.generation + 1),
+        )
+        val differentSession = requireNotNull(completed.tunnelSession).copy(ref = differentCursor.ref)
+        val unrelated = completed.copy(
+            host = completed.host.copy(artifactLifecycle = completed.host.artifactLifecycle.copy(
+                durableCursor = differentCursor,
+            )),
+            tunnelSession = differentSession,
+        )
+        val inFlight = historicalFailure(policy.reserveActiveStop(
+            activeAuthority(), stopCommand(ACTIVE_CURSOR), STOP_EFFECT_ID, STOPPED_CURSOR, NOW,
+        ).commit().transaction.authority)
+        val claimed = claim(inFlight, NOW + 1)
+        val unknown = claimed.authority.copy(host = AndroidHostDurableAggregatePolicy.expireEffectToUnknown(
+            claimed.authority.host,
+            STOP_EFFECT_ID,
+            AndroidHostCommandEffectProof(
+                proofID = "p1:${"d".repeat(32)}",
+                claim = claimed.claim,
+                outcome = AndroidHostCommandEffectProofOutcome.Unknown,
+                observedUnixMs = NOW + 1_001,
+                externalWitnessID = "native:stop-lease-expired",
+                detail = "native Stop remains unknown",
+            ),
+            NOW + 1_001,
+        ).next)
+        for (blocked in listOf(noProof, unrelated, inFlight, unknown)) {
+            val replay = AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(blocked)
+                as AndroidPlatformStateAuthorityTransition.Replay
+            assertSame(blocked, replay.authority)
+            assertTrue(requireNotNull(replay.authority.tunnelSession).runtimeApply.recoveryRequired)
+        }
+        val noOwner = exactNoOwnerNativeRuntimeTopology().let {
+            it.copy(fence = it.fence.copy(observedUnixMs = NOW + 2_000))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            policy.completeAlreadyStoppedStopWithRecovery(
+                unknown, stopCommand(STOPPED_CURSOR), nowUnixMs = NOW + 2_000,
+                ownerFreeRecovery = noOwner,
+            )
+        }
+        val corrupt = AndroidPlatformStateAuthorityPolicy.fromBootstrapEnvelope(
+            AndroidPlatformStateEnvelope(
+                hostStateVersion = version(1),
+                tunnelSession = null,
+                corruptTunnelSnapshot = AndroidCorruptTunnelSnapshot("8".repeat(64), 41),
+                preferences = noProof.preferences,
+                permissionRequests = emptyList(),
+                hostCommands = emptyMap(),
+                dedupeFloorUnixMs = 0,
+            ),
+        )
+        assertSame(corrupt, (AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(corrupt)
+            as AndroidPlatformStateAuthorityTransition.Replay).authority)
+    }
+
+    @Test
+    fun `explicit stopped recovery without retained history requires stable native fence and preserves history`() {
+        val initial = historicalFailure(stoppedAuthority())
+        val command = stopCommand(STOPPED_CURSOR)
+        assertThrows(IllegalStateException::class.java) {
+            policy.completeAlreadyStoppedStop(initial, command, nowUnixMs = NOW)
+        }
+        val noOwner = exactNoOwnerNativeRuntimeTopology().let { observation ->
+            observation.copy(fence = observation.fence.copy(observedUnixMs = NOW))
+        }
+        val commit = policy.completeAlreadyStoppedStopWithRecovery(
+            initial, command, nowUnixMs = NOW, ownerFreeRecovery = noOwner,
+        ).commit()
+        val next = commit.transaction.authority
+        assertEquals(noOwner.fence, commit.transaction.nativeRuntimeTopologyFence)
+        assertTrue(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(initial, next, noOwner.fence))
+        assertFalse(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(initial, next, null))
+        assertFalse(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(
+            initial,
+            next.copy(preferences = requireNotNull(next.preferences).copy(languageTag = "en-US")),
+            noOwner.fence,
+        ))
+        assertFalse(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(
+            initial, next, exactNativeRuntimeTopology(ACTIVE_OWNER).fence.copy(observedUnixMs = NOW),
+        ))
+        assertFalse(requireNotNull(next.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals("old native apply failure", next.tunnelSession?.runtimeApply?.error)
+        assertEquals(initial.tunnelSession?.cursor(), next.tunnelSession?.cursor())
+        assertEquals(initial.preferences, next.preferences)
+        assertEquals(AndroidHostCommandState.Committed, next.command().state)
+        assertTrue(next.host.effectHistories.values.flatten().isEmpty())
+        assertNull(commit.postCommitWork)
+        assertNull(AndroidPlatformStateAppendAdmissionPolicy.classify(initial, commit.transaction))
+    }
+
+    private fun historicalFailure(current: AndroidPlatformStateAuthority): AndroidPlatformStateAuthority =
+        current.copy(tunnelSession = requireNotNull(current.tunnelSession).copy(
+            runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                CORE_VERSION, CORE_VERSION, "old native apply failure", recoveryRequired = true,
+            ),
+        ))
+
+    private fun completedStopWithHistoricalFailure(): AndroidPlatformStateAuthority {
+        val reserved = historicalFailure(policy.reserveActiveStop(
+            activeAuthority(), stopCommand(ACTIVE_CURSOR), STOP_EFFECT_ID, STOPPED_CURSOR, NOW,
+        ).commit().transaction.authority)
+        val claimed = claim(reserved, NOW + 1)
+        return policy.completeNativeStopSuccess(
+            current = claimed.authority,
+            proof = AndroidHostCommandEffectProof(
+                proofID = PROOF_ID,
+                claim = claimed.claim,
+                outcome = AndroidHostCommandEffectProofOutcome.Succeeded,
+                observedUnixMs = NOW + 2,
+                cleanupTarget = ACTIVE_CURSOR,
+                externalWitnessID = "native:stop-cleanup",
+            ),
+            commandFence = reserved.command(),
+            nowUnixMs = NOW + 3,
+        ).commit().transaction.authority
+    }
+
     @Test
     fun `active Stop atomically publishes its stopped fence and first native cleanup effect`() {
         val initial = activeAuthority()

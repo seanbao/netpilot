@@ -1,8 +1,8 @@
 # NetPilot Preview Privacy Notice
 
-> This is a technical Preview disclosure, not yet a final store or jurisdiction-specific privacy
-> policy. A formal release still requires the operator identity, contact channel, effective date,
-> legal basis, retention commitments, user-rights process, and distribution-channel declarations.
+> NetPilot’s distribution channel is GitHub Releases. This notice describes the current Preview.
+> A formal release still requires the maintainer identity, contact channel, effective date,
+> retention commitments, user-rights process and any applicable jurisdiction-specific information.
 
 ## Product boundary
 
@@ -63,5 +63,5 @@ above.
 ## Preview limitations
 
 The privacy and dependency audit is not complete. Formal release remains blocked on a complete
-SBOM, final third-party notices, a supported-device matrix, a distribution-specific privacy policy,
-and store data-safety declarations.
+SBOM, final third-party notices, a supported-device matrix, and accurate privacy and support
+information for GitHub Releases.

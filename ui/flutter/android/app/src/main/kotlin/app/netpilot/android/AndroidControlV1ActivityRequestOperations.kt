@@ -295,8 +295,9 @@ internal class AndroidTypedControlV1ActivityRequestOperations(
         val maxTtlMs = when (expectedOperation) {
             AndroidActivityRequestOperation.EnsureNotificationPermission,
             AndroidActivityRequestOperation.OpenPlatformSettings,
-            AndroidActivityRequestOperation.ExportDiagnostics,
             -> MAX_INTERACTIVE_TTL_MS
+            AndroidActivityRequestOperation.ExportDiagnostics ->
+                AndroidActivityRequestLimits.DIAGNOSTICS_EXPORT_TTL_MS
             AndroidActivityRequestOperation.PickProfileFile ->
                 MAX_PROFILE_FILE_TTL_MS
         }
@@ -733,6 +734,7 @@ internal class AndroidTypedControlV1ActivityRequestOperations(
         "DIAGNOSTICS_EXPORT_CONTENT_UNAVAILABLE",
         "DIAGNOSTICS_EXPORT_DESTINATION_INVALID",
         "PROFILE_FILE_SOURCE_INVALID",
+        "PROFILE_FILE_TOO_LARGE",
         -> ErrorCode.ERROR_CODE_FAILED_PRECONDITION
         "DIAGNOSTICS_EXPORT_IO_OUTCOME_UNKNOWN",
         "DIAGNOSTICS_EXPORT_IO_START_TIMEOUT",

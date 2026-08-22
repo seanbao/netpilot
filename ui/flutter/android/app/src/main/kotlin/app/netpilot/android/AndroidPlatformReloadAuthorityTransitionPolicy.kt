@@ -122,12 +122,9 @@ internal object AndroidPlatformReloadAuthorityTransitionPolicy {
         )
         val currentPreferences = current.preferences
             ?: fail("reload continuation lost its language preference")
-        val nextPreferences = AndroidPlatformPreferences(
-            languageTag = currentPreferences.languageTag,
+        val nextPreferences = currentPreferences.copy(
             smartRouting = newSmartRouting,
             generation = nextPreferencesGeneration(currentPreferences.generation),
-            quickSettingsHintAcknowledged =
-                currentPreferences.quickSettingsHintAcknowledged,
         )
         val next = current.join(candidate.next, projection, nextPreferences)
         return commit(
@@ -1018,11 +1015,9 @@ internal object AndroidPlatformReloadAuthorityTransitionPolicy {
         ) {
             fail("Reload rollback preference evidence is stale")
         }
-        return AndroidPlatformPreferences(
-            languageTag = preferences.languageTag,
+        return preferences.copy(
             smartRouting = applied.descriptor.smartRouting,
             generation = nextPreferencesGeneration(preferences.generation),
-            quickSettingsHintAcknowledged = preferences.quickSettingsHintAcknowledged,
         )
     }
 

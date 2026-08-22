@@ -80,4 +80,22 @@ class AndroidMihomoControllerSecretsTest {
             AndroidMihomoControllerSecretStore(root).secretFor(ref)
         }
     }
+
+    @Test
+    fun `stable underlay uses persistent private key independently of controller sessions`() {
+        val root = temporaryFolder.newFolder("underlay")
+        val first = AndroidMihomoControllerSecretStore(root) { ByteArray(32) { 7 } }
+        val identity = "same-boot-os-underlay".toByteArray()
+        val proof = first.stableUnderlayProof(identity)
+        first.secretFor(AndroidTunnelSessionRef("a".repeat(64), 1))
+        first.secretFor(AndroidTunnelSessionRef("b".repeat(64), 2))
+
+        assertEquals(proof, AndroidMihomoControllerSecretStore(root).stableUnderlayProof(identity))
+        assertEquals(71, proof.length)
+        assertNotEquals(proof, first.stableUnderlayProof("changed-underlay".toByteArray()))
+        val otherDevice = AndroidMihomoControllerSecretStore(temporaryFolder.newFolder("other-device")) {
+            ByteArray(32) { 8 }
+        }
+        assertNotEquals(proof, otherDevice.stableUnderlayProof(identity))
+    }
 }

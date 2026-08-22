@@ -18,19 +18,19 @@ class RunGoFuzzTest(unittest.TestCase):
             result, invocations = self._run(root, summary=summary)
 
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-            self.assertEqual(14, len(invocations))
+            self.assertEqual(15, len(invocations))
             evidence = summary.read_text(encoding="utf-8")
             self.assertIn("go_fuzz_contract=passed\n", evidence)
             self.assertIn("go_fuzz_duration_per_target=1x\n", evidence)
-            self.assertIn("go_fuzz_target_count=14\n", evidence)
-            self.assertIn("go_fuzz_completed_count=14\n", evidence)
+            self.assertIn("go_fuzz_target_count=15\n", evidence)
+            self.assertIn("go_fuzz_completed_count=15\n", evidence)
             target_lines = [
                 line
                 for line in evidence.splitlines()
                 if line.startswith("go_fuzz_target_")
                 and line.split("=", 1)[0].removeprefix("go_fuzz_target_").isdigit()
             ]
-            self.assertEqual(14, len(target_lines))
+            self.assertEqual(15, len(target_lines))
             self.assertEqual([], list(summary.parent.glob(".go-fuzz-summary.*")))
 
     def test_failed_target_leaves_no_passing_manifest(self) -> None:

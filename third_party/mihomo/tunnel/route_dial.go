@@ -12,11 +12,30 @@ import (
 )
 
 type tcpRouteDialResult struct {
-	conn     C.Conn
-	err      error
-	index    int
-	metadata *C.Metadata
-	proxy    C.Proxy
+	conn        C.Conn
+	err         error
+	index       int
+	metadata    *C.Metadata
+	proxy       C.Proxy
+	observation *routeAttemptRecorder
+}
+
+// rejectCancelledTCPRouteDialResult is the acceptance boundary for a completed
+// adapter call. An adapter may return a connection after its caller cancelled;
+// that result must be closed before it can become a route winner.
+func rejectCancelledTCPRouteDialResult(ctx context.Context, result tcpRouteDialResult) error {
+	if err := ctx.Err(); err != nil {
+		result.observation.cancelRequested("caller_cancelled")
+		disposition := "caller_cancelled"
+		var closeErr error
+		if result.conn != nil {
+			closeErr = result.conn.Close()
+			disposition = "late_connection_closed"
+		}
+		result.observation.settle(disposition, "caller_cancelled", result.conn != nil, closeErr)
+		return err
+	}
+	return nil
 }
 
 // completeTCPRouteHandshake is the first and only point allowed to copy inbound bytes to the
@@ -50,24 +69,104 @@ func completeTCPRouteHandshake(
 // dialTCPRoutePlan owns the only adaptive pre-handshake dial race. It never reads or writes
 // inbound business bytes. A winner is selected solely from DialContext completion; the caller may
 // perform a protocol-required first write only after this function has cancelled the loser.
-func dialTCPRoutePlan(
+// A path retirement is a control change before business bytes, so refresh the
+// already matched rule once. The old cohort is tombstoned in Native and cannot
+// be reselected by this refresh. Existing connected streams never enter here.
+func dialTCPRoutePlan(ctx context.Context, primary C.Proxy, metadata *C.Metadata, onError func(C.Proxy, error)) (C.Conn, *C.Metadata, C.Proxy, error) {
+	if metadata != nil && metadata.RouteScopedExecution != nil {
+		return dialRouteScopedTCP(ctx, primary, metadata)
+	}
+	if _, scoped := primary.(*routeScopedProxy); scoped {
+		return nil, metadata, primary, C.ErrScopedExecutionRevoked
+	}
+	report := func(p C.Proxy, err error) {
+		if !errors.Is(err, C.ErrTransferPathChanged) {
+			onError(p, err)
+		}
+	}
+	var err error
+	primary, err = refreshRetiredTransferRoute(ctx, metadata, primary)
+	if err != nil {
+		return nil, metadata, primary, err
+	}
+	conn, selected, winner, err := dialTCPRoutePlanOnce(ctx, primary, metadata, report)
+	if !errors.Is(err, C.ErrTransferPathChanged) {
+		return conn, selected, winner, err
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	primary, err = refreshRetiredTransferRoute(ctx, metadata, primary)
+	if err != nil {
+		return nil, metadata, primary, err
+	}
+	return dialTCPRoutePlanOnce(ctx, primary, metadata, report)
+}
+
+func dialTCPRoutePlanOnce(
 	ctx context.Context,
 	primary C.Proxy,
 	metadata *C.Metadata,
 	onError func(C.Proxy, error),
 ) (C.Conn, *C.Metadata, C.Proxy, error) {
+	clearRouteAttemptBinding(metadata)
+	metadata.RouteTransferTrialIdentitySHA256 = ""
+	if conn, selected, winner, ok := tryTCPTransferTrial(ctx, primary, metadata, onError); ok {
+		return conn, selected, winner, nil
+	}
 	secondary := routePlanSecondaryProxy(metadata, primary)
 	if secondary == nil {
-		conn, err := retry(ctx, func(ctx context.Context) (C.Conn, error) {
-			return primary.DialContext(ctx, metadata)
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		defer cancelAttempt()
+		var selectedObservation *routeAttemptRecorder
+		conn, err := retry(attemptCtx, func(ctx context.Context) (C.Conn, error) {
+			if err := admitRouteCatalogDial(ctx, metadata, primary); err != nil {
+				cancelAttempt() // Stop retry backoff without attributing a dial failure.
+				return nil, err
+			}
+			observation := beginRouteAttempt(metadata, primary)
+			actualMatchAttempt := beginRouteObservedTCPAttempt(ctx, metadata, primary)
+			observedContext := ctx
+			if actualMatchAttempt != nil {
+				observedContext = C.WithNativeRouteAdapterObserver(ctx, actualMatchAttempt)
+			}
+			conn, err := primary.DialContext(observedContext, metadata)
+			actualMatchAttempt.settle(ctx, metadata, conn, err)
+			observation.complete(ctx, conn, err)
+			if errors.Is(err, C.ErrTransferPathChanged) {
+				cancelAttempt()
+				return nil, err
+			}
+			if ctxErr := rejectCancelledTCPRouteDialResult(ctx, tcpRouteDialResult{conn: conn, observation: observation}); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if err != nil {
+				var closeErr error
+				if conn != nil {
+					closeErr = conn.Close()
+				}
+				observation.settle("failed", "", conn != nil, closeErr)
+				return nil, err
+			} else {
+				selectedObservation = observation
+			}
+			return conn, err
 		}, func(err error) {
 			onError(primary, err)
 		})
+		if errors.Is(err, C.ErrTransferPathChanged) {
+			return nil, metadata, primary, err
+		}
+		if ctxErr := rejectCancelledTCPRouteDialResult(ctx, tcpRouteDialResult{conn: conn, observation: selectedObservation}); ctxErr != nil {
+			return nil, metadata, primary, ctxErr
+		}
 		if err == nil && conn == nil {
 			err = errors.New("route dial returned no connection")
 			onError(primary, err)
+			selectedObservation.settle("failed", "", false, nil)
 		}
 		if err == nil && conn != nil {
+			selectedObservation.settleSelectedConnection(metadata, "winner")
 			metadata.RoutePlanWinnerAdapter = primary.Name()
 			if primary.Name() != metadata.RouteOriginalAdapter {
 				metadata.RoutePlanApplied = true
@@ -77,22 +176,31 @@ func dialTCPRoutePlan(
 	}
 
 	primaryCtx, cancelPrimary := context.WithCancel(ctx)
+	defer cancelPrimary()
 	secondaryCtx, cancelSecondary := context.WithCancel(ctx)
+	defer cancelSecondary()
 	results := make(chan tcpRouteDialResult, 2)
-	start := func(index int, dialCtx context.Context, proxy C.Proxy) {
+	primaryAttempt, secondaryAttempt := &routeAttemptHandle{}, &routeAttemptHandle{}
+	start := func(index int, dialCtx context.Context, proxy C.Proxy, handle *routeAttemptHandle) {
 		dialMetadata := metadata.Clone()
 		go func() {
+			if err := admitRouteCatalogDial(dialCtx, dialMetadata, proxy); err != nil {
+				results <- tcpRouteDialResult{err: err, index: index, metadata: dialMetadata, proxy: proxy}
+				return
+			}
+			observation := handle.begin(dialMetadata, proxy)
 			conn, err := proxy.DialContext(dialCtx, dialMetadata)
+			observation.complete(dialCtx, conn, err)
 			if err != nil {
 				onError(proxy, err)
 			}
 			results <- tcpRouteDialResult{
-				conn: conn, err: err, index: index, metadata: dialMetadata, proxy: proxy,
+				conn: conn, err: err, index: index, metadata: dialMetadata, proxy: proxy, observation: observation,
 			}
 		}()
 	}
 
-	start(0, primaryCtx, primary)
+	start(0, primaryCtx, primary, primaryAttempt)
 	timer := time.NewTimer(time.Duration(metadata.RoutePlanHedgeDelayMS) * time.Millisecond)
 	defer timer.Stop()
 	secondaryStarted := false
@@ -106,12 +214,16 @@ func dialTCPRoutePlan(
 		secondaryStarted = true
 		metadata.RoutePlanHedged = true
 		pending++
-		start(1, secondaryCtx, secondary)
+		start(1, secondaryCtx, secondary, secondaryAttempt)
 	}
 
 	for pending > 0 {
 		select {
 		case <-ctx.Done():
+			primaryAttempt.cancel("caller_cancelled")
+			if secondaryStarted {
+				secondaryAttempt.cancel("caller_cancelled")
+			}
 			cancelPrimary()
 			cancelSecondary()
 			failedAdapters = appendRouteDialFailure(failedAdapters, primary.Name())
@@ -119,16 +231,44 @@ func dialTCPRoutePlan(
 				failedAdapters = appendRouteDialFailure(failedAdapters, secondary.Name())
 			}
 			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
-			drainLosingTCPRouteDials(results, pending)
+			drainLosingTCPRouteDials(results, pending, "caller_cancelled")
 			return nil, metadata, primary, ctx.Err()
 		case <-timer.C:
 			startSecondary()
 		case result := <-results:
 			pending--
+			if errors.Is(result.err, errRouteCatalogDialRevoked) || errors.Is(result.err, C.ErrTransferPathChanged) {
+				primaryAttempt.cancel("catalog_revoked")
+				secondaryAttempt.cancel("catalog_revoked")
+				cancelPrimary()
+				cancelSecondary()
+				metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
+				drainLosingTCPRouteDials(results, pending, "catalog_revoked")
+				return nil, metadata, primary, result.err
+			}
+			if ctxErr := rejectCancelledTCPRouteDialResult(ctx, result); ctxErr != nil {
+				primaryAttempt.cancel("caller_cancelled")
+				if secondaryStarted {
+					secondaryAttempt.cancel("caller_cancelled")
+				}
+				cancelPrimary()
+				cancelSecondary()
+				failedAdapters = appendRouteDialFailure(failedAdapters, primary.Name())
+				if secondaryStarted {
+					failedAdapters = appendRouteDialFailure(failedAdapters, secondary.Name())
+				}
+				metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
+				drainLosingTCPRouteDials(results, pending, "caller_cancelled")
+				return nil, metadata, primary, ctxErr
+			}
 			if result.err == nil && result.conn != nil {
 				if result.index == 0 {
+					if secondaryStarted {
+						secondaryAttempt.cancel("race_loser")
+					}
 					cancelSecondary()
 				} else {
+					primaryAttempt.cancel("race_loser")
 					cancelPrimary()
 				}
 				metadata.RoutePlanWinnerAdapter = result.proxy.Name()
@@ -137,7 +277,9 @@ func dialTCPRoutePlan(
 				if result.proxy.Name() != metadata.RouteOriginalAdapter {
 					metadata.RoutePlanApplied = true
 				}
-				drainLosingTCPRouteDials(results, pending)
+				copyTCPRouteDialOutcome(result.metadata, metadata)
+				result.observation.settleSelectedConnection(result.metadata, "winner")
+				drainLosingTCPRouteDials(results, pending, "race_loser")
 				return result.conn, result.metadata, result.proxy, nil
 			}
 			if result.err == nil {
@@ -145,9 +287,11 @@ func dialTCPRoutePlan(
 				onError(result.proxy, result.err)
 			}
 			if result.err != nil {
+				var closeErr error
 				if result.conn != nil {
-					_ = result.conn.Close()
+					closeErr = result.conn.Close()
 				}
+				result.observation.settle("failed", "", result.conn != nil, closeErr)
 				errorsSeen = append(errorsSeen, result.err)
 				failedAdapters = appendRouteDialFailure(failedAdapters, result.proxy.Name())
 			}
@@ -169,17 +313,33 @@ func dialTCPRoutePlan(
 			return nil, metadata, primary, err
 		}
 		fallbackMetadata := metadata.Clone()
+		if err := admitRouteCatalogDial(ctx, fallbackMetadata, fallback); err != nil {
+			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
+			return nil, metadata, primary, err
+		}
+		observation := beginRouteAttempt(fallbackMetadata, fallback)
 		conn, err := fallback.DialContext(ctx, fallbackMetadata)
+		observation.complete(ctx, conn, err)
+		if errors.Is(err, C.ErrTransferPathChanged) {
+			return nil, metadata, primary, err
+		}
+		if ctxErr := rejectCancelledTCPRouteDialResult(ctx, tcpRouteDialResult{conn: conn, observation: observation}); ctxErr != nil {
+			return nil, metadata, primary, ctxErr
+		}
 		if err == nil && conn != nil {
 			metadata.RoutePlanWinnerAdapter = fallback.Name()
 			metadata.RoutePlanHedged = true
 			metadata.RoutePlanApplied = fallback.Name() != metadata.RouteOriginalAdapter
 			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
+			copyTCPRouteDialOutcome(fallbackMetadata, metadata)
+			observation.settleSelectedConnection(fallbackMetadata, "winner")
 			return conn, fallbackMetadata, fallback, nil
 		}
+		var closeErr error
 		if conn != nil {
-			_ = conn.Close()
+			closeErr = conn.Close()
 		}
+		observation.settle("failed", "", conn != nil, closeErr)
 		if err == nil {
 			err = errors.New("adaptive fallback dial returned no connection")
 		}
@@ -192,6 +352,25 @@ func dialTCPRoutePlan(
 	}
 	metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 	return nil, metadata, primary, errors.Join(errorsSeen...)
+}
+
+// Only the coordinator's final outcome is copied. Candidate addresses and
+// identity fields remain isolated; a losing attempt must not redirect the
+// winner or replace the inbound flow's domain.
+func copyTCPRouteDialOutcome(destination, outcome *C.Metadata) {
+	if destination == nil || outcome == nil || destination == outcome {
+		return
+	}
+	destination.RoutePlanWinnerAdapter = outcome.RoutePlanWinnerAdapter
+	destination.RoutePlanApplied = outcome.RoutePlanApplied
+	destination.RoutePlanHedged = outcome.RoutePlanHedged
+	destination.RoutePlanFailedAdapters = append([]string(nil), outcome.RoutePlanFailedAdapters...)
+	// handleTCPConn tracks the inbound metadata, which can differ from Pure's
+	// metadata or a race winner's clone. Preserve the selected stream's original
+	// observer owner; a current metadata owner is not the dial's source identity.
+	destination.RouteAttemptID = outcome.RouteAttemptID
+	destination.RouteAttemptOwnerEpoch = outcome.RouteAttemptOwnerEpoch
+	destination.RouteTransferTrialIdentitySHA256 = outcome.RouteTransferTrialIdentitySHA256
 }
 
 func appendRouteDialFailure(failed []string, adapter string) []string {
@@ -244,16 +423,24 @@ func routePlanSecondaryProxy(metadata *C.Metadata, primary C.Proxy) C.Proxy {
 	return secondary
 }
 
-func drainLosingTCPRouteDials(results <-chan tcpRouteDialResult, pending int) {
+func drainLosingTCPRouteDials(results <-chan tcpRouteDialResult, pending int, reason string) {
 	if pending <= 0 {
 		return
 	}
 	go func() {
 		for ; pending > 0; pending-- {
 			result := <-results
+			var closeErr error
+			disposition := "loser_failed"
 			if result.conn != nil {
-				_ = result.conn.Close()
+				closeErr = result.conn.Close()
+				disposition = "late_connection_closed"
+			} else if reason == "caller_cancelled" {
+				disposition = "caller_cancelled"
+			} else if errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded) {
+				disposition = "loser_cancelled"
 			}
+			result.observation.settle(disposition, reason, result.conn != nil, closeErr)
 		}
 	}()
 }

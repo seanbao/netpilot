@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 from scripts.assert_android_release import (
     AndroidReleaseVerificationError,
+    assert_control_v1_protobuf_fields,
     flutter_split_version_code,
     normalize_sha256,
     parse_apksigner_output,
@@ -66,6 +67,21 @@ Signer #2 certificate SHA-256 digest: {digest}
     return output
 
 
+def dexdump_class(
+    descriptor: str,
+    instance_fields: tuple[str, ...],
+    static_fields: tuple[str, ...] = (),
+) -> str:
+    return (
+        f"  Class descriptor  : '{descriptor}'\n"
+        "  Static fields     -\n"
+        + "".join(f"      name          : '{field}'\n" for field in static_fields)
+        + "  Instance fields   -\n"
+        + "".join(f"      name          : '{field}'\n" for field in instance_fields)
+        + "  Direct methods    -\n"
+    )
+
+
 class AndroidReleaseContractTest(unittest.TestCase):
     def test_accepts_single_expected_non_debug_signer(self) -> None:
         digest, dn = parse_apksigner_output(
@@ -101,6 +117,29 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertEqual(4042, flutter_split_version_code(42, "x86_64"))
         with self.assertRaisesRegex(AndroidReleaseVerificationError, "does not support"):
             flutter_split_version_code(1, "x86")
+
+    def test_accepts_protobuf_fields_with_obfuscated_class_names(self) -> None:
+        common = ("protocolVersion_", "schemaFingerprint_", "requestId_")
+        output = dexdump_class("Lc1/sa;", common + ("requestCase_", "request_"))
+        output += dexdump_class("Lc1/ua;", common + ("responseCase_", "response_"))
+        assert_control_v1_protobuf_fields(output)
+
+    def test_rejects_renamed_or_misplaced_protobuf_fields(self) -> None:
+        common = ("protocolVersion_", "schemaFingerprint_", "requestId_")
+        response = dexdump_class("Lc1/ua;", common + ("responseCase_", "response_"))
+        cases = {
+            "renamed": dexdump_class("Lc1/sa;", ("e", "f", "g", "h", "i", "j")),
+            "static": dexdump_class("Lc1/sa;", common + ("requestCase_",), ("request_",)),
+            "different class": (
+                dexdump_class("Lc1/sa;", common + ("requestCase_",))
+                + dexdump_class("Lc1/ta;", ("request_",))
+            ),
+        }
+        for scenario, request in cases.items():
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(
+                AndroidReleaseVerificationError, "Protobuf Lite fields for RequestEnvelope$"
+            ):
+                assert_control_v1_protobuf_fields(request + response)
 
     def test_verifies_apk_with_external_tool_and_reports_artifact_hash(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

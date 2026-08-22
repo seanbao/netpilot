@@ -1,0 +1,14 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "readRuntimeDnsEvidence": {
+      "firstPage": {
+        "pageSize": 1,
+        "profileId": "profile-home"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "dns-read_runtime_dns_evidence-first",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

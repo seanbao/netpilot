@@ -251,6 +251,72 @@ public  final class ReportRuntimeObservationsResponse extends
     
   }
 
+  public static final int RECEIPT_FIELD_NUMBER = 7;
+  private app.netpilot.contract.v1.RuntimeObservationReportReceipt receipt_;
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   */
+  @java.lang.Override
+  public boolean hasReceipt() {
+    return receipt_ != null;
+  }
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeObservationReportReceipt getReceipt() {
+    return receipt_ == null ? app.netpilot.contract.v1.RuntimeObservationReportReceipt.getDefaultInstance() : receipt_;
+  }
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   */
+  private void setReceipt(app.netpilot.contract.v1.RuntimeObservationReportReceipt value) {
+    value.getClass();
+  receipt_ = value;
+    
+    }
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeReceipt(app.netpilot.contract.v1.RuntimeObservationReportReceipt value) {
+    value.getClass();
+  if (receipt_ != null &&
+        receipt_ != app.netpilot.contract.v1.RuntimeObservationReportReceipt.getDefaultInstance()) {
+      receipt_ =
+        app.netpilot.contract.v1.RuntimeObservationReportReceipt.newBuilder(receipt_).mergeFrom(value).buildPartial();
+    } else {
+      receipt_ = value;
+    }
+    
+  }
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   */
+  private void clearReceipt() {  receipt_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.ReportRuntimeObservationsResponse parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -597,6 +663,77 @@ public  final class ReportRuntimeObservationsResponse extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    @java.lang.Override
+    public boolean hasReceipt() {
+      return instance.hasReceipt();
+    }
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeObservationReportReceipt getReceipt() {
+      return instance.getReceipt();
+    }
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    public Builder setReceipt(app.netpilot.contract.v1.RuntimeObservationReportReceipt value) {
+      copyOnWrite();
+      instance.setReceipt(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    public Builder setReceipt(
+        app.netpilot.contract.v1.RuntimeObservationReportReceipt.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReceipt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    public Builder mergeReceipt(app.netpilot.contract.v1.RuntimeObservationReportReceipt value) {
+      copyOnWrite();
+      instance.mergeReceipt(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Present only for receipt_only requests; runtime_config is then absent.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+     */
+    public Builder clearReceipt() {  copyOnWrite();
+      instance.clearReceipt();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.ReportRuntimeObservationsResponse)
   }
   @java.lang.Override
@@ -619,10 +756,11 @@ public  final class ReportRuntimeObservationsResponse extends
             "ignoredCount_",
             "duplicateCount_",
             "provenance_",
+            "receipt_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\t" +
-              "\u0003\u000b\u0004\u000b\u0005\u000b\u0006\t";
+              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\t" +
+              "\u0003\u000b\u0004\u000b\u0005\u000b\u0006\t\u0007\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

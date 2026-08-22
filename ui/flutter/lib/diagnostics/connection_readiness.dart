@@ -61,7 +61,7 @@ VpnReadiness vpnReadiness({
           : VpnReadinessState.runningUnhealthy,
     );
   }
-  if (isTransientTunnelState(state)) {
+  if (tunnelStatus.preparingStart != null || isTransientTunnelState(state)) {
     return const VpnReadiness(VpnReadinessState.pending);
   }
   if (state == TunnelLifecycleStateView.failed) {
@@ -70,6 +70,28 @@ VpnReadiness vpnReadiness({
   return VpnReadiness(
     hasProfile ? VpnReadinessState.ready : VpnReadinessState.profileRequired,
   );
+}
+
+/// Durable Stop history proves an unresolved outcome. Showing live progress
+/// requires a local request or a timestamped transition from the runtime read.
+bool tunnelStopAwaitingReconciliation(
+  TunnelStatusView status, {
+  bool stopInProgress = false,
+}) {
+  if (stopInProgress ||
+      status.lifecycle.state != TunnelLifecycleStateView.stopping) {
+    return false;
+  }
+  final transition = status.runtime.transition;
+  final startedAt = transition.startedAt;
+  final observedAt = status.runtime.observedAt;
+  final liveStopObserved =
+      transition.phase == TunnelTransitionPhaseView.stoppingRuntime &&
+          startedAt != null &&
+          startedAt > 0 &&
+          observedAt != null &&
+          observedAt >= startedAt;
+  return !liveStopObserved;
 }
 
 enum TunnelStartButtonKind {
@@ -83,24 +105,32 @@ enum TunnelStartButtonKind {
 enum TunnelSecondaryButtonKind {
   recheckStatus,
   recoverSession,
+  stopRecovery,
   cancelStart,
   stop,
 }
 
 class TunnelActionState {
   const TunnelActionState({
-    required this.state,
-    required this.session,
+    required this.status,
     required this.hasProfile,
     required this.busy,
+    this.startInProgress = false,
+    this.canCancelLocalTunnelStart = false,
     this.stopInProgress = false,
     this.failureResolutionInProgress = false,
   });
 
-  final TunnelLifecycleStateView state;
-  final TunnelSessionIdentityView session;
+  final TunnelStatusView status;
+  TunnelLifecycleStateView get state => status.lifecycle.state;
+  TunnelSessionIdentityView get session => status.lifecycle.session;
+  bool get stopAwaitingConfirmation =>
+      tunnelStopAwaitingReconciliation(status, stopInProgress: stopInProgress);
   final bool hasProfile;
   final bool busy;
+  final bool startInProgress;
+  final bool canCancelLocalTunnelStart;
+  TunnelPreparingStartView? get preparingStart => status.preparingStart;
   final bool stopInProgress;
   final bool failureResolutionInProgress;
 
@@ -109,10 +139,23 @@ class TunnelActionState {
   bool get isPending => isPendingTunnelState(state);
   bool get isStopping => state == TunnelLifecycleStateView.stopping;
   bool get hasCorruptSession => session is CorruptTunnelSessionIdentityView;
+  // Host preparation carries a durable command receipt. The local permission
+  // wait has a separate cancel capability owned by the current UI intent.
+  bool get hasPreparingStart =>
+      state == TunnelLifecycleStateView.stopped && preparingStart != null;
+
+  bool get isPreparingStart =>
+      hasPreparingStart ||
+      canCancelLocalTunnelStart ||
+      startInProgress &&
+          hasProfile &&
+          state == TunnelLifecycleStateView.stopped &&
+          !stopInProgress &&
+          !hasCorruptSession;
   // A failed lifecycle which still carries an exact session cursor is not a
   // retryable, owner-free Start failure. Android uses this shape for retained
   // cleanup ownership (artifactApply.recoveryRequired=true), so only the
-  // secondary recovery/recheck action may run until Host settles a successor.
+  // explicitly confirmed Stop may run until Host settles a successor.
   bool get hasRetainedRecoveryOwner =>
       isError && session is ActiveTunnelSessionIdentityView;
 
@@ -120,6 +163,8 @@ class TunnelActionState {
       !busy &&
       !stopInProgress &&
       hasProfile &&
+      !startInProgress &&
+      !hasPreparingStart &&
       !isRunning &&
       !isPending &&
       !isStopping &&
@@ -133,8 +178,10 @@ class TunnelActionState {
       // only be re-read from the authoritative Host before the user retries.
       return true;
     }
-    return session is ActiveTunnelSessionIdentityView &&
-        state != TunnelLifecycleStateView.stopped;
+    return hasPreparingStart ||
+        canCancelLocalTunnelStart ||
+        session is ActiveTunnelSessionIdentityView &&
+            state != TunnelLifecycleStateView.stopped;
   }
 
   bool get canRunSecondaryAction =>
@@ -145,6 +192,8 @@ class TunnelActionState {
       (!busy || isRunning || hasCancelableStart || isError);
 
   bool get hasCancelableStart =>
+      hasPreparingStart ||
+      canCancelLocalTunnelStart ||
       isPending && session is ActiveTunnelSessionIdentityView;
 
   // Stop and Cancel are escape actions. They remain available while unrelated
@@ -159,7 +208,7 @@ class TunnelActionState {
     if (isError) {
       return TunnelStartButtonKind.retry;
     }
-    if (isPending) {
+    if (isPending || isPreparingStart) {
       return TunnelStartButtonKind.pendingStatus;
     }
     if (isStopping) {
@@ -169,12 +218,18 @@ class TunnelActionState {
   }
 
   TunnelSecondaryButtonKind get secondaryButtonKind {
+    if (canCancelLocalTunnelStart) {
+      return TunnelSecondaryButtonKind.cancelStart;
+    }
     if (isError) {
-      return hasCorruptSession
-          ? TunnelSecondaryButtonKind.recoverSession
+      if (hasCorruptSession) {
+        return TunnelSecondaryButtonKind.recoverSession;
+      }
+      return hasRetainedRecoveryOwner
+          ? TunnelSecondaryButtonKind.stopRecovery
           : TunnelSecondaryButtonKind.recheckStatus;
     }
-    if (isPending) {
+    if (hasCancelableStart) {
       return TunnelSecondaryButtonKind.cancelStart;
     }
     return TunnelSecondaryButtonKind.stop;
@@ -218,8 +273,7 @@ ConnectionReadiness connectionReadiness({
     notification: notificationReadiness(notificationPermission),
     vpn: vpnReadiness(hasProfile: hasProfile, tunnelStatus: tunnelStatus),
     action: TunnelActionState(
-      state: tunnelStatus.lifecycle.state,
-      session: tunnelStatus.lifecycle.session,
+      status: tunnelStatus,
       hasProfile: hasProfile,
       busy: busy,
       stopInProgress: stopInProgress,

@@ -17,9 +17,11 @@ EXPECTED_DOCS = frozenset(
         "architecture.md",
         "current-capability-audit.md",
         "current-design.md",
+        "daily-navigation-design.md",
         "document-authority.md",
+        "experience-layout.md",
         "product-capabilities.md",
-        "product-experience-quality-goal.md",
+        "product-daily-use-implementation.md",
         "product-feedback-debugging.md",
         "product-v2-prd.md",
         "roadmap.md",
@@ -90,7 +92,7 @@ def check_android_navigation_theme(repository: Path) -> list[Violation]:
     violations: list[Violation] = []
     if default.findall(".//item[@name='android:windowLightNavigationBar']"):
         violations.append(Violation(relative, "API 27 navigation icon attribute leaked into the API 24 theme"))
-    for color, expected in (("netpilot_canvas", "#FFF7F8F1"), ("netpilot_brand_deep", "#FF4B5D3B")):
+    for color, expected in (("netpilot_canvas", "#FFF7F8FB"), ("netpilot_brand_deep", "#FF264871")):
         if colors.get(color) != expected:
             violations.append(Violation(relative, f"Android navigation brand color drifted: {color}"))
 

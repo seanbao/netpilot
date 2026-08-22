@@ -175,8 +175,10 @@ final class HostControlCoordinator {
   Future<UiPreferencesView> loadUiPreferences() async =>
       (await readAuthority()).preferences;
 
+  // A status read used after a Core commit must not inherit an older shared
+  // authority Future started by another UI action. Keep the existing queue.
   Future<TunnelStatusView> getTunnelStatus() async =>
-      (await readAuthority()).tunnel;
+      (await _serialize(_readAuthorityUnlocked)).tunnel;
 
   /// Observes one OP219 payload-dependent command to a terminal state.
   ///
@@ -245,8 +247,8 @@ final class HostControlCoordinator {
     NetPilotMutationHandle? resumeHandle,
   }) =>
       _serialize(
-        () => _updateLanguageUnlocked(
-          languageTag,
+        () => _updateUiPreferencesUnlocked(
+          languageTag: languageTag,
           resumeHandle: resumeHandle,
         ),
       );
@@ -257,8 +259,8 @@ final class HostControlCoordinator {
         if (authority.preferences.language == languageTag) {
           return authority;
         }
-        return (await _updateLanguageUnlocked(
-          languageTag,
+        return (await _updateUiPreferencesUnlocked(
+          languageTag: languageTag,
           before: authority,
         ))
             .after;
@@ -270,7 +272,28 @@ final class HostControlCoordinator {
         if (authority.preferences.quickSettingsHintAcknowledged) {
           return authority;
         }
-        return (await _updateQuickSettingsHintUnlocked(before: authority))
+        return (await _updateUiPreferencesUnlocked(
+          before: authority,
+          quickSettingsHintAcknowledged: true,
+        ))
+            .after;
+      });
+
+  Future<HostControlAuthority> setProfileIntroduction(
+    String sha256, {
+    String? expectedCurrent,
+  }) =>
+      _serialize(() async {
+        final authority = await _readAuthorityUnlocked();
+        final current = authority.preferences.profileIntroductionSha256;
+        if (current == sha256 ||
+            expectedCurrent != null && current != expectedCurrent) {
+          return authority;
+        }
+        return (await _updateUiPreferencesUnlocked(
+          before: authority,
+          profileIntroductionSha256: sha256,
+        ))
             .after;
       });
 
@@ -288,10 +311,19 @@ final class HostControlCoordinator {
   Future<HostControlStartResult> startTunnel(
     String profileId, {
     required bool smartRouting,
+    String? expectedRoutingPolicySha256,
     NetPilotMutationHandle? resumeHandle,
     HostCommandReceiptView? resumeCommand,
+    TunnelLifecycleView? expectedSwitchStop,
+    bool Function()? canSubmitSwitch,
   }) async {
     final admitted = await _serialize(() async {
+      if (expectedSwitchStop != null && resumeHandle != null) {
+        throw const NetPilotControlV1Exception(
+          'profile switch requires a fresh StartTunnel admission',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        );
+      }
       if (resumeHandle != null) {
         return _resumeStartTunnelUnlocked(
           resumeHandle,
@@ -304,6 +336,18 @@ final class HostControlCoordinator {
         );
       }
       final before = await _readAuthorityUnlocked();
+      if (expectedSwitchStop != null &&
+          (before.tunnel.lifecycle.state != TunnelLifecycleStateView.stopped ||
+              before.hostStateVersion != expectedSwitchStop.hostStateVersion ||
+              before.tunnel.lifecycle.sessionCursor !=
+                  expectedSwitchStop.sessionCursor ||
+              before.tunnel.preparingStart != null ||
+              canSubmitSwitch?.call() != true)) {
+        throw const NetPilotControlV1Exception(
+          'profile switch no longer owns the stopped tunnel',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        );
+      }
       if (before.tunnel.lifecycle.corruptSnapshot != null) {
         throw const NetPilotControlV1Exception(
           'corrupt tunnel authority must be recovered before start',
@@ -317,6 +361,7 @@ final class HostControlCoordinator {
         final commit = await _client.startTunnel(
           profileId,
           smartRouting: smartRouting,
+          expectedRoutingPolicySha256: expectedRoutingPolicySha256,
           expectedTunnel: expectation,
           expectedHostStateVersion: before.hostStateVersion,
         );
@@ -366,6 +411,19 @@ final class HostControlCoordinator {
         profileId: profileId,
         command: admitted.command,
       );
+    }
+    if (expectedSwitchStop != null) {
+      final previous = expectedSwitchStop.sessionCursor;
+      final next = tunnel.lifecycle.sessionCursor;
+      if (previous == null ||
+          next == null ||
+          next.generation != previous.generation + 1 ||
+          next.opaqueId == previous.opaqueId) {
+        throw const NetPilotControlV1Exception(
+          'profile switch Start lost its exact successor session',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        );
+      }
     }
     if (!_isRequestedStartWitness(tunnel, profileId)) {
       throw const NetPilotControlV1Exception(
@@ -484,13 +542,49 @@ final class HostControlCoordinator {
     TunnelStopReasonView reason = TunnelStopReasonView.user,
     NetPilotMutationHandle? resumeHandle,
     HostCommandReceiptView? resumeCommand,
+    TunnelSessionCursorView? expectedSessionCursor,
+    TunnelPreparingStartView? expectedPreparingStart,
+    HostStateVersionView? expectedRunningVersion,
+    bool Function()? canSubmitSwitch,
   }) =>
       _serialize(() async {
         if (resumeHandle != null) {
-          return _resumeStopTunnelUnlocked(
+          if (expectedPreparingStart != null &&
+              resumeCommand?.targetTunnel != null &&
+              resumeCommand!.targetTunnel != expectedPreparingStart.cursor) {
+            throw const NetPilotControlV1Exception(
+              'StopTunnel recovery belongs to a different preparing Start',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            );
+          }
+          if (expectedSessionCursor != null &&
+              resumeCommand != null &&
+              resumeCommand.targetTunnel != expectedSessionCursor) {
+            throw const NetPilotControlV1Exception(
+              'StopTunnel recovery belongs to a different confirmed session',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            );
+          }
+          final result = await _resumeStopTunnelUnlocked(
             resumeHandle,
             initial: resumeCommand,
           );
+          if (expectedPreparingStart != null &&
+              result.command.targetTunnel != null &&
+              result.command.targetTunnel != expectedPreparingStart.cursor) {
+            throw const NetPilotControlV1Exception(
+              'StopTunnel recovery belongs to a different preparing Start',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            );
+          }
+          if (expectedSessionCursor != null &&
+              result.command.targetTunnel != expectedSessionCursor) {
+            throw const NetPilotControlV1Exception(
+              'StopTunnel recovery belongs to a different confirmed session',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            );
+          }
+          return result;
         }
         if (resumeCommand != null) {
           throw const NetPilotControlV1Exception(
@@ -499,12 +593,51 @@ final class HostControlCoordinator {
         }
         final before = await _readAuthorityUnlocked();
         final cursor = before.tunnel.lifecycle.sessionCursor;
+        if (expectedPreparingStart != null) {
+          final current = before.tunnel.preparingStart;
+          final prior = expectedPreparingStart.command;
+          if (current == null ||
+              !_sameHandle(current.command.handle, prior.handle) ||
+              current.cursor != expectedPreparingStart.cursor ||
+              current.profileId != expectedPreparingStart.profileId ||
+              current.command.hostStateVersion != prior.hostStateVersion ||
+              current.command.updatedAt != prior.updatedAt ||
+              current.command.state != prior.state) {
+            throw const NetPilotControlV1Exception(
+              'preparing Start changed before cancellation admission',
+              code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+            );
+          }
+        }
         if (cursor == null || before.tunnel.lifecycle.corruptSnapshot != null) {
           throw const NetPilotControlV1Exception(
             'stop requires one non-corrupt authoritative tunnel session',
             code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
           );
         }
+        if (expectedSessionCursor != null &&
+            (cursor != expectedSessionCursor ||
+                before.tunnel.lifecycle.state !=
+                    (expectedRunningVersion == null
+                        ? TunnelLifecycleStateView.failed
+                        : TunnelLifecycleStateView.running))) {
+          throw const NetPilotControlV1Exception(
+            'tunnel session changed after Stop recovery confirmation',
+            code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          );
+        }
+        if (expectedRunningVersion != null &&
+            (expectedSessionCursor == null ||
+                before.hostStateVersion != expectedRunningVersion ||
+                before.tunnel.preparingStart != null ||
+                canSubmitSwitch?.call() != true)) {
+          throw const NetPilotControlV1Exception(
+            'profile switch no longer owns the running tunnel',
+            code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          );
+        }
+        // The recovery dialog cannot authorize whichever session appeared
+        // while Host command rebuilding or this serialized read was awaited.
         late final HostCommandReceiptView command;
         try {
           final commit = await _client.stopTunnel(
@@ -701,19 +834,24 @@ final class HostControlCoordinator {
         return settled;
       });
 
-  Future<HostControlMutationResult> _updateLanguageUnlocked(
-    String languageTag, {
+  Future<HostControlMutationResult> _updateUiPreferencesUnlocked({
+    String? languageTag,
+    bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
     HostControlAuthority? before,
   }) async {
     final authority = before ?? await _readAuthorityUnlocked();
+    final language = languageTag ?? authority.preferences.language;
     final settled = await _runMutation<UpdateUiPreferencesCommit>(
       before: authority,
       resumeHandle: resumeHandle,
       invoke: (handle) => _client.updateUiPreferences(
-        languageTag: languageTag,
+        languageTag: language,
         expectedGeneration: authority.preferences.generation,
         expectedHostStateVersion: authority.hostStateVersion,
+        quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
+        profileIntroductionSha256: profileIntroductionSha256,
         resumeHandle: handle,
       ),
       receipt: (commit) => commit.command,
@@ -724,39 +862,16 @@ final class HostControlCoordinator {
         );
       },
     );
-    if (settled.after.preferences.language != languageTag) {
+    final preferences = settled.after.preferences;
+    if (preferences.language != language ||
+        quickSettingsHintAcknowledged != null &&
+            preferences.quickSettingsHintAcknowledged !=
+                quickSettingsHintAcknowledged ||
+        profileIntroductionSha256 != null &&
+            preferences.profileIntroductionSha256 !=
+                profileIntroductionSha256) {
       throw const NetPilotControlV1Exception(
-        'committed language update is absent from Host authority',
-      );
-    }
-    return settled;
-  }
-
-  Future<HostControlMutationResult> _updateQuickSettingsHintUnlocked({
-    HostControlAuthority? before,
-  }) async {
-    final authority = before ?? await _readAuthorityUnlocked();
-    final settled = await _runMutation<UpdateUiPreferencesCommit>(
-      before: authority,
-      resumeHandle: null,
-      invoke: (handle) => _client.updateUiPreferences(
-        languageTag: authority.preferences.language,
-        expectedGeneration: authority.preferences.generation,
-        expectedHostStateVersion: authority.hostStateVersion,
-        quickSettingsHintAcknowledged: true,
-        resumeHandle: handle,
-      ),
-      receipt: (commit) => commit.command,
-      observeInitial: (commit) {
-        _observeMutationProjection(
-          commit.command,
-          preferences: commit.preferences,
-        );
-      },
-    );
-    if (!settled.after.preferences.quickSettingsHintAcknowledged) {
-      throw const NetPilotControlV1Exception(
-        'committed Quick Settings acknowledgement is absent from Host authority',
+        'committed UI preference is absent from Host authority',
       );
     }
     return settled;
@@ -1063,9 +1178,14 @@ final class HostControlCoordinator {
   Future<HostControlAuthority> _readAuthorityUnlocked() async {
     final snapshot = await _client.getHostSnapshot();
     final durable = snapshot.durable;
-    final tunnel = snapshot.tunnel;
-    final lifecycleVersion = _requireTunnelAuthority(tunnel);
+    final rawTunnel = snapshot.tunnel;
+    final lifecycleVersion = _requireTunnelAuthority(rawTunnel);
     _requireAtomicSnapshot(durable, lifecycleVersion);
+    final tunnel = TunnelStatusView(
+      lifecycle: rawTunnel.lifecycle,
+      runtime: rawTunnel.runtime,
+      preparingStart: _preparingStart(durable, rawTunnel.runtime),
+    );
 
     var nextVersion = _nextAuthorityVersion(
       _observedHostVersion,
@@ -1099,6 +1219,35 @@ final class HostControlCoordinator {
     _observedPreferences = nextPreferences;
     _latest = authority;
     return authority;
+  }
+
+  TunnelPreparingStartView? _preparingStart(
+    HostDurableSnapshotView durable,
+    TunnelRuntimeView runtime,
+  ) {
+    final lifecycle = durable.tunnelLifecycle;
+    if (lifecycle.state != TunnelLifecycleStateView.stopped ||
+        lifecycle.sessionCursor == null ||
+        durable.nonterminalPublicCommands.length != 1 ||
+        runtime.transition.phase != TunnelTransitionPhaseView.idle ||
+        runtime.hostRuntimeActive == true ||
+        runtime.ingressActive == true ||
+        runtime.controlEndpointActive == true ||
+        runtime.nativeOwnerConfirmed == true) {
+      return null;
+    }
+    final command = durable.nonterminalPublicCommands.single;
+    if (command.handle.operation != common.Operation.OPERATION_START_TUNNEL ||
+        command.phase != HostCommandPhaseView.preparing ||
+        (command.state != common.MutationState.MUTATION_STATE_RESERVED &&
+            command.state != common.MutationState.MUTATION_STATE_RUNNING) ||
+        command.targetTunnel != lifecycle.sessionCursor) {
+      return null;
+    }
+    return TunnelPreparingStartView(
+      command: command,
+      profileId: lifecycle.profileId,
+    );
   }
 
   Future<T> _serialize<T>(Future<T> Function() action) {
@@ -1299,7 +1448,9 @@ final class HostControlCoordinator {
                 (observed.language != prior.language ||
                     observed.smartRouting != prior.smartRouting ||
                     observed.quickSettingsHintAcknowledged !=
-                        prior.quickSettingsHintAcknowledged))) {
+                        prior.quickSettingsHintAcknowledged ||
+                    observed.profileIntroductionSha256 !=
+                        prior.profileIntroductionSha256))) {
       throw const NetPilotControlV1Exception(
         'UI preference generation regressed or changed in place',
       );

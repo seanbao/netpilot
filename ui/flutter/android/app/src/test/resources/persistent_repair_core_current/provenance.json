@@ -1,0 +1,310 @@
+{
+  "actual_body_sha256": "1aa4c23899fb6f20113ad8604cdcc3ee06e1bb7ad76f03d26fc59312a4640c3e",
+  "actual_good_connections": 2,
+  "actual_origin_requests": 2,
+  "actual_original_connections": 3,
+  "comparison_reference": "verify:scoped-real",
+  "configuration_revision": "sha256:20a675558870b59cc5389ca04531bc6ea39c1a08043c5f560c4b6073a57a5889",
+  "files": [
+    {
+      "name": "01.request.pb",
+      "bytes": 160,
+      "sha256": "af4c7243cbb8801aeb8e3a3f8fc46614421ab4b1c2be82f0ae347264fcb427ff"
+    },
+    {
+      "name": "01.response.pb",
+      "bytes": 360,
+      "sha256": "37e750d488995ba7945e546c13325179dc9280ad43ff197fdf452c765399d85d"
+    },
+    {
+      "name": "02.request.pb",
+      "bytes": 832,
+      "sha256": "d9d1ca3dee5f72d7acd3981339afa84ac72f42621e8173a3a90ab034230628d3"
+    },
+    {
+      "name": "02.response.pb",
+      "bytes": 2788,
+      "sha256": "4062e576638ed7c1ae0beb083bb5665cf05ddfaf1ebb5ea79d59e98fc3eff99f"
+    },
+    {
+      "name": "03.request.pb",
+      "bytes": 511,
+      "sha256": "228fcd24ab661fd385a3e25faacd2d028c02ee37f369d09f542a4f87d071d953"
+    },
+    {
+      "name": "03.response.pb",
+      "bytes": 609,
+      "sha256": "a8540d0575790ed4be92943bb29cede868182754eccf706a388811f9147de9e9"
+    },
+    {
+      "name": "04.request.pb",
+      "bytes": 518,
+      "sha256": "9158e8f8d8b071c26083d7bb393958ecd4eca320c3421cb292d41b82a9b622a0"
+    },
+    {
+      "name": "04.response.pb",
+      "bytes": 616,
+      "sha256": "f2b01af7449c1ad09a7b52798365cf13393f870c26ec78d393ec5a75fd0b6861"
+    },
+    {
+      "name": "05.request.pb",
+      "bytes": 284,
+      "sha256": "08999ad4870d8f3418872933ebb2974b158cec568692634400356e2e24ab2e1c"
+    },
+    {
+      "name": "05.response.pb",
+      "bytes": 615,
+      "sha256": "9973b055dff8c354cf65cbdbea49215acf0a75f59cd760dc8619f1051eb964aa"
+    },
+    {
+      "name": "06.request.pb",
+      "bytes": 175,
+      "sha256": "56a24f86842313993564bac1c859e6764e8309d7795f188a38028f0ff8d881e3"
+    },
+    {
+      "name": "06.response.pb",
+      "bytes": 3116,
+      "sha256": "ed1b30febbfb8b79a6fc203f40ab419d478647277f673f248012cca01a6e7c40"
+    },
+    {
+      "name": "07.request.pb",
+      "bytes": 161,
+      "sha256": "f623115f10c250bce4d8614a01d80e81d6341c62abf5c4a22f1ebc999524b52d"
+    },
+    {
+      "name": "07.response.pb",
+      "bytes": 3258,
+      "sha256": "91b8f018763f7e2a3a55dae1eb836226ae562c04eb766bd14e0c708587715feb"
+    },
+    {
+      "name": "08.request.pb",
+      "bytes": 536,
+      "sha256": "a6e5331f4328892c9f621a651948ecd4db141dbebfd31400c6e33e29ee11aa14"
+    },
+    {
+      "name": "08.response.pb",
+      "bytes": 634,
+      "sha256": "af96b699f3d03c895f16791b75ae4543861bc1b74111d429c8807e7c781c5b19"
+    },
+    {
+      "name": "09.request.pb",
+      "bytes": 302,
+      "sha256": "89243dc6897769cc4051c6eac0928b43e77d648313b2953ddd27571a7253215c"
+    },
+    {
+      "name": "09.response.pb",
+      "bytes": 633,
+      "sha256": "51bee17ae994a2f648fc00844f1b99e0770b08ba9de736a717ad37337f718234"
+    },
+    {
+      "name": "10.request.pb",
+      "bytes": 159,
+      "sha256": "d21142318ae208335ee6087db146d481158485cf8664461ffc0e22d72fb89550"
+    },
+    {
+      "name": "10.response.pb",
+      "bytes": 3623,
+      "sha256": "e8679dda41ce3325a04648bfbd5ed9c39636b7f1cce0f3b4195573f3e38e15d2"
+    },
+    {
+      "name": "11.request.pb",
+      "bytes": 508,
+      "sha256": "90f6b9cdfc03675ae8d898bcd4b01c243bc9ff8cbf46e7759e838c544342160f"
+    },
+    {
+      "name": "11.response.pb",
+      "bytes": 610,
+      "sha256": "8d865284748879aa8228cffd9d9df954628fbeed901e37e80a8b53228df3f390"
+    },
+    {
+      "name": "12.request.pb",
+      "bytes": 515,
+      "sha256": "c3deb81ef823343c3337e4ad8c081f5f48dfdcf0c36b9e6412f3ec2838f46496"
+    },
+    {
+      "name": "12.response.pb",
+      "bytes": 617,
+      "sha256": "60876f5a88df4b190628477548752c197ad6fd39e780995fefa894702403a742"
+    },
+    {
+      "name": "13.request.pb",
+      "bytes": 285,
+      "sha256": "bf8a8ee4f6f8fee02d2155e9ae2f934bfa1ce6fc38b9234361bcd30fd7b0c9dd"
+    },
+    {
+      "name": "13.response.pb",
+      "bytes": 616,
+      "sha256": "77e525c624cd4d952934b6f9c04c601340c65398f62f0b08a3e3b8272394e5fd"
+    },
+    {
+      "name": "14.request.pb",
+      "bytes": 174,
+      "sha256": "69ced4cea7ea9a553881bcee7700009055ed78cfb5ace0949b24c038afdbb748"
+    },
+    {
+      "name": "14.response.pb",
+      "bytes": 3482,
+      "sha256": "b4e48196b1df1300533559e0b3e27f320bc583dcfaff88d208e7627bd9bf9556"
+    },
+    {
+      "name": "15.request.pb",
+      "bytes": 163,
+      "sha256": "c562c23e8f62878cb540a01e7d066c71a218c9b9d83865f16429e4fc38ec895a"
+    },
+    {
+      "name": "15.response.pb",
+      "bytes": 3633,
+      "sha256": "0294fe744cfe211bc73bab6074b49b74bdde4f4fd60c8a1ea7c5a60df1db110a"
+    }
+  ],
+  "pairs": 15,
+  "producer_source_sha256": "b95d9d23ca2eed9f60e165b0b372a974660cde367906a61fe935f9f2ac4df762",
+  "producer_test": "TestPersistentRepairBinaryCoreNativeHTTPAndRevocation",
+  "profile_id": "profile_942ee946b048464739b99084fdbff8cf",
+  "real_toggle_count": 0,
+  "schema": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "scope": "Actual public Core/SQLite and Native scoped actors/opaque publication with original TLS/HTTP full body/no replay. Controlled callback error keeps desired commit separate from true publication; unavailable is not forged pending_install. Host TUN lifecycle and closed loopback origin fixtures; not JNI/Android/VPN/public-effect/whole Goal acceptance.",
+  "stages": [
+    {
+      "index": 1,
+      "label": "empty",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "01.request.pb",
+      "response_file": "01.response.pb"
+    },
+    {
+      "index": 2,
+      "label": "preview",
+      "operation": "preview_runtime_persistent_repair",
+      "request_file": "02.request.pb",
+      "response_file": "02.response.pb"
+    },
+    {
+      "index": 3,
+      "label": "apply",
+      "operation": "apply_runtime_persistent_repair",
+      "request_file": "03.request.pb",
+      "response_file": "03.response.pb"
+    },
+    {
+      "index": 4,
+      "label": "apply-replay",
+      "operation": "apply_runtime_persistent_repair",
+      "request_file": "04.request.pb",
+      "response_file": "04.response.pb"
+    },
+    {
+      "index": 5,
+      "label": "apply-query",
+      "operation": "query_mutation",
+      "request_file": "05.request.pb",
+      "response_file": "05.response.pb"
+    },
+    {
+      "execution_state": "unavailable",
+      "index": 6,
+      "label": "awaiting-publication",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "06.request.pb",
+      "response_file": "06.response.pb"
+    },
+    {
+      "execution_state": "confirmed_active",
+      "index": 7,
+      "label": "active",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "07.request.pb",
+      "response_file": "07.response.pb"
+    },
+    {
+      "index": 8,
+      "label": "apply-replay-after-publication",
+      "operation": "apply_runtime_persistent_repair",
+      "request_file": "08.request.pb",
+      "response_file": "08.response.pb"
+    },
+    {
+      "index": 9,
+      "label": "apply-query-after-publication",
+      "operation": "query_mutation",
+      "request_file": "09.request.pb",
+      "response_file": "09.response.pb"
+    },
+    {
+      "execution_state": "confirmed_active",
+      "index": 10,
+      "label": "used",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "10.request.pb",
+      "response_file": "10.response.pb"
+    },
+    {
+      "index": 11,
+      "label": "revoke",
+      "operation": "revoke_runtime_persistent_repair",
+      "request_file": "11.request.pb",
+      "response_file": "11.response.pb"
+    },
+    {
+      "index": 12,
+      "label": "revoke-replay",
+      "operation": "revoke_runtime_persistent_repair",
+      "request_file": "12.request.pb",
+      "response_file": "12.response.pb"
+    },
+    {
+      "index": 13,
+      "label": "revoke-query",
+      "operation": "query_mutation",
+      "request_file": "13.request.pb",
+      "response_file": "13.response.pb"
+    },
+    {
+      "execution_state": "unavailable",
+      "index": 14,
+      "label": "awaiting-retirement",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "14.request.pb",
+      "response_file": "14.response.pb"
+    },
+    {
+      "execution_state": "confirmed_inactive",
+      "index": 15,
+      "label": "inactive",
+      "operation": "read_runtime_persistent_repairs",
+      "request_file": "15.request.pb",
+      "response_file": "15.response.pb"
+    }
+  ],
+  "toggle_wire_count": 0,
+  "pair_count": 15,
+  "capture_source": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/exports/repair",
+  "payloads_unmodified": true,
+  "import_producer_source_identity": {
+    "source_manifest": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/producer-source-before.sha256",
+    "source_manifest_sha256": "348e514f586012797a2509a6d5a5cbf7b72e3cddee849306e47a1fe2c89f64ff",
+    "identity_scope": "original actual successful producer capture; not live-before-after equality",
+    "reviewed_unused_tagged_STOP_harness_delta_to_live": {
+      "mobile/mihomo/scoped_transfer_direction_stop_support_linux_test.go": {
+        "before": "8450bfffb7e47ed43f18163381f5b6a4fd915fbcb44327b77812be64357349e8",
+        "after": "9ccb2fe5142e64172e3a5b4fd25610e419435a4f59645cfb16d0c25872c9acd8"
+      }
+    }
+  },
+  "import_successful_section": {
+    "log": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/native-exporters.log",
+    "log_sha256": "8f68b44dc01b78ea3be4829d10a9093b53e420f9efd74a876a061c50da3a3835",
+    "successful_tests": [
+      "TestScopedTransferPublicTypedF8Exporter",
+      "TestScopedTransferPublicTypedF8NegativeExporter",
+      "TestScopedTransferPublicFrozenPageActualIndependentRuleGroupAndOrdinaryDial",
+      "TestPersistentRepairBinaryCoreNativeHTTPAndRevocation",
+      "TestPersistentRepairToggleBinaryCoreNativeHTTPAndRevocation",
+      "TestPersistentScopedPublicBinaryActualNativeBodyCycle",
+      "TestTemporaryScopedPublicBinaryActualNativeSocketCycle",
+      "TestScopedEnhancementActualAutomaticComparisonChainRetirementAndSettledACK"
+    ],
+    "whole_package_passed": true,
+    "failed_original_STOP_preserved": false
+  }
+}

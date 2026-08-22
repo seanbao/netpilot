@@ -299,6 +299,9 @@ internal data class AndroidCoreExecutableArtifactSnapshot(
     val sourceStateVersion: AndroidCoreStateVersion,
     val configHash: String,
     val effectiveSmartRouting: Boolean,
+    val profileContentSHA256: String = "",
+    val configurationRevision: String = "",
+    val routingPolicySHA256: String? = null,
 ) {
     init {
         require(
@@ -321,6 +324,16 @@ internal fun interface AndroidCoreExecutableArtifactSnapshotPort {
     fun prepare(
         applied: AndroidPlatformTunnelSessionMaterialization,
     ): AndroidCoreExecutableArtifactSnapshot
+
+    fun prepare(
+        applied: AndroidPlatformTunnelSessionMaterialization,
+        expectedRoutingPolicySHA256: String?,
+    ): AndroidCoreExecutableArtifactSnapshot {
+        check(expectedRoutingPolicySHA256 == null) {
+            "this Core artifact port cannot prove an explicit Start routing-policy expectation"
+        }
+        return prepare(applied)
+    }
 }
 
 /**
@@ -333,6 +346,11 @@ internal class AndroidPreparedCoreExecutableArtifactSnapshotPort(
 ) : AndroidCoreExecutableArtifactSnapshotPort {
     override fun prepare(
         applied: AndroidPlatformTunnelSessionMaterialization,
+    ): AndroidCoreExecutableArtifactSnapshot = prepare(applied, null)
+
+    override fun prepare(
+        applied: AndroidPlatformTunnelSessionMaterialization,
+        expectedRoutingPolicySHA256: String?,
     ): AndroidCoreExecutableArtifactSnapshot {
         val current = artifactPreparer.currentStateVersion(applied.profileID)
         val prepared = artifactPreparer.prepare(
@@ -340,6 +358,7 @@ internal class AndroidPreparedCoreExecutableArtifactSnapshotPort(
                 profileID = applied.profileID,
                 minimumStateVersion = current,
                 smartRouting = applied.descriptor.smartRouting,
+                expectedRoutingPolicySHA256 = expectedRoutingPolicySHA256,
                 clashPort = applied.clashPort,
                 controllerSecret = if (applied.clashPort > 0) {
                     controllerSecret.secretFor(applied.cursor.ref)
@@ -359,6 +378,9 @@ internal class AndroidPreparedCoreExecutableArtifactSnapshotPort(
             sourceStateVersion = prepared.sourceStateVersion,
             configHash = prepared.configHash,
             effectiveSmartRouting = effectiveSmartRouting,
+            profileContentSHA256 = prepared.profileContentSHA256,
+            configurationRevision = prepared.configurationRevision,
+            routingPolicySHA256 = prepared.routingPolicySHA256,
         )
     }
 }

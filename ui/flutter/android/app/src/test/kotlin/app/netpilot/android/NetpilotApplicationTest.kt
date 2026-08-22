@@ -24,120 +24,62 @@ class NetpilotApplicationTest {
     }
 
     @Test
-    fun `missing runtime identity resets only Android Host database family`() {
-        val root = temporaryFolder.newFolder("no-backup")
-        val database = File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).apply {
-            writeText("old host state")
-        }
-        val wal = File(root, "${database.name}-wal").apply { writeText("old wal") }
-        val shm = File(root, "${database.name}-shm").apply { writeText("old shm") }
-        val unrelatedCoreProfile = File(root.parentFile, "profile.yaml").apply {
-            writeText("proxies: []")
-        }
-
-        assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
-            AndroidEngineFamilyMigration.migrate(root),
+    fun `runtime identity changes preserve Host authority journals and Core adoption evidence`() {
+        val older = AndroidEngineRuntimeMigrationIdentity.markerContent(
+            AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID,
+            AndroidTunnelArtifactHostExecutionCapabilityProvider.REVISION - 1,
         )
+        for ((index, previous) in listOf(null, "mihomo-v0\n", older).withIndex()) {
+            val root = temporaryFolder.newFolder("upgrade-$index")
+            previous?.let { File(root, ANDROID_ENGINE_RUNTIME_MARKER).writeText(it) }
+            val retained = listOf(
+                AndroidSqlitePlatformStateStore.DATABASE_NAME,
+                "${AndroidSqlitePlatformStateStore.DATABASE_NAME}-wal",
+                "${AndroidSqlitePlatformStateStore.DATABASE_NAME}-shm",
+                ANDROID_LEGACY_ENGINE_FAMILY_MARKER,
+                "netpilot/netpilot-runtime-history.sqlite3",
+                "netpilot-target-intent/intent.pb",
+            ).associateWith { name ->
+                File(root, name).apply {
+                    parentFile!!.mkdirs()
+                    writeText("durable bytes: $name")
+                }.readBytes()
+            }
 
-        assertFalse(database.exists())
-        assertFalse(wal.exists())
-        assertFalse(shm.exists())
-        assertTrue(File(root, ANDROID_ENGINE_RUNTIME_MARKER).isFile)
-        assertEquals("proxies: []", unrelatedCoreProfile.readText())
+            assertEquals(
+                AndroidEngineFamilyMigrationDecision.UPDATE_RUNTIME_IDENTITY,
+                AndroidEngineFamilyMigration.migrate(root),
+            )
+            retained.forEach { (name, expected) ->
+                org.junit.Assert.assertArrayEquals(name, expected, File(root, name).readBytes())
+            }
+            assertEquals(
+                AndroidEngineRuntimeMigrationIdentity.markerContent,
+                File(root, ANDROID_ENGINE_RUNTIME_MARKER).readText(),
+            )
+            assertEquals(
+                AndroidEngineFamilyMigrationDecision.KEEP_RUNTIME_IDENTITY,
+                AndroidEngineFamilyMigration.migrate(root),
+            )
+        }
     }
 
     @Test
-    fun `exact current capability identity preserves newly created Android Host state`() {
-        val root = temporaryFolder.newFolder("already-migrated")
-        File(root, ANDROID_ENGINE_RUNTIME_MARKER).writeText(
-            AndroidEngineRuntimeMigrationIdentity.markerContent,
-        )
+    fun `failed marker publication preserves existing Host database and journals`() {
+        val root = temporaryFolder.newFolder("failed-publication")
+        val marker = File(root, ANDROID_ENGINE_RUNTIME_MARKER).apply { mkdir() }
+        File(marker, "blocked").writeText("keep")
         val database = File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).apply {
-            writeText("new host state")
+            writeText("existing Host authority")
         }
+        val wal = File(root, "${database.name}-wal").apply { writeText("committed journal") }
 
-        assertEquals(
-            AndroidEngineFamilyMigrationDecision.KEEP_PLATFORM_STATE,
-            AndroidEngineFamilyMigration.migrate(root),
-        )
-        assertEquals("new host state", database.readText())
-    }
-
-    @Test
-    fun `corrupt runtime marker is not accepted as migration proof`() {
-        val root = temporaryFolder.newFolder("corrupt-marker")
-        File(root, ANDROID_ENGINE_RUNTIME_MARKER).writeText("mihomo-v0\n")
-        val database = File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).apply {
-            writeText("incompatible host state")
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            AndroidEngineFamilyMigration.migrate(root)
         }
-
-        assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
-            AndroidEngineFamilyMigration.migrate(root),
-        )
-        assertFalse(database.exists())
-        assertEquals(
-            AndroidEngineRuntimeMigrationIdentity.markerContent,
-            File(root, ANDROID_ENGINE_RUNTIME_MARKER).readText(),
-        )
-    }
-
-    @Test
-    fun `overwrite install rejects legacy mihomo marker and old active artifact database`() {
-        val root = temporaryFolder.newFolder("legacy-overwrite-install")
-        val legacyMarker = File(root, ANDROID_LEGACY_ENGINE_FAMILY_MARKER).apply {
-            writeText("mihomo-v1\n")
-        }
-        val database = File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).apply {
-            writeText("rev2 active artifact snapshot")
-        }
-        File(root, "${database.name}-wal").writeText("rev2 active artifact wal")
-        File(root, "${database.name}-shm").writeText("rev2 active artifact shm")
-
-        assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
-            AndroidEngineFamilyMigration.migrate(root),
-        )
-
-        assertFalse(database.exists())
-        assertFalse(File(root, "${database.name}-wal").exists())
-        assertFalse(File(root, "${database.name}-shm").exists())
-        assertFalse(legacyMarker.exists())
-        assertEquals(
-            AndroidEngineRuntimeMigrationIdentity.markerContent,
-            File(root, ANDROID_ENGINE_RUNTIME_MARKER).readText(),
-        )
-    }
-
-    @Test
-    fun `rev2 capability identity cannot recover an active artifact under rev3 Host contract`() {
-        val root = temporaryFolder.newFolder("rev2-active-snapshot")
-        val currentCapabilityID =
-            AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID
-        val currentCapabilityRevision =
-            AndroidTunnelArtifactHostExecutionCapabilityProvider.REVISION
-        assertTrue(currentCapabilityRevision > 1)
-        File(root, ANDROID_ENGINE_RUNTIME_MARKER).writeText(
-            AndroidEngineRuntimeMigrationIdentity.markerContent(
-                capabilityID = currentCapabilityID,
-                capabilityRevision = currentCapabilityRevision - 1,
-            ),
-        )
-        val database = File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).apply {
-            writeText("active artifact compiled for revision ${currentCapabilityRevision - 1}")
-        }
-
-        assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
-            AndroidEngineFamilyMigration.migrate(root),
-        )
-
-        assertFalse(database.exists())
-        assertEquals(
-            AndroidEngineRuntimeMigrationIdentity.markerContent,
-            File(root, ANDROID_ENGINE_RUNTIME_MARKER).readText(),
-        )
+        assertEquals("existing Host authority", database.readText())
+        assertEquals("committed journal", wal.readText())
+        assertEquals("keep", File(marker, "blocked").readText())
     }
 
     @Test
@@ -159,15 +101,15 @@ class NetpilotApplicationTest {
             ),
         )
         assertEquals(
-            AndroidEngineFamilyMigrationDecision.KEEP_PLATFORM_STATE,
+            AndroidEngineFamilyMigrationDecision.KEEP_RUNTIME_IDENTITY,
             AndroidEngineFamilyMigrationPolicy.decide(content),
         )
         assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
+            AndroidEngineFamilyMigrationDecision.UPDATE_RUNTIME_IDENTITY,
             AndroidEngineFamilyMigrationPolicy.decide("mihomo-v1\n"),
         )
         assertEquals(
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE,
+            AndroidEngineFamilyMigrationDecision.UPDATE_RUNTIME_IDENTITY,
             AndroidEngineFamilyMigrationPolicy.decide(
                 AndroidEngineRuntimeMigrationIdentity.markerContent(
                     capabilityID =
@@ -197,10 +139,11 @@ class NetpilotApplicationTest {
             val decisions = futures.map { it.get() }
 
             assertEquals(1, decisions.count {
-                it == AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE
+                it == AndroidEngineFamilyMigrationDecision.UPDATE_RUNTIME_IDENTITY
             })
+            assertEquals("old host state", File(root, AndroidSqlitePlatformStateStore.DATABASE_NAME).readText())
             assertEquals(7, decisions.count {
-                it == AndroidEngineFamilyMigrationDecision.KEEP_PLATFORM_STATE
+                it == AndroidEngineFamilyMigrationDecision.KEEP_RUNTIME_IDENTITY
             })
             assertEquals(
                 AndroidEngineRuntimeMigrationIdentity.markerContent,

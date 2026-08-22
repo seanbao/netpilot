@@ -15,8 +15,8 @@ private val ANDROID_ENGINE_RUNTIME_CAPABILITY_ID_PATTERN = Regex("[A-Za-z0-9._-]
  * Durable runtime compatibility identity.
  *
  * The Host capability is the byte-shaping contract between the persisted Android artifact and the
- * installed APK. Reusing state across a capability revision would let an old active artifact bypass
- * compilation under the new TUN/DNS/runtime contract.
+ * installed APK. This marker records the installed runtime, not permission to execute an artifact.
+ * The native dispatch boundary reissues artifacts through the current Core/Host compiler.
  */
 internal object AndroidEngineRuntimeMigrationIdentity {
     val markerContent: String = markerContent(
@@ -48,35 +48,37 @@ internal object AndroidEngineRuntimeMigrationIdentity {
 }
 
 internal enum class AndroidEngineFamilyMigrationDecision {
-    KEEP_PLATFORM_STATE,
-    RESET_PLATFORM_STATE,
+    KEEP_RUNTIME_IDENTITY,
+    UPDATE_RUNTIME_IDENTITY,
 }
 
-/** Pure upgrade policy: only this exact marker authorizes reusing Android Host runtime state. */
+/** A missing or older marker requires a metadata refresh, never deletion of durable authority. */
 internal object AndroidEngineFamilyMigrationPolicy {
     fun decide(markerContent: String?): AndroidEngineFamilyMigrationDecision =
         if (markerContent == AndroidEngineRuntimeMigrationIdentity.markerContent) {
-            AndroidEngineFamilyMigrationDecision.KEEP_PLATFORM_STATE
+            AndroidEngineFamilyMigrationDecision.KEEP_RUNTIME_IDENTITY
         } else {
-            AndroidEngineFamilyMigrationDecision.RESET_PLATFORM_STATE
+            AndroidEngineFamilyMigrationDecision.UPDATE_RUNTIME_IDENTITY
         }
 }
 
 /**
- * Engine-runtime compatibility migration, rerun on every Host capability identity change.
+ * Records engine-runtime identity, rerun on every Host capability identity change.
  *
- * Old Android Host state can name a legacy-engine artifact that Mihomo must never resume. Core profile
- * files are outside [noBackupRoot] and deliberately untouched. The marker is published only after
- * the database and both SQLite sidecars have been removed successfully, so a partial failure is
- * retried fail-closed on the next process start.
+ * The Host database contains user preferences, command history and the one-way Core policy adoption
+ * witness as well as runtime artifacts. Deleting it separates the two authorities and makes the
+ * already-adopted Core impossible to bootstrap. Preserve the database and its SQLite journals on
+ * every upgrade. Schema migrations own storage changes; current compiler reissue before native
+ * dispatch owns artifact compatibility, including pending Start/Reload/Rollback/Restore work.
  */
 internal object AndroidEngineFamilyMigration {
     fun migrate(
         noBackupRoot: File,
-        databaseName: String = AndroidSqlitePlatformStateStore.DATABASE_NAME,
     ): AndroidEngineFamilyMigrationDecision = synchronized(this) {
-        require(noBackupRoot.isDirectory || noBackupRoot.mkdirs()) {
-            "Android no-backup directory is unavailable: ${noBackupRoot.absolutePath}"
+        if (!noBackupRoot.isDirectory && !noBackupRoot.mkdirs()) {
+            throw AndroidApplicationStorageUnavailableException(
+                "Android no-backup directory is unavailable",
+            )
         }
         val lockFile = File(noBackupRoot, ANDROID_ENGINE_RUNTIME_LOCK)
         RandomAccessFile(lockFile, "rw").channel.use { channel ->
@@ -85,25 +87,13 @@ internal object AndroidEngineFamilyMigration {
                 val marker = File(noBackupRoot, ANDROID_ENGINE_RUNTIME_MARKER)
                 val markerContent = marker.takeIf(File::isFile)?.readText(Charsets.UTF_8)
                 val decision = AndroidEngineFamilyMigrationPolicy.decide(markerContent)
-                if (decision == AndroidEngineFamilyMigrationDecision.KEEP_PLATFORM_STATE) {
+                if (decision == AndroidEngineFamilyMigrationDecision.KEEP_RUNTIME_IDENTITY) {
                     return@synchronized decision
                 }
 
-                listOf(
-                    File(noBackupRoot, "$databaseName-wal"),
-                    File(noBackupRoot, "$databaseName-shm"),
-                    File(noBackupRoot, databaseName),
-                ).forEach(::deleteRequired)
-                deleteRequired(File(noBackupRoot, ANDROID_LEGACY_ENGINE_FAMILY_MARKER))
                 publishMarker(marker)
                 return@synchronized decision
             }
-        }
-    }
-
-    private fun deleteRequired(file: File) {
-        check(!file.exists() || file.delete()) {
-            "failed to retire incompatible Android Host state: ${file.absolutePath}"
         }
     }
 
@@ -117,9 +107,11 @@ internal object AndroidEngineFamilyMigration {
                 )
                 output.fd.sync()
             }
-            deleteRequired(marker)
-            check(temporary.renameTo(marker)) {
-                "failed to publish Android engine-runtime marker: ${marker.absolutePath}"
+            // Atomic replacement keeps the previous identity readable if publication fails.
+            if (!temporary.renameTo(marker)) {
+                throw AndroidApplicationStorageUnavailableException(
+                    "failed to publish Android engine-runtime marker",
+                )
             }
         } finally {
             if (temporary.exists()) temporary.delete()

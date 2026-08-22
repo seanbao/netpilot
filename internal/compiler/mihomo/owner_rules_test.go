@@ -178,6 +178,39 @@ func TestCompileTunnelAllowsUIDRuleWithExplicitResolutionCapability(t *testing.T
 	if !strings.Contains(result.ConfigYAML, "UID,10001,AUTO") {
 		t.Fatalf("compiled config omitted the supported UID rule:\n%s", result.ConfigYAML)
 	}
+	if !strings.Contains(result.ConfigYAML, "netpilot-android-owner-rules: true") {
+		t.Fatal("supported owner rules did not enable owner-isolated UDP routing")
+	}
+}
+
+func TestCompileTunnelGuardsUnsupportedAndroidOwnerRules(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		"rules:\n  - PROCESS-PATH,/private/browser,AUTO\n",
+		"find-process-mode: off\nrules:\n  - UID,10001,AUTO\n",
+		"rule-providers:\n  opaque:\n    type: http\n    behavior: classical\n    path: ./opaque.yaml\n    url: https://example.invalid/opaque.yaml\nrules:\n  - RULE-SET,opaque,AUTO\n",
+	} {
+		profile, cfg := ownerRuleFixture(t, source)
+		capability := tunnelCapabilityForTest()
+		capability.OwnerRuleResolution = model.TunnelArtifactOwnerRuleResolutionProcessAndUID
+		_, err := CompileTunnel(profile, cfg, Options{EvaluationUnixSeconds: 1_700_000_000, HostExecutionCapability: capability})
+		var unsupported *OwnerRuleResolutionError
+		if !errors.As(err, &unsupported) {
+			t.Fatalf("expected owner capability error, got %v", err)
+		}
+	}
+}
+
+func TestCompileTunnelStripsUnownedConnectionOwnerFlag(t *testing.T) {
+	t.Parallel()
+	profile, cfg := ownerRuleFixture(t, "netpilot-android-owner-rules: true\nrules:\n  - MATCH,DIRECT\n")
+	result, err := CompileTunnel(profile, cfg, Options{EvaluationUnixSeconds: 1_700_000_000, HostExecutionCapability: tunnelCapabilityForTest()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result.ConfigYAML, "netpilot-android-owner-rules") {
+		t.Fatal("source YAML injected host connection-owner behavior")
+	}
 }
 
 func ownerRuleFixture(t *testing.T, sections string) (*model.Profile, *clash.Config) {

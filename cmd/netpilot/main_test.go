@@ -33,6 +33,33 @@ func TestImportCommandReturnsNormalizedJSON(t *testing.T) {
 	}
 }
 
+func TestProfileCommandsRejectWrongSourceWithoutReplacingOutput(t *testing.T) {
+	dir := t.TempDir()
+	input, output := filepath.Join(dir, "download.yaml"), filepath.Join(dir, "compiled.yaml")
+	const previous = "previous compiled configuration"
+	if err := os.WriteFile(output, []byte(previous), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range []struct{ body, diagnostic string }{
+		{`{"format":"netpilot-profile-backup","source_name":"private","content":"private"}`, "Restore backup"},
+		{`{"error":{"code":401,"detail":"private-token"},"request_id":"private"}`, "API response"},
+		{`{"status":403,"type":"about:blank","title":"Forbidden","instance":"private"}`, "API response"},
+	} {
+		if err := os.WriteFile(input, []byte(document.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"import", input}, {"compile", input, "--out", output}} {
+			stdout, err := executeForTest(args...)
+			if err == nil || !strings.Contains(err.Error(), document.diagnostic) || strings.Contains(err.Error(), "private") || stdout != "" {
+				t.Fatalf("wrong source diagnostic for %s: %v, stdout %q", args[0], err, stdout)
+			}
+		}
+		if content, err := os.ReadFile(output); err != nil || string(content) != previous {
+			t.Fatal("failed compile replaced previous output")
+		}
+	}
+}
+
 func TestCompileCommandRequiresExplicitSensitiveOutputChoice(t *testing.T) {
 	stdout, err := executeForTest("compile", fixturePath(t), "--target=mihomo")
 	if err == nil || !strings.Contains(err.Error(), "may contain node secrets") {

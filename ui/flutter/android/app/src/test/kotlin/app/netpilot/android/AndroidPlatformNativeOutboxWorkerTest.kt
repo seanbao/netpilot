@@ -15,6 +15,203 @@ import org.junit.Test
 
 class AndroidPlatformNativeOutboxWorkerTest {
     @Test
+    fun `pending Start reissue keeps the original policy and terminal replay never adopts a new one`() {
+        val expected = "sha256:" + "7".repeat(64)
+        val scenario = claimedStart("c1", expected)
+        val events = mutableListOf<String>()
+        val store = FakeStore(scenario.authority, scenario.artifacts, events)
+        val native = RecordingNative(events)
+        var prepares = 0
+        val port = object : AndroidCoreExecutableArtifactSnapshotPort {
+            override fun prepare(applied: AndroidPlatformTunnelSessionMaterialization): AndroidCoreExecutableArtifactSnapshot =
+                error("explicit Start cannot discard its original expectation")
+            override fun prepare(applied: AndroidPlatformTunnelSessionMaterialization,
+                expectedRoutingPolicySHA256: String?): AndroidCoreExecutableArtifactSnapshot {
+                prepares += 1
+                assertEquals(expected, expectedRoutingPolicySHA256)
+                return matchingCoreArtifact(applied).copy(routingPolicySHA256 = expected)
+            }
+        }
+        val first = worker(store, native, RecordingScheduler(events),
+            artifactReissuer = AndroidPreparedNativeArtifactReissuer(port)).execute(scenario.claim)
+        assertTrue(first is AndroidPlatformNativeOutboxWorkerResult.Committed)
+        assertEquals(1, prepares)
+        assertEquals(1, native.requests.size)
+        val alreadyApplied = store.current
+        val replay = worker(store, native, RecordingScheduler(events),
+            artifactReissuer = AndroidPlatformNativeArtifactReissuer { error("policy changed after actual application") })
+            .execute(scenario.claim)
+        assertTrue(replay is AndroidPlatformNativeOutboxWorkerResult.Replayed)
+        assertEquals(alreadyApplied, store.current)
+        assertEquals(1, prepares)
+        assertEquals(1, native.requests.size)
+    }
+
+    @Test
+    fun `late policy mismatch or missing proof retains exact claim without invented native negative`() {
+        val expected = "sha256:" + "7".repeat(64)
+        val scenario = claimedStart("c2", expected)
+        val reissuers = listOf<AndroidPlatformNativeArtifactReissuer?>(null,
+            AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort { matchingCoreArtifact(it) }),
+            AndroidPreparedNativeArtifactReissuer(object : AndroidCoreExecutableArtifactSnapshotPort {
+                override fun prepare(applied: AndroidPlatformTunnelSessionMaterialization) = matchingCoreArtifact(applied)
+                override fun prepare(applied: AndroidPlatformTunnelSessionMaterialization,
+                    expectedRoutingPolicySHA256: String?): AndroidCoreExecutableArtifactSnapshot {
+                    assertEquals(expected, expectedRoutingPolicySHA256)
+                    return matchingCoreArtifact(applied).copy(routingPolicySHA256 = "sha256:" + "8".repeat(64))
+                }
+            }))
+        for (reissuer in reissuers) {
+            val events = mutableListOf<String>()
+            val recovered = AndroidPlatformStateAuthoritySqlRowCodec.decode(
+                AndroidPlatformStateAuthoritySqlRowCodec.encode(scenario.authority))
+            val store = FakeStore(recovered, scenario.artifacts, events)
+            val native = RecordingNative(events)
+            val retries = RecordingRetryScheduler(events)
+            assertThrows(AndroidPlatformNativeOutcomeUncertainException::class.java) {
+                worker(store, native, RecordingScheduler(events), retryScheduler = retries,
+                    artifactReissuer = reissuer).execute(scenario.claim)
+            }
+            assertEquals(recovered, store.current)
+            assertEquals(0, store.commitCount)
+            assertTrue(native.requests.isEmpty())
+            assertTrue(retries.schedules.isEmpty())
+            assertEquals(AndroidHostCommandEffectState.Claimed, store.current.effect().state)
+            assertEquals(scenario.authority.effect(), store.current.effect())
+        }
+    }
+
+    @Test
+    fun `recovered Start and Reload reissue exact stored artifact before native dispatch`() {
+        listOf(claimedStart("b1"), claimedReload("b2")).forEach { scenario ->
+            val events = mutableListOf<String>()
+            // Reconstruct the durable state without any process-local issuance state.
+            val recovered = AndroidPlatformStateAuthoritySqlRowCodec.decode(
+                AndroidPlatformStateAuthoritySqlRowCodec.encode(scenario.authority),
+            )
+            val store = FakeStore(recovered, scenario.artifacts, events)
+            val native = RecordingNative(events)
+            val issued = mutableListOf<AndroidPlatformTunnelSessionMaterialization>()
+            val reissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+                events += "core-prepare"
+                issued += it
+                matchingCoreArtifact(it).copy(
+                    sourceStateVersion = it.descriptor.sourceStateVersion.copy(generation = 50),
+                    profileContentSHA256 = "sha256:" + "c".repeat(64),
+                    configurationRevision = "sha256:" + "d".repeat(64),
+                )
+            })
+            val result = worker(store, native, RecordingScheduler(events), artifactReissuer = reissuer)
+                .execute(scenario.claim) as AndroidPlatformNativeOutboxWorkerResult.Committed
+
+            assertEquals(scenario.claim.desiredArtifact, issued.single().descriptor)
+            assertArrayEquals(scenario.artifacts.getValue(issued.single().descriptor.content), issued.single().config.toByteArray())
+            assertEquals(1, native.requests.size)
+            val originalSource = requireNotNull(when (val request = native.requests.single()) {
+                is AndroidPlatformNativeEffectRequest.Start -> request.appliedSourceReceipt
+                is AndroidPlatformNativeEffectRequest.Reload -> request.appliedSourceReceipt
+                else -> error("expected exact Start/Reload source transport")
+            })
+            assertEquals("sha256:" + "c".repeat(64), originalSource.profileContentSHA256)
+            assertEquals("sha256:" + "d".repeat(64), originalSource.configurationRevision)
+            assertEquals(50L, originalSource.sourceStateVersion.generation)
+            assertTrue(originalSource.matches(issued.single().profileID, issued.single().descriptor))
+            assertTrue(events.indexOf("core-prepare") < events.indexOf("native"))
+            // Fresh Core learning generations never rewrite the durable executable artifact.
+            assertEquals(scenario.claim.desiredArtifact, result.authority.host.artifactLifecycle.applied?.artifact)
+        }
+    }
+
+    @Test
+    fun `reissue mismatch or unavailable Core proves not dispatched and keeps artifact for recovery`() {
+        val scenario = claimedStart("b3")
+        val variants: List<(AndroidPlatformTunnelSessionMaterialization) -> AndroidCoreExecutableArtifactSnapshot> = listOf(
+            { matchingCoreArtifact(it).copy(configHash = "0".repeat(64)) },
+            { matchingCoreArtifact(it).copy(profileID = "another-profile") },
+            { matchingCoreArtifact(it).copy(effectiveSmartRouting = !it.descriptor.smartRouting) },
+            { matchingCoreArtifact(it).copy(sourceStateVersion = AndroidCoreStateVersion("s1:${"f".repeat(32)}", 1)) },
+            { throw IllegalStateException("Core is temporarily unavailable") },
+        )
+        variants.forEach { candidate ->
+            val events = mutableListOf<String>()
+            val store = FakeStore(scenario.authority, scenario.artifacts, events)
+            val native = RecordingNative(events)
+            var prepares = 0
+            val retries = RecordingRetryScheduler(events)
+            val worker = worker(store, native, RecordingScheduler(events), retryScheduler = retries,
+                artifactReissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+                    prepares += 1
+                    candidate(it)
+                }),
+            )
+            val result = worker.execute(scenario.claim) as AndroidPlatformNativeOutboxWorkerResult.RetryableRejected
+
+            assertEquals(1, prepares)
+            assertTrue(native.requests.isEmpty())
+            assertEquals(AndroidHostCommandEffectProofOutcome.NotApplied, result.authority.effect().lastProof?.outcome)
+            assertEquals("core-artifact:reissue-not-applied", result.authority.effect().lastProof?.externalWitnessID)
+            assertEquals(AndroidHostCommandEffectState.Ready, result.authority.effect().state)
+            assertEquals(scenario.claim.desiredArtifact, result.authority.host.artifactLifecycle.prepared?.artifact)
+            assertEquals(1, retries.schedules.size)
+            worker.execute(scenario.claim)
+            assertEquals(1, prepares) // Replaying an already settled claim never repeats Core/native.
+        }
+    }
+
+    @Test
+    fun `claim changes during Core reissue cannot dispatch native work`() {
+        val scenario = claimedStart("b4")
+        val events = mutableListOf<String>()
+        val store = FakeStore(scenario.authority, scenario.artifacts, events)
+        val repository = AndroidPlatformStateRepository(store)
+        val native = RecordingNative(events)
+        val worker = AndroidPlatformNativeOutboxWorker(
+            repository, native, RecordingScheduler(events), RecordingRetryScheduler(events),
+            AndroidPlatformNativeTimeSource { NOW + 10 },
+            artifactReissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+                val current = repository.snapshotAuthority()
+                commitAuthority(repository, current, rebindClaimLease(current))
+                matchingCoreArtifact(it)
+            }),
+        )
+
+        assertThrows(AndroidPlatformNativeOutboxException::class.java) { worker.execute(scenario.claim) }
+        assertTrue(native.requests.isEmpty())
+    }
+
+    @Test
+    fun `Stop and Cleanup do not depend on Core artifact reissuance`() {
+        listOf(claimedStop("b5"), claimedCleanup("b6", listOf(DESIRED_OWNER, APPLIED_OWNER))).forEach { scenario ->
+            val events = mutableListOf<String>()
+            val native = RecordingNative(events)
+            val worker = worker(FakeStore(scenario.authority, scenario.artifacts, events), native,
+                RecordingScheduler(events), artifactReissuer = AndroidPlatformNativeArtifactReissuer {
+                    error("Stop and Cleanup must not compile an artifact")
+                },
+            )
+            worker.execute(scenario.claim)
+            assertEquals(1, native.requests.size)
+        }
+    }
+
+    @Test
+    fun `Core source behind durable input cannot reissue identical bytes`() {
+        val materialization = desiredMaterialization()
+        val reissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+            matchingCoreArtifact(it).copy(sourceStateVersion = CORE_APPLIED)
+        })
+        assertThrows(AndroidPlatformNativeArtifactReissueException::class.java) {
+            reissuer.reissue(materialization)
+        }
+    }
+
+    private fun matchingCoreArtifact(materialization: AndroidPlatformTunnelSessionMaterialization) =
+        AndroidCoreExecutableArtifactSnapshot(
+            materialization.profileID, materialization.descriptor.sourceStateVersion,
+            materialization.descriptor.sha256, materialization.descriptor.smartRouting,
+        )
+
+    @Test
     fun `opaque Service executor reauthorizes then rereads and returns a typed commit`() {
         val scenario = claimedStart("a")
         val events = mutableListOf<String>()
@@ -1425,17 +1622,47 @@ class AndroidPlatformNativeOutboxWorkerTest {
 
         val rollbackClaimed = claim(store.current, rollbackID, "rollback-native-d", NOW + 20)
         store.current = rollbackClaimed.authority
+        val rejectedRollbackNative = RecordingNative(events)
+        val rejectedRestore = worker(
+            store, rejectedRollbackNative, scheduler, nowUnixMs = NOW + 30,
+            artifactReissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+                assertEquals(APPLIED_DESCRIPTOR, it.descriptor)
+                // A current compiler ticket for the failed newer config cannot authorize rollback.
+                matchingCoreArtifact(desiredMaterialization())
+            }),
+        ).execute(rollbackClaimed.claim) as AndroidPlatformNativeOutboxWorkerResult.RetryableRejected
+        assertTrue(rejectedRollbackNative.requests.isEmpty())
+        assertEquals(AndroidHostCommandEffectState.Ready, rejectedRestore.authority.effect(rollbackID).state)
+        assertEquals(AndroidHostCommandEffectProofOutcome.NotApplied, rejectedRestore.authority.effect(rollbackID).lastProof?.outcome)
+
+        val reissuedRollback = claim(store.current, rollbackID, "rollback-native-d-reissued", NOW + 40)
+        store.current = reissuedRollback.authority
         val rollbackNative = RecordingNative(events)
+        val reissuedInputs = mutableListOf<AndroidTunnelArtifactDescriptor>()
         val restored = worker(
             store,
             rollbackNative,
             scheduler,
-            nowUnixMs = NOW + 30,
-        ).execute(rollbackClaimed.claim) as AndroidPlatformNativeOutboxWorkerResult.Committed
+            nowUnixMs = NOW + 50,
+            artifactReissuer = AndroidPreparedNativeArtifactReissuer(AndroidCoreExecutableArtifactSnapshotPort {
+                reissuedInputs += it.descriptor
+                matchingCoreArtifact(it).copy(
+                    sourceStateVersion = it.descriptor.sourceStateVersion.copy(generation = 50),
+                    profileContentSHA256 = "sha256:" + "e".repeat(64),
+                    configurationRevision = "sha256:" + "f".repeat(64),
+                )
+            }),
+        ).execute(reissuedRollback.claim) as AndroidPlatformNativeOutboxWorkerResult.Committed
         val request = rollbackNative.requests.single() as AndroidPlatformNativeEffectRequest.Rollback
 
         assertEquals(DESIRED_CURSOR, request.failedSession)
         assertEquals(APPLIED_CURSOR, request.restoredSession)
+        val originalSource = requireNotNull(request.appliedSourceReceipt)
+        assertEquals("sha256:" + "e".repeat(64), originalSource.profileContentSHA256)
+        assertEquals("sha256:" + "f".repeat(64), originalSource.configurationRevision)
+        assertEquals(50L, originalSource.sourceStateVersion.generation)
+        assertEquals("sha256:" + APPLIED_DESCRIPTOR.sha256, originalSource.artifactSHA256)
+        assertTrue(originalSource.matches(request.profileID, APPLIED_DESCRIPTOR))
         assertArrayEquals(DESIRED_CONFIG.toByteArray(), request.failedArtifact.bytes())
         assertArrayEquals(APPLIED_CONFIG.toByteArray(), request.restoredArtifact.bytes())
         assertEquals(AndroidTunnelArtifactLifecyclePhase.Stable, restored.authority.host.artifactLifecycle.phase)
@@ -1443,6 +1670,7 @@ class AndroidPlatformNativeOutboxWorkerTest {
         assertEquals(APPLIED_CURSOR, restored.authority.tunnelSession?.cursor())
         assertEquals(AndroidHostCommandState.RejectedTerminal, restored.authority.command().state)
         assertEquals(false, restored.authority.preferences?.smartRouting)
+        assertEquals(listOf(APPLIED_DESCRIPTOR), reissuedInputs)
         assertEveryExternalBoundaryWasPreflighted(events)
     }
 
@@ -1617,15 +1845,17 @@ class AndroidPlatformNativeOutboxWorkerTest {
         scheduler: RecordingScheduler,
         nowUnixMs: Long = NOW + 10,
         retryScheduler: AndroidPlatformNativeRetryScheduler = RecordingRetryScheduler(mutableListOf()),
+        artifactReissuer: AndroidPlatformNativeArtifactReissuer? = null,
     ) = AndroidPlatformNativeOutboxWorker(
         AndroidPlatformStateRepository(store),
         native,
         scheduler,
         retryScheduler,
         AndroidPlatformNativeTimeSource { nowUnixMs },
+        artifactReissuer = artifactReissuer,
     )
 
-    private fun claimedStart(nonce: String = "1"): Scenario {
+    private fun claimedStart(nonce: String = "1", expectedPolicy: String? = null): Scenario {
         val initial = AndroidPlatformStateAuthorityPolicy.fromBootstrapEnvelope(
             AndroidPlatformStateEnvelope(
                 hostStateVersion = version(1),
@@ -1636,7 +1866,8 @@ class AndroidPlatformNativeOutboxWorkerTest {
                 dedupeFloorUnixMs = 0,
             ),
         )
-        val command = command(AndroidHostCommandOperation.StartTunnel, null, nonce)
+        val payload = expectedPolicy?.let { "{\"expected_routing_policy_sha256\":\"$it\"}" } ?: "{}"
+        val command = command(AndroidHostCommandOperation.StartTunnel, null, nonce, payload)
         val prepareID = AndroidPlatformHostCommandIdentityPolicy.effectID(command.ref, 1)
         val reserved = (
             AndroidPlatformStateAuthorityTransitionPolicy.reserveStart(
@@ -2154,18 +2385,19 @@ class AndroidPlatformNativeOutboxWorkerTest {
         operation: AndroidHostCommandOperation,
         target: AndroidTunnelSessionCursor?,
         nonce: String,
+        canonicalPayload: String = "{}",
     ): AndroidHostCommandRecord {
         val normalizedNonce = nonce.padEnd(32, nonce.last()).take(32)
         val ref = AndroidHostCommandRef(
             logicalID = "m1:${NOW - 1_000}:${NOW + 60_000}:$normalizedNonce",
             operation = operation,
-            payloadFingerprint = "sha256:${sha256("{}".toByteArray())}",
+            payloadFingerprint = "sha256:${sha256(canonicalPayload.toByteArray())}",
             createdUnixMs = NOW - 1_000,
             expiresUnixMs = NOW + 60_000,
         )
         return AndroidHostCommandRecord(
             ref = ref,
-            canonicalPayload = "{}",
+            canonicalPayload = canonicalPayload,
             phase = AndroidHostCommandPhase.Preparing,
             state = AndroidHostCommandState.Running,
             createdUnixMs = ref.createdUnixMs,

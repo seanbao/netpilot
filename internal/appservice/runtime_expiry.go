@@ -126,7 +126,8 @@ func (s *Service) reconcileExpiredDecisionCachesAt(
 		}
 		// Samples that produced an expired decision cannot immediately
 		// recreate the same cache on the next query/compile. New samples for
-		// these matches remain able to learn fresh decisions.
+		// these matches remain able to learn fresh decisions. Diagnostic-only
+		// receipts sharing the match are not owned by the cache and are retained.
 		store.state.MetricSamples[profileID] = filterMetricSamplesForDecisionCaches(
 			store.state.MetricSamples[profileID],
 			expired,

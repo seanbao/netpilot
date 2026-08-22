@@ -4,11 +4,93 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/diagnostics_page.dart';
 import 'package:netpilot/diagnostics/diagnostic_findings.dart';
+import 'package:netpilot/diagnostics/runtime_observations_panel.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('diagnostics export wraps and stays reachable at 2x text',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const language = AppLanguage.en;
+    const t = AppStrings(language);
+    var exports = 0;
+    await tester.pumpWidget(AppStringsScope(
+      language: language,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: Builder(builder: (context) {
+            return MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: SingleChildScrollView(
+                child: DiagnosticsOverviewCard(
+                  profile: _profile(),
+                  runtimeConfig: _runtimeConfig(),
+                  smartRouting: true,
+                  compileWarningCount: 0,
+                  tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
+                  hostDiagnostics: null,
+                  notificationPermission: null,
+                  pathProbeResult: null,
+                  exportingDiagnostics: false,
+                  onExportDiagnostics: () => exports++,
+                ),
+              ),
+            );
+          }),
+        ),
+      ),
+    ));
+    final exportButton =
+        find.bySemanticsIdentifier(diagnosticsExportSemanticsIdentifier);
+    expect(tester.getTopLeft(exportButton).dy,
+        greaterThan(tester.getTopLeft(find.text(t.diagnosticOverview)).dy));
+    await tester.tap(exportButton);
+    expect(exports, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'ordinary diagnostics separates current evidence, unknown, and next action ${language.name}',
+        (tester) async {
+      final t = AppStrings(language);
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: DiagnosticsOverviewCard(
+            profile: _profile(),
+            runtimeConfig: _runtimeConfig(),
+            smartRouting: true,
+            compileWarningCount: 0,
+            tunnelStatus: _tunnelStatus(TunnelLifecycleStateView.stopped),
+            hostDiagnostics: null,
+            notificationPermission: null,
+            pathProbeResult: null,
+            exportingDiagnostics: false,
+            onExportDiagnostics: () {},
+          ))))));
+      expect(find.text(t.diagnosticKnown), findsOneWidget);
+      expect(find.text(t.diagnosticNoCurrentEvidence), findsOneWidget);
+      expect(find.text(t.diagnosticUnknown), findsOneWidget);
+      expect(find.text(t.diagnosticTrafficUnknown), findsOneWidget);
+      expect(find.text(t.diagnosticNext), findsOneWidget);
+      expect(tester.getTopLeft(find.text(t.diagnosticKnown)).dy,
+          lessThan(tester.getTopLeft(find.text(t.diagnosticUnknown)).dy));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   test('diagnostic overview prioritizes two alerts and collapses the rest', () {
     const findings = [
       DiagnosticFinding(
@@ -91,7 +173,7 @@ void main() {
     );
 
     expect(find.text('先导入一个配置'), findsOneWidget);
-    expect(find.textContaining('选择 Clash/mihomo YAML'), findsOneWidget);
+    expect(find.textContaining('在“配置”中导入 YAML、HTTPS 订阅或备份'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, '选择 YAML 文件'));
     await tester.tap(find.widgetWithText(OutlinedButton, '打开配置'));
@@ -311,7 +393,8 @@ void main() {
       of: diagnosticsScroll,
       matching: find.byWidgetPredicate(
         (widget) =>
-            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+            widget is Scrollable &&
+            widget.restorationId == diagnosticsPageScrollSemanticsIdentifier,
       ),
     );
     expect(diagnosticsScrollable, findsOneWidget);
@@ -344,19 +427,53 @@ void main() {
     expect(refreshed, isTrue);
     expect(cleared, isTrue);
 
-    final createRuleButton = find.widgetWithText(
-      OutlinedButton,
-      '生成规则',
-      skipOffstage: false,
+    final observationTitle = find.descendant(
+      of: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            (widget.properties.identifier ?? '')
+                .startsWith('$runtimeObservationResultSemanticsIdentifier.'),
+      ),
+      matching: find.text('blocked.example.com'),
     );
+    expect(observationTitle, findsOneWidget);
     await tester.scrollUntilVisible(
-      createRuleButton,
+      observationTitle,
       -300,
       scrollable: diagnosticsScrollable,
     );
     await tester.pumpAndSettle();
-    expect(createRuleButton.hitTestable(), findsWidgets);
-    await tester.tap(createRuleButton.last);
+    await tester.tap(observationTitle);
+    await tester.pumpAndSettle();
+    final observationHeader = find.ancestor(
+      of: observationTitle,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            (widget.properties.identifier ?? '')
+                .startsWith('$runtimeObservationResultSemanticsIdentifier.'),
+      ),
+    );
+    expect(observationHeader, findsOneWidget);
+    final headerIdentifier =
+        tester.widget<Semantics>(observationHeader).properties.identifier!;
+    final observationDetails = find.bySemanticsIdentifier(
+      headerIdentifier.replaceFirst(runtimeObservationResultSemanticsIdentifier,
+          runtimeObservationDetailsSemanticsIdentifier),
+    );
+    expect(observationDetails, findsOneWidget);
+    final createRuleButton = find.descendant(
+      of: observationDetails,
+      matching: find.widgetWithText(OutlinedButton, '生成规则'),
+    );
+    await tester.scrollUntilVisible(
+      createRuleButton,
+      300,
+      scrollable: diagnosticsScrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(createRuleButton.hitTestable(), findsOneWidget);
+    await tester.tap(createRuleButton);
     await tester.pump();
 
     expect(addedRule, isNotNull);

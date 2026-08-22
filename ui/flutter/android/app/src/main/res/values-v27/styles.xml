@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- API 27 adds the theme attribute for dark navigation icons. -->
+    <!-- Use dark icons on the light canvas when navigation icon color is supported. -->
     <style name="LaunchTheme" parent="@style/BaseLaunchTheme">
         <item name="android:navigationBarColor">@color/netpilot_canvas</item>
         <item name="android:windowLightNavigationBar">true</item>

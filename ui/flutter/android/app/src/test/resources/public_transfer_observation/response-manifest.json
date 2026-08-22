@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "35246a78f2dd3b83",
+  "resource_base": "https://0fb5c9caeb735e.lhr.life:443/246ff37be4b335209d0784b18ef81655",
+  "resource_nonce": "246ff37be4b335209d0784b18ef81655",
+  "public_ipv4": "54.172.225.3",
+  "proxy_ipv4": "192.168.5.53",
+  "proxy_port": 34519,
+  "dns_endpoint": "192.168.5.53:37906",
+  "sample_count": 12,
+  "body_bytes": 1048576,
+  "body_sha256": "910225ce99726b039676413057f68d34c9ab54f01c40f8f1783f5a97f9e911db"
+}

@@ -97,8 +97,6 @@ internal object FullPhysicalUiFixtureDocuments {
     private const val EXPORT_OBLIGATION_ACTUAL_NAME = "export_obligation_actual_name"
     private const val EXPORT_ATTEMPT_STATE = "export_attempt_state"
     private val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/"
-    private val exportFileName =
-        Regex("^netpilot-diagnostics-[0-9]{8}-[0-9]{6}\\.txt$")
     private val unsafeFileName =
         Regex("[\\\\/:*?\"<>|\\r\\n\\t\\u0000-\\u001f\\u007f-\\u009f]")
     private const val DOWNLOADS_DOCUMENTS_AUTHORITY =
@@ -1679,7 +1677,7 @@ internal object FullPhysicalUiFixtureDocuments {
     }
 
     private fun requireExportFileName(fileName: String) {
-        require(exportFileName.matches(fileName)) {
+        require(OwnedSafExportNames.accepted(fileName)) {
             "unexpected physical UI export manifest filename: $fileName"
         }
     }

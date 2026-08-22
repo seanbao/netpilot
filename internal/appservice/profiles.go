@@ -6,12 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/seanbao/netpilot/internal/importer/clash"
 	"github.com/seanbao/netpilot/internal/model"
@@ -27,44 +24,46 @@ var (
 )
 
 func (s *Service) ImportProfile(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, error) {
-	_ = ctx
-	if !utf8.ValidString(req.Content) {
-		return nil, errors.New("import profile: content must be valid UTF-8")
-	}
-	if len([]byte(req.Content)) > MaxProfileContentBytes {
-		return nil, fmt.Errorf("%w: import profile content exceeds %d bytes", ErrProfileContentTooLarge, MaxProfileContentBytes)
-	}
-	if strings.TrimSpace(req.Content) == "" {
-		return nil, fmt.Errorf("import profile: content is required")
-	}
-	sourceName, err := normalizeProfileSourceName(req.SourceName, "inline")
-	if err != nil {
-		return nil, fmt.Errorf("import profile: %w", err)
-	}
-	profile, _, err := clash.ImportProfile(sourceName, []byte(req.Content))
+	profile, cfg, err := parseProfileRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	applyProfileContentMetadata(profile, req.Content)
+	if err := cfg.ValidateProxyGroupTargets(); err != nil {
+		return nil, err
+	}
 	return profile, nil
 }
 
+func parseProfileRequest(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, *clash.Config, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := validateProfileContentInput(req.Content); err != nil {
+		return nil, nil, fmt.Errorf("import profile: %w", err)
+	}
+	sourceName, err := normalizeProfileSourceName(req.SourceName, "inline")
+	if err != nil {
+		return nil, nil, fmt.Errorf("import profile: %w", err)
+	}
+	profile, cfg, err := clash.ImportProfile(sourceName, []byte(req.Content))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	applyProfileContentMetadata(profile, req.Content)
+	return profile, cfg, nil
+}
+
 func (s *Service) ImportProfileFile(ctx context.Context, path string) (*model.Profile, error) {
-	file, err := os.Open(path)
+	content, err := readProfileContentFile(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("read profile file: %w", err)
-	}
-	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, MaxProfileContentBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read profile file: %w", err)
-	}
-	if len(content) > MaxProfileContentBytes {
-		return nil, fmt.Errorf("%w: profile file exceeds %d bytes", ErrProfileContentTooLarge, MaxProfileContentBytes)
+		return nil, err
 	}
 	return s.ImportProfile(ctx, model.ImportProfileRequest{
 		SourceName: path,
-		Content:    string(content),
+		Content:    content,
 	})
 }
 
@@ -76,6 +75,9 @@ func (s *Service) SaveProfile(ctx context.Context, req model.ImportProfileReques
 	store := s.stateStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	candidate := cloneStateFile(store.state)
 	explicitUpdate := req.ProfileID != nil
 	profile, err = s.applyImportedProfileSave(&candidate, req, profile, time.Now())
@@ -156,10 +158,14 @@ func (s *Service) applyImportedProfileSave(
 		delete(state.RuntimeChangeSequence, profileID)
 	}
 	state.Profiles[profileID] = storedProfile{
-		Profile:    cloneProfile(profile),
-		ContentRef: profileContentDescriptor(req.Content),
-		Content:    req.Content,
-		UpdatedAt:  now.Unix(),
+		TransferControls: cloneTargetTransferControls(existing.TransferControls),
+		RepairInputs:     cloneProfileRepairInputs(existing.RepairInputs),
+		Profile:          cloneProfile(profile),
+		ContentRef:       profileContentDescriptor(req.Content),
+		Content:          req.Content,
+		UpdatedAt:        now.Unix(),
+		Subscription:     existing.Subscription,
+		History:          existing.History,
 	}
 	if creating {
 		state.LastProfileID = profileID
@@ -299,7 +305,7 @@ func profileSummaryFromStored(stored storedProfile, active bool) model.ProfileSu
 }
 
 func profileRecordFromStored(stored storedProfile, active bool) model.ProfileRecord {
-	profile := cloneProfile(stored.Profile)
+	profile := projectProfileReadModel(stored.Profile, stored.Content)
 	if profile != nil {
 		profile.ContentSizeBytes = stored.ContentRef.ContentSizeBytes
 		profile.ContentSHA256 = stored.ContentRef.ContentSHA256

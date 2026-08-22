@@ -181,6 +181,7 @@ class ProfileArtifactPreviewPanel extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 220),
         child: SingleChildScrollView(
+          key: const PageStorageKey('netpilot.profile_artifact_preview.scroll'),
           child: SelectableText(
             preview,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),

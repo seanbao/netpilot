@@ -66,6 +66,135 @@ class AndroidControlV1DispatcherTest {
     private val mutationIdentities = mutableMapOf<String, Triple<Long, Long, String>>()
 
     @Test
+    fun `subscription error crosses the real binary dispatcher with only fixed support metadata`() {
+        val secret = "https://sensitive.example/feed?token=never-export-this"
+        val safeFailure = AndroidSubscriptionDownloadException.from(
+            AndroidSubscriptionDownloadPhase.HTTP_TRANSPORT,
+            java.net.ProtocolException(secret),
+        )
+        var providerCalls = 0
+        val instance = dispatcher(providers().copy(dailyUseOperations = AndroidControlV1DailyUseOperations {
+            providerCalls++
+            throw safeFailure
+        }))
+        val negotiated = exchange(instance, envelope("subscription-metadata-negotiate")
+            .setDeadlineUnixMs(now + 5_000).setNegotiate(app.netpilot.contract.v1.NegotiateRequest.newBuilder()
+                .addSupportedProtocolVersions(1).setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
+                .setClientName("netpilot-flutter").setClientVersion("test").setPlatform(Platform.PLATFORM_ANDROID)
+                .addRequestedOperations(Operation.OPERATION_FETCH_PROFILE_SUBSCRIPTION)).build())
+        assertEquals(ResponseEnvelope.ResponseCase.NEGOTIATE, negotiated.responseCase)
+        val response = exchange(instance, executeEnvelope("subscription-safe-metadata",
+            ExecuteRequest.newBuilder().setFetchProfileSubscription(
+                app.netpilot.contract.v1.FetchProfileSubscriptionRequest.newBuilder()
+                    .setUrl(secret).setExpectedUrlSha256(subscriptionSHA256(secret.toByteArray())),
+            ).build()))
+        assertTrue(response.hasError())
+        assertEquals(1, providerCalls)
+        assertEquals(ErrorCode.ERROR_CODE_UNAVAILABLE, response.error.code)
+        assertEquals(ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST, response.error.origin)
+        assertEquals("subscription could not be downloaded; current configuration was kept", response.error.message)
+        assertEquals(mapOf(
+            "channel" to AndroidControlV1Registrar.CHANNEL,
+            "subscription_failure_phase" to "HTTP_TRANSPORT",
+            "subscription_failure_types" to "PROTOCOL",
+        ), response.error.metadataMap)
+        val wire = String(response.toByteArray(), Charsets.ISO_8859_1)
+        assertFalse(wire.contains("sensitive.example"))
+        assertFalse(wire.contains("never-export-this"))
+        assertFalse(wire.contains("ProtocolException"))
+        assertTrue(safeFailure.cause == null && safeFailure.suppressed.isEmpty())
+    }
+
+    @Test
+    fun `target verification advertises provider availability and dispatches typed context only`() {
+        var calls = 0
+        val provider = AndroidControlV1TargetVerificationOperations { request ->
+            calls++
+            app.netpilot.contract.v1.VerifyRuntimeTargetResponse.newBuilder()
+                .setProfileId(request.context.profileId).setDisposition("unavailable")
+                .setReasonCode("current_context_unavailable").setManualScope("manual_target_no_app_identity").build()
+        }
+        for (enabled in listOf(false, true)) {
+            val instance = dispatcher(providers().copy(targetVerificationOperations = if (enabled) provider else null))
+            val negotiated = exchange(instance, envelope("verify-negotiate-$enabled")
+                .setDeadlineUnixMs(now + 5_000).setNegotiate(app.netpilot.contract.v1.NegotiateRequest.newBuilder()
+                    .addSupportedProtocolVersions(1).setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
+                    .setClientName("netpilot-flutter").setClientVersion("test").setPlatform(Platform.PLATFORM_ANDROID)
+                    .addRequestedOperations(Operation.OPERATION_VERIFY_RUNTIME_TARGET)).build())
+            val capability = negotiated.negotiate.operationsList.single { it.operation == Operation.OPERATION_VERIFY_RUNTIME_TARGET }
+            assertEquals(enabled, capability.enabled)
+            assertEquals(OperationOwner.OPERATION_OWNER_PLATFORM_HOST, capability.owner)
+            assertFalse(capability.mutationRefRequired)
+            if (enabled) { assertEquals(16 * 1024, capability.maxRequestBytes); assertEquals(64 * 1024, capability.maxResponseBytes) }
+            val response = exchange(instance, executeEnvelope("verify-context-$enabled", ExecuteRequest.newBuilder()
+                .setVerifyRuntimeTarget(app.netpilot.contract.v1.VerifyRuntimeTargetRequest.newBuilder()
+                    .setContext(app.netpilot.contract.v1.RuntimeTargetVerificationContextRequest.newBuilder().setProfileId("profile-one"))).build()))
+            if (enabled) assertEquals("unavailable", response.execute.verifyRuntimeTarget.disposition)
+            else assertTrue(response.hasError())
+        }
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `production usage observer preserves real Context dispatch and structured envelope rejection`() {
+        AndroidControlV1UsageTracker.resetForConnectedTest()
+        try {
+            var calls = 0
+            val provider = AndroidControlV1TargetVerificationOperations { request ->
+                calls++
+                assertEquals(
+                    app.netpilot.contract.v1.VerifyRuntimeTargetRequest.ActionCase.CONTEXT,
+                    request.actionCase,
+                )
+                app.netpilot.contract.v1.VerifyRuntimeTargetResponse.newBuilder()
+                    .setProfileId(request.context.profileId)
+                    .setDisposition("unavailable")
+                    .setReasonCode("current_context_unavailable")
+                    .setManualScope("manual_target_no_app_identity")
+                    .build()
+            }
+            val instance = dispatcher(
+                providers().copy(targetVerificationOperations = provider),
+                observer = AndroidControlV1UsageTracker,
+            )
+            val negotiation = exchange(instance, envelope("observed-context-negotiate")
+                .setDeadlineUnixMs(now + 5_000)
+                .setNegotiate(app.netpilot.contract.v1.NegotiateRequest.newBuilder()
+                    .addSupportedProtocolVersions(1)
+                    .setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
+                    .setClientName("netpilot-flutter").setClientVersion("test")
+                    .setPlatform(Platform.PLATFORM_ANDROID)
+                    .addRequestedOperations(Operation.OPERATION_VERIFY_RUNTIME_TARGET))
+                .build())
+            assertFalse(negotiation.hasError())
+            val execute = ExecuteRequest.newBuilder().setVerifyRuntimeTarget(
+                app.netpilot.contract.v1.VerifyRuntimeTargetRequest.newBuilder().setContext(
+                    app.netpilot.contract.v1.RuntimeTargetVerificationContextRequest.newBuilder()
+                        .setProfileId("profile-one"),
+                ),
+            ).build()
+            val accepted = exchange(instance, executeEnvelope("observed-real-context", execute))
+            assertFalse(accepted.hasError())
+            assertEquals("unavailable", accepted.execute.verifyRuntimeTarget.disposition)
+            assertEquals("profile-one", accepted.execute.verifyRuntimeTarget.profileId)
+            assertEquals(1, calls)
+            assertEquals(1L, AndroidControlV1UsageTracker.snapshot().verificationActionAttempts["CONTEXT"])
+            val rejected = exchange(instance, executeEnvelope("observed-invalid-context-envelope", execute)
+                .toBuilder().setSchemaFingerprint("wrong").build())
+            assertError(rejected, ErrorCode.ERROR_CODE_PROTOCOL_MISMATCH, "schema_fingerprint")
+            assertEquals(1, calls)
+            val snapshot = AndroidControlV1UsageTracker.snapshot()
+            assertEquals(2L, snapshot.verificationActionAttempts["CONTEXT"])
+            assertEquals(2L, snapshot.attemptCounts[Operation.OPERATION_VERIFY_RUNTIME_TARGET])
+            assertEquals(1L, snapshot.operationCounts[Operation.OPERATION_VERIFY_RUNTIME_TARGET])
+            assertEquals(1L, snapshot.failureCounts[Operation.OPERATION_VERIFY_RUNTIME_TARGET])
+            assertEquals(emptyMap<Operation, Long>(), snapshot.mutationRefAttempts)
+        } finally {
+            AndroidControlV1UsageTracker.resetForConnectedTest()
+        }
+    }
+
+    @Test
     fun `negotiation advertises truthful typed and durable mutation capabilities`() {
         val dispatcher = dispatcher()
         val negotiate = app.netpilot.contract.v1.NegotiateRequest.newBuilder()
@@ -104,6 +233,22 @@ class AndroidControlV1DispatcherTest {
         val enabled = negotiation.operationsList.filter { it.enabled }
         assertEquals(
             setOf(
+                Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
+                Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT,
+                Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+                Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+                Operation.OPERATION_READ_ENHANCEMENT_GRANTS,
+                Operation.OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+                Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+                Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+                Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+                Operation.OPERATION_GET_PROFILE_LIFECYCLE,
+                Operation.OPERATION_GET_PROFILE_REVISION,
+                Operation.OPERATION_PREVIEW_PROFILE_UPDATE,
+                Operation.OPERATION_APPLY_PROFILE_UPDATE,
+                Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+                Operation.OPERATION_GET_APP_VPN_SCOPE,
+                Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
                 Operation.OPERATION_IMPORT_PROFILE,
                 Operation.OPERATION_SAVE_PROFILE,
                 Operation.OPERATION_LIST_PROFILES,
@@ -120,11 +265,25 @@ class AndroidControlV1DispatcherTest {
                 Operation.OPERATION_LIST_RUNTIME_OBSERVATIONS,
                 Operation.OPERATION_LIST_RUNTIME_METRIC_SAMPLES,
                 Operation.OPERATION_LIST_RUNTIME_CHANGES,
+                Operation.OPERATION_READ_RUNTIME_TARGET_EVIDENCE,
+                Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+                Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+                Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+                Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+                Operation.OPERATION_READ_RUNTIME_DNS_EVIDENCE,
+                Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS,
+                Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+                Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+                Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+                Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+                Operation.OPERATION_READ_PROFILE_REPAIR_INPUTS,
+                Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
                 Operation.OPERATION_UPSERT_RUNTIME_POLICY,
                 Operation.OPERATION_UPSERT_RULE_OVERLAY,
                 Operation.OPERATION_DELETE_RULE_OVERLAY,
                 Operation.OPERATION_CLEAR_DECISION_CACHE,
                 Operation.OPERATION_RESTORE_DECISION_CACHE,
+                Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
                 Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
                 Operation.OPERATION_QUERY_MUTATION,
                 Operation.OPERATION_LIST_MUTATIONS,
@@ -139,6 +298,14 @@ class AndroidControlV1DispatcherTest {
         assertTrue(negotiation.operationsList.all { !it.cancellable })
         assertEquals(
             setOf(
+                Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+                Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+                Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+                Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+                Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+                Operation.OPERATION_APPLY_PROFILE_UPDATE,
+                Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+                Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
                 Operation.OPERATION_SAVE_PROFILE,
                 Operation.OPERATION_ACTIVATE_PROFILE,
                 Operation.OPERATION_RENAME_PROFILE,
@@ -148,7 +315,14 @@ class AndroidControlV1DispatcherTest {
                 Operation.OPERATION_DELETE_RULE_OVERLAY,
                 Operation.OPERATION_CLEAR_DECISION_CACHE,
                 Operation.OPERATION_RESTORE_DECISION_CACHE,
+                Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+                Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+                Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
                 Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+                Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+                Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+                Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+                Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
                 Operation.OPERATION_UPDATE_UI_PREFERENCES,
                 Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
                 Operation.OPERATION_START_TUNNEL,

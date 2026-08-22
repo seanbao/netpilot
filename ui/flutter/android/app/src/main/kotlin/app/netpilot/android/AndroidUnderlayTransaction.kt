@@ -171,7 +171,7 @@ internal interface AndroidUnderlayEffects<NetworkValue : Any> {
      * Implementations must attempt both VpnService-underlay reset and Mihomo DNS clearing even when
      * the first action fails, then return one failure with the remaining failures suppressed.
      */
-    fun clearAppliedRoute(): Result<Unit>
+    fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch): Result<Unit>
 }
 
 internal data class AndroidUnderlayRetryPolicy(
@@ -983,7 +983,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             Result.failure(failure)
         }
 
-    private fun clearAppliedRoute(): Result<Unit> = effectResult(effects::clearAppliedRoute)
+    private fun clearAppliedRoute(): Result<Unit> = effectResult { effects.clearAppliedRoute(physicalEpoch) }
 
     private fun now(): Long = nowMs().coerceAtLeast(0L)
 

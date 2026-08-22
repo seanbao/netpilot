@@ -1,0 +1,34 @@
+{
+  "completedUnixMs": "1710000000001",
+  "execute": {
+    "confirmEnhancementGrant": {
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1709999940000",
+          "expiresUnixMs": "1710003600000",
+          "logicalId": "m1:1709999940000:1710003600000:0000000000000000000000000000009f",
+          "operation": "OPERATION_CONFIRM_ENHANCEMENT_GRANT",
+          "payloadFingerprint": "sha256:5eaf03b41fb43d684ccee287b41d341c12542f5a5fea275d9dca54a2a5dabdde"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "13",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1710000000001"
+      },
+      "result": {
+        "collectionEpoch": "2",
+        "desiredState": "active",
+        "profileId": "profile_fixture",
+        "recordId": "egr1:44444444444444444444444444444444",
+        "recordSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "revision": "1",
+        "slotRevision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-159",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

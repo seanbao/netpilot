@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -14,9 +15,11 @@ import (
 )
 
 type packetSender struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	ch     chan C.PacketAdapter
+	ctx         context.Context
+	cancel      context.CancelFunc
+	ch          chan C.PacketAdapter
+	observation *routePacketObservation
+	scopedUDP   *routeScopedUDPEntry
 
 	// destination NAT mapping
 	originToTarget map[string]netip.Addr
@@ -26,7 +29,7 @@ type packetSender struct {
 
 // newPacketSender return a chan based C.PacketSender
 // It ensures that packets can be sent sequentially and without blocking
-func newPacketSender() C.PacketSender {
+func newPacketSender() *packetSender {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan C.PacketAdapter, senderCapacity)
 	return &packetSender{
@@ -64,6 +67,9 @@ func (s *packetSender) RestoreReadFrom(addr netip.Addr) netip.Addr {
 
 func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter) {
 	defer packet.Drop()
+	if s.scopedUDP != nil && !s.scopedUDP.accepts(packet) {
+		return
+	}
 	metadata := packet.Metadata()
 
 	var addr *net.UDPAddr
@@ -98,7 +104,9 @@ func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter) {
 		s.AddMapping(originMetadata, metadata)
 		addr = metadata.UDPAddr()
 	}
-	_ = handleUDPToRemote(packet, pc, addr)
+	s.observation.beforeSend(packet.Metadata(), addr)
+	n, err := handleUDPToRemoteWithCount(packet, pc, addr)
+	s.observation.afterSend(err, n, len(packet.Data()))
 }
 
 func (s *packetSender) Process(pc C.PacketConn, proxy C.WriteBackProxy) {
@@ -152,25 +160,41 @@ func (s *packetSender) Close() {
 func (s *packetSender) DoSniff(metadata *C.Metadata) error { return nil }
 
 func handleUDPToRemote(packet C.UDPPacket, pc C.PacketConn, addr *net.UDPAddr) error {
+	_, err := handleUDPToRemoteWithCount(packet, pc, addr)
+	return err
+}
+
+func handleUDPToRemoteWithCount(packet C.UDPPacket, pc C.PacketConn, addr *net.UDPAddr) (int, error) {
 	if addr == nil {
-		return errors.New("udp addr invalid")
+		return 0, errors.New("udp addr invalid")
 	}
 
-	if _, err := pc.WriteTo(packet.Data(), addr); err != nil {
-		return err
+	n, err := pc.WriteTo(packet.Data(), addr)
+	if err != nil {
+		return n, err
+	} else if n != len(packet.Data()) {
+		return n, io.ErrShortWrite
 	}
 	// reset timeout
 	_ = pc.SetReadDeadline(time.Now().Add(udpTimeout))
 
-	return nil
+	return n, nil
 }
 
-func handleUDPToLocal(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSender, key string, oAddrPort netip.AddrPort) {
-	defer func() {
-		sender.Close()
-		_ = pc.Close()
+func handleUDPToLocal(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSender, key string, oAddrPort netip.AddrPort, observation *routePacketObservation) {
+	handleUDPToLocalWithCleanup(writeBack, pc, sender, oAddrPort, observation, func() {
+		forgetRouteNativeUDPSource(key, sender)
 		closeAllLocalCoon(key)
 		natTable.Delete(key)
+	})
+}
+
+func handleUDPToLocalWithCleanup(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSender, oAddrPort netip.AddrPort, observation *routePacketObservation, cleanup func()) {
+	defer func() {
+		observation.close()
+		sender.Close()
+		_ = pc.Close()
+		cleanup()
 	}()
 
 	for {
@@ -179,6 +203,8 @@ func handleUDPToLocal(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSen
 		if err != nil {
 			return
 		}
+		// Observe the actual peer before any fallback address or DNAT rewrite.
+		observation.readFrom(from, len(data))
 
 		fromUDPAddr, isUDPAddr := from.(*net.UDPAddr)
 		if !isUDPAddr {

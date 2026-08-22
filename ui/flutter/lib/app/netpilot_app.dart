@@ -6,25 +6,20 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_strings.dart';
 import '../bridge/netpilot_bridge.dart';
+import '../design/foldable_workspace.dart';
+import '../home/fold_connection_overview.dart';
+import '../home/home_controller.dart';
 import '../home/home_screen.dart';
 import 'app_language_controller.dart';
 import 'netpilot_theme.dart';
+import 'module_root_license_entries.dart';
 
 bool _netPilotLicensesRegistered = false;
 
 void _registerNetPilotLicenses(Future<String> Function(String) loadString) {
   if (_netPilotLicensesRegistered) return;
   _netPilotLicensesRegistered = true;
-  LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(
-      const <String>['NetPilot'],
-      await loadString('assets/legal/LICENSE.txt'),
-    );
-    yield LicenseEntryWithLineBreaks(
-      const <String>['NetPilot third-party notices'],
-      await loadString('assets/legal/THIRD_PARTY_NOTICES.md'),
-    );
-  });
+  LicenseRegistry.addLicense(() => netPilotBundledLicenseEntries(loadString));
 }
 
 class NetPilotApp extends StatefulWidget {
@@ -44,11 +39,13 @@ class NetPilotApp extends StatefulWidget {
 class _NetPilotAppState extends State<NetPilotApp> {
   late final NetPilotBridge _bridge;
   late final AppLanguageController _language;
+  late final HomeController _home;
 
   @override
   void initState() {
     super.initState();
     _bridge = widget.bridge;
+    _home = HomeController(bridge: _bridge);
     _language = AppLanguageController(
       loadLanguage: () async => (await _bridge.loadUiPreferences()).language,
       saveLanguage: (languageCode) async {
@@ -61,6 +58,7 @@ class _NetPilotAppState extends State<NetPilotApp> {
   @override
   void dispose() {
     _language.dispose();
+    _home.dispose();
     super.dispose();
   }
 
@@ -88,8 +86,12 @@ class _NetPilotAppState extends State<NetPilotApp> {
             ],
             theme: NetPilotTheme.data(),
             themeMode: ThemeMode.light,
-            home: HomeScreen(
-              bridge: _bridge,
+            builder: (context, navigator) => FoldableWorkspace(
+              companion: FoldConnectionOverview(controller: _home),
+              child: navigator!,
+            ),
+            home: HomeScreen.withController(
+              controller: _home,
               enableDevelopmentSampleProfile:
                   widget.enableDevelopmentSampleProfile,
             ),

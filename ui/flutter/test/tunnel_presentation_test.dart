@@ -8,15 +8,207 @@ import 'package:netpilot/widgets/tunnel_presentation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test('local Start preparation does not invent a Host session or Cancel', () {
+    for (final language in AppLanguage.values) {
+      final t = AppStrings(language);
+      final preparing = TunnelActionState(
+        status: TunnelStatusView.stopped(),
+        hasProfile: true,
+        busy: true,
+        startInProgress: true,
+      );
+      expect(startTunnelLabel(t, preparing), t.preparingConnection);
+      expect(preparing.isPreparingStart, isTrue);
+      expect(preparing.isPending, isFalse);
+      expect(preparing.canStart, isFalse);
+      expect(preparing.hasSecondaryAction, isFalse);
+      expect(preparing.canCancelStart, isFalse);
+
+      final unrelatedWork = TunnelActionState(
+        status: TunnelStatusView.stopped(),
+        hasProfile: true,
+        busy: true,
+      );
+      expect(unrelatedWork.isPreparingStart, isFalse);
+      expect(startTunnelLabel(t, unrelatedWork), t.connect);
+    }
+  });
+
+  test('pending state without a Host session exposes no cancel action', () {
+    for (final state in [
+      TunnelLifecycleStateView.awaitingAuthorization,
+      TunnelLifecycleStateView.starting,
+    ]) {
+      final action = TunnelActionState(
+        status: tunnelStatusFixture(
+            state: state,
+            sessionIdentity: const TunnelSessionIdentityView.absent()),
+        hasProfile: true,
+        busy: false,
+      );
+      expect(action.hasSecondaryAction, isFalse, reason: state.name);
+      expect(action.canCancelStart, isFalse, reason: state.name);
+      expect(action.canRunSecondaryAction, isFalse, reason: state.name);
+    }
+  });
+
+  for (final language in AppLanguage.values) {
+    test(
+        'durable Stop needs current progress to show disconnecting ${language.name}',
+        () {
+      final t = AppStrings(language);
+      final detached = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.stopping,
+        hostRuntimeActive: false,
+        ingressActive: false,
+        controlEndpointActive: false,
+        nativeOwnerConfirmed: false,
+      );
+      expect(connectionStatusLabel(t, detached),
+          t.connectionStopAwaitingConfirmation);
+      expect(connectionStatusLabel(t, detached, stopInProgress: true),
+          t.disconnecting);
+      expect(connectionStatusLabel(t, detached, statusReadUnconfirmed: true),
+          t.connectionStatusUnconfirmed);
+      final action = TunnelActionState(
+        status: detached,
+        hasProfile: true,
+        busy: false,
+      );
+      expect(action.canStart, isFalse);
+      expect(action.canRunSecondaryAction, isFalse);
+      expect(startTunnelLabel(t, action), t.connectionStopAwaitingConfirmation);
+
+      for (final (transition, startedAt, observedAt, nativeOwner) in [
+        (TunnelTransitionPhaseView.idle, null, null, null),
+        (TunnelTransitionPhaseView.idle, null, 20, true),
+        (TunnelTransitionPhaseView.stoppingRuntime, null, 20, null),
+        (TunnelTransitionPhaseView.stoppingRuntime, 10, null, null),
+        (TunnelTransitionPhaseView.stoppingRuntime, 10, 9, false),
+      ]) {
+        final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.stopping,
+          transitionPhase: transition,
+          transitionStartedAt: startedAt,
+          observedAt: observedAt,
+          nativeOwnerConfirmed: nativeOwner,
+        );
+        expect(connectionStatusLabel(t, status),
+            t.connectionStopAwaitingConfirmation);
+      }
+
+      final live = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.stopping,
+        transitionPhase: TunnelTransitionPhaseView.stoppingRuntime,
+        transitionStartedAt: 10,
+        observedAt: 20,
+      );
+      expect(connectionStatusLabel(t, live), t.disconnecting);
+      expect(
+          startTunnelLabel(t,
+              TunnelActionState(status: live, hasProfile: true, busy: false)),
+          t.disconnecting);
+      expect(connectionStatusLabel(t, live, statusReadUnconfirmed: true),
+          t.connectionStatusUnconfirmed);
+    });
+
+    test('stopped state keeps historical failure in details ${language.name}',
+        () {
+      final t = AppStrings(language);
+      // Synthetic Host shape: this is not a captured device/Core receipt.
+      const privateDetail = 'https://private.invalid/geodata?token=secret';
+      final status = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.stopped,
+        hostRuntimeActive: false,
+        ingressActive: false,
+        controlEndpointActive: false,
+        nativeOwnerConfirmed: false,
+        artifactApply: artifactApplyFixture(
+          state: TunnelArtifactApplyStateView.failed,
+          recoveryRequired: false,
+          failure: const TunnelFailureView.local(
+            message: 'native operation failed after dispatch: $privateDetail',
+            retryable: false,
+          ),
+        ),
+      );
+      final label = connectionStatusLabel(t, status);
+      expect(label, t.connectionStopped);
+      expect(status.lifecycle.artifactApply.failure, isNotNull);
+      expect(label, isNot(contains(privateDetail)));
+      expect(label, isNot(contains(t.waitingPermission)));
+
+      final action = TunnelActionState(
+        status: status,
+        hasProfile: true,
+        busy: false,
+      );
+      expect(action.canStart, isTrue);
+      expect(action.hasRetainedRecoveryOwner, isFalse);
+      expect(action.hasSecondaryAction, isFalse);
+      expect(action.canCancelStart, isFalse);
+      expect(startTunnelLabel(t, action), t.connect);
+      expect(connectionStatusLabel(t, status, preparing: true),
+          t.preparingConnection);
+      expect(connectionStatusLabel(t, TunnelStatusView.stopped()),
+          t.connectionStopped);
+    });
+  }
+
+  test('retained failed owner has a distinct confirmed Stop action', () {
+    const t = AppStrings(AppLanguage.zh);
+    final action = TunnelActionState(
+      status: tunnelStatusFixture(
+          state: TunnelLifecycleStateView.failed,
+          session: TunnelSessionCursorView(
+            opaqueId: List.filled(64, 'a').join(),
+            generation: 1,
+            revision: 2,
+            updatedAt: 2000,
+          )),
+      hasProfile: true,
+      busy: false,
+    );
+    expect(secondaryTunnelLabel(t, action), t.stopAndRecoverTunnel);
+    expect(secondaryTunnelIcon(action), Icons.stop_circle_outlined);
+    expect(action.canStart, isFalse);
+  });
+
+  test('published Host state takes priority over local Start preparation', () {
+    const t = AppStrings(AppLanguage.zh);
+    for (final state in [
+      TunnelLifecycleStateView.awaitingAuthorization,
+      TunnelLifecycleStateView.starting,
+      TunnelLifecycleStateView.running,
+      TunnelLifecycleStateView.stopping,
+      TunnelLifecycleStateView.failed,
+    ]) {
+      final status = tunnelStatusFixture(state: state);
+      final action = TunnelActionState(
+        status: status,
+        hasProfile: true,
+        busy: true,
+        startInProgress: true,
+      );
+      expect(action.isPreparingStart, isFalse, reason: state.name);
+      expect(startTunnelLabel(t, action), isNot(t.preparingConnection),
+          reason: state.name);
+      if (action.isPending) {
+        expect(action.hasSecondaryAction, isTrue);
+        expect(action.canCancelStart, isTrue);
+        expect(action.canRunSecondaryAction, isTrue);
+      }
+    }
+  });
+
   test('tunnel action presentation maps labels and icons', () {
     const t = AppStrings(AppLanguage.zh);
 
     expect(
       startTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.stopped,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: TunnelStatusView.stopped(),
           hasProfile: false,
           busy: false,
         ),
@@ -26,9 +218,8 @@ void main() {
     expect(
       startTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.stopped,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: TunnelStatusView.stopped(),
           hasProfile: true,
           busy: false,
         ),
@@ -39,23 +230,20 @@ void main() {
       tunnelOutcomeLabel(
         t,
         TunnelLifecycleStateView.stopped,
-        hasProfile: true,
       ),
-      '已准备',
+      '尚未连接',
     );
     expect(
       tunnelOutcomeLabel(
         t,
         TunnelLifecycleStateView.running,
-        hasProfile: true,
       ),
-      '连接运行中',
+      'VPN 已连接',
     );
     expect(
       tunnelOutcomeLabel(
         t,
         TunnelLifecycleStateView.starting,
-        hasProfile: true,
       ),
       '正在连接',
     );
@@ -63,16 +251,14 @@ void main() {
       tunnelOutcomeLabel(
         t,
         TunnelLifecycleStateView.stopping,
-        hasProfile: true,
       ),
-      '正在断开',
+      t.connectionStopAwaitingConfirmation,
     );
     expect(
       startTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.failed,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.failed),
           hasProfile: true,
           busy: false,
         ),
@@ -82,9 +268,9 @@ void main() {
     expect(
       secondaryTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.awaitingAuthorization,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(
+              state: TunnelLifecycleStateView.awaitingAuthorization),
           hasProfile: true,
           busy: false,
         ),
@@ -94,9 +280,10 @@ void main() {
     expect(
       secondaryTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.running,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(
+              state: TunnelLifecycleStateView.running,
+              sessionIdentity: const TunnelSessionIdentityView.absent()),
           hasProfile: true,
           busy: false,
         ),
@@ -107,9 +294,8 @@ void main() {
     expect(t.statusLabel('stopping'), '停止中');
     expect(
       startTunnelIcon(
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.failed,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.failed),
           hasProfile: true,
           busy: false,
         ),
@@ -118,9 +304,8 @@ void main() {
     );
     expect(
       secondaryTunnelIcon(
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.failed,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.failed),
           hasProfile: true,
           busy: false,
         ),
@@ -130,9 +315,8 @@ void main() {
     expect(
       secondaryTunnelLabel(
         t,
-        const TunnelActionState(
-          state: TunnelLifecycleStateView.failed,
-          session: TunnelSessionIdentityView.absent(),
+        TunnelActionState(
+          status: tunnelStatusFixture(state: TunnelLifecycleStateView.failed),
           hasProfile: true,
           busy: false,
         ),
@@ -142,9 +326,9 @@ void main() {
     expect(
       secondaryTunnelIcon(
         TunnelActionState(
-          state: TunnelLifecycleStateView.failed,
-          session: TunnelSessionIdentityView.corrupt(
-            CorruptTunnelSnapshotView(
+          status: tunnelStatusFixture(
+            state: TunnelLifecycleStateView.failed,
+            corruptSnapshot: CorruptTunnelSnapshotView(
               sha256:
                   'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
               sizeBytes: 128,

@@ -17,6 +17,9 @@ import app.netpilot.contract.v1.UpdateUiPreferencesRequest
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
+internal const val ANDROID_START_VPN_PERMISSION_MODE = "vpn_permission_mode"
+internal const val ANDROID_START_VPN_PERMISSION_ESTABLISH_ONLY = "establish_only"
+
 /** Canonical typed request body used as the durable host-command identity. */
 internal data class AndroidCanonicalHostCommandPayload(
     val canonicalJSON: String,
@@ -97,12 +100,25 @@ internal object AndroidControlV1HostCommandCanonicalizer {
                 "operation has no canonical host-command payload: ${request.operationCase}",
             )
         }
-        val canonical = canonicalJSON(tree)
-        val bytes = canonical.toByteArray(StandardCharsets.UTF_8)
-        return AndroidCanonicalHostCommandPayload(
-            canonicalJSON = canonical,
-            sha256 = sha256(bytes),
+        return canonicalPayload(tree)
+    }
+
+    /** Only the private Service admission path can add this persisted Android execution policy. */
+    fun requireExistingVpnOwnership(command: AndroidValidatedHostCommand): AndroidValidatedHostCommand {
+        require(command.operation == AndroidHostCommandOperation.StartTunnel && command.execute.hasStartTunnel())
+        val payload = canonicalPayload(
+            startTunnel(command.execute.startTunnel) +
+                (ANDROID_START_VPN_PERMISSION_MODE to ANDROID_START_VPN_PERMISSION_ESTABLISH_ONLY),
         )
+        return command.copy(
+            ref = command.ref.copy(payloadFingerprint = payload.fingerprint),
+            canonicalPayload = payload,
+        )
+    }
+
+    private fun canonicalPayload(tree: Map<String, Any>): AndroidCanonicalHostCommandPayload {
+        val canonical = canonicalJSON(tree)
+        return AndroidCanonicalHostCommandPayload(canonical, sha256(canonical.toByteArray(StandardCharsets.UTF_8)))
     }
 
     /**
@@ -178,6 +194,9 @@ internal object AndroidControlV1HostCommandCanonicalizer {
             "quick_settings_hint_acknowledged" to request
                 .takeIf(UpdateUiPreferencesRequest::hasQuickSettingsHintAcknowledged)
                 ?.quickSettingsHintAcknowledged,
+            "profile_introduction_sha256" to request
+                .takeIf(UpdateUiPreferencesRequest::hasProfileIntroductionSha256)
+                ?.profileIntroductionSha256,
         )
 
     private fun applyTunnelPreferences(request: ApplyTunnelPreferencesRequest): Map<String, Any> =
@@ -199,6 +218,7 @@ internal object AndroidControlV1HostCommandCanonicalizer {
             .takeIf(StartTunnelRequest::hasExpectedHostStateVersion)
             ?.expectedHostStateVersion
             ?.let(::hostStateVersion),
+        "expected_routing_policy_sha256" to request.expectedRoutingPolicySha256.takeIf(String::isNotEmpty),
         "expected_tunnel" to request
             .takeIf(StartTunnelRequest::hasExpectedTunnel)
             ?.expectedTunnel
@@ -285,6 +305,12 @@ internal object AndroidControlV1HostCommandCanonicalizer {
                         "use a canonical, non-empty BCP-47 style language tag",
                     )
                 }
+                if (!AndroidPlatformPreferences.validProfileIntroductionSha256(request.profileIntroductionSha256)) {
+                    violations += violation(
+                        "execute.update_ui_preferences.profile_introduction_sha256",
+                        "use a lowercase 64-hex fingerprint or an empty string",
+                    )
+                }
                 validateExpectedHostStateVersion(
                     request.hasExpectedHostStateVersion(),
                     request.expectedHostStateVersion,
@@ -320,6 +346,14 @@ internal object AndroidControlV1HostCommandCanonicalizer {
             }
             ExecuteRequest.OperationCase.START_TUNNEL -> {
                 val request = execute.startTunnel
+                if (request.expectedRoutingPolicySha256.isNotEmpty() &&
+                    !Regex("sha256:[0-9a-f]{64}").matches(request.expectedRoutingPolicySha256)
+                ) {
+                    violations += violation(
+                        "execute.start_tunnel.expected_routing_policy_sha256",
+                        "routing-policy expectation must be an empty legacy value or canonical sha256 reference",
+                    )
+                }
                 if (!validOpaqueText(request.profileId, MAX_PROFILE_ID_LENGTH)) {
                     violations += violation(
                         "execute.start_tunnel.profile_id",

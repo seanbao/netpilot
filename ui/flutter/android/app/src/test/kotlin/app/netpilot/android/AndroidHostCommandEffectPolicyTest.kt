@@ -8,6 +8,125 @@ import org.junit.Test
 
 class AndroidHostCommandEffectPolicyTest {
     @Test
+    fun fingerprintRetainsThePersistedV2DigestForAnIndependentlyReconstructedClaim() {
+        val original = claim(reloadEffect()).claim
+        val expected = "sha256:e2fe74324911b2a8118acb6543d8f865db696db7b9b47987cc4ed8155f76fcf4"
+        repeat(3) {
+            assertEquals(expected, AndroidHostCommandEffectPolicy.claimFingerprint(original.copy(
+                commandRef = original.commandRef.copy(),
+                targetSession = original.targetSession?.copy(),
+                desiredSession = original.desiredSession?.copy(),
+                desiredArtifact = original.desiredArtifact?.copy(),
+                appliedArtifact = original.appliedArtifact?.copy(),
+            )))
+        }
+    }
+
+    @Test
+    fun fingerprintMemoSeparatesCollidingKeysAndEvictsOnlyTheLeastRecentlyUsedClaim() {
+        val memo = AndroidHostClaimFingerprintMemo(2)
+        val a = claim(reloadEffect()).claim.copy(leaseOwner = "worker-Aa")
+        val b = a.copy(leaseOwner = "worker-BB")
+        val c = a.copy(attempt = 2)
+        assertEquals(a.hashCode(), b.hashCode())
+        var calculations = 0
+        fun fingerprint(value: AndroidHostCommandEffectClaim) = memo.getOrCompute(value) {
+            calculations++
+            AndroidHostCommandEffectPolicy.claimFingerprint(it)
+        }
+        val first = fingerprint(a)
+        val second = fingerprint(b)
+        assertTrue(first != second)
+        assertEquals(first, fingerprint(a.copy()))
+        assertEquals(2, calculations)
+        fingerprint(c)
+        assertEquals(first, fingerprint(a))
+        assertEquals(3, calculations)
+        assertEquals(second, fingerprint(b))
+        assertEquals(4, calculations)
+    }
+
+    @Test
+    fun fingerprintMemoCannotKeepAClaimAfterAnyCapabilityDimensionChanges() {
+        val original = claim(reloadEffect()).claim.copy(cleanupTarget = TARGET)
+        val changes = listOf(
+            original.copy(effectID = "e1:${"9".repeat(32)}"),
+            original.copy(ordinal = original.ordinal + 1),
+            original.copy(commandRef = original.commandRef.copy(logicalID = "other")),
+            original.copy(commandRef = original.commandRef.copy(operation = AndroidHostCommandOperation.StopTunnel)),
+            original.copy(commandRef = original.commandRef.copy(payloadFingerprint = "sha256:${"b".repeat(64)}")),
+            original.copy(commandRef = original.commandRef.copy(createdUnixMs = NOW)),
+            original.copy(commandRef = original.commandRef.copy(expiresUnixMs = NOW + 61_000)),
+            original.copy(kind = AndroidHostCommandEffectKind.StopNativeTunnel),
+            original.copy(attempt = original.attempt + 1),
+            original.copy(leaseOwner = "worker-b"),
+            original.copy(leaseUntilUnixMs = original.leaseUntilUnixMs + 1),
+            original.copy(targetSession = TARGET.copy(revision = TARGET.revision + 1)),
+            original.copy(desiredSession = DESIRED.copy(updatedUnixMs = NOW)),
+            original.copy(desiredArtifact = ARTIFACT.copy(content = ARTIFACT.content.copy(sizeBytes = 1025))),
+            original.copy(desiredArtifact = ARTIFACT.copy(provenance = ARTIFACT.provenance.copy(smartRouting = false))),
+            original.copy(appliedArtifact = APPLIED_ARTIFACT.copy(provenance = APPLIED_ARTIFACT.provenance.copy(
+                sourceStateVersion = APPLIED_ARTIFACT.sourceStateVersion.copy(generation = 8),
+            ))),
+            original.copy(cleanupTarget = STOPPED),
+            original.copy(cleanupTarget = null),
+        )
+        val memo = AndroidHostClaimFingerprintMemo(32)
+        var calculations = 0
+        fun fingerprint(value: AndroidHostCommandEffectClaim) = memo.getOrCompute(value) {
+            calculations++
+            AndroidHostCommandEffectPolicy.claimFingerprint(it)
+        }
+        val expected = fingerprint(original)
+        changes.forEach { changed ->
+            assertTrue(fingerprint(changed) != expected)
+            assertEquals(expected, fingerprint(original.copy()))
+        }
+        assertEquals(changes.size + 1, calculations)
+    }
+
+    @Test
+    fun failedFingerprintCalculationIsNotRemembered() {
+        val memo = AndroidHostClaimFingerprintMemo(2)
+        val original = claim(reloadEffect()).claim
+        assertThrows(IllegalStateException::class.java) {
+            memo.getOrCompute(original) { error("calculation failed") }
+        }
+        assertEquals(AndroidHostCommandEffectPolicy.claimFingerprint(original), memo.getOrCompute(original) {
+            AndroidHostCommandEffectPolicy.claimFingerprint(it)
+        })
+    }
+
+    @Test
+    fun concurrentMissesDoNotHoldTheMemoMonitorAndReturnTheSameExactDigest() {
+        val memo = AndroidHostClaimFingerprintMemo(2)
+        val original = claim(reloadEffect()).claim
+        val entered = java.util.concurrent.CountDownLatch(2)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val tasks = (1..2).map {
+                pool.submit<String> {
+                    memo.getOrCompute(original.copy()) { value ->
+                        entered.countDown()
+                        check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        AndroidHostCommandEffectPolicy.claimFingerprint(value)
+                    }
+                }
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            release.countDown()
+            val expected = AndroidHostCommandEffectPolicy.claimFingerprint(original)
+            tasks.forEach { assertEquals(expected, it.get(5, java.util.concurrent.TimeUnit.SECONDS)) }
+            assertEquals(expected, memo.getOrCompute(original) { error("equal claim must remain cached") })
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun commandRetainsMultiStageHistoryWithStableOrdinalAndOneNonTerminalEffect() {
         val command = ref(AndroidHostCommandOperation.StartTunnel)
         val cleanupPlan = AndroidHostCommandEffectPolicy.planNext(

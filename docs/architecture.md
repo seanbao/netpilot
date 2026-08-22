@@ -12,7 +12,7 @@ NetPilot 的优势来自一个独立、本地且可解释的控制层：它保�
 
 - 普通与高级体验共享一个行为模型；
 - UI 不拥有路由算法，Android Host 不复制 Core policy；
-- 静态规则不能被学习结果静默覆盖；
+- 学习不改写源配置；普通规则的首选出口可在获准范围内调整，明确拒绝、用户锁定和本地访问边界仍是硬约束；
 - 路径变化不要求重建 TUN 或完整 Reload；
 - 恢复歧义、owner 缺失和危险配置失败关闭；
 - 每个结论能够追溯到 source、state、artifact 和 runtime evidence。
@@ -44,9 +44,19 @@ Mihomo
 负责用户意图、编辑草稿、页面导航、渐进式呈现和操作级 owner。它可以显示 Core/Host 真相，但不能
 定义策略参数、重新排名路径或保存第二份 Tunnel 状态。
 
-弹窗属于异步交互边界。新建、编辑和观察建议的规则草稿均在打开前捕获 Profile/Core 版本，提交前由
-同一个 coordinator 重验。配置读取未完成时，首页仍根据 Host 权威显示断开、取消或恢复；安全退出
-不依赖 Profile 可用。
+弹窗属于异步交互边界。新建、编辑和观察建议的规则草稿由同一个 coordinator 捕获并重验 Profile
+与 Core configurationRevision；该不透明摘要绑定配置内容、策略和有序规则，遥测更新不会使编辑
+失效。缺少修订的旧 Host 保留精确 StateVersion 栅栏。配置变化后必须显式重审差异，提交携带已审阅
+修订，由 Core 锁内 CAS 拒绝并发修改；重审本身不会提交规则。
+
+HostRuleDraftStore 只持久化按 Profile/规则槽位绑定的编辑输入，不是配置权威。恢复草稿需要可验证
+修订；列表刷新不取得写入权，读取具体草稿后按 write ID 条件保存，确认提交后才条件删除。保存失败
+明确提示恢复不可保证，保留重试和放弃未保存输入的出口。配置读取未完成时，首页仍根据 Host 权威
+显示断开、取消或恢复；安全退出不依赖 Profile 可用。
+
+规则归属、提交回调和诊断证据接线的源码检查使用代码 token、平衡调用与直接参数约束，减少对缩进
+和换行的耦合。格式变化可通过，丢弃回调、绕过归属或借用其它节点语义仍须被变异测试拒绝；这些
+结构检查不取代 widget/controller 行为测试或真机执行证据。
 
 ### Go Core
 
@@ -66,6 +76,11 @@ Go Mobile 适配层和补丁，不重新实现代理协议。
 
 Android 生产数据面只使用 Mihomo，不提供第二执行引擎。
 
+原生控制通道选择续期唤醒时间时，只读取已安装句柄的原始期限、原子退役状态和注册表身份。
+该调度提示不证明授权或来源仍有效，也不进入 Core、原生来源或 provider 校验，避免只读维护占用
+真实请求终态上报所需的锁。真正执行续期仍重新验证原句柄、Core 授权、来源、期限和精确 CAS；
+读取提示不会延长旧期限、确认请求结果或给新连接授予权限。
+
 ## 3. 主控制流
 
 ### 导入与准备
@@ -82,6 +97,35 @@ Android 生产数据面只使用 Mihomo，不提供第二执行引擎。
 
 预览不写入 Profile、遥测或 live state。重复内容优先复用现有 Profile；确认前复验目录 owner，避免
 迟到确认基于旧目录写入。
+
+### 配置备份、历史与订阅更新（D1 / D2）
+
+`ProfileUpdateCommand` 统一描述 YAML 更新、便携备份恢复和保留版本恢复；OP136 只做预览，OP137
+通过既有 mutation journal 与业务事务提交。`configuration_revision` 覆盖完整可编辑配置和 Core
+lineage，排除 telemetry 与缓存，因此预览后修改策略、规则、应用范围或订阅地址都会拒绝旧确认，
+普通诊断刷新不会使编辑失效。YAML 更新继承用户覆盖；恢复操作应用备份中的策略、规则和显式应用范围。
+单 Profile 的 body、配置引用和回执具有一个提交边界；多个 Profile 的恢复不具有全局原子性。
+
+历史最多五版/Profile、全库 32 MiB，历史文档与 YAML 使用同一不可变 blob 存储。SQLite 只保存
+内容引用及摘要，加载时校验，GC 同时保留当前状态、恢复 checkpoint 和未完成 mutation 所引用的 body。
+便携备份通过 OP135 按 48 KiB 读取，OP125 最多暂存 4 MiB 传输；YAML 解析仍限制 1 MiB。备份包含
+原始 YAML，因而可能包含节点凭据，但排除订阅 URL、运行历史和 Host 权威。新的配置身份不会继承旧
+Host 会话；恢复到现有 Profile 保留其本地订阅元数据。
+
+订阅地址由 Core OP138 持久化。Android OP224 使用物理非 VPN `Network` 解析和下载，不改变进程
+网络绑定或应用自身 UID 的 TUN 捕获约束。每次重定向重新验证 HTTPS 和公网地址；连接固定到已校验
+IP，同时使用原域名的 HTTP Host、SNI 和默认 TLS hostname verifier。下载最多三次重定向、20 秒总等待
+和 1 MiB，不自动应用。成功结果仅为暂存 lease；失败、过期 owner 或用户取消保留当前配置。
+下载和清理采用固定 worker 与有界槽；无法中断的 OS/Core 调用会占用已有资源，不能通过无界新线程
+绕过它，也不宣称此预算能中断系统调用。后台定时更新仍未启用。
+
+**English:** Configuration lifecycle mutations share Core's existing journal and atomic per-profile
+transaction. A configuration digest fences YAML, policy, rules, application scope and subscription
+metadata without depending on telemetry generation. Backups and five-version history use bounded
+content-addressed blobs. Android alone fetches subscriptions on a non-VPN physical Network, with
+public-address checks, address pinning and original-host TLS verification. Fetching produces an
+attachment; preview and explicit application remain separate. A timeout bounds the caller's wait,
+not the completion of an uninterruptible system call. Batch restoration is not a global transaction.
 
 ### 连接与执行
 
@@ -116,13 +160,16 @@ compiled rule match (explicit NetPilot overlays, then imported YAML)
   -> new connection selector
 ```
 
-- 具体静态规则默认 fixed，不进入全局自适应。
-- 最终兜底、未知流量或显式候选规则才允许在获准集合内排名。
+- 原配置默认权威：未授权时保留导入规则、原出口和原生组算法。为兼容既有 policy hash 而保留的
+  `all_rules` / `enforce` 只描述规划参数；`migration_required` 不授予自动选路、探测或试用权限。
+- 增强执行须绑定本版明确审阅确认的规则、目标或组范围；跨组、DIRECT→代理与代理→DIRECT
+  分别检查许可。REJECT、用户锁定和本地访问边界优先，未知解析或目标身份不能据此获得权限；
+  真实覆盖与效果仍须同源验证。
 - fixed rule 缺少可解析路径时失败关闭，不退回全局智能选择。
 - PathHealth 和学习结果只更新 RoutePlanSnapshot，不编译成 DecisionCache YAML 规则。
 - TCP fallback 仅在发送业务字节前发生；UDP 保持单 association。
-- Host 以当前 artifact 的 `smart_routing` 为最终执行门；关闭时清除 RoutePlanSnapshot，禁止旧快照或
-  后续 telemetry 重新介入数据面。
+- Host 另以当前 artifact 的 `smart_routing` 控制执行总开关；开启本身不构成范围授权。关闭时清除
+  RoutePlanSnapshot，禁止旧快照或后续 telemetry 重新介入数据面。
 
 ## 4. 状态所有权
 
@@ -192,7 +239,7 @@ scripts/                      build, evidence and hygiene gates
 
 - 兼容性和长期稳定性证据不足；
 - IPv6、Private DNS、QUIC 和复杂 provider 行为仍需扩大验证；
-- 订阅更新与桌面产品未实现；
+- 订阅后台定时更新与桌面产品未实现；手动检查、预览及确认应用已有独立边界；
 - 正式签名、可重复构建、升级和合规未闭合；
 - 当前工作树可能包含未提交改动；最终候选必须用 canonical source manifest 绑定 source 与工件。
 

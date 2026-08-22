@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -27,11 +28,13 @@ const (
 )
 
 type Config struct {
-	Raw           map[string]any
-	Proxies       []map[string]any
-	ProxyGroups   []map[string]any
-	RuleProviders map[string]map[string]any
-	Rules         []any
+	Raw                map[string]any
+	LocalDirectDefault bool
+	Proxies            []map[string]any
+	ProxyGroups        []map[string]any
+	RuleProviders      map[string]map[string]any
+	Rules              []any
+	subRules           map[string]yaml.Node
 }
 
 func Parse(content []byte) (*Config, error) {
@@ -77,6 +80,17 @@ func Parse(content []byte) (*Config, error) {
 	cfg.ProxyGroups = mapSlice(raw["proxy-groups"])
 	cfg.RuleProviders = mapMap(raw["rule-providers"])
 	cfg.Rules = anySlice(raw["rules"])
+	// Keep source positions for sub-rule diagnostics. A malformed table may
+	// still be imported for inspection, but cannot replace a usable profile.
+	if raw["sub-rules"] != nil {
+		var tables struct {
+			SubRules map[string]yaml.Node `yaml:"sub-rules"`
+		}
+		if err := document.Decode(&tables); err == nil {
+			cfg.subRules = tables.SubRules
+		}
+	}
+	cfg.prepareLocalDirectDefault()
 	return cfg, nil
 }
 
@@ -191,6 +205,9 @@ func ImportProfile(sourceName string, content []byte) (*model.Profile, *Config, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := validateProfileDocument(cfg.Raw); err != nil {
+		return nil, nil, err
+	}
 
 	configHash := shortHash(content)
 	profile := &model.Profile{
@@ -213,8 +230,15 @@ func ImportProfile(sourceName string, content []byte) (*model.Profile, *Config, 
 	if len(cfg.Rules) == 0 {
 		profile.Warnings = append(profile.Warnings, "no rules found")
 	}
-	if len(OwnerRuleRequirements(cfg)) > 0 {
-		profile.Warnings = append(profile.Warnings, ownerRuleCapabilityWarning)
+	if cfg.LocalDirectDefault {
+		profile.Warnings = append(profile.Warnings, LocalDirectDefaultNotice)
+	}
+	if requirements := OwnerRuleRequirements(cfg); len(requirements) > 0 {
+		profile.Warnings = append(profile.Warnings, ownerRuleCapabilityWarning,
+			ownerRuleLocationsWarning(requirements))
+		if strings.EqualFold(strings.TrimSpace(fmt.Sprint(cfg.Raw["find-process-mode"])), "off") {
+			profile.Warnings = append(profile.Warnings, "owner-rule-process-lookup-disabled")
+		}
 	}
 
 	for _, proxy := range cfg.Proxies {
@@ -228,6 +252,29 @@ func ImportProfile(sourceName string, content []byte) (*model.Profile, *Config, 
 	}
 
 	return profile, cfg, nil
+}
+
+// JSON is also valid YAML. Recognize complete response envelopes without
+// restricting the engine settings or vendor extensions in an actual profile.
+func validateProfileDocument(raw map[string]any) error {
+	if raw["format"] == "netpilot-profile-backup" {
+		return errors.New("NetPilot profile backup must be imported with Restore backup")
+	}
+	hasResponseMarker := false
+	for key := range raw {
+		switch key {
+		case "error", "errors", "message", "msg", "detail", "code", "status", "success":
+			hasResponseMarker = true
+		case "data", "reason", "timestamp", "requestId", "request_id", "path",
+			"error_description", "error_uri", "type", "title", "instance":
+		default:
+			return nil
+		}
+	}
+	if hasResponseMarker {
+		return errors.New("source returned an API response instead of a Mihomo profile")
+	}
+	return nil
 }
 
 func nodeFromProxy(sourceName string, proxy map[string]any) model.Node {
@@ -260,19 +307,75 @@ func groupFromMap(group map[string]any) model.ProxyGroup {
 }
 
 func ruleFromAny(value any) model.RouteRule {
-	raw := redaction.DisplayValue(value)
+	rule := parseSourceRule(redaction.DisplayValue(value))
+	rule.Kind = strings.TrimSpace(rule.Kind)
+	rule.Policy = strings.TrimSpace(rule.Policy)
+	return rule
+}
+
+func parseSourceRule(raw string) model.RouteRule {
 	parts := strings.Split(raw, ",")
+	for index := range parts {
+		// Mihomo trims ASCII spaces at comma boundaries. Other whitespace
+		// inside a regex is part of its payload and must remain literal.
+		parts[index] = strings.Trim(parts[index], " ")
+	}
 	rule := model.RouteRule{Raw: raw}
 	if len(parts) > 0 {
-		rule.Kind = strings.TrimSpace(parts[0])
+		rule.Kind = parts[0]
+	}
+	switch strings.ToUpper(rule.Kind) {
+	case "MATCH":
+		// MATCH has an outbound target but no predicate payload. Treating it
+		// as a three-part rule leaves Policy empty and loses the original path.
+		if len(parts) > 1 {
+			rule.Policy = parts[1]
+		}
+		return rule
+	case "AND", "OR", "NOT", "SUB-RULE", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
+		// These Mihomo rules allow commas in the payload and have no trailing
+		// params. The final field is the outbound (or SUB-RULE reference),
+		// matching rules/common.ParseRulePayload without importing the engine.
+		if len(parts) > 1 {
+			rule.Target = strings.Join(parts[1:len(parts)-1], ",")
+			rule.Policy = parts[len(parts)-1]
+		}
+		return rule
 	}
 	if len(parts) > 1 {
 		rule.Target = strings.TrimSpace(parts[1])
 	}
 	if len(parts) > 2 {
-		rule.Policy = strings.TrimSpace(parts[2])
+		rule.Policy = parts[2]
 	}
 	return rule
+}
+
+// ReprojectLegacyRule repairs only the exact old comma-split projection of an
+// unchanged raw rule. It does not overwrite unknown/conflicting metadata or
+// invent raw source for records that do not retain it. The boolean means only
+// that the fields match a recognized raw projection, never execution authority.
+// Callers use the result in detached read models; this is not a migration.
+func ReprojectLegacyRule(rule model.RouteRule) (model.RouteRule, bool) {
+	if rule.Raw == "" || len(rule.Raw) > maxScalarBytes || !utf8.ValidString(rule.Raw) {
+		return rule, false
+	}
+	current := ruleFromAny(rule.Raw)
+	if rule == current {
+		return rule, true
+	}
+	parts := strings.Split(rule.Raw, ",")
+	legacy := model.RouteRule{Raw: rule.Raw, Kind: strings.TrimSpace(parts[0])}
+	if len(parts) > 1 {
+		legacy.Target = strings.TrimSpace(parts[1])
+	}
+	if len(parts) > 2 {
+		legacy.Policy = strings.TrimSpace(parts[2])
+	}
+	if rule != legacy {
+		return rule, false
+	}
+	return current, true
 }
 
 func mapSlice(value any) []map[string]any {

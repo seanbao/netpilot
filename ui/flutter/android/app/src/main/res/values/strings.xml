@@ -5,7 +5,7 @@
     <string name="quick_settings_tile_state_off">Off</string>
     <string name="quick_settings_tile_state_on">On</string>
     <string name="quick_settings_tile_state_starting">Turning on</string>
-    <string name="quick_settings_tile_state_stopping">Turning off</string>
+    <string name="quick_settings_tile_state_stopping">Checking disconnection</string>
     <string name="quick_settings_tile_state_working">Working</string>
     <string name="quick_settings_tile_state_needs_attention">Needs attention</string>
     <string name="quick_settings_tile_content_description">NetPilot, %1$s</string>
@@ -14,4 +14,8 @@
     <string name="quick_settings_tile_notification_permission_message">Open NetPilot to allow its VPN notification.</string>
     <string name="quick_settings_tile_profile_message">Open NetPilot and choose a saved profile first.</string>
     <string name="quick_settings_tile_attention_message">Open NetPilot to review the current issue.</string>
+    <string name="vpn_android_always_on_stop">Turn off Always-on VPN in Android VPN settings before disconnecting.</string>
+    <string name="subscription_update_channel">Subscription updates</string>
+    <string name="subscription_update_title">A subscription has changed</string>
+    <string name="subscription_update_body">Open NetPilot’s configuration updates to review the changes.</string>
 </resources>

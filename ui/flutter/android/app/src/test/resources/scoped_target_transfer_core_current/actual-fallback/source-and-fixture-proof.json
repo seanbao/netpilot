@@ -1,0 +1,25 @@
+{
+  "actual_baseline_connections": 4,
+  "actual_candidate_connections": 2,
+  "actual_http_requests": 5,
+  "files_sha256": {
+    "actual-original-failed-alternate-returned.request.pb": "47dcbbd3e0e4ea065d0976bda9d9bfd36c01884f3cfa44c16aa7dff0c44934b4",
+    "actual-original-failed-alternate-returned.response.json": "12a8c901c70ddc7f4227350c7cbee85d58311d39df76e137c8dcb4fe2f57446c",
+    "actual-original-failed-alternate-returned.response.pb": "acc4344d5e8835921ee3ccdc20e5715025eb8c4d5818ea144502148d748caceb",
+    "before.request.pb": "fd57ed94b9755de96e3001a83ce942c83737853aa99a5953f9ad31f7b2fa95f5",
+    "before.response.json": "8310f9896bc7b5ed659c585035506e3ca9a351aaabc81652ec2b579f0861e0f9",
+    "before.response.pb": "f3f5d948d5766a9543b811c2a64deb25028370d85319d63be74611e6eaee138a"
+  },
+  "original_trial": {
+    "IdentitySHA256": "sha256:7fd0a9a75c843237c46523e9e33ed4f26316b3bc6d744756c6b07c2baa4248df",
+    "BaselineIdentity": "rn1:db49703324534ea28694cce0a92b70ea/rn1:6dbf9138db804d19a1751d0d91d49acb",
+    "CandidateIdentity": "rn1:db49703324534ea28694cce0a92b70ea/rn1:dca6a8130c0f484c85ad1259d86fd62c",
+    "IssuedAtUnixMS": 1791367162322,
+    "ValidUntilUnixMS": 1791367222322,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "proof_scope": "host actual scoped sockets/TUN lifecycle fixture; requested address not proven origin; not Android/direction matrix/ordinary review continuation/20 paired causal effect",
+  "schema_fingerprint": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46"
+}

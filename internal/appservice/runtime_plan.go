@@ -57,7 +57,7 @@ func PlanRuntimePath(req model.RuntimePathPlanRequest) (RuntimePathPlanResult, e
 	}
 	legacyPolicy := config.RuntimePolicy
 	if overlay == nil && !legacyPolicy.Enabled {
-		legacyPolicy.CandidatePaths = cloneRuntimePaths(config.AvailablePaths)
+		legacyPolicy.CandidatePaths = model.DefaultPolicyPaths(config.AvailablePaths)
 	}
 	graph, err := routing.BuildPathGraph(
 		config.Profile,
@@ -66,11 +66,7 @@ func PlanRuntimePath(req model.RuntimePathPlanRequest) (RuntimePathPlanResult, e
 	if err != nil {
 		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: build PathGraph: %w", err)
 	}
-	spec, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
-		Graph:         graph,
-		Overlay:       overlay,
-		RuntimePolicy: legacyPolicy,
-	})
+	spec, err := runtimeCanonicalPolicy(config.Profile, graph, legacyPolicy, overlay)
 	if err != nil {
 		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: compile CanonicalPolicySpec: %w", err)
 	}
@@ -139,6 +135,7 @@ func runtimeRankNetworkContext(
 	}
 	if observation.AndroidNetworkGeneration == 0 || observation.Revision == 0 ||
 		observation.DNSEpoch == 0 || observation.RouteEpoch == 0 ||
+		observation.StableUnderlaySHA256 != "" && !validConfigurationRevision(observation.StableUnderlaySHA256) ||
 		!observation.IPv4Available && !observation.IPv6Available {
 		return routing.NetworkContext{}, fmt.Errorf("runtime planner: NetworkContext observation is invalid")
 	}
@@ -155,7 +152,7 @@ func runtimeRankNetworkContext(
 	default:
 		return routing.NetworkContext{}, fmt.Errorf("runtime planner: NetworkContext transport is invalid")
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{
+	identity := []string{
 		"network-context-v2",
 		config.Profile.ContentSHA256,
 		strconv.FormatUint(observation.AndroidNetworkGeneration, 10),
@@ -166,8 +163,13 @@ func runtimeRankNetworkContext(
 		strconv.FormatBool(observation.IPv6Available),
 		strconv.FormatUint(observation.DNSEpoch, 10),
 		strconv.FormatUint(observation.RouteEpoch, 10),
-	}, "\x00")))
+	}
+	if observation.StableUnderlaySHA256 != "" {
+		identity = append(identity, observation.StableUnderlaySHA256)
+	}
+	digest := sha256.Sum256([]byte(strings.Join(identity, "\x00")))
 	return routing.NetworkContext{
+		StableUnderlaySHA256:     observation.StableUnderlaySHA256,
 		AndroidNetworkGeneration: observation.AndroidNetworkGeneration,
 		DNSEpoch:                 observation.DNSEpoch,
 		Generation:               observation.Revision,
@@ -201,7 +203,7 @@ func runtimeProbePolicyFromCanonical(
 	threshold := min(max(int(spec.ProbeBudget.FailureThreshold), 1), 10)
 	timeout := min(max(int(spec.ProbeBudget.TimeoutMS), 1000), 30000)
 	return model.RuntimeProbePolicy{
-		Enabled:          spec.OptimizationEnabled,
+		Enabled:          spec.OptimizationEnabled && runtimeAutomaticRoutingState().GrantsAutomaticRouting(),
 		LogLevel:         normalizeRuntimeLogLevel(legacy.LogLevel),
 		SuspectThreshold: threshold,
 		ProbeTimeoutMS:   timeout,
@@ -229,7 +231,7 @@ func runtimeProbePolicy(config *model.RuntimeConfig) model.RuntimeProbePolicy {
 		expected = "auto"
 	}
 	return model.RuntimeProbePolicy{
-		Enabled:          policy.Enabled,
+		Enabled:          policy.Enabled && runtimeAutomaticRoutingState().GrantsAutomaticRouting(),
 		LogLevel:         normalizeRuntimeLogLevel(policy.LogLevel),
 		SuspectThreshold: threshold,
 		ProbeTimeoutMS:   timeout,

@@ -321,7 +321,10 @@ class RuntimeRefreshActionCoordinator {
           if (attempt == 0) {
             continue;
           }
-          return baseline;
+          return assembleIndependentRuntimeChangeSnapshot(
+            config: baseline,
+            snapshot: change.value!,
+          );
         }
       }
 
@@ -352,14 +355,14 @@ class RuntimeRefreshActionCoordinator {
       final changes =
           partitions[2] as _RuntimePartition<RuntimeChangeSnapshotView>;
 
-      // OP127 and OP128 are one exact-owner evidence claim. Either loader
-      // failing invalidates the pair and the full refresh publishes nothing.
+      // Each drain must be valid for the frozen owner. A failed loader still
+      // publishes nothing; valid independent versions can be displayed below.
       observations.rethrowIfFailed();
       metrics.rethrowIfFailed();
 
-      late final RuntimeConfigView exactEvidence;
+      late final RuntimeConfigView evidence;
       try {
-        exactEvidence = mergeExactRuntimeEvidenceSnapshots(
+        evidence = mergeExactRuntimeEvidenceSnapshots(
           config: baseline,
           owner: owner,
           observationSnapshot: observations.value!,
@@ -369,7 +372,12 @@ class RuntimeRefreshActionCoordinator {
         if (attempt == 0) {
           continue;
         }
-        rethrow;
+        evidence = assembleIndependentRuntimeEvidenceSnapshots(
+          config: baseline,
+          owner: owner,
+          observationSnapshot: observations.value!,
+          metricSampleSnapshot: metrics.value!,
+        );
       }
 
       if (changes.error != null) {
@@ -378,18 +386,21 @@ class RuntimeRefreshActionCoordinator {
           continue;
         }
         // OP129 does not participate in the exact-session health claim.
-        return exactEvidence;
+        return evidence;
       }
       try {
         return mergeExactRuntimeChangeSnapshot(
-          config: exactEvidence,
+          config: evidence,
           snapshot: changes.value!,
         );
       } on RuntimeSnapshotStateVersionMismatch {
         if (attempt == 0) {
           continue;
         }
-        return exactEvidence;
+        return assembleIndependentRuntimeChangeSnapshot(
+          config: evidence,
+          snapshot: changes.value!,
+        );
       }
     }
     throw StateError('runtime snapshot coherence retry was exhausted');

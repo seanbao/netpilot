@@ -56,9 +56,10 @@ class QualityWorkflowContractTest(unittest.TestCase):
     def test_go_job_runs_the_canonical_routing_benchmark_gate(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         makefile = MAKEFILE.read_text(encoding="utf-8")
-        go_job = workflow_job(workflow, "go", "fuzz")
+        go_job = workflow_job(workflow, "go-coverage", "go")
 
         self.assertIn("run: make benchmark-routing", go_job)
+        self.assertIn("needs: [go-tests, go-race, go-coverage]", workflow_job(workflow, "go", "fuzz"))
         self.assertIn("benchmark-routing:", makefile)
         self.assertIn("NETPILOT_ROUTING_PERFORMANCE_GATE=1", makefile)
         self.assertIn("$(MAKE) benchmark-routing", makefile)
@@ -173,14 +174,14 @@ class QualityWorkflowContractTest(unittest.TestCase):
         self.assertIn("FUZZ_SUMMARY: ${{ runner.temp }}/netpilot-go-fuzz-summary.txt", fuzz_job)
         self.assertIn('FUZZ_TIME="${FUZZ_TIME:-60s}"', fuzz_script)
         self.assertIn('FUZZ_SUMMARY="${FUZZ_SUMMARY:-}"', fuzz_script)
-        self.assertEqual(14, len(scripted))
-        self.assertEqual(14, len(actual))
+        self.assertEqual(15, len(scripted))
+        self.assertEqual(15, len(actual))
         self.assertEqual(len(scripted), len(set(scripted)))
         self.assertEqual(actual, sorted(scripted))
         self.assertIn("go_fuzz_contract=passed", fuzz_script)
         self.assertIn('go_fuzz_completed_count=$completed', fuzz_script)
         self.assertIn("Verify complete fuzz evidence", fuzz_job)
-        self.assertIn("go_fuzz_completed_count=14", fuzz_job)
+        self.assertIn("go_fuzz_completed_count=15", fuzz_job)
         self.assertIn("Upload successful fuzz evidence", fuzz_job)
         self.assertIn("if-no-files-found: error", fuzz_job)
 
@@ -301,7 +302,7 @@ class QualityWorkflowContractTest(unittest.TestCase):
         for package in (
             "./adapter/provider",
             "./component/resource",
-            "./dns",
+            "./component/mmdb",
             "./hub",
             "./hub/executor",
             "./tunnel",
@@ -309,6 +310,22 @@ class QualityWorkflowContractTest(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, patch_gate)
                 self.assertIn(package, patch_race_gate)
+        self.assertIn("\tcd third_party/mihomo && go test -count=1 ./dns\n", patch_gate)
+        self.assertIn(
+            "\tcd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns\n",
+            patch_race_gate,
+        )
+        # This must be the patched leaf package, not only outboundgroup.
+        self.assertRegex(patch_gate, r"(?m)\./adapter/outbound(?:[ \t]|$)")
+        self.assertRegex(patch_race_gate, r"(?m)\./adapter/outbound(?:[ \t]|$)")
+        self.assertIn(
+            "\tgo test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'\n",
+            patch_gate,
+        )
+        self.assertIn(
+            "\tCGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'\n",
+            patch_race_gate,
+        )
         self.assertIn("make test-mihomo-patch", workflow)
         self.assertIn("make test-mihomo-patch-race", workflow)
 
@@ -411,6 +428,18 @@ class QualityWorkflowContractTest(unittest.TestCase):
         self.assertIn("EMULATOR_ACCEL=on scripts/android-verify.sh", android_job)
         self.assertIn("--keep-emulator", android_job)
         self.assertIn("android-native-runtime-process-death-gate.sh", android_job)
+        connected = android_job.split("EMULATOR_ACCEL=on scripts/android-verify.sh", 1)[1].split(
+            "android-native-runtime-process-death-gate.sh", 1
+        )[0]
+        forced = android_job.split("android-native-runtime-process-death-gate.sh", 1)[1]
+        self.assertIn("strict_serial=emulator-5554", android_job)
+        self.assertIn('--start-disposable-emulator "$strict_serial"', connected)
+        self.assertIn('--destructive-test-device "$strict_serial"', connected)
+        self.assertIn('--serial "$strict_serial"', forced)
+        self.assertIn('--destructive-test-device "$strict_serial"', forced)
+        cleanup = android_job.split("cleanup_emulator()", 1)[1].split("trap cleanup_emulator", 1)[0]
+        self.assertIn('adb -s "$strict_serial" emu kill', cleanup)
+        self.assertNotIn("adb devices", cleanup)
         self.assertIn("--force-deadline-watchdog", android_job)
         self.assertIn("android_strict_failure_class=hardware_acceleration_unavailable", android_job)
         self.assertNotIn("emulator_acceleration+=(--no-accel)", android_job)

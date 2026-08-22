@@ -329,7 +329,7 @@ func TestPlanRuntimePathKeepsNetworkIdentityIndependentOfPolicyAndCoreGeneration
 	}
 }
 
-func TestPlanRuntimePathUsesOnlySameContextHealth(t *testing.T) {
+func TestPlanRuntimePathDoesNotPromoteManualEndpointProbeToPathHealth(t *testing.T) {
 	direct := model.PathRef{Type: "direct"}
 	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
 	config := runtimePlanConfig(
@@ -352,16 +352,24 @@ func TestPlanRuntimePathUsesOnlySameContextHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	contextID := seed.RoutePlan.NetworkContextID
+	// The ManualProbe receipt is an arbitrary endpoint diagnostic. Sharing the
+	// current network context cannot promote its fast result to path health.
 	config.MetricSamples = []model.MetricSample{
 		{ID: "health-direct", ProfileID: config.ProfileID, MatchKind: "DOMAIN", MatchValue: "health.example", Path: direct, Success: true, LatencyMS: 200, RecordedAt: 8, NetworkContextID: contextID, RoutePlanGeneration: seed.RoutePlan.Generation, AttemptSource: "passive"},
-		{ID: "health-proxy", ProfileID: config.ProfileID, MatchKind: "DOMAIN", MatchValue: "health.example", Path: proxy, Success: true, LatencyMS: 20, RecordedAt: 9, NetworkContextID: contextID, RoutePlanGeneration: seed.RoutePlan.Generation, AttemptSource: "reactive_probe"},
+		{ID: "health-proxy", ProfileID: config.ProfileID, MatchKind: "DOMAIN", MatchValue: "health.example", Path: proxy, Success: true, LatencyMS: 20, RecordedAt: 9, NetworkContextID: contextID, RoutePlanGeneration: seed.RoutePlan.Generation, AttemptSource: "warm_probe", Provenance: &model.RuntimeEvidenceProvenance{Producer: model.RuntimeEvidenceProducerRef{Kind: model.RuntimeEvidenceProducerManualProbe}}},
 	}
 	ranked, err := PlanRuntimePath(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ranked.RoutePlan.Primary.Name != "AUTO" || ranked.RoutePlan.ConfidenceBPS != routing.PolicyWeightScale {
-		t.Fatalf("same-context health plan = %#v", ranked.RoutePlan)
+	if ranked.RoutePlan.Primary.Type != routing.PathTypeDirect {
+		t.Fatalf("manual endpoint diagnostic selected another path = %#v", ranked.RoutePlan)
+	}
+	health := runtimeProbeScopeHealth(t, config, observation, request.NowUnixMS)
+	for _, path := range health.Paths {
+		if path.Path.Name == "AUTO" && path.ConnectLatencyP50MS != 0 {
+			t.Fatalf("manual endpoint diagnostic became global proxy latency: %+v", path)
+		}
 	}
 
 	changed := *observation

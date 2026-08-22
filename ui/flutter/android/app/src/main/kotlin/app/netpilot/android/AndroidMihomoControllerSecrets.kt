@@ -37,6 +37,17 @@ internal class AndroidMihomoControllerSecretStore(
         }
     }
 
+    /** Independent domain; never uses or exports a session-scoped controller credential. */
+    fun stableUnderlayProof(identity: ByteArray): String {
+        require(identity.isNotEmpty() && identity.size <= 65_536)
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(masterKey(), HMAC_ALGORITHM))
+        mac.update("netpilot-stable-underlay-proof-v1\u0000".toByteArray(Charsets.UTF_8))
+        return "sha256:" + mac.doFinal(identity).joinToString("") { byte ->
+            "%02x".format(byte.toInt() and 0xff)
+        }
+    }
+
     private fun masterKey(): ByteArray {
         cachedMasterKey?.let { return it.copyOf() }
         return synchronized(PROCESS_LOCK) {
@@ -115,5 +126,10 @@ internal object AndroidMihomoControllerSecrets : AndroidMihomoControllerSecretPo
     override fun secretFor(sessionRef: AndroidTunnelSessionRef): String = synchronized(lock) {
         checkNotNull(store) { "Mihomo controller secrets are not initialized" }
             .secretFor(sessionRef)
+    }
+
+    fun stableUnderlayProof(identity: ByteArray): String = synchronized(lock) {
+        checkNotNull(store) { "Mihomo controller secrets are not initialized" }
+            .stableUnderlayProof(identity)
     }
 }

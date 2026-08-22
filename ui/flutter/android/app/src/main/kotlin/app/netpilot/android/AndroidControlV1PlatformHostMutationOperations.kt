@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.os.Build
 import app.netpilot.contract.v1.CorruptTunnelSnapshot
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
@@ -10,6 +11,7 @@ import app.netpilot.contract.v1.HostStateVersion
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.TunnelSessionCursor
 import app.netpilot.contract.v1.TunnelSessionExpectation
+import app.netpilot.contract.v1.TunnelStopReason
 
 /** Typed Android-owned control.v1 mutations over the complete platform Authority. */
 internal fun interface AndroidControlV1PlatformHostMutationOperations {
@@ -42,11 +44,59 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
     private val nativeRuntimeConfirmed: (AndroidTunnelSessionRef) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
     private val initialSmartRouting: Boolean = true,
+    private val nativeRuntimeTopology: AndroidPlatformNativeRuntimeTopologyObservationPort? = null,
+    private val exactAdmissionGuard: AndroidExactHostAdmissionGuard? = null,
+    private val frameworkAlwaysOn: () -> Boolean = {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            AndroidVpnProcessController.activeService?.isAlwaysOn == true
+    },
 ) : AndroidControlV1PlatformHostMutationOperations {
-    override fun execute(request: RequestEnvelope): ExecuteResponse {
-        val validated = validate(request)
+    override fun execute(request: RequestEnvelope): ExecuteResponse = executeValidated(validate(request))
+
+    fun executeFrameworkStart(request: RequestEnvelope): ExecuteResponse = executeValidated(
+        AndroidControlV1HostCommandCanonicalizer.requireExistingVpnOwnership(validate(request)),
+    )
+
+    private fun executeValidated(validated: AndroidValidatedHostCommand): ExecuteResponse {
+        val stopManagedByAndroid = validated.execute.operationCase == ExecuteRequest.OperationCase.STOP_TUNNEL &&
+            validated.execute.stopTunnel.reason == TunnelStopReason.TUNNEL_STOP_REASON_USER && frameworkAlwaysOn()
+        val exactAdmission = try {
+            exactAdmissionGuard?.observeOnce(validated)
+        } catch (failure: AndroidExactHostAdmissionGuardException) {
+            throw failedPrecondition("execute.exact_native_admission", failure.message.orEmpty())
+        }
+        val preparingCancellation = if (validated.execute.operationCase == ExecuteRequest.OperationCase.STOP_TUNNEL) {
+            val beforeObservation = snapshot()
+            val reviewed = exactAdmission?.preparingStartReview ?: if (
+                beforeObservation.host.commands[validated.ref.logicalID] == null
+            ) AndroidPreparingStartCancellation.capture(beforeObservation) else null
+            reviewed?.let { original ->
+                val noOwner = exactAdmission?.preparingStartOwnerFree ?: runCatching { nativeRuntimeTopology?.observe() }.getOrNull()
+                    as? AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner
+                if (noOwner == null) throw failedPrecondition("execute.stop_tunnel.expected_tunnel",
+                    "preparing Start cancellation requires exact native owner absence")
+                original to noOwner
+            }
+        } else null
+        // Native observation stays outside the Repository's pure transition planner. A stable
+        // Store fence is rechecked by the final Host CAS; an OS/VPN boolean is never sufficient.
+        val ownerFreeRecovery = if (
+            exactAdmission == null &&
+            validated.execute.operationCase == ExecuteRequest.OperationCase.STOP_TUNNEL &&
+            snapshot().tunnelSession?.let { session ->
+                session.phase == AndroidTunnelSessionPhase.Stopped &&
+                    session.runtimeApply.state == AndroidRuntimeApplyState.Failed &&
+                    session.runtimeApply.recoveryRequired
+            } == true
+        ) {
+            runCatching { nativeRuntimeTopology?.observe() }.getOrNull()
+                as? AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner
+        } else {
+            null
+        }
         val observedAt = positiveClock()
-        val applied = applyNewOrReplay(validated, observedAt)
+        val applied = applyNewOrReplay(validated, observedAt, ownerFreeRecovery, exactAdmission,
+            preparingCancellation, stopManagedByAndroid)
         if (!applied.committed) {
             return replay(validated, applied.authority, observedAt)
         }
@@ -169,6 +219,8 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
         current: AndroidPlatformStateAuthority,
         validated: AndroidValidatedHostCommand,
         nowUnixMs: Long,
+        ownerFreeRecovery: AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner?,
+        preparingCancellation: Pair<AndroidPreparingStartCancellationReview, AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner>?,
     ): AndroidPlatformStateAuthorityTransition = try {
         when (validated.execute.operationCase) {
             ExecuteRequest.OperationCase.UPDATE_UI_PREFERENCES -> {
@@ -186,6 +238,9 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
                         } else {
                             current.preferences?.quickSettingsHintAcknowledged ?: false
                         },
+                    profileIntroductionSha256 = request
+                        .takeIf { it.hasProfileIntroductionSha256() }
+                        ?.profileIntroductionSha256,
                     publishEffectID = effectID(validated),
                     nowUnixMs = nowUnixMs,
                 )
@@ -239,12 +294,18 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
                                 .stoppedSuccessorCursor(validated.ref, target, nowUnixMs),
                             nowUnixMs = nowUnixMs,
                         )
-                    AndroidTunnelSessionPhase.Stopped ->
-                        AndroidPlatformStopAuthorityTransitionPolicy.completeAlreadyStoppedStop(
+                    AndroidTunnelSessionPhase.Stopped -> if (current.host.lifecycleOwnership.executionOwner != null) {
+                        val (reviewed, noOwner) = preparingCancellation ?: throw failedPrecondition(
+                            "execute.stop_tunnel.expected_tunnel", "stopped lifecycle owner is not an exact cancellable preparing Start")
+                        AndroidPlatformStopAuthorityTransitionPolicy.cancelPreparingStart(current, stopCommand, effectID(validated),
+                            AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(validated.ref, target, nowUnixMs),
+                            reviewed, noOwner, nowUnixMs)
+                    } else AndroidPlatformStopAuthorityTransitionPolicy.completeAlreadyStoppedStopWithRecovery(
                             current = current,
                             command = stopCommand,
                             resultJSON = EMPTY_RESULT,
                             nowUnixMs = nowUnixMs,
+                            ownerFreeRecovery = ownerFreeRecovery,
                         )
                     AndroidTunnelSessionPhase.PendingPermission ->
                         AndroidPlatformStopAuthorityTransitionPolicy.cancelPendingPermissionStart(
@@ -291,22 +352,42 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
     private fun applyNewOrReplay(
         validated: AndroidValidatedHostCommand,
         observedAt: Long,
+        ownerFreeRecovery: AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner?,
+        exactAdmission: AndroidExactHostAdmissionObservation?,
+        preparingCancellation: Pair<AndroidPreparingStartCancellationReview, AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner>?,
+        stopManagedByAndroid: Boolean,
     ): AndroidPlatformStateAppliedAuthorityTransition {
         return try {
-            repository.applyAuthorityTransition { current ->
+            val planner: (AndroidPlatformStateAuthority) -> AndroidPlatformStateAuthorityTransition = { current ->
                 val existing = current.host.commands[validated.ref.logicalID]
                 when (identity(existing, validated)) {
                     AndroidHostCommandIdentityDecision.Conflict -> logicalIdentityConflict()
-                    AndroidHostCommandIdentityDecision.Replay ->
+                    AndroidHostCommandIdentityDecision.Replay -> {
+                        exactAdmission?.rejectReplay()
                         AndroidPlatformStateAuthorityTransition.Replay(current)
+                    }
                     AndroidHostCommandIdentityDecision.New -> {
+                        if (stopManagedByAndroid) {
+                            throw failedPrecondition(ANDROID_ALWAYS_ON_STOP_FIELD,
+                                "turn off Always-on VPN in Android VPN settings before disconnecting")
+                        }
                         requireRecoverableNewIdentity(current, validated, observedAt)
                         validateNewAdmission(current, validated)
-                        planNew(current, validated, observedAt)
+                        val planned = planNew(current, validated, observedAt, ownerFreeRecovery, preparingCancellation)
+                        exactAdmission?.bind(current, validated, planned) ?: planned
                     }
                 }
             }
+            if (exactAdmission == null) repository.applyAuthorityTransition(planner)
+            else repository.applyExactAdmissionTransition(planner)
+        } catch (failure: AndroidExactHostAdmissionGuardException) {
+            throw failedPrecondition("execute.exact_native_admission", failure.message.orEmpty())
         } catch (conflict: AndroidPlatformStateConflictException) {
+            if (exactAdmission != null) {
+                // No winner adoption/re-wake for this single reviewed attempt.
+                throw failedPrecondition("execute.exact_native_admission",
+                    "guarded Host or native authority changed; query the original command instead of dispatching again")
+            }
             val winner = snapshot()
             val existing = winner.host.commands[validated.ref.logicalID]
             if (identity(existing, validated) == AndroidHostCommandIdentityDecision.Replay) {
@@ -334,8 +415,13 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
             throw persistence("durable Android platform authority is corrupt", retryable = false)
         } catch (failure: AndroidPlatformStateStoreValidationException) {
             throw persistence("durable Android platform mutation was rejected", retryable = false)
-        } catch (failure: AndroidPlatformStateStoreException) {
+        } catch (failure: AndroidPlatformStateStoreWriteUncertainException) {
+            if (exactAdmission != null) {
+                throw persistence("guarded Host write outcome is uncertain; query the original command without dispatching again", retryable = false)
+            }
             throw persistence("durable Android platform mutation could not be committed", retryable = true)
+        } catch (failure: AndroidPlatformStateStoreException) {
+            throw persistence("durable Android platform mutation could not be committed", retryable = exactAdmission == null)
         } catch (failure: AndroidPlatformStateTransactionException) {
             throw persistence("Android platform mutation transaction was rejected", retryable = false)
         }

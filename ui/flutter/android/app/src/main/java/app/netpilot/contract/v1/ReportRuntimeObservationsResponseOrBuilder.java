@@ -66,4 +66,23 @@ public interface ReportRuntimeObservationsResponseOrBuilder extends
    * @return The provenance.
    */
   app.netpilot.contract.v1.RuntimeEvidenceProvenance getProvenance();
+
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   * @return Whether the receipt field is set.
+   */
+  boolean hasReceipt();
+  /**
+   * <pre>
+   * Present only for receipt_only requests; runtime_config is then absent.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeObservationReportReceipt receipt = 7;</code>
+   * @return The receipt.
+   */
+  app.netpilot.contract.v1.RuntimeObservationReportReceipt getReceipt();
 }

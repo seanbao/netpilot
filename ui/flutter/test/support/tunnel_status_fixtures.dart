@@ -9,6 +9,7 @@ TunnelStatusView tunnelStatusFixture({
   HostStateVersionView? hostStateVersion,
   String? profileId,
   TunnelSessionCursorView? session,
+  TunnelSessionIdentityView? sessionIdentity,
   CorruptTunnelSnapshotView? corruptSnapshot,
   TunnelArtifactApplyView artifactApply =
       const TunnelArtifactApplyView.notRequired(),
@@ -62,7 +63,7 @@ TunnelStatusView tunnelStatusFixture({
   return TunnelStatusView(
     lifecycle: TunnelLifecycleView(
       state: state,
-      session: identity,
+      session: sessionIdentity ?? identity,
       hostStateVersion: hostStateVersion,
       artifactApply: artifactApply,
       profileId: profileId,

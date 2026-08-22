@@ -13,6 +13,9 @@ import app.netpilot.contract.v1.PathRef
 import app.netpilot.contract.v1.PathType
 import app.netpilot.contract.v1.PlanRuntimePathsRequest
 import app.netpilot.contract.v1.PlanRuntimePathsResponse
+import app.netpilot.contract.v1.PreviewProfileUpdateRequest
+import app.netpilot.contract.v1.PreviewProfileUpdateResponse
+import app.netpilot.contract.v1.ProfileContentLease
 import app.netpilot.contract.v1.ReportMetricSamplesRequest
 import app.netpilot.contract.v1.ReportMetricSamplesResponse
 import app.netpilot.contract.v1.ReportRuntimeObservationsRequest
@@ -94,11 +97,36 @@ internal data class AndroidCoreRoutePlanSnapshot(
     val expectation: AndroidRoutePlanSnapshotExpectation,
     val sourceStateVersion: AndroidCoreStateVersion,
     val planningNetworkContext: AndroidRoutingNetworkContext?,
+    val configurationRevision: String = "",
 )
 
 internal fun interface AndroidRuntimeRoutePlanSnapshotPort {
     fun build(snapshot: AndroidRuntimeSnapshot): AndroidCoreRoutePlanSnapshot
+
+    fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String): AndroidCoreRoutePlanSnapshot =
+        build(snapshot)
+
+    fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String, isCurrent: () -> Boolean): AndroidCoreRoutePlanSnapshot {
+        check(isCurrent())
+        return build(snapshot, artifactSHA256)
+    }
 }
+
+/** One immutable wire request, retained across uncertain pump deliveries. */
+internal class AndroidPreparedHostInternalCoreCall<T>(
+    private val send: (() -> Boolean) -> T,
+) {
+    fun execute(isCurrent: () -> Boolean = { true }): T = send(isCurrent)
+}
+
+/** Created only after a correlated complete Core error envelope was decoded. */
+internal class AndroidDefinitiveHostInternalCoreException(
+    code: ErrorCode,
+    origin: ErrorOrigin,
+    message: String,
+    retryable: Boolean,
+    violations: List<app.netpilot.contract.v1.FieldViolation>,
+) : AndroidControlV1OperationException(code, origin, message, retryable, violations)
 
 /**
  * Binary Core lane used only inside the Android Host process.
@@ -123,11 +151,35 @@ internal class AndroidHostInternalCoreClient(
         operation: Operation,
         request: ExecuteRequest,
         decode: (ExecuteResponse) -> T,
-    ): T {
+    ): T = prepare(operation, request, decode).execute()
+
+    fun <T> prepare(
+        operation: Operation,
+        request: ExecuteRequest,
+        decode: (ExecuteResponse) -> T,
+    ): AndroidPreparedHostInternalCoreCall<T> = prepareCall(operation, request, null, decode)
+
+    fun previewSubscriptionUpdate(
+        request: PreviewProfileUpdateRequest,
+        lease: ProfileContentLease,
+        isCurrent: () -> Boolean,
+    ): PreviewProfileUpdateResponse = prepareCall(
+        Operation.OPERATION_PREVIEW_PROFILE_UPDATE,
+        ExecuteRequest.newBuilder().setPreviewProfileUpdate(request).build(),
+        lease,
+    ) { it.previewProfileUpdate }.execute(isCurrent)
+
+    private fun <T> prepareCall(
+        operation: Operation,
+        request: ExecuteRequest,
+        profileContentLease: ProfileContentLease?,
+        decode: (ExecuteResponse) -> T,
+    ): AndroidPreparedHostInternalCoreCall<T> {
         require(operation in HOST_INTERNAL_OPERATIONS) { "$operation is not Host-internal" }
         require(request.operationCase.number == operation.number) {
             "${request.operationCase} does not match $operation"
         }
+        require((profileContentLease != null) == (operation == Operation.OPERATION_PREVIEW_PROFILE_UPDATE))
         val now = nowMs()
         require(now > 0)
         val envelope = RequestEnvelope.newBuilder()
@@ -136,6 +188,7 @@ internal class AndroidHostInternalCoreClient(
             .setRequestId(requestID())
             .setDeadlineUnixMs(Math.addExact(now, REQUEST_TIMEOUT_MS))
             .setExecute(request)
+            .apply { if (profileContentLease != null) setProfileContentLease(profileContentLease) }
             .build()
         validateRequest(envelope)
         val encoded = envelope.toByteArray()
@@ -143,10 +196,24 @@ internal class AndroidHostInternalCoreClient(
             "Host-internal Core request exceeds the binary transport bound"
         }
 
+        return AndroidPreparedHostInternalCoreCall { isCurrent ->
+            executePrepared(operation, envelope, encoded, decode, isCurrent)
+        }
+    }
+
+    private fun <T> executePrepared(
+        operation: Operation,
+        envelope: RequestEnvelope,
+        encoded: ByteArray,
+        decode: (ExecuteResponse) -> T,
+        isCurrent: () -> Boolean,
+    ): T {
         var lastFailure: Exception? = null
         repeat(maxAttempts) { attempt ->
+            check(isCurrent()) { "Host-internal Core request owner is no longer current" }
             val raw = try {
                 ensureCoreInitialized()
+                check(isCurrent()) { "Host-internal Core request owner changed during initialization" }
                 executeCoreControlV1(encoded.copyOf())
             } catch (failure: Exception) {
                 lastFailure = failure
@@ -203,7 +270,7 @@ internal class AndroidHostInternalCoreClient(
         val safeOrigin = origin.takeUnless {
             it == ErrorOrigin.ERROR_ORIGIN_UNSPECIFIED || it == ErrorOrigin.UNRECOGNIZED
         } ?: ErrorOrigin.ERROR_ORIGIN_CORE
-        return AndroidControlV1OperationException(
+        return AndroidDefinitiveHostInternalCoreException(
             code = safeCode,
             origin = safeOrigin,
             message = message.takeIf(String::isNotBlank) ?: "Host-internal Core operation failed",
@@ -220,10 +287,14 @@ internal class AndroidHostInternalCoreClient(
         val REQUEST_ID = Regex("[A-Za-z0-9._:-]{1,64}")
         val HOST_INTERNAL_OPERATIONS = setOf(
             Operation.OPERATION_PUT_PROFILE_CONTENT,
+            Operation.OPERATION_GET_PROFILE_LIFECYCLE,
+            Operation.OPERATION_PREVIEW_PROFILE_UPDATE,
             Operation.OPERATION_REPORT_METRIC_SAMPLES,
             Operation.OPERATION_REPORT_RUNTIME_OBSERVATIONS,
             Operation.OPERATION_PLAN_RUNTIME_PATHS,
             Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT,
+            Operation.OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_REPORT_RUNTIME_DNS_EVIDENCE,
         )
     }
 }
@@ -234,7 +305,23 @@ internal class AndroidBinaryRuntimeCorePorts(
         "$prefix-${UUID.randomUUID().toString().replace("-", "").lowercase()}"
     },
     private val networkContextProvider: () -> AndroidRoutingNetworkContext? = { null },
-) : AndroidRuntimeEvidencePort, AndroidRuntimePathPlanningPort, AndroidRuntimeRoutePlanSnapshotPort {
+) : AndroidRuntimeEvidencePort, AndroidRuntimePathPlanningPort, AndroidRuntimeRoutePlanSnapshotPort,
+    AndroidRuntimeTargetEvidencePort, AndroidRuntimeDNSEvidencePort {
+    override fun prepareDNSEvidence(
+        provenance: AndroidRuntimeEvidenceProvenance,
+        scope: app.netpilot.contract.v1.RuntimeDNSReportScope,
+        buffer: app.netpilot.contract.v1.RuntimeDNSBufferSnapshot,
+        entries: List<app.netpilot.contract.v1.RuntimeDNSBufferedEvent>,
+        batchID: String,
+    ) = client.prepareRuntimeDNSEvidence(provenance, scope, buffer, entries, batchID)
+
+    override fun prepareTargetEvidence(
+        provenance: AndroidRuntimeEvidenceProvenance,
+        network: AndroidRoutingNetworkContext,
+        events: List<app.netpilot.contract.v1.RuntimeTargetEvent>,
+        batchID: String,
+    ) = client.prepareRuntimeTargetEvidence(provenance, network, events, batchID)
+
     override fun reportMetricSamples(
         provenance: AndroidRuntimeEvidenceProvenance,
         samples: List<MetricSample>,
@@ -280,6 +367,7 @@ internal class AndroidBinaryRuntimeCorePorts(
             .setEvidenceBatchId(batchID)
             .setProvenance(provenance.toProto())
             .addAllObservations(observations)
+            .setReceiptOnly(true)
             .setObservationLimit(RESPONSE_ITEM_LIMIT)
             .setMetricSampleLimit(RESPONSE_ITEM_LIMIT)
             .build()
@@ -303,18 +391,32 @@ internal class AndroidBinaryRuntimeCorePorts(
     }
 
     override fun build(snapshot: AndroidRuntimeSnapshot): AndroidCoreRoutePlanSnapshot {
+        throw IllegalArgumentException("RoutePlanSnapshot requires the applied artifact identity")
+    }
+
+    override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String): AndroidCoreRoutePlanSnapshot =
+        build(snapshot, artifactSHA256) { true }
+
+    override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String, isCurrent: () -> Boolean): AndroidCoreRoutePlanSnapshot {
+        require(artifactSHA256.isCanonicalSHA256())
+        require(snapshot.configurationRevision.isCanonicalSHA256())
         val networkContext = networkContextProvider()
+        val sourceIsCurrent = { isCurrent() && networkContextProvider() == networkContext }
         val request = app.netpilot.contract.v1.BuildRoutePlanSnapshotRequest.newBuilder()
+            .setArtifactSha256(artifactSHA256)
             .setContext(snapshot.toPlanningContext(networkContext))
             .build()
         val execute = ExecuteRequest.newBuilder().setBuildRoutePlanSnapshot(request).build()
-        return client.execute(Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT, execute) { response ->
+        return client.prepare(Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT, execute) { response ->
+            check(sourceIsCurrent()) { "RoutePlanSnapshot network or owner changed during Core build" }
             validateRoutePlanSnapshotResponse(
                 request = request,
                 response = response.buildRoutePlanSnapshot,
                 snapshot = snapshot,
                 networkContext = networkContext,
             )
+        }.execute(sourceIsCurrent).also {
+            check(sourceIsCurrent()) { "RoutePlanSnapshot network or owner changed before delivery" }
         }
     }
 
@@ -377,13 +479,24 @@ internal class AndroidBinaryRuntimeCorePorts(
             response.duplicateCount,
             request.observationsCount,
         )
+        require(request.receiptOnly && response.hasReceipt() && !response.hasRuntimeConfig()) {
+            "observation response projection differs from receipt-only request"
+        }
+        val receipt = response.receipt
+        require(receipt.profileId == request.profileId) { "observation receipt profile differs" }
+        require(receipt.hasCommittedStateVersion()) { "observation receipt omitted committed StateVersion" }
+        val committedVersion = AndroidCoreStateVersion.fromProto(
+            receipt.committedStateVersion,
+            "report_runtime_observations.receipt.committed_state_version",
+        )
+        require(committedVersion.covers(AndroidCoreStateVersion.fromProto(
+            request.provenance.tunnelArtifact.sourceStateVersion,
+            "report_runtime_observations.provenance.tunnel_artifact.source_state_version",
+        ))) { "observation receipt is outside the batch Core lineage or version" }
         return AndroidRuntimeObservationReportReceipt(
             batchID = response.evidenceBatchId,
             counts = counts,
-            stateVersion = response.runtimeConfigVersion(
-                request.profileId,
-                "report_runtime_observations",
-            ),
+            stateVersion = committedVersion,
         )
     }
 
@@ -539,10 +652,16 @@ internal class AndroidBinaryRuntimeCorePorts(
             response.sourceStateVersion,
             "build_route_plan_snapshot.source_state_version",
         )
-        require(sourceVersion == snapshot.stateVersion)
+        require(sourceVersion.covers(snapshot.stateVersion)) {
+            "RoutePlanSnapshot source does not cover the planning input"
+        }
+        require(response.configurationRevision.isCanonicalSHA256())
+        require(response.configurationRevision == snapshot.configurationRevision) {
+            "RoutePlanSnapshot configuration changed during planning"
+        }
         require(response.generation == sourceVersion.generation && response.generation > 0L)
         require(response.networkGeneration > 0L)
-        require(response.schemaVersion == 1)
+        require(response.schemaVersion == 5)
         // Protobuf exposes uint64 as the raw bits of a JVM Long. Values with the
         // high bit set are negative as signed Longs but remain valid non-zero
         // graph generations on the wire.
@@ -555,7 +674,7 @@ internal class AndroidBinaryRuntimeCorePorts(
                 response.networkContextId.length <= MAX_ROUTE_SNAPSHOT_CONTEXT_LENGTH &&
                 response.networkContextId.none(Char::isISOControl),
         )
-        require(response.planCount in 1..MAX_ROUTE_SNAPSHOT_PLANS)
+        require(response.planCount in 0..MAX_ROUTE_SNAPSHOT_PLANS)
         require(response.sourcePlanCount in response.planCount..MAX_ROUTE_SNAPSHOT_SOURCE_PLANS)
         require(response.droppedPlanCount == response.sourcePlanCount - response.planCount)
         val bytes = response.canonicalSnapshotJson.toByteArray()
@@ -580,13 +699,11 @@ internal class AndroidBinaryRuntimeCorePorts(
             ),
             sourceStateVersion = sourceVersion,
             planningNetworkContext = networkContext,
+            configurationRevision = response.configurationRevision,
         )
     }
 
     private fun ReportMetricSamplesResponse.runtimeConfigVersion(profileID: String, field: String) =
-        runtimeConfigVersion(hasRuntimeConfig(), runtimeConfig, profileID, field)
-
-    private fun ReportRuntimeObservationsResponse.runtimeConfigVersion(profileID: String, field: String) =
         runtimeConfigVersion(hasRuntimeConfig(), runtimeConfig, profileID, field)
 
     private fun runtimeConfigVersion(
@@ -657,6 +774,7 @@ internal class AndroidBinaryRuntimeCorePorts(
         require(observation.createdUnixSeconds >= 0 && observation.observedUnixSeconds > 0)
         require(observation.closedUnixSeconds >= 0)
         require(observation.reason.length <= MAX_TEXT_LENGTH)
+        require(runtimeTransferObservationIsValid(observation)) { "$field has invalid transfer observations" }
     }
 
     private fun validateProfileID(value: String) {
@@ -698,7 +816,8 @@ internal class AndroidBinaryRuntimeCorePorts(
 internal object AndroidProductionRuntimeCorePorts :
     AndroidRuntimeEvidencePort,
     AndroidRuntimePathPlanningPort,
-    AndroidRuntimeRoutePlanSnapshotPort {
+    AndroidRuntimeRoutePlanSnapshotPort,
+    AndroidRuntimeTargetEvidencePort, AndroidRuntimeDNSEvidencePort {
     private val delegate = AndroidBinaryRuntimeCorePorts(
         AndroidHostInternalCoreClient(
             ensureCoreInitialized = {},
@@ -723,6 +842,27 @@ internal object AndroidProductionRuntimeCorePorts :
 
     override fun build(snapshot: AndroidRuntimeSnapshot): AndroidCoreRoutePlanSnapshot =
         delegate.build(snapshot)
+
+    override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String): AndroidCoreRoutePlanSnapshot =
+        delegate.build(snapshot, artifactSHA256)
+
+    override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String, isCurrent: () -> Boolean): AndroidCoreRoutePlanSnapshot =
+        delegate.build(snapshot, artifactSHA256, isCurrent)
+
+    override fun prepareDNSEvidence(
+        provenance: AndroidRuntimeEvidenceProvenance,
+        scope: app.netpilot.contract.v1.RuntimeDNSReportScope,
+        buffer: app.netpilot.contract.v1.RuntimeDNSBufferSnapshot,
+        entries: List<app.netpilot.contract.v1.RuntimeDNSBufferedEvent>,
+        batchID: String,
+    ) = delegate.prepareDNSEvidence(provenance, scope, buffer, entries, batchID)
+
+    override fun prepareTargetEvidence(
+        provenance: AndroidRuntimeEvidenceProvenance,
+        network: AndroidRoutingNetworkContext,
+        events: List<app.netpilot.contract.v1.RuntimeTargetEvent>,
+        batchID: String,
+    ) = delegate.prepareTargetEvidence(provenance, network, events, batchID)
 }
 
 internal fun AndroidRuntimePath.toProto(): PathRef = PathRef.newBuilder().apply {

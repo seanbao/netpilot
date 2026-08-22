@@ -220,4 +220,15 @@ public interface RuntimeObservationOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNetworkBytes();
+
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   * @return Whether the transfer field is set.
+   */
+  boolean hasTransfer();
+  /**
+   * <code>.netpilot.v1.RuntimeTransferObservation transfer = 19;</code>
+   * @return The transfer.
+   */
+  app.netpilot.contract.v1.RuntimeTransferObservation getTransfer();
 }

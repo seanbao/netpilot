@@ -1,8 +1,41 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 
 void main() {
+  test('only a typed Android Always-on rejection requests system settings', () {
+    final error = NetPilotControlV1Exception.withFieldViolations(
+      'rejected by platform',
+      code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+      origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+      fieldViolations: {
+        'execute.stop_tunnel.android_always_on': 'Android owns this VPN'
+      },
+    );
+    expect(
+        UiMessage.bridgeError(error).kind, UiMessageKind.frameworkAlwaysOnStop);
+    expect(UiMessage.bridgeError(StateError(error.message)).kind,
+        UiMessageKind.bridgeError);
+  });
+
+  test('read warning is independent from busy and real business errors', () {
+    const warning = TunnelStatusReadWarning(generation: 7);
+    final state = const UiOperationState.idle()
+        .begin(busyPhase: 'start_tunnel')
+        .showError(UiMessage.text('real failure'))
+        .withTunnelReadWarning(warning);
+    expect(state.busy, isTrue);
+    expect(state.error?.detail, 'real failure');
+    expect(state.complete().tunnelReadWarning, same(warning));
+    expect(state.withTunnelReadWarning(null).error, same(state.error));
+    expect(warning.message.text(const AppStrings(AppLanguage.zh)),
+        contains('不代表操作失败'));
+    expect(warning.message.text(const AppStrings(AppLanguage.en)),
+        contains('does not mean the operation failed'));
+    expect(state.begin().tunnelReadWarning, same(warning));
+  });
   test('messages localize stable operation labels', () {
     const zh = AppStrings(AppLanguage.zh);
     const en = AppStrings(AppLanguage.en);
@@ -33,11 +66,11 @@ void main() {
     );
     expect(
       const UiMessage(UiMessageKind.startupSettlementTimeout).text(zh),
-      'VPN 未能在 135 秒内完成启动，本次尝试已停止。请重试并导出诊断日志。',
+      '135 秒内未能确认 VPN 启动结果。请先核对当前状态，不要重复连接。',
     );
     expect(
       const UiMessage(UiMessageKind.startupSettlementTimeout).text(en),
-      'The VPN did not finish starting within 135 seconds, so this attempt was stopped. Retry and export diagnostics.',
+      'VPN startup could not be confirmed within 135 seconds. Check the current status first; do not start another connection.',
     );
     expect(UiMessage.text('raw message').text(zh), 'raw message');
     expect(
@@ -73,6 +106,69 @@ void main() {
       ).text(en),
       'VPN status could not be synchronized. The page is interactive again. Retry; if the problem repeats, export diagnostics.',
     );
+  });
+
+  test('typed Host oversized file uses fixed localized import guidance', () {
+    const zh = AppStrings(AppLanguage.zh);
+    const en = AppStrings(AppLanguage.en);
+    for (final detail in [
+      'content://private-provider/secret-token',
+      'profile content could not be imported',
+    ]) {
+      final message = UiMessage.bridgeError(NetPilotControlV1Exception(detail,
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          activityRequestBrokerCode: 'PROFILE_FILE_TOO_LARGE'));
+      expect(message.kind, UiMessageKind.profileFileTooLarge);
+      expect(message.detail, isEmpty);
+      expect(message.text(zh),
+          '所选文件超过 4 MiB，无法读取。YAML 配置最多 1 MiB；NetPilot 配置备份请使用“从备份恢复”，最多 4 MiB。当前配置未更改。');
+      expect(message.text(en),
+          'The selected file exceeds 4 MiB and cannot be read. YAML configurations are limited to 1 MiB. Use “Restore backup” for NetPilot configuration backups, up to 4 MiB. The current configuration is unchanged.');
+      expect(message.text(zh), isNot(contains(detail)));
+      expect(message.text(en), isNot(contains(detail)));
+    }
+  });
+
+  test('oversized backup guidance has fixed localized size and preservation',
+      () {
+    const zh = AppStrings(AppLanguage.zh);
+    const en = AppStrings(AppLanguage.en);
+    expect(zh.profileBackupFileTooLarge,
+        '所选备份超过 4 MiB，无法读取。请选择不超过 4 MiB 的 NetPilot 配置备份；当前配置未更改。');
+    expect(en.profileBackupFileTooLarge,
+        'The selected backup exceeds 4 MiB and cannot be read. Select a NetPilot configuration backup no larger than 4 MiB; the current configuration is unchanged.');
+  });
+
+  test('oversized file classification requires typed Host broker code', () {
+    const detail = 'PROFILE_FILE_TOO_LARGE content://private-provider/secret';
+    for (final error in const <Object>[
+      detail,
+      NetPilotControlV1Exception(detail,
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+          activityRequestBrokerCode: 'PROFILE_FILE_TOO_LARGE'),
+      NetPilotControlV1Exception(detail,
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          activityRequestBrokerCode: 'PROFILE_FILE_TOO_LARGE'),
+      NetPilotControlV1Exception(detail,
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          activityRequestBrokerCode: 'PROFILE_FILE_SOURCE_INVALID'),
+      NetPilotControlV1Exception(detail,
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST),
+    ]) {
+      final message = UiMessage.bridgeError(error);
+      expect(message.kind, UiMessageKind.bridgeError);
+      expect(message.detail, detail);
+      for (final language in AppLanguage.values) {
+        final strings = AppStrings(language);
+        expect(message.text(strings), strings.operationFailedWithDiagnostics);
+        expect(message.text(strings), isNot(contains('private-provider')));
+        expect(message.text(strings), isNot(contains('4 MiB')));
+      }
+    }
   });
 
   test('begin clears stale messages and records the busy phase', () {

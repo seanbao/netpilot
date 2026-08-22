@@ -33,6 +33,16 @@ internal data class RuntimeConnectionSnapshot(
     val routePlanApplied: Boolean = false,
     val routePlanHedged: Boolean = false,
     val network: String = "",
+    val transferWindows: List<RuntimeTransferWindow> = emptyList(),
+    val transferWindowIssue: String = "",
+    val routeAttemptBinding: RuntimeRouteAttemptBinding? = null,
+    val routeAttemptBindingIssue: String = "",
+    val nativePlanCustody: RuntimeNativePlanCustodyRef? = null,
+    // Host-only join to an already installed native/Core scope, never current-network inference.
+    val flowNetworkCustody: RuntimeFlowNetworkCustody? = null,
+    // Native scheduling hint only; Core independently binds and authorizes the
+    // trial through its existing admission record, never this presentation field.
+    val routeTransferTrialIdentitySHA256: String = "",
 )
 
 internal data class RuntimeMetricSampleMapping(
@@ -99,9 +109,13 @@ internal object RuntimeConnectionEventMapper {
             .setSuspect(suspect)
             .setReason(if (suspect) CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC else "")
             .apply {
+                snapshot.runtimeTransferObservation()?.let(::setTransfer)
                 if (snapshot.closed) {
                     setClosedUnixSeconds(max(snapshot.closedAt, nowMs).coerceAtLeast(0L) / 1_000L)
                 }
+                // A native clock anomaly or incomplete optional capture must
+                // not prevent ordinary connection lifecycle reporting.
+                if (hasTransfer() && !runtimeTransferObservationIsValid(build())) clearTransfer()
             }
             .build()
     }
@@ -132,13 +146,10 @@ internal object RuntimeConnectionEventMapper {
             val skipped = if (snapshot.download > 0 && !isVerboseRuntimeLogLevel(logLevel)) 1 else 0
             return RuntimeMetricSampleMapping(emptyList(), successfulSamplesSkipped = skipped)
         }
-        val durationMS = max(1L, max(snapshot.closedAt - snapshot.createdAt, 1L))
         val transferBytes = Math.addExact(
             snapshot.upload.coerceAtLeast(0L),
             snapshot.download.coerceAtLeast(0L),
         )
-        val throughput = runCatching { Math.multiplyExact(transferBytes, 1_000L) / durationMS }
-            .getOrDefault(Long.MAX_VALUE)
         val success = snapshot.download > 0
         val winnerTag = snapshot.routePlanWinnerAdapter.trim().ifBlank {
             snapshot.outbound.trim()
@@ -189,7 +200,10 @@ internal object RuntimeConnectionEventMapper {
                     .setMatchValue(matchKey.value)
                     .setPath(path.toProto())
                     .setSuccess(spec.success)
-                    .setThroughputBps(if (spec.success) throughput else 0L)
+                    // Lifetime bytes include idle, pause and upload time. They
+                    // cannot score download suitability for this target/path.
+                    // Exact native transfer windows travel with observations.
+                    .setThroughputBps(0L)
                     .setTransferBytes(if (spec.success) transferBytes else 0L)
                     .setFailureReason(spec.failureReason)
                     .setRecordedUnixSeconds(recordedAt.coerceAtLeast(1L))

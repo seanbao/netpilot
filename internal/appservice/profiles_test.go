@@ -658,7 +658,7 @@ func TestProfileManagementListsActivatesAndDeletesProfiles(t *testing.T) {
 		t.Fatalf("read fixture: %v", err)
 	}
 	firstContent := string(content)
-	secondContent := strings.Replace(firstContent, "demo-ss-1", "second-ss-node", 1)
+	secondContent := strings.ReplaceAll(firstContent, "demo-ss-1", "second-ss-node")
 	svc := New()
 	first, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
 		SourceName: "first.yaml",

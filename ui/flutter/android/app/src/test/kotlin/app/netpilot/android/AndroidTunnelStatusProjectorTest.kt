@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.TunnelArtifactApplyState
 import app.netpilot.contract.v1.TunnelLifecycleState
+import app.netpilot.contract.v1.TunnelRuntimeSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +10,75 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidTunnelStatusProjectorTest {
+    @Test
+    fun `catalog status wire preserves every independent native plan count`() {
+        listOf(
+            Triple(0, 0, 0),
+            Triple(0, 0, 1),
+            Triple(1, 0, 0),
+            Triple(0, 1, 0),
+            Triple(1, 1, 1),
+        ).forEach { (temporary, persistent, fixed) ->
+            val plan = AndroidRoutePlanSnapshotStatus(
+                installed = true,
+                defaultEntryAbsent = true,
+                catalogIdentitySHA256 = "sha256:" + "c".repeat(64),
+                templateCount = 2,
+                targetPlanCount = 1,
+                overlayPlanCount = 1,
+                temporaryPlanCount = temporary,
+                persistentPlanCount = persistent,
+                fixedOperationCount = fixed,
+                enforcementMode = "enforce",
+                profileID = "owned-catalog-counts",
+                profileContentSHA256 = "sha256:" + "a".repeat(64),
+                policySHA256 = "sha256:" + "b".repeat(64),
+                networkContextID = "owned-network",
+                generation = 1L,
+                planCount = 4 + temporary + persistent + fixed,
+                validUntilUnixMS = 30_000L,
+            )
+            val monitor = AndroidRuntimeMonitorSnapshot(
+                connectionState = AndroidRuntimeMonitorConnectionState.Connected,
+                eventCount = 0L,
+                observationReports = 0L,
+                observationsReported = 0L,
+                metricReports = 0L,
+                metricSamplesReported = 0L,
+                successfulMetricSamplesSkipped = 0L,
+                skippedEventCount = 0L,
+                probeQueued = 0L,
+                probeRun = 0L,
+                snapshotStages = 0L,
+                reportFailures = 0L,
+                lastError = "",
+                pendingEventBatches = 0L,
+                droppedEventBatches = 0L,
+                adaptiveRoutePlan = plan,
+            )
+            val encoded = AndroidTunnelStatusProjector.runtime(
+                tunnelRuntimeFixture(monitor = monitor),
+            ).toByteArray()
+            val decoded = TunnelRuntimeSnapshot.parseFrom(encoded).monitor.adaptiveRoutePlan
+
+            assertTrue(decoded.installed)
+            assertTrue(decoded.defaultEntryAbsent)
+            assertEquals(2, decoded.templateCount)
+            assertEquals(1, decoded.targetPlanCount)
+            assertEquals(1, decoded.overlayPlanCount)
+            assertEquals(temporary, decoded.temporaryPlanCount)
+            assertEquals(persistent, decoded.persistentPlanCount)
+            assertEquals(fixed, decoded.fixedOperationCount)
+            assertEquals(
+                plan.planCount,
+                decoded.templateCount + decoded.targetPlanCount + decoded.overlayPlanCount +
+                    decoded.temporaryPlanCount + decoded.persistentPlanCount + decoded.fixedOperationCount,
+            )
+            assertFalse(decoded.hasPrimary())
+            assertFalse(decoded.hasSecondary())
+        }
+    }
+
     @Test
     fun `reserved Stop projects stopping before its native blocker settles`() {
         val status = project(

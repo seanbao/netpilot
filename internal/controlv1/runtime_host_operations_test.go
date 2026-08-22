@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestExecutorReportsMetricEvidenceWithIdempotentCountsAndCorrelation(t *testing.T) {
+func TestExecutorRetainsDiagnosticMetricsWithoutGrantAcrossIdempotentRetry(t *testing.T) {
 	service, profileID, base, executor := runtimeHostExecutorForTest(t)
 	_ = service
 	request := &contractv1.ReportMetricSamplesRequest{
@@ -60,8 +60,13 @@ func TestExecutorReportsMetricEvidenceWithIdempotentCountsAndCorrelation(t *test
 		second.GetRuntimeConfig().GetMetricSampleTotal() != 1 || !proto.Equal(second.GetRuntimeConfig().GetStateVersion(), firstVersion) {
 		t.Fatalf("retried typed metric report = %#v", second)
 	}
-	if caches := second.GetRuntimeConfig().GetDecisionCache(); len(caches) != 1 || caches[0].GetSampleCount() != 1 {
-		t.Fatalf("retried metric report changed learning weight: %#v", caches)
+	// This fixture has no normal-confirmed native scoped grant. Retained
+	// diagnostics and an idempotent write must not create execution health,
+	// an automatic cache, or a future cache-expiry authority.
+	if len(first.GetRuntimeConfig().GetDecisionCache()) != 0 || len(second.GetRuntimeConfig().GetDecisionCache()) != 0 ||
+		first.GetExecutableRouteChanged() || second.GetExecutableRouteChanged() ||
+		first.NextDecisionExpiryUnixSeconds != nil || second.NextDecisionExpiryUnixSeconds != nil {
+		t.Fatal("diagnostic retry manufactured ungranted execution/cache authority")
 	}
 }
 
@@ -192,7 +197,7 @@ func TestExecutorPlansRuntimePathsFromAuthoritativeTypedContext(t *testing.T) {
 	}
 }
 
-func TestExecutorPlansDefaultProbePolicyWithoutRuntimeSnapshot(t *testing.T) {
+func TestExecutorNeverEnablesProbeWithoutRuntimeSnapshotOrGrant(t *testing.T) {
 	_, _, base, executor := runtimeHostExecutorForTest(t)
 	envelope := coreReadEnvelopeForTest(base, "typed-runtime-plan-default", &contractv1.ExecuteRequest{
 		Operation: &contractv1.ExecuteRequest_PlanRuntimePaths{
@@ -203,14 +208,14 @@ func TestExecutorPlansDefaultProbePolicyWithoutRuntimeSnapshot(t *testing.T) {
 	if plan.ProfileId != nil || plan.GetSourceStateVersion() != nil || len(plan.GetPaths()) != 0 ||
 		plan.GetSource() != contractv1.RuntimePathPlanSource_RUNTIME_PATH_PLAN_SOURCE_AVAILABLE_PATHS ||
 		plan.GetMatchKey().GetKind() != contractv1.RuntimeMatchKind_RUNTIME_MATCH_KIND_MATCH ||
-		plan.GetMatchKey().GetValue() != "" || !plan.GetProbePolicy().GetEnabled() ||
+		plan.GetMatchKey().GetValue() != "" || plan.GetProbePolicy().GetEnabled() ||
 		plan.GetProbePolicy().GetLogLevel() != contractv1.RuntimeLogLevel_RUNTIME_LOG_LEVEL_ERROR ||
 		plan.GetPrimary() != nil || plan.GetReasonCode() != contractv1.RoutePlanReasonCode_ROUTE_PLAN_REASON_CODE_UNSPECIFIED {
 		t.Fatalf("snapshot-free runtime plan = %#v", plan)
 	}
 }
 
-func TestExecutorBuildsCanonicalObserveRoutePlanSnapshotFromAuthoritativeContext(t *testing.T) {
+func TestExecutorBuildsCanonicalTargetRoutePlanSnapshotFromAuthoritativeContext(t *testing.T) {
 	service, profileID, base, executor := runtimeHostExecutorForTest(t)
 	config, err := service.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profileID})
 	if err != nil {
@@ -222,6 +227,7 @@ func TestExecutorBuildsCanonicalObserveRoutePlanSnapshotFromAuthoritativeContext
 	}
 	expectedVersion := proto.Clone(mapped.GetStateVersion()).(*contractv1.StateVersion)
 	request := &contractv1.BuildRoutePlanSnapshotRequest{
+		ArtifactSha256: "sha256:" + strings.Repeat("b", 64),
 		Context: &contractv1.RuntimePathPlanningContext{
 			ProfileId:            profileID,
 			ExpectedStateVersion: expectedVersion,
@@ -243,8 +249,12 @@ func TestExecutorBuildsCanonicalObserveRoutePlanSnapshotFromAuthoritativeContext
 		t.Fatalf("RoutePlanSnapshot error = %#v", responseEnvelope.GetError())
 	}
 	response := responseEnvelope.GetExecute().GetBuildRoutePlanSnapshot()
-	if response.GetProfileId() != profileID || !proto.Equal(response.GetSourceStateVersion(), expectedVersion) ||
-		response.GetGeneration() != expectedVersion.GetGeneration() ||
+	resultVersion := proto.Clone(expectedVersion).(*contractv1.StateVersion)
+	if config.RuntimePolicy.Enabled {
+		resultVersion.Generation++
+	}
+	if response.GetProfileId() != profileID || !proto.Equal(response.GetSourceStateVersion(), resultVersion) ||
+		response.GetGeneration() != resultVersion.GetGeneration() || response.GetConfigurationRevision() != config.ConfigurationRevision ||
 		response.GetSchemaVersion() != routing.RoutePlanSnapshotSchemaVersion ||
 		response.GetGraphGeneration() == 0 || response.GetAndroidNetworkGeneration() != 7 ||
 		response.GetNetworkGeneration() != 3 || response.GetPlanCount() != 1 ||
@@ -262,7 +272,7 @@ func TestExecutorBuildsCanonicalObserveRoutePlanSnapshotFromAuthoritativeContext
 		t.Fatalf("RoutePlanSnapshot payload=%#v err=%v", snapshot, err)
 	}
 
-	stale := proto.Clone(expectedVersion).(*contractv1.StateVersion)
+	stale := proto.Clone(resultVersion).(*contractv1.StateVersion)
 	stale.Generation++
 	request.Context.ExpectedStateVersion = stale
 	failure := executeEnvelopeForTest(t, executor, envelope).GetError()

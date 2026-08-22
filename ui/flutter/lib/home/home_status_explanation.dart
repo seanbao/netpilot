@@ -5,9 +5,15 @@ import '../widgets/tunnel_presentation.dart';
 
 enum HomeStatusPrimaryAction {
   importProfile,
+  openProfileDraft,
   startTunnel,
   openDiagnostics,
+  recheckStatus,
 }
+
+/// Describes the VPN session. Reachability remains a separate health conclusion.
+String homeConnectionLabel(AppStrings t, TunnelLifecycleStateView state) =>
+    tunnelOutcomeLabel(t, state);
 
 final class HomeStatusExplanation {
   const HomeStatusExplanation({
@@ -29,11 +35,18 @@ final class HomeStatusExplanation {
   final String primaryActionLabel;
 }
 
-String homeHealthConclusion(AppStrings t, VpnReadinessState state) =>
+String homeHealthConclusion(
+  AppStrings t,
+  VpnReadinessState state, {
+  TunnelLifecycleStateView? lifecycle,
+}) =>
     switch (state) {
       VpnReadinessState.profileRequired => t.simpleHealthProfileRequired,
       VpnReadinessState.ready => t.simpleHealthReady,
-      VpnReadinessState.pending => t.simpleHealthPending,
+      VpnReadinessState.pending =>
+        lifecycle == TunnelLifecycleStateView.stopping
+            ? t.simpleHealthStopping
+            : t.simpleHealthPending,
       VpnReadinessState.runningHealthy => t.simpleHealthRunning,
       VpnReadinessState.runningUnhealthy => t.simpleHealthRunningUnhealthy,
       VpnReadinessState.error => t.simpleHealthError,
@@ -46,26 +59,55 @@ HomeStatusExplanation homeStatusExplanation({
   required RuntimeConfigView? runtimeConfig,
   required TunnelStatusView tunnelStatus,
   required bool smartRouting,
+  bool hasProfileDraft = false,
+  bool busy = false,
+  bool startInProgress = false,
+  bool stopInProgress = false,
+  bool statusReadUnconfirmed = false,
 }) {
   final hasProfile = profile != null;
+  final tunnelAction = TunnelActionState(
+    status: tunnelStatus,
+    hasProfile: hasProfile,
+    busy: busy,
+    startInProgress: startInProgress,
+    stopInProgress: stopInProgress,
+  );
   final readiness = vpnReadiness(
     hasProfile: hasProfile,
     tunnelStatus: tunnelStatus,
   );
-  final outcome = tunnelOutcomeLabel(
-    t,
-    tunnelStatus.lifecycle.state,
-    hasProfile: hasProfile,
-  );
+  final stopAwaitingConfirmation = tunnelAction.stopAwaitingConfirmation;
+  final outcome = tunnelAction.isPreparingStart
+      ? t.preparingConnection
+      : switch (tunnelStatus.lifecycle.state) {
+          TunnelLifecycleStateView.stopped ||
+          TunnelLifecycleStateView.stopping =>
+            connectionStatusLabel(
+              t,
+              tunnelStatus,
+              stopInProgress: stopInProgress,
+            ),
+          final state => homeConnectionLabel(t, state),
+        };
   final conclusion = profileAuthorityUnavailable
       ? '$outcome · ${t.statusProfileAuthoritySyncing}'
-      : '$outcome · ${homeHealthConclusion(t, readiness.state)}';
-  final evidence = _statusEvidence(
-    t,
-    readiness.state,
-    profileAuthorityUnavailable: profileAuthorityUnavailable,
-    observedAt: tunnelStatus.runtime.observedAt,
-  );
+      : switch (readiness.state) {
+          VpnReadinessState.runningUnhealthy =>
+            '$outcome · ${t.isZh ? '需要检查' : 'Needs attention'}',
+          VpnReadinessState.error => t.simpleHealthError,
+          _ => outcome,
+        };
+  final evidence = tunnelAction.isPreparingStart
+      ? t.statusEvidencePreparing
+      : stopAwaitingConfirmation
+          ? t.connectionStopAwaitingConfirmationBody
+          : _statusEvidence(
+              t,
+              readiness.state,
+              profileAuthorityUnavailable: profileAuthorityUnavailable,
+              observedAt: tunnelStatus.runtime.observedAt,
+            );
   final routingScope = _routingScope(
     t,
     runtimeConfig: runtimeConfig,
@@ -75,20 +117,37 @@ HomeStatusExplanation homeStatusExplanation({
   final effectTiming = runtimeConfig == null
       ? t.statusEffectUnknown
       : t.routingInterventionEffectBody(smartRouting);
-  final action = _primaryAction(
+  var action = _primaryAction(
     readiness.state,
     profileAuthorityUnavailable: profileAuthorityUnavailable,
+    hasProfileDraft: hasProfileDraft,
   );
+  final preparingProfile = action == HomeStatusPrimaryAction.importProfile ||
+      action == HomeStatusPrimaryAction.openProfileDraft;
+  if ((action == HomeStatusPrimaryAction.startTunnel &&
+          (!tunnelAction.canStart || runtimeConfig == null)) ||
+      (preparingProfile && busy)) {
+    action = null;
+  }
+  if (statusReadUnconfirmed || stopAwaitingConfirmation) {
+    action = HomeStatusPrimaryAction.recheckStatus;
+  }
   return HomeStatusExplanation(
-    conclusion: conclusion,
-    evidence: evidence,
+    conclusion:
+        statusReadUnconfirmed ? t.connectionStatusUnconfirmed : conclusion,
+    evidence: statusReadUnconfirmed ? t.tunnelStatusReadWarning : evidence,
     routingScope: routingScope,
     effectTiming: effectTiming,
-    nextStep: _nextStep(
-      t,
-      readiness.state,
-      profileAuthorityUnavailable: profileAuthorityUnavailable,
-    ),
+    nextStep: statusReadUnconfirmed || stopAwaitingConfirmation
+        ? t.recheckStatus
+        : tunnelAction.isPreparingStart
+            ? t.statusNextPending
+            : _nextStep(
+                t,
+                readiness.state,
+                profileAuthorityUnavailable: profileAuthorityUnavailable,
+                hasProfileDraft: hasProfileDraft,
+              ),
     primaryAction: action,
     primaryActionLabel: _primaryActionLabel(t, action, readiness.state),
   );
@@ -149,10 +208,13 @@ String _routingScope(
 HomeStatusPrimaryAction? _primaryAction(
   VpnReadinessState state, {
   required bool profileAuthorityUnavailable,
+  required bool hasProfileDraft,
 }) {
   if (profileAuthorityUnavailable) return null;
   return switch (state) {
-    VpnReadinessState.profileRequired => HomeStatusPrimaryAction.importProfile,
+    VpnReadinessState.profileRequired => hasProfileDraft
+        ? HomeStatusPrimaryAction.openProfileDraft
+        : HomeStatusPrimaryAction.importProfile,
     VpnReadinessState.ready => HomeStatusPrimaryAction.startTunnel,
     VpnReadinessState.pending => null,
     VpnReadinessState.runningHealthy ||
@@ -168,8 +230,10 @@ String _primaryActionLabel(
   VpnReadinessState state,
 ) =>
     switch (action) {
-      HomeStatusPrimaryAction.importProfile => t.chooseProfileFile,
+      HomeStatusPrimaryAction.importProfile => t.importProfile,
+      HomeStatusPrimaryAction.openProfileDraft => t.resumeProfileDraft,
       HomeStatusPrimaryAction.startTunnel => t.connect,
+      HomeStatusPrimaryAction.recheckStatus => t.recheckStatus,
       HomeStatusPrimaryAction.openDiagnostics =>
         state == VpnReadinessState.runningHealthy
             ? t.viewRuntimeEvidence
@@ -181,10 +245,12 @@ String _nextStep(
   AppStrings t,
   VpnReadinessState state, {
   required bool profileAuthorityUnavailable,
+  required bool hasProfileDraft,
 }) {
   if (profileAuthorityUnavailable) return t.statusNextWaitForProfile;
   return switch (state) {
-    VpnReadinessState.profileRequired => t.statusNextImportProfile,
+    VpnReadinessState.profileRequired =>
+      hasProfileDraft ? t.resumeProfileDraftBody : t.statusNextImportProfile,
     VpnReadinessState.ready => t.statusNextStart,
     VpnReadinessState.pending => t.statusNextPending,
     VpnReadinessState.runningHealthy => t.statusNextVerifyTraffic,

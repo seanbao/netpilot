@@ -13,7 +13,19 @@ MAKEFILE = ROOT / "Makefile"
 ENV_SCRIPT = ROOT / "scripts" / "env.sh"
 ENTRYPOINT = ROOT / "scripts" / "verify-local-no-device.sh"
 ASSERTION = ROOT / "scripts" / "assert-verify-local-no-device-isolation.sh"
+ANDROID_APP_BUILD = ROOT / "ui" / "flutter" / "android" / "app" / "build.gradle.kts"
 ACTIVE = os.environ.get("NETPILOT_VERIFY_LOCAL_NO_DEVICE_ACTIVE") == "1"
+
+
+def expected_gradle_options(project_cache: str) -> str:
+    return (
+        '-XX:ActiveProcessorCount=2 -Dorg.gradle.jvmargs="-Xmx1536m '
+        '-XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=256m '
+        '-XX:ActiveProcessorCount=2" -Dorg.gradle.workers.max=1 '
+        '-Dorg.gradle.daemon=false '
+        '-Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process '
+        f'-Dorg.gradle.projectcachedir={project_cache}'
+    )
 
 
 def clear_isolation_environment(environment: dict[str, str]) -> None:
@@ -97,6 +109,31 @@ def probe_environment(sdk: Path, tripwire: Path) -> dict[str, str]:
 
 
 class VerifyLocalNoDeviceContractTest(unittest.TestCase):
+    def test_interrupted_work_directory_is_not_a_go_package(self) -> None:
+        template = re.search(
+            r'work_dir="\$\(mktemp -d "([^"]+)"\)"',
+            ENTRYPOINT.read_text(encoding="utf-8"),
+        )
+        self.assertIsNotNone(template)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tmp").mkdir()
+            (root / "go.mod").write_text("module example.test/verifyfixture\n\ngo 1.23\n")
+            (root / "main.go").write_text("package verifyfixture\n")
+            work = Path(subprocess.check_output(
+                ["mktemp", "-d", template.group(1).replace("$REPO_ROOT", str(root))],
+                text=True,
+            ).strip())
+            generated = work / "gradle-user-home/tmp/go/go-build123/b155"
+            generated.mkdir(parents=True)
+            (generated / "cgo.go").write_text("package leftover\n")
+            environment = os.environ.copy()
+            environment.update(GOWORK="off", GOFLAGS="", GOPROXY="off", GOTOOLCHAIN="local")
+            packages = subprocess.check_output(
+                ["go", "list", "./..."], cwd=root, env=environment, text=True,
+            ).splitlines()
+            self.assertEqual(["example.test/verifyfixture"], packages)
+
     def test_source_identity_excludes_python_bytecode_caches(self) -> None:
         entrypoint = ENTRYPOINT.read_text(encoding="utf-8")
 
@@ -120,7 +157,10 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
         self.assertTrue(
             inner.lstrip().startswith("@scripts/assert-verify-local-no-device-isolation.sh")
         )
-        self.assertIn("go test ./...", inner)
+        self.assertIn("go test -timeout=30m ./...", inner)
+        self.assertIn("CGO_ENABLED=1 go test -race -count=1 -timeout=30m ./...", inner)
+        self.assertNotIn("-short", inner)
+        self.assertNotRegex(inner, r"go test[^\n]*(?:-run(?:=|\s)|-skip(?:=|\s))")
         self.assertIn(
             "assert-verify-local-no-device-isolation.sh --complete gate",
             inner,
@@ -150,6 +190,37 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
         self.assertIn('export PATH="$blocked_bin:$build_path"', source)
         self.assertIn('export ADB_BIN="$blocked_bin/adb"', source)
         self.assertIn('export ADB="$blocked_bin/adb"', source)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            blocked = root / "blocked-bin"
+            tools = root / "tool-bin"
+            blocked.mkdir()
+            tools.mkdir()
+            for name in ("adb", "emulator"):
+                (blocked / name).symlink_to("/bin/false")
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "NETPILOT_VERIFY_LOCAL_NO_DEVICE_ACTIVE": "1",
+                    "NETPILOT_VERIFY_LOCAL_NO_DEVICE_BLOCKED_BIN": str(blocked),
+                    "NETPILOT_VERIFY_LOCAL_NO_DEVICE_TOOL_BIN": str(tools),
+                    "NETPILOT_VERIFY_LOCAL_NO_DEVICE_BUILD_PATH": f"{tools}:/usr/bin:/bin",
+                    "GOMAXPROCS": "2",
+                    "GOMEMLIMIT": "4GiB",
+                    "GOFLAGS": "-p=1",
+                }
+            )
+            completed = subprocess.run(
+                [
+                    "/usr/bin/bash", "-p", "-c",
+                    'source "$1"; printf "%s\\n" "$GOMAXPROCS" "$GOMEMLIMIT" "$GOFLAGS"',
+                    "resource-environment", str(ENV_SCRIPT),
+                ],
+                cwd=ROOT, env=environment, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+            self.assertEqual(["2", "4GiB", "-p=1"], completed.stdout.splitlines())
 
     def test_gradle_cache_contract_separates_mutable_and_read_only_state(self) -> None:
         entrypoint = ENTRYPOINT.read_text(encoding="utf-8")
@@ -231,6 +302,10 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
                     "NETPILOT_VERIFY_LOCAL_BWRAP_BIN": str(fake_bwrap),
                     "NETPILOT_VERIFY_LOCAL_TEST_HARNESS": "1",
                     "NETPILOT_BWRAP_ARGUMENT_LOG": str(argument_log),
+                    "GRADLE_OPTS": "-Xmx8G -Dorg.gradle.workers.max=99",
+                    "JAVA_TOOL_OPTIONS": "-javaagent:/must/not/load.jar",
+                    "JDK_JAVA_OPTIONS": "-XX:ActiveProcessorCount=99",
+                    "_JAVA_OPTIONS": "-Xmx8G",
                 }
             )
 
@@ -264,6 +339,12 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
                 f"-Dorg.gradle.projectcachedir={project_cache}",
                 setenv_values["GRADLE_OPTS"],
             )
+            self.assertEqual(
+                expected_gradle_options(project_cache), setenv_values["GRADLE_OPTS"]
+            )
+            self.assertIn("--clearenv", arguments)
+            for injection in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"):
+                self.assertNotIn(injection, setenv_values)
             self.assertIn(
                 ["--ro-bind", read_only_cache, read_only_cache],
                 [arguments[index : index + 3] for index in range(len(arguments) - 2)],
@@ -281,6 +362,63 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
                 "the explicit probe harness must not scan the real Wrapper cache",
             )
             self.assertFalse(tripwire.exists(), "an Android tripwire binary was executed")
+
+    def test_gradle_budget_guard_rejects_missing_or_injected_options(self) -> None:
+        guard = re.search(
+            r'(\[\[ "\$\{GRADLE_OPTS:-\}" == .*?\]\] \|\|\s+fail "[^"]+")',
+            ASSERTION.read_text(encoding="utf-8"),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(guard)
+        project_cache = "/tmp/netpilot-invocation/project-cache"
+        expected = expected_gradle_options(project_cache)
+        candidates = [
+            (expected, 0),
+            (None, 23),
+            (expected.replace("-Xmx1536m", "-Xmx8G"), 23),
+            (expected.replace("MaxMetaspaceSize=512m", "MaxMetaspaceSize=4G"), 23),
+            (expected.replace("org.gradle.workers.max=1", "org.gradle.workers.max=8"), 23),
+            (expected.replace("ActiveProcessorCount=2", "ActiveProcessorCount=99"), 23),
+            (expected + " -Dorg.gradle.projectcachedir=/tmp/escape", 23),
+            (expected + " -javaagent:/must/not/load.jar", 23),
+        ]
+        script = 'fail() { exit 23; }\ngradle_project_cache="$1"\n' + guard.group(1)
+        for options, code in candidates:
+            with self.subTest(options=options):
+                environment = {"PATH": "/usr/bin:/bin"}
+                if options is not None:
+                    environment["GRADLE_OPTS"] = options
+                completed = subprocess.run(
+                    ["/usr/bin/bash", "-p", "-c", script, "gradle-budget", project_cache],
+                    cwd=ROOT,
+                    env=environment,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(code, completed.returncode, completed.stderr)
+
+    def test_android_test_workers_have_fixed_process_budget(self) -> None:
+        source = ANDROID_APP_BUILD.read_text(encoding="utf-8")
+        block = re.search(
+            r"tasks\.withType<Test>\(\)\.configureEach \{(.*?)\n\}",
+            source,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(block)
+        body = block.group(1)
+        self.assertRegex(body, r"(?m)^\s*maxParallelForks = 1$")
+        self.assertRegex(body, r'(?m)^\s*maxHeapSize = "512m"$')
+        self.assertEqual(
+            [
+                "-XX:MaxMetaspaceSize=512m",
+                "-XX:ReservedCodeCacheSize=256m",
+                "-XX:ActiveProcessorCount=2",
+            ],
+            re.findall(r'"(-XX:[^"]+)"', body),
+        )
+        self.assertNotIn("environmentVariable", body)
+        self.assertNotIn("System.getenv", body)
 
     def test_direct_assertion_without_namespace_marker_fails_closed(self) -> None:
         environment = os.environ.copy()
@@ -609,6 +747,8 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
             environment.update(
                 {
                     "GOFLAGS": "-run=^$",
+                    "GOMAXPROCS": "99",
+                    "GOMEMLIMIT": "100MiB",
                     "GOENV": str(root / "host-go-env"),
                     "GOTOOLCHAIN": "auto",
                     "GOWORK": str(root / "host-go.work"),
@@ -633,6 +773,9 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
             self.assertIn("verify_local_no_device_usb_sys_bus_view=empty", completed.stdout)
             self.assertIn("verify_local_no_device_network_namespace=isolated", completed.stdout)
             self.assertIn("verify_local_no_device_environment=allowlisted", completed.stdout)
+            self.assertIn("verify_local_no_device_go_flags=-p=1", completed.stdout)
+            self.assertIn("verify_local_no_device_go_max_procs=2", completed.stdout)
+            self.assertIn("verify_local_no_device_go_memory_limit=4GiB", completed.stdout)
             self.assertIn("verify_local_no_device_gradle_home=invocation_local", completed.stdout)
             self.assertIn(
                 "verify_local_no_device_gradle_project_cache=invocation_local",

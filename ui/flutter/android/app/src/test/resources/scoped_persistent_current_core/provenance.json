@@ -1,0 +1,89 @@
+{
+  "schema": "sha256:7f016f9f0383b70b4c2a2dce167c14ca560dc88e936ee9b67ba8c56aae4497be",
+  "pairs": 8,
+  "producer": "TestPersistentScopedPublicBinaryActualNativeBodyCycle",
+  "scope": "Actual production Native/public/socket and opaque persistent installation/use/revoke; controlled host source, not Android VPN/device",
+  "raw_source": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-persistent-cbc-7f0-yqjHKP",
+  "files": [
+    {
+      "name": "active.request.pb",
+      "bytes": 155,
+      "sha256": "8c0d7e26dbc07c34cb365e512ed31f5b4e42d6f387bbe9e407defcdb36975f11"
+    },
+    {
+      "name": "active.response.pb",
+      "bytes": 3252,
+      "sha256": "9fac64c62676e1ec070af543434f4b479345ea10b3d76d7d471630d7dd8d7971"
+    },
+    {
+      "name": "apply-replay.request.pb",
+      "bytes": 512,
+      "sha256": "460b7c05d3ea7aa1f136bf7d24cc898e6eea62a164ac760a4a8434122ca05461"
+    },
+    {
+      "name": "apply-replay.response.pb",
+      "bytes": 610,
+      "sha256": "cba708b4231d29d1d6555537a9f5513f19961f4ec6f7f20d5134d277b22a1eb9"
+    },
+    {
+      "name": "apply.request.pb",
+      "bytes": 505,
+      "sha256": "9fddc5d0f86fcb871b2fc64ade7188272628ad80a23a2771e4ba2bc02b55fed9"
+    },
+    {
+      "name": "apply.response.pb",
+      "bytes": 603,
+      "sha256": "f45b41a5163b451f3b57f60a337e91f1a22a0d0592ee466fb1828182b0ef0de5"
+    },
+    {
+      "name": "empty.request.pb",
+      "bytes": 154,
+      "sha256": "c2a66d1bdcd17794f7e786385857afed88639d0f9dc922b87e1539bb7c76f978"
+    },
+    {
+      "name": "empty.response.pb",
+      "bytes": 354,
+      "sha256": "a531cbafc15f001f7c81d235b47bec10468a6b3721e128f72bf5a7d38fd7f9aa"
+    },
+    {
+      "name": "inactive.request.pb",
+      "bytes": 157,
+      "sha256": "8571bccd4322b0607349f7c10d97663273c32b1151074b2962c9fbc8861d8ea0"
+    },
+    {
+      "name": "inactive.response.pb",
+      "bytes": 3627,
+      "sha256": "4629afdeef69a533290e5a786997cb596e43e7d91511b0a9ace6643f0b0fbfd2"
+    },
+    {
+      "name": "preview.request.pb",
+      "bytes": 826,
+      "sha256": "f851e0c7d183bc00ddb29b5d326e9991d832fe3e90ca03ae4ec7e861541fc271"
+    },
+    {
+      "name": "preview.response.pb",
+      "bytes": 2782,
+      "sha256": "20061070e83a256e4625fb92fd336c351f367c5d68553b20318474eecbb2d567"
+    },
+    {
+      "name": "revoke.request.pb",
+      "bytes": 502,
+      "sha256": "3cb896ee8efda23afe690653d7a713c334585e349da87b78873a3c6be6dbd1d9"
+    },
+    {
+      "name": "revoke.response.pb",
+      "bytes": 604,
+      "sha256": "34167275f5032a6fd6fdebb3a970b50e2f2270910343dfd2ed79aacd90684398"
+    },
+    {
+      "name": "used.request.pb",
+      "bytes": 153,
+      "sha256": "4087f681e9b9db04208c1c2ce29d71d407c5df801a02a898fe585eb686d7af21"
+    },
+    {
+      "name": "used.response.pb",
+      "bytes": 3617,
+      "sha256": "48db1f2ce991dc508514f56d4a3c88bf38acbaf944a2370decdadfc9c2722ee6"
+    }
+  ]
+}

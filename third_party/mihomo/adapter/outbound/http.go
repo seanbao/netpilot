@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/component/ca"
@@ -43,6 +43,10 @@ type HttpOption struct {
 
 // StreamConnContext implements C.ProxyAdapter
 func (h *Http) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (net.Conn, error) {
+	return h.streamConnContext(ctx, c, metadata, nil)
+}
+
+func (h *Http) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata, observe proxySetupObservation) (net.Conn, error) {
 	if h.tlsConfig != nil {
 		cc := tls.Client(c, h.tlsConfig)
 		err := cc.HandshakeContext(ctx)
@@ -52,7 +56,7 @@ func (h *Http) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Me
 		}
 	}
 
-	if err := h.shakeHandContext(ctx, c, metadata); err != nil {
+	if err := h.shakeHandContextObserved(ctx, c, metadata, observe); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -60,7 +64,7 @@ func (h *Http) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Me
 
 // DialContext implements C.ProxyAdapter
 func (h *Http) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
-	c, err := h.dialer.DialContext(ctx, "tcp", h.addr)
+	c, relay, err := dialProxySetupRelay(ctx, metadata, h.dialer, h.addr, h.option.DialerForAPI == nil && h.option.DialerProxy == "")
 	if err != nil {
 		return nil, fmt.Errorf("%s connect error: %w", h.addr, err)
 	}
@@ -69,10 +73,19 @@ func (h *Http) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn,
 		safeConnClose(c, err)
 	}(c)
 
-	c, err = h.StreamConnContext(ctx, c, metadata)
+	var receipt *ProxySetupReceipt
+	raw := c
+	var observe proxySetupObservation
+	if relay != nil {
+		observe = func(stream net.Conn, requested string, started, finished time.Time) {
+			receipt = newProxySetupReceipt(raw, relay, stream, requested, ProxySetupHTTPConnect, started, finished)
+		}
+	}
+	c, err = h.streamConnContext(ctx, c, metadata, observe)
 	if err != nil {
 		return nil, err
 	}
+	C.ObserveScopedProxySetup(ctx, metadata, c, receipt)
 
 	return NewConn(c, h), nil
 }
@@ -85,6 +98,10 @@ func (h *Http) ProxyInfo() C.ProxyInfo {
 }
 
 func (h *Http) shakeHandContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (err error) {
+	return h.shakeHandContextObserved(ctx, c, metadata, nil)
+}
+
+func (h *Http) shakeHandContextObserved(ctx context.Context, c net.Conn, metadata *C.Metadata, observe proxySetupObservation) (err error) {
 	if ctx.Done() != nil {
 		done := N.SetupContextForConn(ctx, c)
 		defer done(&err)
@@ -113,7 +130,11 @@ func (h *Http) shakeHandContext(ctx context.Context, c net.Conn, metadata *C.Met
 
 	HeaderString += "\r\n"
 
-	_, err = c.Write([]byte(HeaderString))
+	var started time.Time
+	if observe != nil {
+		started = time.Now()
+	}
+	written, err := c.Write([]byte(HeaderString))
 
 	if err != nil {
 		return err
@@ -126,22 +147,13 @@ func (h *Http) shakeHandContext(ctx context.Context, c net.Conn, metadata *C.Met
 	}
 
 	if resp.StatusCode == http.StatusOK {
+		if observe != nil && written == len(HeaderString) {
+			observeProxySetup(observe, c, addr, started, time.Now())
+		}
 		return nil
 	}
 
-	if resp.StatusCode == http.StatusProxyAuthRequired {
-		return errors.New("HTTP need auth")
-	}
-
-	if resp.StatusCode == http.StatusMethodNotAllowed {
-		return errors.New("CONNECT method not allowed by proxy")
-	}
-
-	if resp.StatusCode >= http.StatusInternalServerError {
-		return errors.New(resp.Status)
-	}
-
-	return fmt.Errorf("can not connect remote err code: %d", resp.StatusCode)
+	return &C.HTTPConnectError{StatusCode: resp.StatusCode, Status: resp.Status}
 }
 
 func NewHttp(option HttpOption) (*Http, error) {

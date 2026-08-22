@@ -46,7 +46,7 @@ class AndroidConnectionOwnerResolverTest {
     }
 
     @Test
-    fun resolvesUidAndPackageNames() {
+    fun sharedUidDoesNotSelectAnArbitraryPackage() {
         val request = query(
             ipProtocol = 6,
             sourceAddress = "10.0.0.2",
@@ -67,10 +67,18 @@ class AndroidConnectionOwnerResolverTest {
         )
 
         assertEquals(3210, result.uid)
-        assertEquals("com.example.browser", result.userName)
+        assertEquals("", result.userName)
         assertEquals(listOf("com.example.browser", "com.example.webview"), result.packageNames)
         assertEquals(listOf(request), provider.queries)
         assertEquals(listOf(3210), provider.packageLookups)
+    }
+
+    @Test
+    fun resolvedUidRetainsOneVerifiablePackage() {
+        val provider = FakeConnectionOwnerProvider(uid = 3210, packages = listOf("com.example.browser"))
+        val result = AndroidConnectionOwnerResolver.resolve(query(), sdkInt = 35, provider = provider)
+        assertEquals(3210, result.uid)
+        assertEquals("com.example.browser", result.userName)
     }
 
     @Test

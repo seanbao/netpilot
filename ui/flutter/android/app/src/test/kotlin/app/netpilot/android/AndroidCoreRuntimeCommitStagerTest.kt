@@ -179,6 +179,59 @@ class AndroidCoreRuntimeCommitStagerTest {
     }
 
     @Test
+    fun `scoped consent route and diagnostic cache mutations only refresh collection never compile or reload artifacts`() {
+        for (operation in SCOPED_COLLECTION_OPERATIONS) {
+            for (active in listOf(true, false)) {
+                val state = activeAuthority()
+                val store = FakeStore(if (active) state else state.copy(
+                    host = state.host.copy(artifactLifecycle = AndroidTunnelArtifactLifecycle.restoreStopped(APPLIED_CURSOR),
+                        tunnelPhase = AndroidTunnelSessionPhase.Stopped), tunnelSession = stoppedSession()))
+                val refreshes = mutableListOf<Pair<String, AndroidCoreStateVersion>>()
+                val router = AndroidAdaptiveRoutingEffectRouter(
+                    repository = AndroidPlatformStateRepository(store),
+                    coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort { error("temporary mutation must not compile an artifact") },
+                    artifactReload = stager(store, RecordingWakes()),
+                    routePlanRefresh = AndroidRoutePlanSnapshotRefreshPort { profile, version -> refreshes += profile to version; true },
+                )
+                val mutation = commit().copy(operation = operation, ref = CORE_REF.copy(operation = operation))
+                val result = router.route(mutation)
+                assertEquals(if (active) AndroidRuntimeMutationEffectResult.RoutePlanRefresh(CORE_TARGET)
+                    else AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred, result)
+                assertEquals(if (active) listOf(PROFILE_ID to CORE_TARGET) else emptyList<Pair<String, AndroidCoreStateVersion>>(), refreshes)
+                assertEquals(AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred, router.route(mutation.copy(profileID = null)))
+                assertEquals(0, store.commitCount)
+                assertTrue(store.current.host.commands.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `busy scoped publication preserves committed receipt and later refreshes without TUN reload`() {
+        val store = FakeStore(activeAuthority())
+        var ready = false
+        val refreshes = mutableListOf<Pair<String, AndroidCoreStateVersion>>()
+        val router = AndroidAdaptiveRoutingEffectRouter(
+            repository = AndroidPlatformStateRepository(store),
+            coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort { error("must not compile") },
+            artifactReload = stager(store, RecordingWakes()),
+            routePlanRefresh = AndroidRoutePlanSnapshotRefreshPort { profile, version ->
+                refreshes += profile to version
+                ready
+            },
+        )
+        for (operation in SCOPED_COLLECTION_OPERATIONS) {
+            val committed = commit().copy(operation = operation, ref = CORE_REF.copy(operation = operation))
+            ready = false
+            assertEquals(AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred, router.route(committed))
+            ready = true
+            assertEquals(AndroidRuntimeMutationEffectResult.RoutePlanRefresh(CORE_TARGET), router.route(committed))
+        }
+        assertEquals(List(SCOPED_COLLECTION_OPERATIONS.size * 2) { PROFILE_ID to CORE_TARGET }, refreshes)
+        assertEquals(0, store.commitCount)
+        assertTrue(store.current.host.commands.isEmpty())
+    }
+
+    @Test
     fun `adaptive effect router refreshes RoutePlan when executable artifact is unchanged`() {
         val store = FakeStore(activeAuthority())
         val repository = AndroidPlatformStateRepository(store)
@@ -837,6 +890,18 @@ class AndroidCoreRuntimeCommitStagerTest {
     }
 
     private companion object {
+        val SCOPED_COLLECTION_OPERATIONS = listOf(
+            Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+            Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+            Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+        )
         const val NOW = 20_000_000L
         const val PROFILE_ID = "profile-runtime"
         const val CLASH_PORT = 7890

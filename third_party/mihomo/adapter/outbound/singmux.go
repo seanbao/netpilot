@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"github.com/metacubex/mihomo/common/dnspublication"
 
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/utils"
@@ -18,6 +19,13 @@ type SingMux struct {
 	ProxyAdapter
 	client  *mux.Client
 	onlyTcp bool
+}
+
+func (s *SingMux) DNSPublicationParticipant() *dnspublication.Participant {
+	if adapter, ok := s.ProxyAdapter.(dnspublication.Adapter); ok {
+		return adapter.DNSPublicationParticipant()
+	}
+	return nil
 }
 
 type SingMuxOption struct {

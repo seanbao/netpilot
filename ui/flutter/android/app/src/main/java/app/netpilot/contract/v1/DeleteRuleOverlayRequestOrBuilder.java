@@ -30,4 +30,21 @@ public interface DeleteRuleOverlayRequestOrBuilder extends
    */
   com.google.protobuf.ByteString
       getRuleIdBytes();
+
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return Whether the expectedConfigurationRevision field is set.
+   */
+  boolean hasExpectedConfigurationRevision();
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return The expectedConfigurationRevision.
+   */
+  java.lang.String getExpectedConfigurationRevision();
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return The bytes for expectedConfigurationRevision.
+   */
+  com.google.protobuf.ByteString
+      getExpectedConfigurationRevisionBytes();
 }

@@ -1,3 +1,4 @@
+import '../control_v1_host_commands.dart';
 import 'tunnel_models.dart';
 
 /// Presence-aware compare-and-set expectation for one durable tunnel snapshot.
@@ -67,4 +68,16 @@ final class TunnelSessionRecoveryEvidenceView {
 
   final String id;
   final CorruptTunnelSnapshotView snapshot;
+}
+
+/// A pure preparing Start witnessed in one complete Host snapshot. The payload
+/// fingerprint binds the original profile/policy without reconstructing them.
+/// [profileId] is the snapshot's optional baseline profile, never the workspace.
+final class TunnelPreparingStartView {
+  const TunnelPreparingStartView(
+      {required this.command, required this.profileId});
+
+  final HostCommandReceiptView command;
+  final String? profileId;
+  TunnelSessionCursorView get cursor => command.targetTunnel!;
 }

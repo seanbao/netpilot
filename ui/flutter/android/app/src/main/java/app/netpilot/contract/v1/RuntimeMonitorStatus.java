@@ -549,6 +549,148 @@ public  final class RuntimeMonitorStatus extends
     adaptiveRoutePlanRefreshState_ = 0;
   }
 
+  public static final int SCOPED_ENHANCEMENT_FIELD_NUMBER = 20;
+  private app.netpilot.contract.v1.ScopedEnhancementExecutionStatus scopedEnhancement_;
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   */
+  @java.lang.Override
+  public boolean hasScopedEnhancement() {
+    return scopedEnhancement_ != null;
+  }
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ScopedEnhancementExecutionStatus getScopedEnhancement() {
+    return scopedEnhancement_ == null ? app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.getDefaultInstance() : scopedEnhancement_;
+  }
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   */
+  private void setScopedEnhancement(app.netpilot.contract.v1.ScopedEnhancementExecutionStatus value) {
+    value.getClass();
+  scopedEnhancement_ = value;
+    
+    }
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeScopedEnhancement(app.netpilot.contract.v1.ScopedEnhancementExecutionStatus value) {
+    value.getClass();
+  if (scopedEnhancement_ != null &&
+        scopedEnhancement_ != app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.getDefaultInstance()) {
+      scopedEnhancement_ =
+        app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.newBuilder(scopedEnhancement_).mergeFrom(value).buildPartial();
+    } else {
+      scopedEnhancement_ = value;
+    }
+    
+  }
+  /**
+   * <pre>
+   * Independent scoped-collection metadata. Presence means observed, not
+   * consent or a guarantee that this record/request used enhancement.
+   * </pre>
+   *
+   * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+   */
+  private void clearScopedEnhancement() {  scopedEnhancement_ = null;
+    
+  }
+
+  public static final int ROUTE_AUTHORITY_SOURCE_FIELD_NUMBER = 21;
+  private app.netpilot.contract.v1.RouteAuthoritySource routeAuthoritySource_;
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   */
+  @java.lang.Override
+  public boolean hasRouteAuthoritySource() {
+    return routeAuthoritySource_ != null;
+  }
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RouteAuthoritySource getRouteAuthoritySource() {
+    return routeAuthoritySource_ == null ? app.netpilot.contract.v1.RouteAuthoritySource.getDefaultInstance() : routeAuthoritySource_;
+  }
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   */
+  private void setRouteAuthoritySource(app.netpilot.contract.v1.RouteAuthoritySource value) {
+    value.getClass();
+  routeAuthoritySource_ = value;
+    
+    }
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeRouteAuthoritySource(app.netpilot.contract.v1.RouteAuthoritySource value) {
+    value.getClass();
+  if (routeAuthoritySource_ != null &&
+        routeAuthoritySource_ != app.netpilot.contract.v1.RouteAuthoritySource.getDefaultInstance()) {
+      routeAuthoritySource_ =
+        app.netpilot.contract.v1.RouteAuthoritySource.newBuilder(routeAuthoritySource_).mergeFrom(value).buildPartial();
+    } else {
+      routeAuthoritySource_ = value;
+    }
+    
+  }
+  /**
+   * <pre>
+   * Actual still-current native-bound source, including before any grant.
+   * No native runtime token or executable capability crosses this boundary.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+   */
+  private void clearRouteAuthoritySource() {  routeAuthoritySource_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeMonitorStatus parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1215,6 +1357,160 @@ public  final class RuntimeMonitorStatus extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    @java.lang.Override
+    public boolean hasScopedEnhancement() {
+      return instance.hasScopedEnhancement();
+    }
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ScopedEnhancementExecutionStatus getScopedEnhancement() {
+      return instance.getScopedEnhancement();
+    }
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    public Builder setScopedEnhancement(app.netpilot.contract.v1.ScopedEnhancementExecutionStatus value) {
+      copyOnWrite();
+      instance.setScopedEnhancement(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    public Builder setScopedEnhancement(
+        app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setScopedEnhancement(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    public Builder mergeScopedEnhancement(app.netpilot.contract.v1.ScopedEnhancementExecutionStatus value) {
+      copyOnWrite();
+      instance.mergeScopedEnhancement(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Independent scoped-collection metadata. Presence means observed, not
+     * consent or a guarantee that this record/request used enhancement.
+     * </pre>
+     *
+     * <code>.netpilot.v1.ScopedEnhancementExecutionStatus scoped_enhancement = 20;</code>
+     */
+    public Builder clearScopedEnhancement() {  copyOnWrite();
+      instance.clearScopedEnhancement();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    @java.lang.Override
+    public boolean hasRouteAuthoritySource() {
+      return instance.hasRouteAuthoritySource();
+    }
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RouteAuthoritySource getRouteAuthoritySource() {
+      return instance.getRouteAuthoritySource();
+    }
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    public Builder setRouteAuthoritySource(app.netpilot.contract.v1.RouteAuthoritySource value) {
+      copyOnWrite();
+      instance.setRouteAuthoritySource(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    public Builder setRouteAuthoritySource(
+        app.netpilot.contract.v1.RouteAuthoritySource.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRouteAuthoritySource(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    public Builder mergeRouteAuthoritySource(app.netpilot.contract.v1.RouteAuthoritySource value) {
+      copyOnWrite();
+      instance.mergeRouteAuthoritySource(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Actual still-current native-bound source, including before any grant.
+     * No native runtime token or executable capability crosses this boundary.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RouteAuthoritySource route_authority_source = 21;</code>
+     */
+    public Builder clearRouteAuthoritySource() {  copyOnWrite();
+      instance.clearRouteAuthoritySource();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeMonitorStatus)
   }
   @java.lang.Override
@@ -1248,11 +1544,14 @@ public  final class RuntimeMonitorStatus extends
             "adaptiveRoutePlan_",
             "adaptiveRoutePlanOutcome_",
             "adaptiveRoutePlanRefreshState_",
+            "scopedEnhancement_",
+            "routeAuthoritySource_",
           };
           java.lang.String info =
-              "\u0000\u0011\u0000\u0000\u0001\u0013\u0011\u0000\u0000\u0000\u0001\u0003\u0002\u0003" +
+              "\u0000\u0013\u0000\u0000\u0001\u0015\u0013\u0000\u0000\u0000\u0001\u0003\u0002\u0003" +
               "\u0003\u0003\u0004\u0003\u0005\u0003\u0006\u0003\u0007\u0003\b\u0003\t\u0003\u000b" +
-              "\u0003\f\u0208\r\u0003\u000e\u0003\u0010\f\u0011\t\u0012\t\u0013\f";
+              "\u0003\f\u0208\r\u0003\u000e\u0003\u0010\f\u0011\t\u0012\t\u0013\f\u0014\t\u0015" +
+              "\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

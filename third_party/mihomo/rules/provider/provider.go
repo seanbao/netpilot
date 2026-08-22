@@ -7,9 +7,11 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/pool"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/component/resource"
 	C "github.com/metacubex/mihomo/constant"
@@ -60,8 +62,48 @@ type mrsRuleStrategy interface {
 }
 
 type baseProvider struct {
-	behavior P.RuleBehavior
-	strategy ruleStrategy
+	publication           ruleauthority.ProviderOwner
+	behavior              P.RuleBehavior
+	strategy              ruleStrategy
+	strategyMu            sync.RWMutex
+	strategyGeneration    uint64
+	strategyContentSHA256 string
+}
+
+// AuthorityTracked declares that live strategy publication participates in the
+// native structural epoch; it does not assert complete predicate inspection.
+func (bp *baseProvider) AuthorityTracked() bool { return true }
+
+func (bp *baseProvider) RouteAuthorityOwner() *ruleauthority.ProviderOwner { return &bp.publication }
+
+// Strategies are built completely before publication and remain immutable.
+// Snapshot inspection and live matching take one consistent published object;
+// no lock is held during rule matching or DNS resolution.
+func (bp *baseProvider) strategySnapshot() ruleStrategy {
+	bp.strategyMu.RLock()
+	defer bp.strategyMu.RUnlock()
+	return bp.strategy
+}
+func (bp *baseProvider) publishStrategy(strategy ruleStrategy) bool {
+	strategy, contentSHA256 := unwrapRuleStrategyContent(strategy, bp.behavior)
+	return bp.publication.Mutate(ruleauthority.Rules, func() {
+		bp.strategyMu.Lock()
+		bp.strategy = strategy
+		bp.strategyContentSHA256 = contentSHA256
+		bp.strategyGeneration++
+		bp.strategyMu.Unlock()
+	})
+}
+
+func (bp *baseProvider) strategyInspectionSnapshot() (ruleStrategy, uint64) {
+	bp.strategyMu.RLock()
+	defer bp.strategyMu.RUnlock()
+	return bp.strategy, bp.strategyGeneration
+}
+func (bp *baseProvider) InspectionGeneration() uint64 {
+	bp.strategyMu.RLock()
+	defer bp.strategyMu.RUnlock()
+	return bp.strategyGeneration
 }
 
 func (bp *baseProvider) Type() P.ProviderType {
@@ -73,15 +115,16 @@ func (bp *baseProvider) Behavior() P.RuleBehavior {
 }
 
 func (bp *baseProvider) Count() int {
-	return bp.strategy.Count()
+	return bp.strategySnapshot().Count()
 }
 
 func (bp *baseProvider) Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool {
-	return bp.strategy != nil && bp.strategy.Match(metadata, helper)
+	strategy := bp.strategySnapshot()
+	return strategy != nil && strategy.Match(metadata, helper)
 }
 
 func (bp *baseProvider) Strategy() any {
-	return bp.strategy
+	return bp.strategySnapshot()
 }
 
 type ruleSetProvider struct {
@@ -110,7 +153,7 @@ func (rp *ruleSetProvider) MarshalJSON() ([]byte, error) {
 			Behavior:    rp.behavior.String(),
 			Format:      rp.format.String(),
 			Name:        rp.Fetcher.Name(),
-			RuleCount:   rp.strategy.Count(),
+			RuleCount:   rp.Count(),
 			Type:        rp.Type().String(),
 			UpdatedAt:   rp.UpdatedAt(),
 			VehicleType: rp.VehicleType().String(),
@@ -131,17 +174,27 @@ func NewRuleSetProvider(name string, behavior P.RuleBehavior, format P.RuleForma
 	}
 
 	onUpdate := func(strategy ruleStrategy) {
-		rp.strategy = strategy
-		tunnel.RuleUpdateCallback().Emit(rp)
+		if rp.publishStrategy(strategy) {
+			tunnel.RuleUpdateCallback().Emit(rp)
+		}
 	}
 
 	rp.strategy = newStrategy(behavior, parse)
 	if len(payload) > 0 { // using as fallback rules
-		rp.strategy = rulesParseInline(payload, rp.strategy)
+		frozenPayload := append([]string(nil), payload...)
+		rp.strategy = rulesParseInline(frozenPayload, rp.strategy)
+		if ruleProviderCompleteStrategy(rp.strategy) {
+			rp.strategyContentSHA256 = ruleProviderInlineContentSHA256(behavior, frozenPayload)
+		}
 	}
 	rp.Fetcher = resource.NewFetcher(name, interval, vehicle, bundleFile, func(bytes []byte) (ruleStrategy, error) {
-		return rulesParse(bytes, newStrategy(behavior, parse), format)
+		strategy, err := reconnectRuleCache.parse(bytes, newStrategy(behavior, parse), format)
+		if err != nil {
+			return nil, err
+		}
+		return &ruleStrategyContent{ruleStrategy: strategy, contentSHA256: ruleProviderRawContentSHA256(behavior, format, bytes)}, nil
 	}, onUpdate)
+	rp.Fetcher.BindEffects(&rp.publication, ruleauthority.Rules, "", nil)
 
 	wrapper := &RuleSetProvider{
 		rp,
@@ -176,6 +229,13 @@ func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStr
 	strategy.Reset()
 	if format == P.MrsRule {
 		return rulesMrsParse(buf, strategy)
+	}
+	if format == P.YamlRule && visitSimpleQuotedYAML(buf, nil) {
+		// Validate the whole payload before inserting anything. Rich YAML keeps the
+		// compatible parser below, including its existing handling of invalid rows.
+		visitSimpleQuotedYAML(buf, strategy.Insert)
+		strategy.FinishInsert()
+		return strategy, nil
 	}
 
 	schema := &RulePayload{}
@@ -311,7 +371,7 @@ func (i *inlineProvider) MarshalJSON() ([]byte, error) {
 		providerForApi{
 			Behavior:    i.behavior.String(),
 			Name:        i.Name(),
-			RuleCount:   i.strategy.Count(),
+			RuleCount:   i.Count(),
 			Type:        i.Type().String(),
 			VehicleType: i.VehicleType().String(),
 			UpdatedAt:   i.updateAt,
@@ -325,11 +385,14 @@ func NewInlineProvider(name string, behavior P.RuleBehavior, payload []string, p
 			behavior: behavior,
 			strategy: newStrategy(behavior, parse),
 		},
-		payload:  payload,
+		payload:  append([]string(nil), payload...),
 		name:     name,
 		updateAt: time.Now(),
 	}
-	ip.strategy = rulesParseInline(payload, ip.strategy)
+	ip.strategy = rulesParseInline(ip.payload, ip.strategy)
+	if ruleProviderCompleteStrategy(ip.strategy) {
+		ip.strategyContentSHA256 = ruleProviderInlineContentSHA256(behavior, ip.payload)
+	}
 
 	wrapper := &InlineProvider{
 		ip,

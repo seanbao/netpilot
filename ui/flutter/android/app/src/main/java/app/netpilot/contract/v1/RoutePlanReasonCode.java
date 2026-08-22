@@ -32,6 +32,10 @@ public enum RoutePlanReasonCode
    * <code>ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS = 5;</code>
    */
   ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS(5),
+  /**
+   * <code>ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED = 6;</code>
+   */
+  ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED(6),
   UNRECOGNIZED(-1),
   ;
 
@@ -59,6 +63,10 @@ public enum RoutePlanReasonCode
    * <code>ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS = 5;</code>
    */
   public static final int ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS_VALUE = 5;
+  /**
+   * <code>ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED = 6;</code>
+   */
+  public static final int ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED_VALUE = 6;
 
 
   @java.lang.Override
@@ -88,6 +96,7 @@ public enum RoutePlanReasonCode
       case 3: return ROUTE_PLAN_REASON_CODE_HIGHEST_WEIGHTED_SCORE;
       case 4: return ROUTE_PLAN_REASON_CODE_PREFERENCE_TIE_BREAK;
       case 5: return ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS;
+      case 6: return ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED;
       default: return null;
     }
   }

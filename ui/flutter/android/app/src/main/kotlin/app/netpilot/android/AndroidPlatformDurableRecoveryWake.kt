@@ -506,6 +506,51 @@ internal object AndroidPlatformDurableRecoveryWakePolicy {
     }
 }
 
+/** Read-only same-process preflight for cleanup which already finished before its wake ran. */
+internal object AndroidPlatformCompletedOwnerFreeWakePreflight {
+    fun converged(
+        currentProcessEpoch: AndroidPlatformNativeRuntimeProcessEpoch?,
+        readAuthority: () -> AndroidPlatformStateAuthority,
+        readRuntime: () -> AndroidPlatformNativeRuntimeDurableState?,
+    ): Boolean {
+        if (currentProcessEpoch == null) return false
+        return try {
+            val before = readAuthority()
+            if (!fullyStopped(before)) return false
+            val runtime = readRuntime() ?: return false
+            val detached = AndroidPlatformNativeRuntimeDetachedFence.from(
+                runtime,
+                currentProcessEpoch,
+            ) ?: return false
+            val after = readAuthority()
+            val finalRuntime = readRuntime() ?: return false
+            before.hostStateVersion == after.hostStateVersion && before == after &&
+                fullyStopped(after) && detached.matches(finalRuntime)
+        } catch (_: Exception) {
+            false // Unknown/read-failed evidence must retain the existing recovery path.
+        }
+    }
+
+    private fun fullyStopped(authority: AndroidPlatformStateAuthority): Boolean {
+        val host = authority.host
+        val lifecycle = host.artifactLifecycle
+        if (authority.corruptTunnelSnapshot != null || authority.permissionRequests.isNotEmpty() ||
+            authority.tunnelSession?.phase?.let { it != AndroidTunnelSessionPhase.Stopped } == true ||
+            host.tunnelPhase?.let { it != AndroidTunnelSessionPhase.Stopped } == true ||
+            host.lifecycleOwnership.executionOwner != null || host.lifecycleOwnership.reservedStop != null ||
+            host.commands.values.any { !it.state.terminal } ||
+            lifecycle.phase !in setOf(AndroidTunnelArtifactLifecyclePhase.Empty, AndroidTunnelArtifactLifecyclePhase.Stopped) ||
+            lifecycle.operation != null || lifecycle.transitionBaseCursor != null ||
+            lifecycle.applied != null || lifecycle.desired != null || lifecycle.prepared != null ||
+            lifecycle.rollback != null || lifecycle.cleanupOwners.isNotEmpty()
+        ) return false
+        return AndroidPlatformDurableRecoveryWakePolicy.decide(
+            AndroidPlatformDurableRecoveryWakeTarget.AllNativeEffects,
+            authority.durableRecoveryObligations(),
+        ) == AndroidPlatformDurableRecoveryWakeDecision.Converged
+    }
+}
+
 /**
  * Same-process fast path for an exact wake that raced its healthy outbox process.
  *
@@ -1108,6 +1153,17 @@ class AndroidPlatformDurableRecoveryWakeWorker(
                         AndroidPlatformLiveRecoveryWakeDecision.YieldToLiveProcess ->
                             error("live durable recovery wait returned an intermediate decision")
                     }
+                }
+            }
+            if (target == AndroidPlatformDurableRecoveryWakeTarget.AllNativeEffects) {
+                AndroidNetpilotPlatformStateProcessRuntime.acquiredOrNull()?.let { composition ->
+                    val proofStore = composition.nativeRuntimeProofStore
+                    if (proofStore != null && AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
+                            currentProcessEpoch = composition.nativeRuntimeProcessEpoch,
+                            readAuthority = composition.repository::snapshotAuthority,
+                            readRuntime = proofStore::readRuntime,
+                        )
+                    ) return Result.success()
                 }
             }
             transferRecoveryToForegroundService(target)

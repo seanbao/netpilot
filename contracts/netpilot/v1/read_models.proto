@@ -60,6 +60,7 @@ enum AdaptiveRoutingScope {
   ADAPTIVE_ROUTING_SCOPE_UNSPECIFIED = 0;
   ADAPTIVE_ROUTING_SCOPE_FALLBACK_ONLY = 1;
   ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES = 2;
+  ADAPTIVE_ROUTING_SCOPE_ALL_RULES = 3;
 }
 
 enum AdaptiveRoutingEnforcementMode {
@@ -82,6 +83,7 @@ enum AdaptiveRoutePlanReason {
   ADAPTIVE_ROUTE_PLAN_REASON_HIGHEST_WEIGHTED_SCORE = 3;
   ADAPTIVE_ROUTE_PLAN_REASON_PREFERENCE_TIE_BREAK = 4;
   ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS = 5;
+  ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED = 6;
 }
 
 enum AdaptiveRouteConstraintClass {
@@ -385,6 +387,230 @@ message DeleteProfileResponse {
   MutationReceipt mutation = 2;
 }
 
+// Local portable backups contain only desired configuration. Core excludes
+// telemetry, caches, mutation receipts, Host ownership and subscription URLs.
+// OP135 returns at most 48 KiB per chunk; the complete UTF-8 JSON is <=4 MiB.
+message ProfileRevisionSummary {
+  string revision_id = 1;
+  string source_name = 2;
+  string content_sha256 = 3;
+  int64 saved_unix_seconds = 4;
+  uint32 node_count = 5;
+  uint32 rule_count = 6;
+}
+
+message ProfileSubscriptionMetadata {
+  // Sensitive local setting. Never include this in diagnostics or logs.
+  string url = 1;
+  string display_url = 2;
+  string url_sha256 = 3;
+  int64 last_applied_unix_seconds = 4;
+  string last_content_sha256 = 5;
+  // Immutable owner of this saved source. Removing or replacing the source
+  // creates a different owner even if the same URL is later saved again.
+  string source_id = 6;
+  // User approved a foreground-only HTTPS fetch over a trusted local link.
+  bool trusted_lan_https = 7;
+}
+
+message GetProfileLifecycleRequest { string profile_id = 1; }
+message GetProfileLifecycleResponse {
+  string profile_id = 1;
+  string configuration_revision = 2;
+  repeated ProfileRevisionSummary revisions = 3;
+  ProfileSubscriptionMetadata subscription = 4;
+  string repair_state_revision = 5;
+}
+
+message GetProfileRevisionRequest {
+  string profile_id = 1;
+  // Empty selects current configuration. Otherwise selects a retained ID.
+  string revision_id = 2;
+  string expected_configuration_revision = 3;
+  uint64 offset_bytes = 4;
+  uint32 max_chunk_bytes = 5;
+}
+message GetProfileRevisionResponse {
+  ProfileContentDescriptor backup_descriptor = 1;
+  uint64 offset_bytes = 2;
+  bytes chunk = 3;
+  bool complete = 4;
+}
+
+enum ProfileUpdateKind {
+  PROFILE_UPDATE_KIND_UNSPECIFIED = 0;
+  PROFILE_UPDATE_KIND_YAML = 1;
+  PROFILE_UPDATE_KIND_BACKUP = 2;
+  PROFILE_UPDATE_KIND_REVISION = 3;
+}
+
+// YAML updates retain user policy/overlays/scope. Backup and revision restores
+// restore their captured desired configuration. Bodies use the OP125 lease;
+// YAML remains <=1 MiB even though backup transport allows <=4 MiB.
+message ProfileUpdateCommand {
+  optional string profile_id = 1;
+  string expected_configuration_revision = 2;
+  ProfileUpdateKind kind = 3;
+  string source_name = 4;
+  ProfileContentDescriptor content_descriptor = 5;
+  string revision_id = 6;
+  // Present only for a manually downloaded subscription update. Core compares
+  // it with the current URL hash; downloads themselves do not mutate state.
+  string subscription_url_sha256 = 7;
+  // Restore reviews cover saved repair and restored-input changes separately
+  // from YAML configuration. Empty for YAML updates and new-profile restore.
+  string expected_repair_state_revision = 8;
+  // First-time subscription import only: no profile_id or prior revision.
+  // Saved atomically with the reviewed YAML; the URL hash above must match.
+  // Private source metadata, never part of a portable backup or display label.
+  string new_subscription_url = 9;
+  // Explicit opt-in for the new URL only. Saved sources carry this in metadata.
+  bool new_subscription_trusted_lan_https = 10;
+  // Saved source owner for a subscription preview or apply. An empty value
+  // is accepted for pre-existing public-source commands.
+  string expected_subscription_source_id = 11;
+}
+message PreviewProfileUpdateRequest { ProfileUpdateCommand command = 1; }
+message PreviewProfileUpdateResponse {
+  Profile profile = 1;
+  string expected_configuration_revision = 2;
+  bool preserves_user_configuration = 3;
+  uint32 restored_rule_count = 4;
+  repeated string warnings = 5;
+  string expected_repair_state_revision = 6;
+  uint32 restored_repair_input_count = 7;
+  // Produced from the same locked current state and validated candidate.
+  // Current is absent only when creating a profile; candidate is always set.
+  ProfileUpdateSettingsSummary current_settings = 8;
+  ProfileUpdateSettingsSummary candidate_settings = 9;
+  // Explicit false differs from an older producer that omitted this review.
+  // Creation has no prior settings and reports both flags as present false.
+  optional bool overlay_rules_changed = 10;
+  optional bool app_scope_selection_changed = 11;
+}
+
+// Settings review only: no YAML, overlay matches, or application package list.
+// The policy bundle preserves custom parameters, compatibility and optional
+// dynamic-rules presence. Counts alone do not determine the changed flags.
+message ProfileUpdateSettingsSummary {
+  RoutingPolicyBundle routing_policy = 1;
+  uint32 overlay_rule_count = 2;
+  AppVpnScopeMode app_scope_mode = 3;
+  uint32 app_scope_package_count = 4;
+}
+message ApplyProfileUpdateRequest { ProfileUpdateCommand command = 1; }
+message UpdateProfileSubscriptionRequest {
+  string profile_id = 1;
+  string expected_configuration_revision = 2;
+  // Explicit empty value removes the subscription. Absence is invalid.
+  optional string url = 3;
+  bool trusted_lan_https = 4;
+}
+
+enum AppVpnScopeMode {
+  APP_VPN_SCOPE_MODE_UNSPECIFIED = 0;
+  APP_VPN_SCOPE_MODE_ALL = 1;
+  APP_VPN_SCOPE_MODE_INCLUDE = 2;
+  APP_VPN_SCOPE_MODE_EXCLUDE = 3;
+}
+message AppVpnScope {
+  AppVpnScopeMode mode = 1;
+  repeated string package_names = 2;
+}
+message GetAppVpnScopeRequest { string profile_id = 1; }
+message GetAppVpnScopeResponse {
+  string profile_id = 1;
+  AppVpnScope scope = 2;
+  string configuration_revision = 3;
+}
+message UpdateAppVpnScopeRequest {
+  string profile_id = 1;
+  AppVpnScope scope = 2;
+  string expected_configuration_revision = 3;
+}
+
+message ListInstalledAppsRequest {}
+message InstalledApp { string package_name = 1; string label = 2; }
+message ListInstalledAppsResponse { repeated InstalledApp apps = 1; }
+
+message RuleDraftKey { string profile_id = 1; string rule_id = 2; }
+message RuleDraftDocument {
+  string profile_id = 1;
+  string rule_id = 2;
+  string write_id = 3;
+  int64 updated_unix_ms = 4;
+  bytes json = 5;
+}
+// Bounded catalog without JSON bodies. Identity and digest bind a later exact
+// slot read; this list never authorizes a write or a cross-profile submission.
+message RuleDraftMetadata {
+  string profile_id = 1;
+  string rule_id = 2;
+  string write_id = 3;
+  int64 updated_unix_ms = 4;
+  uint32 content_size_bytes = 5;
+  string content_sha256 = 6;
+}
+message ReadRuleDraftRequest {
+  string profile_id = 1;
+  optional string rule_id = 2;
+  // Explicit true requests all local metadata (at most 256), without bodies.
+  // profile_id must be empty and rule_id absent for this query. False presence
+  // is rejected; absence retains the existing profile-scoped document read.
+  optional bool all_profiles_metadata = 3;
+}
+message ReadRuleDraftResponse {
+  repeated RuleDraftDocument documents = 1;
+  repeated RuleDraftMetadata metadata = 2;
+}
+message WriteRuleDraftRequest {
+  RuleDraftDocument document = 1;
+  string expected_write_id = 2;
+}
+message WriteRuleDraftResponse { RuleDraftDocument document = 1; }
+message DeleteRuleDraftRequest {
+  RuleDraftKey key = 1;
+  string expected_write_id = 2;
+}
+message DeleteRuleDraftResponse {}
+
+// Android fetches through the physical underlay; Core never performs network
+// I/O. Only public HTTPS, bounded redirects, 20 seconds and 1 MiB are supported.
+message FetchProfileSubscriptionRequest {
+  string url = 1;
+  string expected_url_sha256 = 2;
+  bool trusted_lan_https = 3;
+}
+message FetchProfileSubscriptionResponse {
+  ProfileContentLease lease = 1;
+  string source_url_sha256 = 2;
+}
+
+// Android-only check preference. The optional value is an explicit set;
+// absence reads the current preference and last check. No URL is transmitted.
+message ProfileSubscriptionCheckSettingsRequest {
+  string profile_id = 1;
+  string expected_url_sha256 = 2;
+  optional bool enabled = 3;
+  string expected_source_id = 4;
+}
+
+enum SubscriptionCheckStatus {
+  SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED = 0;
+  SUBSCRIPTION_CHECK_STATUS_UNCHANGED = 1;
+  SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE = 2;
+  SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED = 3;
+}
+
+message ProfileSubscriptionCheckSettingsResponse {
+  string profile_id = 1;
+  string url_sha256 = 2;
+  bool enabled = 3;
+  int64 last_checked_unix_ms = 4;
+  SubscriptionCheckStatus status = 5;
+  string source_id = 6;
+}
+
 message PathRef {
   PathType type = 1;
   string name = 2;
@@ -480,6 +706,15 @@ message AdaptiveRoutePlanStatus {
   AdaptiveRouteConstraintSource constraint_source = 16;
   AdaptiveRoutingEnforcementMode enforcement_mode = 17;
   AdaptiveRoutePlanReason reason = 18;
+  // A catalog-only snapshot selects per actual rule; it has no global primary.
+  bool default_entry_absent = 19;
+  string catalog_identity_sha256 = 20;
+  uint32 template_count = 21;
+  uint32 target_plan_count = 22;
+  uint32 overlay_plan_count = 23;
+  uint32 temporary_plan_count = 24;
+  uint32 persistent_plan_count = 25;
+  uint32 fixed_operation_count = 26;
 }
 
 // Last observed data-plane winner for the installed RoutePlan generation. It
@@ -546,6 +781,29 @@ message DecisionCache {
   int64 expires_unix_seconds = 17;
 }
 
+// Raw adapter-stream progress. These counters do not establish file goodput,
+// application completion or permission to change routes. Retained-prefix gaps
+// are unknown intervals; sequence numbers belong to one native connection.
+message RuntimeTransferWindow {
+  int64 sequence = 1;
+  int64 started_unix_ns = 2;
+  int64 observed_unix_ns = 3;
+  int64 elapsed_ns = 4;
+  int64 upload_start_bytes = 5;
+  int64 upload_end_bytes = 6;
+  int64 download_start_bytes = 7;
+  int64 download_end_bytes = 8;
+  bool terminal = 9;
+}
+
+message RuntimeTransferObservation {
+  // Exact native settled-attempt link. Independent target-event admission is
+  // required before these raw records can contribute to target/path learning.
+  string native_owner_epoch = 1;
+  string attempt_id = 2;
+  repeated RuntimeTransferWindow windows = 3;
+}
+
 message RuntimeObservation {
   string id = 1;
   string profile_id = 2;
@@ -570,6 +828,7 @@ message RuntimeObservation {
   // Transport reported by the connection monitor. Current producers emit
   // "tcp" or "udp"; empty means the producer did not record the transport.
   string network = 18;
+  RuntimeTransferObservation transfer = 19;
 }
 
 enum FlowAttemptSource {
@@ -643,6 +902,10 @@ message RuntimeConfigResponse {
   RoutingPolicyBundle routing_policy = 13;
   AdaptiveRoutingPolicySummary adaptive_routing_policy = 14;
   AdaptiveRoutingMigrationPreview adaptive_routing_migration = 15;
+  // Opaque desired-configuration digest; independent of telemetry generation.
+  string configuration_revision = 16;
+  // Source Profile identity from the same frozen Core read; not compiled YAML.
+  string profile_content_sha256 = 17;
 }
 
 enum TunnelArtifactTarget {
@@ -730,6 +993,11 @@ message PrepareTunnelArtifactResponse {
   // structured artifact used to encode config_yaml.
   TunnelArtifactExecutionSummary execution_summary = 10;
   RoutingPolicyEvidence routing_policy_evidence = 11;
+  AppVpnScope app_scope = 12;
+  // Original source identity from the exact compilation snapshot, not a
+  // later runtime read and not the compiled config_hash.
+  string profile_content_sha256 = 13;
+  string configuration_revision = 14;
 }
 
 // PreviewProfileArtifact is a pure staged-draft projection. A new draft uses
@@ -899,11 +1167,13 @@ message UpsertRuleOverlayRequest {
     RuleOverlayCommand create = 2;
     UpdateRuleOverlayCommand update = 3;
   }
+  optional string expected_configuration_revision = 4;
 }
 
 message DeleteRuleOverlayRequest {
   string profile_id = 1;
   string rule_id = 2;
+  optional string expected_configuration_revision = 3;
 }
 
 // ClearAllDecisionCache is deliberately empty: its presence is the explicit
@@ -995,6 +1265,39 @@ message RuntimeMonitorStatus {
   AdaptiveRoutePlanStatus adaptive_route_plan = 17;
   AdaptiveRoutePlanOutcome adaptive_route_plan_outcome = 18;
   AdaptiveRoutePlanRefreshState adaptive_route_plan_refresh_state = 19;
+  // Independent scoped-collection metadata. Presence means observed, not
+  // consent or a guarantee that this record/request used enhancement.
+  ScopedEnhancementExecutionStatus scoped_enhancement = 20;
+  // Actual still-current native-bound source, including before any grant.
+  // No native runtime token or executable capability crosses this boundary.
+  RouteAuthoritySource route_authority_source = 21;
+}
+
+message RouteAuthoritySource {
+  string owner_epoch = 1;
+  string artifact_sha256 = 2;
+  string profile_id = 3;
+}
+
+// Display and maintenance only. Missing means unknown/unavailable, distinct
+// from observed installed=false. Current describes the collection's source
+// fence; actual rule/branch/target checks still decide each connection.
+message ScopedEnhancementExecutionStatus {
+  optional bool installed = 1;
+  optional bool current = 2;
+  uint32 scope_count = 3;
+  string owner_epoch = 4;
+  string loaded_artifact_sha256 = 5;
+  int64 valid_until_unix_ms = 6;
+  optional bool tcp_only = 7;
+  string network_context_id = 8;
+  uint64 android_network_generation = 9;
+  uint64 network_generation = 10;
+  uint64 dns_epoch = 11;
+  uint64 route_epoch = 12;
+  uint64 native_epoch = 13;
+  string rule_revision = 14;
+  string proxy_revision = 15;
 }
 
 // TunnelArtifactApplyState describes the Host-owned stage after a Core state
@@ -1484,6 +1787,9 @@ message UiPreferences {
   // seen the Quick Settings instructions; it is not evidence that SystemUI
   // currently contains the NetPilot tile.
   optional bool quick_settings_hint_acknowledged = 5;
+  // UI-only checkpoint for the last unfinished import guide. An empty value
+  // means there is no pending guide. No profile identifier or YAML is stored.
+  optional string profile_introduction_sha256 = 6;
 }
 
 enum ExperienceMode {
@@ -1536,6 +1842,8 @@ message UpdateUiPreferencesRequest {
   HostStateVersion expected_host_state_version = 3;
   ExperienceMode experience_mode = 4;
   optional bool quick_settings_hint_acknowledged = 5;
+  // Omit to preserve the checkpoint, or set an empty string to clear it.
+  optional string profile_introduction_sha256 = 6;
 }
 
 message UpdateUiPreferencesResponse {

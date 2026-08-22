@@ -12,6 +12,20 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
     def test_current_repository_has_one_planner_and_only_registered_legacy_debt(self) -> None:
         self.assertEqual([], check(REPOSITORY))
 
+    def test_minimal_fixture_matches_current_composition_and_terminal_gates(self) -> None:
+        with self.fixture() as root:
+            # The mutation fixture intentionally omits unrelated lifecycle/UI contracts.
+            # Prove its updated composition/resolution gates are green before mutations.
+            focused_paths = {
+                "internal/appservice/runtime_route_plan_snapshot.go",
+                "third_party/mihomo/tunnel/tunnel.go",
+                "third_party/mihomo/tunnel/route_resolution.go",
+            }
+            self.assertEqual([], [
+                item for item in check(root)
+                if item.path.relative_to(root).as_posix() in focused_paths
+            ])
+
     def test_second_production_planner_is_rejected(self) -> None:
         with self.fixture() as root:
             self.write(
@@ -88,16 +102,16 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             self.assertTrue(any("exactly one production Rank owner" in item.detail for item in violations))
             self.assertTrue(any("never branch on strategy" in item.detail for item in violations))
 
-    def test_second_rule_constraint_owner_or_all_rules_scope_is_rejected(self) -> None:
+    def test_second_constraint_owner_or_ignore_all_rules_scope_is_rejected(self) -> None:
         with self.fixture() as root:
             self.write(
                 root,
                 "internal/routing/second_constraint.go",
-                'package routing\nfunc ResolveRuleConstraint() {}\nconst scope = "all_rules"\n',
+                'package routing\nfunc ResolveRuleConstraint() {}\nconst scope = "ignore_all_rules"\n',
             )
             violations = check(root)
             self.assertTrue(any("exactly one production ResolveRuleConstraint owner" in item.detail for item in violations))
-            self.assertTrue(any("must not expose an all-rules adaptive scope" in item.detail for item in violations))
+            self.assertTrue(any("must not expose a scope that ignores rule constraints" in item.detail for item in violations))
 
     def test_mihomo_rule_resolution_has_one_observation_only_owner(self) -> None:
         with self.fixture() as root:
@@ -114,13 +128,232 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             tunnel = root / "third_party/mihomo/tunnel/tunnel.go"
             tunnel.write_text(
                 tunnel.read_text(encoding="utf-8").replace(
-                    "applyRouteResolutionSelection()\n}",
-                    "applyRouteResolutionSelection()\napplyRouteResolutionSelection()\n}",
+                    "proxy = applyRouteResolutionSelection(metadata, proxy, resolution)",
+                    "proxy = applyRouteResolutionSelection(metadata, proxy, resolution)\n"
+                    "proxy = applyRouteResolutionSelection(metadata, proxy, resolution)",
                 ),
                 encoding="utf-8",
             )
             violations = check(root)
             self.assertTrue(any("published only at the two terminal paths" in item.detail for item in violations))
+
+    def test_real_core_snapshot_cannot_drop_or_duplicate_composition_stage(self) -> None:
+        relative = "internal/appservice/runtime_route_plan_snapshot.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        for token in (
+            "routing.RouteEnforcementEnforce", "routing.ResolveRuleConstraint(",
+            "routing.Rank(", "routing.BuildRoutePlanSnapshot(",
+        ):
+            self.assertEqual(1, source.count(token))
+            for replacement in ("retired.stage", token + "\n" + token):
+                with self.subTest(stage=token, replacement=replacement), self.fixture() as root:
+                    self.write(root, relative, source.replace(token, replacement, 1))
+                    violations = check(root)
+                    self.assertTrue(any(
+                        f"stage count differs for {token}: want 1" in item.detail
+                        for item in violations
+                    ))
+
+    def test_real_core_snapshot_comment_cannot_substitute_for_rank(self) -> None:
+        relative = "internal/appservice/runtime_route_plan_snapshot.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        with self.fixture() as root:
+            self.write(root, relative, source.replace("routing.Rank(", "retired.Rank(", 1) + "\n// routing.Rank(\n")
+            self.assertTrue(any(
+                "stage count differs for routing.Rank(: want 1" in item.detail for item in check(root)
+            ))
+
+    def test_real_resolution_rejects_extra_or_nonterminal_publication(self) -> None:
+        relative = "third_party/mihomo/tunnel/tunnel.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        normal_publish = 'resolution := publishRouteResolution(metadata, proxy.Name(), rule, currentMode, "")'
+        normal_selector = "applyRouteResolutionSelectionWithNativeRulesContext(ctx, metadata, proxy, resolution, helper)"
+        special_selector = "applyRouteResolutionSelection(metadata, proxy, resolution)"
+        self.assertEqual(1, source.count(normal_selector))
+        self.assertEqual(1, source.count(special_selector))
+        mutations = {
+            "extra publish": source.replace(normal_publish, normal_publish + "\n" + normal_publish, 1),
+            # Keep two calls, but move the ordinary publication out of its error/non-null guard.
+            "unguarded terminal": source.replace(
+                "if err == nil && proxy != nil {\n\t\tbindMatchedRuleAuthority(metadata, matchAuthority)\n\t\t" + normal_publish,
+                normal_publish + "\n\tif err == nil && proxy != nil {\n\t\tbindMatchedRuleAuthority(metadata, matchAuthority)",
+                1,
+            ),
+            "after terminal": source.replace(
+                normal_publish,
+                'resolution := newRouteResolution(metadata, proxy.Name(), rule, currentMode, "")',
+                1,
+            ) + "\nfunc wrongOwner() { " + normal_publish + " }\n",
+            "wrong terminal selector": source.replace(
+                normal_selector,
+                special_selector,
+                1,
+            ),
+            "swapped terminal selectors": source.replace(normal_selector, "SWAP_SELECTOR", 1)
+                .replace(special_selector, normal_selector, 1).replace("SWAP_SELECTOR", special_selector, 1),
+            "synthetic original match": source.replace("proxy, rule, err = match(metadata, helper)", "proxy, rule, err = syntheticMatch(metadata, helper)", 1),
+            "early outbound dial": source.replace("clearMatchedRuleAuthority(metadata)", "DialContext(metadata)\n\tclearMatchedRuleAuthority(metadata)", 1),
+        }
+        for name, mutated in mutations.items():
+            self.assertNotEqual(source, mutated, name)
+            if name in ("unguarded terminal", "after terminal", "swapped terminal selectors"):
+                self.assertEqual(2, mutated.count("publishRouteResolution("), name)
+            if name == "swapped terminal selectors":
+                self.assertEqual(1, mutated.count("applyRouteResolutionSelection("))
+                self.assertEqual(1, mutated.count("applyRouteResolutionSelectionWithNativeRulesContext("))
+            with self.subTest(mutation=name), self.fixture() as root:
+                self.write(root, relative, mutated)
+                self.assertTrue(any(
+                    "published only at the two terminal paths" in item.detail for item in check(root)
+                ))
+
+    def test_actual_target_observer_is_only_the_exact_ordinary_terminal_match(self) -> None:
+        relative = "third_party/mihomo/tunnel/tunnel.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        observer = "observeActualTargetMatch(metadata, proxy, rule, resolution)"
+        publish = 'resolution := publishRouteResolution(metadata, proxy.Name(), rule, currentMode, "")'
+        selector = "proxy = applyRouteResolutionSelectionWithNativeRulesContext(ctx, metadata, proxy, resolution, helper)"
+        self.assertEqual(1, source.count(selector))
+        mutations = {
+            "missing observer": source.replace(observer, "retiredObserver(metadata)", 1),
+            "duplicate observer": source.replace(observer, observer + "\n" + observer, 1),
+            "before publication": source.replace("observed = " + observer, "", 1).replace(
+                publish, "observed = " + observer + "\n" + publish, 1,
+            ),
+            "after selector": source.replace("observed = " + observer, "", 1).replace(selector, selector + "\nobserved = " + observer, 1),
+            "special proxy observation": source.replace(
+                "proxy = applyRouteResolutionSelection(metadata, proxy, resolution)",
+                observer + "\nproxy = applyRouteResolutionSelection(metadata, proxy, resolution)", 1,
+            ),
+            "synthetic metadata": source.replace(observer, "observeActualTargetMatch(syntheticMetadata, proxy, rule, resolution)", 1),
+            "synthetic rule": source.replace(observer, "observeActualTargetMatch(metadata, proxy, syntheticRule, resolution)", 1),
+            "asynchronous observation": source.replace(observer, "go " + observer, 1),
+        }
+        for name, mutated in mutations.items():
+            self.assertNotEqual(source, mutated, name)
+            with self.subTest(mutation=name), self.fixture() as root:
+                self.write(root, relative, mutated)
+                self.assertTrue(any(
+                    "published only at the two terminal paths" in item.detail for item in check(root)
+                ))
+
+    def test_real_native_rule_match_cannot_lose_original_helper_or_active_lifetime(self) -> None:
+        relative = "third_party/mihomo/tunnel/route_resolution.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        mutations = {
+            "different helper": source.replace("helper: helper,", "helper: C.RuleMatchHelper{},", 1),
+            "different metadata": source.replace("rule.Match(ctx.metadata, ctx.helper)", "rule.Match(syntheticMetadata, ctx.helper)", 1),
+            "missing real rule match": source.replace("rule.Match(ctx.metadata, ctx.helper)", "syntheticMatch(ctx.metadata, ctx.helper)", 1),
+            "retained active context": source.replace("defer ctx.active.Store(false)", "defer retainContext(ctx)", 1),
+            "missing active fence": source.replace("!ctx.active.Load()", "contextAlwaysCurrent", 2),
+            "missing current authority fence": source.replace("!ruleauthority.IsCurrent(r.AuthoritySource)", "authorityAlwaysCurrent"),
+            "asynchronous selector": source.replace("return applyRouteResolutionSelection(metadata, original, resolution)", "go applyRouteResolutionSelection(metadata, original, resolution)\nreturn original", 1),
+        }
+        for name, mutated in mutations.items():
+            self.assertNotEqual(source, mutated, name)
+            with self.subTest(mutation=name), self.fixture() as root:
+                self.write(root, relative, mutated)
+                self.assertTrue(any(
+                    "synchronous preallocation selector" in item.detail for item in check(root)
+                ))
+
+    def test_duplicate_native_rule_wrapper_or_matcher_owner_is_rejected(self) -> None:
+        definitions = {
+            "applyRouteResolutionSelectionWithNativeRules": "func applyRouteResolutionSelectionWithNativeRules() {}",
+            "MatchNativeRule": "func (r RouteResolution) MatchNativeRule() {}",
+        }
+        for symbol, definition in definitions.items():
+            for relative in (
+                "third_party/mihomo/tunnel/second_resolution.go",
+                "third_party/mihomo/tunnel/route_resolution.go",
+            ):
+                with self.subTest(symbol=symbol, path=relative), self.fixture() as root:
+                    path = root / relative
+                    source = path.read_text(encoding="utf-8") if path.exists() else "package tunnel\n"
+                    self.write(root, relative, source + "\n" + definition + "\n")
+                    self.assertTrue(any(
+                        f"exactly one typed {symbol} owner" in item.detail for item in check(root)
+                    ))
+
+    def test_contextual_wrappers_cannot_replace_parent_metadata_or_validation_lifetime(self) -> None:
+        cases = {
+            "third_party/mihomo/tunnel/tunnel.go": (
+                ("resolveMetadataWithObservedTargetContext(ctx, metadata)",
+                 "resolveMetadataWithObservedTargetContext(context.Background(), metadata)"),
+                ("return resolveMetadataWithObservedTargetContext(context.Background(), metadata)",
+                 "return resolveMetadataWithObservedTargetContext(context.Background(), syntheticMetadata)"),
+                ("applyRouteResolutionSelectionWithNativeRulesContext(ctx, metadata, proxy, resolution, helper)",
+                 "applyRouteResolutionSelectionWithNativeRulesContext(context.Background(), metadata, proxy, resolution, helper)"),
+                ("if err = ctx.Err(); err != nil", "if err = syntheticContextErr(); err != nil"),
+            ),
+            "third_party/mihomo/tunnel/route_resolution.go": (
+                ("return applyRouteResolutionSelectionWithNativeRulesContext(context.Background(), metadata, original, resolution, helper)",
+                 "return applyRouteResolutionSelectionWithNativeRulesContext(context.Background(), syntheticMetadata, original, resolution, helper)"),
+                ("context.WithTimeout(parent, MaxRouteScopedValidationDuration)",
+                 "context.WithTimeout(context.Background(), MaxRouteScopedValidationDuration)"),
+                ("if parent == nil || parent.Err() != nil", "if parent == nil"),
+                ("defer cancelValidation()", "cancelValidation()"),
+                ("validation: validation,", "validation: context.Background(),"),
+            ),
+        }
+        for relative, mutations in cases.items():
+            source = (REPOSITORY / relative).read_text(encoding="utf-8")
+            detail = "published only at the two terminal paths" if relative.endswith("/tunnel.go") else "synchronous preallocation selector"
+            for before, after in mutations:
+                with self.subTest(path=relative, mutation=before), self.fixture() as root:
+                    self.assertEqual(1, source.count(before), before)
+                    mutated = source.replace(before, after, 1)
+                    self.assertNotEqual(source, mutated)
+                    self.write(root, relative, mutated)
+                    self.assertTrue(any(detail in item.detail for item in check(root)))
+
+    def test_context_delegation_cannot_add_a_second_native_or_metadata_owner(self) -> None:
+        for symbol, relative in (
+            ("applyRouteResolutionSelectionWithNativeRulesContext", "third_party/mihomo/tunnel/route_resolution.go"),
+            ("resolveMetadataContext", "third_party/mihomo/tunnel/tunnel.go"),
+            ("resolveMetadataWithObservedTargetContext", "third_party/mihomo/tunnel/tunnel.go"),
+        ):
+            for extra in (relative, "third_party/mihomo/tunnel/second_context.go"):
+                with self.subTest(symbol=symbol, extra=extra), self.fixture() as root:
+                    self.write(root, relative, (REPOSITORY / relative).read_text(encoding="utf-8"))
+                    path = root / extra
+                    source = path.read_text(encoding="utf-8") if path.exists() else "package tunnel\n"
+                    mutated = source + f"\nfunc {symbol}() {{}}\n"
+                    self.assertNotEqual(source, mutated)
+                    self.write(root, extra, mutated)
+                    detail = "exactly one typed" if symbol.startswith("apply") else "published only at the two terminal paths"
+                    self.assertTrue(any(detail in item.detail for item in check(root)))
+
+    def test_second_metadata_owner_or_publication_caller_is_rejected(self) -> None:
+        definitions = (
+            "func resolveMetadata() {}",
+            "func wrongCaller() { publishRouteResolution(metadata, proxy.Name(), rule, currentMode, metadata.SpecialProxy) }",
+        )
+        for definition in definitions:
+            with self.subTest(definition=definition), self.fixture() as root:
+                self.write(root, "third_party/mihomo/tunnel/second_resolution.go", "package tunnel\n" + definition + "\n")
+                self.assertTrue(any(
+                    "published only at the two terminal paths" in item.detail for item in check(root)
+                ))
+
+    def test_observed_owner_retains_exact_wrapper_match_and_private_terminal_capture(self) -> None:
+        relative = "third_party/mihomo/tunnel/tunnel.go"
+        source = (REPOSITORY / relative).read_text(encoding="utf-8")
+        self.assertIn("proxy, rule, _, err = resolveMetadataWithObservedTarget(metadata)", source)
+        focused = lambda root: [item for item in check(root) if item.path.relative_to(root).as_posix() == relative]
+        with self.fixture() as root:
+            self.write(root, relative, source)
+            self.assertEqual([], focused(root))
+        for name, mutated in {
+            "synthetic wrapper metadata": source.replace("resolveMetadataWithObservedTarget(metadata)", "resolveMetadataWithObservedTarget(syntheticMetadata)", 1),
+            "dial in wrapper": source.replace("proxy, rule, _, err = resolveMetadataWithObservedTarget(metadata)", "DialContext(metadata)\nproxy, rule, _, err = resolveMetadataWithObservedTarget(metadata)", 1),
+            "discard private capture": source.replace("observed = observeActualTargetMatch", "observeActualTargetMatch", 1),
+            "duplicate observed owner": source + "\nfunc resolveMetadataWithObservedTarget() {}\n",
+        }.items():
+            self.assertNotEqual(source, mutated, name)
+            with self.subTest(mutation=name), self.fixture() as root:
+                self.write(root, relative, mutated)
+                self.assertTrue(any("published only at the two terminal paths" in item.detail for item in focused(root)))
 
     def test_data_plane_resolution_cannot_claim_constraint_source_or_candidates(self) -> None:
         with self.fixture() as root:
@@ -301,10 +534,7 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             "package appservice\n"
             "func BuildRuntimeRoutePlanSnapshot() {\n"
             "routing.RouteEnforcementEnforce\n"
-            "routing.RouteEnforcementEnforce\n"
             "routing.ResolveRuleConstraint()\n"
-            "routing.ResolveRuleConstraint()\n"
-            "routing.Rank()\n"
             "routing.Rank()\n"
             "routing.BuildRoutePlanSnapshot()\n"
             "}\n",
@@ -333,9 +563,9 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             "routePlan.primary\nroutePlan.secondary\n"
             "probeEnvironment(context)\nprobeGate.tryStartProbe(key, environment)\n"
             "scheduleRoutePlanSnapshotInstall()\n"
-            "core.build(snapshot)\n"
-            "installer.install(built.canonicalPayload, built.expectation)\n"
-            "built.sourceStateVersion != snapshot.stateVersion\n"
+            "core.build(snapshot, artifact)\n"
+            "installer.installForOwner(built.canonicalPayload, built.expectation, ownerEpoch)\n"
+            "!built.sourceStateVersion.covers(snapshot.stateVersion)\nfresh.stateVersion != built.sourceStateVersion\nbuilt.configurationRevision != snapshot.configurationRevision\n"
             "built.planningNetworkContext != plannedNetwork\n"
             "} }\n",
         )
@@ -417,6 +647,19 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             "func SetRouteResolutionObserver() {}\n"
             "func publishRouteResolution() {}\n"
             "func SetRouteResolutionSelector() {}\n"
+            "func (r RouteResolution) MatchNativeRule(rule C.Rule) {\n"
+            "if !ctx.active.Load() || !ruleauthority.IsCurrent(r.AuthoritySource) { return }\n"
+            "if !ctx.inMatch.CompareAndSwap(false, true) { return }\n"
+            "defer ctx.inMatch.Store(false)\n"
+            "matched, adapter = rule.Match(ctx.metadata, ctx.helper)\n"
+            "}\n"
+            "func applyRouteResolutionSelectionWithNativeRules(metadata *C.Metadata, original C.Proxy, resolution RouteResolution, helper C.RuleMatchHelper) C.Proxy {\n"
+            "ctx := &routeNativeRuleContext{resolution: resolution, metadata: metadata, original: original, helper: helper,}\n"
+            "ctx.active.Store(true)\n"
+            "resolution.nativeRuleContext = ctx\n"
+            "defer ctx.active.Store(false)\n"
+            "return applyRouteResolutionSelection(metadata, original, resolution)\n"
+            "}\n"
             "func applyRouteResolutionSelection() {\n"
             "SecondaryAdapter\nFallbackAdapters\n"
             "metadata.NetWork != C.TCP\n"
@@ -427,11 +670,26 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             root,
             "third_party/mihomo/tunnel/tunnel.go",
             "package tunnel\n"
-            "func resolveMetadata() {\n"
-            "publishRouteResolution()\n"
-            "applyRouteResolutionSelection()\n"
-            "publishRouteResolution()\n"
-            "applyRouteResolutionSelection()\n"
+            "func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {\n"
+            "if metadata.SpecialProxy != \"\" {\n"
+            "proxy = proxies[metadata.SpecialProxy]\n"
+            "if err == nil && proxy != nil {\n"
+            "bindMatchedRuleAuthority(metadata, matchAuthority)\n"
+            "resolution := publishRouteResolution(metadata, proxy.Name(), rule, currentMode, metadata.SpecialProxy)\n"
+            "proxy = applyRouteResolutionSelection(metadata, proxy, resolution)\n"
+            "}\nreturn\n}\n"
+            "helper := C.RuleMatchHelper{}\n"
+            "switch currentMode {\n"
+            "case Direct: proxy = proxies[\"DIRECT\"]\n"
+            "case Global: proxy = proxies[\"GLOBAL\"]\n"
+            "default: proxy, rule, err = match(metadata, helper)\n"
+            "}\n"
+            "if err == nil && proxy != nil {\n"
+            "bindMatchedRuleAuthority(metadata, matchAuthority)\n"
+            "resolution := publishRouteResolution(metadata, proxy.Name(), rule, currentMode, \"\")\n"
+            "observeActualTargetMatch(metadata, proxy, rule, resolution)\n"
+            "proxy = applyRouteResolutionSelectionWithNativeRules(metadata, proxy, resolution, helper)\n"
+            "}\nreturn\n"
             "}\n"
             "func handleTCPConn() {\n"
             "dialTCPRoutePlan()\n"

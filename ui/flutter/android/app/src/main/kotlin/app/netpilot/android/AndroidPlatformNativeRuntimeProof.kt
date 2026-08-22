@@ -436,6 +436,10 @@ internal object AndroidPlatformNativeRuntimeProofPolicy {
         if (liveState is AndroidPlatformNativeRuntimeStableLiveState.Unusable) {
             return unknown(live.externalWitnessID, liveState.detail)
         }
+        if (commitFence != null && !commitFence.acceptsObservedOwner(liveState.ownerOrNull())) {
+            return unknown(live.externalWitnessID, "the previous Start has no current owner-free checkpoint")
+                .withCommitFence(commitFence)
+        }
         if (
             liveState is AndroidPlatformNativeRuntimeStableLiveState.ServiceState &&
             receipt.origin == AndroidPlatformNativeRuntimeReceiptOrigin.ServiceDispatch

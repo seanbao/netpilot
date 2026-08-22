@@ -193,6 +193,12 @@ class UiSessionDiagnostics {
     _heartbeatInProgress = false;
   }
 
+  void resetHeartbeatSchedule() {
+    // A suspended UI timer has no expected sample. Preserve real foreground
+    // lag and frame/input totals, but do not measure background time as lag.
+    _nextHeartbeatAt = null;
+  }
+
   UiSessionEndSnapshot sessionEnd({
     required int clientTimeMs,
     required String lifecycle,

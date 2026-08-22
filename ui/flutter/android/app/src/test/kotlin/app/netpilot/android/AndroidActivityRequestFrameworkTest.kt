@@ -1,5 +1,8 @@
 package app.netpilot.android
 
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.content.pm.PackageManager.PERMISSION_DENIED
+import android.content.pm.PackageManager.PERMISSION_GRANTED
 import app.netpilot.contract.v1.ProfileContentDescriptor
 import app.netpilot.contract.v1.ProfileContentLease
 import java.io.ByteArrayInputStream
@@ -221,6 +224,45 @@ class AndroidActivityRequestFrameworkTest {
         )
         assertTrue(framework.permissionRequestCodes.isEmpty())
         fixture.owner.close()
+    }
+
+    @Test
+    fun `interrupted notification permission returns a queryable cancellation and permits retry`() {
+        val fixture = fixture()
+        val framework = FakeFrameworkPort().apply { showNotificationPermissionRationale = false }
+        val activity = fixture.owner.attachActivity(framework)
+        activity.onResume()
+        val requestCode = AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE
+        val first = intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 1)
+        fixture.owner.broker.begin(first)
+        val interrupted = notificationPermissionDecision(emptyArray(), intArrayOf())
+        val cancelled = applied(activity.onRequestPermissionsResult(requestCode, interrupted))
+        assertEquals(AndroidActivityRequestState.Cancelled, cancelled.state)
+        assertEquals(
+            AndroidActivityRequestTerminalOutcome.Cancelled("permission_request_interrupted"),
+            found(fixture.owner.broker.query(first.ref)).terminalOutcome,
+        )
+
+        val retry = intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 2)
+        assertEquals(AndroidActivityRequestState.Pending, accepted(fixture.owner.broker.begin(retry)).state)
+        val granted = notificationPermissionDecision(
+            arrayOf(POST_NOTIFICATIONS),
+            intArrayOf(PERMISSION_GRANTED),
+        )
+        assertTrue(applied(activity.onRequestPermissionsResult(requestCode, granted)).permissionStatus().granted)
+        assertEquals(listOf(requestCode, requestCode), framework.permissionRequestCodes)
+        fixture.owner.close()
+    }
+
+    @Test
+    fun `notification permission reads its corresponding result only`() {
+        val permissions = arrayOf("other.permission", POST_NOTIFICATIONS)
+        assertEquals(
+            false,
+            notificationPermissionDecision(permissions, intArrayOf(PERMISSION_GRANTED, PERMISSION_DENIED)),
+        )
+        assertNull(notificationPermissionDecision(arrayOf("other.permission"), intArrayOf(PERMISSION_GRANTED)))
+        assertNull(notificationPermissionDecision(permissions, intArrayOf(PERMISSION_GRANTED)))
     }
 
     @Test
@@ -1343,7 +1385,10 @@ class AndroidActivityRequestFrameworkTest {
             fixture.owner.close()
         }
 
-        run {
+        listOf(
+            AndroidProfileFileSourceInvalidException("private-provider-detail"),
+            MalformedInputException(1),
+        ).forEach { sourceFailure ->
             val fixture = fixture()
             val activity = fixture.owner.attachActivity(FakeFrameworkPort())
             activity.onResume()
@@ -1364,12 +1409,13 @@ class AndroidActivityRequestFrameworkTest {
             ).submit(
                 claim = claim,
                 reader = AndroidProfileFileDocumentReader {
-                    throw AndroidProfileFileSourceInvalidException("known invalid source")
+                    throw sourceFailure
                 },
             )
 
             val failed = found(fixture.owner.broker.query(request.ref))
             assertEquals("PROFILE_FILE_SOURCE_INVALID", failed.terminalFailure?.code)
+            assertEquals("selected profile file is invalid", failed.terminalFailure?.message)
             assertFalse(requireNotNull(failed.terminalFailure).retryable)
             fixture.owner.close()
         }
@@ -1401,8 +1447,76 @@ class AndroidActivityRequestFrameworkTest {
 
             val failed = found(fixture.owner.broker.query(request.ref))
             assertEquals("PROFILE_FILE_READ_FAILED", failed.terminalFailure?.code)
+            assertEquals("profile file document read failed", failed.terminalFailure?.message)
             assertTrue(requireNotNull(failed.terminalFailure).retryable)
             fixture.owner.close()
+        }
+    }
+
+    @Test
+    fun `OP211 oversized read reports safe terminal transfer failure without upload`() {
+        val fixture = fixture()
+        val activity = fixture.owner.attachActivity(FakeFrameworkPort())
+        activity.onResume()
+        val request = intent(AndroidActivityRequestPayload.PickProfileFile, index = 5)
+        accepted(fixture.owner.broker.begin(request))
+        val claim = (
+            activity.onProfileFileActivityResult(
+                AndroidActivityRequestFrameworkLauncher.PROFILE_FILE_REQUEST_CODE,
+                successful = true,
+                sourceURI = "content://profiles/private-provider-detail",
+            ) as AndroidProfileFileReadClaimResult.Claimed
+            ).claim
+        val directory = stagingDirectory()
+        lateinit var buffer: ByteArray
+        val decoder = AndroidProfileFileDocumentDecoder(
+            stagingDirectory = directory,
+            bufferFactory = { size -> ByteArray(size).also { buffer = it } },
+            nonce = { "5".repeat(32) },
+        )
+        var uploadCalls = 0
+        var cancellations = 0
+        try {
+            val accepted = AndroidProfileFileReadIoCoordinator(
+                broker = fixture.owner.broker,
+                executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+                uploader = AndroidProfileContentUploader {
+                    uploadCalls++
+                    error("oversized source must not upload")
+                },
+                clock = fixture.clock,
+            ).submit(
+                claim = claim,
+                reader = AndroidProfileFileDocumentReader {
+                    decoder.decode(
+                        "private-provider-detail.txt",
+                        ByteArrayInputStream(
+                            ByteArray(AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES + 1) {
+                                'a'.code.toByte()
+                            },
+                        ),
+                    )
+                },
+                cancellation = AndroidProfileFileReadCancellation { cancellations++ },
+            )
+
+            assertTrue(accepted)
+            val failed = found(fixture.owner.broker.query(request.ref))
+            assertEquals(AndroidActivityRequestState.Failed, failed.state)
+            val failure = requireNotNull(failed.terminalFailure)
+            assertEquals("PROFILE_FILE_TOO_LARGE", failure.code)
+            assertEquals("selected profile file exceeds 4194304 byte transfer limit", failure.message)
+            assertFalse(failure.retryable)
+            assertFalse(failure.message.contains("private-provider-detail"))
+            assertNull(failed.terminalOutcome)
+            assertEquals(0, uploadCalls)
+            assertEquals(1, cancellations)
+            assertTrue(buffer.all { it == 0.toByte() })
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+            assertEquals(failure, found(fixture.owner.broker.query(request.ref)).terminalFailure)
+        } finally {
+            fixture.owner.close()
+            directory.delete()
         }
     }
 
@@ -1549,7 +1663,8 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
-    fun `OP211 decoder enforces exact MiB strict UTF8 and zeroes its buffer`() {
+    fun `OP211 decoder enforces exact 4 MiB strict UTF8 and zeroes its buffer`() {
+        assertEquals(4 * 1024 * 1024, AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES)
         val exact = ByteArray(AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES) {
             'a'.code.toByte()
         }
@@ -1578,9 +1693,10 @@ class AndroidActivityRequestFrameworkTest {
             bufferFactory = { size -> ByteArray(size).also { oversizedBuffer = it } },
             nonce = { "2".repeat(32) },
         )
-        assertThrows(IllegalArgumentException::class.java) {
+        val oversizedFailure = assertThrows(AndroidProfileFileTooLargeException::class.java) {
             oversizedDecoder.decode("profile.yaml", ByteArrayInputStream(oversized))
         }
+        assertEquals("selected profile file exceeds 4194304 byte transfer limit", oversizedFailure.message)
         assertTrue(oversizedBuffer.all { byte -> byte == 0.toByte() })
         assertTrue(oversizedDirectory.listFiles().orEmpty().isEmpty())
         oversizedDirectory.delete()
@@ -1617,7 +1733,7 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
-    fun `OP211 metadata policy accepts generic YAML providers and rejects known binary content`() {
+    fun `OP211 metadata policy accepts YAML and JSON backups while rejecting known binary content`() {
         assertTrue(AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(null, null))
         assertTrue(
             AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
@@ -1634,6 +1750,18 @@ class AndroidActivityRequestFrameworkTest {
         assertTrue(
             AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
                 "application/x-yaml",
+                null,
+            ),
+        )
+        assertTrue(
+            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
+                "application/json",
+                "netpilot-backup.json",
+            ),
+        )
+        assertTrue(
+            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
+                " Application/JSON; charset=utf-8 ",
                 null,
             ),
         )
@@ -1659,6 +1787,12 @@ class AndroidActivityRequestFrameworkTest {
             AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
                 "application/octet-stream",
                 "profile.txt",
+            ),
+        )
+        assertFalse(
+            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
+                "application/octet-stream",
+                "backup.json",
             ),
         )
         assertFalse(
@@ -1691,6 +1825,110 @@ class AndroidActivityRequestFrameworkTest {
         )
     }
 
+    @Test
+    fun `late framework result after expired receipt reclamation permits a new exact owner`() {
+        listOf(false, true).forEach { successful ->
+            assertReclaimedCallbackRecovery(successful, attemptEarlyReplacement = false)
+        }
+    }
+
+    @Test
+    fun `reclaimed request retains callback fence until old framework result is consumed`() {
+        assertReclaimedCallbackRecovery(successful = true, attemptEarlyReplacement = true)
+    }
+
+    private fun assertReclaimedCallbackRecovery(successful: Boolean, attemptEarlyReplacement: Boolean) {
+        val exportBytes = "safe fixture".toByteArray()
+        listOf(
+            AndroidActivityRequestPayload.EnsureNotificationPermission,
+            exportPayload(exportBytes),
+            AndroidActivityRequestPayload.PickProfileFile,
+        ).forEach { payload ->
+            val fixture = fixture()
+            val framework = FakeFrameworkPort()
+            val activity = fixture.owner.attachActivity(framework)
+            activity.onResume()
+            try {
+                fun begin(index: Int): AndroidActivityRequestReceipt {
+                    val request = intent(payload, index, fixture.clock.nowUnixMs)
+                    return accepted(if (payload is AndroidActivityRequestPayload.ExportDiagnostics) {
+                        fixture.owner.broker.beginDiagnosticsExport(request, exportChunk(0, exportBytes.copyOf()))
+                    } else fixture.owner.broker.begin(request))
+                }
+                fun launches(): Int = framework.permissionRequestCodes.size +
+                    framework.diagnosticsExportLaunches.size + framework.profileFilePickerRequestCodes.size
+
+                val first = begin(1)
+                assertEquals(AndroidActivityRequestState.Pending, first.state)
+                assertEquals(1, launches())
+                fixture.clock.nowUnixMs = first.ref.expiresUnixMs
+                fixture.schedulePort.run(fixture.schedulePort.lastToken)
+                assertEquals(AndroidActivityRequestState.Expired, found(fixture.owner.broker.query(first.ref)).state)
+                fixture.clock.nowUnixMs += AndroidActivityRequestLimits.EXPIRED_RECEIPT_RETENTION_MS
+                fixture.schedulePort.run(fixture.schedulePort.lastToken)
+                assertEquals(AndroidActivityRequestQueryResult.NotFound, fixture.owner.broker.query(first.ref))
+
+                val early = if (attemptEarlyReplacement) begin(2) else null
+                early?.let { blocked ->
+                    assertEquals(AndroidActivityRequestState.Failed, blocked.state)
+                    assertEquals("ACTIVITY_LAUNCH_FAILED", blocked.terminalFailure?.code)
+                    assertEquals("new request must not steal an outstanding framework callback", 1, launches())
+                }
+
+                val lateRejection = when (payload) {
+                    AndroidActivityRequestPayload.EnsureNotificationPermission -> rejected(
+                        activity.onRequestPermissionsResult(
+                            AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE, successful,
+                        ),
+                    )
+                    is AndroidActivityRequestPayload.ExportDiagnostics -> (
+                        activity.onDiagnosticsExportActivityResult(
+                            AndroidActivityRequestFrameworkLauncher.DIAGNOSTICS_EXPORT_REQUEST_CODE,
+                            successful, if (successful) "content://documents/reclaimed" else null,
+                        ) as AndroidDiagnosticsExportWriteClaimResult.Rejected
+                    ).reason
+                    AndroidActivityRequestPayload.PickProfileFile -> (
+                        activity.onProfileFileActivityResult(
+                            AndroidActivityRequestFrameworkLauncher.PROFILE_FILE_REQUEST_CODE,
+                            successful, if (successful) "content://profiles/reclaimed" else null,
+                        ) as AndroidProfileFileReadClaimResult.Rejected
+                    ).reason
+                    else -> error("unexpected callback fixture")
+                }
+                assertEquals(AndroidActivityRequestCallbackRejection.NoMatchingRequest, lateRejection)
+                early?.let { blocked ->
+                    assertEquals("old result must not settle replacement", blocked, found(fixture.owner.broker.query(blocked.ref)))
+                }
+
+                val replacement = begin(3)
+                assertEquals(AndroidActivityRequestState.Pending, replacement.state)
+                assertEquals(2, launches())
+                val settled = when (payload) {
+                    AndroidActivityRequestPayload.EnsureNotificationPermission -> applied(
+                        activity.onRequestPermissionsResult(
+                            AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE, false,
+                        ),
+                    )
+                    is AndroidActivityRequestPayload.ExportDiagnostics -> (
+                        activity.onDiagnosticsExportActivityResult(
+                            AndroidActivityRequestFrameworkLauncher.DIAGNOSTICS_EXPORT_REQUEST_CODE, false, null,
+                        ) as AndroidDiagnosticsExportWriteClaimResult.Terminalized
+                    ).receipt
+                    AndroidActivityRequestPayload.PickProfileFile -> (
+                        activity.onProfileFileActivityResult(
+                            AndroidActivityRequestFrameworkLauncher.PROFILE_FILE_REQUEST_CODE, false, null,
+                        ) as AndroidProfileFileReadClaimResult.Terminalized
+                    ).receipt
+                    else -> error("unexpected callback fixture")
+                }
+                assertEquals(replacement.ref, settled.ref)
+                assertTrue(settled.state in setOf(AndroidActivityRequestState.Completed, AndroidActivityRequestState.Cancelled))
+            } finally {
+                fixture.owner.close()
+            }
+        }
+    }
+
     private fun fixture(): Fixture {
         val clock = FakeClock(NOW)
         val schedulePort = FakeSchedulePort()
@@ -1720,14 +1958,15 @@ class AndroidActivityRequestFrameworkTest {
     private fun intent(
         payload: AndroidActivityRequestPayload,
         index: Int,
+        createdUnixMs: Long = NOW,
     ): AndroidActivityRequestIntent {
-        val expiresUnixMs = NOW + 60_000
+        val expiresUnixMs = createdUnixMs + 60_000
         val nonce = index.toString(16).padStart(32, '0')
         val ref = AndroidActivityRequestRef(
-            logicalID = "a1:${payload.operation.number}:$NOW:$expiresUnixMs:$nonce",
+            logicalID = "a1:${payload.operation.number}:$createdUnixMs:$expiresUnixMs:$nonce",
             operation = payload.operation,
             payloadFingerprint = AndroidActivityRequestPayloadCanonicalizer.fingerprint(payload),
-            createdUnixMs = NOW,
+            createdUnixMs = createdUnixMs,
             expiresUnixMs = expiresUnixMs,
         )
         return AndroidActivityRequestIntent(ref, payload)

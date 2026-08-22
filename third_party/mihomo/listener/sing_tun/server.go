@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/iface"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -40,11 +42,14 @@ var InterfaceName = "Meta"
 var EnforceBindInterface = false
 
 type Listener struct {
-	closed  bool
-	options LC.Tun
-	handler *ListenerHandler
-	tunName string
-	addrStr string
+	closed      atomic.Bool
+	closeOnce   sync.Once
+	closeErr    error
+	startupGate *StartupDispatchGate
+	options     LC.Tun
+	handler     *ListenerHandler
+	tunName     string
+	addrStr     string
 
 	tunIf    tun.Tun
 	tunStack tun.Stack
@@ -73,6 +78,7 @@ type ListenerHandler struct {
 	Inet4Address          []netip.Prefix
 	Inet6Address          []netip.Prefix
 	DisableICMPForwarding bool
+	startupGate           *StartupDispatchGate
 }
 
 var emptyAddressSet = []*netipx.IPSet{{}}
@@ -134,6 +140,17 @@ func checkTunName(tunName string) (ok bool) {
 }
 
 func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Listener, err error) {
+	return NewWithStartupGate(options, tunnel, nil, nil, additions...)
+}
+
+// NewWithStartupGate constructs real resources before the synchronous hook.
+// It never releases gate: the external startup owner does so after unlocking.
+func NewWithStartupGate(options LC.Tun, tunnel C.Tunnel, gate *StartupDispatchGate, beforeStart func(*Listener) error, additions ...inbound.Addition) (l *Listener, err error) {
+	defer func() {
+		if err != nil {
+			gate.Abort()
+		}
+	}()
 	if len(additions) == 0 {
 		additions = []inbound.Addition{
 			inbound.WithInName("DEFAULT-TUN"),
@@ -316,12 +333,13 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		Inet4Address:          options.Inet4Address,
 		Inet6Address:          options.Inet6Address,
 		DisableICMPForwarding: options.DisableICMPForwarding,
+		startupGate:           gate,
 	}
 	l = &Listener{
-		closed:  false,
-		options: options,
-		handler: handler,
-		tunName: tunName,
+		options:     options,
+		handler:     handler,
+		tunName:     tunName,
+		startupGate: gate,
 	}
 	defer func() {
 		if err != nil {
@@ -505,11 +523,10 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		return
 	}
 
-	err = tunStack.Start()
+	err = l.startConstructedStack(tunStack, beforeStart)
 	if err != nil {
 		return
 	}
-	l.tunStack = tunStack
 
 	if l.autoRedirect != nil {
 		if len(l.options.RouteAddressSet) > 0 && len(l.routeAddressSet) == 0 {
@@ -548,14 +565,17 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 
 func (l *Listener) ruleUpdateCallback(ruleProvider P.RuleProvider) {
 	name := ruleProvider.Name()
-	if slices.Contains(l.options.RouteAddressSet, name) {
-		l.updateRule(ruleProvider, false, true)
+	exclude := slices.Contains(l.options.RouteExcludeAddressSet, name)
+	include := slices.Contains(l.options.RouteAddressSet, name)
+	if !include && !exclude {
 		return
 	}
-	if slices.Contains(l.options.RouteExcludeAddressSet, name) {
-		l.updateRule(ruleProvider, true, true)
-		return
-	}
+	owner := ruleauthority.ProviderOwnerOf(ruleProvider)
+	owner.WithPublished(ruleauthority.Rules, func() {
+		if !l.closed.Load() {
+			l.updateRule(ruleProvider, !include && exclude, true)
+		}
+	})
 }
 
 type toIpCidr interface {
@@ -565,6 +585,9 @@ type toIpCidr interface {
 func (l *Listener) updateRule(ruleProvider P.RuleProvider, exclude bool, update bool) {
 	l.ruleUpdateMutex.Lock()
 	defer l.ruleUpdateMutex.Unlock()
+	if l.closed.Load() {
+		return
+	}
 	name := ruleProvider.Name()
 	switch rp := ruleProvider.Strategy().(type) {
 	case toIpCidr:
@@ -665,8 +688,28 @@ func parseRange[T constraints.Integer](uidRanges []ranges.Range[T], rangeList []
 	return uidRanges, nil
 }
 
+// AbortStartupDispatch is the exact listener's retirement signal. It closes
+// no resources, so the owner can linearize Stop before source/state cleanup.
+func (l *Listener) AbortStartupDispatch() {
+	l.startupGate.Abort()
+}
+
 func (l *Listener) Close() error {
-	l.closed = true
+	l.AbortStartupDispatch()
+	if l.startupGate == nil {
+		return l.closeResources() // Preserve the generic listener's close behavior.
+	}
+	l.closeOnce.Do(func() { l.closeErr = l.closeResources() })
+	return l.closeErr
+}
+
+func (l *Listener) closeResources() error {
+	// Drain an already admitted route effect, then reject all later effects
+	// before closing the exact platform resources. Never hold this mutex while
+	// waiting for callback registration/stack shutdown.
+	l.ruleUpdateMutex.Lock()
+	l.closed.Store(true)
+	l.ruleUpdateMutex.Unlock()
 	resolver.RemoveSystemDnsBlacklist(l.dnsServerIp...)
 	if l.autoRedirectOutputMark != 0 {
 		dialer.DefaultRoutingMark.CompareAndSwap(l.autoRedirectOutputMark, 0)

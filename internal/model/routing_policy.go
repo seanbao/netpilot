@@ -1,5 +1,16 @@
 package model
 
+// MaxRuntimePolicyPaths bounds one ranking policy, independently of how many
+// outlets the source YAML or the user-facing catalogue contains.
+const MaxRuntimePolicyPaths = 256
+
+// DefaultPolicyPaths takes a bounded window of the ordered outlet catalogue.
+// Explicit selections are validated separately and may name any catalogue item.
+func DefaultPolicyPaths(available []PathRef) []PathRef {
+	n := min(len(available), MaxRuntimePolicyPaths)
+	return available[:n:n]
+}
+
 type RoutingPolicyMode string
 
 const (

@@ -85,11 +85,16 @@ func storedMetricSamplesForTest(
 			stored[index].ID = fmt.Sprintf("test-state-metric-%d", index+1)
 		}
 		stored[index].ProfileID = profileID
-		stored[index].Provenance = runtimeEvidenceProvenanceForVersionTest(
-			profileID,
-			version,
-			model.RuntimeEvidenceProducerAutomaticProbe,
-		)
+		if stored[index].Provenance == nil {
+			// The default models a real user-requested endpoint diagnostic. It has
+			// no all-target learning authority. Tests of historical cache state or
+			// low-level ranking must seed that state or call the reducer directly.
+			stored[index].Provenance = runtimeEvidenceProvenanceForVersionTest(
+				profileID,
+				version,
+				model.RuntimeEvidenceProducerManualProbe,
+			)
+		}
 	}
 	return stored
 }
@@ -159,10 +164,13 @@ func withMetricReportProvenanceForTest(
 ) model.ReportMetricSampleRequest {
 	req.ProfileID = runtimeEvidenceProfileIDForTest(svc, req.ProfileID)
 	if req.Provenance == nil {
+		// The default is a real user-requested endpoint diagnostic, not a
+		// global-health producer. Both ManualProbe and AutomaticProbe receipts
+		// remain queryable but cannot manufacture a learned cache.
 		req.Provenance = runtimeEvidenceProvenanceForAppserviceTest(
 			svc,
 			req.ProfileID,
-			model.RuntimeEvidenceProducerAutomaticProbe,
+			model.RuntimeEvidenceProducerManualProbe,
 		)
 	}
 	for index := range req.Samples {

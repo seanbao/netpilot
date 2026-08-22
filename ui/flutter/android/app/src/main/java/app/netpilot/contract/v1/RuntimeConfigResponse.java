@@ -19,6 +19,8 @@ public  final class RuntimeConfigResponse extends
     observations_ = emptyProtobufList();
     metricSamples_ = emptyProtobufList();
     changeHistory_ = emptyProtobufList();
+    configurationRevision_ = "";
+    profileContentSha256_ = "";
   }
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
   private java.lang.String profileId_;
@@ -936,6 +938,140 @@ public  final class RuntimeConfigResponse extends
    * <code>.netpilot.v1.AdaptiveRoutingMigrationPreview adaptive_routing_migration = 15;</code>
    */
   private void clearAdaptiveRoutingMigration() {  adaptiveRoutingMigration_ = null;
+    
+  }
+
+  public static final int CONFIGURATION_REVISION_FIELD_NUMBER = 16;
+  private java.lang.String configurationRevision_;
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The configurationRevision.
+   */
+  @java.lang.Override
+  public java.lang.String getConfigurationRevision() {
+    return configurationRevision_;
+  }
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @return The bytes for configurationRevision.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getConfigurationRevisionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(configurationRevision_);
+  }
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @param value The configurationRevision to set.
+   */
+  private void setConfigurationRevision(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    configurationRevision_ = value;
+  }
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   */
+  private void clearConfigurationRevision() {
+    
+    configurationRevision_ = getDefaultInstance().getConfigurationRevision();
+  }
+  /**
+   * <pre>
+   * Opaque desired-configuration digest; independent of telemetry generation.
+   * </pre>
+   *
+   * <code>string configuration_revision = 16;</code>
+   * @param value The bytes for configurationRevision to set.
+   */
+  private void setConfigurationRevisionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    configurationRevision_ = value.toStringUtf8();
+    
+  }
+
+  public static final int PROFILE_CONTENT_SHA256_FIELD_NUMBER = 17;
+  private java.lang.String profileContentSha256_;
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @return The profileContentSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getProfileContentSha256() {
+    return profileContentSha256_;
+  }
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @return The bytes for profileContentSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileContentSha256Bytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profileContentSha256_);
+  }
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @param value The profileContentSha256 to set.
+   */
+  private void setProfileContentSha256(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    profileContentSha256_ = value;
+  }
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   */
+  private void clearProfileContentSha256() {
+    
+    profileContentSha256_ = getDefaultInstance().getProfileContentSha256();
+  }
+  /**
+   * <pre>
+   * Source Profile identity from the same frozen Core read; not compiled YAML.
+   * </pre>
+   *
+   * <code>string profile_content_sha256 = 17;</code>
+   * @param value The bytes for profileContentSha256 to set.
+   */
+  private void setProfileContentSha256Bytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profileContentSha256_ = value.toStringUtf8();
     
   }
 
@@ -2014,6 +2150,144 @@ public  final class RuntimeConfigResponse extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Opaque desired-configuration digest; independent of telemetry generation.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return The configurationRevision.
+     */
+    @java.lang.Override
+    public java.lang.String getConfigurationRevision() {
+      return instance.getConfigurationRevision();
+    }
+    /**
+     * <pre>
+     * Opaque desired-configuration digest; independent of telemetry generation.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return The bytes for configurationRevision.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getConfigurationRevisionBytes() {
+      return instance.getConfigurationRevisionBytes();
+    }
+    /**
+     * <pre>
+     * Opaque desired-configuration digest; independent of telemetry generation.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @param value The configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevision(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setConfigurationRevision(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Opaque desired-configuration digest; independent of telemetry generation.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearConfigurationRevision() {
+      copyOnWrite();
+      instance.clearConfigurationRevision();
+      return this;
+    }
+    /**
+     * <pre>
+     * Opaque desired-configuration digest; independent of telemetry generation.
+     * </pre>
+     *
+     * <code>string configuration_revision = 16;</code>
+     * @param value The bytes for configurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConfigurationRevisionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setConfigurationRevisionBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Source Profile identity from the same frozen Core read; not compiled YAML.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 17;</code>
+     * @return The profileContentSha256.
+     */
+    @java.lang.Override
+    public java.lang.String getProfileContentSha256() {
+      return instance.getProfileContentSha256();
+    }
+    /**
+     * <pre>
+     * Source Profile identity from the same frozen Core read; not compiled YAML.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 17;</code>
+     * @return The bytes for profileContentSha256.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileContentSha256Bytes() {
+      return instance.getProfileContentSha256Bytes();
+    }
+    /**
+     * <pre>
+     * Source Profile identity from the same frozen Core read; not compiled YAML.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 17;</code>
+     * @param value The profileContentSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileContentSha256(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfileContentSha256(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Source Profile identity from the same frozen Core read; not compiled YAML.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 17;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfileContentSha256() {
+      copyOnWrite();
+      instance.clearProfileContentSha256();
+      return this;
+    }
+    /**
+     * <pre>
+     * Source Profile identity from the same frozen Core read; not compiled YAML.
+     * </pre>
+     *
+     * <code>string profile_content_sha256 = 17;</code>
+     * @param value The bytes for profileContentSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileContentSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileContentSha256Bytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeConfigResponse)
   }
   @java.lang.Override
@@ -2051,11 +2325,13 @@ public  final class RuntimeConfigResponse extends
             "routingPolicy_",
             "adaptiveRoutingPolicy_",
             "adaptiveRoutingMigration_",
+            "configurationRevision_",
+            "profileContentSha256_",
           };
           java.lang.String info =
-              "\u0000\u000f\u0000\u0000\u0001\u000f\u000f\u0000\u0006\u0000\u0001\u0208\u0002\t" +
+              "\u0000\u0011\u0000\u0000\u0001\u0011\u0011\u0000\u0006\u0000\u0001\u0208\u0002\t" +
               "\u0003\u001b\u0004\u001b\u0005\u001b\u0006\u001b\u0007\u000b\b\u001b\t\u000b\n\u001b" +
-              "\u000b\t\f\u000b\r\t\u000e\t\u000f\t";
+              "\u000b\t\f\u000b\r\t\u000e\t\u000f\t\u0010\u0208\u0011\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

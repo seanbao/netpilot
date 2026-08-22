@@ -111,7 +111,12 @@ internal class AndroidRepositoryControlV1HostSnapshotProvider(
                     .setGeneration(preferences.generation)
                     .setQuickSettingsHintAcknowledged(
                         preferences.quickSettingsHintAcknowledged,
-                    ),
+                    )
+                    .apply {
+                        if (preferences.profileIntroductionSha256.isNotEmpty()) {
+                            setProfileIntroductionSha256(preferences.profileIntroductionSha256)
+                        }
+                    },
             )
             .setTunnelLifecycle(lifecycle)
             .addAllNonterminalPublicCommands(commands.map(ProjectedCommand::receipt))

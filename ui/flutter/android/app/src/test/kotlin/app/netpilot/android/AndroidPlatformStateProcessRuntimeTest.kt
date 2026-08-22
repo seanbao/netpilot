@@ -1,5 +1,8 @@
 package app.netpilot.android
 
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -12,9 +15,177 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class AndroidPlatformStateProcessRuntimeTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun `normal process graph repairs only retained completed Stop recovery metadata without work`() {
+        val active = activeAuthority(coreGeneration = 8)
+        val target = requireNotNull(active.tunnelSession).let {
+            AndroidTunnelSessionCursor(it.ref, it.revision, it.updatedAt)
+        }
+        val ref = AndroidHostCommandRef(
+            logicalID = "m1:${NOW - 1_000}:${NOW + 60_000}:${"e".repeat(32)}",
+            operation = AndroidHostCommandOperation.StopTunnel,
+            payloadFingerprint = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            createdUnixMs = NOW - 1_000,
+            expiresUnixMs = NOW + 60_000,
+        )
+        val command = AndroidHostCommandRecord(
+            ref, "{}", AndroidHostCommandPhase.Preparing, AndroidHostCommandState.Running,
+            ref.createdUnixMs, ref.createdUnixMs, null, target,
+        )
+        val effectID = AndroidPlatformHostCommandIdentityPolicy.effectID(ref, 1)
+        val reserved = (AndroidPlatformStopAuthorityTransitionPolicy.reserveActiveStop(
+            active, command, effectID,
+            AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(ref, target, NOW), NOW,
+        ) as AndroidPlatformStateAuthorityTransition.Commit).transaction.authority
+        val claimed = AndroidHostDurableAggregatePolicy.claimEffect(
+            reserved.host, effectID, "process-stop-worker", NOW + 1_000, NOW + 1,
+        )
+        val claim = requireNotNull(claimed.claim)
+        val completed = (AndroidPlatformStopAuthorityTransitionPolicy.completeNativeStopSuccess(
+            reserved.copy(host = claimed.next),
+            AndroidHostCommandEffectProof(
+                proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(claim, AndroidHostCommandEffectProofOutcome.Succeeded),
+                claim = claim,
+                outcome = AndroidHostCommandEffectProofOutcome.Succeeded,
+                observedUnixMs = NOW + 2,
+                cleanupTarget = claim.cleanupTarget,
+                externalWitnessID = "test:completed-native-stop",
+            ),
+            reserved.host.commands.getValue(ref.logicalID), NOW + 3,
+        ) as AndroidPlatformStateAuthorityTransition.Commit).transaction.authority
+        val legacy = completed.copy(tunnelSession = requireNotNull(completed.tunnelSession).copy(
+            runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                requireNotNull(active.tunnelSession?.configCoreStateVersion),
+                active.tunnelSession?.configCoreStateVersion,
+                "old apply error", recoveryRequired = true,
+            ),
+        ))
+        val fixture = Fixture(authority = legacy)
+        val composition = fixture.runtime().acquire("activity")
+        val repaired = composition.repository.snapshotAuthority()
+        assertFalse(requireNotNull(repaired.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals("old apply error", repaired.tunnelSession?.runtimeApply?.error)
+        assertEquals(legacy.host.version.generation + 1, repaired.host.version.generation)
+        assertEquals(legacy.host.commands, repaired.host.commands)
+        assertEquals(legacy.host.effectHistories, repaired.host.effectHistories)
+        assertEquals(legacy.preferences, repaired.preferences)
+        assertTrue(composition.processStartScan.readyTickets.isEmpty())
+        assertEquals(repaired, fixture.stores.single().current)
+    }
+
+    @Test
+    fun `blocked storage prevents every Host factory and same root recovery publishes once`() {
+        val parent = temporary.newFolder("host-storage")
+        val root = File(parent, "no_backup").apply { writeText("retained storage blocker") }
+        var preparations = 0
+        val bootstrap = AndroidApplicationStorageBootstrap {
+            preparations++
+            AndroidEngineFamilyMigration.migrate(it)
+        }
+        val fixture = Fixture()
+        val runtime = fixture.runtime(prepareStorage = { bootstrap.ensureReady(root) })
+
+        assertFalse(bootstrap.prepareForApplication(root))
+        assertThrows(AndroidApplicationStorageUnavailableException::class.java) {
+            runtime.acquire("activity")
+        }
+        assertNull(runtime.acquiredOrNull())
+        assertEquals(0, fixture.storeFactoryCalls.get())
+        assertEquals(0, fixture.asyncFactoryCalls.get())
+        assertEquals(0, fixture.handlerFactoryCalls.get())
+        assertTrue(fixture.stores.isEmpty())
+        assertTrue(fixture.asyncHandles.isEmpty())
+        assertEquals("retained storage blocker", root.readText())
+
+        assertTrue(root.delete())
+        try {
+            val recovered = runtime.acquire("service")
+            assertSame(recovered, runtime.acquiredOrNull())
+            assertSame(recovered, runtime.acquire("activity-retry"))
+            assertEquals(3, preparations)
+            assertEquals(1, fixture.storeFactoryCalls.get())
+            assertEquals(1, fixture.asyncFactoryCalls.get())
+            assertEquals(1, fixture.handlerFactoryCalls.get())
+            assertEquals(
+                AndroidEngineRuntimeMigrationIdentity.markerContent,
+                File(root, ANDROID_ENGINE_RUNTIME_MARKER).readText(),
+            )
+        } finally {
+            runtime.closeForTests()
+        }
+    }
+
+    @Test
+    fun `Host capability upgrade preserves Applying authority but refuses old executable bytes`() {
+        val scenario = claimedNativeStart()
+        var prepares = 0
+        val fixture = Fixture(
+            authority = scenario.claimedAuthority,
+            coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort {
+                prepares += 1
+                AndroidCoreExecutableArtifactSnapshot(
+                    it.profileID, it.descriptor.sourceStateVersion,
+                    "f".repeat(64), it.descriptor.smartRouting,
+                )
+            },
+        )
+        val composition = fixture.runtime().acquire("service")
+        val originalLineage = composition.repository.snapshotAuthority().hostStateVersion.lineage
+        var nativeCalls = 0
+        val result = composition.nativeServiceCommandExecutor(
+            nativeEffectPort = AndroidPlatformNativeEffectPort {
+                nativeCalls += 1
+                error("incompatible persisted artifact must never reach native execution")
+            },
+            timeSource = AndroidPlatformNativeTimeSource { NOW },
+        ).execute(AndroidPlatformNativeServiceDispatchTicketPolicy.issue(scenario.claim))
+
+        assertTrue(result is AndroidPlatformNativeServiceCommandResult.RetryableRejected)
+        assertEquals(1, prepares)
+        assertEquals(0, nativeCalls)
+        assertEquals(originalLineage, composition.repository.snapshotAuthority().hostStateVersion.lineage)
+        assertTrue(composition.repository.snapshotAuthority().host.commands.isNotEmpty())
+    }
+
+    @Test
+    fun `Applying recovery uses real compiler port before native even when process scanner skips it`() {
+        val scenario = claimedNativeStart()
+        var prepares = 0
+        val fixture = Fixture(
+            authority = scenario.claimedAuthority,
+            coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort {
+                prepares += 1
+                assertEquals(scenario.desired, it)
+                AndroidCoreExecutableArtifactSnapshot(
+                    it.profileID, it.descriptor.sourceStateVersion,
+                    it.descriptor.sha256, it.descriptor.smartRouting,
+                )
+            },
+        )
+        val composition = fixture.runtime().acquire("service")
+        assertEquals(0, prepares) // Active+Stable-only process scanner cannot cover Applying.
+        var nativeCalls = 0
+        val result = composition.nativeServiceCommandExecutor(
+            nativeEffectPort = AndroidPlatformNativeEffectPort {
+                assertEquals(1, prepares)
+                nativeCalls += 1
+                AndroidPlatformNativeEffectOutcome.Succeeded("native:after-real-core-reissue")
+            },
+            timeSource = AndroidPlatformNativeTimeSource { NOW },
+        ).execute(AndroidPlatformNativeServiceDispatchTicketPolicy.issue(scenario.claim))
+
+        assertTrue(result is AndroidPlatformNativeServiceCommandResult.Committed)
+        assertEquals(1, prepares)
+        assertEquals(1, nativeCalls)
+    }
+
     @Test
     fun `Core expiry is reconciled before artifact comparison without scheduling Reload`() {
         val events = mutableListOf<String>()
@@ -868,7 +1039,9 @@ class AndroidPlatformStateProcessRuntimeTest {
         val suppliedTopologies =
             mutableListOf<AndroidPlatformNativeRuntimeTopologyObservationPort>()
 
-        fun runtime(): AndroidPlatformStateProcessRuntime<String> {
+        fun runtime(
+            prepareStorage: (String) -> Unit = {},
+        ): AndroidPlatformStateProcessRuntime<String> {
             val builder = AndroidPlatformStateProcessCompositionBuilder<String>(
                 storeFactory = AndroidPlatformStateProcessStoreFactory { _ ->
                     val attempt = storeFactoryCalls.incrementAndGet()
@@ -960,7 +1133,10 @@ class AndroidPlatformStateProcessRuntimeTest {
                 processStartCoreArtifactSnapshot = coreArtifactSnapshot,
                 decisionCacheExpiryCore = decisionCacheExpiryCore,
             )
-            return AndroidPlatformStateProcessRuntime(builder::build)
+            return AndroidPlatformStateProcessRuntime(
+                prepareStorage = prepareStorage,
+                compositionFactory = builder::build,
+            )
         }
     }
 
@@ -1383,6 +1559,7 @@ class AndroidPlatformStateProcessRuntimeTest {
         ): NativeStartScenario {
             val coreVersion = AndroidCoreStateVersion("s1:${"9".repeat(32)}", 1)
             val config = "{}"
+            val canonicalPayload = "{}" // Retained legacy Start intent; no field5 expectation.
             val cursor = AndroidTunnelSessionCursor(
                 ref = AndroidTunnelSessionRef("a".repeat(64), 1),
                 revision = 1,
@@ -1405,13 +1582,15 @@ class AndroidPlatformStateProcessRuntimeTest {
             val commandRef = AndroidHostCommandRef(
                 logicalID = "m1:${NOW - 1_000}:${NOW + 60_000}:${"b".repeat(32)}",
                 operation = AndroidHostCommandOperation.StartTunnel,
-                payloadFingerprint = "sha256:${"c".repeat(64)}",
+                payloadFingerprint = "sha256:" + MessageDigest.getInstance("SHA-256")
+                    .digest(canonicalPayload.toByteArray(StandardCharsets.UTF_8))
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) },
                 createdUnixMs = NOW - 1_000,
                 expiresUnixMs = NOW + 60_000,
             )
             val command = AndroidHostCommandRecord(
                 ref = commandRef,
-                canonicalPayload = "{}",
+                canonicalPayload = canonicalPayload,
                 phase = AndroidHostCommandPhase.Dispatched,
                 state = AndroidHostCommandState.Running,
                 createdUnixMs = commandRef.createdUnixMs,

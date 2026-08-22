@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
 )
@@ -21,7 +22,44 @@ const (
 	// Schema 12 retired the writable JSON snapshot. The business projection,
 	// mutation receipts, runtime history, and StateVersion share one SQLite
 	// transaction while immutable profile bodies remain content-addressed blobs.
-	coreStateSQLiteStorageSchema     = 13
+	// Schema 14 adds optional profile history/subscription metadata and app VPN
+	// scopes. Existing schema-13 rows retain their exact payload and lineage.
+	previousCoreStateSQLiteStorageSchema   = 13
+	previousTargetStateSQLiteStorageSchema = 14
+	// Schema 15 adds typed, bounded target evidence; legacy caches stay diagnostics.
+	previousDNSStateSQLiteStorageSchema = 15
+	// Schema 16 adds isolated bounded DNS facts and telemetry-loss snapshots.
+	previousTemporaryTargetStateSQLiteStorageSchema = 16
+	// Schema 17 separates bounded temporary target directives from learning and
+	// imported configuration. Older payloads remain byte-identical on migration.
+	previousPersistentRepairStateSQLiteStorageSchema = 17
+	// Schema 18 separates persistent exact/expanded repair directives from temporary routes.
+	previousProfileRepairInputSQLiteStorageSchema = 18
+	// Schema 19 adds non-executable restored repair inputs to the profile.
+	previousTransferDecisionSQLiteStorageSchema = 19
+	// Schema 20 adds compact scoped transfer samples and finite trial issuance.
+	previousTransferControlSQLiteStorageSchema = 20
+	// Schema 21 adds profile-owned target transfer preferences, independent of learning.
+	// The table layout and existing payload bytes remain unchanged on migration.
+	previousTransferReviewSQLiteStorageSchema = 21
+	// Schema 22 retains bounded passive rate reviews and sticky preference retirement.
+	previousTransferPathSQLiteStorageSchema = 22
+	// Schema 23 persists native retirement of an actual transfer path.
+	previousTransferRelearningSQLiteStorageSchema = 23
+	// Schema 24 retains the expired-cohort boundary for fresh-only relearning.
+	previousTransferContinuationSQLiteStorageSchema = 24
+	// Schema 25 retains repeated passive review cohorts.
+	previousTransferTrialStopSQLiteStorageSchema = 25
+	// Schema 26 retains a spent progress budget without replaying trial authority.
+	previousTransferCohortInvalidationSQLiteStorageSchema = 26
+	// Schema 27 retains same-stream contrary progress without rewriting a cohort.
+	previousEnhancementGrantSQLiteStorageSchema = 27
+	// Schema28 adds independent desired-grant metadata. Old implicit policies
+	// remain intact and pending review; no native capability is persisted.
+	previousScopedTargetCacheSQLiteStorageSchema = 28
+	// Schema29 retains inert bounded raw scoped evidence/clear barriers. No
+	// native lease, private confirmation anchor or authenticated RAM flag is stored.
+	coreStateSQLiteStorageSchema     = 29
 	maxCoreBusinessStatePayloadBytes = maxStateSnapshotBytes - defaultMutationJournalBytes
 	maxSQLiteIntegerGeneration       = uint64(1<<63 - 1)
 )
@@ -54,6 +92,7 @@ func coreStateTransactionMayHaveCommitted(err error) bool {
 
 type sqliteCoreStateStore struct {
 	history *sqliteRuntimeHistoryStore
+	gcClock func() time.Time // Private test clock; production witnesses use the transaction wall clock.
 }
 
 type coreStateDatabaseMetadata struct {
@@ -134,6 +173,7 @@ func (store *sqliteCoreStateStore) Initialize(
 	if err := materializeRoutingPolicyState(state); err != nil {
 		return err
 	}
+	materializeEnhancementGrantState(state)
 	if err := validateCoreStateCandidate(state, version, coreProfileContentHydrated, true); err != nil {
 		return err
 	}
@@ -225,8 +265,8 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 	).Scan(&payload); err != nil {
 		return coreStateLoadResult{}, fmt.Errorf("core state: read business projection: %w", err)
 	}
-	if metadata.stateSchema == legacyCoreStateSQLiteStorageSchema {
-		payload, err = migrateCoreStateSchema12Transaction(tx, metadata, payload)
+	if metadata.stateSchema != coreStateSQLiteStorageSchema {
+		payload, err = migrateCoreStateEnhancementTransaction(tx, metadata, payload)
 		if err != nil {
 			return coreStateLoadResult{}, err
 		}
@@ -545,8 +585,12 @@ func (store *sqliteCoreStateStore) Commit(
 	if err := requireNoRuntimeHistoryPending(tx); err != nil {
 		return err
 	}
+	var gcDeletions []coreMutationGCDeletion
 	if businessChanged {
-		if err := replaceCoreRecoveryCheckpoint(tx, before, expectedVersion); err != nil {
+		if err := captureCoreMutationGCHistory(tx, &gcDeletions); err != nil {
+			return err
+		}
+		if err := replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions)); err != nil {
 			return err
 		}
 		result, err := tx.Exec(
@@ -566,6 +610,7 @@ func (store *sqliteCoreStateStore) Commit(
 			before.MutationJournal,
 			after.MutationJournal,
 			targetVersion.Generation,
+			&gcDeletions,
 		); err != nil {
 			return err
 		}
@@ -580,6 +625,9 @@ func (store *sqliteCoreStateStore) Commit(
 		return err
 	}
 	if err := clearRuntimeHistoryPending(tx); err != nil {
+		return err
+	}
+	if err := writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -611,6 +659,9 @@ func validateCoreStateCandidate(
 	if err := materializeRoutingPolicyState(state); err != nil {
 		return err
 	}
+	if err := validateEnhancementGrantBindings(state, version.Lineage); err != nil {
+		return err
+	}
 	if err := validateSQLiteVersion("state", version); err != nil {
 		return err
 	}
@@ -618,6 +669,27 @@ func validateCoreStateCandidate(
 		return err
 	}
 	if err := validateRoutingPolicyState(state, version); err != nil {
+		return err
+	}
+	if err := validateRuntimeDNSEvidenceState(state); err != nil {
+		return err
+	}
+	if err := validateRuntimeTargetLearningState(state); err != nil {
+		return err
+	}
+	if err := validateRuntimeEnhancementTargetCacheState(state); err != nil {
+		return err
+	}
+	if err := validateTargetTransferControls(state); err != nil {
+		return err
+	}
+	if err := validateRuntimePersistentRepairs(state); err != nil {
+		return err
+	}
+	if err := validateRuntimeTemporaryTargetRoutes(state); err != nil {
+		return err
+	}
+	if err := validateAppVpnScopeState(state); err != nil {
 		return err
 	}
 	if state.MutationJournalGeneration == 0 ||
@@ -645,6 +717,9 @@ func validateCoreStateCandidate(
 		}
 	case coreProfileContentReferencesOnly:
 		if err := validateProfileContentReferenceMetadataState(state); err != nil {
+			return err
+		}
+		if err := validateProfileLifecycleState(state, false); err != nil {
 			return err
 		}
 	default:
@@ -723,6 +798,22 @@ func validateCoreStateMetadata(metadata coreStateDatabaseMetadata) error {
 
 func validateCoreStateMetadataForLoad(metadata coreStateDatabaseMetadata) error {
 	if metadata.stateSchema != legacyCoreStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousCoreStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousTargetStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousDNSStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousTemporaryTargetStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousPersistentRepairStateSQLiteStorageSchema &&
+		metadata.stateSchema != previousProfileRepairInputSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferDecisionSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferControlSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferReviewSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferPathSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferRelearningSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferContinuationSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferTrialStopSQLiteStorageSchema &&
+		metadata.stateSchema != previousTransferCohortInvalidationSQLiteStorageSchema &&
+		metadata.stateSchema != previousEnhancementGrantSQLiteStorageSchema &&
+		metadata.stateSchema != previousScopedTargetCacheSQLiteStorageSchema &&
 		metadata.stateSchema != coreStateSQLiteStorageSchema {
 		if metadata.stateSchema > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", metadata.stateSchema)
@@ -745,77 +836,6 @@ func validateCoreStateMetadataFields(metadata coreStateDatabaseMetadata) error {
 		return errors.New("core state: metadata journal boundary is invalid")
 	}
 	return nil
-}
-
-func migrateCoreStateSchema12Transaction(
-	tx *sql.Tx,
-	metadata coreStateDatabaseMetadata,
-	payload []byte,
-) ([]byte, error) {
-	legacy, err := decodeCoreBusinessStateV12(payload)
-	if err != nil {
-		return nil, fmt.Errorf("core state: decode schema-12 business projection: %w", err)
-	}
-	migrated, err := migrateCoreBusinessState12To13(legacy)
-	if err != nil {
-		return nil, err
-	}
-	migratedPayload, err := encodeCoreBusinessStateV13(migrated)
-	if err != nil {
-		return nil, err
-	}
-
-	var recoveryPayload []byte
-	recoveryErr := tx.QueryRow(
-		"SELECT business_payload FROM core_state_recovery WHERE singleton = 1",
-	).Scan(&recoveryPayload)
-	if recoveryErr == nil {
-		legacyRecovery, decodeErr := decodeCoreBusinessStateV12(recoveryPayload)
-		if decodeErr != nil {
-			return nil, fmt.Errorf("core state: decode schema-12 recovery projection: %w", decodeErr)
-		}
-		migratedRecovery, migrateErr := migrateCoreBusinessState12To13(legacyRecovery)
-		if migrateErr != nil {
-			return nil, fmt.Errorf("core state: migrate schema-12 recovery projection: %w", migrateErr)
-		}
-		encodedRecovery, encodeErr := encodeCoreBusinessStateV13(migratedRecovery)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		if _, updateErr := tx.Exec(
-			"UPDATE core_state_recovery SET business_payload = ? WHERE singleton = 1",
-			encodedRecovery,
-		); updateErr != nil {
-			return nil, fmt.Errorf("core state: migrate recovery projection: %w", updateErr)
-		}
-	} else if !errors.Is(recoveryErr, sql.ErrNoRows) {
-		return nil, fmt.Errorf("core state: inspect schema-12 recovery projection: %w", recoveryErr)
-	}
-
-	result, err := tx.Exec(
-		"UPDATE core_business_state SET payload = ? WHERE singleton = 1",
-		migratedPayload,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("core state: migrate business projection: %w", err)
-	}
-	if rows, rowsErr := result.RowsAffected(); rowsErr != nil || rows != 1 {
-		return nil, fmt.Errorf("core state: migrate business projection affected %d rows: %w", rows, rowsErr)
-	}
-	result, err = tx.Exec(
-		"UPDATE core_state_meta SET state_schema = ? WHERE singleton = 1 AND state_schema = ? AND lineage = ? AND generation = ?",
-		coreStateSQLiteStorageSchema,
-		legacyCoreStateSQLiteStorageSchema,
-		metadata.version.Lineage,
-		metadata.version.Generation,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("core state: advance schema metadata: %w", err)
-	}
-	if rows, rowsErr := result.RowsAffected(); rowsErr != nil || rows != 1 {
-		return nil, fmt.Errorf("core state: advance schema metadata affected %d rows: %w", rows, rowsErr)
-	}
-	return migratedPayload, nil
 }
 
 func readCoreStateRecoveryMetadata(queryer sqliteQueryer) (coreStateRecoveryMetadata, error) {
@@ -932,6 +952,9 @@ func stateFromCoreBusinessState(
 }
 
 func encodeCoreBusinessState(state stateFile) ([]byte, error) {
+	if err := validateEnhancementGrantState(&state); err != nil {
+		return nil, err
+	}
 	if err := materializeRoutingPolicyState(&state); err != nil {
 		return nil, err
 	}
@@ -939,7 +962,14 @@ func encodeCoreBusinessState(state stateFile) ([]byte, error) {
 }
 
 func decodeCoreBusinessState(payload []byte) (coreBusinessStateFileV13, error) {
-	return decodeCoreBusinessStateV13(payload)
+	business, err := decodeCoreBusinessStateV13(payload)
+	if err != nil {
+		return coreBusinessStateFileV13{}, err
+	}
+	if business.EnhancementGrants == nil {
+		return coreBusinessStateFileV13{}, ErrEnhancementGrantState
+	}
+	return business, nil
 }
 
 func decodeCoreBusinessStateV12(payload []byte) (coreBusinessStateFile, error) {
@@ -955,9 +985,16 @@ func decodeCoreBusinessStateV12(payload []byte) (coreBusinessStateFile, error) {
 
 func coreBusinessStateEqual(left, right stateFile) bool {
 	if left.LastProfileID != right.LastProfileID ||
+		!reflect.DeepEqual(left.EnhancementGrants, right.EnhancementGrants) ||
+		!reflect.DeepEqual(left.RuntimeScopedTargetCache, right.RuntimeScopedTargetCache) ||
 		!reflect.DeepEqual(left.RoutingPolicy, right.RoutingPolicy) ||
 		!reflect.DeepEqual(left.RoutingPolicyAuthority, right.RoutingPolicyAuthority) ||
 		!reflect.DeepEqual(left.RuleOverlays, right.RuleOverlays) ||
+		!reflect.DeepEqual(left.AppVpnScopes, right.AppVpnScopes) ||
+		!reflect.DeepEqual(left.RuntimeTargetLearning, right.RuntimeTargetLearning) ||
+		!reflect.DeepEqual(left.RuntimeTemporaryTargetRoutes, right.RuntimeTemporaryTargetRoutes) ||
+		!reflect.DeepEqual(left.RuntimePersistentRepairs, right.RuntimePersistentRepairs) ||
+		!reflect.DeepEqual(left.RuntimeDNSEvidence, right.RuntimeDNSEvidence) ||
 		!reflect.DeepEqual(left.DecisionCache, right.DecisionCache) ||
 		len(left.Profiles) != len(right.Profiles) {
 		return false
@@ -966,7 +1003,11 @@ func coreBusinessStateEqual(left, right stateFile) bool {
 		rightProfile, ok := right.Profiles[profileID]
 		if !ok || leftProfile.UpdatedAt != rightProfile.UpdatedAt ||
 			leftProfile.ContentRef != rightProfile.ContentRef ||
-			!reflect.DeepEqual(leftProfile.Profile, rightProfile.Profile) {
+			!reflect.DeepEqual(leftProfile.Profile, rightProfile.Profile) ||
+			!reflect.DeepEqual(leftProfile.Subscription, rightProfile.Subscription) ||
+			!reflect.DeepEqual(leftProfile.RepairInputs, rightProfile.RepairInputs) ||
+			!reflect.DeepEqual(leftProfile.TransferControls, rightProfile.TransferControls) ||
+			!reflect.DeepEqual(leftProfile.History, rightProfile.History) {
 			return false
 		}
 	}
@@ -1133,6 +1174,7 @@ func syncCoreMutationJournal(
 	before map[string]storedMutationRecord,
 	after map[string]storedMutationRecord,
 	installedGeneration uint64,
+	gcDeletions *[]coreMutationGCDeletion,
 ) error {
 	identities := make(map[string]struct{}, len(before)+len(after))
 	for logicalID := range before {
@@ -1186,6 +1228,12 @@ func syncCoreMutationJournal(
 			}
 		}
 		if !retained {
+			if !terminalCoreMutationGC(previous.State) {
+				return errors.New("Core GC cannot remove a nonterminal current identity")
+			}
+			if err := captureCoreMutationGCDeletion(tx, "core_mutation_journal", logicalID, gcDeletions); err != nil {
+				return err
+			}
 			result, err := tx.Exec(
 				"DELETE FROM core_mutation_journal WHERE logical_id = ?",
 				logicalID,
@@ -1209,6 +1257,7 @@ func replaceCoreRecoveryCheckpoint(
 	tx *sql.Tx,
 	state stateFile,
 	version model.StateVersion,
+	expectedHistoryRows int,
 ) error {
 	if err := validateSQLiteVersion("recovery", version); err != nil {
 		return err
@@ -1226,8 +1275,12 @@ func replaceCoreRecoveryCheckpoint(
 	if !bytes.Equal(payload, expectedPayload) {
 		return errors.New("core state: business predecessor differs from the transaction baseline")
 	}
-	if _, err := tx.Exec("DELETE FROM core_mutation_journal_history"); err != nil {
+	deletedHistory, err := tx.Exec("DELETE FROM core_mutation_journal_history")
+	if err != nil {
 		return fmt.Errorf("core state: clear obsolete journal recovery history: %w", err)
+	}
+	if count, err := deletedHistory.RowsAffected(); err != nil || count != int64(expectedHistoryRows) {
+		return fmt.Errorf("core state: exact history deletion count %d: %w", count, err)
 	}
 	if _, err := tx.Exec(`
 INSERT INTO core_state_recovery(
@@ -1477,6 +1530,7 @@ func requireEmptyCoreStateRows(queryer sqliteQueryer) error {
 		"core_mutation_journal",
 		"core_state_recovery",
 		"core_mutation_journal_history",
+		"core_mutation_gc_witnesses",
 	} {
 		var count int
 		if err := queryer.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {

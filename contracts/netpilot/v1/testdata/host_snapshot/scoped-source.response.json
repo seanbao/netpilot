@@ -1,0 +1,78 @@
+{
+  "completedUnixMs": "1735689600011",
+  "execute": {
+    "getHostSnapshot": {
+      "durable": {
+        "capturedUnixMs": "1735689600010",
+        "dedupeFloorUnixMs": "1735689500000",
+        "hostStateVersion": {
+          "generation": "14",
+          "lineage": "h1:11111111111111111111111111111111"
+        },
+        "nonterminalPublicCommands": [
+          {
+            "hostStateVersion": {
+              "generation": "14",
+              "lineage": "h1:11111111111111111111111111111111"
+            },
+            "phase": "HOST_COMMAND_PHASE_PREPARING",
+            "ref": {
+              "createdUnixMs": "1735689599000",
+              "expiresUnixMs": "1738281599000",
+              "logicalId": "m1:1735689599000:1738281599000:61111111111111111111111111111111",
+              "operation": "OPERATION_UPDATE_UI_PREFERENCES",
+              "payloadFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "state": "MUTATION_STATE_RESERVED",
+            "updatedUnixMs": "1735689599000"
+          }
+        ],
+        "preferences": {
+          "generation": "2",
+          "languageTag": "zh-CN",
+          "smartRouting": true
+        },
+        "tunnelLifecycle": {
+          "artifactApply": {
+            "recoveryRequired": false,
+            "state": "TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED"
+          },
+          "hostStateVersion": {
+            "generation": "14",
+            "lineage": "h1:11111111111111111111111111111111"
+          },
+          "session": {
+            "absent": true
+          },
+          "state": "TUNNEL_LIFECYCLE_STATE_STOPPED"
+        }
+      },
+      "runtime": {
+        "controlEndpointActive": true,
+        "hostRuntimeActive": true,
+        "ingressActive": true,
+        "monitor": {
+          "connectionState": "RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED",
+          "routeAuthoritySource": {
+            "artifactSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ownerEpoch": "rm1:11111111111111111111111111111111:1",
+            "profileId": "profile-current-source"
+          },
+          "scopedEnhancement": {
+            "current": false,
+            "installed": false,
+            "tcpOnly": true
+          }
+        },
+        "nativeOwnerConfirmed": true,
+        "observedUnixMs": "1735689600011",
+        "transition": {
+          "phase": "TUNNEL_TRANSITION_PHASE_IDLE"
+        }
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-host-snapshot-scoped-source",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

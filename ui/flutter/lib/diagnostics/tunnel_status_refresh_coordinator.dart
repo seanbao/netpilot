@@ -31,6 +31,9 @@ final class _TunnelStatusSyncRequest {
     required this.isActive,
     required this.currentStatus,
     required this.applyStatusUpdate,
+    required this.warningOwner,
+    required this.currentOperation,
+    required this.applyOperation,
     required this.applyAuthoritySyncStarted,
     required this.applyAuthorityFailure,
   });
@@ -42,6 +45,9 @@ final class _TunnelStatusSyncRequest {
   final bool Function() isActive;
   final TunnelStatusReader currentStatus;
   final TunnelStatusUpdateApplier applyStatusUpdate;
+  final TunnelStatusReadWarning? warningOwner;
+  final OperationStateReader? currentOperation;
+  final OperationStateApplier? applyOperation;
   final TunnelAuthoritySyncStarted? applyAuthoritySyncStarted;
   final TunnelAuthorityFailureApplier? applyAuthorityFailure;
   final Completer<void> _completion = Completer<void>();
@@ -91,6 +97,7 @@ class TunnelStatusRefreshCoordinator {
   _TunnelStatusSyncRequest? _pendingSync;
   TunnelAuthoritySyncState _authorityState = TunnelAuthoritySyncState.unknown;
   Object? _lastAuthorityError;
+  int? _pollWarningGeneration;
 
   bool get inProgress => _inProgress;
   TunnelAuthoritySyncState get authorityState => _authorityState;
@@ -106,6 +113,8 @@ class TunnelStatusRefreshCoordinator {
     bool ensureFreshAfterActive = false,
     TunnelAuthoritySyncStarted? applyAuthoritySyncStarted,
     TunnelAuthorityFailureApplier? applyAuthorityFailure,
+    OperationStateReader? currentOperation,
+    OperationStateApplier? applyOperation,
   }) {
     if (_disposed || !isActive() || (_inProgress && !ensureFreshAfterActive)) {
       return Future<void>.value();
@@ -118,6 +127,9 @@ class TunnelStatusRefreshCoordinator {
       isActive: isActive,
       currentStatus: currentStatus,
       applyStatusUpdate: applyStatusUpdate,
+      warningOwner: currentOperation?.call().tunnelReadWarning,
+      currentOperation: currentOperation,
+      applyOperation: applyOperation,
       applyAuthoritySyncStarted: applyAuthoritySyncStarted,
       applyAuthorityFailure: applyAuthorityFailure,
     );
@@ -162,8 +174,24 @@ class TunnelStatusRefreshCoordinator {
           return;
         }
         if (request.hadAuthority) {
-          // Once authority has been established, a later best-effort sync
-          // failure cannot erase the last coherent Host observation.
+          // Preserve the exact Host owner and mutation outcome, but do not
+          // present the retained point-in-time snapshot as a fresh read. A
+          // settled lifecycle has no periodic poll to repair this implicitly.
+          final operation = request.currentOperation?.call();
+          if (operation != null &&
+              operation.tunnelReadWarning == null &&
+              request.applyOperation != null) {
+            final previousWarningGeneration = _pollWarningGeneration;
+            _pollWarningGeneration = request.generation;
+            try {
+              request.applyOperation!(operation.withTunnelReadWarning(
+                TunnelStatusReadWarning(generation: request.generation),
+              ));
+            } catch (_) {
+              _pollWarningGeneration = previousWarningGeneration;
+              rethrow;
+            }
+          }
           return;
         }
         final willRetry = attempt < _initialRetryBackoff.length;
@@ -193,6 +221,20 @@ class TunnelStatusRefreshCoordinator {
       _lastAuthorityError = null;
       try {
         request.applyStatusUpdate(tunnelStatusRefreshUpdate(status));
+        // Only this accepted read may clear the exact warning it captured.
+        // Publication may change business fields or start a newer read; use
+        // the current operation without replacing either owner's result.
+        if (_accepts(request.generation, request.isActive)) {
+          final current = request.currentOperation?.call();
+          final warning = current?.tunnelReadWarning;
+          if (warning != null &&
+              identical(warning, request.warningOwner) &&
+              warning.generation == _pollWarningGeneration &&
+              request.applyOperation != null) {
+            request.applyOperation!(current!.withTunnelReadWarning(null));
+            _pollWarningGeneration = null;
+          }
+        }
       } catch (_) {
         // Publication is not Host I/O. Preserve fail-closed authority state,
         // then let the exact callback failure reach its caller unchanged.
@@ -231,6 +273,7 @@ class TunnelStatusRefreshCoordinator {
     required TunnelStatusUpdateApplier applyStatusUpdate,
     required OperationStateApplier applyOperation,
     required void Function() stopPolling,
+    void Function(Object error)? onReadFailure,
   }) async {
     if (_disposed || _inProgress || lifecycleState != _activeLifecycleState) {
       return;
@@ -249,12 +292,11 @@ class TunnelStatusRefreshCoordinator {
             !identical(currentOperation(), operationOwner)) {
           return;
         }
-        var failed = operationOwner.showBridgeError(error);
-        if (operationOwner.busy &&
-            operationOwner.busyPhase == tunnelStartBusyPhase) {
-          failed = failed.complete();
-        }
-        applyOperation(failed);
+        _pollWarningGeneration = generation;
+        onReadFailure?.call(error);
+        applyOperation(operationOwner.withTunnelReadWarning(
+          TunnelStatusReadWarning(generation: generation),
+        ));
         // A typed status read can fail transiently while either the tunnel
         // lifecycle or a committed runtime apply is still pending. The owner
         // decides when each polling reason is terminal.
@@ -265,6 +307,16 @@ class TunnelStatusRefreshCoordinator {
         return;
       }
       applyStatusUpdate(tunnelStatusRefreshUpdate(status));
+      // Publication can preserve/change a business error or notice. Clear
+      // only the exact read-warning owner, never replace that operation.
+      final current = currentOperation();
+      final warning = current.tunnelReadWarning;
+      if (warning != null &&
+          identical(warning, operationOwner.tunnelReadWarning) &&
+          warning.generation == _pollWarningGeneration) {
+        applyOperation(current.withTunnelReadWarning(null));
+        _pollWarningGeneration = null;
+      }
     } finally {
       _inProgress = false;
       _startPendingSync();

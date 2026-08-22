@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
 import tempfile
+import re
 import unittest
 
 from scripts.assert_architecture_boundaries import (
+    check,
     check_android_activity_async_owners,
     check_android_host_hydration_boundary,
     check_android_storage,
@@ -92,6 +94,25 @@ from scripts.assert_architecture_boundaries import (
 
 class ArchitectureBoundaryTest(unittest.TestCase):
     @staticmethod
+    def _copy_host_transition_actor_sources(repository: Path) -> Path:
+        source_root = Path(__file__).resolve().parents[2] / "ui/flutter/android/app/src/main/kotlin/app/netpilot/android"
+        target_root = repository / "ui/flutter/android/app/src/main/kotlin/app/netpilot/android"
+        target_root.mkdir(parents=True)
+        for name in (
+            "AndroidPlatformStateRepository.kt", "AndroidControlV1PlatformHostMutationOperations.kt",
+            "AndroidPlatformOutboxClaimCoordinator.kt", "AndroidPlatformOutboxPump.kt",
+            "AndroidPlatformStartPrepareOutboxWorker.kt", "AndroidPlatformReloadPrepareOutboxWorker.kt",
+            "AndroidReservedStopPromoter.kt", "AndroidPlatformVpnPermissionResultSettlementWorker.kt",
+            "AndroidPlatformPublishNotificationOutboxWorker.kt", "AndroidPlatformDurableOutboxReconciler.kt",
+            "AndroidPlatformDurableOutboxAuthoritativeAdapters.kt", "AndroidPlatformNativeOutboxWorker.kt",
+            "AndroidCoreRuntimeCommitStager.kt", "AndroidCoreRuntimeSnapshotReconcile.kt",
+            "AndroidDecisionCacheExpiryCoordinator.kt", "AndroidPlatformStateProcessRuntime.kt",
+            "AndroidPlatformIdleNativeRuntimeRecovery.kt",
+        ):
+            (target_root / name).write_text((source_root / name).read_text(encoding="utf-8"), encoding="utf-8")
+        return target_root / "AndroidPlatformNativeOutboxWorker.kt"
+
+    @staticmethod
     def _copy_flutter_navigation_sources(repository: Path) -> dict[str, Path]:
         source_repository = Path(__file__).resolve().parents[2]
         relative_paths = {
@@ -102,6 +123,9 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             "presenter": "ui/flutter/lib/home/home_page_presenter.dart",
             "home": "ui/flutter/lib/home/simple_home_page.dart",
             "advanced": "ui/flutter/lib/home/advanced_workspace.dart",
+            "navigation": "ui/flutter/lib/design/experience_navigation.dart",
+            "config": "ui/flutter/lib/config/config_widgets.dart",
+            "activity": "ui/flutter/lib/activity/target_evidence_page.dart",
         }
         copied: dict[str, Path] = {}
         for name, relative in relative_paths.items():
@@ -830,7 +854,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "          }\n"
                 "        }\n"
                 "        enqueueDurableServiceStart(\n"
-                "          DurableServiceStartCommand(startId, envelope, notificationStart),\n"
+                "          DurableServiceStartCommand(startId, envelope, notificationStart, verifiedFrameworkStart),\n"
                 "        )\n"
                 "        START_NOT_STICKY\n"
                 "      },\n"
@@ -1021,10 +1045,12 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "  }\n"
                 "  private fun notification(\n"
                 "    stamp: AndroidPlatformNotificationReceiptStamp?,\n"
+                "    explicitStopTarget: AndroidVpnNotificationStopTarget?,\n"
                 "  ): Notification {\n"
                 "    val builder = Notification.Builder()\n"
                 "    val openFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE\n"
-                "    stamp?.stopTarget?.let { stopTarget ->\n"
+                "    val actionTarget = stamp?.stopTarget ?: explicitStopTarget ?: currentStopTarget()\n"
+                "    actionTarget?.let { stopTarget ->\n"
                 "      val stopCommand = createStopIntent(stopTarget)\n"
                 "      val stopFlags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE\n"
                 "      val stopIntent = PendingIntent.getBroadcast(context, 1, stopCommand, stopFlags)\n"
@@ -1054,7 +1080,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "    action: PendingIntent?,\n"
                 "    stamp: AndroidPlatformNotificationReceiptStamp?,\n"
                 "  ): Boolean {\n"
-                "    val target = stamp?.stopTarget ?: return false\n"
+                "    return stopActionMatchesTarget(context, action, stamp?.stopTarget)\n"
+                "  }\n"
+                "  private fun stopActionMatchesTarget(\n"
+                "    context: Context,\n"
+                "    action: PendingIntent?,\n"
+                "    target: AndroidVpnNotificationStopTarget?,\n"
+                "  ): Boolean {\n"
+                "    target ?: return false\n"
                 "    val expected = runCatching {\n"
                 "      PendingIntent.getBroadcast(\n"
                 "        context,\n"
@@ -1197,33 +1230,56 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
     def test_current_repository_satisfies_boundaries(self) -> None:
         repository = Path(__file__).resolve().parents[2]
+        # Match the CLI's complete read-only gate, including newly added checks.
+        # All former individual checks are members of this aggregate; detailed
+        # mutation tests below continue to protect their negative cases.
+        self.assertEqual(check(repository), [])
 
-        self.assertEqual(check_go_layers(repository), [])
-        self.assertEqual(check_flutter_layers(repository), [])
-        self.assertEqual(check_tunnel_status_diagnostics_boundary(repository), [])
-        self.assertEqual(check_android_storage(repository), [])
-        self.assertEqual(check_android_host_hydration_boundary(repository), [])
-        self.assertEqual(check_retired_runtime_json_boundaries(repository), [])
-        self.assertEqual(check_retired_profile_journal_json_boundaries(repository), [])
-        self.assertEqual(check_retired_core_utility_json_boundaries(repository), [])
-        self.assertEqual(check_flutter_mock_binary_boundary(repository), [])
-        self.assertEqual(check_android_tunnel_artifact_boundary(repository), [])
-        self.assertEqual(check_retired_android_platform_state(repository), [])
-        self.assertEqual(check_typed_path_probe_boundary(repository), [])
-        self.assertEqual(check_typed_activity_request_boundary(repository), [])
-        self.assertEqual(check_android_activity_async_owners(repository), [])
-        self.assertEqual(check_android_vpn_service_ingress(repository), [])
-        self.assertEqual(check_android_durable_recovery_takeover(repository), [])
-        self.assertEqual(check_android_durable_recovery_deadline_watchdog(repository), [])
-        self.assertEqual(check_android_durable_authority_recovery_owner(repository), [])
-        self.assertEqual(check_android_process_async_permission_rescan_owner(repository), [])
-        self.assertEqual(check_android_vpn_service_capability_ownership(repository), [])
-        self.assertEqual(check_android_tunnel_transition_owner(repository), [])
-        self.assertEqual(check_android_runtime_monitor_connection_owner(repository), [])
-        self.assertEqual(check_android_uint64_graph_generation_boundary(repository), [])
-        self.assertEqual(check_android_vpn_notification_stop_owner(repository), [])
-        self.assertEqual(check_android_vpn_notification_owner(repository), [])
-        self.assertEqual(check_android_mihomo_runtime_safety(repository), [])
+    def test_android_native_outbox_freeze_ignores_comment_and_raw_literal_decoys(self) -> None:
+        decoys = (
+            "        // commitTerminalOutcome(claim, prepared, proof, completedUnixMs) before native.execute(prepared.request)\n",
+            '        val orderNote = """commitTerminalOutcome(claim, prepared, proof, completedUnixMs)\n'
+            'native.execute(dispatchRequest) } val completedUnixMs = clock.now()"""\n',
+        )
+        for decoy in decoys:
+            with self.subTest(decoy=decoy.splitlines()[0]), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                target = self._copy_host_transition_actor_sources(repository)
+                self.assertEqual(check_android_host_transition_actor_boundary(repository), [])
+                source = target.read_text(encoding="utf-8")
+                marker = "        val outcome = try {\n"
+                self.assertIn(marker, source)
+                target.write_text(source.replace(marker, decoy + marker, 1), encoding="utf-8")
+                self.assertEqual(check_android_host_transition_actor_boundary(repository), [])
+
+    def test_android_native_outbox_freeze_rejects_real_reordering_and_owner_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            target = self._copy_host_transition_actor_sources(repository)
+            self.assertEqual(check_android_host_transition_actor_boundary(repository), [])
+            source = target.read_text(encoding="utf-8")
+            native_call = "            native.execute(dispatchRequest)\n"
+            outcome = "        val outcome = try {\n"
+            completed = "        val completedUnixMs = clock.now()\n"
+            owner = "    ): AndroidPlatformNativeOutboxWorkerResult {\n        val applied = try {\n"
+            for marker in (native_call, outcome, completed, owner):
+                self.assertIn(marker, source)
+            freeze_error = "native result must be frozen outside"
+            mutations = (
+                ("old unfrozen request", source.replace(native_call, "            native.execute(prepared.request)\n", 1), freeze_error),
+                ("settlement before native", source.replace(outcome, "        commitTerminalOutcome(claim, prepared, proof, completedUnixMs)\n" + outcome, 1), freeze_error),
+                ("completion clock before native", source.replace(completed, "", 1).replace(outcome, completed + outcome, 1), freeze_error),
+                ("comment is not a native call", source.replace(native_call, "            // native.execute(dispatchRequest)\n            frozenOutcome\n", 1), freeze_error),
+                ("raw literal is not a native call", source.replace(outcome, '        val orderNote = """native.execute(dispatchRequest)"""\n' + outcome, 1).replace(native_call, "            frozenOutcome\n", 1), freeze_error),
+                ("changed receipt input", source.replace("request.copy(appliedSourceReceipt = appliedSourceReceipt)", "request.copy(appliedSourceReceipt = null)", 1), freeze_error),
+                ("native moved inside terminal owner", source.replace(native_call, "            frozenOutcome\n", 1).replace(owner, "    ): AndroidPlatformNativeOutboxWorkerResult {\n        native.execute(prepared.request)\n        val applied = try {\n", 1), "native terminal actor contains an external boundary"),
+            )
+            for label, mutated, expected in mutations:
+                with self.subTest(boundary=label):
+                    self.assertNotEqual(mutated, source)
+                    target.write_text(mutated, encoding="utf-8")
+                    violations = check_android_host_transition_actor_boundary(repository)
+                    self.assertTrue(any(expected in item.detail for item in violations), [item.detail for item in violations])
 
     def test_uint64_graph_generation_signed_ordering_mutations_are_rejected(self) -> None:
         source_repository = Path(__file__).resolve().parents[2]
@@ -1551,6 +1607,88 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                         ),
                         [violation.detail for violation in violations],
                     )
+
+    @staticmethod
+    def _copy_provider_publication_fixture(repository: Path) -> Path:
+        source_repository = Path(__file__).resolve().parents[2]
+        relatives = (
+            "contracts/netpilot/v1/read_models.proto",
+            "third_party/mihomo/adapter/provider/healthcheck.go",
+            "third_party/mihomo/adapter/provider/provider.go",
+            "third_party/mihomo/component/resource/fetcher.go",
+            "third_party/mihomo/hub/executor/executor.go",
+            "third_party/mihomo/hub/hub.go",
+            "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/NetpilotVpnService.kt",
+            "third_party/mihomo/tunnel/tunnel.go",
+            "third_party/mihomo/component/resource/vehicle.go",
+        )
+        for relative in relatives:
+            target = repository / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((source_repository / relative).read_text(encoding="utf-8"), encoding="utf-8")
+        return repository / "third_party/mihomo/hub/executor/executor.go"
+
+    def test_mihomo_provider_publication_uses_actual_apply_config(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            self._copy_provider_publication_fixture(repository)
+            self.assertEqual(check_android_mihomo_runtime_safety(repository), [])
+
+    def test_mihomo_provider_publication_ignores_non_code_and_other_functions(self) -> None:
+        source = (Path(__file__).resolve().parents[2] / "third_party/mihomo/hub/executor/executor.go").read_text(encoding="utf-8")
+        decoys = (
+            "// updateProxies(cfg.Proxies, cfg.Providers) before tunnel.OnSuspend()\n",
+            "/* tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers) {\n"
+            "tunnel.OnSuspend() initializeProvidersReplacing( } */\n",
+            'const interpretedOrder = "tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers) } tunnel.OnSuspend()"\n',
+            "const rawOrder = `tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers) }\n"
+            "tunnel.OnSuspend() // initializeProvidersReplacing(`\n",
+            "func anotherApplyOrder(cfg *config.Config) {\n"
+            "tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers)\n"
+            "tunnel.OnSuspend()\n}\n",
+        )
+        for decoy in decoys:
+            with self.subTest(decoy=decoy.splitlines()[0]):
+                with tempfile.TemporaryDirectory() as directory:
+                    repository = Path(directory)
+                    target = self._copy_provider_publication_fixture(repository)
+                    # Place decoys inside or before the real function, preserving
+                    # every executable statement of the original ApplyConfig.
+                    if decoy.startswith(("//", "/*")):
+                        mutated = source.replace("\t// Keep the independently published tables/mode", "\t" + decoy + "\t// Keep the independently published tables/mode", 1)
+                    else:
+                        mutated = source.replace("// ApplyConfig dispatch configure", decoy + "// ApplyConfig dispatch configure", 1)
+                    self.assertNotEqual(mutated, source)
+                    target.write_text(mutated, encoding="utf-8")
+                    self.assertEqual(check_android_mihomo_runtime_safety(repository), [])
+
+    def test_mihomo_provider_publication_reordering_and_boundary_loss_are_rejected(self) -> None:
+        source = (Path(__file__).resolve().parents[2] / "third_party/mihomo/hub/executor/executor.go").read_text(encoding="utf-8")
+        suspend = "\t\t\ttunnel.OnSuspend()\n"
+        proxies = "\t\t\ttunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers)\n"
+        marker = "\tif err := initializeProvidersReplacing("
+        mutations = (
+            ("suspend before initialization", source.replace(suspend, "", 1).replace(marker, "\ttunnel.OnSuspend()\n" + marker, 1)),
+            ("publish before initialization", source.replace(proxies, "", 1).replace(marker, "\ttunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers)\n" + marker, 1)),
+            ("publish before suspend", source.replace(suspend, "", 1).replace(proxies, proxies + suspend, 1)),
+            ("missing publication with comment decoy", source.replace(proxies, "\t\t\t// tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers)\n", 1)),
+            ("publication moved to another function", source.replace(proxies, "", 1) + "\nfunc misplacedPublication(cfg *config.Config) {\n" + proxies + "}\n"),
+            ("missing writer lock", source.replace("\truleauthority.ControlWriter.Lock()\n", "", 1)),
+            ("early writer unlock", source.replace("\truleauthority.ControlWriter.Unlock()\n", "", 1).replace("\terr = geoPublication.CommitWithHooksLocked", "\truleauthority.ControlWriter.Unlock()\n\terr = geoPublication.CommitWithHooksLocked", 1)),
+            ("missing hooks boundary", source.replace("CommitWithHooksLocked(resource.PublicationHooks{", "CommitWithoutHooksLocked(resource.PublicationHooks{", 1)),
+            ("missing finalize boundary", source.replace("Finalize: func() {", "OtherHook: func() {", 1)),
+        )
+        for label, mutated in mutations:
+            with self.subTest(boundary=label):
+                self.assertNotEqual(mutated, source)
+                with tempfile.TemporaryDirectory() as directory:
+                    repository = Path(directory)
+                    target = self._copy_provider_publication_fixture(repository)
+                    target.write_text(mutated, encoding="utf-8")
+                    self.assertTrue(any(
+                        "provider initialization must complete before" in violation.detail
+                        for violation in check_android_mihomo_runtime_safety(repository)
+                    ))
 
     def test_live_yaml_retirement_logcat_mutations_are_rejected(self) -> None:
         source_repository = Path(__file__).resolve().parents[2]
@@ -2490,6 +2628,56 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
         self.assertEqual(len(violations), 1)
         self.assertIn("no declared architecture-layer rule", violations[0].detail)
+
+    def test_catalog_and_dns_layers_allow_typed_composition_but_not_native_core_imports(self) -> None:
+        allowed = {
+            "internal/appservice": ["internal/dnsevidence", "internal/rulerepair"],
+            "internal/controlv1": ["internal/dnsevidence", "internal/rulerepair"],
+            "internal/runtimecatalog": ["internal/appservice", "internal/routing", "internal/rulerepair"],
+            "internal/rulerepair": ["internal/routing"],
+            "internal/targetverify": ["internal/routing"],
+            "mobile/netpilot": ["internal/runtimecatalog", "mobile/mihomo"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            for package, dependencies in allowed.items():
+                source = repository / package / "boundary.go"
+                source.parent.mkdir(parents=True)
+                source.write_text('package boundary\n\nimport (\n' + ''.join(
+                    f' "github.com/seanbao/netpilot/{dependency}"\n' for dependency in dependencies
+                ) + ')\n')
+            self.assertEqual([], check_go_layers(repository))
+            for package, dependency in (
+                ("internal/appservice", "mobile/mihomo"),
+                ("internal/appservice", "internal/runtimecatalog"),
+                ("internal/controlv1", "mobile/mihomo"),
+                ("internal/dnsevidence", "internal/appservice"),
+                ("internal/dnsevidence", "mobile/mihomo"),
+                ("internal/runtimecatalog", "mobile/mihomo"),
+                ("internal/rulerepair", "internal/appservice"),
+                ("internal/rulerepair", "internal/targetverify"),
+                ("internal/rulerepair", "internal/runtimecatalog"),
+                ("internal/rulerepair", "mobile/mihomo"),
+                ("internal/targetverify", "internal/rulerepair"),
+                ("internal/targetverify", "internal/appservice"),
+                ("internal/targetverify", "mobile/mihomo"),
+            ):
+                with self.subTest(package=package, dependency=dependency):
+                    source = repository / package / "bad.go"
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text(f'package boundary\nimport "github.com/seanbao/netpilot/{dependency}"\n')
+                    violations = check_go_layers(repository)
+                    self.assertTrue(any(v.path == source and 'must not import' in v.detail for v in violations))
+                    source.unlink()
+
+    def test_new_dns_or_catalog_subpackages_need_explicit_layer_rules(self) -> None:
+        for package in ("internal/dnsevidence/newsource", "internal/runtimecatalog/newtransport", "internal/rulerepair/newpolicy", "internal/targetverify/newtransport"):
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                source = repository / package / "boundary.go"
+                source.parent.mkdir(parents=True)
+                source.write_text('package boundary\n')
+                self.assertTrue(any('no declared architecture-layer rule' in v.detail for v in check_go_layers(repository)))
 
     def test_tunnel_artifact_compiler_rejects_embedded_host_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -3505,6 +3693,79 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "monitor",
+                "val custody = snapshot.flowNetworkCustody.takeIf { flowNetworkCustody.live(it, nowMs()) }",
+                "val custody = snapshot.flowNetworkCustody",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "flowNetworkCustody.live(it, nowMs())",
+                "true",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "nativeCustodyVerified = custody != null",
+                "nativeCustodyVerified = true",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "val currentCustody = custody != null && routePlanNetworkContextProvider() == custody.network &&\n"
+                "                runtimePlan.networkContext == custody.network && contextID == custody.networkContextID",
+                "val currentCustody = true",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "nativeCustodyVerified: Boolean = false",
+                "nativeCustodyVerified: Boolean = true",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "snapshot.nativePlanCustody ?: return RuntimeFlowConstraintClass.Fixed",
+                "snapshot.nativePlanCustody ?: return RuntimeFlowConstraintClass.Adaptive",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "snapshot.routePlanGeneration != native.planGeneration",
+                "snapshot.routePlanGeneration == native.planGeneration",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "!sameRuntimeAdapter(winner, snapshot.outbound)",
+                "sameRuntimeAdapter(winner, snapshot.outbound)",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "!sameRuntimeAdapter(winner, snapshot.routePlanRecommendedAdapter) &&",
+                "!sameRuntimeAdapter(winner, snapshot.routePlanRecommendedAdapter) ||",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "!sameRuntimeAdapter(winner, snapshot.routePlanSecondaryAdapter)",
+                "secondaryAlwaysValid",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "if (!ROUTE_RULE_FINGERPRINT.matches(snapshot.routeRuleFingerprint))",
+                "if (false)",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
+                "val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed",
+                "val adaptiveEvidence = true // val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed",
+                "legacy learning custody proof",
+            ),
+            (
+                "monitor",
                 "            recordTelemetryFailure(\n"
                 "                kind = AndroidRuntimeMonitorTelemetryKind.Event,\n"
                 "                detail = \"telemetry attachment rejected: "
@@ -3589,6 +3850,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                     copied[name] = target
                 target = copied[key]
                 source = target.read_text(encoding="utf-8")
+                self.assertEqual([], check_android_runtime_monitor_connection_owner(repository))
                 self.assertIn(old, source)
                 target.write_text(source.replace(old, new, 1), encoding="utf-8")
 
@@ -3767,12 +4029,23 @@ class ArchitectureBoundaryTest(unittest.TestCase):
     def test_flutter_navigation_authority_accepts_current_routes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)
-            self._copy_flutter_navigation_sources(repository)
+            paths = self._copy_flutter_navigation_sources(repository)
 
             self.assertEqual(
                 check_flutter_navigation_authority_boundary(repository),
                 [],
             )
+            from scripts.assert_architecture_boundaries import _kotlin_call_argument_lists
+            source = paths["screen"].read_text(encoding="utf-8")
+            callback = next(
+                arg for _, args in _kotlin_call_argument_lists(source, "HomeShell")
+                for arg in args if arg.startswith("onRouteSelected:")
+            )
+            paths["screen"].write_text(
+                source.replace(callback, "onRouteSelected: _controller.selectDestination", 1),
+                encoding="utf-8",
+            )
+            self.assertEqual(check_flutter_navigation_authority_boundary(repository), [])
 
     def test_flutter_navigation_authority_rejects_duplicate_and_eager_routes(
         self,
@@ -3788,13 +4061,45 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "shell",
                 "\n}",
                 "\nNavigationDestination(\n}",
-                "exactly two bottom destinations",
+                "same three-task navigation",
+            ),
+            (
+                "presenter",
+                "currentOwner != customPolicyOwner",
+                "false",
+                "lazy route presenter is missing",
             ),
             (
                 "presenter",
                 "final advancedChild = switch (route)",
                 "final advancedChild = IndexedStack(",
                 "eager or duplicate surface",
+            ),
+            (
+                "presenter",
+                "Widget targetPage(",
+                "final targetPage = (",
+                "lazy route presenter is missing",
+            ),
+            (
+                "presenter",
+                "HomeRoute.activity => targetPage(",
+                "HomeRoute.activity => const SizedBox(",
+                "lazy route presenter is missing",
+            ),
+            *(
+                (
+                    "screen",
+                    "_controller.selectDestination(route);",
+                    replacement,
+                    "primary task navigation must use",
+                )
+                for replacement in (
+                    "_controller.selectRoute(route);",
+                    "_controller._route = route;",
+                    "setState(() {});",
+                    "_controller._route = route; _controller.selectDestination(route);",
+                )
             ),
             (
                 "home",
@@ -3804,9 +4109,21 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "advanced",
-                "scrollDirection: Axis.horizontal",
-                "scrollDirection: Axis.vertical",
-                "advanced section authority is missing",
+                "ConnectionControlBar(",
+                "InlineConnectionControls(",
+                "daily task navigation is missing",
+            ),
+            (
+                "navigation",
+                "profilesDestinationIdentifier\n      ),",
+                "activityDestinationIdentifier\n      ),",
+                "exactly three distinct task destinations",
+            ),
+            (
+                "navigation",
+                "onSelected(target)",
+                "Navigator.push(target)",
+                "delegate route changes",
             ),
             (
                 "route",
@@ -3845,6 +4162,22 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             source.write_text("import 'dart:ui';\n", encoding="utf-8")
 
             self.assertEqual(check_flutter_layers(repository), [])
+
+    def test_target_operation_notifier_exception_does_not_allow_widgets_channels_or_other_coordinators(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            source = repository / "ui/flutter/lib/activity/target_operation_coordinator.dart"
+            source.parent.mkdir(parents=True)
+            source.write_text("import 'package:flutter/foundation.dart';\nclass TargetOperationCoordinator extends ChangeNotifier {}\n")
+            self.assertEqual([], check_flutter_layers(repository))
+            for forbidden in ('package:flutter/material.dart', 'package:flutter/services.dart', 'dart:io'):
+                with self.subTest(imported=forbidden):
+                    source.write_text(f"import 'package:flutter/foundation.dart';\nimport '{forbidden}';\n")
+                    self.assertTrue(any('pure state/coordinator' in v.detail for v in check_flutter_layers(repository)))
+            source.unlink()
+            other = source.with_name('unreviewed_coordinator.dart')
+            other.write_text("import 'package:flutter/foundation.dart';\n")
+            self.assertTrue(any('pure state/coordinator' in v.detail for v in check_flutter_layers(repository)))
 
     def test_rejects_android_host_binding_details_from_shared_flutter(self) -> None:
         cases = (
@@ -4362,6 +4695,27 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                     [violation.detail for violation in violations],
                 )
 
+    def test_profile_content_fields_allow_gofmt_alignment_but_reject_inline_bodies(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            state = repository / "internal/appservice/state.go"
+            state.parent.mkdir(parents=True)
+            source = (
+                'type storedProfile struct {\n'
+                '\tContentRef   model.ProfileContentDescriptor     `json:"content_ref"`\n'
+                '\tContent      string                             `json:"-"`\n'
+                '}\n'
+                'type stateStore struct {\nprofileContentBlobs profileContentBlobStore\n}\n'
+            )
+            state.write_text(source)
+            self.assertEqual([], check_profile_content_blob_boundary(repository))
+            for original, replacement in (('json:"-"', 'json:"content"'),
+                                          ('model.ProfileContentDescriptor', 'string'),
+                                          ('json:"content_ref"', 'json:"content"')):
+                with self.subTest(replacement=replacement):
+                    state.write_text(source.replace(original, replacement))
+                    self.assertTrue(any('profile content blob boundary must retain' in v.detail for v in check_profile_content_blob_boundary(repository)))
+
     def test_profile_content_blob_boundary_rejects_inline_schema_and_order_regressions(
         self,
     ) -> None:
@@ -4628,7 +4982,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             persistence.write_text(persistence_source, encoding="utf-8")
             core = appservice / "core_state_sqlite.go"
             core_source = (
-                "const coreStateSQLiteStorageSchema     = 13\n"
+                "const coreStateSQLiteStorageSchema         = 29\n"
                 "type coreBusinessStateFile struct { Last string }\n"
                 "type sqliteCoreStateStore struct {\n"
                 "  history *sqliteRuntimeHistoryStore\n"
@@ -4644,12 +4998,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "}\n"
                 "func (store *sqliteCoreStateStore) Commit() {\n"
                 "  store.history.beginWrite()\n"
-                "  replaceCoreRecoveryCheckpoint(tx, before, expectedVersion)\n"
+                "  captureCoreMutationGCHistory(tx, &gcDeletions)\n"
+                "  replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))\n"
                 "  tx.Exec(`UPDATE core_business_state`)\n"
                 "  syncCoreMutationJournal()\n"
                 "  applyRuntimeHistoryDelta(tx, historyDelta)\n"
                 "  writeRuntimeHistoryMetadata(tx, reference, targetVersion)\n"
                 "  writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))\n"
+                "  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n"
                 "  tx.Commit()\n"
                 "}\n"
                 "func done() {}\n"
@@ -4657,7 +5013,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             core.write_text(core_source, encoding="utf-8")
             sqlite = appservice / "runtime_history_sqlite.go"
             sqlite_source = (
-                "const runtimeHistoryDatabaseSchemaVersion  = 4\n"
+                "const runtimeHistoryDatabaseSchemaVersion  = 6\n"
                 "const maxCoreStateDatabaseOverheadBytes = 1\n"
                 "const maxCore = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes\n"
                 "// CREATE TABLE IF NOT EXISTS core_state_meta\n"
@@ -4671,8 +5027,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "// superseded_generation INTEGER NOT NULL\n"
                 "func (store *sqliteRuntimeHistoryStore) initializeConnection() {\n"
                 "  store.db.QueryRow(\"PRAGMA user_version\")\n"
+                "  if schemaVersion >= 4 { validateRuntimeHistorySQLiteSchema(store.db) }\n"
                 "  pragmas := []string{}\n"
-                "  store.db.Exec(runtimeHistorySQLiteSchema)\n"
+                "  if schemaVersion < 4 { store.db.Exec(runtimeHistorySQLiteSchema) } else if schemaVersion == 4 || schemaVersion == 5 {\n"
+                "    store.beginWrite()\n"
+                "    tx.Exec(coreMutationGCWitnessSchema)\n"
+                "    tx.Exec(fmt.Sprintf(\"PRAGMA user_version = %d\", runtimeHistoryDatabaseSchemaVersion))\n"
+                "    tx.Commit()\n"
+                "  } else if schemaVersion == 0 {}\n"
                 "  validateRuntimeHistorySQLiteSchema(store.db)\n"
                 "}\n"
                 "func done() {}\n"
@@ -4701,9 +5063,34 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             )
             tombstone.write_text(tombstone_source, encoding="utf-8")
 
+            retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
+            retention_test.parent.mkdir(parents=True, exist_ok=True)
+            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 29\n"
+            retention_test.write_text(retention_source, encoding="utf-8")
+
             self.assertEqual([], check_core_state_sqlite_boundary(repository))
 
             mutations = {
+                "stale_android_upgrade_schema": (
+                    retention_test,
+                    retention_source.replace("= 29", "= 28"),
+                    "Android retained-upgrade schema expectation must match Core storage schema",
+                ),
+                "missing_android_upgrade_schema": (
+                    retention_test,
+                    "// accidentally removed the retained-upgrade assertion\n",
+                    "Android retained-upgrade schema expectation must match Core storage schema",
+                ),
+                "previous_state_schema": (
+                    core,
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*29", "coreStateSQLiteStorageSchema = 28", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 29",
+                ),
+                "unreviewed_future_state_schema": (
+                    core,
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*29", "coreStateSQLiteStorageSchema = 30", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 29",
+                ),
                 "legacy_json_authority": (
                     persistence,
                     persistence_source.replace("if s.coreState != nil {", "if false {"),
@@ -4721,11 +5108,46 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                     core,
                     core_source.replace(
                         "  writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))\n"
+                        "  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n"
                         "  tx.Commit()\n",
                         "  tx.Commit()\n"
-                        "  writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))\n",
+                        "  writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))\n"
+                        "  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n",
                     ),
                     "one ordered SQLite transaction",
+                ),
+                "missing_gc_history_capture": (
+                    core,
+                    core_source.replace("  captureCoreMutationGCHistory(tx, &gcDeletions)\n", ""),
+                    "one ordered SQLite transaction",
+                ),
+                "missing_atomic_gc_witness": (
+                    core,
+                    core_source.replace("  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n", ""),
+                    "one ordered SQLite transaction",
+                ),
+                "gc_witness_after_commit": (
+                    core,
+                    core_source.replace(
+                        "  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n  tx.Commit()\n",
+                        "  tx.Commit()\n  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n",
+                    ),
+                    "one ordered SQLite transaction",
+                ),
+                "missing_gc_table_migration": (
+                    sqlite,
+                    sqlite_source.replace("    tx.Exec(coreMutationGCWitnessSchema)\n", ""),
+                    "atomically install the GC witness table",
+                ),
+                "gc_table_created_after_version_commit": (
+                    sqlite,
+                    sqlite_source.replace(
+                        "    tx.Exec(coreMutationGCWitnessSchema)\n", "",
+                    ).replace(
+                        "    tx.Commit()\n",
+                        "    tx.Commit()\n    tx.Exec(coreMutationGCWitnessSchema)\n",
+                    ),
+                    "atomically install the GC witness table",
                 ),
                 "second_database": (
                     core,
@@ -4748,14 +5170,17 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "future_schema_after_ddl": (
                     sqlite,
                     sqlite_source.replace(
-                        "  store.db.QueryRow(\"PRAGMA user_version\")\n"
-                        "  pragmas := []string{}\n"
-                        "  store.db.Exec(runtimeHistorySQLiteSchema)\n",
-                        "  pragmas := []string{}\n"
-                        "  store.db.Exec(runtimeHistorySQLiteSchema)\n"
-                        "  store.db.QueryRow(\"PRAGMA user_version\")\n",
+                        "  store.db.QueryRow(\"PRAGMA user_version\")\n", "",
+                    ).replace(
+                        "  pragmas := []string{}\n",
+                        "  pragmas := []string{}\n  store.db.QueryRow(\"PRAGMA user_version\")\n",
                     ),
-                    "reject future versions before pragmas/DDL",
+                    "reject future versions before writes",
+                ),
+                "missing_payload_migration_preflight": (
+                    sqlite,
+                    sqlite_source.replace("if schemaVersion >= 4 {", "if false {"),
+                    "validate existing v4+ objects before migration",
                 ),
                 "database_open_before_tombstone": (
                     state,
@@ -4782,6 +5207,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 sqlite: sqlite_source,
                 blobs: blobs_source,
                 tombstone: tombstone_source,
+                retention_test: retention_source,
             }
             for name, (path, mutated, expected) in mutations.items():
                 with self.subTest(name=name):
@@ -4793,6 +5219,37 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                         any(expected in item.detail for item in violations),
                         [item.detail for item in violations],
                     )
+
+    def test_profile_detail_read_projection_retains_detachment(self) -> None:
+        source_root = Path(__file__).resolve().parents[2]
+        relative = "internal/appservice/"
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            (repository / relative).mkdir(parents=True)
+            detail = repository / relative / "profile_detail.go"
+            projection = repository / relative / "profile_read_projection.go"
+            original_detail = (source_root / relative / detail.name).read_text()
+            original_projection = (source_root / relative / projection.name).read_text()
+            detail.write_text(original_detail)
+            projection.write_text(original_projection)
+            self.assertEqual([], check_profile_detail_boundary(repository))
+            projection.write_text(original_projection.replace(
+                "cloneProfile(profile)", "cloneProfile(\n/* formatting only */ profile\n)",
+            ))
+            self.assertEqual([], check_profile_detail_boundary(repository))
+            projection.write_text(original_projection.replace(
+                "projected := cloneProfile(profile)",
+                "// projected := cloneProfile(profile)\nprojected := profile",
+            ))
+            self.assertTrue(any("clone before" in v.detail for v in check_profile_detail_boundary(repository)))
+            projection.write_text(original_projection)
+            detail.write_text(original_detail.replace(
+                "projectProfileReadModel(stored.Profile, stored.Content)", "stored.Profile",
+            ))
+            self.assertTrue(any("detached read projection" in v.detail for v in check_profile_detail_boundary(repository)))
+            detail.write_text(original_detail)
+            projection.unlink()
+            self.assertTrue(any("clone before" in v.detail for v in check_profile_detail_boundary(repository)))
 
     def test_profile_detail_boundary_rejects_duplicate_metadata_and_mock_summary_hydration(
         self,
@@ -4918,6 +5375,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             self.assertTrue(
                 any("profile catalogue owner" in item.detail for item in violations)
             )
+
+    def test_historical_pending_operation_card_cannot_fabricate_a_full_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            card = repository / 'ui/flutter/lib/activity/target_operation_pending_card.dart'
+            card.parent.mkdir(parents=True)
+            card.write_text('final fakeProfile = ProfileView();\n')
+            self.assertTrue(any('full ProfileView construction' in v.detail for v in check_profile_detail_boundary(repository)))
 
     def test_profile_detail_boundary_rejects_compat_profile_fabrication(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -5574,7 +6039,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             "override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =\n"
             "  durableStartIdFence.withObservedFrameworkStart(startId) ingress@{\n"
             "    val validatedStart = try {\n"
-            "      androidVpnServiceFrameworkStartEnvelope(intent)\n"
+            "      validatePostUnlockWake(androidVpnServiceFrameworkStartEnvelope(intent))\n"
             "    } catch (failure: Throwable) {\n"
             "      val preservedDurableOwner =\n"
             "        rejectMalformedServiceStartBeforeForeground(startId, failure)\n"
@@ -5593,7 +6058,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             "      afterAcknowledgement = { envelope ->\n"
             "        val notificationStart = Unit\n"
             "        val command = "
-            "DurableServiceStartCommand(startId, envelope, notificationStart)\n"
+            "DurableServiceStartCommand(startId, envelope, notificationStart, verifiedFrameworkStart)\n"
             "        enqueueDurableServiceStart(command)\n"
             "        AndroidVpnServiceStartReturnModeInterception.select(\n"
             "          androidVpnServiceStartReturnMode(\n"
@@ -5791,6 +6256,69 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             any("must opt out of always-on" in item.detail for item in opted_out),
             [item.detail for item in opted_out],
         )
+
+    def test_android_vpn_service_always_on_requires_api_qualified_boolean(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            app = repository / "ui/flutter/android/app/src/main"
+            source = app / "kotlin/app/netpilot/android/NetpilotVpnService.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                "override fun onStartCommand() { }\n"
+                "val alwaysOnRequest = envelope.alwaysOnStartSource\n"
+                "    ?.takeUnless { start.redelivered || start.retry }\n"
+                "stageFrameworkAlwaysOn(attempt, authority, alwaysOnRequest)\n"
+                "if (!alwaysOnBootWake.consume() || !hasCurrentAndroidAlwaysOnMode()) { }\n"
+                "canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked() && "
+                "isAlwaysOn\n"
+                "AndroidControlV1PlatformHostMutationOperations(hostMutations::executeFrameworkStart)\n"
+                "authority.ownerFreeForFrameworkAlwaysOn()\n",
+                encoding="utf-8",
+            )
+            (source.parent / "AndroidFrameworkAlwaysOnStart.kt").write_text(
+                "starter.startFromFramework(\n"
+                "nowElapsedMs - receivedElapsedMs <= FRESHNESS_MS\n"
+                "ownerFree() && frameworkAdmissionCurrent()\n"
+                "AndroidPlatformStoppedRuntimeRecoveryPolicy.ownerFreeStopped(this)\n",
+                encoding="utf-8",
+            )
+            manifest = app / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                '<application><service android:name=".NetpilotVpnService" '
+                'android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">'
+                '<meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" '
+                'android:value="@bool/netpilot_vpn_supports_always_on" />'
+                '</service><receiver android:name=".AndroidAlwaysOnBootReceiver" '
+                'android:enabled="false" android:exported="false" android:directBootAware="false">'
+                '<intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" />'
+                '</intent-filter></receiver></application></manifest>',
+                encoding="utf-8",
+            )
+            for values, enabled in (("values", "false"), ("values-v29", "true")):
+                resource = app / "res" / values / "vpn_capabilities.xml"
+                resource.parent.mkdir(parents=True)
+                resource.write_text(
+                    f'<resources><bool name="netpilot_vpn_supports_always_on">{enabled}</bool></resources>',
+                    encoding="utf-8",
+                )
+
+            def violates_always_on() -> bool:
+                return any("must opt out of always-on" in item.detail
+                           for item in check_android_vpn_service_ingress(repository))
+
+            self.assertFalse(violates_always_on())
+            valid_manifest = manifest.read_text(encoding="utf-8")
+            for flag in ("enabled", "directBootAware"):
+                with self.subTest(flag=flag):
+                    manifest.write_text(
+                        valid_manifest.replace(f'android:{flag}="false"', f'android:{flag}="true"'),
+                        encoding="utf-8",
+                    )
+                    self.assertTrue(violates_always_on())
+            manifest.write_text(valid_manifest, encoding="utf-8")
+            (app / "res/values-v29/vpn_capabilities.xml").unlink()
+            self.assertTrue(violates_always_on())
 
     def test_android_vpn_service_complete_validation_must_precede_foreground(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -6106,12 +6634,13 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             source = service.read_text(encoding="utf-8")
             service.write_text(
                 source.replace(
-                    "DurableServiceStartCommand(startId, envelope, notificationStart)",
+                    "DurableServiceStartCommand(startId, envelope, notificationStart, verifiedFrameworkStart)",
                     "DurableServiceStartCommand(\n"
                     "          startId,\n"
                     "          AndroidPlatformNativeServiceValidatedStartEnvelope."
                     "FrameworkStickyRecovery,\n"
                     "          notificationStart,\n"
+                    "          verifiedFrameworkStart,\n"
                     "        )",
                     1,
                 ),
@@ -6290,6 +6819,42 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
         self.assertEqual(1, len(violations))
         self.assertIn("retired pre-SQLite import file", violations[0].detail)
+
+    def test_notification_failed_handoff_rearm_retains_exact_owner_and_target(self) -> None:
+        source_repository = Path(__file__).resolve().parents[2]
+        android = source_repository / "ui/flutter/android/app/src/main/kotlin/app/netpilot/android"
+        mutations = (
+            ("stop", "class AndroidVpnNotificationStopReceiver", "val exactTarget =", "var exactTarget ="),
+            ("stop", "class AndroidVpnNotificationStopReceiver", "target = exactTarget,", "target = replacementTarget,"),
+            ("stop", "class AndroidVpnNotificationStopReceiver", "checkNotNull(exactTarget)", "checkNotNull(replacementTarget)"),
+            ("stop", "class AndroidVpnNotificationStopReceiver", "is AndroidVpnNotificationStopForegroundHandoff.Failed -> {", "is AndroidVpnNotificationStopForegroundHandoff.Launched -> {"),
+            ("service", "private fun currentNotificationStopTarget(", "activeService !== this", "false"),
+            ("service", "private fun currentNotificationStopTarget(", "!presentation.foregroundReady", "false"),
+            ("service", "private fun currentNotificationStopTarget(", "!processController.mayFinalize(this, capability.ownerLease.generation)", "false"),
+            ("service", "internal fun rearmFailedNotificationStop(", "::currentNotificationStopTarget", "{ expectedTarget }"),
+            ("flow", "fun rearmFailedAndroidVpnNotificationStop(", "notificationTarget() != expectedTarget", "false"),
+            ("flow", "fun rearmFailedAndroidVpnNotificationStop(", "currentTarget() != expectedTarget\n    )", "false\n    )"),
+            ("flow", "fun rearmFailedAndroidVpnNotificationStop(", "AndroidVpnNotificationStopRearmResult.Failed(failure)", "AndroidVpnNotificationStopRearmResult.Rearmed"),
+            ("controller", "fun rearmFailedStop(", "explicitStamp = stamp", "explicitStamp = null"),
+            ("controller", "fun rearmFailedStop(", "preserveExistingStamp = false", "preserveExistingStamp = true"),
+            ("controller", "fun rearmFailedStop(", "explicitStopTarget = expectedTarget", "explicitStopTarget = null"),
+            ("controller", "fun rearmFailedStop(", "standaloneStopTarget(observed.extras) == expectedTarget", "true"),
+        )
+        for alias, anchor, marker, replacement in mutations:
+            with self.subTest(alias=alias, marker=marker), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                files = self._write_android_vpn_notification_stop_owner_fixture(repository)
+                for name in ("stop", "service", "flow", "controller"):
+                    files[name].write_text((android / files[name].name).read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertEqual(check_android_vpn_notification_stop_owner(repository), [])
+                path = files[alias]
+                source = path.read_text(encoding="utf-8")
+                start = source.index(anchor)
+                body = source[start:]
+                self.assertIn(marker, body)
+                path.write_text(source[:start] + body.replace(marker, replacement, 1), encoding="utf-8")
+                details = [x.detail for x in check_android_vpn_notification_stop_owner(repository)]
+                self.assertTrue(any("Receiver must synchronously" in x or "Failed notification handoff" in x for x in details), details)
 
     def test_android_vpn_notification_stop_owner_fixture_is_complete(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -6708,6 +7273,18 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
     def test_android_vpn_notification_stop_payload_mutations_are_rejected(self) -> None:
         mutations = (
+            (
+                "controller",
+                "stamp?.stopTarget ?: explicitStopTarget ?: currentStopTarget()",
+                "currentStopTarget() ?: explicitStopTarget ?: stamp?.stopTarget",
+                "use a non-null target factory",
+            ),
+            (
+                "controller",
+                "return stopActionMatchesTarget(context, action, stamp?.stopTarget)",
+                "return stopActionMatchesTarget(context, action, currentStopTarget())",
+                "exact NO_CREATE, ONE_SHOT, IMMUTABLE broadcast identity",
+            ),
             (
                 "controller",
                 "val stopFlags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE",
@@ -7463,11 +8040,18 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "class AndroidPlatformStartPrepareOutboxWorker {\n"
                 "  fun execute(): Result {\n"
                 "    val prepared = coreArtifact.prepare(request)\n"
-                "    val decision = permissionDecision.decide()\n"
+                "    val decision = if (payload.establishOnly) {\n"
+                "      AndroidPlatformStartPermissionRoute.EstablishOnly(successorEffectID)\n"
+                "    } else {\n"
+                "      decideInteractivePermission(claim, materialization, successorEffectID, nowUnixMs)\n"
+                "    }\n"
                 "    armDecisionCacheExpiry(prepared)\n"
                 "    val applied = applyPreparedStart(prepared, decision)\n"
                 "    scheduler.schedule(ticket)\n"
                 "    return result(applied)\n"
+                "  }\n"
+                "  private fun decideInteractivePermission(): Route {\n"
+                "    return permissionDecision.decide()\n"
                 "  }\n"
                 "  private fun applyPreparedStart(prepared: Prepared, decision: Decision): Applied {\n"
                 "    return applyClaimTransition(claim) { current, located ->\n"
@@ -7834,8 +8418,16 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             (source_root / "AndroidPlatformNativeOutboxWorker.kt").write_text(
                 "class AndroidPlatformNativeOutboxWorker {\n"
                 "  fun execute(): Result {\n"
-                "    val outcome = native.execute(prepared.request)\n"
-                "    val proof = effectProof(outcome)\n"
+                "    val dispatchRequest = when (val request = prepared.request) {\n"
+                "      is AndroidPlatformNativeEffectRequest.Start -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Reload -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Rollback -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Stop,\n"
+                "      is AndroidPlatformNativeEffectRequest.Cleanup -> request\n"
+                "    }\n"
+                "    val outcome = native.execute(dispatchRequest)\n"
+                "    val completedUnixMs = clock.now()\n"
+                "    val proof = effectProof(claim, prepared.request, outcome, witness, completedUnixMs)\n"
                 "    return commitTerminalOutcome(claim, prepared, proof, completedUnixMs)\n"
                 "  }\n"
                 "  private fun commitTerminalOutcome(): Result {\n"
@@ -8078,7 +8670,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "class AndroidPlatformNativeOutboxWorker {\n"
                 "  fun execute(): Result {\n"
                 "    val current = repository.snapshotAuthority()\n"
-                "    val outcome = native.execute(prepared.request)\n"
+                "    val dispatchRequest = when (val request = prepared.request) {\n"
+                "      is AndroidPlatformNativeEffectRequest.Start -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Reload -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Rollback -> request.copy(appliedSourceReceipt = appliedSourceReceipt)\n"
+                "      is AndroidPlatformNativeEffectRequest.Stop,\n"
+                "      is AndroidPlatformNativeEffectRequest.Cleanup -> request\n"
+                "    }\n"
+                "    val outcome = native.execute(dispatchRequest)\n"
                 "    val transition = completeTransition(current, prepared, outcome)\n"
                 "    scheduler.schedule(ticket)\n"
                 "    return repository.commit(transition.transaction)\n"
@@ -8954,47 +9553,10 @@ pathProbeResult: capture.pathProbeResultSnapshot,
     def test_diagnostic_export_result_revalidates_exact_operation_owner(
         self,
     ) -> None:
+        action_relative = "ui/flutter/lib/diagnostics/diagnostic_export_action_coordinator.dart"
         sources = {
-            "ui/flutter/lib/diagnostics/"
-            "diagnostic_export_action_coordinator.dart": """
-class DiagnosticExportActionCoordinator {
-  Future<void> export({
-    required currentOperation,
-    required applyStart,
-    required isActive,
-    required applyResult,
-    required applyFinished,
-    required scheduleNoticeDismiss,
-    required notifyExportEnd,
-  }) async {
-    final startUpdate = diagnosticExportStartUpdate(currentOperation());
-    final operationOwner = startUpdate.operation;
-    var startAttempted = false;
-    try {
-      startAttempted = true;
-      applyStart(startUpdate);
-      final result = await _exportDiagnostics(
-        current: operationOwner,
-      );
-      if (!isActive() || !identical(currentOperation(), operationOwner)) {
-        return;
-      }
-      applyResult(result);
-      if (result.shouldDismissNotice) {
-        scheduleNoticeDismiss();
-      }
-    } finally {
-      if (startAttempted && isActive()) {
-        try {
-          applyFinished(diagnosticExportFinishedUpdate(currentOperation()));
-        } finally {
-          notifyExportEnd();
-        }
-      }
-    }
-  }
-}
-""",
+            # Copy the actual independent-token/continuation owner, not a weaker mock.
+            action_relative: (Path(__file__).resolve().parents[2] / action_relative).read_text(encoding="utf-8"),
             "ui/flutter/lib/home/home_controller_runtime_actions.dart": """
 Future<void> exportDiagnostics() {
   return _diagnosticExportAction.export(
@@ -9047,8 +9609,8 @@ late final DiagnosticExportActionCoordinator _diagnosticExportAction;
             (
                 "ui/flutter/lib/diagnostics/"
                 "diagnostic_export_action_coordinator.dart",
-                "if (startAttempted && isActive())",
-                "if (isActive())",
+                "if (startAttempted && identical(_activeExport, exportOwner))",
+                "if (identical(_activeExport, exportOwner))",
             ),
             (
                 "ui/flutter/lib/diagnostics/"
@@ -9059,20 +9621,18 @@ late final DiagnosticExportActionCoordinator _diagnosticExportAction;
             (
                 "ui/flutter/lib/diagnostics/"
                 "diagnostic_export_action_coordinator.dart",
-                "!identical(currentOperation(), operationOwner)",
+                "identical(currentOperation(), operationOwner)",
                 "currentOperation() == operationOwner",
             ),
             (
                 "ui/flutter/lib/diagnostics/"
                 "diagnostic_export_action_coordinator.dart",
-                "      if (!isActive() || "
-                "!identical(currentOperation(), operationOwner)) {\n"
+                "      if (!canContinue() || result.isCancelled) {\n"
                 "        return;\n"
                 "      }\n"
                 "      applyResult(result);",
                 "      applyResult(result);\n"
-                "      if (!isActive() || "
-                "!identical(currentOperation(), operationOwner)) {\n"
+                "      if (!canContinue() || result.isCancelled) {\n"
                 "        return;\n"
                 "      }",
             ),
@@ -9080,13 +9640,10 @@ late final DiagnosticExportActionCoordinator _diagnosticExportAction;
                 "ui/flutter/lib/diagnostics/"
                 "diagnostic_export_action_coordinator.dart",
                 "      applyResult(result);\n"
-                "      if (result.shouldDismissNotice) {\n"
-                "        scheduleNoticeDismiss();",
-                "      if (result.shouldDismissNotice) {\n"
-                "        scheduleNoticeDismiss();\n"
-                "      }\n"
+                "      if (result.shouldDismissNotice &&",
+                "      scheduleNoticeDismiss();\n"
                 "      applyResult(result);\n"
-                "      if (result.shouldDismissNotice) {",
+                "      if (result.shouldDismissNotice &&",
             ),
             (
                 "ui/flutter/lib/diagnostics/"
@@ -9097,14 +9654,74 @@ late final DiagnosticExportActionCoordinator _diagnosticExportAction;
             (
                 "ui/flutter/lib/diagnostics/"
                 "diagnostic_export_action_coordinator.dart",
-                "          applyFinished("
-                "diagnosticExportFinishedUpdate(currentOperation()));\n"
-                "        } finally {\n"
-                "          notifyExportEnd();",
-                "          applyFinished("
-                "diagnosticExportFinishedUpdate(currentOperation()));\n"
-                "          notifyExportEnd();\n"
-                "        } finally {",
+                "            try {\n"
+                "              // An unrelated UI operation may replace the export message\n"
+                "              // while this export still owns the busy lease. Preserve that\n"
+                "              // operation, but never settle a newer export's lease.\n"
+                "              applyFinished(\n"
+                "                diagnosticExportFinishedUpdate(currentOperation()),\n"
+                "              );\n"
+                "            } finally {\n"
+                "              if (identical(_activeExport, exportOwner)) {\n"
+                "                notifyExportEnd();\n"
+                "              }\n"
+                "            }",
+                "            applyFinished(diagnosticExportFinishedUpdate(currentOperation()));\n"
+                "            if (identical(_activeExport, exportOwner)) { notifyExportEnd(); }",
+            ),
+            (
+                action_relative,
+                "_activeExport = exportOwner;",
+                "_activeExport = Object();",
+            ),
+            (
+                action_relative,
+                "identical(_activeExport, exportOwner) &&\n        isActive()",
+                "isActive()",
+            ),
+            (
+                action_relative,
+                "canContinue: canContinue,",
+                "canContinue: () => true,",
+            ),
+            (
+                action_relative,
+                "if (!canContinue() || result.isCancelled)",
+                "if (!canContinue())",
+            ),
+            (
+                action_relative,
+                "identical(currentOperation(), result.uiUpdate.operation)",
+                "identical(currentOperation(), operationOwner)",
+            ),
+            (
+                action_relative,
+                "if (startAttempted && identical(_activeExport, exportOwner))",
+                "if (startAttempted && isActive())",
+            ),
+            (
+                action_relative,
+                "              if (identical(_activeExport, exportOwner)) {\n"
+                "                notifyExportEnd();\n"
+                "              }",
+                "              notifyExportEnd();",
+            ),
+            (
+                action_relative,
+                "          if (identical(_activeExport, exportOwner)) {\n"
+                "            _activeExport = null;\n"
+                "          }",
+                "          _activeExport = null;",
+            ),
+            (
+                action_relative,
+                "              applyFinished(",
+                "              _activeExport = null;\n              applyFinished(",
+            ),
+            (
+                action_relative,
+                "identical(currentOperation(), operationOwner);",
+                "true; // identical(currentOperation(), operationOwner);",
             ),
             (
                 "ui/flutter/lib/home/home_controller_runtime_actions.dart",
@@ -9362,6 +9979,30 @@ late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
                     details,
                 )
 
+    def test_tunnel_status_warning_publication_keeps_distinct_exception_scope(self) -> None:
+        source_repository = Path(__file__).resolve().parents[2]
+        relative = "ui/flutter/lib/diagnostics/tunnel_status_refresh_coordinator.dart"
+        mutations = (
+            ("operation.tunnelReadWarning == null", "true"),
+            ("_pollWarningGeneration = previousWarningGeneration", "_pollWarningGeneration = null"),
+            ("_pollWarningGeneration = previousWarningGeneration;\n              rethrow;", "_pollWarningGeneration = previousWarningGeneration;\n              return;"),
+            ("final operation = request.currentOperation?.call();", "_authorityState = TunnelAuthoritySyncState.failed;\n          final operation = request.currentOperation?.call();"),
+        )
+        for marker, replacement in mutations:
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                for name in (relative, "ui/flutter/lib/home/home_controller_tunnel_actions.dart", "ui/flutter/lib/home/home_controller.dart"):
+                    path = repository / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text((source_repository / name).read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertEqual(check_tunnel_status_sync_result_owner_boundary(repository), [])
+                path = repository / relative
+                source = path.read_text(encoding="utf-8")
+                self.assertIn(marker, source)
+                path.write_text(source.replace(marker, replacement, 1), encoding="utf-8")
+                details = [x.detail for x in check_tunnel_status_sync_result_owner_boundary(repository)]
+                self.assertTrue(any("Established tunnel read failure" in x for x in details), details)
+
     def test_tunnel_status_sync_revalidates_exact_status_owner(self) -> None:
         sources = {
             "ui/flutter/lib/diagnostics/"
@@ -9488,13 +10129,17 @@ class TunnelStatusRefreshCoordinator {
 Future<void> syncTunnelStatus({
   bool ensureFreshAfterActive = false,
 }) {
+  Object? runtimeApplyReadOwner;
   return _statusRefresh.sync(
-    fetchStatus: _bridge.tunnelStatus,
+    fetchStatus: () {
+      runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;
+      return _bridge.tunnelStatus();
+    },
     isActive: () => isActive,
     currentStatus: () => _tunnelStatus,
     ensureFreshAfterActive: ensureFreshAfterActive,
     applyStatusUpdate: (update) {
-      _commit(() => _applyTunnelActionState(update));
+      _commit(() => _applyTunnelActionState(update, runtimeApplyReadOwner: runtimeApplyReadOwner,));
     },
   );
 }
@@ -9678,13 +10323,28 @@ void handleLifecycle(String state) {
             ),
             (
                 "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "_commit(() => _applyTunnelActionState(update));",
+                "_commit(() => _applyTunnelActionState(update, runtimeApplyReadOwner: runtimeApplyReadOwner,));",
                 "_commit(() => _tunnelStatus = update.status);",
             ),
             (
                 "ui/flutter/lib/home/home_controller.dart",
                 "syncTunnelStatus(ensureFreshAfterActive: true)",
                 "syncTunnelStatus()",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;",
+                "runtimeApplyReadOwner = null;",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "runtimeApplyReadOwner: runtimeApplyReadOwner,",
+                "runtimeApplyReadOwner: null,",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "return _statusRefresh.sync(",
+                "if (!_ownsRuntimeApplyOperation) { return; } return _statusRefresh.sync(",
             ),
         )
         for relative, marker, replacement in mutations:
@@ -9712,9 +10372,19 @@ void handleLifecycle(String state) {
             "tunnel_status_refresh_coordinator.dart": """
 class TunnelStatusRefreshCoordinator {
   Future<void> poll({
+    required String lifecycleState,
+    required TunnelStatusFetcher fetchStatus,
+    required bool Function() isActive,
     required TunnelStatusReader currentStatus,
     required OperationStateReader currentOperation,
+    required TunnelStatusUpdateApplier applyStatusUpdate,
+    required OperationStateApplier applyOperation,
+    required void Function() stopPolling,
+    void Function(Object error)? onReadFailure,
   }) async {
+    if (_disposed || _inProgress || lifecycleState != _activeLifecycleState) {
+      return;
+    }
     final generation = ++_generation;
     final statusOwner = currentStatus();
     final operationOwner = currentOperation();
@@ -9729,12 +10399,14 @@ class TunnelStatusRefreshCoordinator {
             !identical(currentOperation(), operationOwner)) {
           return;
         }
-        var failed = operationOwner.showBridgeError(error);
-        if (operationOwner.busy &&
-            operationOwner.busyPhase == tunnelStartBusyPhase) {
-          failed = failed.complete();
-        }
-        applyOperation(failed);
+        _pollWarningGeneration = generation;
+        onReadFailure?.call(error);
+        applyOperation(operationOwner.withTunnelReadWarning(
+          TunnelStatusReadWarning(generation: generation),
+        ));
+        // A typed status read can fail transiently while either the tunnel
+        // lifecycle or a committed runtime apply is still pending. The owner
+        // decides when each polling reason is terminal.
         return;
       }
       if (!_accepts(generation, isActive) ||
@@ -9742,20 +10414,39 @@ class TunnelStatusRefreshCoordinator {
         return;
       }
       applyStatusUpdate(tunnelStatusRefreshUpdate(status));
+      // Publication can preserve/change a business error or notice. Clear
+      // only the exact read-warning owner, never replace that operation.
+      final current = currentOperation();
+      final warning = current.tunnelReadWarning;
+      if (warning != null &&
+          identical(warning, operationOwner.tunnelReadWarning) &&
+          warning.generation == _pollWarningGeneration) {
+        applyOperation(current.withTunnelReadWarning(null));
+        _pollWarningGeneration = null;
+      }
     } finally {
       _inProgress = false;
+      _startPendingSync();
     }
+  }
+  bool _accepts(int generation, bool Function() isActive) {
+    return !_disposed && generation == _generation && isActive();
   }
 }
 """,
             "ui/flutter/lib/home/home_controller_tunnel_actions.dart": """
 Future<void> _pollTunnelStatus() {
+  Object? runtimeApplyReadOwner;
   return _statusRefresh.poll(
+    fetchStatus: () {
+      runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;
+      return _bridge.tunnelStatus();
+    },
     isActive: () => isActive && _lifecycleState == 'resumed',
     currentStatus: () => _tunnelStatus,
     currentOperation: () => _operation,
     applyStatusUpdate: (update) {
-      _commit(() => _applyTunnelActionState(update));
+      _commit(() => _applyTunnelActionState(update, runtimeApplyReadOwner: runtimeApplyReadOwner,));
     },
     applyOperation: (operation) {
       _commit(() => _operation = operation);
@@ -9784,115 +10475,119 @@ final TunnelStatusRefreshCoordinator _statusRefresh;
 
         self.assertEqual(check_sources(sources), [])
 
+        coordinator = (
+            "ui/flutter/lib/diagnostics/"
+            "tunnel_status_refresh_coordinator.dart"
+        )
+        home = "ui/flutter/lib/home/home_controller_tunnel_actions.dart"
         mutations = (
+            (coordinator, "required TunnelStatusReader currentStatus,",
+             "TunnelStatusReader? currentStatus,"),
+            (coordinator, "required OperationStateReader currentOperation,",
+             "OperationStateReader? currentOperation,"),
+            (coordinator, "final generation = ++_generation;",
+             "final generation = _generation;"),
+            (coordinator, "final statusOwner = currentStatus();",
+             "final statusOwner = status;"),
+            (coordinator, "final operationOwner = currentOperation();",
+             "final operationOwner = otherOperation;"),
+            (coordinator, "_disposed || _inProgress || lifecycleState",
+             "_inProgress || lifecycleState"),
+            (coordinator, "      return;\n    }\n    final generation",
+             "    }\n    final generation"),
+            (coordinator, "_inProgress = true;", "_inProgress = false;"),
+            (coordinator, "status = await fetchStatus();",
+             "status = await fetchStatus();\n"
+             "        applyStatusUpdate(tunnelStatusRefreshUpdate(status));"),
+            (coordinator, "} catch (error) {", "} catch (publicationError) {"),
+            (coordinator, "if (!_accepts(generation, isActive) ||",
+             "if (_accepts(generation, isActive) ||"),
+            (coordinator, "!identical(currentStatus(), statusOwner)",
+             "currentStatus() == statusOwner"),
+            (coordinator, "!identical(currentOperation(), operationOwner)",
+             "currentOperation() == operationOwner"),
+            (coordinator, "_pollWarningGeneration = generation;",
+             "_pollWarningGeneration = _generation;"),
+            (coordinator, "TunnelStatusReadWarning(generation: generation)",
+             "TunnelStatusReadWarning(generation: 0)"),
+            (coordinator, "operationOwner.withTunnelReadWarning(",
+             "currentOperation().withTunnelReadWarning("),
+            (coordinator, "_pollWarningGeneration = generation;",
+             "_pollWarningGeneration = generation;\n"
+             "        operationOwner.showBridgeError(error);"),
+            (coordinator, "_pollWarningGeneration = generation;",
+             "_pollWarningGeneration = generation;\n"
+             "        operationOwner.complete();"),
+            (coordinator, "_pollWarningGeneration = generation;",
+             "_pollWarningGeneration = generation;\n"
+             "        operationOwner.busyPhase = '';"),
+            (coordinator, "_pollWarningGeneration = generation;",
+             "_pollWarningGeneration = generation;\n        stopPolling();"),
+            (coordinator, "onReadFailure?.call(error);",
+             "onReadFailure?.call(error);\n"
+             "        applyStatusUpdate(tunnelStatusRefreshUpdate(status));"),
+            (coordinator, "onReadFailure?.call(error);",
+             "onReadFailure?.call(error);\n"
+             "        applyOperation(const UiOperationState.idle());"),
+            (coordinator, "        return;\n      }\n"
+             "      if (!_accepts(generation, isActive)",
+             "      }\n      if (!_accepts(generation, isActive)"),
+            (coordinator, "      if (!_accepts(generation, isActive) ||\n"
+             "          !identical(currentStatus(), statusOwner)) {\n"
+             "        return;\n      }\n"
+             "      applyStatusUpdate(tunnelStatusRefreshUpdate(status));",
+             "      applyStatusUpdate(tunnelStatusRefreshUpdate(status));\n"
+             "      if (!_accepts(generation, isActive) ||\n"
+             "          !identical(currentStatus(), statusOwner)) {\n"
+             "        return;\n      }"),
+            (coordinator, "final current = currentOperation();",
+             "final current = operationOwner;"),
+            (coordinator, "identical(warning, operationOwner.tunnelReadWarning)",
+             "warning == operationOwner.tunnelReadWarning"),
+            (coordinator, "if (warning != null &&", "if (warning == null &&"),
+            (coordinator, "warning.generation == _pollWarningGeneration",
+             "warning.generation == generation"),
+            (coordinator, "applyOperation(current.withTunnelReadWarning(null));",
+             "applyOperation(operationOwner.withTunnelReadWarning(null));"),
+            (coordinator, "applyOperation(current.withTunnelReadWarning(null));",
+             "applyOperation(current.clearMessages());"),
+            (coordinator, "_pollWarningGeneration = null;",
+             "_pollWarningGeneration = 0;"),
+            (coordinator, "_inProgress = false;", "_inProgress = true;"),
+            (coordinator, "_startPendingSync();", ""),
+            (coordinator, "} finally {", "} catch (ignored) {"),
+            (coordinator, "return !_disposed && generation == _generation && isActive();",
+             "return generation == _generation && isActive();"),
+            (coordinator, "return !_disposed && generation == _generation && isActive();",
+             "return !_disposed && isActive();"),
+            (coordinator, "return !_disposed && generation == _generation && isActive();",
+             "return !_disposed && generation == _generation;"),
+            (home, "isActive: () => isActive && _lifecycleState == 'resumed',",
+             "isActive: () => isActive,"),
+            (home, "currentStatus: () => _tunnelStatus,",
+             "currentStatus: () => statusSnapshot,"),
+            (home, "currentOperation: () => _operation,",
+             "currentOperation: () => operationSnapshot,"),
+            (home, "_commit(() => _applyTunnelActionState(update, runtimeApplyReadOwner: runtimeApplyReadOwner,));",
+             "_commit(() => _tunnelStatus = update.status);"),
+            (home, "_commit(() => _operation = operation);", "_notify();"),
+            ("ui/flutter/lib/home/home_controller.dart",
+             "final TunnelStatusRefreshCoordinator _statusRefresh;",
+             "final Object _statusRefresh;"),
             (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "required TunnelStatusReader currentStatus,",
-                "TunnelStatusReader? currentStatus,",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "final generation = ++_generation;",
-                "final generation = _generation;",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "final statusOwner = currentStatus();",
-                "final statusOwner = status;",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "      if (!_accepts(generation, isActive) ||\n"
-                "          !identical(currentStatus(), statusOwner)) {\n"
-                "        return;\n"
-                "      }\n"
-                "      applyStatusUpdate(tunnelStatusRefreshUpdate(status));",
-                "      applyStatusUpdate(tunnelStatusRefreshUpdate(status));\n"
-                "      if (!_accepts(generation, isActive) ||\n"
-                "          !identical(currentStatus(), statusOwner)) {\n"
-                "        return;\n"
-                "      }",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "      } catch (error) {\n"
-                "        if (!_accepts(generation, isActive) ||\n"
-                "            !identical(currentStatus(), statusOwner) ||",
-                "      } catch (error) {\n"
-                "        if (!_accepts(generation, isActive) ||\n"
-                "            currentStatus() == statusOwner ||",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "!identical(currentOperation(), operationOwner)",
-                "currentOperation() == operationOwner",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "operationOwner.showBridgeError(error)",
-                "currentOperation().showBridgeError(error)",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "        applyOperation(failed);\n"
-                "        return;",
-                "        applyOperation(failed);\n"
-                "        applyStatusUpdate(tunnelStatusRefreshUpdate(status));\n"
-                "        return;",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "operationOwner.busy &&\n"
-                "            operationOwner.busyPhase == tunnelStartBusyPhase",
-                "currentOperation().busy &&\n"
-                "            currentOperation().busyPhase == "
-                "tunnelStartBusyPhase",
-            ),
-            (
-                "ui/flutter/lib/diagnostics/"
-                "tunnel_status_refresh_coordinator.dart",
-                "_inProgress = false;",
-                "_inProgress = true;",
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "runtimeApplyReadOwner = _runtimeApplyTracker.commitOwner;",
+                "runtimeApplyReadOwner = null;",
             ),
             (
                 "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "isActive: () => isActive && "
-                "_lifecycleState == 'resumed',",
-                "isActive: () => isActive,",
+                "runtimeApplyReadOwner: runtimeApplyReadOwner,",
+                "runtimeApplyReadOwner: null,",
             ),
             (
                 "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "currentStatus: () => _tunnelStatus,",
-                "currentStatus: () => statusSnapshot,",
-            ),
-            (
-                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "currentOperation: () => _operation,",
-                "currentOperation: () => operationSnapshot,",
-            ),
-            (
-                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "_commit(() => _applyTunnelActionState(update));",
-                "_commit(() => _tunnelStatus = update.status);",
-            ),
-            (
-                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "_commit(() => _operation = operation);",
-                "_notify();",
-            ),
-            (
-                "ui/flutter/lib/home/home_controller.dart",
-                "final TunnelStatusRefreshCoordinator _statusRefresh;",
-                "final Object _statusRefresh;",
+                "return _statusRefresh.poll(",
+                "if (!_ownsRuntimeApplyOperation) { return; } return _statusRefresh.poll(",
             ),
         )
         for relative, marker, replacement in mutations:
@@ -10000,6 +10695,45 @@ extension HomeTunnelActions on HomeController {
 
         self.assertEqual(check_sources(sources), [])
 
+        home = "ui/flutter/lib/home/home_controller_tunnel_actions.dart"
+        scoped_sources = dict(sources)
+        scoped_sources[home] = sources[home].replace(
+            "    TunnelStopReasonView reason,\n  ) {",
+            "    TunnelStopReasonView reason, {\n"
+            "    TunnelSessionCursorView? expectedSessionCursor,\n  }) {",
+            1,
+        ).replace(
+            "    _commit(() => _tunnelStopInProgress = true);",
+            "    _tunnelStopExpectedSessionCursor = expectedSessionCursor;\n"
+            "    _commit(() => _tunnelStopInProgress = true);",
+            1,
+        ).replace(
+            "      () => _bridge.stopTunnel(reason: reason),",
+            "      () => _bridge.stopTunnel(\n"
+            "        reason: reason,\n"
+            "        expectedSessionCursor: expectedSessionCursor,\n"
+            "      ),",
+            1,
+        )
+        self.assertNotEqual(scoped_sources[home], sources[home])
+        self.assertEqual(check_sources(scoped_sources), [])
+
+        preparing_sources = dict(scoped_sources)
+        preparing_sources[home] = scoped_sources[home].replace(
+            "    TunnelSessionCursorView? expectedSessionCursor,\n",
+            "    TunnelSessionCursorView? expectedSessionCursor,\n"
+            "    TunnelPreparingStartView? preparingStart,\n",
+            1,
+        ).replace(
+            "      () => _bridge.stopTunnel(\n",
+            "      () => preparingStart != null\n"
+            "          ? _bridge.cancelPreparingTunnelStart(preparingStart)\n"
+            "          : _bridge.stopTunnel(\n",
+            1,
+        )
+        self.assertNotEqual(preparing_sources[home], scoped_sources[home])
+        self.assertEqual(check_sources(preparing_sources), [])
+
         mutations = (
             (
                 "ui/flutter/lib/diagnostics/connection_readiness.dart",
@@ -10063,24 +10797,83 @@ extension HomeTunnelActions on HomeController {
                 "isActive: () => isActive,",
             ),
         )
-        for relative, marker, replacement in mutations:
-            with self.subTest(relative=relative, marker=marker):
-                mutated = dict(sources)
-                self.assertIn(marker, mutated[relative])
-                mutated[relative] = mutated[relative].replace(
-                    marker,
-                    replacement,
-                    1,
-                )
+        for label, baseline in (
+            ("legacy", sources),
+            ("confirmed", scoped_sources),
+            ("preparing", preparing_sources),
+        ):
+            for relative, marker, replacement in mutations:
+                with self.subTest(label=label, relative=relative, marker=marker):
+                    mutated = dict(baseline)
+                    self.assertIn(marker, mutated[relative])
+                    mutated[relative] = mutated[relative].replace(
+                        marker,
+                        replacement,
+                        1,
+                    )
+                    details = check_sources(mutated)
+                    self.assertTrue(
+                        any(
+                            "tunnel stop" in item.lower()
+                            or "tunnel start" in item.lower()
+                            or "stop lease" in item.lower()
+                            or "start timeout" in item.lower()
+                            for item in details
+                        ),
+                        details,
+                    )
+
+        forwarding = "        expectedSessionCursor: expectedSessionCursor,\n"
+        for label, baseline in (
+            ("confirmed", scoped_sources),
+            ("preparing", preparing_sources),
+        ):
+            for replacement in (
+                "",
+                "        expectedSessionCursor: null,\n",
+                "        expectedSessionCursor: anotherCursor,\n",
+            ):
+                with self.subTest(label=label, forwarding=replacement):
+                    mutated = dict(baseline)
+                    self.assertIn(forwarding, mutated[home])
+                    mutated[home] = mutated[home].replace(forwarding, replacement, 1)
+                    details = check_sources(mutated)
+                    self.assertTrue(
+                        any("Home Tunnel Stop must coalesce" in item for item in details),
+                        details,
+                    )
+
+        preparing_mutations = (
+            ("preparingStart != null", "preparingStart == null"),
+            (
+                "_bridge.cancelPreparingTunnelStart(preparingStart)",
+                "_bridge.cancelPreparingTunnelStart(null)",
+            ),
+            (
+                "_bridge.cancelPreparingTunnelStart(preparingStart)",
+                "_bridge.cancelPreparingTunnelStart(anotherStart)",
+            ),
+            (
+                "preparingStart != null\n"
+                "          ? _bridge.cancelPreparingTunnelStart(preparingStart)\n"
+                "          : ",
+                "",
+            ),
+            # Dispatch outside the guarded closure would run before the Future
+            # owns both branches; the cancellation must remain inside sync.
+            (
+                "() => preparingStart != null",
+                "() => null, preparingStart != null",
+            ),
+        )
+        for marker, replacement in preparing_mutations:
+            with self.subTest(preparing_dispatch=marker, replacement=replacement):
+                mutated = dict(preparing_sources)
+                self.assertIn(marker, mutated[home])
+                mutated[home] = mutated[home].replace(marker, replacement, 1)
                 details = check_sources(mutated)
                 self.assertTrue(
-                    any(
-                        "tunnel stop" in item.lower()
-                        or "tunnel start" in item.lower()
-                        or "stop lease" in item.lower()
-                        or "start timeout" in item.lower()
-                        for item in details
-                    ),
+                    any("Home Tunnel Stop must coalesce" in item for item in details),
                     details,
                 )
 
@@ -11183,6 +11976,15 @@ class RuntimeRuleActionCoordinator {
       onCommitted: onCommitted,
     ),
   );
+  void saveReviewedDraft() => saveMutation(
+    (onCommitted) => commands.upsertRule(
+      draft: reviewedDraft,
+      onCommitted: (commit) {
+        committed = true;
+        onCommitted(commit);
+      },
+    ),
+  );
 }
 """,
             "ui/flutter/lib/home/home_controller_runtime_actions.dart": """
@@ -11275,6 +12077,16 @@ void _recordRuntimeCommit(
                 "ui/flutter/lib/rules/runtime_rule_action_coordinator.dart",
                 "onCommitted: onCommitted,",
                 "onCommitted: null,",
+            ),
+            (
+                "ui/flutter/lib/rules/runtime_rule_action_coordinator.dart",
+                "onCommitted(commit);",
+                "// onCommitted(commit);\n        staleObserver(commit);",
+            ),
+            (
+                "ui/flutter/lib/rules/runtime_rule_action_coordinator.dart",
+                "onCommitted(commit);",
+                "onCommitted(staleCommit);",
             ),
             (
                 "ui/flutter/lib/home/home_controller_runtime_actions.dart",
@@ -11426,6 +12238,11 @@ void _applyRuntimeMutationUiUpdate(RuntimeMutationUiUpdate update) {
 }
 """,
             "ui/flutter/lib/home/home_controller_tunnel_actions.dart": """
+void _applyTunnelActionState(TunnelActionStateUpdate update, {Object? runtimeApplyReadOwner,}) {
+  _tunnelStatus = update.status;
+  _observeRuntimeApply(update.status, readCommitOwner: runtimeApplyReadOwner,);
+}
+
 void _recordRuntimeCommit(
   RuntimeMutationCommit commit, {
   required bool ownsOperation,
@@ -11450,9 +12267,9 @@ void _recordRuntimeCommit(
   });
 }
 
-void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
+void _observeRuntimeApply(TunnelStatusView status, {Object? readCommitOwner,}) {
   final previous = _runtimeApplyPresentation;
-  final next = _runtimeApplyTracker.observe(outcome);
+  final next = _runtimeApplyTracker.observe(status.lifecycle.artifactApply, status: status, readCommitOwner: readCommitOwner,);
   _runtimeApplyPresentation = next;
   if (next.shouldPoll) {
     _startStatusPolling();
@@ -11468,7 +12285,7 @@ void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
       return;
     case RuntimeApplyPresentationState.pending:
       _replaceRuntimeApplyOwnedOperation(
-        _operation.showNotice(pending),
+        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyPending)),
         retainOwner: true,
       );
       return;
@@ -11478,7 +12295,7 @@ void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
         return;
       }
       _replaceRuntimeApplyOwnedOperation(
-        _operation.showNotice(notRequired),
+        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyNotRequired)),
         retainOwner: false,
       );
       return;
@@ -11488,13 +12305,13 @@ void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
         return;
       }
       _replaceRuntimeApplyOwnedOperation(
-        _operation.showNotice(applied),
+        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyApplied)),
         retainOwner: false,
       );
       return;
     case RuntimeApplyPresentationState.failed:
       _replaceRuntimeApplyOwnedOperation(
-        _operation.showError(failed),
+        _operation.showError(UiMessage(UiMessageKind.runtimeApplyFailed, next.error)),
         retainOwner: false,
       );
       return;
@@ -11594,7 +12411,7 @@ void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
             ),
             (
                 "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
-                "final next = _runtimeApplyTracker.observe(outcome);",
+                "final next = _runtimeApplyTracker.observe(status.lifecycle.artifactApply, status: status, readCommitOwner: readCommitOwner,);",
                 "final next = stalePresentation;",
             ),
             (
@@ -11616,6 +12433,36 @@ void _observeRuntimeApply(TunnelArtifactApplyView outcome) {
                 "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
                 "retainOwner: false,",
                 "retainOwner: true,",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "readCommitOwner: runtimeApplyReadOwner,",
+                "readCommitOwner: null,",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "final previous = _runtimeApplyPresentation;",
+                "if (!_ownsRuntimeApplyOperation) { return; } final previous = _runtimeApplyPresentation;",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "case RuntimeApplyPresentationState.notRequired:\n      if (!_ownsRuntimeApplyOperation) {",
+                "case RuntimeApplyPresentationState.notRequired:\n      if (false) {",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "_replaceRuntimeApplyOwnedOperation(\n        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyNotRequired))",
+                "_replaceUnownedOperation(\n        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyNotRequired))",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "case RuntimeApplyPresentationState.committed:\n      return;",
+                "case RuntimeApplyPresentationState.committed:\n      _claimRuntimeApplyOperation(_operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyCommitted)));\n      return;",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_tunnel_actions.dart",
+                "_replaceRuntimeApplyOwnedOperation(\n        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyNotRequired)),\n        retainOwner: false,\n      );\n      return;",
+                "_replaceRuntimeApplyOwnedOperation(\n        _operation.showNotice(const UiMessage(UiMessageKind.runtimeApplyApplied)),\n        retainOwner: false,\n      );\n      final expectedKind = UiMessageKind.runtimeApplyNotRequired;\n      return;",
             ),
         )
         for relative, marker, replacement in mutations:
@@ -13906,6 +14753,14 @@ class ProfileSelectionUiOwner {
 """,
             "ui/flutter/lib/home/home_controller_profile_actions.dart": """
 Future<void> selectProfile(ProfileSummaryView summary) async {
+  await _activateSelectedProfile(summary);
+}
+
+Future<void> switchConnectedProfile(ProfileSummaryView target) async {
+  await _activateSelectedProfile(target, ownsSelection: ownsSwitch);
+}
+
+Future<void> _activateSelectedProfile(ProfileSummaryView summary) async {
   _beginProfileAction();
   final selectionOwner = ProfileSelectionUiOwner.capture(
     target: summary,
@@ -13979,6 +14834,11 @@ Future<void> selectProfile(ProfileSummaryView summary) async {
                 "ui/flutter/lib/home/home_controller_profile_actions.dart",
                 "final reconciled = selectionOwner.reconcile(",
                 "final reconciled = updateProfileSelection(",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_profile_actions.dart",
+                "_activateSelectedProfile(target, ownsSelection: ownsSwitch)",
+                "_profileSummaryAction.select(target)",
             ),
         )
         for relative, marker, replacement in mutations:
@@ -14184,6 +15044,47 @@ Future<void> retryActiveProfileHydration() async {
                     ),
                     details,
                 )
+
+    def test_rule_draft_configuration_contract_accepts_formatting_not_owner_mutations(self) -> None:
+        relative_action = "ui/flutter/lib/rules/runtime_rule_action_coordinator.dart"
+        relative_store = "ui/flutter/lib/rules/rule_draft_store.dart"
+        sources = {relative: (Path(__file__).resolve().parents[2] / relative).read_text(encoding="utf-8")
+                   for relative in (relative_action, relative_store)}
+
+        def check(current: dict[str, str]) -> list[str]:
+            with tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                for relative, source in current.items():
+                    path = repository / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(source, encoding="utf-8")
+                return [item.detail for item in check_runtime_rule_interaction_owner_boundary(repository)]
+
+        formatted = dict(sources)
+        formatted[relative_action] = formatted[relative_action].replace(
+            "runtimeConfig?.stateVersion == stateVersion",
+            "runtimeConfig ? . stateVersion /* legacy fence */ ==\n stateVersion",
+        ).replace("Future<void> reviewAndAddRuleOverlay(", "Future < void > reviewAndAddRuleOverlay (\n")
+        self.assertEqual([], check(formatted))
+
+        mutations = (
+            (relative_action, "runtimeConfig?.stateVersion == stateVersion", "true /* runtimeConfig?.stateVersion == stateVersion */"),
+            (relative_action, "runtimeConfig?.configurationRevision == configurationRevision", "runtimeConfig?.configurationRevision != configurationRevision"),
+            (relative_action, "draftSession?.isCurrent", "true /* draftSession?.isCurrent */"),
+            (relative_action, "useConfigurationRevision: true", "useConfigurationRevision: false"),
+            (relative_action, "var committed = false", "var committed = true"),
+            (relative_action, "if (committed && session != null)", "if (session != null)"),
+            (relative_action, "copyWithConfigurationRevision(", "copyWithoutReview("),
+            (relative_store, "!reviewed.sameOwner(currentBaseline())", "false /* !reviewed.sameOwner(currentBaseline()) */"),
+            (relative_store, "_reviewedBaseline = record.baseline", "_reviewedBaseline = _reviewedBaseline"),
+            (relative_store, "record.ruleId, record.writeId", "record.ruleId, 'any-write'"),
+        )
+        for relative, original, replacement in mutations:
+            with self.subTest(original=original):
+                mutated = dict(sources)
+                self.assertIn(original, mutated[relative])
+                mutated[relative] = mutated[relative].replace(original, replacement, 1)
+                self.assertTrue(check(mutated), original)
 
     def test_runtime_rule_async_interactions_revalidate_exact_owner(
         self,
@@ -17668,8 +18569,6 @@ class HomeController {
                     )
                 ]
 
-        self.assertEqual(check_source(source), [])
-
         mutations = (
             (
                 "final operationOwner = _operation;",
@@ -17742,11 +18641,38 @@ class HomeController {
                 "    update();",
             ),
         )
-        for marker, replacement in mutations:
-            with self.subTest(marker=marker):
-                self.assertIn(marker, source)
-                mutated = source.replace(marker, replacement, 1)
-                self.assertTrue(check_source(mutated), marker)
+        for completion in ("return", "await"):
+            current = source
+            if completion == "await":
+                current = current.replace(
+                    "Future<void> _restoreAppState() {",
+                    "Future<void> _restoreAppState() async {",
+                    1,
+                ).replace(
+                    "return _profileRestoreAction.restore(",
+                    "await _profileRestoreAction.restore(",
+                    1,
+                )
+            with self.subTest(completion=completion):
+                self.assertEqual(check_source(current), [])
+            completion_mutations = mutations + (
+                (
+                    f"{completion} _profileRestoreAction.restore(",
+                    "_profileRestoreAction.restore(",
+                ),
+                (
+                    "final operationOwner = _operation;\n"
+                    f"    {completion} _profileRestoreAction.restore(",
+                    f"{completion} _profileRestoreAction.restore(\n"
+                    "    final operationOwner = _operation;",
+                ),
+                ("onFailure:", "onSuccess:"),
+            )
+            for marker, replacement in completion_mutations:
+                with self.subTest(completion=completion, marker=marker):
+                    self.assertIn(marker, current)
+                    mutated = current.replace(marker, replacement, 1)
+                    self.assertTrue(check_source(mutated), marker)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,16 @@ const (
 	CoreMutationClearDecisionCache                CoreMutationOperation = "clear_decision_cache"
 	CoreMutationRestoreDecisionCache              CoreMutationOperation = "restore_decision_cache"
 	CoreMutationClearRuntimeDiagnostics           CoreMutationOperation = "clear_runtime_diagnostics"
+	CoreMutationClearRuntimeTargetEvidence        CoreMutationOperation = "clear_runtime_target_evidence"
+	CoreMutationSetRuntimeTargetTransferPaused    CoreMutationOperation = "set_runtime_target_transfer_paused"
+	CoreMutationApplyRuntimePersistentRepair      CoreMutationOperation = "apply_runtime_persistent_repair"
+	CoreMutationRevokeRuntimePersistentRepair     CoreMutationOperation = "revoke_runtime_persistent_repair"
+	CoreMutationSetRuntimePersistentRepairEnabled CoreMutationOperation = "set_runtime_persistent_repair_enabled"
+	CoreMutationApplyRuntimeTemporaryTargetRoute  CoreMutationOperation = "apply_runtime_temporary_target_route"
+	CoreMutationRevokeRuntimeTemporaryTargetRoute CoreMutationOperation = "revoke_runtime_temporary_target_route"
 	CoreMutationAdoptLegacyRoutingPolicyAuthority CoreMutationOperation = "adopt_legacy_routing_policy_authority"
+	CoreMutationConfirmEnhancementGrant           CoreMutationOperation = "confirm_enhancement_grant"
+	CoreMutationRevokeEnhancementGrant            CoreMutationOperation = "revoke_enhancement_grant"
 
 	MutationStateReserved         = "reserved"
 	MutationStateRunning          = "running"
@@ -96,22 +106,27 @@ type CoreMutationListRequest struct {
 }
 
 type CoreMutationOutcome struct {
-	LogicalID           string                `json:"logical_id"`
-	Operation           CoreMutationOperation `json:"operation,omitempty"`
-	Fingerprint         string                `json:"fingerprint,omitempty"`
-	PayloadSHA256       string                `json:"payload_sha256,omitempty"`
-	State               string                `json:"state"`
-	CreatedUnixMS       int64                 `json:"created_unix_ms,omitempty"`
-	ExpiresUnixMS       int64                 `json:"expires_unix_ms,omitempty"`
-	DedupeUntilUnixMS   int64                 `json:"dedupe_until_unix_ms,omitempty"`
-	CompletedUnixMS     int64                 `json:"completed_unix_ms,omitempty"`
-	StateVersion        model.StateVersion    `json:"state_version"`
-	Terminal            bool                  `json:"terminal"`
-	Replayed            bool                  `json:"replayed,omitempty"`
-	DurabilityUncertain bool                  `json:"durability_uncertain,omitempty"`
-	ErrorCode           string                `json:"error_code,omitempty"`
-	Error               string                `json:"error,omitempty"`
-	Result              json.RawMessage       `json:"result,omitempty"`
+	EnhancementGrant      *EnhancementGrantMutationResult             `json:"enhancement_grant,omitempty"`
+	TargetTransferControl *RuntimeTargetTransferControlMutationResult `json:"target_transfer_control,omitempty"`
+	PersistentRepair      *RuntimePersistentRepairMutationResult      `json:"persistent_repair,omitempty"`
+	TemporaryTargetRoute  *RuntimeTemporaryTargetRouteMutationResult  `json:"temporary_target_route,omitempty"`
+	TargetClear           *RuntimeTargetClearMutationResult           `json:"target_clear,omitempty"`
+	LogicalID             string                                      `json:"logical_id"`
+	Operation             CoreMutationOperation                       `json:"operation,omitempty"`
+	Fingerprint           string                                      `json:"fingerprint,omitempty"`
+	PayloadSHA256         string                                      `json:"payload_sha256,omitempty"`
+	State                 string                                      `json:"state"`
+	CreatedUnixMS         int64                                       `json:"created_unix_ms,omitempty"`
+	ExpiresUnixMS         int64                                       `json:"expires_unix_ms,omitempty"`
+	DedupeUntilUnixMS     int64                                       `json:"dedupe_until_unix_ms,omitempty"`
+	CompletedUnixMS       int64                                       `json:"completed_unix_ms,omitempty"`
+	StateVersion          model.StateVersion                          `json:"state_version"`
+	Terminal              bool                                        `json:"terminal"`
+	Replayed              bool                                        `json:"replayed,omitempty"`
+	DurabilityUncertain   bool                                        `json:"durability_uncertain,omitempty"`
+	ErrorCode             string                                      `json:"error_code,omitempty"`
+	Error                 string                                      `json:"error,omitempty"`
+	Result                json.RawMessage                             `json:"result,omitempty"`
 }
 
 type CoreMutationListItem struct {
@@ -158,7 +173,11 @@ type storedMutationRecord struct {
 }
 
 type coreMutationResult struct {
-	ProfileID string `json:"profile_id"`
+	ObservationOnly               bool    `json:"observation_only,omitempty"`
+	ObservationSourceSHA256       string  `json:"observation_source_sha256,omitempty"`
+	ProfileID                     string  `json:"profile_id"`
+	TargetClearEpoch              *uint64 `json:"target_clear_epoch,omitempty"`
+	TargetTransferControlRevision *uint64 `json:"target_transfer_control_revision,omitempty"`
 }
 
 type validatedCoreMutation struct {
@@ -259,6 +278,10 @@ func (s *Service) executeCoreMutationWithClock(
 	store := s.stateStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	// Terminal anchor retention/pruning below owns the executable publication;
+	// reservation/replay and raw persistence success cannot mint a new grant.
+	defer publishRuntimeEnhancementAuthorityLocked(store)
+	defer finishRuntimeEnhancementTargetCacheMutationLocked(store)
 
 	if err := store.ensureWritableLocked(); err != nil {
 		return nil, newMutationAPIError("failed_precondition", "mutation_journal", false, err)
@@ -377,7 +400,8 @@ func (s *Service) executeCoreMutationWithClock(
 	if err := ensureMutationProfileContentPinLocked(store, validated, now); err != nil {
 		return nil, err
 	}
-	now = clock()
+	mutationClockSample := sampleRuntimeEnhancementControlClockLocked(store, clock)
+	now = mutationClockSample.at
 	nowMS = now.UnixMilli()
 	if nowMS >= record.ExpiresUnixMS {
 		return s.completeRejectedMutationLocked(
@@ -408,9 +432,55 @@ func (s *Service) executeCoreMutationWithClock(
 		now,
 		store.versionLocked(),
 		record.ReservationVersion,
+		mutationClockSample,
 	)
+	completedClockFloor := runtimeEnhancementAuthorityClockFloorLocked(store)
+	// Keep the incarnation captured before business/native validation. A
+	// rollback during that validation cannot give the old review a new token.
+	completedClockEpoch := mutationClockSample.epoch
 	completedAt := clock()
 	completedMS := completedAt.UnixMilli()
+	if rejection == nil && req.Operation == CoreMutationConfirmEnhancementGrant {
+		payload := validated.typedPayload.(confirmEnhancementGrantMutationPayload)
+		lease, exists := store.enhancementGrantPreviews[payload.ReviewID]
+		if !exists {
+			rejection = &mutationRejection{code: "conflict", message: ErrEnhancementGrantState.Error()}
+		} else if err := validateEnhancementGrantReviewLeasePhaseLocked(ctx, store, lease, completedAt, "terminal_commit"); err != nil {
+			rejection = &mutationRejection{code: "conflict", message: err.Error()}
+		}
+		completedClockFloor = runtimeEnhancementAuthorityClockFloorLocked(store)
+		completedAt = clock()
+		completedMS = completedAt.UnixMilli()
+		if !exists || completedAt.Before(lease.Created) || !completedAt.Before(lease.Deadline) ||
+			completedMS < nowMS || completedMS >= lease.Review.ValidUntilUnixMS || ctx.Err() != nil {
+			delete(store.enhancementGrantPreviews, payload.ReviewID)
+			rejection = &mutationRejection{code: "conflict", message: ErrEnhancementGrantState.Error()}
+		}
+	}
+	if rejection == nil && req.Operation == CoreMutationApplyRuntimeTemporaryTargetRoute {
+		payload := validated.typedPayload.(applyRuntimeTemporaryTargetMutationPayload)
+		lease, exists := store.runtimeTemporaryTargetPreviews[payload.PreviewID]
+		if !exists || completedMS < nowMS || completedMS >= lease.Preview.ValidUntilUnixMS {
+			rejection = &mutationRejection{code: "conflict", message: ErrRuntimeTemporaryTargetRoutePreview.Error()}
+		} else if err := validateRuntimeTemporaryTargetFinalLeaseLocked(ctx, store, lease, completedAt, runtimeEnhancementControlClockSample{at: completedAt, floor: completedClockFloor, epoch: completedClockEpoch}); err != nil {
+			rejection = &mutationRejection{code: "conflict", message: err.Error()}
+		}
+		// The actual native recheck may cross the original review deadline.
+		// Reread time without renewing a preview, slot or directive.
+		completedClockFloor = runtimeEnhancementAuthorityClockFloorLocked(store)
+		completedAt = clock()
+		completedMS = completedAt.UnixMilli()
+		if !exists || completedMS < nowMS || completedMS >= lease.Preview.ValidUntilUnixMS || ctx.Err() != nil {
+			rejection = &mutationRejection{code: "conflict", message: ErrRuntimeTemporaryTargetRoutePreview.Error()}
+		}
+	}
+	if rejection == nil && req.Operation == CoreMutationApplyRuntimePersistentRepair {
+		payload := validated.typedPayload.(applyRuntimePersistentRepairPayload)
+		lease, exists := store.runtimePersistentRepairPreviews[payload.PreviewID]
+		if !exists || completedMS < nowMS || completedMS >= lease.Preview.ValidUntilUnixMS {
+			rejection = &mutationRejection{code: "conflict", message: ErrRuntimePersistentRepairPreview.Error()}
+		}
+	}
 	if completedMS >= record.ExpiresUnixMS {
 		return s.completeRejectedMutationLocked(
 			store,
@@ -462,6 +532,12 @@ func (s *Service) executeCoreMutationWithClock(
 		)
 	}
 	if err := saveMutationJournalCandidateLocked(store, terminalCandidate); err != nil {
+		if errors.Is(err, errProfileBackupTransferLimit) {
+			// This is a deterministic configuration admission failure, not a
+			// storage failure. The rejected receipt must outlive query/replay;
+			// the rolled-back business state and old history stay installed.
+			return s.completeRejectedMutationLocked(store, req.LogicalID, completedAt, "invalid_payload", err.Error())
+		}
 		if !snapshotWasReplaced(err) {
 			outcome := mutationOutcome(req.LogicalID, store.state.MutationJournal[req.LogicalID], store.versionLocked(), completedMS, false)
 			outcome.ErrorCode = "persistence_failed"
@@ -477,6 +553,9 @@ func (s *Service) executeCoreMutationWithClock(
 		return &outcome, nil
 	}
 	if rejection == nil {
+		// Retain provenance only after the complete business+journal commit
+		// succeeded. Replay and uncertain installation never acquire it.
+		retainCommittedEnhancementGrantLocked(store, validated, completedAt, completedClockFloor, completedClockEpoch)
 		clearProcessLocalRuntimeForMutationLocked(store, validated)
 	}
 	installed := store.state.MutationJournal[req.LogicalID]
@@ -491,12 +570,29 @@ func clearProcessLocalRuntimeForMutationLocked(
 	store *stateStore,
 	validated validatedCoreMutation,
 ) {
+	pruneCommittedEnhancementGrantsLocked(store)
 	var profileID string
 	switch validated.request.Operation {
+	case CoreMutationConfirmEnhancementGrant:
+		if payload, ok := validated.typedPayload.(confirmEnhancementGrantMutationPayload); ok {
+			delete(store.enhancementGrantPreviews, payload.ReviewID)
+		}
+	case CoreMutationApplyRuntimePersistentRepair:
+		if payload, ok := validated.typedPayload.(applyRuntimePersistentRepairPayload); ok {
+			delete(store.runtimePersistentRepairPreviews, payload.PreviewID)
+		}
+	case CoreMutationApplyRuntimeTemporaryTargetRoute:
+		if payload, ok := validated.typedPayload.(applyRuntimeTemporaryTargetMutationPayload); ok {
+			delete(store.runtimeTemporaryTargetPreviews, payload.PreviewID)
+		}
 	case CoreMutationSaveProfile:
 		if payload, ok := validated.typedPayload.(model.SaveProfileMutationRequest); ok &&
 			payload.ProfileID != nil {
 			profileID = strings.TrimSpace(*payload.ProfileID)
+		}
+	case CoreMutationApplyProfileUpdate:
+		if payload, ok := validated.typedPayload.(model.ApplyProfileUpdateRequest); ok {
+			profileID = profileIDOrEmpty(payload.Command.ProfileID)
 		}
 	case CoreMutationClearRuntimeDiagnostics:
 		if payload, ok := validated.typedPayload.(clearRuntimeDiagnosticsMutationPayload); ok {
@@ -517,23 +613,21 @@ func ensureMutationProfileContentPinLocked(
 	validated validatedCoreMutation,
 	now time.Time,
 ) error {
-	if validated.request.Operation != CoreMutationSaveProfile {
+	if validated.request.Operation != CoreMutationSaveProfile && validated.request.Operation != CoreMutationApplyProfileUpdate {
 		return nil
 	}
-	payload, ok := validated.typedPayload.(model.SaveProfileMutationRequest)
-	if !ok {
-		return newMutationAPIError(
-			"invalid_payload",
-			"save_profile.content_descriptor",
-			false,
-			errors.New("save_profile mutation has no content descriptor"),
-		)
+	descriptor, unstaged := mutationProfileContentDescriptor(validated.typedPayload)
+	if descriptor == nil {
+		if validated.request.ProfileContentLease != nil {
+			return newMutationAPIError("invalid_argument", "profile_content_lease", false, errors.New("stored revision restore forbids a staged content attachment"))
+		}
+		return nil
 	}
 	err := store.profileContentStaging.pinMutation(
 		validated.request.LogicalID,
-		payload.ContentDescriptor,
+		*descriptor,
 		validated.request.ProfileContentLease,
-		[]byte(payload.UnstagedContent),
+		unstaged,
 		now,
 	)
 	if err == nil {
@@ -561,7 +655,7 @@ func releaseMutationProfileContentPinLocked(
 	logicalID string,
 	record storedMutationRecord,
 ) error {
-	if record.Operation != CoreMutationSaveProfile {
+	if record.Operation != CoreMutationSaveProfile && record.Operation != CoreMutationApplyProfileUpdate {
 		return nil
 	}
 	if err := store.profileContentStaging.releasePin(logicalID); err != nil {
@@ -901,6 +995,7 @@ func (s *Service) applyCoreMutation(
 	now time.Time,
 	currentVersion model.StateVersion,
 	reservationVersion model.StateVersion,
+	samples ...runtimeEnhancementControlClockSample,
 ) (json.RawMessage, *mutationRejection) {
 	switch payload := validated.typedPayload.(type) {
 	case model.SaveProfileMutationRequest:
@@ -969,6 +1064,7 @@ func (s *Service) applyCoreMutation(
 		delete(state.Profiles, profileID)
 		delete(state.RuntimePolicy, profileID)
 		delete(state.RoutingPolicy, profileID)
+		delete(state.AppVpnScopes, profileID)
 		delete(state.RuleOverlays, profileID)
 		delete(state.DecisionCache, profileID)
 		delete(state.Observations, profileID)
@@ -1004,6 +1100,24 @@ func (s *Service) applyCoreMutation(
 		state.Profiles[profileID] = stored
 		return marshalCoreMutationResult(profileID)
 	default:
+		if result, rejection, handled := s.applyRuntimeEnhancementTargetCacheMutation(ctx, state, validated, now); handled {
+			return result, rejection
+		}
+		if result, rejection, handled := s.applyEnhancementGrantMutation(ctx, state, validated, now); handled {
+			return result, rejection
+		}
+		if result, rejection, handled := s.applyRuntimePersistentRepairMutation(ctx, state, validated, now, samples...); handled {
+			return result, rejection
+		}
+		if result, rejection, handled := s.applyRuntimeTemporaryTargetMutation(ctx, state, validated, now, samples...); handled {
+			return result, rejection
+		}
+		if result, rejection, handled := s.applyProfileLifecycleMutationToState(ctx, state, validated, now, currentVersion); handled {
+			return result, rejection
+		}
+		if result, rejection, handled := applyAppVpnScopeMutationToState(state, validated, currentVersion); handled {
+			return result, rejection
+		}
 		if result, rejection, handled := applyRoutingPolicyMutationToState(
 			ctx,
 			state,
@@ -1013,7 +1127,20 @@ func (s *Service) applyCoreMutation(
 		); handled {
 			return result, rejection
 		}
-		if result, rejection, handled := applyRuntimeMutationToState(ctx, state, validated, now); handled {
+		if payload, ok := validated.typedPayload.(clearRuntimeTargetMutationPayload); ok && payload.ObservationOnly {
+			// The command reserved exactly one journal-only successor to its
+			// captured business version. An intervening write/recovery cannot
+			// borrow that old CAS, even if the diagnostic subject repeats.
+			if payload.ExpectedStateVersion == nil {
+				return nil, &mutationRejection{code: "conflict", message: "ordinary clear source version is absent"}
+			}
+			expected := payload.ExpectedStateVersion.version()
+			if currentVersion != reservationVersion || expected.Lineage != reservationVersion.Lineage || expected.Generation == math.MaxUint64 || expected.Generation+1 != reservationVersion.Generation {
+				return nil, &mutationRejection{code: "conflict", message: "ordinary clear source version changed"}
+			}
+			return applyClearRuntimeTargetMutation(state, payload, now, expected)
+		}
+		if result, rejection, handled := applyRuntimeMutationToState(ctx, state, validated, now, currentVersion); handled {
 			return result, rejection
 		}
 		return nil, &mutationRejection{code: "invalid_payload", message: "unsupported typed Core mutation payload"}
@@ -1165,6 +1292,9 @@ func canonicalCoreMutationPayloadWithSourcePolicy(
 		if err := validateProfileContentDescriptor(payload.ContentDescriptor); err != nil {
 			return nil, nil, fmt.Errorf("mutation request: save_profile content_descriptor: %w", err)
 		}
+		if payload.ContentDescriptor.ContentSizeBytes > MaxProfileContentBytes {
+			return nil, nil, ErrProfileContentTooLarge
+		}
 		canonical := map[string]any{
 			"content_descriptor": map[string]any{
 				"content_sha256":     payload.ContentDescriptor.ContentSHA256,
@@ -1273,6 +1403,15 @@ func canonicalCoreMutationPayloadWithSourcePolicy(
 		encoded, err := json.Marshal(encodedPayload)
 		return encoded, payload, err
 	default:
+		if canonical, payload, handled, err := canonicalRuntimeEnhancementTargetCacheMutationPayload(operation, raw); handled {
+			return canonical, payload, err
+		}
+		if canonical, payload, handled, err := canonicalProfileLifecycleMutationPayload(operation, raw); handled {
+			return canonical, payload, err
+		}
+		if canonical, payload, handled, err := canonicalAppVpnScopeMutationPayload(operation, raw); handled {
+			return canonical, payload, err
+		}
 		canonical, payload, handled, err := canonicalRoutingPolicyMutationPayload(operation, raw)
 		if handled {
 			return canonical, payload, err
@@ -1370,22 +1509,39 @@ func mutationOutcome(
 	if !version.SameLineage(witnessVersion) {
 		version = witnessVersion
 	}
+	var targetClear *RuntimeTargetClearMutationResult
+	var transferControl *RuntimeTargetTransferControlMutationResult
+	var temporaryRoute *RuntimeTemporaryTargetRouteMutationResult
+	var persistentRepair *RuntimePersistentRepairMutationResult
+	var enhancementGrant *EnhancementGrantMutationResult
+	if state == MutationStateCommitted {
+		transferControl = runtimeTargetTransferControlOutcome(record)
+		targetClear = runtimeTargetClearOutcome(record)
+		temporaryRoute = runtimeTemporaryTargetMutationOutcome(record)
+		persistentRepair = runtimePersistentRepairMutationOutcome(record)
+		enhancementGrant = enhancementGrantMutationOutcome(record)
+	}
 	return CoreMutationOutcome{
-		LogicalID:         logicalID,
-		Operation:         record.Operation,
-		Fingerprint:       record.Fingerprint,
-		PayloadSHA256:     record.PayloadSHA256,
-		State:             state,
-		CreatedUnixMS:     record.CreatedUnixMS,
-		ExpiresUnixMS:     record.ExpiresUnixMS,
-		DedupeUntilUnixMS: record.DedupeUntilUnixMS,
-		CompletedUnixMS:   record.CompletedUnixMS,
-		StateVersion:      version,
-		Terminal:          terminal,
-		Replayed:          replayed && terminal,
-		ErrorCode:         record.ErrorCode,
-		Error:             record.Error,
-		Result:            result,
+		EnhancementGrant:      enhancementGrant,
+		TargetTransferControl: transferControl,
+		PersistentRepair:      persistentRepair,
+		TemporaryTargetRoute:  temporaryRoute,
+		TargetClear:           targetClear,
+		LogicalID:             logicalID,
+		Operation:             record.Operation,
+		Fingerprint:           record.Fingerprint,
+		PayloadSHA256:         record.PayloadSHA256,
+		State:                 state,
+		CreatedUnixMS:         record.CreatedUnixMS,
+		ExpiresUnixMS:         record.ExpiresUnixMS,
+		DedupeUntilUnixMS:     record.DedupeUntilUnixMS,
+		CompletedUnixMS:       record.CompletedUnixMS,
+		StateVersion:          version,
+		Terminal:              terminal,
+		Replayed:              replayed && terminal,
+		ErrorCode:             record.ErrorCode,
+		Error:                 record.Error,
+		Result:                result,
 	}
 }
 
@@ -1434,11 +1590,11 @@ func cleanupMutationJournal(state *stateFile, nowMS int64) (bool, []string) {
 	changed := initializeMutationDedupeFloor(state, nowMS)
 	var mutationPins []string
 	for logicalID, record := range state.MutationJournal {
-		if nowMS < record.DedupeUntilUnixMS {
+		if nowMS < record.DedupeUntilUnixMS || !terminalCoreMutationGC(record.State) {
 			continue
 		}
 		delete(state.MutationJournal, logicalID)
-		if record.Operation == CoreMutationSaveProfile {
+		if record.Operation == CoreMutationSaveProfile || record.Operation == CoreMutationApplyProfileUpdate {
 			mutationPins = append(mutationPins, logicalID)
 		}
 		if record.CreatedUnixMS > state.MutationDedupeFloorUnixMS {
@@ -1619,6 +1775,21 @@ func validateAndNormalizeMutationJournalWithPayload(
 			if err := validateCoreMutationResult(record.Operation, record.Result); err != nil {
 				return false, fmt.Errorf("state: committed mutation %q result: %w", logicalID, err)
 			}
+			if record.Operation == CoreMutationClearRuntimeTargetEvidence && runtimeTargetClearOutcome(record) == nil {
+				return false, fmt.Errorf("state: committed target clear %q result does not match its command", logicalID)
+			}
+			if record.Operation == CoreMutationSetRuntimeTargetTransferPaused && runtimeTargetTransferControlOutcome(record) == nil {
+				return false, errors.New("target transfer control result does not match its command")
+			}
+			if (record.Operation == CoreMutationApplyRuntimePersistentRepair || record.Operation == CoreMutationRevokeRuntimePersistentRepair || record.Operation == CoreMutationSetRuntimePersistentRepairEnabled) && runtimePersistentRepairMutationOutcome(record) == nil {
+				return false, errors.New("persistent repair mutation receipt is invalid")
+			}
+			if (record.Operation == CoreMutationApplyRuntimeTemporaryTargetRoute || record.Operation == CoreMutationRevokeRuntimeTemporaryTargetRoute) && runtimeTemporaryTargetMutationOutcome(record) == nil {
+				return false, fmt.Errorf("state: committed temporary target route %q result does not match its command", logicalID)
+			}
+			if (record.Operation == CoreMutationConfirmEnhancementGrant || record.Operation == CoreMutationRevokeEnhancementGrant) && enhancementGrantMutationOutcome(record) == nil {
+				return false, fmt.Errorf("state: committed enhancement grant %q result does not match its command", logicalID)
+			}
 		case MutationStateRejectedTerminal:
 			if !validTerminalMutationVersion(record) || record.CompletedUnixMS <= 0 || record.ErrorCode == "" || record.Error == "" || len(record.Result) != 0 || record.ResultSHA256 != "" {
 				return false, fmt.Errorf("state: rejected mutation %q has invalid terminal error", logicalID)
@@ -1640,6 +1811,10 @@ func validateAndNormalizeMutationJournalWithPayload(
 func validateStoredCoreMutationPayload(record storedMutationRecord) error {
 	switch record.Operation {
 	case CoreMutationSaveProfile,
+		CoreMutationApplyProfileUpdate,
+		CoreMutationUpdateProfileSubscription,
+		CoreMutationDeleteProfileRepairInput,
+		CoreMutationUpdateAppVpnScope,
 		CoreMutationActivateProfile,
 		CoreMutationRenameProfile,
 		CoreMutationDeleteProfile,
@@ -1649,6 +1824,17 @@ func validateStoredCoreMutationPayload(record storedMutationRecord) error {
 		CoreMutationClearDecisionCache,
 		CoreMutationRestoreDecisionCache,
 		CoreMutationClearRuntimeDiagnostics,
+		CoreMutationClearRuntimeTargetEvidence,
+		CoreMutationSetRuntimeTargetTransferPaused,
+		CoreMutationApplyRuntimePersistentRepair,
+		CoreMutationRevokeRuntimePersistentRepair,
+		CoreMutationSetRuntimePersistentRepairEnabled,
+		CoreMutationApplyRuntimeTemporaryTargetRoute,
+		CoreMutationRevokeRuntimeTemporaryTargetRoute,
+		CoreMutationConfirmEnhancementGrant,
+		CoreMutationRevokeEnhancementGrant,
+		CoreMutationClearEnhancementTargetCache,
+		CoreMutationRestoreEnhancementTargetCache,
 		CoreMutationAdoptLegacyRoutingPolicyAuthority:
 	default:
 		return errors.New("operation is unsupported")
@@ -1789,12 +1975,49 @@ func decodeCoreMutationResult(raw json.RawMessage) (coreMutationResult, error) {
 }
 
 func validateCoreMutationResult(operation CoreMutationOperation, raw json.RawMessage) error {
+	if operation == CoreMutationClearEnhancementTargetCache || operation == CoreMutationRestoreEnhancementTargetCache {
+		_, err := DecodeRuntimeEnhancementTargetCacheMutationResult(raw)
+		return err
+	}
+	if operation == CoreMutationConfirmEnhancementGrant || operation == CoreMutationRevokeEnhancementGrant {
+		_, err := decodeEnhancementGrantMutationReceipt(raw)
+		return err
+	}
+	if operation == CoreMutationApplyRuntimePersistentRepair || operation == CoreMutationRevokeRuntimePersistentRepair || operation == CoreMutationSetRuntimePersistentRepairEnabled {
+		_, err := decodeRuntimePersistentRepairMutationReceipt(raw)
+		return err
+	}
+	if operation == CoreMutationApplyRuntimeTemporaryTargetRoute || operation == CoreMutationRevokeRuntimeTemporaryTargetRoute {
+		_, err := decodeRuntimeTemporaryTargetMutationReceipt(raw)
+		return err
+	}
 	if operation == CoreMutationAdoptLegacyRoutingPolicyAuthority {
 		_, err := DecodeRoutingPolicyAdoptionResult(raw)
 		return err
 	}
-	_, err := decodeCoreMutationResult(raw)
-	return err
+	result, err := decodeCoreMutationResult(raw)
+	if err != nil {
+		return err
+	}
+	if operation == CoreMutationClearRuntimeTargetEvidence {
+		if result.ObservationOnly {
+			if result.TargetClearEpoch != nil || !validConfigurationRevision(result.ObservationSourceSHA256) {
+				return errors.New("ordinary clear result requires source CAS and no execution epoch")
+			}
+		} else if result.ObservationSourceSHA256 != "" || result.TargetClearEpoch == nil || *result.TargetClearEpoch == 0 {
+			return errors.New("target clear result epoch is missing")
+		}
+	} else if result.TargetClearEpoch != nil || result.ObservationOnly || result.ObservationSourceSHA256 != "" {
+		return errors.New("target clear result belongs to another operation")
+	}
+	if operation == CoreMutationSetRuntimeTargetTransferPaused {
+		if result.TargetTransferControlRevision == nil || *result.TargetTransferControlRevision == 0 {
+			return errors.New("transfer control result revision is missing")
+		}
+	} else if result.TargetTransferControlRevision != nil {
+		return errors.New("transfer control result belongs to another operation")
+	}
+	return nil
 }
 
 func decodeStrictJSON(input []byte, target any) error {

@@ -37,8 +37,22 @@ func GetTcpConcurrent() bool {
 	return tcpConcurrent.Load()
 }
 
-func DialContext(ctx context.Context, network, address string, options ...Option) (net.Conn, error) {
+func DialContext(ctx context.Context, network, address string, options ...Option) (result net.Conn, resultErr error) {
 	opt := applyOptions(options...)
+	if opt.tcpConnectCollector != nil && !opt.tcpConnectCollector.begin() {
+		// Reusing a measurement collector never changes the business dial,
+		// and another call cannot seal or consume its owner's observations.
+		opt.tcpConnectCollector = nil
+	}
+	if opt.tcpConnectCollector != nil {
+		defer func() {
+			if resultErr != nil || ctx.Err() != nil {
+				opt.tcpConnectCollector.sealWinner(nil)
+			} else {
+				opt.tcpConnectCollector.sealWinner(result)
+			}
+		}()
+	}
 
 	if opt.network == 4 || opt.network == 6 {
 		if strings.Contains(network, "tcp") {
@@ -123,6 +137,14 @@ func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.
 func dialContext(ctx context.Context, network string, destination netip.Addr, port string, opt option) (net.Conn, error) {
 	var address string
 	destination, port = resolver.LookupIP4P(destination, port)
+	// This is after every resolver/IPv4-in-IPv6/IP4P transformation and before
+	// custom dialers, socket hooks, normal allocations or deferred TFO sockets.
+	if opt.resolvedDestinationGuard != nil {
+		lazy := opt.tfo && !DisableTFO && DefaultSocketHook == nil
+		if err := opt.resolvedDestinationGuard.CheckResolvedDestination(ctx, network, destination, port, lazy); err != nil {
+			return nil, err
+		}
+	}
 	address = net.JoinHostPort(destination.String(), port)
 
 	netDialer := opt.netDialer
@@ -171,7 +193,15 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
 		}
 	}
 
-	return dialer.DialContext(ctx, network, address)
+	started := time.Now()
+	conn, err := dialer.DialContext(ctx, network, address)
+	finished := time.Now()
+	if err == nil && conn != nil && ctx.Err() == nil && strings.HasPrefix(network, "tcp") && opt.tcpConnectCollector != nil {
+		if actual, parseErr := netip.ParseAddrPort(address); parseErr == nil {
+			opt.tcpConnectCollector.record(conn, actual, started, finished)
+		}
+	}
+	return conn, err
 }
 
 func ICMPControl(destination netip.Addr) func(network, address string, conn syscall.RawConn) error {

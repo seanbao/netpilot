@@ -547,6 +547,71 @@ class AndroidCoreRuntimeSnapshotStagerTest {
     }
 
     @Test
+    fun `current Core fallback snapshot cannot wake or enqueue native work after full Stop`() {
+        val active = activeAuthority()
+        val stopped = active.copy(
+            host = active.host.copy(
+                artifactLifecycle = AndroidTunnelArtifactLifecycle.restoreStopped(CURSOR),
+                tunnelPhase = AndroidTunnelSessionPhase.Stopped,
+            ),
+            tunnelSession = requireNotNull(active.tunnelSession).copy(
+                phase = AndroidTunnelSessionPhase.Stopped,
+                config = null,
+                configHash = null,
+                profileID = null,
+                smartRouting = null,
+                clashPort = null,
+                runtimeApply = AndroidRuntimeApplyOutcome.notRequired(CORE_APPLIED),
+                configCoreStateVersion = null,
+            ),
+        )
+        val store = FakeStore(stopped)
+        val repository = AndroidPlatformStateRepository(store)
+        val wakes = RecordingWakes()
+        val scheduler = scheduler(wakes)
+        val stager = stager(repository, wakes)
+        // A current Core read after deleting an owned fixture may expose the
+        // original fallback profile and newer bytes; it is no Host Start intent.
+        val fallback = AndroidCoreExecutableArtifactSnapshot(
+            PROFILE_ID,
+            coreVersion(9),
+            sha256("fallback-after-fixture-deletion".toByteArray(StandardCharsets.UTF_8)),
+            effectiveSmartRouting = false,
+        )
+        val staged = stager.stage(
+            AndroidCoreRuntimeSnapshotEvidence.processObservation(
+                fallback.profileID,
+                fallback.sourceStateVersion,
+                NOW,
+            ),
+            scheduleWake = true,
+            mode = AndroidCoreRuntimeSnapshotStageMode.ProcessStart,
+        )
+        var artifactPreparations = 0
+        val scanned = AndroidCoreRuntimeProcessStartSnapshotScanner(
+            repository = repository,
+            stager = stager,
+            coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort {
+                artifactPreparations += 1
+                fallback
+            },
+            failClosedStopper = AndroidCoreRuntimeLineageFailClosedStopper(repository, scheduler, clock = { NOW }),
+            clock = { NOW },
+            scheduleWake = true,
+        ).scan()
+
+        assertEquals(AndroidCoreRuntimeSnapshotStageResult.NoOp(AndroidCoreRuntimeSnapshotNoOpReason.InactiveTunnel), staged)
+        assertEquals(AndroidCoreRuntimeProcessStartScanResult.NoOp(AndroidCoreRuntimeProcessStartScanNoOpReason.InactiveTunnel), scanned)
+        assertEquals(0, artifactPreparations)
+        assertEquals(0, store.commitCount)
+        assertEquals(stopped, store.current)
+        assertTrue(store.current.host.commands.isEmpty())
+        assertTrue(store.current.host.effectHistories.isEmpty()) // No native-dispatchable outbox effect.
+        assertEquals(0, wakes.attempts)
+        assertTrue(wakes.tickets.isEmpty())
+    }
+
+    @Test
     fun `owner absent topology enqueues exact cold Start even when prepared bytes are unchanged`() {
         val store = FakeStore(activeAuthority(preferenceSmartRouting = true))
         val repository = AndroidPlatformStateRepository(store)

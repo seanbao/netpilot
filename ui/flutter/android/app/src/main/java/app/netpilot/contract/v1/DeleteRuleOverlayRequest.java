@@ -14,7 +14,9 @@ public  final class DeleteRuleOverlayRequest extends
   private DeleteRuleOverlayRequest() {
     profileId_ = "";
     ruleId_ = "";
+    expectedConfigurationRevision_ = "";
   }
+  private int bitField0_;
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
   private java.lang.String profileId_;
   /**
@@ -107,6 +109,61 @@ public  final class DeleteRuleOverlayRequest extends
     checkByteStringIsUtf8(value);
     ruleId_ = value.toStringUtf8();
     
+  }
+
+  public static final int EXPECTED_CONFIGURATION_REVISION_FIELD_NUMBER = 3;
+  private java.lang.String expectedConfigurationRevision_;
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return Whether the expectedConfigurationRevision field is set.
+   */
+  @java.lang.Override
+  public boolean hasExpectedConfigurationRevision() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return The expectedConfigurationRevision.
+   */
+  @java.lang.Override
+  public java.lang.String getExpectedConfigurationRevision() {
+    return expectedConfigurationRevision_;
+  }
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @return The bytes for expectedConfigurationRevision.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getExpectedConfigurationRevisionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(expectedConfigurationRevision_);
+  }
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @param value The expectedConfigurationRevision to set.
+   */
+  private void setExpectedConfigurationRevision(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000001;
+    expectedConfigurationRevision_ = value;
+  }
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   */
+  private void clearExpectedConfigurationRevision() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    expectedConfigurationRevision_ = getDefaultInstance().getExpectedConfigurationRevision();
+  }
+  /**
+   * <code>optional string expected_configuration_revision = 3;</code>
+   * @param value The bytes for expectedConfigurationRevision to set.
+   */
+  private void setExpectedConfigurationRevisionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    expectedConfigurationRevision_ = value.toStringUtf8();
+    bitField0_ |= 0x00000001;
   }
 
   public static app.netpilot.contract.v1.DeleteRuleOverlayRequest parseFrom(
@@ -302,6 +359,63 @@ public  final class DeleteRuleOverlayRequest extends
       return this;
     }
 
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @return Whether the expectedConfigurationRevision field is set.
+     */
+    @java.lang.Override
+    public boolean hasExpectedConfigurationRevision() {
+      return instance.hasExpectedConfigurationRevision();
+    }
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @return The expectedConfigurationRevision.
+     */
+    @java.lang.Override
+    public java.lang.String getExpectedConfigurationRevision() {
+      return instance.getExpectedConfigurationRevision();
+    }
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @return The bytes for expectedConfigurationRevision.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getExpectedConfigurationRevisionBytes() {
+      return instance.getExpectedConfigurationRevisionBytes();
+    }
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @param value The expectedConfigurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExpectedConfigurationRevision(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setExpectedConfigurationRevision(value);
+      return this;
+    }
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearExpectedConfigurationRevision() {
+      copyOnWrite();
+      instance.clearExpectedConfigurationRevision();
+      return this;
+    }
+    /**
+     * <code>optional string expected_configuration_revision = 3;</code>
+     * @param value The bytes for expectedConfigurationRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExpectedConfigurationRevisionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setExpectedConfigurationRevisionBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.DeleteRuleOverlayRequest)
   }
   @java.lang.Override
@@ -318,12 +432,14 @@ public  final class DeleteRuleOverlayRequest extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "profileId_",
             "ruleId_",
+            "expectedConfigurationRevision_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "";
+              "\u0000\u0003\u0000\u0001\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u1208\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

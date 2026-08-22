@@ -1,26 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FFB8DD6D"
-        android:pathData="M22,4H86C96,4 104,12 104,22V86C104,96 96,104 86,104H22C12,104 4,96 4,86V22C4,12 12,4 22,4Z" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M34,25V83M34,49H46C62,49 73,42 73,27"
-        android:strokeColor="#FF52643E"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="7" />
-    <path
-        android:fillColor="#FF52643E"
-        android:pathData="M27,24A7,7 0,1 0,41 24A7,7 0,1 0,27 24M66,24A7,7 0,1 0,80 24A7,7 0,1 0,66 24M27,84A7,7 0,1 0,41 84A7,7 0,1 0,27 84" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M73,104A31,31 0,0 1,104 73"
-        android:strokeAlpha="0.55"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="@color/netpilot_brand_deep"
+        android:pathData="M29,0H79C95,0 108,13 108,29V79C108,95 95,108 79,108H29C13,108 0,95 0,79V29C0,13 13,0 29,0Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="10"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M26,76 L26,40 C26,31 36,28 42,35 L66,68 C72,76 82,73 82,64 L82,32" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M26,68.5 A7.5,7.5 0 1,1 26,83.5 A7.5,7.5 0 1,1 26,68.5 Z" />
+    <path android:fillColor="#FF9ED8FF"
+        android:pathData="M82,23.5 A8.5,8.5 0 1,1 82,40.5 A8.5,8.5 0 1,1 82,23.5 Z" />
 </vector>

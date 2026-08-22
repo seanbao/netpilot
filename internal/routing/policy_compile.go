@@ -10,11 +10,15 @@ import (
 )
 
 type PolicyCompileInput struct {
-	AdaptiveScope   AdaptiveScope
-	EnforcementMode RouteEnforcementMode
-	Graph           PathGraph
-	Overlay         *model.RuleOverlay
-	RuntimePolicy   model.RuntimePolicy
+	// OriginalRulePaths are Core-owned parsed rule outlets, not candidates
+	// supplied by a data-plane match. Only an empty all_rules candidate policy
+	// uses them when deriving defaults; explicit candidate permissions never grow.
+	OriginalRulePaths []model.PathRef
+	AdaptiveScope     AdaptiveScope
+	EnforcementMode   RouteEnforcementMode
+	Graph             PathGraph
+	Overlay           *model.RuleOverlay
+	RuntimePolicy     model.RuntimePolicy
 }
 
 type policyTuning struct {
@@ -79,6 +83,25 @@ func CompileCanonicalPolicy(input PolicyCompileInput) (CanonicalPolicySpec, erro
 	}
 	if len(candidates) == 0 {
 		rankable := rankableGraphPaths(input.Graph)
+		if adaptiveScope == AdaptiveScopeAllRules {
+			if len(input.OriginalRulePaths) > MaxPathGraphRoots {
+				return CanonicalPolicySpec{}, ErrPolicyCapacity
+			}
+			seenDefaults := make(map[string]bool, len(rankable))
+			for _, path := range rankable {
+				seenDefaults[boundPathKey(path)] = true
+			}
+			for _, original := range input.OriginalRulePaths {
+				path, err := resolveLegacyPath(input.Graph, original)
+				if err != nil {
+					return CanonicalPolicySpec{}, err
+				}
+				if !seenDefaults[boundPathKey(path)] {
+					rankable = append(rankable, path)
+					seenDefaults[boundPathKey(path)] = true
+				}
+			}
+		}
 		if len(rankable) > MaxPolicyPaths {
 			return CanonicalPolicySpec{}, fmt.Errorf("%w: rankable graph roots exceed %d", ErrPolicyCapacity, MaxPolicyPaths)
 		}
@@ -112,7 +135,7 @@ func CompileCanonicalPolicy(input PolicyCompileInput) (CanonicalPolicySpec, erro
 	owners := memberOwnerGroups(input.Graph)
 	preference := make([]BoundPathRef, 0, len(resolved))
 	for _, path := range resolved {
-		if path.Type == PathTypeNode && ownedBySelectedGroup(owners[boundPathKey(path)], selectedGroups) {
+		if adaptiveScope != AdaptiveScopeAllRules && path.Type == PathTypeNode && ownedBySelectedGroup(owners[boundPathKey(path)], selectedGroups) {
 			continue
 		}
 		preference = append(preference, path)

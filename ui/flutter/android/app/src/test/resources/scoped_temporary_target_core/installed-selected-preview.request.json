@@ -1,0 +1,33 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "requestId":  "scoped-temporary-preview",
+  "deadlineUnixMs":  "1790963709771",
+  "execute":  {
+    "previewRuntimeTemporaryTargetRoute":  {
+      "profileId":  "profile_a82e7ca8e8f7b705f029f92fbc35a753",
+      "expectedConfigurationRevision":  "sha256:c092d37547cc602fcd24efc456be5dd37bde4243cc0ca2a294387fb93bc45b0e",
+      "expectedSlotRevision":  "sha256:211e22ea2cc0a19f9fe1c0c68219126a41dd7ca23bf787fbdc5c2af4d3fb843d",
+      "scoped":  {
+        "expectedStateVersion":  {
+          "lineage":  "s1:0f811c7e8c455fe69caa8548d447a345",
+          "generation":  "4"
+        },
+        "catalogIdentitySha256":  "sha256:e5de31cecbd1658dea6f6a79089eeeb3e37083f314883e173faffd19fd163286",
+        "observationReference":  "fixture-native-observed:temporary",
+        "target":  {
+          "kind":  "domain",
+          "value":  "temporary.example",
+          "port":  443,
+          "protocol":  "tcp",
+          "family":  "any"
+        },
+        "grantRecordId":  "egr1:057efd792b7e11f17b4c9a8f90d4455e",
+        "grantRecordRevision":  "3",
+        "grantRecordSha256":  "sha256:936bf2aabbe6db845f2f5b9b02105bc0d211cdb53cba3c66c671dd28b9e5e00e",
+        "grantSlotRevision":  "sha256:134012ebaae3cce891946e01170ad091b924bea8a2db6611429307478e57e006"
+      },
+      "selectedCandidateReference":  "fixture-branch:selected"
+    }
+  }
+}

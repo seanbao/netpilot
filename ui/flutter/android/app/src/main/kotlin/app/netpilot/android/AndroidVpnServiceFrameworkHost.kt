@@ -37,6 +37,7 @@ internal class AndroidVpnServiceFrameworkHost(
     private val androidN: Int = Build.VERSION_CODES.N,
     private val androidUpsideDownCake: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
     private val stopForegroundRemoveFlag: Int = VpnService.STOP_FOREGROUND_REMOVE,
+    currentStopTarget: () -> AndroidVpnNotificationStopTarget? = { null },
 ) {
     private val mainHandler = Handler(service.mainLooper)
     private val notificationReplayOwner = AndroidVpnFrameworkNotificationReplayOwner(
@@ -51,6 +52,7 @@ internal class AndroidVpnServiceFrameworkHost(
         createStopIntent = { target -> createNotificationStopIntent(service, target) },
         languageProvider = languageProvider,
         onFailure = { error -> logWarning("notification update failed: ${error.message}", error) },
+        currentStopTarget = currentStopTarget,
     )
     private val notificationID = notificationID
 
@@ -75,6 +77,12 @@ internal class AndroidVpnServiceFrameworkHost(
     fun notifyState(title: String, text: String, languageTag: String) {
         notifications.notifyState(title, text, languageTag)
     }
+
+    fun rearmFailedNotificationStop(
+        expectedTarget: AndroidVpnNotificationStopTarget,
+        currentTarget: () -> AndroidVpnNotificationStopTarget?,
+    ): AndroidVpnNotificationStopRearmResult =
+        notifications.rearmFailedStop(expectedTarget, currentTarget)
 
     fun refresh(status: String): Boolean {
         val copy = notifications.copyForStatus(status) ?: return false
@@ -175,6 +183,7 @@ internal class AndroidVpnServiceFrameworkHost(
                 )
             },
             scheduleStabilization = { replay -> notificationReplayOwner.schedule(replay) != null },
+            onBootstrapFailure = onFailure,
         )
     }
 

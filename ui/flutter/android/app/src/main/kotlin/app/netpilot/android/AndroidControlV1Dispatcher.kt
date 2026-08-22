@@ -35,6 +35,7 @@ internal data class AndroidControlV1HostInfo(
 internal interface AndroidControlV1Observer {
     fun negotiated(schemaFingerprint: String, clientName: String) = Unit
     fun attempted(operation: Operation) = Unit
+    fun observedAction(verificationAction: String?, hasMutationRef: Boolean, operation: Operation?) = Unit
     fun executed(operation: Operation) = Unit
     fun failed(operation: Operation, error: StructuredError) = Unit
 }
@@ -265,6 +266,11 @@ internal class AndroidControlV1Dispatcher(
             ?.operationCase
             ?.observableOperation()
         observableOperation?.let(observer::attempted)
+        observer.observedAction(
+            request.takeIf { it.hasExecute() && it.execute.hasVerifyRuntimeTarget() }
+                ?.execute?.verifyRuntimeTarget?.actionCase?.name,
+            request.hasMutationRef(), observableOperation,
+        )
         validateEnvelope(request)?.let { failure ->
             return observeFailure(
                 observableOperation,
@@ -375,6 +381,7 @@ internal class AndroidControlV1Dispatcher(
                 message = error.message,
                 retryable = error.retryable,
                 violations = error.violations,
+                metadata = if (error is AndroidSubscriptionDownloadException) error.safeMetadata() else emptyMap(),
             )
         } catch (error: Exception) {
             try {
@@ -555,7 +562,55 @@ internal class AndroidControlV1Dispatcher(
             return responseEnvelope(envelope, requestID).setExecute(result).build()
         }
         val response = ExecuteResponse.newBuilder()
+        request.operationCase.dailyUseOperation()?.let { operation ->
+            val provider = providers.dailyUseOperations ?: return unavailableOperation(
+                envelope, requestID, operation.name.lowercase(),
+            )
+            val result = provider.execute(request)
+            if (result.resultCase.number != request.operationCase.number) {
+                throw AndroidControlV1ProviderDataException(
+                    "execute.${request.operationCase.name.lowercase()}",
+                    "working-data provider returned a different operation",
+                )
+            }
+            observer.executed(operation)
+            return responseEnvelope(envelope, requestID).setExecute(result).build()
+        }
         when (request.operationCase) {
+            ExecuteRequest.OperationCase.TARGET_OPERATION_INTENT -> {
+                val provider = providers.targetOperationIntents ?: return unavailableOperation(envelope, requestID, "target_operation_intent")
+                val result = try {
+                    AndroidTargetOperationIntentValidation.request(request.targetOperationIntent)
+                    provider.execute(request.targetOperationIntent)
+                } catch (_: TargetIntentConflict) {
+                    throw AndroidControlV1OperationException(ErrorCode.ERROR_CODE_FAILED_PRECONDITION, ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                        "pending target operation changed; reload before continuing")
+                } catch (_: IllegalArgumentException) {
+                    throw AndroidControlV1OperationException(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                        "pending target operation metadata is invalid")
+                } catch (_: Exception) {
+                    throw AndroidControlV1OperationException(ErrorCode.ERROR_CODE_UNAVAILABLE, ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                        "pending target operation persistence outcome must be reloaded")
+                }
+                if (!result.hasSnapshot()) throw AndroidControlV1ProviderDataException("target_operation_intent.snapshot", "pending target operation response is missing")
+                AndroidTargetOperationIntentValidation.response(request.targetOperationIntent, result)
+                response.targetOperationIntent = result
+                observer.executed(Operation.OPERATION_TARGET_OPERATION_INTENT)
+            }
+            ExecuteRequest.OperationCase.VERIFY_RUNTIME_TARGET -> {
+                val provider = providers.targetVerificationOperations ?: return unavailableOperation(envelope, requestID, "verify_runtime_target")
+                val result = provider.execute(request.verifyRuntimeTarget)
+                AndroidTargetVerificationCodec.validateResponse(request.verifyRuntimeTarget, result)
+                response.verifyRuntimeTarget = result
+                observer.executed(Operation.OPERATION_VERIFY_RUNTIME_TARGET)
+            }
+            ExecuteRequest.OperationCase.RECOVER_RUNTIME_DNS -> {
+                val provider = providers.dnsRecoveryOperations ?: return unavailableOperation(envelope, requestID, "recover_runtime_dns")
+                val result = provider.execute(request.recoverRuntimeDns)
+                AndroidRuntimeDNSValidation.recovery(request.recoverRuntimeDns, result)
+                response.recoverRuntimeDns = result
+                observer.executed(Operation.OPERATION_RECOVER_RUNTIME_DNS)
+            }
             ExecuteRequest.OperationCase.QUERY_HOST_COMMAND -> {
                 response.queryHostCommand = providers.hostCommandQueries.query(request.queryHostCommand)
                 observer.executed(Operation.OPERATION_QUERY_HOST_COMMAND)
@@ -812,7 +867,21 @@ internal class AndroidControlV1Dispatcher(
             .takeIf { it.requestCase == RequestEnvelope.RequestCase.EXECUTE }
             ?.execute
             ?.operationCase
+        val profileUpdate = when (operation) {
+            ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE -> request.execute.previewProfileUpdate.command
+            ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> request.execute.applyProfileUpdate.command
+            else -> null
+        }
+        val updateAcceptsLease = profileUpdate != null &&
+            profileUpdate.kind != app.netpilot.contract.v1.ProfileUpdateKind.PROFILE_UPDATE_KIND_REVISION
+        val maximumContentBytes = if (profileUpdate?.kind ==
+            app.netpilot.contract.v1.ProfileUpdateKind.PROFILE_UPDATE_KIND_BACKUP) {
+            AndroidDailyCoreValidation.MAX_BACKUP_BYTES
+        } else MAX_PROFILE_CONTENT_BYTES
         val descriptor = when (operation) {
+            ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE,
+            ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE ->
+                profileUpdate?.takeIf { it.hasContentDescriptor() }?.contentDescriptor
             ExecuteRequest.OperationCase.IMPORT_PROFILE ->
                 request.execute.importProfile
                     .takeIf { it.hasContentDescriptor() }
@@ -830,12 +899,12 @@ internal class AndroidControlV1Dispatcher(
         val acceptsLease =
             operation == ExecuteRequest.OperationCase.IMPORT_PROFILE ||
                 operation == ExecuteRequest.OperationCase.SAVE_PROFILE ||
-                operation == ExecuteRequest.OperationCase.PREVIEW_PROFILE_ARTIFACT
+                operation == ExecuteRequest.OperationCase.PREVIEW_PROFILE_ARTIFACT || updateAcceptsLease
         if (!acceptsLease) {
             if (request.hasProfileContentLease()) {
                 violations += violation(
                     "profile_content_lease",
-                    "profile content leases are reserved for import, save, and draft preview",
+                    "profile content leases are reserved for staged content operations",
                 )
             }
             return
@@ -846,6 +915,9 @@ internal class AndroidControlV1Dispatcher(
                 ExecuteRequest.OperationCase.SAVE_PROFILE -> "save_profile"
                 ExecuteRequest.OperationCase.PREVIEW_PROFILE_ARTIFACT ->
                     "preview_profile_artifact"
+                ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE -> "preview_profile_update.command"
+                ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> "apply_profile_update.command"
+                else -> "profile_content"
             }
             violations += violation(
                 "execute.$operationField.content_descriptor",
@@ -859,7 +931,8 @@ internal class AndroidControlV1Dispatcher(
             // recoverable replay from a lease-less new reservation.
             if (
                 operation == ExecuteRequest.OperationCase.IMPORT_PROFILE ||
-                operation == ExecuteRequest.OperationCase.PREVIEW_PROFILE_ARTIFACT
+                operation == ExecuteRequest.OperationCase.PREVIEW_PROFILE_ARTIFACT ||
+                operation == ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE
             ) {
                 violations += violation(
                     "profile_content_lease",
@@ -894,13 +967,13 @@ internal class AndroidControlV1Dispatcher(
         if (
             !leaseDescriptor.hasContentSizeBytes() ||
             leaseDescriptor.contentSizeBytes == 0L ||
-            leaseDescriptor.contentSizeBytes > MAX_PROFILE_CONTENT_BYTES ||
+            leaseDescriptor.contentSizeBytes > maximumContentBytes ||
             !leaseDescriptor.hasContentSha256() ||
             !PROFILE_CONTENT_SHA256_PATTERN.matches(leaseDescriptor.contentSha256)
         ) {
             violations += violation(
                 "profile_content_lease.descriptor",
-                "descriptor must contain 1..1 MiB and canonical SHA-256",
+                "descriptor must fit the selected content kind and contain canonical SHA-256",
             )
         }
         if (descriptor != null && descriptor != leaseDescriptor) {
@@ -1136,7 +1209,11 @@ internal class AndroidControlV1Dispatcher(
         val enabled = operation in BASE_ENABLED_OPERATIONS ||
             (providers.uiTelemetryEnabled && operation in UI_TELEMETRY_OPERATIONS) ||
             (providers.pathProbeEnabled && operation == Operation.OPERATION_PROBE_PATHS) ||
+            (providers.dnsRecoveryOperations != null && operation == Operation.OPERATION_RECOVER_RUNTIME_DNS) ||
+            (providers.targetVerificationOperations != null && operation == Operation.OPERATION_VERIFY_RUNTIME_TARGET) ||
+            (providers.targetOperationIntents != null && operation == Operation.OPERATION_TARGET_OPERATION_INTENT) ||
             (providers.activityRequestsEnabled && operation in ACTIVITY_REQUEST_OPERATIONS) ||
+            (providers.dailyUseOperations != null && operation in DAILY_USE_OPERATIONS) ||
             (providers.hostDiagnosticsEnabled &&
                 operation == Operation.OPERATION_GET_HOST_DIAGNOSTICS) ||
             (providers.platformStateEnabled && operation in PLATFORM_STATE_BUNDLE_OPERATIONS)
@@ -1155,6 +1232,14 @@ internal class AndroidControlV1Dispatcher(
             .setMaxRequestBytes(if (enabled) MAX_REQUEST_BYTES else 0)
             .setMaxResponseBytes(if (enabled) MAX_RESPONSE_BYTES else 0)
             .apply {
+                if (enabled && operation == Operation.OPERATION_VERIFY_RUNTIME_TARGET) {
+                    maxRequestBytes = 16 * 1024
+                    maxResponseBytes = 64 * 1024
+                }
+                if (enabled && operation == Operation.OPERATION_TARGET_OPERATION_INTENT) {
+                    maxRequestBytes = 40 * 1024
+                    maxResponseBytes = 40 * 1024
+                }
                 if (
                     enabled &&
                     operation in setOf(
@@ -1197,6 +1282,7 @@ internal class AndroidControlV1Dispatcher(
         message: String,
         retryable: Boolean = false,
         violations: List<FieldViolation> = emptyList(),
+        metadata: Map<String, String> = emptyMap(),
     ): ResponseEnvelope {
         val error = StructuredError.newBuilder()
             .setCode(code)
@@ -1204,6 +1290,7 @@ internal class AndroidControlV1Dispatcher(
             .setMessage(message)
             .setRetryable(retryable)
             .addAllFieldViolations(violations)
+            .putAllMetadata(metadata)
             .putMetadata("channel", AndroidControlV1Registrar.CHANNEL)
         return responseEnvelope(request, requestID).setError(error).build()
     }
@@ -1249,6 +1336,30 @@ internal class AndroidControlV1Dispatcher(
             "(?:[a-z][a-z0-9_\\-*/]{0,255}|[a-z0-9][a-z0-9_\\-*/]{0,240}@[a-z][a-z0-9_\\-*/]{0,13})",
         )
         private val BASE_ENABLED_OPERATIONS = setOf(
+            Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
+            Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT,
+            Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+            Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+            Operation.OPERATION_READ_ENHANCEMENT_GRANTS,
+            Operation.OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_GET_PROFILE_LIFECYCLE,
+            Operation.OPERATION_GET_PROFILE_REVISION,
+            Operation.OPERATION_PREVIEW_PROFILE_UPDATE,
+            Operation.OPERATION_APPLY_PROFILE_UPDATE,
+            Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+            Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+            Operation.OPERATION_GET_APP_VPN_SCOPE,
+            Operation.OPERATION_READ_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS,
+            Operation.OPERATION_READ_PROFILE_REPAIR_INPUTS,
+            Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_READ_RUNTIME_DNS_EVIDENCE,
+            Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
             Operation.OPERATION_IMPORT_PROFILE,
             Operation.OPERATION_SAVE_PROFILE,
             Operation.OPERATION_LIST_PROFILES,
@@ -1271,6 +1382,12 @@ internal class AndroidControlV1Dispatcher(
             Operation.OPERATION_CLEAR_DECISION_CACHE,
             Operation.OPERATION_RESTORE_DECISION_CACHE,
             Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+            Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
             Operation.OPERATION_QUERY_MUTATION,
             Operation.OPERATION_LIST_MUTATIONS,
             Operation.OPERATION_LOAD_UI_PREFERENCES,
@@ -1287,7 +1404,24 @@ internal class AndroidControlV1Dispatcher(
             Operation.OPERATION_EXPORT_DIAGNOSTICS,
             Operation.OPERATION_PICK_PROFILE_FILE,
         )
+        private val DAILY_USE_OPERATIONS = setOf(
+            Operation.OPERATION_LIST_INSTALLED_APPS,
+            Operation.OPERATION_READ_RULE_DRAFT,
+            Operation.OPERATION_WRITE_RULE_DRAFT,
+            Operation.OPERATION_DELETE_RULE_DRAFT,
+            Operation.OPERATION_FETCH_PROFILE_SUBSCRIPTION,
+            Operation.OPERATION_PROFILE_SUBSCRIPTION_CHECK_SETTINGS,
+        )
         private val MUTATION_OPERATIONS = setOf(
+            Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+            Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+            Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_APPLY_PROFILE_UPDATE,
+            Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+            Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+            Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
             Operation.OPERATION_SAVE_PROFILE,
             Operation.OPERATION_ACTIVATE_PROFILE,
             Operation.OPERATION_RENAME_PROFILE,
@@ -1298,6 +1432,12 @@ internal class AndroidControlV1Dispatcher(
             Operation.OPERATION_CLEAR_DECISION_CACHE,
             Operation.OPERATION_RESTORE_DECISION_CACHE,
             Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+            Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
         )
         private val HOST_MUTATION_OPERATIONS = setOf(
             Operation.OPERATION_UPDATE_UI_PREFERENCES,
@@ -1314,6 +1454,15 @@ internal class AndroidControlV1Dispatcher(
         private val DURABLE_REF_OPERATIONS = MUTATION_OPERATIONS + HOST_MUTATION_OPERATIONS
         private fun ExecuteRequest.OperationCase.mutationOperation(): Operation? =
             when (this) {
+                ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
+                ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT
+                ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT
+                ExecuteRequest.OperationCase.CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE
+                ExecuteRequest.OperationCase.RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE
+                ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> Operation.OPERATION_APPLY_PROFILE_UPDATE
+                ExecuteRequest.OperationCase.UPDATE_PROFILE_SUBSCRIPTION -> Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION
+    ExecuteRequest.OperationCase.DELETE_PROFILE_REPAIR_INPUT -> Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT
+                ExecuteRequest.OperationCase.UPDATE_APP_VPN_SCOPE -> Operation.OPERATION_UPDATE_APP_VPN_SCOPE
                 ExecuteRequest.OperationCase.SAVE_PROFILE -> Operation.OPERATION_SAVE_PROFILE
                 ExecuteRequest.OperationCase.ACTIVATE_PROFILE -> Operation.OPERATION_ACTIVATE_PROFILE
                 ExecuteRequest.OperationCase.RENAME_PROFILE -> Operation.OPERATION_RENAME_PROFILE
@@ -1328,6 +1477,15 @@ internal class AndroidControlV1Dispatcher(
                     Operation.OPERATION_CLEAR_DECISION_CACHE
                 ExecuteRequest.OperationCase.RESTORE_DECISION_CACHE ->
                     Operation.OPERATION_RESTORE_DECISION_CACHE
+                ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR
+                ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED -> Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED
+                ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE ->
+                    Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE
+                ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE ->
+                    Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE
+                ExecuteRequest.OperationCase.CLEAR_RUNTIME_TARGET_EVIDENCE ->
+                    Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE
                 ExecuteRequest.OperationCase.CLEAR_RUNTIME_DIAGNOSTICS ->
                     Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS
                 else -> null
@@ -1347,7 +1505,7 @@ internal class AndroidControlV1Dispatcher(
             }
 
         private fun ExecuteRequest.OperationCase.observableOperation(): Operation? =
-            coreRuntimeOperation() ?: hostMutationOperation() ?: when (this) {
+            coreRuntimeOperation() ?: hostMutationOperation() ?: dailyUseOperation() ?: when (this) {
                 ExecuteRequest.OperationCase.QUERY_HOST_COMMAND ->
                     Operation.OPERATION_QUERY_HOST_COMMAND
                 ExecuteRequest.OperationCase.LIST_HOST_COMMANDS ->
@@ -1358,6 +1516,12 @@ internal class AndroidControlV1Dispatcher(
                     Operation.OPERATION_REPORT_UI_HEARTBEAT
                 ExecuteRequest.OperationCase.REPORT_UI_SESSION_END ->
                     Operation.OPERATION_REPORT_UI_SESSION_END
+                ExecuteRequest.OperationCase.VERIFY_RUNTIME_TARGET ->
+                    Operation.OPERATION_VERIFY_RUNTIME_TARGET
+                ExecuteRequest.OperationCase.TARGET_OPERATION_INTENT ->
+                    Operation.OPERATION_TARGET_OPERATION_INTENT
+                ExecuteRequest.OperationCase.RECOVER_RUNTIME_DNS ->
+                    Operation.OPERATION_RECOVER_RUNTIME_DNS
                 ExecuteRequest.OperationCase.PROBE_PATHS -> Operation.OPERATION_PROBE_PATHS
                 ExecuteRequest.OperationCase.LOAD_UI_PREFERENCES ->
                     Operation.OPERATION_LOAD_UI_PREFERENCES

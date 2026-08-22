@@ -16,12 +16,13 @@ class AndroidProfileFilePickerIntentPolicyTest {
     }
 
     @Test
-    fun `other APIs retain the bounded YAML text and octet MIME allowlist`() {
+    fun `other APIs allow JSON backups alongside YAML text and octet MIME`() {
         for (sdkInt in listOf(Build.VERSION_CODES.P, Build.VERSION_CODES.R, 35)) {
             val mimeTypes = AndroidProfileFilePickerIntentCodec.mimeTypesForSdk(sdkInt)
-            assertEquals(10, mimeTypes.size)
+            assertEquals(11, mimeTypes.size)
             assertTrue("text/plain" in mimeTypes)
             assertTrue("application/x-yaml" in mimeTypes)
+            assertTrue("application/json" in mimeTypes)
             assertTrue("application/octet-stream" in mimeTypes)
             assertTrue(mimeTypes.none { value -> value.contains('*') })
         }

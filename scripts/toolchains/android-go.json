@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "version": "go1.26.8",
+  "official_metadata_url": "https://go.dev/dl/?mode=json",
+  "cgo_alignment_fix": "https://github.com/golang/go/commit/d5b950399de01a0e28eeb48d2c8474db4aad0e8a",
+  "issue": "https://github.com/golang/go/issues/46893",
+  "archives": {
+    "darwin-amd64": {
+      "filename": "go1.26.8.darwin-amd64.tar.gz",
+      "sha256": "186be014105aa6542b767d2c6ed5cca10a0214bdff809ef1724022a8c7894150",
+      "size": 67759394
+    },
+    "darwin-arm64": {
+      "filename": "go1.26.8.darwin-arm64.tar.gz",
+      "sha256": "a012b25b571bd0138a03dcd25375ceba866fe5ca822f426d2c66a4de56fd3f4b",
+      "size": 64626620
+    },
+    "linux-amd64": {
+      "filename": "go1.26.8.linux-amd64.tar.gz",
+      "sha256": "d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b",
+      "size": 66897291
+    },
+    "linux-arm64": {
+      "filename": "go1.26.8.linux-arm64.tar.gz",
+      "sha256": "211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0",
+      "size": 63811405
+    }
+  }
+}

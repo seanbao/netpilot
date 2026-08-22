@@ -1,0 +1,41 @@
+{
+  "schema": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "pairs": 1,
+  "pair_count": 1,
+  "capture_source": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/exports/runtime",
+  "payloads_unmodified": true,
+  "files": [
+    {
+      "name": "report.request.pb",
+      "bytes": 977,
+      "sha256": "34ffe65c040027879e84182b375143f6bd0f910646eaeb923fc87fdebd196713"
+    },
+    {
+      "name": "report.response.pb",
+      "bytes": 1520,
+      "sha256": "5f6b41717022a810bacce822778f2a52419343ce7a65460bfb2d71f86cf842fa"
+    }
+  ],
+  "import_producer_source_identity": {
+    "source_manifest": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/producer-source-before.sha256",
+    "source_manifest_sha256": "348e514f586012797a2509a6d5a5cbf7b72e3cddee849306e47a1fe2c89f64ff",
+    "identity_scope": "original actual successful producer capture; not live-before-after equality",
+    "reviewed_unused_tagged_STOP_harness_delta_to_live": {
+      "mobile/mihomo/scoped_transfer_direction_stop_support_linux_test.go": {
+        "before": "8450bfffb7e47ed43f18163381f5b6a4fd915fbcb44327b77812be64357349e8",
+        "after": "9ccb2fe5142e64172e3a5b4fd25610e419435a4f59645cfb16d0c25872c9acd8"
+      }
+    }
+  },
+  "import_successful_section": {
+    "log": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/core-exporters.log",
+    "log_sha256": "acc3c6b0e9ab6a5aa93d00ac82c50d9494aede75223b591791c40fa3cf5f0135",
+    "successful_tests": [
+      "TestProfileRepairInputBinaryRestorePaginationDeleteAndSQLiteReopen",
+      "TestProfileScopedRepairInputBinaryRestorePaginationDeleteAndSQLiteReopen",
+      "TestExecutorTransferObservationBinaryRoundTripAndInvalidIsolation"
+    ],
+    "whole_package_passed": true,
+    "failed_original_STOP_preserved": false
+  }
+}

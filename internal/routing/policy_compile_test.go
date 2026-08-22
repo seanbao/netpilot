@@ -169,9 +169,24 @@ func TestCanonicalPolicyDefaultsToFallbackOnlyObservationAndUsesOneTypedOverride
 	if reflect.DeepEqual(defaultPolicy, selectedEnforce) {
 		t.Fatal("adaptive scope and enforcement are absent from canonical policy identity")
 	}
+	allRules, err := CompileCanonicalPolicy(PolicyCompileInput{
+		AdaptiveScope: AdaptiveScopeAllRules, EnforcementMode: RouteEnforcementEnforce,
+		Graph: graph, RuntimePolicy: routingTestRuntimePolicy(profile.ID),
+	})
+	if err != nil || allRules.AdaptiveScope != AdaptiveScopeAllRules {
+		t.Fatalf("all-rules scope did not compile: %#v %v", allRules, err)
+	}
+	allHash, err := CanonicalPolicySHA256(allRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectedHash, err := CanonicalPolicySHA256(selectedEnforce)
+	if err != nil || allHash == selectedHash {
+		t.Fatalf("all-rules authority shares selected-rules identity: %s %s %v", allHash, selectedHash, err)
+	}
 
 	for _, input := range []PolicyCompileInput{
-		{AdaptiveScope: "all_rules", Graph: graph, RuntimePolicy: routingTestRuntimePolicy(profile.ID)},
+		{AdaptiveScope: "all_paths_without_constraints", Graph: graph, RuntimePolicy: routingTestRuntimePolicy(profile.ID)},
 		{EnforcementMode: "automatic", Graph: graph, RuntimePolicy: routingTestRuntimePolicy(profile.ID)},
 	} {
 		if _, err := CompileCanonicalPolicy(input); !errors.Is(err, ErrInvalidPolicy) {

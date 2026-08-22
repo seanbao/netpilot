@@ -8,6 +8,8 @@ const (
 	MaxRoutePlanBytes             = 256 * 1024
 	MaxRouteMatchTextBytes        = 2_048
 	MaxHealthThroughputBPS        = 1 << 50
+	// This control-plane decision key is never a matched rule or target key.
+	RouteMatchKindColdOriginal = "COLD_ORIGINAL"
 )
 
 var (
@@ -26,8 +28,10 @@ type FlowContext struct {
 	AllowedPaths   []BoundPathRef `json:"allowed_paths"`
 	ForbiddenPaths []BoundPathRef `json:"forbidden_paths"`
 	MatchKey       RouteMatchKey  `json:"match_key"`
-	RequireIPv4    bool           `json:"require_ipv4"`
-	RequireIPv6    bool           `json:"require_ipv6"`
+	// Required destination families. A proxy's transport to its server may
+	// use another family; these fields do not describe that transport.
+	RequireIPv4 bool `json:"require_ipv4"`
+	RequireIPv6 bool `json:"require_ipv6"`
 }
 
 type NetworkTransport string
@@ -40,6 +44,7 @@ const (
 )
 
 type NetworkContext struct {
+	StableUnderlaySHA256     string           `json:"stable_underlay_sha256,omitempty"`
 	AndroidNetworkGeneration uint64           `json:"android_network_generation"`
 	DNSEpoch                 uint64           `json:"dns_epoch"`
 	Generation               uint64           `json:"generation"`
@@ -69,6 +74,10 @@ type PathHealth struct {
 	CircuitOpenUntilUnixMS    int64           `json:"circuit_open_until_unix_ms"`
 	ConnectLatencyP50MS       uint32          `json:"connect_latency_p50_ms"`
 	ConnectLatencyP95MS       uint32          `json:"connect_latency_p95_ms"`
+	ProxySetupLatencyP50MS    uint32          `json:"proxy_setup_latency_p50_ms,omitempty"`
+	ProxySetupSampleCount     uint32          `json:"proxy_setup_sample_count,omitempty"`
+	ResponseStartWaitingP50MS uint32          `json:"response_start_waiting_p50_ms,omitempty"`
+	ResponseStartSampleCount  uint32          `json:"response_start_sample_count,omitempty"`
 	ConsecutiveFailures       uint16          `json:"consecutive_failures"`
 	ContextID                 string          `json:"context_id"`
 	EvidenceCount             uint32          `json:"evidence_count"`
@@ -93,11 +102,17 @@ type PathHealthSnapshot struct {
 type RoutePlanReasonCode string
 
 const (
-	RoutePlanReasonFixedPath          RoutePlanReasonCode = "fixed_path"
-	RoutePlanReasonOnlyEligible       RoutePlanReasonCode = "only_eligible_path"
-	RoutePlanReasonWeightedScore      RoutePlanReasonCode = "highest_weighted_score"
-	RoutePlanReasonPreferenceTieBreak RoutePlanReasonCode = "preference_tie_break"
-	RoutePlanReasonPreviousHysteresis RoutePlanReasonCode = "previous_plan_hysteresis"
+	RoutePlanReasonFixedPath                RoutePlanReasonCode = "fixed_path"
+	RoutePlanReasonOnlyEligible             RoutePlanReasonCode = "only_eligible_path"
+	RoutePlanReasonWeightedScore            RoutePlanReasonCode = "highest_weighted_score"
+	RoutePlanReasonPreferenceTieBreak       RoutePlanReasonCode = "preference_tie_break"
+	RoutePlanReasonPreviousHysteresis       RoutePlanReasonCode = "previous_plan_hysteresis"
+	RoutePlanReasonOriginalPreferred        RoutePlanReasonCode = "original_rule_preferred"
+	RoutePlanReasonTargetTransfer           RoutePlanReasonCode = "target_transfer_preferred"
+	RoutePlanReasonTransferBaselineRetained RoutePlanReasonCode = "transfer_baseline_retained"
+	RoutePlanReasonTransferTrial            RoutePlanReasonCode = "transfer_trial_collecting"
+	RoutePlanReasonTransferCollection       RoutePlanReasonCode = "transfer_baseline_collecting"
+	RoutePlanReasonTransferTrialEnded       RoutePlanReasonCode = "transfer_trial_ended"
 )
 
 type RoutePlan struct {
@@ -135,6 +150,14 @@ type PreparedRankContext struct {
 }
 
 type RankInput struct {
+	TransferComparison           *TargetTransferComparison
+	TransferTrialPreference      *TransferTrialPreference
+	TransferCollectionPreference *TransferCollectionPreference
+	// ColdOriginalPath is only for all-rules cold templates, before target
+	// evidence exists. It prefers an already eligible original rule outlet;
+	// it never grants access to an excluded or unhealthy path. Hot target
+	// decisions must leave it nil so target evidence can change the outlet.
+	ColdOriginalPath  *BoundPathRef
 	Flow              FlowContext
 	Health            PathHealthSnapshot
 	Network           NetworkContext

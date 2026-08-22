@@ -2,13 +2,16 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/slowdown"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/log"
@@ -20,11 +23,17 @@ import (
 type Parser[V any] func([]byte) (V, error)
 type BundleFile func() (fs.File, error)
 
+type effectsReadStamp struct {
+	generation, activation uint64
+	hash                   utils.HashType
+}
+
 type Fetcher[V any] struct {
 	ctx          context.Context
 	ctxCancel    context.CancelFunc
 	lifecycleMu  sync.Mutex
 	closed       bool
+	started      bool
 	closeOnce    sync.Once
 	closeErr     error
 	inFlight     sync.WaitGroup
@@ -40,6 +49,9 @@ type Fetcher[V any] struct {
 	watcher      *fswatch.Watcher
 	loadBufMutex sync.Mutex
 	backoff      slowdown.Backoff
+	effects      *CandidateEffectsContext
+	initialized  bool
+	contents     V
 }
 
 func (f *Fetcher[V]) Name() string {
@@ -55,21 +67,54 @@ func (f *Fetcher[V]) VehicleType() P.VehicleType {
 }
 
 func (f *Fetcher[V]) UpdatedAt() time.Time {
+	f.loadBufMutex.Lock()
+	defer f.loadBufMutex.Unlock()
 	return f.updatedAt
 }
 
-func (f *Fetcher[V]) Initial() (V, error) {
+func (f *Fetcher[V]) Initial() (value V, initialErr error) {
 	if !f.admitOperation() {
 		return lo.Empty[V](), context.Canceled
 	}
 	defer f.inFlight.Done()
+	f.loadBufMutex.Lock()
+	if f.initialized {
+		value := f.contents
+		f.loadBufMutex.Unlock()
+		return value, nil
+	}
+	f.loadBufMutex.Unlock()
+	defer func() {
+		if initialErr == nil {
+			f.loadBufMutex.Lock()
+			f.initialized = true
+			f.loadBufMutex.Unlock()
+		}
+	}()
 
+	var initialTarget *PublicationTarget
+	var initialData []byte
+	if f.effects != nil {
+		target, data, err := f.readEffectsTarget()
+		if err != nil {
+			return lo.Empty[V](), err
+		}
+		initialTarget, initialData = &target, data
+	}
 	if stat, fErr := os.Stat(f.vehicle.Path()); fErr == nil {
 		// local file exists, use it first
 		buf, err := os.ReadFile(f.vehicle.Path())
+		if initialTarget != nil {
+			buf, err = initialData, nil
+		}
 		modTime := stat.ModTime()
-		contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), false)
-		f.updatedAt = modTime // reset updatedAt to file's modTime
+		if initialTarget != nil {
+			modTime = initialTarget.ModTime()
+		}
+		contents, _, err := f.loadBufEffects(buf, utils.MakeHash(buf), false, initialTarget, nil)
+		f.loadBufMutex.Lock()
+		f.updatedAt = modTime // reset updatedAt to the original file's modTime
+		f.loadBufMutex.Unlock()
 
 		if err == nil {
 			err = f.startPullLoop(time.Since(modTime) > f.interval)
@@ -90,8 +135,10 @@ func (f *Fetcher[V]) Initial() (V, error) {
 			if stat, sErr := file.Stat(); sErr == nil {
 				modTime = stat.ModTime()
 			}
-			contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), true)
+			contents, _, err := f.loadBufEffects(buf, utils.MakeHash(buf), true, initialTarget, nil)
+			f.loadBufMutex.Lock()
 			f.updatedAt = modTime // reset updatedAt to file's modTime
+			f.loadBufMutex.Unlock()
 
 			if err == nil {
 				log.Infoln("[Provider] %s extract successful from bundle file", f.Name())
@@ -108,7 +155,7 @@ func (f *Fetcher[V]) Initial() (V, error) {
 	}
 
 	// parse local file error, fallback to remote
-	contents, _, updateErr := f.update()
+	contents, _, updateErr := f.updateTarget(initialTarget)
 
 	// start the pull loop even if f.Update() failed
 	err := f.startPullLoop(false)
@@ -133,12 +180,50 @@ func (f *Fetcher[V]) Update() (V, bool, error) {
 }
 
 func (f *Fetcher[V]) update() (V, bool, error) {
-	buf, hash, err := f.vehicle.Read(f.ctx, f.hash)
+	return f.updateTarget(nil)
+}
+
+func (f *Fetcher[V]) updateTarget(target *PublicationTarget) (V, bool, error) {
+	f.loadBufMutex.Lock()
+	oldHash := f.hash
+	var generation, activation uint64
+	if f.effects != nil {
+		generation, activation = f.effects.generation.Load(), f.effects.owner.Activation()
+	}
+	f.loadBufMutex.Unlock()
+	var targetData []byte
+	if f.effects != nil && target == nil {
+		captured, data, err := f.readEffectsTarget()
+		if err != nil {
+			return lo.Empty[V](), false, err
+		}
+		target = &captured
+		targetData = data
+	}
+	var buf []byte
+	var hash utils.HashType
+	var receipt *HTTPReceipt
+	var err error
+	if _, ok := f.vehicle.(*FileVehicle); ok && f.effects != nil && targetData != nil {
+		buf, hash = targetData, utils.MakeHash(targetData)
+	} else if http, ok := f.vehicle.(*HTTPVehicle); ok && f.effects != nil {
+		buf, hash, receipt, err = http.ReadWithReceipt(f.ctx, oldHash, f.effects.subscriptionName)
+	} else {
+		buf, hash, err = f.vehicle.Read(f.ctx, oldHash)
+	}
 	if err != nil {
+		f.loadBufMutex.Lock()
 		f.backoff.AddAttempt() // add a failed attempt to backoff
+		f.loadBufMutex.Unlock()
 		return lo.Empty[V](), false, err
 	}
-	return f.loadBuf(buf, hash, f.vehicle.Type() != P.File)
+	if f.effects != nil && !f.effects.owner.ActivationMatches(activation) {
+		return lo.Empty[V](), false, ErrCandidateEffectsChanged
+	}
+	if f.effects != nil {
+		return f.acceptEffects(buf, hash, f.vehicle.Type() != P.File, target, receipt, &effectsReadStamp{generation: generation, activation: activation, hash: oldHash})
+	}
+	return f.loadBufEffects(buf, hash, f.vehicle.Type() != P.File, target, receipt)
 }
 
 func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
@@ -151,6 +236,21 @@ func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
 }
 
 func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
+	var target *PublicationTarget
+	if f.effects != nil {
+		value, _, err := f.readEffectsTarget()
+		if err != nil {
+			return lo.Empty[V](), false, err
+		}
+		target = &value
+	}
+	return f.loadBufEffects(buf, hash, updateFile, target, nil)
+}
+
+func (f *Fetcher[V]) loadBufEffects(buf []byte, hash utils.HashType, updateFile bool, target *PublicationTarget, receipt *HTTPReceipt) (V, bool, error) {
+	if f.effects != nil {
+		return f.acceptEffects(buf, hash, updateFile, target, receipt, nil)
+	}
 	f.loadBufMutex.Lock()
 	defer f.loadBufMutex.Unlock()
 
@@ -182,6 +282,7 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
 	}
 	f.updatedAt = now
 	f.hash = hash
+	f.contents = contents
 
 	if f.onUpdate != nil {
 		f.onUpdate(contents)
@@ -192,22 +293,29 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
 
 func (f *Fetcher[V]) Close() error {
 	f.closeOnce.Do(func() {
+		ruleauthority.ControlWriter.Lock()
 		f.lifecycleMu.Lock()
 		f.closed = true
 		watcher := f.watcher
 		f.lifecycleMu.Unlock()
+		ruleauthority.ControlWriter.Unlock()
 
 		f.ctxCancel()
 		if watcher != nil {
 			f.closeErr = watcher.Close()
 		}
 		f.inFlight.Wait()
+		f.loadBufMutex.Lock()
+		if f.effects != nil {
+			f.effects.data, f.effects.receipts = nil, nil
+		}
+		f.loadBufMutex.Unlock()
 	})
 	return f.closeErr
 }
 
 func (f *Fetcher[V]) pullLoop(forceUpdate bool) {
-	initialInterval := f.interval - time.Since(f.updatedAt)
+	initialInterval := f.interval - time.Since(f.UpdatedAt())
 	if initialInterval > f.interval {
 		initialInterval = f.interval
 	}
@@ -216,7 +324,7 @@ func (f *Fetcher[V]) pullLoop(forceUpdate bool) {
 		log.Warnln("[Provider] %s not updated for a long time, force refresh", f.Name())
 		f.updateWithLog()
 	}
-	if attempt := f.backoff.Attempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
+	if attempt := f.backoffAttempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
 		if duration := f.backoff.ForAttempt(attempt); duration < initialInterval {
 			initialInterval = duration
 		}
@@ -229,7 +337,7 @@ func (f *Fetcher[V]) pullLoop(forceUpdate bool) {
 		case <-timer.C:
 			f.updateWithLog()
 			interval := f.interval
-			if attempt := f.backoff.Attempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
+			if attempt := f.backoffAttempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
 				if duration := f.backoff.ForAttempt(attempt); duration < interval {
 					interval = duration
 				}
@@ -241,12 +349,24 @@ func (f *Fetcher[V]) pullLoop(forceUpdate bool) {
 	}
 }
 
+func (f *Fetcher[V]) backoffAttempt() float64 {
+	f.loadBufMutex.Lock()
+	defer f.loadBufMutex.Unlock()
+	return f.backoff.Attempt()
+}
+
 func (f *Fetcher[V]) startPullLoop(forceUpdate bool) (err error) {
 	f.lifecycleMu.Lock()
 	defer f.lifecycleMu.Unlock()
 
 	if f.closed {
 		return context.Canceled
+	}
+	if f.started {
+		return nil
+	}
+	if f.effects != nil && !f.effects.owner.Published(f.effects.change) {
+		return nil
 	}
 
 	// pull contents automatically
@@ -272,7 +392,165 @@ func (f *Fetcher[V]) startPullLoop(forceUpdate bool) (err error) {
 			f.pullLoop(forceUpdate)
 		}()
 	}
+	f.started = true
 	return
+}
+
+func (f *Fetcher[V]) acceptEffects(buf []byte, hash utils.HashType, updateFile bool, target *PublicationTarget, receipt *HTTPReceipt, stamp *effectsReadStamp) (V, bool, error) {
+	// Format parsing is fallible preparation and must precede the control writer.
+	f.loadBufMutex.Lock()
+	oldHash, generation := f.hash, f.effects.generation.Load()
+	activation := f.effects.owner.Activation()
+	f.loadBufMutex.Unlock()
+	if stamp != nil {
+		if (f.effects.owner.Published(f.effects.change) || buf == nil) && (generation != stamp.generation || !oldHash.Equal(stamp.hash)) {
+			return lo.Empty[V](), false, ErrCandidateEffectsChanged
+		}
+		activation = stamp.activation
+	}
+	if generation == ^uint64(0) {
+		return lo.Empty[V](), false, ErrCandidateEffectsChanged
+	}
+	same := oldHash.Equal(hash)
+	var contents V
+	var err error
+	if buf != nil {
+		contents, err = f.parser(buf)
+		if err != nil {
+			f.loadBufMutex.Lock()
+			f.backoff.AddAttempt()
+			f.loadBufMutex.Unlock()
+			return lo.Empty[V](), false, err
+		}
+	}
+	ruleauthority.ControlWriter.Lock()
+	defer ruleauthority.ControlWriter.Unlock()
+	f.loadBufMutex.Lock()
+	defer f.loadBufMutex.Unlock()
+	e := f.effects
+	f.lifecycleMu.Lock()
+	closed := f.closed
+	f.lifecycleMu.Unlock()
+	if closed {
+		return lo.Empty[V](), false, context.Canceled
+	}
+	if !e.owner.ActivationMatches(activation) {
+		return lo.Empty[V](), false, ErrCandidateEffectsChanged
+	}
+	live := e.owner.Published(e.change)
+	if live || buf == nil {
+		if e.generation.Load() != generation || !f.hash.Equal(oldHash) {
+			return lo.Empty[V](), false, ErrCandidateEffectsChanged
+		}
+	} else {
+		generation = e.generation.Load()
+		if generation == ^uint64(0) {
+			return lo.Empty[V](), false, ErrCandidateEffectsChanged
+		}
+		same = f.hash.Equal(hash)
+	}
+	retired := !live && !e.owner.ActivationMatches(e.activation)
+	if target == nil {
+		return lo.Empty[V](), false, errors.New("provider effects missing original resource target")
+	}
+	if live {
+		files := NewPublication()
+		defer files.Close()
+		if updateFile && (!same || target.Exists()) {
+			data := buf
+			if same {
+				_, data, err = ReadPublicationTarget(target.Path())
+				if err != nil {
+					return lo.Empty[V](), false, err
+				}
+			}
+			if err = files.Prepare(*target, data, fileMode); err != nil {
+				return lo.Empty[V](), false, err
+			}
+		} else if err = files.Observe(*target); err != nil {
+			return lo.Empty[V](), false, err
+		}
+		batch := cachefile.Cache().NewResourceEffectsBatch()
+		if err = StageHTTPReceipt(batch, receipt); err != nil {
+			return lo.Empty[V](), false, err
+		}
+		err = files.CommitWithHooksLocked(PublicationHooks{
+			Validate: func() error {
+				if !e.owner.ActivationMatches(activation) || !e.owner.Published(e.change) {
+					return ErrCandidateEffectsChanged
+				}
+				if receipt.HasEffects() {
+					return batch.Validate()
+				}
+				return nil
+			},
+			BeforeVisible: func() (func(), error) {
+				if !same {
+					return ruleauthority.Begin(e.change), nil
+				}
+				return nil, nil
+			},
+			ApplyEffects: func() error {
+				if receipt.HasEffects() {
+					_, err := batch.Apply()
+					return err
+				}
+				return nil
+			},
+			Finalize: func() {
+				if !same && buf != nil && f.onUpdate != nil {
+					f.onUpdate(contents)
+				}
+				if receipt != nil && e.onAccepted != nil {
+					e.onAccepted(receipt)
+				}
+			},
+		})
+		if err != nil {
+			return lo.Empty[V](), false, err
+		}
+	} else if retired {
+		// An explicit refresh of a retired object may still replace its private
+		// in-memory content. It cannot retain/publish file or persisted metadata
+		// effects, and a request admitted before retirement was fenced above.
+		if !same && buf != nil && f.onUpdate != nil {
+			f.onUpdate(contents)
+		}
+		if receipt != nil && e.onAccepted != nil {
+			e.onAccepted(receipt)
+		}
+	} else {
+		if !e.hasTarget {
+			e.target, e.hasTarget = *target, true
+		}
+		if !same && buf != nil {
+			e.data = append([]byte(nil), buf...)
+			// Retained response headers belong to the accepted body cohort. A
+			// body-only SideUpdate has no receipt and cannot publish a previous
+			// HTTP body's ETag/subscription fields (or relabel them with this hash).
+			e.receipts = nil
+		}
+		if updateFile {
+			e.write = true
+		}
+		if receipt != nil {
+			e.receipts = append(e.receipts, receipt)
+		}
+		if !same && buf != nil && f.onUpdate != nil {
+			f.onUpdate(contents)
+		}
+		if receipt != nil && e.onAccepted != nil {
+			e.onAccepted(receipt)
+		}
+	}
+	f.updatedAt = time.Now()
+	f.backoff.Reset()
+	f.hash = hash
+	if !same && buf != nil {
+		f.contents = contents
+	}
+	e.generation.Store(generation + 1)
+	return contents, same, nil
 }
 
 func (f *Fetcher[V]) updateCallback(path string) {

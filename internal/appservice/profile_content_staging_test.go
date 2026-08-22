@@ -353,10 +353,10 @@ END`); err != nil {
 	}
 }
 
-func TestProfileContentDescriptorRejectsOverOneMiB(t *testing.T) {
+func TestProfileContentDescriptorRejectsOverFourMiBTransfer(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	lease := profileContentLeaseForTest("too-large", []byte("x"), now)
-	lease.Descriptor.ContentSizeBytes = MaxProfileContentBytes + 1
+	lease.Descriptor.ContentSizeBytes = MaxProfileTransferBytes + 1
 	if _, err := New().BeginProfileContent(context.Background(), lease, now); !errors.Is(err, ErrProfileContentStageInvalid) {
 		t.Fatalf("oversized descriptor error = %v, want invalid", err)
 	}

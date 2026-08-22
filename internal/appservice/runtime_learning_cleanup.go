@@ -30,7 +30,10 @@ func filterMetricSamples(samples []model.MetricSample, kind string, value string
 // filterMetricSamplesForDecisionCaches removes the learning evidence owned by
 // a set of cache decisions in one pass. Expiry can retire many cache entries at
 // the same instant; building the normalized match set first avoids rescanning
-// the complete sample slice once per expired cache.
+// the complete sample slice once per expired cache. A diagnostic point probe or
+// local control failure sharing the match was never cache-owned evidence and
+// must remain queryable after automatic expiry. Explicit Clear uses the separate
+// filterMetricSamples function and still clears all receipts for its target.
 func filterMetricSamplesForDecisionCaches(
 	samples []model.MetricSample,
 	caches []model.DecisionCache,
@@ -58,7 +61,7 @@ func filterMetricSamplesForDecisionCaches(
 			kind:  strings.ToUpper(strings.TrimSpace(sample.MatchKind)),
 			value: strings.TrimSpace(sample.MatchValue),
 		}
-		if _, expired := expiredMatches[key]; expired {
+		if _, expired := expiredMatches[key]; expired && runtimeMetricSampleEligibleForPathLearning(sample) {
 			continue
 		}
 		filtered = append(filtered, sample)

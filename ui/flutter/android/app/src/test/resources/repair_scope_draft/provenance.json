@@ -1,0 +1,20 @@
+{
+  "kind": "actual_dart_scope_draft_documents_no_runtime_authority",
+  "producer_sources": {
+    "ui/flutter/lib/rules/persistent_repair_draft_store.dart": "f67b1df8d5df0702826064a210be3a839a00996473bb1514fdafa9d7c7f9aef4",
+    "ui/flutter/test/persistent_repair_draft_test.dart": "f75a73c76369fd0d74ca92ec7aa49d65ad1c36092b448adc6786ff96ff48e386"
+  },
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/repair-draft-flutter-final-targeted.log",
+  "producer_log_sha256": "2d436563403549618e3a0a0f040931c3fd45b0173d15abd3e6e86b50e94b8cd0",
+  "schema_fingerprint": "sha256:84eb5e6d4a2dbc3bf52d47b5696ff1352328eb39c711447acad59d957ced55f7",
+  "documents": [
+    {
+      "file": "01.document.pb",
+      "sha256": "0aa48eede8427d4ca2d77049c84ad38c4bd35a0d336c557be5fb26710f8cdafc"
+    },
+    {
+      "file": "02.document.pb",
+      "sha256": "e9c2515d13cb5d174179204943be346209160065f29969f66f9d3fc331045924"
+    }
+  ]
+}

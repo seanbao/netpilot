@@ -4,6 +4,7 @@
     "buildRoutePlanSnapshot": {
       "androidNetworkGeneration": "7",
       "canonicalSnapshotJson": "e30=",
+      "configurationRevision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "contentSha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
       "droppedPlanCount": 0,
       "generation": "9",
@@ -14,7 +15,7 @@
       "planCount": 1,
       "policySha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
       "profileId": "profile-home",
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "sourcePlanCount": 1,
       "sourceStateVersion": {
         "generation": "9",
@@ -24,5 +25,5 @@
   },
   "protocolVersion": 1,
   "requestId": "req-build-route-plan-snapshot-minimal",
-  "schemaFingerprint": "sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f"
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
 }

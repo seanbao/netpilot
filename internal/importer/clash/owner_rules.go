@@ -8,6 +8,8 @@ import (
 
 const ownerRuleCapabilityWarning = "profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution"
 
+const ownerRuleLocationsWarningPrefix = "owner-rule-locations-v1:"
+
 var ownerDependentRuleKinds = map[string]struct{}{
 	"PROCESS-NAME":          {},
 	"PROCESS-PATH":          {},
@@ -23,9 +25,10 @@ var ownerDependentRuleKinds = map[string]struct{}{
 // intentionally omit the rule payload, provider name, URL, and filesystem
 // path so validation errors are safe to surface in diagnostics.
 type OwnerRuleRequirement struct {
-	Kind       string
-	Location   string
-	Unverified bool
+	Kind          string
+	Location      string
+	RootRuleIndex int
+	Unverified    bool
 }
 
 // OwnerRuleRequirements returns only requirements reachable from the active
@@ -37,7 +40,6 @@ func OwnerRuleRequirements(cfg *Config) []OwnerRuleRequirement {
 	}
 	scanner := ownerRuleScanner{
 		cfg:              cfg,
-		referencedRules:  make(map[string]struct{}),
 		scannedSubRules:  make(map[string]struct{}),
 		scannedProviders: make(map[string]struct{}),
 		deduplicated:     make(map[string]struct{}),
@@ -47,6 +49,7 @@ func OwnerRuleRequirements(cfg *Config) []OwnerRuleRequirement {
 			fmt.Sprint(value),
 			true,
 			fmt.Sprintf("rules[%d]", index),
+			index,
 		)
 	}
 	scanner.scanReferencedSubRules()
@@ -59,6 +62,9 @@ func OwnerRuleRequirements(cfg *Config) []OwnerRuleRequirement {
 		if left.Kind != right.Kind {
 			return left.Kind < right.Kind
 		}
+		if left.RootRuleIndex != right.RootRuleIndex {
+			return left.RootRuleIndex < right.RootRuleIndex
+		}
 		return !left.Unverified && right.Unverified
 	})
 	return scanner.requirements
@@ -67,21 +73,26 @@ func OwnerRuleRequirements(cfg *Config) []OwnerRuleRequirement {
 type ownerRuleScanner struct {
 	cfg              *Config
 	requirements     []OwnerRuleRequirement
-	referencedRules  map[string]struct{}
+	referencedRules  []ownerRuleReference
 	scannedSubRules  map[string]struct{}
-	referencedSets   []string
+	referencedSets   []ownerRuleReference
 	scannedProviders map[string]struct{}
 	deduplicated     map[string]struct{}
 }
 
-func (s *ownerRuleScanner) scanRule(raw string, hasTarget bool, location string) {
+type ownerRuleReference struct {
+	name          string
+	rootRuleIndex int
+}
+
+func (s *ownerRuleScanner) scanRule(raw string, hasTarget bool, location string, rootRuleIndex int) {
 	fields := splitRuleFields(raw)
 	if len(fields) == 0 {
 		return
 	}
 	kind := strings.ToUpper(strings.TrimSpace(fields[0]))
 	if _, ownerDependent := ownerDependentRuleKinds[kind]; ownerDependent {
-		s.add(OwnerRuleRequirement{Kind: kind, Location: location})
+		s.add(OwnerRuleRequirement{Kind: kind, Location: location, RootRuleIndex: rootRuleIndex})
 		return
 	}
 	switch kind {
@@ -98,6 +109,7 @@ func (s *ownerRuleScanner) scanRule(raw string, hasTarget bool, location string)
 				child,
 				false,
 				fmt.Sprintf("%s.%s[%d]", location, strings.ToLower(kind), index),
+				rootRuleIndex,
 			)
 		}
 	case "SUB-RULE":
@@ -109,16 +121,16 @@ func (s *ownerRuleScanner) scanRule(raw string, hasTarget bool, location string)
 			matchingClose(condition, 0) == len(condition)-1 {
 			condition = strings.TrimSpace(condition[1 : len(condition)-1])
 		}
-		s.scanRule(condition, false, location+".condition")
+		s.scanRule(condition, false, location+".condition", rootRuleIndex)
 		name := strings.TrimSpace(fields[2])
 		if name != "" {
-			s.referencedRules[name] = struct{}{}
+			s.referencedRules = append(s.referencedRules, ownerRuleReference{name, rootRuleIndex})
 		}
 	case "RULE-SET":
 		if len(fields) > 1 {
 			name := strings.TrimSpace(fields[1])
 			if name != "" {
-				s.referencedSets = append(s.referencedSets, name)
+				s.referencedSets = append(s.referencedSets, ownerRuleReference{name, rootRuleIndex})
 			}
 		}
 	}
@@ -126,78 +138,89 @@ func (s *ownerRuleScanner) scanRule(raw string, hasTarget bool, location string)
 
 func (s *ownerRuleScanner) scanReferencedSubRules() {
 	subRules, _ := s.cfg.Raw["sub-rules"].(map[string]any)
-	for {
-		progress := false
-		for name := range s.referencedRules {
-			if _, scanned := s.scannedSubRules[name]; scanned {
-				continue
-			}
-			s.scannedSubRules[name] = struct{}{}
-			progress = true
-			for index, value := range anySlice(subRules[name]) {
-				s.scanRule(
-					fmt.Sprint(value),
-					true,
-					fmt.Sprintf("sub-rules[referenced].rules[%d]", index),
-				)
-			}
+	for cursor := 0; cursor < len(s.referencedRules); cursor++ {
+		reference := s.referencedRules[cursor]
+		if _, scanned := s.scannedSubRules[reference.name]; scanned {
+			continue
 		}
-		if !progress {
-			return
+		s.scannedSubRules[reference.name] = struct{}{}
+		for index, value := range anySlice(subRules[reference.name]) {
+			s.scanRule(
+				fmt.Sprint(value),
+				true,
+				fmt.Sprintf("sub-rules[referenced].rules[%d]", index),
+				reference.rootRuleIndex,
+			)
 		}
 	}
 }
 
 func (s *ownerRuleScanner) scanReferencedProviders() {
-	for {
-		progress := false
-		for _, name := range s.referencedSets {
-			if _, scanned := s.scannedProviders[name]; scanned {
-				continue
-			}
-			s.scannedProviders[name] = struct{}{}
-			progress = true
-			provider, exists := s.cfg.RuleProviders[name]
-			if !exists {
-				continue
-			}
-			behavior := strings.ToLower(strings.TrimSpace(fmt.Sprint(provider["behavior"])))
-			if behavior != "classical" {
-				continue
-			}
-			providerType := strings.ToLower(strings.TrimSpace(fmt.Sprint(provider["type"])))
-			if providerType == "inline" {
-				for index, value := range anySlice(provider["payload"]) {
-					s.scanRule(
-						fmt.Sprint(value),
-						false,
-						fmt.Sprintf("rule-providers[referenced].payload[%d]", index),
-					)
-				}
-				continue
-			}
-			// HTTP/file classical content is not available to Core at artifact
-			// compilation time. Without Host owner resolution, accepting it would
-			// make owner-rule support unknowable and therefore non-fail-closed.
-			s.add(OwnerRuleRequirement{
-				Kind:       "CLASSICAL-RULE-SET",
-				Location:   "rule-providers[referenced]",
-				Unverified: true,
-			})
+	for cursor := 0; cursor < len(s.referencedSets); cursor++ {
+		reference := s.referencedSets[cursor]
+		if _, scanned := s.scannedProviders[reference.name]; scanned {
+			continue
 		}
-		if !progress {
-			return
+		s.scannedProviders[reference.name] = struct{}{}
+		provider, exists := s.cfg.RuleProviders[reference.name]
+		if !exists {
+			continue
 		}
+		behavior := strings.ToLower(strings.TrimSpace(fmt.Sprint(provider["behavior"])))
+		if behavior != "classical" {
+			continue
+		}
+		providerType := strings.ToLower(strings.TrimSpace(fmt.Sprint(provider["type"])))
+		if providerType == "inline" {
+			for index, value := range anySlice(provider["payload"]) {
+				s.scanRule(
+					fmt.Sprint(value),
+					false,
+					fmt.Sprintf("rule-providers[referenced].payload[%d]", index),
+					reference.rootRuleIndex,
+				)
+			}
+			continue
+		}
+		// External content is unavailable at compile time. The Host must be
+		// able to resolve connection owners before it can run these rules.
+		s.add(OwnerRuleRequirement{
+			Kind:          "CLASSICAL-RULE-SET",
+			Location:      "rule-providers[referenced]",
+			RootRuleIndex: reference.rootRuleIndex,
+			Unverified:    true,
+		})
 	}
 }
 
 func (s *ownerRuleScanner) add(requirement OwnerRuleRequirement) {
-	key := fmt.Sprintf("%s\x00%s\x00%t", requirement.Kind, requirement.Location, requirement.Unverified)
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%t", requirement.Kind, requirement.Location,
+		requirement.RootRuleIndex, requirement.Unverified)
 	if _, duplicate := s.deduplicated[key]; duplicate {
 		return
 	}
 	s.deduplicated[key] = struct{}{}
 	s.requirements = append(s.requirements, requirement)
+}
+
+// ownerRuleLocationsWarning carries only canonical coordinates across the
+// existing warnings field. Bound the detail payload independently of the YAML.
+func ownerRuleLocationsWarning(requirements []OwnerRuleRequirement) string {
+	const detailLimit = 6
+	const locationLengthLimit = 180
+	details := make([]string, 0, detailLimit)
+	for _, requirement := range requirements {
+		if len(requirement.Location) > locationLengthLimit {
+			continue
+		}
+		details = append(details, fmt.Sprintf("%s@%s@%d", requirement.Kind,
+			requirement.Location, requirement.RootRuleIndex))
+		if len(details) == detailLimit {
+			break
+		}
+	}
+	return fmt.Sprintf("%s%d|%s", ownerRuleLocationsWarningPrefix,
+		len(requirements), strings.Join(details, ","))
 }
 
 func splitRuleFields(raw string) []string {

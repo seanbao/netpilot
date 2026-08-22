@@ -40,6 +40,7 @@ internal data class AndroidPhysicalNetworkLinkProperties(
     val dnsServers: List<String>,
     val ipv4Available: Boolean = true,
     val ipv6Available: Boolean = false,
+    val stableUnderlaySHA256: String = "",
 )
 
 internal sealed interface AndroidPhysicalNetworkUpdate<out NetworkValue : Any> {
@@ -62,6 +63,7 @@ internal data class AndroidPhysicalNetworkReady<NetworkValue : Any>(
     val transport: AndroidRoutingNetworkTransport = AndroidRoutingNetworkTransport.OTHER,
     val ipv4Available: Boolean = true,
     val ipv6Available: Boolean = false,
+    val stableUnderlaySHA256: String = "",
 ) : AndroidPhysicalNetworkUpdate<NetworkValue> {
     init {
         require(ownerGeneration > 0L) { "physical network owner generation must be positive" }
@@ -346,6 +348,13 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
             transport = capabilities.transport,
             ipv4Available = linkProperties.ipv4Available,
             ipv6Available = linkProperties.ipv6Available,
+            stableUnderlaySHA256 = AndroidStableUnderlayProof.bindCapabilities(
+                linkProof = linkProperties.stableUnderlaySHA256,
+                transport = capabilities.transport.name,
+                metered = !capabilities.notMetered,
+                notCongested = capabilities.notCongested,
+                notSuspended = capabilities.notSuspended,
+            ),
         ).also { currentUpdate = it }
     }
 

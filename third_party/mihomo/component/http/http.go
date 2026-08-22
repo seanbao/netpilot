@@ -7,6 +7,7 @@ import (
 	URL "net/url"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/component/ca"
@@ -18,15 +19,18 @@ import (
 )
 
 var (
-	ua string
+	ua atomic.Value // Immutable string; formal apply may overlap a resource read.
 )
 
 func UA() string {
-	return ua
+	if value := ua.Load(); value != nil {
+		return value.(string)
+	}
+	return ""
 }
 
 func SetUA(UA string) {
-	ua = UA
+	ua.Store(UA)
 }
 
 func HttpRequest(ctx context.Context, url, method string, header map[string][]string, body io.Reader, options ...Option) (*http.Response, error) {
@@ -46,13 +50,24 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
 	}
 
 	for k, v := range header {
+		// An explicitly empty/null UA list suppresses the default just like
+		// an explicit empty UA value. Add's zero-iteration path loses that key.
+		if len(v) == 0 && strings.EqualFold(k, "User-Agent") {
+			req.Header["User-Agent"] = nil
+		}
 		for _, v := range v {
 			req.Header.Add(k, v)
 		}
 	}
 
-	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", UA())
+	if _, supplied := req.Header["User-Agent"]; !supplied {
+		var userAgent string
+		if opt.userAgent != nil {
+			userAgent = *opt.userAgent
+		} else {
+			userAgent = UA()
+		}
+		req.Header.Set("User-Agent", userAgent)
 	}
 
 	if user := urlRes.User; user != nil {
@@ -125,6 +140,13 @@ type option struct {
 	specialProxy string
 	dialer       C.Dialer
 	caOption     ca.Option
+	userAgent    *string // nil uses the live default; an explicit empty value does not.
+}
+
+// WithUserAgent binds one configuration's HTTP default without publishing it
+// globally. A caller-supplied User-Agent header, even empty, is authoritative.
+func WithUserAgent(userAgent string) Option {
+	return func(opt *option) { opt.userAgent = &userAgent }
 }
 
 func WithSpecialProxy(name string) Option {

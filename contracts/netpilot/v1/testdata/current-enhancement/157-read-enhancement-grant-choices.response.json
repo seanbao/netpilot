@@ -1,0 +1,34 @@
+{
+  "completedUnixMs": "1710000000001",
+  "execute": {
+    "readEnhancementGrantChoices": {
+      "catalogIdentitySha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "configurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "kind": "ENHANCEMENT_GRANT_CHOICE_KIND_RULE",
+      "nextOffset": 3,
+      "profileId": "profile_fixture",
+      "rules": [
+        {
+          "adapterIsGroup": true,
+          "adapterKind": "Selector",
+          "bindingOrdinal": 2,
+          "descriptorKnown": true,
+          "disposition": "route",
+          "kind": "Match",
+          "originalAdapter": "AUTO",
+          "ruleFingerprint": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "ruleIndex": 2,
+          "ruleSpace": "main"
+        }
+      ],
+      "sourceStateVersion": {
+        "generation": "12",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "totalChoices": 3
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-157",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

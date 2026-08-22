@@ -1,0 +1,648 @@
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/models.dart';
+
+import 'package:netpilot/bridge/mock_bridge.dart';
+import 'package:netpilot/home/home_controller.dart';
+import 'package:netpilot/home/home_connection_controls.dart';
+import 'package:netpilot/fixtures/sample_config.dart';
+import 'support/control_v1_test_support.dart';
+import 'support/controller_owner.dart';
+
+class _Client implements DailyUseClientPort {
+  AppVpnScopeView scope = AppVpnScopeView(
+      mode: 'include',
+      packages: ['org.missing.app'],
+      configurationRevision: 'revision-a');
+  AppVpnScopeView? submitted;
+  String? profile;
+  bool failUpdate = true;
+  bool pendingOnce = false;
+  Object? resumeError;
+  Object? scopeReadError;
+  Object? appListReadError;
+  List<InstalledAppView> apps = const [
+    InstalledAppView(packageName: 'org.browser.app', label: 'Browser'),
+  ];
+  final calls = <(AppVpnScopeView, NetPilotMutationHandle?)>[];
+  @override
+  Future<AppVpnScopeView> appVpnScope(String profileId) async {
+    if (scopeReadError case final error?) throw error;
+    return scope;
+  }
+
+  @override
+  Future<List<InstalledAppView>> installedApps() async {
+    if (appListReadError case final error?) throw error;
+    return apps;
+  }
+
+  @override
+  Future<RuntimeMutationCommit> updateAppVpnScope(
+      String profileId, AppVpnScopeView scope,
+      {NetPilotMutationHandle? resumeHandle}) async {
+    profile = profileId;
+    submitted = scope;
+    calls.add((scope, resumeHandle));
+    if (pendingOnce) {
+      pendingOnce = false;
+      throw NetPilotMutationPendingException(
+          handle: _handle, message: 'pending');
+    }
+    if (resumeError case final error?) throw error;
+    if (failUpdate) throw StateError('configuration changed');
+    this.scope = AppVpnScopeView(
+        mode: scope.mode,
+        packages: scope.packages,
+        configurationRevision: 'revision-b');
+    return RuntimeMutationCommit(
+        profileId: profileId,
+        handle: _handle,
+        stateVersion: CoreStateVersionView(
+            lineage: 's1:11111111111111111111111111111111', generation: 2));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Widget _app(_Client client,
+    {AppLanguage language = AppLanguage.en,
+    double scale = 1,
+    bool nested = false,
+    HomeController? controller,
+    Future<void> Function(RuntimeMutationCommit)? onSaved}) {
+  Widget scopePage() => AppVpnScopePage(
+      client: client,
+      profileId: 'profile-a',
+      onSaved: onSaved,
+      connectionControlsBuilder: controller == null
+          ? null
+          : (context, {required localOperationInProgress, required compact}) =>
+              HomeConnectionControls(
+                  controller: controller,
+                  localOperationInProgress: localOperationInProgress,
+                  compact: compact));
+  return TestControllerOwner(
+    controller: controller,
+    child: AppStringsScope(
+      language: language,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale), disableAnimations: true),
+            child: child!),
+        home: nested
+            ? Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(builder: (_) => scopePage())),
+                    child: const Text('Open scope'),
+                  ),
+                ),
+              )
+            : scopePage(),
+      ),
+    ),
+  );
+}
+
+void main() {
+  testWidgets('saved scope with failed refresh never offers another save',
+      (tester) async {
+    final client = _Client()..failUpdate = false;
+    await tester.pumpWidget(_app(client,
+        onSaved: (_) async => throw StateError('display sync failed')));
+    await tester.pumpAndSettle();
+    final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+    await _reveal(tester, browser);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-confirm')));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    final error =
+        find.textContaining('Settings were saved, but refresh failed');
+    final save = find.byKey(const Key('app-scope-save'));
+    expect(error.hitTestable(), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('app-scope-scroll')), matching: error),
+        findsNothing);
+    expect(tester.getCenter(error).dy, lessThan(tester.getTopLeft(save).dy));
+    expect(find.text('Check save outcome'), findsNothing);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+    client.scopeReadError = StateError('scope read unavailable');
+    await tester.tap(find.text('Reload configuration'));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    expect(find.textContaining('Settings were saved, but refresh failed'),
+        findsOneWidget);
+    client.scopeReadError = null;
+    await tester.tap(find.text('Reload configuration'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-scope-error')), findsNothing);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+    expect(client.calls, hasLength(1));
+    await _reveal(tester, browser);
+    expect(tester.widget<CheckboxListTile>(browser).value, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'settled save is visible in the fixed action at 2x ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final client = _Client()
+        ..failUpdate = false
+        ..apps = [
+          for (var i = 0; i < 48; i++)
+            InstalledAppView(packageName: 'org.scope.app$i', label: 'App $i'),
+        ];
+      await tester.pumpWidget(_app(client, language: language, scale: 2));
+      await tester.pumpAndSettle();
+      final mode = find.byKey(const ValueKey('app-scope-mode-exclude'));
+      await _reveal(tester, mode);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('app-scope-search'));
+      await _reveal(tester, search);
+      await tester.enterText(search, 'org.scope');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      final save = find.byKey(const Key('app-scope-save'));
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('app-scope-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+
+      final feedback = find.bySemanticsIdentifier('netpilot.app_scope.saved');
+      expect(feedback.hitTestable(), findsOneWidget);
+      expect(
+          find
+              .text(language == AppLanguage.zh ? '应用范围已保存' : 'Scope saved')
+              .hitTestable(),
+          findsOneWidget);
+      expect(find.descendant(of: save, matching: feedback), findsOneWidget);
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(420));
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      expect(client.calls, hasLength(1));
+      expect(client.scope.mode, 'exclude');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'Core missing-target refresh cannot erase a confirmed scope commit',
+      (tester) async {
+    final client = _Client()..failUpdate = false;
+    await tester.pumpWidget(_app(client, onSaved: (_) async {
+      throw const NetPilotControlV1Exception(
+          'later read no longer finds Profile',
+          code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+    }));
+    await tester.pumpAndSettle();
+    final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+    await _reveal(tester, browser);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-confirm')));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    expect(client.scope.packages, ['org.browser.app', 'org.missing.app']);
+    expect(find.textContaining('Settings were saved, but refresh failed'),
+        findsOneWidget);
+    expect(find.textContaining('This save was not applied'), findsNothing);
+    expect(find.text('Check save outcome'), findsNothing);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets('unchanged application scope never submits ${language.name}',
+        (tester) async {
+      final client = _Client();
+      await tester.pumpWidget(_app(client, language: language));
+      await tester.pumpAndSettle();
+      final save = find.byKey(const Key('app-scope-save'));
+      void expectUnchanged() {
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        expect(client.calls, isEmpty);
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+
+      expectUnchanged();
+      final search = find.byKey(const Key('app-scope-search'));
+      await _reveal(tester, search);
+      await tester.enterText(search, 'browser');
+      await tester.pumpAndSettle();
+      expectUnchanged();
+      final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+      await _reveal(tester, browser);
+      await tester.tap(browser);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+      await tester.tap(browser);
+      await tester.pumpAndSettle();
+      expectUnchanged();
+      await _reveal(
+          tester, find.byKey(const ValueKey('app-scope-mode-exclude')));
+      await tester.tap(find.byKey(const ValueKey('app-scope-mode-exclude')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+      await tester.tap(find.byKey(const ValueKey('app-scope-mode-include')));
+      await tester.pumpAndSettle();
+      expectUnchanged();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expectUnchanged();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final failure in ['scope', 'app list']) {
+    testWidgets('$failure read failure offers truthful recovery',
+        (tester) async {
+      final client = _Client();
+      if (failure == 'scope') {
+        client.scopeReadError = StateError('scope unavailable');
+      } else {
+        client.appListReadError = StateError('application list unavailable');
+      }
+      await tester.pumpWidget(_app(client));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('could not be loaded'), findsOneWidget);
+      expect(
+          find.textContaining('Saved settings are unchanged'), findsOneWidget);
+      expect(find.textContaining('Could not confirm completion'), findsNothing);
+      expect(find.byKey(const Key('app-scope-save')), findsNothing);
+      expect(client.calls, isEmpty);
+      client.scopeReadError = null;
+      client.appListReadError = null;
+      await tester.tap(find.text('Reload configuration'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app-scope-error')), findsNothing);
+      expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+              .onPressed,
+          isNull);
+      expect(client.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'pending scope keeps Stop reachable and retains selection at 2x with keyboard ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      MockBridge.reset();
+      final bridge = testNetPilotBridge();
+      final saved = await bridge.saveProfile(sampleConfig,
+          sourceName: 'scope-owner.yaml');
+      MockBridge.startTunnelSnapshot(saved.profileId);
+      final controller = HomeController(bridge: bridge);
+      await controller.start();
+      final client = _Client()
+        ..pendingOnce = true
+        ..failUpdate = false;
+      await tester.pumpWidget(
+          _app(client, language: language, scale: 2, controller: controller));
+      await tester.pumpAndSettle();
+      final mode = find.byKey(const ValueKey('app-scope-mode-exclude'));
+      await _reveal(tester, mode);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await _reveal(tester, find.byKey(const Key('app-scope-search')));
+      await tester.enterText(
+          find.byKey(const Key('app-scope-search')), 'missing');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-save')));
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('app-scope-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(client.calls, hasLength(1));
+      final stop =
+          find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable();
+      final query = find.byKey(const Key('app-scope-save')).hitTestable();
+      expect(stop, findsOneWidget);
+      expect(query, findsOneWidget);
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(420));
+      expect(tester.getRect(query).bottom, lessThanOrEqualTo(420));
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopping);
+      MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
+      await controller.syncTunnelStatus();
+      await tester.pump();
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopped);
+      expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
+      expect(client.calls, hasLength(1));
+      await tester.tap(query);
+      await tester.pumpAndSettle();
+      expect(client.calls, hasLength(2));
+      expect(client.calls.last.$1, same(client.calls.first.$1));
+      expect(client.calls.last.$2, same(_handle));
+      expect(client.scope.mode, 'exclude');
+      expect(client.scope.packages, ['org.missing.app']);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('retains unavailable selected packages and requires confirmation',
+      (tester) async {
+    final client = _Client();
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    await _reveal(tester, find.text('org.missing.app'));
+    expect(find.text('org.missing.app'), findsOneWidget);
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('app-scope-org.browser.app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('app-scope-org.browser.app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-save')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('briefly disconnect'), findsOneWidget);
+    expect(client.submitted, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(client.submitted, isNull);
+    expect(
+        tester
+            .widget<CheckboxListTile>(
+                find.byKey(const ValueKey('app-scope-org.browser.app')))
+            .value,
+        isTrue);
+    await tester.tap(find.byKey(const Key('app-scope-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-confirm')));
+    await tester.pumpAndSettle();
+    expect(client.profile, 'profile-a');
+    expect(client.submitted!.packages, ['org.browser.app', 'org.missing.app']);
+    expect(client.submitted!.configurationRevision, 'revision-a');
+    expect(find.byKey(const Key('app-scope-error')), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+  });
+
+  testWidgets('include mode cannot silently become an all-app VPN when empty',
+      (tester) async {
+    final client = _Client();
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    await _reveal(
+        tester, find.byKey(const ValueKey('app-scope-org.missing.app')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('app-scope-org.missing.app')));
+    await tester.pump();
+    expect(find.text('Select at least one application.'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+  });
+
+  testWidgets('unsaved selection requires an explicit discard on Back',
+      (tester) async {
+    final client = _Client();
+    await tester.pumpWidget(_app(client, nested: true));
+    await tester.tap(find.text('Open scope'));
+    await tester.pumpAndSettle();
+    final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+    await _reveal(tester, browser);
+    await tester.tap(browser);
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard unsaved selection?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(browser).value, isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-discard')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppVpnScopePage), findsNothing);
+    expect(client.calls, isEmpty);
+  });
+
+  testWidgets('pending scope resumes exact selection and handle before leaving',
+      (tester) async {
+    final client = _Client()
+      ..failUpdate = false
+      ..pendingOnce = true;
+    await tester.pumpWidget(_app(client, nested: true));
+    await tester.tap(find.text('Open scope'));
+    await tester.pumpAndSettle();
+    final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+    await _reveal(tester, browser);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-scope-confirm')));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(AppVpnScopePage), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    client.resumeError = StateError('temporary query failure');
+    await tester.tap(find.text('Check save outcome'));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(2));
+    expect(client.calls.last.$1, same(client.calls.first.$1));
+    expect(client.calls.last.$2, same(_handle));
+    client.resumeError = null;
+    await tester.tap(find.text('Check save outcome'));
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(3));
+    expect(client.calls.last.$1, same(client.calls.first.$1));
+    expect(client.calls.last.$2, same(_handle));
+    expect(find.text('Check save outcome'), findsNothing);
+    expect(client.scope.packages, ['org.browser.app', 'org.missing.app']);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(AppVpnScopePage), findsNothing);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'pending scope replay unlocks only a definitive Core missing target ${language.name}',
+        (tester) async {
+      final client = _Client()..pendingOnce = true;
+      var savedCalls = 0;
+      await tester.pumpWidget(
+          _app(client, nested: true, language: language, onSaved: (_) async {
+        savedCalls++;
+      }));
+      await tester.tap(find.text('Open scope'));
+      await tester.pumpAndSettle();
+      final browser = find.byKey(const ValueKey('app-scope-org.browser.app'));
+      await _reveal(tester, browser);
+      await tester.tap(browser);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-confirm')));
+      await tester.pumpAndSettle();
+      final query = find
+          .text(language == AppLanguage.zh ? '查询保存结果' : 'Check save outcome');
+      expect(client.calls, hasLength(1));
+      final originalSelection = client.calls.single.$1;
+      for (final error in const [
+        NetPilotControlV1Exception('not found without authority',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND),
+        NetPilotControlV1Exception('Host lookup is not a Core terminal outcome',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST),
+        NetPilotControlV1Exception('retryable Core lookup',
+            code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+            retryable: true),
+      ]) {
+        client.resumeError = error;
+        await tester.tap(query);
+        await tester.pumpAndSettle();
+        expect(query, findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(AppVpnScopePage), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+      client.resumeError = const NetPilotControlV1Exception(
+          'original command terminally rejected because its Profile was deleted',
+          code: common.ErrorCode.ERROR_CODE_NOT_FOUND,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+      await tester.tap(query);
+      await tester.pumpAndSettle();
+      expect(query, findsNothing);
+      expect(savedCalls, 0);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '目标配置已不存在'
+              : 'The target configuration no longer exists'),
+          findsOneWidget);
+      expect(client.calls, hasLength(5));
+      expect(
+          client.calls.every((call) => identical(call.$1, originalSelection)),
+          isTrue);
+      expect(client.calls.skip(1).every((call) => identical(call.$2, _handle)),
+          isTrue);
+      expect(client.scope.packages, ['org.missing.app']);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-discard')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppVpnScopePage), findsNothing);
+      expect(client.calls, hasLength(5));
+    });
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'scope at 2x keeps save visible with a keyboard ${language.name}',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final client = _Client();
+      await tester.pumpWidget(_app(client, language: language, scale: 2));
+      await tester.pumpAndSettle();
+      final mode = find.byKey(const ValueKey('app-scope-mode-exclude'));
+      await _reveal(tester, mode);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('app-scope-search'));
+      await _reveal(tester, search);
+      await tester.enterText(search, 'missing');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      final save = find.byKey(const Key('app-scope-save'));
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(640));
+      expect(tester.getSize(save).height, greaterThanOrEqualTo(48));
+      expect(find.byKey(const ValueKey('app-scope-org.browser.app')),
+          findsNothing);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app-scope-confirm')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+final _handle = NetPilotMutationHandle(common.MutationRef(
+  logicalId: 'm1:1000:2000:11111111111111111111111111111111',
+  operation: common.Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
+  payloadFingerprint:
+      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  createdUnixMs: Int64(1000),
+  expiresUnixMs: Int64(2000),
+));
+
+Future<void> _reveal(WidgetTester tester, Finder target) async {
+  final scroll = find
+      .descendant(
+          of: find.byKey(const Key('app-scope-scroll')),
+          matching: find.byType(Scrollable))
+      .first;
+  if (target.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(target, 200, scrollable: scroll);
+  } else {
+    await tester.ensureVisible(target);
+  }
+  await tester.pumpAndSettle();
+}

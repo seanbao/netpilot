@@ -109,7 +109,37 @@ func Rank(input RankInput) (RoutePlan, error) {
 			reason = RoutePlanReasonPreviousHysteresis
 		}
 	}
+	// The original rule is a cold preference within the filtered candidates.
+	// Apply it before deriving primary, secondary, delay and confidence so the
+	// entire decision remains one deterministic Rank result.
+	if input.ColdOriginalPath != nil {
+		if _, eligible := findRankCandidate(candidates, *input.ColdOriginalPath); eligible {
+			moveRankCandidateFirst(candidates, *input.ColdOriginalPath)
+			reason = RoutePlanReasonOriginalPreferred
+		}
+	}
 
+	collectionPreferred := preferTransferCollectionBaseline(input, validated, candidates)
+	if collectionPreferred {
+		reason = RoutePlanReasonTransferCollection
+		if input.TransferCollectionPreference.TrialEnded {
+			reason = RoutePlanReasonTransferTrialEnded
+		}
+	}
+	trialPreferred := preferTransferTrialBaseline(input, validated, candidates)
+	if trialPreferred {
+		reason = RoutePlanReasonTransferTrial
+	}
+	transferPreferred := preferTargetTransfer(input, validated, candidates)
+	transferBaselineRetained := false
+	if transferPreferred {
+		reason = RoutePlanReasonTargetTransfer
+	} else {
+		transferBaselineRetained = retainUnimprovedTransferBaseline(input, validated, candidates)
+		if transferBaselineRetained {
+			reason = RoutePlanReasonTransferBaselineRetained
+		}
+	}
 	orderedCount := min(len(candidates), MaxRoutePlanCandidates)
 	ordered := make([]BoundPathRef, orderedCount)
 	for index := 0; index < orderedCount; index++ {
@@ -128,6 +158,15 @@ func Rank(input RankInput) (RoutePlan, error) {
 		return RoutePlan{}, fmt.Errorf("%w: valid-until overflows", ErrInvalidRankInput)
 	}
 	validUntil := input.NowUnixMS + deltaMS
+	if collectionPreferred {
+		validUntil = min(validUntil, input.TransferCollectionPreference.ValidUntilUnixMS)
+	}
+	if trialPreferred {
+		validUntil = min(validUntil, input.TransferTrialPreference.ValidUntilUnixMS)
+	}
+	if transferPreferred || transferBaselineRetained {
+		validUntil = min(validUntil, input.TransferComparison.ValidUntilUnixMS)
+	}
 	if input.Health.ValidUntilUnixMS > 0 {
 		validUntil = min(validUntil, input.Health.ValidUntilUnixMS)
 	}
@@ -211,6 +250,29 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		return rankValidation{}, err
 	}
 	prepared := &input.Prepared
+	if err := validateTargetTransferComparison(input, *prepared); err != nil {
+		return rankValidation{}, err
+	}
+	if err := validateTransferTrialPreference(input, *prepared); err != nil {
+		return rankValidation{}, err
+	}
+	if err := validateTransferCollectionPreference(input, *prepared); err != nil {
+		return rankValidation{}, err
+	}
+	if input.ColdOriginalPath != nil {
+		if prepared.policy.AdaptiveScope != AdaptiveScopeAllRules || input.PreviousRoutePlan != nil ||
+			input.Flow.MatchKey != (RouteMatchKey{Kind: RouteMatchKindColdOriginal}) {
+			return rankValidation{}, fmt.Errorf("%w: original preference requires all-rules cold context", ErrInvalidRankInput)
+		}
+		if err := validateBoundPath(prepared.graph, *input.ColdOriginalPath); err != nil {
+			return rankValidation{}, err
+		}
+		if _, exists := prepared.graphPaths[pathIdentityOf(*input.ColdOriginalPath)]; !exists {
+			return rankValidation{}, fmt.Errorf("%w: original path is outside graph", ErrRankFence)
+		}
+	} else if input.Flow.MatchKey.Kind == RouteMatchKindColdOriginal {
+		return rankValidation{}, fmt.Errorf("%w: cold key requires an original path", ErrInvalidRankInput)
+	}
 	if !validRouteMatchKey(input.Flow.MatchKey) || len(input.Flow.AllowedPaths) > MaxPolicyPaths ||
 		len(input.Flow.ForbiddenPaths) > MaxPolicyPaths {
 		return rankValidation{}, fmt.Errorf("%w: FlowContext is invalid", ErrInvalidRankInput)
@@ -253,9 +315,7 @@ func eligibleRankPaths(
 	prepared PreparedRankContext,
 	healthByPath map[pathIdentity]PathHealth,
 ) ([]BoundPathRef, error) {
-	if input.Flow.RequireIPv4 && !input.Network.IPv4Available ||
-		input.Flow.RequireIPv6 && !input.Network.IPv6Available ||
-		!input.Network.IPv4Available && !input.Network.IPv6Available {
+	if !input.Network.IPv4Available && !input.Network.IPv6Available {
 		return nil, ErrNoEligiblePath
 	}
 	flowAllowed := pathSet(input.Flow.AllowedPaths)
@@ -268,6 +328,14 @@ func eligibleRankPaths(
 	}
 	eligible := make([]BoundPathRef, 0, len(prepared.allowed))
 	for _, path := range prepared.allowed {
+		// Destination address family and proxy transport address family can
+		// differ. Only DIRECT requires that family on the physical underlay.
+		// A proxy remains an unverified candidate until its normal bounded
+		// attempt; this does not assert support at its remote endpoint.
+		if path.Type == PathTypeDirect && (input.Flow.RequireIPv4 && !input.Network.IPv4Available ||
+			input.Flow.RequireIPv6 && !input.Network.IPv6Available) {
+			continue
+		}
 		key := pathIdentityOf(path)
 		if len(flowAllowed) > 0 {
 			if _, allowed := flowAllowed[key]; !allowed {

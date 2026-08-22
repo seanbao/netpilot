@@ -23,6 +23,12 @@ func (e *Executor) executeQueryMutation(
 	if err != nil {
 		return nil, mutationAPIExecutionError(err)
 	}
+	// A query is a recovery command only for the exact durable MutationRef.
+	// Validate before Resume: rejecting a forged ref afterwards would be too
+	// late to prevent it from executing the reserved business transaction.
+	if err := validateMutationOutcomeIdentity(ref, outcome, true); err != nil {
+		return nil, err
+	}
 	if outcome.State == appservice.MutationStateReserved || outcome.State == appservice.MutationStateRunning {
 		outcome, err = e.Service.ResumeCoreMutation(ctx, appservice.CoreMutationResumeRequest{LogicalID: ref.GetLogicalId()})
 		if err != nil {
@@ -39,9 +45,35 @@ func (e *Executor) executeQueryMutation(
 	if err != nil {
 		return nil, err
 	}
-	result := &contractv1.QueryMutationResponse{Receipt: receipt}
+	result := &contractv1.QueryMutationResponse{Receipt: receipt, TargetClear: runtimeTargetClearResultMessage(outcome.TargetClear), TemporaryTargetRoute: runtimeTemporaryTargetMutationMessage(outcome.TemporaryTargetRoute), PersistentRepair: runtimePersistentRepairMutationMessage(outcome.PersistentRepair), EnhancementGrant: enhancementGrantMutationMessage(outcome.EnhancementGrant)}
+	expectsTransferControl := ref.GetOperation() == contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED && outcome.State == appservice.MutationStateCommitted
+	if (outcome.TargetTransferControl != nil) != expectsTransferControl {
+		return nil, fmt.Errorf("Core mutation query transfer-control result presence differs from operation/state")
+	}
+	if expectsTransferControl {
+		mapped, err := targetTransferControlResultMessage(outcome.TargetTransferControl)
+		if err != nil {
+			return nil, err
+		}
+		result.TargetTransferControl = mapped
+	}
 	if outcome.State == appservice.MutationStateCommitted {
-		if ref.GetOperation() != contractv1.Operation_OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY {
+		if ref.Operation == contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE || ref.Operation == contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE {
+			cacheResult, decodeErr := enhancementTargetCacheMutationMessage(outcome.Result)
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			result.EnhancementTargetCache = cacheResult
+			result.CommittedProfileId = stringPointer(cacheResult.ProfileId)
+		} else if outcome.EnhancementGrant != nil {
+			result.CommittedProfileId = stringPointer(outcome.EnhancementGrant.ProfileID)
+		} else if outcome.PersistentRepair != nil {
+			result.CommittedProfileId = stringPointer(outcome.PersistentRepair.ProfileID)
+			e.refreshScopedPersistentRepairs(ctx, outcome.PersistentRepair.ProfileID)
+		} else if outcome.TemporaryTargetRoute != nil {
+			result.CommittedProfileId = stringPointer(outcome.TemporaryTargetRoute.ProfileID)
+			e.refreshScopedTemporaryTargets(ctx, outcome.TemporaryTargetRoute.ProfileID)
+		} else if ref.GetOperation() != contractv1.Operation_OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY {
 			profileID, decodeErr := compactMutationProfileID(outcome.Result)
 			if decodeErr != nil {
 				return nil, fmt.Errorf("decode committed mutation profile identity: %w", decodeErr)
@@ -185,6 +217,22 @@ func mutationOutcomeReceipt(
 
 func mutationOperationProto(operation appservice.CoreMutationOperation) (contractv1.Operation, bool) {
 	switch operation {
+	case appservice.CoreMutationSetRuntimeTargetTransferPaused:
+		return contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED, true
+	case appservice.CoreMutationClearEnhancementTargetCache:
+		return contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE, true
+	case appservice.CoreMutationRestoreEnhancementTargetCache:
+		return contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE, true
+	case appservice.CoreMutationConfirmEnhancementGrant:
+		return contractv1.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT, true
+	case appservice.CoreMutationRevokeEnhancementGrant:
+		return contractv1.Operation_OPERATION_REVOKE_ENHANCEMENT_GRANT, true
+	case appservice.CoreMutationApplyProfileUpdate:
+		return contractv1.Operation_OPERATION_APPLY_PROFILE_UPDATE, true
+	case appservice.CoreMutationUpdateProfileSubscription:
+		return contractv1.Operation_OPERATION_UPDATE_PROFILE_SUBSCRIPTION, true
+	case appservice.CoreMutationUpdateAppVpnScope:
+		return contractv1.Operation_OPERATION_UPDATE_APP_VPN_SCOPE, true
 	case appservice.CoreMutationSaveProfile:
 		return contractv1.Operation_OPERATION_SAVE_PROFILE, true
 	case appservice.CoreMutationActivateProfile:
@@ -203,6 +251,20 @@ func mutationOperationProto(operation appservice.CoreMutationOperation) (contrac
 		return contractv1.Operation_OPERATION_CLEAR_DECISION_CACHE, true
 	case appservice.CoreMutationRestoreDecisionCache:
 		return contractv1.Operation_OPERATION_RESTORE_DECISION_CACHE, true
+	case appservice.CoreMutationClearRuntimeTargetEvidence:
+		return contractv1.Operation_OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE, true
+	case appservice.CoreMutationApplyRuntimePersistentRepair:
+		return contractv1.Operation_OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR, true
+	case appservice.CoreMutationRevokeRuntimePersistentRepair:
+		return contractv1.Operation_OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR, true
+	case appservice.CoreMutationSetRuntimePersistentRepairEnabled:
+		return contractv1.Operation_OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED, true
+	case appservice.CoreMutationDeleteProfileRepairInput:
+		return contractv1.Operation_OPERATION_DELETE_PROFILE_REPAIR_INPUT, true
+	case appservice.CoreMutationApplyRuntimeTemporaryTargetRoute:
+		return contractv1.Operation_OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE, true
+	case appservice.CoreMutationRevokeRuntimeTemporaryTargetRoute:
+		return contractv1.Operation_OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE, true
 	case appservice.CoreMutationClearRuntimeDiagnostics:
 		return contractv1.Operation_OPERATION_CLEAR_RUNTIME_DIAGNOSTICS, true
 	case appservice.CoreMutationAdoptLegacyRoutingPolicyAuthority:

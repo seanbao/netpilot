@@ -1161,7 +1161,7 @@ func TestCoreMutationJournalTracksInstalledButDurabilityUncertainTerminalCommit(
 	}
 }
 
-func TestCoreMutationJournalCleanupReleasesExpiredReservedMutationPin(t *testing.T) {
+func TestCoreMutationJournalCleanupRetainsExpiredReservationAndRecoveryPin(t *testing.T) {
 	backend := &nthFaultSnapshotBackend{
 		failAt:  2,
 		failErr: errors.New("injected terminal commit failure"),
@@ -1193,13 +1193,16 @@ func TestCoreMutationJournalCleanupReleasesExpiredReservedMutationPin(t *testing
 		t.Fatalf("cleaned mutation = %#v error %v", cleaned, err)
 	}
 	store.mu.Lock()
-	_, recordExists := store.state.MutationJournal[request.LogicalID]
+	record, recordExists := store.state.MutationJournal[request.LogicalID]
 	store.mu.Unlock()
+	if recordExists && record.State != MutationStateReserved {
+		t.Fatal("expiry rewrote the unresolved reservation")
+	}
 	store.profileContentStaging.mu.Lock()
 	_, pinExists = store.profileContentStaging.pins[profileContentIdentity(request.LogicalID)]
 	store.profileContentStaging.mu.Unlock()
-	if recordExists || pinExists {
-		t.Fatalf("cleanup retained record/pin = %t/%t", recordExists, pinExists)
+	if !recordExists || !pinExists {
+		t.Fatalf("expiry discarded unresolved record/pin = %t/%t", recordExists, pinExists)
 	}
 }
 

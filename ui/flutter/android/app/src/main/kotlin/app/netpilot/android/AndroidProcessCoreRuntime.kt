@@ -12,6 +12,7 @@ import java.io.File
  * runtime monitor starts.
  */
 internal class AndroidProcessCoreRuntime<ContextRef>(
+    private val prepareStorage: (ContextRef) -> Unit = {},
     private val createInitializer: (ContextRef) -> AndroidCoreInitialization,
 ) {
     private val lock = Any()
@@ -30,6 +31,7 @@ internal class AndroidProcessCoreRuntime<ContextRef>(
             if (initialized) {
                 return
             }
+            prepareStorage(context)
             val current = initializer ?: createInitializer(context).also { initializer = it }
             current.ensureInitialized()
             initialized = true
@@ -38,7 +40,11 @@ internal class AndroidProcessCoreRuntime<ContextRef>(
 }
 
 internal object AndroidNetpilotCoreRuntime {
-    private val processRuntime = AndroidProcessCoreRuntime<Context> { context ->
+    private val processRuntime = AndroidProcessCoreRuntime<Context>(
+        prepareStorage = { context ->
+            AndroidNetpilotApplicationStorageRuntime.ensureReady(context.noBackupFilesDir)
+        },
+    ) { context ->
         val appContext = context.applicationContext
         AndroidCoreInitializer(
             dataDirProvider = { File(appContext.noBackupFilesDir, "netpilot").absolutePath },
@@ -49,7 +55,6 @@ internal object AndroidNetpilotCoreRuntime {
         )
     }
 
-    fun ensureInitialized(context: Context) {
+    fun ensureInitialized(context: Context) =
         processRuntime.ensureInitialized(context.applicationContext)
-    }
 }

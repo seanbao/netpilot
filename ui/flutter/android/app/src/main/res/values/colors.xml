@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="netpilot_canvas">#FFF7F8F1</color>
-    <color name="netpilot_brand_deep">#FF4B5D3B</color>
+    <color name="netpilot_canvas">#FFF7F8FB</color>
+    <color name="netpilot_brand_deep">#FF264871</color>
 </resources>

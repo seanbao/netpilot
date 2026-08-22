@@ -6,16 +6,19 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
+import io
 import os
 from pathlib import Path
 import stat
 import sys
+import tarfile
 import tempfile
 from typing import Iterable
 
 
 SCHEMA = "netpilot.android-debug-build-evidence.v2"
 SHA256_LENGTH = 64
+MAX_SOURCE_ARCHIVE_BYTES = 512 * 1024 * 1024
 IGNORED_SOURCE_DIRECTORY_NAMES = frozenset({"__pycache__"})
 IGNORED_SOURCE_SUFFIXES = frozenset({".pyc", ".pyo"})
 SOURCE_INPUTS = (
@@ -151,6 +154,53 @@ def _artifact_identity(root: Path, path: Path, *, label: str) -> tuple[str, str]
     return relative, hashlib.sha256(resolved.read_bytes()).hexdigest()
 
 
+def archived_source_identity(path: Path, expected_sha256: str) -> SourceIdentity:
+    """Read a pinned build snapshot without extracting or executing its contents."""
+    if (len(expected_sha256) != SHA256_LENGTH or
+            any(c not in "0123456789abcdef" for c in expected_sha256)):
+        raise BuildEvidenceError("source archive SHA-256 is not canonical")
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_SOURCE_ARCHIVE_BYTES:
+        raise BuildEvidenceError("source archive is missing, symbolic, empty, or too large")
+    with path.open("rb") as source:
+        raw = source.read(MAX_SOURCE_ARCHIVE_BYTES + 1)
+    if len(raw) > MAX_SOURCE_ARCHIVE_BYTES:
+        raise BuildEvidenceError("source archive exceeds the bounded snapshot size")
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise BuildEvidenceError("source archive SHA-256 differs from the pinned build snapshot")
+    entries: dict[str, tuple[int, bytes]] = {}
+    total = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
+            for member in archive:
+                name = member.name
+                relative = Path(name)
+                if (not member.isfile() or relative.is_absolute() or ".." in relative.parts or
+                        relative.as_posix() != name or name in entries or not name or
+                        member.mode < 0 or member.mode > 0o7777 or member.size < 0):
+                    raise BuildEvidenceError("source archive contains an unsafe or duplicate member")
+                total += member.size
+                if total > MAX_SOURCE_ARCHIVE_BYTES or len(entries) >= 50_000:
+                    raise BuildEvidenceError("source archive contents exceed the bounded snapshot size")
+                stream = archive.extractfile(member)
+                if stream is None:
+                    raise BuildEvidenceError("source archive member cannot be read")
+                content = stream.read(member.size + 1)
+                if len(content) != member.size:
+                    raise BuildEvidenceError("source archive member size differs from its header")
+                entries[name] = (member.mode, content)
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise BuildEvidenceError("source archive cannot be read as a complete snapshot") from error
+    if not entries:
+        raise BuildEvidenceError("source archive input set is empty")
+    digest = hashlib.sha256((SCHEMA + "\0").encode("utf-8"))
+    for name, (mode, content) in sorted(entries.items()):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(f"{mode:o}".encode("ascii") + b"\0")
+        digest.update(str(len(content)).encode("ascii") + b"\0")
+        digest.update(content + b"\0")
+    return SourceIdentity(digest.hexdigest(), len(entries))
+
+
 def current_manifest(
     *,
     root: Path,
@@ -162,6 +212,30 @@ def current_manifest(
     test_apk: Path,
     source_inputs: Iterable[str] = SOURCE_INPUTS,
 ) -> dict[str, str]:
+    return _artifact_manifest(
+        root=root, source=canonical_source_identity(root, source_inputs),
+        aar_abi=aar_abi, target_platform=target_platform, split_per_abi=split_per_abi,
+        aar=aar, app_apk=app_apk, test_apk=test_apk,
+    )
+
+
+def archived_manifest(
+    *, root: Path, source_archive: Path, source_archive_sha256: str,
+    aar_abi: str, target_platform: str, split_per_abi: bool,
+    aar: Path, app_apk: Path, test_apk: Path,
+) -> dict[str, str]:
+    """Verify original artifact provenance, without claiming the checkout is unchanged."""
+    return _artifact_manifest(
+        root=root, source=archived_source_identity(source_archive, source_archive_sha256),
+        aar_abi=aar_abi, target_platform=target_platform, split_per_abi=split_per_abi,
+        aar=aar, app_apk=app_apk, test_apk=test_apk,
+    )
+
+
+def _artifact_manifest(
+    *, root: Path, source: SourceIdentity, aar_abi: str, target_platform: str,
+    split_per_abi: bool, aar: Path, app_apk: Path, test_apk: Path,
+) -> dict[str, str]:
     supported = {
         ("x86_64", "android-x64", False),
         ("arm64-v8a", "android-arm64", True),
@@ -170,7 +244,6 @@ def current_manifest(
         raise BuildEvidenceError(
             "ABI, target platform, and split-per-ABI mode are not a supported exact build tuple"
         )
-    source = canonical_source_identity(root, source_inputs)
     aar_path, aar_sha256 = _artifact_identity(root, aar, label="AAR")
     app_path, app_sha256 = _artifact_identity(root, app_apk, label="application APK")
     test_path, test_sha256 = _artifact_identity(root, test_apk, label="androidTest APK")
@@ -262,7 +335,7 @@ def verify_evidence(path: Path, current: dict[str, str]) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("write", "verify"))
+    parser.add_argument("action", choices=("write", "verify", "verify-archived"))
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--aar-abi", required=True)
@@ -271,13 +344,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--aar", type=Path, required=True)
     parser.add_argument("--app-apk", type=Path, required=True)
     parser.add_argument("--test-apk", type=Path, required=True)
-    return parser.parse_args()
+    parser.add_argument("--source-archive", type=Path)
+    parser.add_argument("--source-archive-sha256")
+    args = parser.parse_args()
+    if args.action == "verify-archived":
+        if args.source_archive is None or args.source_archive_sha256 is None:
+            parser.error("verify-archived requires the original archive and its pinned SHA-256")
+    elif args.source_archive is not None or args.source_archive_sha256 is not None:
+        parser.error("archived source is only allowed for verify-archived, never write or current-source verify")
+    return args
 
 
 def main() -> int:
     args = parse_args()
     try:
-        manifest = current_manifest(
+        source_arguments = ({"source_archive": args.source_archive,
+                             "source_archive_sha256": args.source_archive_sha256}
+                            if args.action == "verify-archived" else {})
+        resolver = archived_manifest if args.action == "verify-archived" else current_manifest
+        manifest = resolver(
             root=args.repo_root,
             aar_abi=args.aar_abi,
             target_platform=args.target_platform,
@@ -285,6 +370,7 @@ def main() -> int:
             aar=args.aar,
             app_apk=args.app_apk,
             test_apk=args.test_apk,
+            **source_arguments,
         )
         if args.action == "write":
             write_evidence(args.evidence, manifest)
@@ -296,6 +382,8 @@ def main() -> int:
         print(f"android debug build evidence: {error}", file=sys.stderr)
         return 1
     print(f"android_debug_build_evidence={status}")
+    print("android_debug_build_source_scope=" +
+          ("archived_build_snapshot" if args.action == "verify-archived" else "current_checkout"))
     print(f"android_debug_build_evidence_path={args.evidence}")
     print(f"android_debug_build_source_sha256={manifest['source_sha256']}")
     print(f"android_debug_build_aar_sha256={manifest['aar_sha256']}")

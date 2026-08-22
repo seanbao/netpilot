@@ -282,7 +282,7 @@ func TestRuleConstraintCanonicalValidatorRejectsTamperingAndClonesInputs(t *test
 		mutate func(*RuleConstraint)
 	}{
 		{name: "schema", mutate: func(value *RuleConstraint) { value.SchemaVersion++ }},
-		{name: "source class conflict", mutate: func(value *RuleConstraint) { value.Source = RuleConstraintSourceImportedRule }},
+		{name: "source class conflict", mutate: func(value *RuleConstraint) { value.Source = RuleConstraintSourceEngineMode }},
 		{name: "enforcement", mutate: func(value *RuleConstraint) { value.EnforcementMode = "automatic" }},
 		{name: "fingerprint", mutate: func(value *RuleConstraint) { value.MatchedRuleFingerprint = "raw" }},
 		{name: "duplicate candidate", mutate: func(value *RuleConstraint) { value.AllowedPaths[1] = value.AllowedPaths[0] }},

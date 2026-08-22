@@ -243,7 +243,7 @@ internal object AndroidHostDurableSqlRowsCodec {
     ): AndroidHostDurableSqlProjection {
         val orderedCommands = validateAndSortCommands(commands)
         requireDeterministicRows(rows)
-        validateManifests(orderedCommands, rows.effectManifests)
+        val manifests = validateManifests(orderedCommands, rows.effectManifests)
 
         val decodedEffects = linkedMapOf<String, MutableList<AndroidHostCommandEffect>>()
         orderedCommands.keys.forEach { decodedEffects[it] = mutableListOf() }
@@ -260,7 +260,9 @@ internal object AndroidHostDurableSqlRowsCodec {
         val immutableEffects = decodedEffects.mapValuesTo(
             linkedMapOf<String, List<AndroidHostCommandEffect>>(),
         ) { (logicalID, history) ->
-            val manifest = rows.effectManifests.single { it.command.logicalID == logicalID }
+            // Manifest validation already proved one exact row per command. Reuse its index:
+            // scanning the retained list for every history makes each lifecycle commit quadratic.
+            val manifest = manifests.getValue(logicalID)
             if (
                 history.size.toLong() != manifest.effectCount ||
                 (history.lastOrNull()?.ordinal ?: 0L) != manifest.lastOrdinal
@@ -519,13 +521,15 @@ internal object AndroidHostDurableSqlRowsCodec {
     private fun validateManifests(
         commands: Map<String, AndroidHostCommandRecord>,
         manifests: List<AndroidHostDurableSqlEffectManifestRow>,
-    ) {
+    ): Map<String, AndroidHostDurableSqlEffectManifestRow> {
         if (manifests.size != commands.size) fail("effect manifest is missing or duplicated")
-        val seen = mutableSetOf<String>()
+        val indexed = hashMapOf<String, AndroidHostDurableSqlEffectManifestRow>()
         manifests.forEach { manifest ->
             val command = commands[manifest.command.logicalID]
                 ?: fail("effect manifest references a missing command")
-            if (!seen.add(manifest.command.logicalID)) fail("effect manifest command is duplicated")
+            if (indexed.put(manifest.command.logicalID, manifest) != null) {
+                fail("effect manifest command is duplicated")
+            }
             requireCommandIdentity(command, manifest.command)
             if (manifest.effectCount < 0 || manifest.lastOrdinal < 0) {
                 fail("effect manifest count or ordinal is negative")
@@ -537,7 +541,8 @@ internal object AndroidHostDurableSqlRowsCodec {
                 fail("effect manifest ordinal is not contiguous")
             }
         }
-        if (seen != commands.keys) fail("effect manifest command set is incomplete")
+        if (indexed.keys != commands.keys) fail("effect manifest command set is incomplete")
+        return indexed
     }
 
     private fun requireDeterministicRows(rows: AndroidHostDurableNormalizedSqlRows) {

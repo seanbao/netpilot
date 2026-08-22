@@ -1,0 +1,232 @@
+{
+  "protocol_version": 1,
+  "schema_fingerprint": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "request_id": "scoped-f8-before",
+  "completed_unix_ms": "1790964428481",
+  "execute": {
+    "read_runtime_enhancement_target_cache": {
+      "profile_id": "profile_fac696ae18e42973ace235d740c9dfbd",
+      "source_state_version": {
+        "lineage": "s1:fa48b08da9e3ddd323b7c5aa95fedbb9",
+        "generation": "10"
+      },
+      "cache_revision": "sha256:001a008f2d3d24e8aff4bfac94ee2a95f6156505b6aeef72ddd97df585483330",
+      "entries": [
+        {
+          "id": "sha256:8a8add3c61194da1136d5160b1f388304024fc348cb49ec55f384ee9b3ea956c",
+          "record_id": "egr1:7884d8a74607cac00efb348830faff5a",
+          "target": {
+            "kind": "domain",
+            "value": "scope.example",
+            "port": 80,
+            "protocol": "tcp",
+            "family": "any"
+          },
+          "observed_at_unix_ms": "1790964428475",
+          "valid_until_unix_ms": "1790964728474",
+          "paths": [
+            {
+              "path": {
+                "type": "node",
+                "name": "native-87a8691fc0d6aca11ce7250331ab85ba9188d7b8d0d9858baf5bdabb5ee31bbc",
+                "graph_generation": "6065173012300375158"
+              },
+              "level": "bidirectional",
+              "summary": {
+                "state": "available",
+                "success_count": 12,
+                "confidence_bps": 8500,
+                "last_observed_unix_ms": "1790964428474",
+                "valid_until_unix_ms": "1790964440442"
+              },
+              "retained_event_count": 12,
+              "identity_kind": "scoped_branch",
+              "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f"
+            },
+            {
+              "path": {
+                "type": "node",
+                "name": "native-87a8691fc0d6aca11ce7250331ab85ba9188d7b8d0d9858baf5bdabb5ee31bbc",
+                "graph_generation": "6065173012300375158"
+              },
+              "level": "dial",
+              "summary": {
+                "state": "unconfirmed",
+                "unknown_count": 3,
+                "last_observed_unix_ms": "1790964422471",
+                "valid_until_unix_ms": "1790964440442"
+              },
+              "retained_event_count": 3,
+              "identity_kind": "scoped_branch",
+              "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f"
+            }
+          ],
+          "source": {
+            "configuration_revision": "sha256:a4a5570eee3c59cff23461362e29710a7f8f91c75f2bfe10edba5ba79cc57c75",
+            "catalog_identity_sha256": "sha256:b46387a07e6754d4537cc9ed6456b17ff15f6984c70a1150cef0eb098e892dd0",
+            "record_sha256": "sha256:5ced34d3e2d54debfe3fd7302b4b90308ef094155654d4156e6d0b369f8c8b30",
+            "scope_sha256": "sha256:0c8cded25c8c18591049f5dc09b8cad8cfd7cff9e615eb6e5c420211b67221d0",
+            "rule_space": "main",
+            "rule_fingerprint": "sha256:a882cb5ba798bbc96988f453ede43ca7d3ba6b38cc01a5326036dba50ada9e4f",
+            "original_adapter": "Review",
+            "network_context_id": "network:51bdf6b9392a09973464a0aa7fd23d35",
+            "dns_context_id": "dns-network-v1:7:3:dns:2",
+            "publication": {
+              "owner_epoch": "rm1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee:1",
+              "artifact_sha256": "sha256:ec2bedad606a43ffe227eb9dced7ba6da981b0420f3ca715acb27eeda2963629",
+              "native_epoch": "141",
+              "rule_revision": "sha256:d87204aaabf91192ff76895511391af059aafb8d306ae69d599ff1e5a84fdcb6",
+              "proxy_revision": "sha256:b0ed7ba843571b04f5483107057c16274f8e7f341507b794f7ca58fb9a6c5ae0"
+            }
+          },
+          "transfer": {
+            "state": "trial_issued",
+            "created_at_unix_ms": "1790964416451",
+            "valid_until_unix_ms": "1790964716451",
+            "historical_only": true,
+            "paths": [
+              {
+                "identity_kind": "scoped_branch",
+                "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+                "direction": "proxy",
+                "sample_count": 3,
+                "lower_bytes_per_second": "18216",
+                "upper_bytes_per_second": "18219",
+                "first_observed_unix_ms": "1790964416450",
+                "last_observed_unix_ms": "1790964428473",
+                "min_sample_duration_ms": "6002",
+                "max_sample_duration_ms": "6003",
+                "consistent_identity": true,
+                "adapter_chain": [
+                  "local-proxy",
+                  "Inner",
+                  "Review"
+                ],
+                "requested_address": "198.51.100.10"
+              }
+            ],
+            "trial": {
+              "identity_sha256": "sha256:1a22a1457c0a9f4efef44149e8b553801df62792e0dd3a8bcecec7dac644b9e7",
+              "decision_trial_identity_sha256": "sha256:3bc4a9d6a4a2ad373d857583ecd0dc99909a2ff8b7633f07b05e66790c64fcdf",
+              "baseline_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+              "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:c4d33f11869b4a5eb7ca2714765de71f",
+              "issued_at_unix_ms": "1790964428475",
+              "valid_until_unix_ms": "1790964488475",
+              "max_new_connections": 3,
+              "max_concurrent_connections": 1,
+              "dial_timeout_ms": 1000
+            },
+            "current": {
+              "source_current": true,
+              "permission_current": true,
+              "receipt_custody_current": true,
+              "observed_at_unix_ms": "1790964428480"
+            },
+            "adoptions": [
+              {
+                "attempt_id": "native-scoped-tcp-v1:21",
+                "stage": "transport_closed",
+                "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+                "observed_at_unix_ms": "1790964416451",
+                "selection": {
+                  "rank_basis": "original_rule_preferred",
+                  "actual_attempt_lane": "rank_selected",
+                  "selected_candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f"
+                },
+                "adapter_chain": [
+                  "local-proxy",
+                  "Inner",
+                  "Review"
+                ],
+                "upload_bytes": "65",
+                "download_bytes": "114828"
+              },
+              {
+                "attempt_id": "native-scoped-tcp-v1:22",
+                "stage": "transport_closed",
+                "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+                "observed_at_unix_ms": "1790964422461",
+                "selection": {
+                  "rank_basis": "transfer_baseline_collecting",
+                  "actual_attempt_lane": "rank_selected",
+                  "selected_candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f"
+                },
+                "adapter_chain": [
+                  "local-proxy",
+                  "Inner",
+                  "Review"
+                ],
+                "upload_bytes": "65",
+                "download_bytes": "114828"
+              },
+              {
+                "attempt_id": "native-scoped-tcp-v1:23",
+                "stage": "transport_closed",
+                "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+                "observed_at_unix_ms": "1790964428474",
+                "selection": {
+                  "rank_basis": "transfer_baseline_collecting",
+                  "actual_attempt_lane": "rank_selected",
+                  "selected_candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f"
+                },
+                "adapter_chain": [
+                  "local-proxy",
+                  "Inner",
+                  "Review"
+                ],
+                "upload_bytes": "65",
+                "download_bytes": "114828"
+              }
+            ]
+          },
+          "setup_priors": [
+            {
+              "identity_kind": "scoped_branch",
+              "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+              "protocol": "socks5_connect",
+              "requested_address": "scope.example:80",
+              "sample_count": 3,
+              "waiting_p50_ms": 1,
+              "first_observed_unix_ms": "1790964410446",
+              "last_observed_unix_ms": "1790964422470",
+              "valid_until_unix_ms": "1790964440442",
+              "state": "waiting_prior_current",
+              "source_current": true,
+              "permission_current": true,
+              "eligible_for_rank": true
+            }
+          ],
+          "response_start_priors": [
+            {
+              "identity_kind": "scoped_branch",
+              "candidate_identity": "rn1:8f050dba8d73462bab19132f501437e9/rn1:d0e66a5ecbb64a8daa1ed04c0be70b3f",
+              "measurement_kind": "dial_to_first_down",
+              "sample_count": 3,
+              "waiting_p50_ms": 2002,
+              "first_observed_unix_ms": "1790964412448",
+              "last_observed_unix_ms": "1790964424472",
+              "valid_until_unix_ms": "1790964440442",
+              "state": "waiting_prior_current",
+              "source_current": true,
+              "permission_current": true,
+              "eligible_for_rank": true
+            }
+          ]
+        }
+      ],
+      "total_entries": 1,
+      "next_offset": 1,
+      "read_revision": "sha256:1d613f84c35edf5f686910e73b3302c81d80805edfa60fbf2fb211a9749b5d7f",
+      "snapshot_id": "recps1_yyP-qoenPEb8vvu3LPTQKgkm_f9CiZjF",
+      "snapshot_unix_ms": "1790964428480",
+      "complete": true,
+      "selected_target": {
+        "kind": "domain",
+        "value": "scope.example",
+        "port": 80,
+        "protocol": "tcp",
+        "family": "any"
+      }
+    }
+  }
+}

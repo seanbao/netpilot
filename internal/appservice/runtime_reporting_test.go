@@ -652,7 +652,7 @@ func TestMetricSamplesKeepExplicitProbeFailures(t *testing.T) {
 	}
 }
 
-func TestMetricDecisionCacheChangeForcesDurableRuntimeBarrier(t *testing.T) {
+func TestMetricDecisionCacheRetirementForcesDurableRuntimeBarrier(t *testing.T) {
 	dataDir := t.TempDir()
 	store, err := newFileStore(dataDir)
 	if err != nil {
@@ -674,6 +674,12 @@ func TestMetricDecisionCacheChangeForcesDurableRuntimeBarrier(t *testing.T) {
 		Enabled:  true,
 		LogLevel: "info",
 	})
+	// An old runtime cache is a historical fixture. A new diagnostic report
+	// cannot relearn it; retiring that derived cache must still force the normal
+	// durable barrier without inventing executable-route-change evidence.
+	before = seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "durable-decision.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
 
 	reportAt := time.Unix(testRuntimeEvaluationUnixSeconds, 0)
 	evidence, err := reportMetricSamplesWithEvidenceAtForTest(svc, context.Background(), model.ReportMetricSampleRequest{
@@ -701,19 +707,8 @@ func TestMetricDecisionCacheChangeForcesDurableRuntimeBarrier(t *testing.T) {
 			before.StateVersion,
 		)
 	}
-	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "durable-decision.example",
-	}})
-	if cache.SelectedPath != (model.PathRef{Type: "proxy_group", Name: "AUTO"}) {
-		t.Fatalf("reported decision cache = %#v, want proxy_group AUTO", cache)
-	}
-	if evidence.NextDecisionExpiryUnixSeconds != cache.ExpiresAt {
-		t.Fatalf(
-			"reported next expiry = %d, want cache expiry %d",
-			evidence.NextDecisionExpiryUnixSeconds,
-			cache.ExpiresAt,
-		)
+	if len(config.DecisionCache) != 0 || evidence.NextDecisionExpiryUnixSeconds != 0 || evidence.AcceptedCount != 1 {
+		t.Fatalf("diagnostic report lost receipt or learned a new cache instead of retiring historical cache: %#v", evidence)
 	}
 
 	store.mu.Lock()
@@ -747,10 +742,9 @@ func TestMetricDecisionCacheChangeForcesDurableRuntimeBarrier(t *testing.T) {
 			config.StateVersion,
 		)
 	}
-	findCacheForSamples(t, persisted.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "durable-decision.example",
-	}})
+	if len(persisted.DecisionCache) != 0 || len(persisted.MetricSamples) != 1 || persisted.MetricSamples[0].ID != "test-metric-runtime-reporting-218" {
+		t.Fatalf("durable retirement did not preserve the diagnostic receipt: %#v", persisted)
+	}
 }
 
 func TestMetricSampleWithoutRouteChangeKeepsDeferredBatching(t *testing.T) {
@@ -882,6 +876,16 @@ func TestMetricReportEvidenceUsesExactLinearizationSnapshot(t *testing.T) {
 		if err != nil || first.ExecutableRouteChanged || first.CommittedUnixSeconds != 0 {
 			t.Fatalf("seed route evidence = %#v error %v", first, err)
 		}
+		// A ManualProbe diagnostic does not learn a cache or force a barrier.
+		// Flush its actual deferred batch to establish the one-receipt committed
+		// baseline this concurrency test needs before the second pending report.
+		if err := svc.Flush(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		baseline, err := svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+		if err != nil || baseline.MetricSampleTotal != 1 || len(baseline.DecisionCache) != 0 {
+			t.Fatalf("first diagnostic did not form the committed baseline: %#v %v", baseline, err)
+		}
 
 		captured := make(chan struct{})
 		release := make(chan struct{})
@@ -921,8 +925,8 @@ func TestMetricReportEvidenceUsesExactLinearizationSnapshot(t *testing.T) {
 			t.Fatalf("same-route report: %v", got.err)
 		}
 		if got.evidence.ExecutableRouteChanged ||
-			got.evidence.CommittedStateVersion != first.CommittedStateVersion ||
-			got.evidence.RuntimeConfig.StateVersion != first.CommittedStateVersion ||
+			got.evidence.CommittedStateVersion != baseline.StateVersion ||
+			got.evidence.RuntimeConfig.StateVersion != baseline.StateVersion ||
 			got.evidence.RuntimeConfig.MetricSampleTotal != 1 {
 			t.Fatalf("pending report stole later snapshot: %#v", got.evidence)
 		}
@@ -932,7 +936,7 @@ func TestMetricReportEvidenceUsesExactLinearizationSnapshot(t *testing.T) {
 		}
 	})
 
-	t.Run("cache durability flush does not steal later mutation", func(t *testing.T) {
+	t.Run("immediate diagnostic commit does not steal later mutation", func(t *testing.T) {
 		svc := New()
 		profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
 		upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{
@@ -1076,16 +1080,7 @@ func TestMetricSamplesRejectInvalidOrUnknownPaths(t *testing.T) {
 	if sample.Path.Type != "proxy_group" || sample.Path.Name != "AUTO" {
 		t.Fatalf("sample path = %#v, want normalized proxy_group AUTO", sample.Path)
 	}
-	cache := findCacheForSamples(t, config.DecisionCache, []model.MetricSample{{
-		MatchKind:  "DOMAIN",
-		MatchValue: "valid.example",
-	}})
-	if cache.SelectedPath.Type != "proxy_group" || cache.SelectedPath.Name != "AUTO" {
-		t.Fatalf("selected path = %#v, want AUTO", cache.SelectedPath)
-	}
-	for _, cache := range config.DecisionCache {
-		if cache.MatchValue != "valid.example" {
-			t.Fatalf("invalid sample produced cache: %#v", cache)
-		}
+	if len(config.DecisionCache) != 0 {
+		t.Fatalf("valid endpoint diagnostic gained production cache authority: %#v", config.DecisionCache)
 	}
 }

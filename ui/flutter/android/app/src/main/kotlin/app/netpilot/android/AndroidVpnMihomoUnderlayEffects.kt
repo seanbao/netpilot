@@ -18,12 +18,15 @@ import io.nekohasekai.mihomo.Mihomo
 internal class AndroidVpnMihomoUnderlayEffects<NetworkValue : Any>(
     private val setUnderlyingNetworks: (List<NetworkValue>?) -> Boolean,
     private val updateSystemDns: (String) -> Unit,
-    private val platformOwnerRevoked: () -> Boolean = { false },
+    private val platformRouteReleased: (AndroidVpnPhysicalEpoch) -> Boolean = { false },
+    private val beforeUnderlayChange: () -> Unit = {},
+    private val publishSystemDNS: (AndroidUnderlayKey, String) -> Unit = { _, value -> updateSystemDns(value) },
 ) : AndroidUnderlayEffects<NetworkValue> {
     override fun setVpnUnderlay(
         key: AndroidUnderlayKey,
         network: NetworkValue,
     ): Result<Unit> = capture {
+        beforeUnderlayChange()
         check(setUnderlyingNetworks(listOf(network))) {
             "VpnService rejected underlay network ${key.networkHandle}"
         }
@@ -36,10 +39,10 @@ internal class AndroidVpnMihomoUnderlayEffects<NetworkValue : Any>(
         require(dnsServers.isNotEmpty()) {
             "Mihomo DNS publication for network ${key.networkHandle} must not be empty"
         }
-        updateSystemDns(dnsServers.joinToString(","))
+        publishSystemDNS(key, dnsServers.joinToString(","))
     }
 
-    override fun clearAppliedRoute(): Result<Unit> {
+    override fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch): Result<Unit> {
         var firstFailure: Throwable? = null
 
         fun attempt(action: () -> Unit) {
@@ -64,12 +67,13 @@ internal class AndroidVpnMihomoUnderlayEffects<NetworkValue : Any>(
 
         /*
          * null restores framework-selected default underlays; an empty array means no underlay.
-         * After onRevoke, Android has already detached this exact VpnService owner and may reject
-         * any further reset. That callback is stronger evidence than the now-illegal mutation, so
-         * skip only this framework effect while still requiring Mihomo DNS cleanup below.
+         * Android may reject resets after the exact interface closes or onRevoke detaches its
+         * owner. In either case only the framework reset is unnecessary; Mihomo DNS still belongs
+         * to this cleanup.
          */
-        if (!platformOwnerRevoked()) {
-            attempt {
+        attempt(beforeUnderlayChange)
+        attempt {
+            if (!platformRouteReleased(physicalEpoch)) {
                 check(setUnderlyingNetworks(null)) {
                     "VpnService rejected underlay reset"
                 }
@@ -94,14 +98,19 @@ internal class AndroidVpnMihomoUnderlayEffects<NetworkValue : Any>(
     companion object {
         fun forVpnService(
             vpnService: VpnService,
-            platformOwnerRevoked: () -> Boolean = { false },
+            platformRouteReleased: (AndroidVpnPhysicalEpoch) -> Boolean = { false },
         ): AndroidVpnMihomoUnderlayEffects<Network> =
             AndroidVpnMihomoUnderlayEffects(
                 setUnderlyingNetworks = { networks ->
                     vpnService.setUnderlyingNetworks(networks?.toTypedArray())
                 },
                 updateSystemDns = Mihomo::updateSystemDNS,
-                platformOwnerRevoked = platformOwnerRevoked,
+                platformRouteReleased = platformRouteReleased,
+                beforeUnderlayChange = AndroidDNSAppliedContextAuthority::invalidate,
+                publishSystemDNS = { key, servers ->
+                    val token = Mihomo.updateSystemDNSForObservation(servers)
+                    AndroidDNSAppliedContextAuthority.publish(key, token)
+                },
             )
     }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -8,6 +10,259 @@ import 'package:netpilot/diagnostics/diagnostic_export_policy.dart';
 import 'support/runtime_evidence_fixtures.dart';
 
 void main() {
+  for (final boundary in ['heartbeat', 'capture']) {
+    for (final lifetimeChange in ['inactive', 'replaced operation']) {
+      test('$lifetimeChange during deferred $boundary never opens the writer',
+          () async {
+        final heartbeat = Completer<void>();
+        final runtime = Completer<RuntimeConfigView>();
+        final suspended = Completer<void>();
+        final owner = const UiOperationState.idle().clearMessages();
+        var operation = owner;
+        var active = true;
+        var captureReads = 0;
+        var writerCalls = 0;
+        final coordinator = _coordinator(
+          sendHeartbeat: (_) {
+            if (boundary == 'heartbeat') {
+              suspended.complete();
+              return heartbeat.future;
+            }
+            return Future<void>.value();
+          },
+          loadRuntimeConfig: (
+            profileId, {
+            required maxObservations,
+            required maxMetricSamples,
+          }) {
+            captureReads += 1;
+            suspended.complete();
+            return runtime.future;
+          },
+          exportDiagnostics: (text, {required fileName}) async {
+            writerCalls += 1;
+            return _exportResult(exported: true, fileName: fileName);
+          },
+        );
+
+        final pending = coordinator.export(
+          current: owner,
+          canContinue: () => active && identical(operation, owner),
+          profile: _profile('profile-a'),
+          evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
+          buildReport: (_) => 'valid frozen report',
+          maxObservations: 200,
+          maxMetricSamples: 1000,
+        );
+        await suspended.future;
+        if (lifetimeChange == 'inactive') {
+          active = false;
+        } else {
+          operation = operation.showNotice(UiMessage.text('newer operation'));
+        }
+        if (boundary == 'heartbeat') {
+          heartbeat.complete();
+        } else {
+          runtime.complete(_runtimeConfig('balanced'));
+        }
+        final result = await pending;
+
+        expect(writerCalls, 0);
+        expect(captureReads, boundary == 'capture' ? 1 : 0);
+        expect(result.isCancelled, isTrue);
+        expect(result.exportResult, isNull);
+        expect(result.bundle, isNull);
+        expect(result.uiUpdate.operation, same(owner));
+        expect(result.uiUpdate.operation.notice, isNull);
+        expect(result.uiUpdate.operation.error, isNull);
+        expect(result.shouldDismissNotice, isFalse);
+        expect(
+          result.runtimeConfigSnapshot?.runtimePolicy.strategy,
+          boundary == 'capture' ? 'balanced' : isNull,
+        );
+      });
+    }
+  }
+
+  test('active deferred capture exports the frozen profile and exact owner',
+      () async {
+    final owner = runtimeEvidenceOwnerFixture();
+    final runtime = Completer<RuntimeConfigView>();
+    final captureStarted = Completer<void>();
+    final observationOwners = <RuntimeEvidenceOwner>[];
+    final metricOwners = <RuntimeEvidenceOwner>[];
+    var writerCalls = 0;
+    var exportedText = '';
+    final coordinator = _coordinator(
+      loadTunnelStatus: () async => runningTunnelStatusFixtureForOwner(owner),
+      loadRuntimeConfig: (
+        profileId, {
+        required maxObservations,
+        required maxMetricSamples,
+      }) {
+        expect(profileId, owner.profileId);
+        captureStarted.complete();
+        return runtime.future;
+      },
+      loadRuntimeObservationSnapshot: (
+        requestedOwner, {
+        required minimumStateVersion,
+      }) async {
+        observationOwners.add(requestedOwner);
+        return _emptyObservationSnapshot(requestedOwner, minimumStateVersion);
+      },
+      loadRuntimeMetricSampleSnapshot: (
+        requestedOwner, {
+        required minimumStateVersion,
+      }) async {
+        metricOwners.add(requestedOwner);
+        return _emptyMetricSnapshot(requestedOwner, minimumStateVersion);
+      },
+      exportDiagnostics: (text, {required fileName}) async {
+        writerCalls += 1;
+        exportedText = text;
+        return _exportResult(exported: true, fileName: fileName);
+      },
+    );
+
+    final pending = coordinator.export(
+      current: const UiOperationState.idle(),
+      canContinue: () => true,
+      profile: _profile('profile-a'),
+      pathProbe: DiagnosticFlutterPathProbeCandidateV1.fromResult(
+        pathProbeResultFixtureForOwner(owner, url: 'https://frozen.example'),
+      ),
+      evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
+      buildReport: (capture) =>
+          'profile=${capture.profileSnapshot?.id};path=${capture.pathProbeResultSnapshot?.url}',
+      maxObservations: 200,
+      maxMetricSamples: 1000,
+    );
+    await captureStarted.future;
+    expect(writerCalls, 0);
+    runtime.complete(_runtimeConfig('balanced'));
+    final result = await pending;
+
+    expect(writerCalls, 1);
+    expect(observationOwners, [owner]);
+    expect(metricOwners, [owner]);
+    expect(result.isCancelled, isFalse);
+    expect(result.exportResult?.exported, isTrue);
+    expect(result.uiUpdate.operation.notice?.kind,
+        UiMessageKind.diagnosticsExported);
+    expect(result.runtimeConfigSnapshot?.observationCoverage.owner, owner);
+    expect(result.runtimeConfigSnapshot?.metricSampleCoverage.owner, owner);
+    expect(result.bundle?.capture.captureVector.core.op127.coverage,
+        DiagnosticCoreCoverageV1.exactOwnerSnapshot);
+    expect(result.bundle?.capture.captureVector.core.op128.coverage,
+        DiagnosticCoreCoverageV1.exactOwnerSnapshot);
+    expect(exportedText,
+        contains('profile=profile-a;path=https://frozen.example'));
+  });
+
+  test('heartbeat failure after lifetime cancellation is not an export error',
+      () async {
+    final heartbeat = Completer<void>();
+    final started = Completer<void>();
+    var active = true;
+    var writerCalls = 0;
+    final coordinator = _coordinator(
+      sendHeartbeat: (_) {
+        started.complete();
+        return heartbeat.future;
+      },
+      exportDiagnostics: (text, {required fileName}) async {
+        writerCalls += 1;
+        return _exportResult(exported: true, fileName: fileName);
+      },
+    );
+    final pending = coordinator.export(
+      current: const UiOperationState.idle(),
+      canContinue: () => active,
+      profile: _profile('profile-a'),
+      evidenceLevel: DiagnosticExportEvidenceLevel.summary,
+      buildReport: (_) => 'unused',
+      maxObservations: 200,
+      maxMetricSamples: 1000,
+    );
+    await started.future;
+    active = false;
+    heartbeat.completeError(StateError('late heartbeat failure'));
+    final result = await pending;
+
+    expect(writerCalls, 0);
+    expect(result.isCancelled, isTrue);
+    expect(result.uiUpdate.operation.error, isNull);
+    expect(result.uiUpdate.operation.notice, isNull);
+    expect(result.shouldDismissNotice, isFalse);
+  });
+
+  for (final writerOutcome in ['success', 'failure']) {
+    test('late writer $writerOutcome after operation replacement stays silent',
+        () async {
+      final writer = Completer<ExportDiagnosticsResultView>();
+      final writerStarted = Completer<void>();
+      final owner = const UiOperationState.idle().clearMessages();
+      var operation = owner;
+      var writerCalls = 0;
+      final coordinator = _coordinator(
+        exportDiagnostics: (text, {required fileName}) {
+          writerCalls += 1;
+          writerStarted.complete();
+          return writer.future;
+        },
+      );
+      final pending = coordinator.export(
+        current: owner,
+        canContinue: () => identical(operation, owner),
+        profile: null,
+        evidenceLevel: DiagnosticExportEvidenceLevel.summary,
+        buildReport: (_) => 'report',
+        maxObservations: 200,
+        maxMetricSamples: 1000,
+      );
+      await writerStarted.future;
+      operation = operation.showNotice(UiMessage.text('newer operation'));
+      if (writerOutcome == 'success') {
+        writer.complete(_exportResult(exported: true, fileName: 'report.txt'));
+      } else {
+        writer.completeError(StateError('late writer failure'));
+      }
+      final result = await pending;
+
+      expect(writerCalls, 1);
+      expect(result.isCancelled, isTrue);
+      expect(result.exportResult, isNull);
+      expect(result.uiUpdate.operation, same(owner));
+      expect(result.uiUpdate.operation.error, isNull);
+      expect(result.uiUpdate.operation.notice, isNull);
+      expect(result.shouldDismissNotice, isFalse);
+    });
+  }
+
+  test('actual file picker cancellation retains its cancellation notice',
+      () async {
+    final coordinator = _coordinator(
+      exportDiagnostics: (text, {required fileName}) async =>
+          _exportResult(exported: false, fileName: fileName),
+    );
+    final result = await coordinator.export(
+      current: const UiOperationState.idle(),
+      canContinue: () => true,
+      profile: null,
+      evidenceLevel: DiagnosticExportEvidenceLevel.summary,
+      buildReport: (_) => 'report',
+      maxObservations: 200,
+      maxMetricSamples: 1000,
+    );
+
+    expect(result.isCancelled, isFalse);
+    expect(result.exportResult?.exported, isFalse);
+    expect(result.uiUpdate.operation.notice?.kind,
+        UiMessageKind.diagnosticsExportCancelled);
+    expect(result.shouldDismissNotice, isTrue);
+  });
+
   test('exports diagnostics with fresh runtime snapshot and stable filename',
       () async {
     final events = <String>[];
@@ -81,6 +336,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) =>
@@ -137,6 +393,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: null,
       evidenceLevel: DiagnosticExportEvidenceLevel.summary,
       buildReport: (capture) => capture.reportGeneratedAtIso,
@@ -171,6 +428,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) =>
@@ -207,6 +465,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) =>
@@ -240,6 +499,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: null,
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) =>
@@ -278,6 +538,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) => 'unused',
@@ -307,6 +568,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (capture) {
@@ -345,6 +607,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (_) => 'must not build',
@@ -389,6 +652,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-b'),
       evidenceLevel: DiagnosticExportEvidenceLevel.fullConnectionEvidence,
       buildReport: (_) => 'must not build',
@@ -426,6 +690,7 @@ void main() {
 
     final result = await coordinator.export(
       current: const UiOperationState.idle(),
+      canContinue: () => true,
       profile: _profile('profile-a'),
       pathProbe: DiagnosticFlutterPathProbeCandidateV1.fromResult(
         pathProbeResultFixtureForOwner(
@@ -555,6 +820,48 @@ DiagnosticFlutterProfileCandidateV1 _profile(String id) =>
         'content_sha256': _profileContentSha256,
         'content_size_bytes': 128,
       }),
+    );
+
+RuntimeObservationSnapshotView _emptyObservationSnapshot(
+  RuntimeEvidenceOwner owner,
+  CoreStateVersionView stateVersion,
+) =>
+    RuntimeObservationSnapshotView(
+      owner: owner,
+      observations: const [],
+      coverage: RuntimeObservationCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 0,
+        sourceTotal: 0,
+        matchedRetainedTotal: 0,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: stateVersion,
+        snapshotId: 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1000,
+        pageCount: 1,
+      ),
+    );
+
+RuntimeMetricSampleSnapshotView _emptyMetricSnapshot(
+  RuntimeEvidenceOwner owner,
+  CoreStateVersionView stateVersion,
+) =>
+    RuntimeMetricSampleSnapshotView(
+      owner: owner,
+      samples: const [],
+      coverage: RuntimeMetricSampleCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 0,
+        sourceTotal: 0,
+        matchedRetainedTotal: 0,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: stateVersion,
+        snapshotId: 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1000,
+        pageCount: 1,
+      ),
     );
 
 ProfileDetailView _profileDetail(

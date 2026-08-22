@@ -74,8 +74,12 @@ internal class AndroidPlatformActivityVpnPermissionCallbackBuffer {
     fun capture(
         requestCode: Int,
         granted: Boolean,
+        expectedRequest: AndroidActivityVpnPermissionLaunchRequest? = null,
+        attachmentGeneration: Long? = null,
     ): AndroidPlatformActivityVpnPermissionCallbackAdmission {
-        val candidate = AndroidPlatformActivityVpnPermissionPendingCallback(requestCode, granted)
+        val candidate = AndroidPlatformActivityVpnPermissionPendingCallback(
+            requestCode, granted, expectedRequest, attachmentGeneration,
+        )
         val retained = pending
         return when {
             retained == null -> {
@@ -101,6 +105,8 @@ internal class AndroidPlatformActivityVpnPermissionCallbackBuffer {
 internal data class AndroidPlatformActivityVpnPermissionPendingCallback(
     val requestCode: Int,
     val granted: Boolean,
+    val expectedRequest: AndroidActivityVpnPermissionLaunchRequest? = null,
+    val attachmentGeneration: Long? = null,
 )
 
 /**
@@ -252,28 +258,40 @@ internal class AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
         requestCode: Int,
         granted: Boolean,
     ): AndroidPlatformActivityVpnPermissionCallbackAdmission {
+        val session: Session
         val localAdmission: AndroidPlatformActivityVpnPermissionCallbackAdmission
-        val processAdmission: AndroidPlatformVpnPermissionCallbackMailbox.CaptureResult
-        var submit = false
+        val expectedRequest: AndroidActivityVpnPermissionLaunchRequest?
         synchronized(lock) {
-            val session = current
+            val active = current
             if (
-                session == null ||
-                session.generation != generation ||
-                session.destroyed ||
-                session.poisoned
+                active == null ||
+                active.generation != generation ||
+                active.destroyed ||
+                active.poisoned
             ) {
                 return AndroidPlatformActivityVpnPermissionCallbackAdmission.RejectedStaleLifecycle
             }
-            localAdmission = session.callbacks.capture(requestCode, granted)
-            processAdmission = callbackMailbox.capture(requestCode, granted)
-            val admission = processAdmission.callbackAdmissionOr(localAdmission)
-            submit =
+            session = active
+            expectedRequest = sequenceOf(session.launchedRequest, session.preexistingRequest)
+                .filterNotNull().firstOrNull { it.requestCode == requestCode }
+            localAdmission = session.callbacks.capture(
+                requestCode, granted, expectedRequest, session.attachment?.let(::rawAttachment)?.generation,
+            )
+        }
+        // Mailbox wake delivery can enter another Activity's coordinator. Never do that while
+        // holding this Activity's lock; the exact source request also prevents a stale Activity
+        // from handing a coincidentally equal request code to a later Start.
+        val processAdmission = expectedRequest?.let {
+            callbackMailbox.captureExact(it, granted)
+        } ?: AndroidPlatformVpnPermissionCallbackMailbox.CaptureResult.Unmatched
+        val admission = processAdmission.callbackAdmissionOr(localAdmission)
+        val submit = synchronized(lock) {
+            current === session && !session.destroyed && !session.poisoned &&
                 admission == AndroidPlatformActivityVpnPermissionCallbackAdmission.Buffered &&
                 session.frameworkCreated
         }
         if (submit) requestWork(generation, "permission-callback")
-        return processAdmission.callbackAdmissionOr(localAdmission)
+        return admission
     }
 
     internal fun launchEligible(generation: Long): Boolean = synchronized(lock) {
@@ -464,6 +482,9 @@ internal class AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
                     staged.attachment.detach()
                     return null
                 }
+                staged.attachment.wakeOnPendingCallback {
+                    requestWork(generation, "process-permission-callback")
+                }
                 val result = staged.attachment.resume()
                 rememberPreexistingRequest(session, claim, result)
                 if (claimActive(generation, claim)) {
@@ -504,14 +525,39 @@ internal class AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
     }
 
     private fun synchronizeActivation(session: Session, claim: WorkClaim) {
-        val attachment = synchronized(lock) {
+        var attachment = synchronized(lock) {
             session.takeIf { sessionForClaimLocked(it.generation, claim) === it }?.attachment
         } ?: return
         val shouldBeActive = launchEligible(session.generation)
+        if (shouldBeActive && !rawAttachment(attachment).isCurrent()) {
+            val replacement = permissionRegistryLoader().restageForeground(
+                previous = rawAttachment(attachment),
+                launchEligible = { launchEligible(session.generation) },
+                launcher = session.launcher,
+            )
+            if (replacement == null) {
+                reportResume("foreground-capability-unavailable", AndroidPlatformActivityVpnPermissionResumeResult.StaleAttachment)
+                return
+            }
+            val accepted = synchronized(lock) {
+                if (sessionForClaimLocked(session.generation, claim) === session && session.resumed) {
+                    session.attachment = Attachment.Staged(replacement)
+                    true
+                } else false
+            }
+            if (!accepted) {
+                replacement.attachment.detach()
+                return
+            }
+            replacement.attachment.wakeOnPendingCallback {
+                requestWork(session.generation, "process-permission-callback")
+            }
+            attachment = Attachment.Staged(replacement)
+        }
         when (attachment) {
             is Attachment.Staged -> if (shouldBeActive) {
                 val active = attachment.value.activate()
-                synchronized(lock) {
+                val published = synchronized(lock) {
                     if (
                         current === session &&
                         session.activeClaim == claim &&
@@ -519,10 +565,12 @@ internal class AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
                         !session.poisoned
                     ) {
                         session.attachment = Attachment.Active(active)
-                    } else {
-                        active.attachment.detach()
-                        return
-                    }
+                        true
+                    } else false
+                }
+                if (!published) {
+                    active.attachment.detach()
+                    return
                 }
                 val result = active.attachment.resume()
                 if (claimActive(session.generation, claim)) {
@@ -575,7 +623,13 @@ internal class AndroidPlatformActivityVpnPermissionLifecycleCoordinator(
             return
         }
         if (callback == null) return
-        val result = raw.captureCallback(callback.requestCode, callback.granted)
+        val result = when {
+            callback.expectedRequest != null ->
+                raw.captureExactCallback(callback.expectedRequest, callback.granted)
+            callback.attachmentGeneration != null && callback.attachmentGeneration != raw.generation ->
+                AndroidPlatformActivityVpnPermissionCallbackResult.Unmatched
+            else -> raw.captureCallback(callback.requestCode, callback.granted)
+        }
         val publish = synchronized(lock) {
             if (
                 current === session &&

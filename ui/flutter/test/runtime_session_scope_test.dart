@@ -326,6 +326,67 @@ void main() {
     );
     expect(scope.canConcludeHealthy, isFalse);
   });
+
+  test('complete independent owner streams remain visible without joint health',
+      () {
+    final session = _session();
+    final artifact = _artifact();
+    final owner = RuntimeEvidenceOwner(
+      profileId: _profileId,
+      session: session,
+      artifact: artifact,
+    );
+    final exact = _provenance(session: session, artifact: artifact);
+    for (final metricGeneration in [8, 9]) {
+      final observations = RuntimeObservationCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 1,
+        sourceTotal: 1,
+        matchedRetainedTotal: 1,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: CoreStateVersionView(
+          lineage: _version().lineage,
+          generation: 8,
+        ),
+        snapshotId: 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1000,
+        pageCount: 1,
+      );
+      final metrics = RuntimeMetricSampleCoverageView.exactOwnerSnapshot(
+        owner: owner,
+        returnedCount: 0,
+        sourceTotal: 0,
+        matchedRetainedTotal: 0,
+        drainComplete: true,
+        retentionSaturated: false,
+        snapshotStateVersion: CoreStateVersionView(
+          lineage: _version().lineage,
+          generation: metricGeneration,
+        ),
+        snapshotId: 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        snapshotAt: 1001,
+        pageCount: 1,
+      );
+      final scope = scopeRuntimeEvidenceToCurrentTunnelSession(
+        config: _config(
+          observations: [_observation('visible.example', provenance: exact)],
+          observationCoverage: observations,
+          metricSampleCoverage: metrics,
+        ),
+        tunnelStatus: _status(session: session, artifact: artifact),
+      );
+      expect(scope.config.observations.single.host, 'visible.example');
+      expect(scope.observationCoverage, same(observations));
+      expect(scope.metricSampleCoverage, same(metrics));
+      expect(scope.scopedObservationRetainedTotalKnown, isTrue);
+      expect(scope.hasIndependentCoreSnapshots, isTrue);
+      expect(scope.hasCoherentCoreEvidenceSnapshot, isFalse);
+      expect(scope.canConcludeHealthy, isFalse);
+      expect(scope.healthConclusionReason,
+          'insufficient_independent_core_snapshots');
+    }
+  });
 }
 
 RuntimeConfigView _config({

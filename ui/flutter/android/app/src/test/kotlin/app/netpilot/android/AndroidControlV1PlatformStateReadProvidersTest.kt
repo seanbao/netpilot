@@ -25,6 +25,7 @@ class AndroidControlV1PlatformStateReadProvidersTest {
         assertEquals(true, preferences.preferences.smartRouting)
         assertEquals(7L, preferences.preferences.generation)
         assertTrue(preferences.preferences.quickSettingsHintAcknowledged)
+        assertFalse(preferences.preferences.hasProfileIntroductionSha256())
         assertEquals(
             TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED,
             status.lifecycle.state,
@@ -34,6 +35,27 @@ class AndroidControlV1PlatformStateReadProvidersTest {
         assertEquals(VERSION.generation, status.lifecycle.hostStateVersion.generation)
         assertEquals(true, status.runtime.hostRuntimeActive)
         assertEquals(1, status.runtime.controlEndpoint.port)
+    }
+
+    @Test
+    fun `profile guide checkpoint is read from the same durable preferences`() {
+        val checkpoint = "a2".repeat(32)
+        val original = stoppedAuthority()
+        val authority = original.copy(
+            preferences = requireNotNull(original.preferences).copy(profileIntroductionSha256 = checkpoint),
+        )
+        val provider = provider(authority, runtimeObservation(), nativeConfirmed = true)
+        val projection = provider.loadUiPreferences()
+        val preferences = AndroidControlV1ReadMapper.uiPreferences(projection).preferences
+
+        assertEquals(checkpoint, preferences.profileIntroductionSha256)
+        assertEquals("zh-CN", preferences.languageTag)
+        assertTrue(preferences.quickSettingsHintAcknowledged)
+        assertThrows(AndroidControlV1ProviderDataException::class.java) {
+            AndroidControlV1ReadMapper.uiPreferences(
+                projection + ("profile_introduction_sha256" to "A".repeat(64)),
+            )
+        }
     }
 
     @Test

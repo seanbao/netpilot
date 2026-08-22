@@ -1,8 +1,49 @@
 package resolver
 
-import "net/netip"
+import (
+	"errors"
+	"net/netip"
+)
 
 var DefaultHostMapper Enhancer
+
+// HostMappingEvidence describes a lookup snapshot. A zero DNS deadline is not
+// an infinite lease: fake-IP pools have no TTL and can only attest to the
+// mapping checked by this lookup. Confidence must be examined before using Host
+// as a target identity; native reverse-lookup routing remains a separate API.
+type HostMappingEvidence struct {
+	Host                string
+	Source              string
+	Confidence          string
+	DNSValidUntilUnixMS int64
+	DestinationIsFakeIP bool
+}
+
+type HostMappingEvidenceProvider interface {
+	FindHostMappingByIP(netip.Addr) HostMappingEvidence
+}
+
+// Optional process-local native custody. Public host/IP strings and DNS facts
+// cannot construct an observation or reserve a mapping for an actual socket.
+type FakeIPMappingPin interface{ Release() }
+type FakeIPMappingObservation interface {
+	Host() string
+	IP() netip.Addr
+	Current() bool
+	AcquirePin() (FakeIPMappingPin, error)
+}
+type FakeIPMappingPinProvider interface {
+	ObserveFakeIPMapping(netip.Addr) (FakeIPMappingObservation, error)
+}
+
+var ErrFakeIPMappingCustody = errors.New("current native fake-ip mapping custody unavailable")
+
+func ObserveFakeIPMapping(ip netip.Addr) (FakeIPMappingObservation, error) {
+	if provider, ok := DefaultHostMapper.(FakeIPMappingPinProvider); ok {
+		return provider.ObserveFakeIPMapping(ip)
+	}
+	return nil, ErrFakeIPMappingCustody
+}
 
 type Enhancer interface {
 	FakeIPEnabled() bool
@@ -68,6 +109,18 @@ func FindHostByIP(ip netip.Addr) (string, bool) {
 	}
 
 	return "", false
+}
+
+func FindHostMappingByIP(ip netip.Addr) HostMappingEvidence {
+	if mapper := DefaultHostMapper; mapper != nil {
+		if provider, ok := mapper.(HostMappingEvidenceProvider); ok {
+			return provider.FindHostMappingByIP(ip)
+		}
+		// An older mapper supplies no origin, expiry or consistency evidence.
+		// Preserve its routing API, but never promote a host/bool to proof.
+		return HostMappingEvidence{Source: "unknown", Confidence: "unverified", DestinationIsFakeIP: mapper.IsFakeIP(ip)}
+	}
+	return HostMappingEvidence{Source: "destination_ip", Confidence: "missing"}
 }
 
 func FlushFakeIP() error {

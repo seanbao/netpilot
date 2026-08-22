@@ -1028,7 +1028,9 @@ internal class AndroidRuntimeMonitorTelemetryOwner(
         const val DEFAULT_START_TIMEOUT_MS = 2_000L
         const val DEFAULT_EVENT_RUNNING_TIMEOUT_MS = 20_000L
         const val DEFAULT_PROBE_RUNNING_TIMEOUT_MS = 35_000L
-        const val DEFAULT_MAX_EVENT_CLAIMS = 1
+        // Connection events, DNS, target evidence and route snapshots each own
+        // one coalesced claim. They share one serial worker, not four workers.
+        const val DEFAULT_MAX_EVENT_CLAIMS = 4
         const val DEFAULT_MAX_PROBE_CLAIMS = 16
         const val DEFAULT_MAX_LIVE_RETIRED_LANES = 1
         const val DEFAULT_DEADLINE_CAPACITY = 40

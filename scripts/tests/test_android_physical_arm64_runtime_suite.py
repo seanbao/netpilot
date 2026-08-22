@@ -789,7 +789,7 @@ class AndroidPhysicalArm64RuntimeSuiteContractTest(unittest.TestCase):
 
     def test_requires_explicit_serial_and_rejects_nonempty_evidence_directory(self) -> None:
         missing = subprocess.run(
-            ["bash", str(SCRIPT)],
+            ["bash", str(SCRIPT), "--allow-app-data-reset"],
             cwd=ROOT,
             text=True,
             stdout=subprocess.PIPE,
@@ -806,6 +806,7 @@ class AndroidPhysicalArm64RuntimeSuiteContractTest(unittest.TestCase):
                 [
                     "bash",
                     str(SCRIPT),
+                    "--allow-app-data-reset",
                     "--serial",
                     "physical-serial",
                     "--private-yaml-device-path",
@@ -832,6 +833,7 @@ class AndroidPhysicalArm64RuntimeSuiteContractTest(unittest.TestCase):
                 [
                     "bash",
                     str(SCRIPT),
+                    "--allow-app-data-reset",
                     "--serial",
                     "physical-serial",
                     "--private-yaml-device-path",

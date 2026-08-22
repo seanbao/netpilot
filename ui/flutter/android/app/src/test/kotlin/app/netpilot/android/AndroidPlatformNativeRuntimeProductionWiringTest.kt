@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,6 +108,19 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         assertNotSame(first.durableRecoveryWakeScheduler, second.durableRecoveryWakeScheduler)
         assertSame(store, first.nativeRuntimeProofStore)
         assertSame(store, second.nativeRuntimeProofStore)
+        assertEquals(2, store.activations.size)
+        assertSame(store.activations[0], first.nativeRuntimeActivation)
+        assertSame(first.nativeRuntimeActivation, repeated.nativeRuntimeActivation)
+        assertSame(store.activations[1], second.nativeRuntimeActivation)
+        assertTrue(requireNotNull(first.nativeRuntimeActivation).changed)
+        assertNull(requireNotNull(first.nativeRuntimeActivation).previousState)
+        // Reset rebuilt the composition, not the Linux process. Its retained activation must never
+        // be represented as a new process replacing an externally captured predecessor.
+        assertFalse(requireNotNull(second.nativeRuntimeActivation).changed)
+        assertEquals(
+            requireNotNull(first.nativeRuntimeActivation).state,
+            requireNotNull(second.nativeRuntimeActivation).previousState,
+        )
         assertEquals(epoch, first.nativeRuntimeProcessEpoch)
         assertEquals(epoch, second.nativeRuntimeProcessEpoch)
         assertEquals(2, suppliedTopologies.size)
@@ -188,6 +202,8 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
 
         assertSame(firstStore, first.proofStore)
         assertSame(secondStore, second.proofStore)
+        assertSame(firstStore.activations.single(), first.activation)
+        assertSame(secondStore.activations.single(), second.activation)
         assertSame(epoch, first.processEpoch)
         assertSame(epoch, second.processEpoch)
         assertSame(epoch, identity.epoch())
@@ -202,6 +218,58 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         )
         assertEquals(listOf("activate"), firstStore.events)
         assertEquals(listOf("activate"), secondStore.events)
+    }
+
+    @Test
+    fun `bootstrap retains the returned predecessor without a later proof Store read`() {
+        val oldEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"8".repeat(64)}")
+        val oldState = AndroidPlatformNativeRuntimeDurableState(
+            processEpoch = oldEpoch,
+            processStartedUnixMs = NOW - 20,
+            serviceGeneration = null,
+            lifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.Detached,
+            resourceRevision = 12,
+            activeReceiptKey = null,
+            observedOwner = null,
+            updatedUnixMs = NOW - 10,
+            externalWitnessID = "test-process:original-passive-row",
+        )
+        val store = FakeProofStore(initialRuntime = oldState)
+        val unreadableProofPort = object : AndroidPlatformNativeRuntimeProofStore by store {
+            override fun readRuntime(): AndroidPlatformNativeRuntimeDurableState? =
+                error("bootstrap must retain activateProcess result instead of reading a predecessor")
+        }
+        val boundary = AndroidPlatformStateProcessNativeRuntimeBootstrap(
+            nativeConfiguration(epoch()),
+        ) { NOW }.activate(
+            AndroidPlatformStateProcessStoreHandle(store, unreadableProofPort),
+        )
+
+        val returned = store.activations.single()
+        assertSame(returned, boundary.activation)
+        assertSame(oldState, requireNotNull(boundary.activation).previousState)
+        assertEquals(epoch(), requireNotNull(boundary.activation).state.processEpoch)
+        assertTrue(requireNotNull(boundary.activation).changed)
+        assertEquals(listOf("activate"), store.events)
+    }
+
+    @Test
+    fun `legacy activation construction omits provenance and same epoch replay is not fresh`() {
+        val store = FakeProofStore()
+        val bootstrap = AndroidPlatformStateProcessNativeRuntimeBootstrap(
+            nativeConfiguration(epoch()),
+        ) { NOW }
+        val first = bootstrap.activate(AndroidPlatformStateProcessStoreHandle(store))
+        val replay = bootstrap.activate(AndroidPlatformStateProcessStoreHandle(store))
+        val firstResult = requireNotNull(first.activation)
+        val replayResult = requireNotNull(replay.activation)
+
+        assertTrue(firstResult.changed)
+        assertFalse(replayResult.changed)
+        assertSame(firstResult.state, replayResult.state)
+        assertSame(firstResult.state, replayResult.previousState)
+        assertNull(AndroidPlatformNativeRuntimeActivation(firstResult.state, 0, true).previousState)
+        assertEquals(0, replayResult.runtimeLostReceipts)
     }
 
     @Test
@@ -555,9 +623,11 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         private val throwAfterAbandonmentConfirmationOnce: Boolean = false,
         private val throwAfterAttachOnce: Boolean = false,
         private val confirmationTimestampOffsetMs: Long = 0,
+        initialRuntime: AndroidPlatformNativeRuntimeDurableState? = null,
     ) : AndroidPlatformStateStore, AndroidPlatformNativeRuntimeProofStore {
         val events = mutableListOf<String>()
-        private var runtime: AndroidPlatformNativeRuntimeDurableState? = null
+        val activations = mutableListOf<AndroidPlatformNativeRuntimeActivation>()
+        private var runtime: AndroidPlatformNativeRuntimeDurableState? = initialRuntime
         private var abandonmentConfirmationThrown = false
         private var attachThrown = false
         private var failNextRuntimeRead = false
@@ -570,7 +640,12 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
             events += "activate"
             val existing = runtime
             if (existing?.processEpoch == processEpoch) {
-                return AndroidPlatformNativeRuntimeActivation(existing, 0, false)
+                return AndroidPlatformNativeRuntimeActivation(
+                    existing,
+                    0,
+                    false,
+                    previousState = existing,
+                ).also(activations::add)
             }
             val next = AndroidPlatformNativeRuntimeDurableState(
                 processEpoch = processEpoch,
@@ -584,7 +659,12 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
                 externalWitnessID = externalWitnessID,
             )
             runtime = next
-            return AndroidPlatformNativeRuntimeActivation(next, 0, true)
+            return AndroidPlatformNativeRuntimeActivation(
+                next,
+                0,
+                true,
+                previousState = existing,
+            ).also(activations::add)
         }
 
         override fun attachService(

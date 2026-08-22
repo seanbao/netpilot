@@ -183,13 +183,23 @@ void main() {
         response(pb.PickedProfileFile(
           sourceName: 'profile.yaml',
           contentLease: _lease(
-            contentSizeBytes: controlV1ProfileContentMaxBytes + 1,
+            contentSizeBytes: controlV1ProfileTransferMaxBytes + 1,
           ),
         )),
         expected: handle,
       ),
       throwsFormatException,
     );
+
+    final backup = adapter.parseResponse(
+      response(pb.PickedProfileFile(
+        sourceName: 'backup.txt',
+        contentLease: _lease(contentSizeBytes: 2 * 1024 * 1024),
+      )),
+      expected: handle,
+    );
+    expect(backup.completed!.contentLease.descriptor.contentSizeBytes,
+        2 * 1024 * 1024);
 
     expect(
       () => adapter.parseResponse(

@@ -4,10 +4,17 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 
 internal object AndroidPlatformStateSqliteSchema {
-    const val DATABASE_VERSION = 11
+    const val DATABASE_VERSION = 13
+    const val QUICK_SETTINGS_DATABASE_VERSION = 11
+    const val PROFILE_INTRODUCTION_DATABASE_VERSION = 13
+    private const val HOST_GC_WITNESS_TABLE = "host_history_gc_witnesses"
+    private val HOST_GC_WITNESS_TRIGGERS = setOf(
+        "host_history_gc_witnesses_capacity", "host_history_gc_witnesses_immutable",
+    )
     const val ASSET_NAME = "android-platform-state-v1.sql"
     const val NATIVE_RUNTIME_ASSET_NAME = "android-platform-state-v2-native-runtime.sql"
-    val ASSET_NAMES = listOf(ASSET_NAME, NATIVE_RUNTIME_ASSET_NAME)
+    const val HOST_GC_ASSET_NAME = "android-platform-state-v12-host-gc.sql"
+    val ASSET_NAMES = listOf(ASSET_NAME, NATIVE_RUNTIME_ASSET_NAME, HOST_GC_ASSET_NAME)
 
     fun readCanonicalSQL(context: Context): String = ASSET_NAMES.joinToString("\n") { asset ->
         context.applicationContext.assets.open(asset)
@@ -16,6 +23,7 @@ internal object AndroidPlatformStateSqliteSchema {
     }
 
     val tables: Set<String> = setOf(
+        "host_history_gc_witnesses",
         "platform_meta",
         "host_history_cardinality",
         "platform_preferences",
@@ -35,6 +43,11 @@ internal object AndroidPlatformStateSqliteSchema {
     )
 
     private val expectedColumns: Map<String, Set<String>> = mapOf(
+        "host_history_gc_witnesses" to setOf(
+            "event_id", "format_version", "recorded_unix_ms", "retain_until_unix_ms",
+            "host_lineage_sha256", "predecessor_generation", "candidate_generation",
+            "payload_bytes", "payload_sha256", "payload",
+        ),
         "platform_meta" to setOf(
             "singleton",
             "schema_version",
@@ -56,6 +69,7 @@ internal object AndroidPlatformStateSqliteSchema {
             "smart_routing",
             "generation",
             "quick_settings_hint_acknowledged",
+            PROFILE_INTRODUCTION_SHA256_COLUMN,
         ),
         "routing_policy_handoff" to setOf(
             "singleton",
@@ -266,6 +280,8 @@ internal object AndroidPlatformStateSqliteSchema {
     )
 
     private val triggers = setOf(
+        "host_history_gc_witnesses_capacity",
+        "host_history_gc_witnesses_immutable",
         "host_commands_capacity",
         "host_commands_identity_insert_guard",
         "host_commands_identity_update_guard",
@@ -328,8 +344,14 @@ internal object AndroidPlatformStateSqliteSchema {
         "host_lifecycle_ownership_mutation_update",
         "host_lifecycle_ownership_mutation_delete",
     )
-    private val v9Tables = tables - ROUTING_POLICY_HANDOFF_TABLE
-    private val v10ExpectedColumns = expectedColumns.mapValues { (table, columns) ->
+    private val v11Tables = tables - HOST_GC_WITNESS_TABLE
+    private val v11Triggers = triggers - HOST_GC_WITNESS_TRIGGERS
+    private val v12ExpectedColumns = expectedColumns.mapValues { (table, columns) ->
+        if (table == "platform_preferences") columns - PROFILE_INTRODUCTION_SHA256_COLUMN else columns
+    }
+    private val v11ExpectedColumns = v12ExpectedColumns.filterKeys { it in v11Tables }
+    private val v9Tables = v11Tables - ROUTING_POLICY_HANDOFF_TABLE
+    private val v10ExpectedColumns = v11ExpectedColumns.mapValues { (table, columns) ->
         if (table == "platform_preferences") {
             columns - QUICK_SETTINGS_HINT_ACKNOWLEDGED_COLUMN
         } else {
@@ -338,7 +360,7 @@ internal object AndroidPlatformStateSqliteSchema {
     }
     private val v9ExpectedColumns = v10ExpectedColumns.filterKeys { it in v9Tables }
     private val v6Tables = v9Tables - HOST_HISTORY_CARDINALITY_TABLE
-    private val v6Triggers = triggers - v7HostCardinalityTriggers
+    private val v6Triggers = v11Triggers - v7HostCardinalityTriggers
     private val v6ExpectedColumns = v10ExpectedColumns.filterKeys { it in v6Tables }
     private val legacyTriggers = v6Triggers - v5HistoryFloorTriggers
     private val legacyExpectedColumns = v6ExpectedColumns.mapValues { (table, columns) ->
@@ -366,21 +388,30 @@ internal object AndroidPlatformStateSqliteSchema {
         statements.forEach(db::execSQL)
     }
 
-    fun validate(db: SQLiteDatabase, canonicalSchemaSQL: String) {
-        if (db.version != DATABASE_VERSION) {
+    fun validate(db: SQLiteDatabase, canonicalSchemaSQL: String) =
+        validateCurrentInventory(db, canonicalSchemaSQL, DATABASE_VERSION, expectedColumns)
+
+    private fun validateCurrentInventory(
+        db: SQLiteDatabase,
+        canonicalSchemaSQL: String,
+        version: Int,
+        columns: Map<String, Set<String>>,
+    ) {
+        if (db.version != version) {
             schemaFailure("unsupported platform-state database version ${db.version}")
         }
         requireExactObjects(db, "table", tables, allowed = setOf("android_metadata"))
         requireExactObjects(db, "trigger", triggers)
         requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
         requireCanonicalDefinitions(db, canonicalSchemaSQL, tables + triggers + indexes)
-        requireExactColumns(db, expectedColumns)
+        requireExactColumns(db, columns)
         val quickCheck = scalarString(db, "PRAGMA quick_check(1)")
         if (quickCheck != "ok") schemaFailure("platform-state quick_check failed: $quickCheck")
         db.rawQuery("PRAGMA foreign_key_check", null).use { cursor ->
             if (cursor.moveToFirst()) schemaFailure("platform-state foreign key check failed")
         }
         validateCardinality(db)
+        AndroidHostHistoryGcWitnessSqliteDataAccess(db).readWindow()
     }
 
     /** Exact, data-preserving migration. No unknown v1 DDL is ever rewritten in place. */
@@ -885,10 +916,37 @@ internal object AndroidPlatformStateSqliteSchema {
                 "CHECK ($QUICK_SETTINGS_HINT_ACKNOWLEDGED_COLUMN IN (0, 1))",
         )
         onCheckpoint(AndroidPlatformStateV11MigrationCheckpoint.AcknowledgementAdded)
-        db.version = DATABASE_VERSION
-        validate(db, canonicalSchemaSQL)
+        db.version = QUICK_SETTINGS_DATABASE_VERSION
+        validateV11(db, legacyV11CanonicalSQL(canonicalSchemaSQL))
         onCheckpoint(AndroidPlatformStateV11MigrationCheckpoint.Validated)
     }
+
+    /** Additive only: existing authority, preferences, history and pins are untouched. */
+    fun migrateV11ToV12(db: SQLiteDatabase, canonicalSchemaSQL: String) {
+        requireMigrationTransaction(db, "v11 to v12")
+        validateV11(db, legacyV11CanonicalSQL(canonicalSchemaSQL))
+        val definitions = canonicalDefinitions(canonicalSchemaSQL)
+        (setOf(HOST_GC_WITNESS_TABLE) + HOST_GC_WITNESS_TRIGGERS).forEach {
+            db.execSQL(definitions.getValue(it).sql)
+        }
+        db.version = V12_DATABASE_VERSION
+        validateV12(db, legacyV12CanonicalSQL(canonicalSchemaSQL))
+    }
+
+    /** Adds an empty UI checkpoint to older preferences without replacing their state. */
+    fun migrateV12ToV13(db: SQLiteDatabase, canonicalSchemaSQL: String) {
+        requireMigrationTransaction(db, "v12 to v13")
+        validateV12(db, legacyV12CanonicalSQL(canonicalSchemaSQL))
+        db.execSQL("ALTER TABLE platform_preferences ADD COLUMN $PROFILE_INTRODUCTION_SHA256_DEFINITION")
+        db.version = PROFILE_INTRODUCTION_DATABASE_VERSION
+        validate(db, canonicalSchemaSQL)
+    }
+
+    internal fun legacyV12CanonicalSQLForTest(canonicalSchemaSQL: String): String =
+        legacyV12CanonicalSQL(canonicalSchemaSQL)
+
+    internal fun legacyV11CanonicalSQLForTest(canonicalSchemaSQL: String): String =
+        legacyV11CanonicalSQL(canonicalSchemaSQL)
 
     internal fun legacyV1CanonicalSQLForTest(canonicalSchemaSQL: String): String =
         legacyV1CanonicalSQL(canonicalSchemaSQL)
@@ -980,11 +1038,11 @@ internal object AndroidPlatformStateSqliteSchema {
         val corruptSnapshots = count(db, "corrupt_tunnel_snapshot")
         val nativeRuntimeStates = count(db, "native_runtime_state")
         val nativeRuntimeReceipts = count(db, "native_runtime_receipts")
-		val routingPolicyHandoffs = if (enforceRoutingPolicyHandoff) {
-			count(db, ROUTING_POLICY_HANDOFF_TABLE)
-		} else {
-			0L
-		}
+        val routingPolicyHandoffs = if (enforceRoutingPolicyHandoff) {
+            count(db, ROUTING_POLICY_HANDOFF_TABLE)
+        } else {
+            0L
+        }
         if (
             meta !in 0L..1L || preferences !in 0L..1L || sessions !in 0L..1L ||
             artifacts !in 0L..16L || permissions !in 0L..128L || commands !in 0L..256L ||
@@ -1034,8 +1092,8 @@ internal object AndroidPlatformStateSqliteSchema {
         }
         val dependentRows = preferences + sessions + artifacts + permissions + commands +
             effectManifests + effects + artifactLifecycleStates + artifactLifecycleReferences +
-            lifecycleOwnership + corruptSnapshots + nativeRuntimeStates + nativeRuntimeReceipts
-			+ routingPolicyHandoffs
+            lifecycleOwnership + corruptSnapshots + nativeRuntimeStates + nativeRuntimeReceipts +
+            routingPolicyHandoffs
         if (meta == 0L && dependentRows != 0L) {
             schemaFailure("uninstalled platform-state database contains dependent rows")
         }
@@ -1316,28 +1374,28 @@ internal object AndroidPlatformStateSqliteSchema {
         if (db.version != V7_DATABASE_VERSION) {
             schemaFailure("unsupported platform-state v7 migration source version ${db.version}")
         }
-		requireExactObjects(db, "table", v9Tables, allowed = setOf("android_metadata"))
-        requireExactObjects(db, "trigger", triggers)
+        requireExactObjects(db, "table", v9Tables, allowed = setOf("android_metadata"))
+        requireExactObjects(db, "trigger", v11Triggers)
         requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
-		requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + triggers + indexes)
-		requireExactColumns(db, v9ExpectedColumns)
+        requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + v11Triggers + indexes)
+        requireExactColumns(db, v9ExpectedColumns)
         val quickCheck = scalarString(db, "PRAGMA quick_check(1)")
         if (quickCheck != "ok") schemaFailure("platform-state v7 quick_check failed: $quickCheck")
         db.rawQuery("PRAGMA foreign_key_check", null).use { cursor ->
             if (cursor.moveToFirst()) schemaFailure("platform-state v7 foreign key check failed")
         }
-		validateCardinality(db, enforceRoutingPolicyHandoff = false)
+        validateCardinality(db, enforceRoutingPolicyHandoff = false)
     }
 
     private fun validateV8(db: SQLiteDatabase, legacySchemaSQL: String) {
         if (db.version != V8_DATABASE_VERSION) {
             schemaFailure("unsupported platform-state v8 migration source version ${db.version}")
         }
-		requireExactObjects(db, "table", v9Tables, allowed = setOf("android_metadata"))
-        requireExactObjects(db, "trigger", triggers)
+        requireExactObjects(db, "table", v9Tables, allowed = setOf("android_metadata"))
+        requireExactObjects(db, "trigger", v11Triggers)
         requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
-		requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + triggers + indexes)
-		requireExactColumns(db, v9ExpectedColumns)
+        requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + v11Triggers + indexes)
+        requireExactColumns(db, v9ExpectedColumns)
         val quickCheck = scalarString(db, "PRAGMA quick_check(1)")
         if (quickCheck != "ok") schemaFailure("platform-state v8 quick_check failed: $quickCheck")
         db.rawQuery("PRAGMA foreign_key_check", null).use { cursor ->
@@ -1351,9 +1409,9 @@ internal object AndroidPlatformStateSqliteSchema {
             schemaFailure("unsupported platform-state v9 migration source version ${db.version}")
         }
         requireExactObjects(db, "table", v9Tables, allowed = setOf("android_metadata"))
-        requireExactObjects(db, "trigger", triggers)
+        requireExactObjects(db, "trigger", v11Triggers)
         requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
-        requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + triggers + indexes)
+        requireCanonicalDefinitions(db, legacySchemaSQL, v9Tables + v11Triggers + indexes)
         requireExactColumns(db, v9ExpectedColumns)
         val quickCheck = scalarString(db, "PRAGMA quick_check(1)")
         if (quickCheck != "ok") schemaFailure("platform-state v9 quick_check failed: $quickCheck")
@@ -1367,10 +1425,10 @@ internal object AndroidPlatformStateSqliteSchema {
         if (db.version != V10_DATABASE_VERSION) {
             schemaFailure("unsupported platform-state v10 migration source version ${db.version}")
         }
-        requireExactObjects(db, "table", tables, allowed = setOf("android_metadata"))
-        requireExactObjects(db, "trigger", triggers)
+        requireExactObjects(db, "table", v11Tables, allowed = setOf("android_metadata"))
+        requireExactObjects(db, "trigger", v11Triggers)
         requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
-        requireCanonicalDefinitions(db, legacySchemaSQL, tables + triggers + indexes)
+        requireCanonicalDefinitions(db, legacySchemaSQL, v11Tables + v11Triggers + indexes)
         requireExactColumns(db, v10ExpectedColumns)
         val quickCheck = scalarString(db, "PRAGMA quick_check(1)")
         if (quickCheck != "ok") schemaFailure("platform-state v10 quick_check failed: $quickCheck")
@@ -1379,6 +1437,23 @@ internal object AndroidPlatformStateSqliteSchema {
         }
         validateCardinality(db)
     }
+
+    private fun validateV11(db: SQLiteDatabase, legacySchemaSQL: String) {
+        if (db.version != QUICK_SETTINGS_DATABASE_VERSION) schemaFailure("unsupported v11 migration source")
+        requireExactObjects(db, "table", v11Tables, allowed = setOf("android_metadata"))
+        requireExactObjects(db, "trigger", v11Triggers)
+        requireExactObjects(db, "index", indexes, allowSqliteInternal = true)
+        requireCanonicalDefinitions(db, legacySchemaSQL, v11Tables + v11Triggers + indexes)
+        requireExactColumns(db, v11ExpectedColumns)
+        if (scalarString(db, "PRAGMA quick_check(1)") != "ok") schemaFailure("v11 quick_check failed")
+        db.rawQuery("PRAGMA foreign_key_check", null).use {
+            if (it.moveToFirst()) schemaFailure("v11 foreign key check failed")
+        }
+        validateCardinality(db)
+    }
+
+    private fun validateV12(db: SQLiteDatabase, legacySchemaSQL: String) =
+        validateCurrentInventory(db, legacySchemaSQL, V12_DATABASE_VERSION, v12ExpectedColumns)
 
     private fun validateLegacyCardinality(db: SQLiteDatabase) {
         val singletonTables = listOf(
@@ -1598,7 +1673,7 @@ internal object AndroidPlatformStateSqliteSchema {
 
     private fun legacyV7CanonicalSQL(canonicalSchemaSQL: String): String {
         val definitions = canonicalDefinitions(legacyV8CanonicalSQL(canonicalSchemaSQL))
-        val objects = (v9Tables + triggers + indexes).map { name ->
+        val objects = (v9Tables + v11Triggers + indexes).map { name ->
             val current = definitions.getValue(name).sql
             val sql = if (name == "native_runtime_receipts_claim_guard") {
                 legacyOwnerFreeStopClaimGuardSQL(current)
@@ -1612,7 +1687,7 @@ internal object AndroidPlatformStateSqliteSchema {
 
     private fun legacyV8CanonicalSQL(canonicalSchemaSQL: String): String {
 		val definitions = canonicalDefinitions(legacyV9CanonicalSQL(canonicalSchemaSQL))
-		val objects = (v9Tables + triggers + indexes).map { name ->
+		val objects = (v9Tables + v11Triggers + indexes).map { name ->
             val current = definitions.getValue(name).sql
             val sql = if (name == "native_runtime_receipts_claim_guard") {
                 legacySameProcessOwnerFreeStopClaimGuardSQL(current)
@@ -1626,15 +1701,15 @@ internal object AndroidPlatformStateSqliteSchema {
 
     private fun legacyV9CanonicalSQL(canonicalSchemaSQL: String): String {
         val definitions = canonicalDefinitions(legacyV10CanonicalSQL(canonicalSchemaSQL))
-        val objects = (v9Tables + triggers + indexes).map { name ->
+        val objects = (v9Tables + v11Triggers + indexes).map { name ->
             "${definitions.getValue(name).sql};"
         }.joinToString("\n")
         return "$objects\n$CANONICAL_HOST_CARDINALITY_SEED_SQL;"
     }
 
     private fun legacyV10CanonicalSQL(canonicalSchemaSQL: String): String {
-        val definitions = canonicalDefinitions(canonicalSchemaSQL)
-        val objects = (tables + triggers + indexes).map { name ->
+        val definitions = canonicalDefinitions(legacyV11CanonicalSQL(canonicalSchemaSQL))
+        val objects = (v11Tables + v11Triggers + indexes).map { name ->
             val current = definitions.getValue(name).sql
             val sql = if (name == "platform_preferences") {
                 legacyQuickSettingsPreferencesSQL(current)
@@ -1643,6 +1718,32 @@ internal object AndroidPlatformStateSqliteSchema {
             }
             "$sql;"
         }.joinToString("\n")
+        return "$objects\n$CANONICAL_HOST_CARDINALITY_SEED_SQL;"
+    }
+
+    private fun legacyV11CanonicalSQL(canonicalSchemaSQL: String): String {
+        val definitions = canonicalDefinitions(legacyV12CanonicalSQL(canonicalSchemaSQL))
+        val objects = (v11Tables + v11Triggers + indexes).joinToString("\n") {
+            "${definitions.getValue(it).sql};"
+        }
+        return "$objects\n$CANONICAL_HOST_CARDINALITY_SEED_SQL;"
+    }
+
+    private fun legacyV12CanonicalSQL(canonicalSchemaSQL: String): String {
+        val definitions = canonicalDefinitions(canonicalSchemaSQL)
+        val preferences = definitions.getValue("platform_preferences").sql
+        val fragment = canonicalSQL(", $PROFILE_INTRODUCTION_SHA256_DEFINITION")
+        if (Regex(Regex.escape(fragment)).findAll(preferences).count() != 1) {
+            schemaFailure("platform-state canonical profile introduction column is invalid")
+        }
+        val objects = definitions.entries.joinToString("\n") { (name, definition) ->
+            val sql = if (name == "platform_preferences") {
+                preferences.replace(fragment, "")
+            } else {
+                definition.sql
+            }
+            "$sql;"
+        }
         return "$objects\n$CANONICAL_HOST_CARDINALITY_SEED_SQL;"
     }
 
@@ -1943,8 +2044,15 @@ internal object AndroidPlatformStateSqliteSchema {
     private const val V8_DATABASE_VERSION = 8
 	private const val V9_DATABASE_VERSION = 9
     private const val V10_DATABASE_VERSION = 10
+    private const val V12_DATABASE_VERSION = 12
     private const val QUICK_SETTINGS_HINT_ACKNOWLEDGED_COLUMN =
         "quick_settings_hint_acknowledged"
+    private const val PROFILE_INTRODUCTION_SHA256_COLUMN = "profile_introduction_sha256"
+    private const val PROFILE_INTRODUCTION_SHA256_DEFINITION =
+        "$PROFILE_INTRODUCTION_SHA256_COLUMN TEXT NOT NULL DEFAULT '' " +
+            "CHECK ($PROFILE_INTRODUCTION_SHA256_COLUMN = '' OR " +
+            "(length(CAST($PROFILE_INTRODUCTION_SHA256_COLUMN AS BLOB)) = 64 " +
+            "AND $PROFILE_INTRODUCTION_SHA256_COLUMN NOT GLOB '*[^0-9a-f]*'))"
     private const val HOST_HISTORY_CARDINALITY_TABLE = "host_history_cardinality"
 	private const val ROUTING_POLICY_HANDOFF_TABLE = "routing_policy_handoff"
     private val CANONICAL_HOST_CARDINALITY_SEED_SQL = canonicalSQL(

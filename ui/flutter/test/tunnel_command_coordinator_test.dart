@@ -27,12 +27,18 @@ void main() {
     final calls = <String>[];
     var receivedProfileId = '';
     var receivedSmartRouting = false;
+    String? receivedPolicy;
+    final policy = 'sha256:${'a' * 64}';
     final profile = _profile('profile-a');
     final coordinator = _coordinator(
-      startTunnel: ({required profileId, required smartRouting}) async {
+      startTunnel: (
+          {required profileId,
+          required smartRouting,
+          expectedRoutingPolicySha256}) async {
         calls.add('start');
         receivedProfileId = profileId;
         receivedSmartRouting = smartRouting;
+        receivedPolicy = expectedRoutingPolicySha256;
         return tunnelStatusFixture(
           state: TunnelLifecycleStateView.running,
           message: 'VPN running',
@@ -44,11 +50,13 @@ void main() {
       profile: profile,
       smartRouting: true,
       tabIndexAfterStart: 2,
+      expectedRoutingPolicySha256: policy,
     );
 
     expect(calls, const ['start']);
     expect(receivedProfileId, 'profile-a');
     expect(receivedSmartRouting, isTrue);
+    expect(receivedPolicy, policy);
     expect(
       update.status.lifecycle.state,
       TunnelLifecycleStateView.running,
@@ -59,7 +67,10 @@ void main() {
 
   test('startSavedProfile propagates start failure', () async {
     final coordinator = _coordinator(
-      startTunnel: ({required profileId, required smartRouting}) async {
+      startTunnel: (
+          {required profileId,
+          required smartRouting,
+          expectedRoutingPolicySha256}) async {
         throw StateError('start failed');
       },
     );
@@ -101,7 +112,10 @@ TunnelCommandCoordinator _coordinator({
     requestNotificationPermission:
         requestNotificationPermission ?? () async => _permission(granted: true),
     startTunnel: startTunnel ??
-        ({required profileId, required smartRouting}) async {
+        (
+            {required profileId,
+            required smartRouting,
+            expectedRoutingPolicySha256}) async {
           return tunnelStatusFixture(state: TunnelLifecycleStateView.running);
         },
     stopTunnel: stopTunnel ??

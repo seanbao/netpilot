@@ -2,7 +2,6 @@ package app.netpilot.android
 
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.MotionEvent
 import io.flutter.embedding.android.FlutterActivity
@@ -102,7 +101,7 @@ class MainActivity : FlutterActivity() {
         if (requestCode == AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE) {
             activityRequestLifecycle?.onRequestPermissionsResult(
                 requestCode,
-                grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
+                notificationPermissionDecision(permissions, grantResults),
             )
         }
     }

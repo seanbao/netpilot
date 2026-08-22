@@ -17,17 +17,21 @@ class NetpilotVpnServiceRecoveryIntentInstrumentedTest {
         val applicationWake = AndroidPlatformNativeServiceIntentCodec.createRecovery(context, 23)
         val implicitSystemWake = Intent(
             AndroidPlatformNativeServiceIntentContract.SYSTEM_VPN_SERVICE_ACTION,
-        )
+        ).setPackage(context.packageName)
         val explicitSystemWake = Intent(implicitSystemWake).setComponent(
             ComponentName(context, NetpilotVpnService::class.java),
         )
 
         listOf(
             applicationWake to AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(23),
-            implicitSystemWake to
-                AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(null),
-            explicitSystemWake to
-                AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(null),
+            implicitSystemWake to AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
+                null,
+                AndroidFrameworkAlwaysOnStartSource.SystemVpnService,
+            ),
+            explicitSystemWake to AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
+                null,
+                AndroidFrameworkAlwaysOnStartSource.SystemVpnService,
+            ),
         ).forEach { (intent, expected) ->
             assertEquals(expected, AndroidPlatformNativeServiceIntentCodec.decodeStart(intent))
         }
@@ -45,6 +49,9 @@ class NetpilotVpnServiceRecoveryIntentInstrumentedTest {
             Intent(applicationWake).putExtra(recoveryGeneration, "29"),
             Intent(applicationWake).putExtra(recoveryGeneration, 0L),
             Intent(applicationWake).setComponent(ComponentName(context, String::class.java)),
+            Intent(AndroidPlatformNativeServiceIntentContract.SYSTEM_VPN_SERVICE_ACTION),
+            Intent(AndroidPlatformNativeServiceIntentContract.SYSTEM_VPN_SERVICE_ACTION)
+                .setPackage("another.package"),
             Intent(AndroidPlatformNativeServiceIntentContract.SYSTEM_VPN_SERVICE_ACTION)
                 .putExtra(
                     AndroidPlatformNativeServiceIntentContract.EXTRA_EFFECT_ID,

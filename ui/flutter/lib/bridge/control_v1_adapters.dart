@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:fixnum/fixnum.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
@@ -273,6 +274,13 @@ RoutingPolicyImpactView controlV1RoutingPolicyImpactView(
   );
 }
 
+/// Reuses the strict owner and presence validation for profile settings review.
+RoutingPolicyBundleView controlV1RoutingPolicyBundleView(
+  pb.RoutingPolicyBundle value,
+  String expectedProfileId,
+) =>
+    _routingPolicyBundleView(value, expectedProfileId);
+
 RoutingPolicyBundleView _routingPolicyBundleView(
   pb.RoutingPolicyBundle value,
   String expectedProfileId,
@@ -485,6 +493,11 @@ MihomoExecutionSummaryView _controlV1MihomoExecutionSummary(
 RuntimeConfigView controlV1RuntimeConfigView(
   pb.RuntimeConfigResponse response,
 ) {
+  if (response.configurationRevision.isNotEmpty &&
+      !RegExp(r'^sha256:[0-9a-f]{64}$')
+          .hasMatch(response.configurationRevision)) {
+    throw const FormatException('runtime configuration revision is invalid');
+  }
   final profileId = response.profileId;
   if (profileId.trim().isEmpty ||
       profileId.trim() != profileId ||
@@ -537,6 +550,7 @@ RuntimeConfigView controlV1RuntimeConfigView(
   return RuntimeConfigView(
     profileId: profileId,
     stateVersion: controlV1StateVersionView(response.stateVersion),
+    configurationRevision: response.configurationRevision,
     runtimePolicy: _runtimePolicyView(response.runtimePolicy),
     routingPolicy: response.hasRoutingPolicy()
         ? _routingPolicyBundleView(response.routingPolicy, profileId)
@@ -587,6 +601,8 @@ AdaptiveRoutingPolicySummaryView _adaptiveRoutingPolicySummaryView(
         AdaptiveRoutingScopeView.fallbackOnly,
       pb.AdaptiveRoutingScope.ADAPTIVE_ROUTING_SCOPE_SELECTED_RULES =>
         AdaptiveRoutingScopeView.selectedRules,
+      pb.AdaptiveRoutingScope.ADAPTIVE_ROUTING_SCOPE_ALL_RULES =>
+        AdaptiveRoutingScopeView.allRules,
       _ => throw const FormatException(
           'adaptive-routing scope is invalid',
         ),
@@ -735,6 +751,7 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
   if (provenance.profileId != value.profileId) {
     throw const FormatException('runtime observation provenance differs');
   }
+  final transfer = value.hasTransfer() ? value.transfer : null;
   return RuntimeObservationView(
     id: value.id,
     profileId: value.profileId,
@@ -754,6 +771,28 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
     suspect: value.suspect,
     reason: value.reason,
     provenance: provenance,
+    transfer: transfer == null ||
+            transfer.windows.isEmpty ||
+            transfer.windows.length > 8
+        ? null
+        : RuntimeTransferObservationView(
+            nativeOwnerEpoch: transfer.nativeOwnerEpoch,
+            attemptId: transfer.attemptId,
+            windows: [
+              for (final window in transfer.windows)
+                RuntimeTransferWindowView(
+                  sequence: window.sequence.toInt(),
+                  startedUnixNs: window.startedUnixNs.toInt(),
+                  observedUnixNs: window.observedUnixNs.toInt(),
+                  elapsedNs: window.elapsedNs.toInt(),
+                  uploadStartBytes: window.uploadStartBytes.toInt(),
+                  uploadEndBytes: window.uploadEndBytes.toInt(),
+                  downloadStartBytes: window.downloadStartBytes.toInt(),
+                  downloadEndBytes: window.downloadEndBytes.toInt(),
+                  terminal: window.terminal,
+                ),
+            ],
+          ),
   );
 }
 
@@ -902,7 +941,8 @@ UiPreferencesView controlV1UiPreferencesMessageView(
       preferences.languageTag.length > 63 ||
       !RegExp(r'^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}$')
           .hasMatch(preferences.languageTag) ||
-      preferences.generation.isNegative) {
+      preferences.generation.isNegative ||
+      !validProfileIntroductionSha256(preferences.profileIntroductionSha256)) {
     throw const FormatException(
       'UiPreferences omitted required canonical preference presence',
     );
@@ -912,6 +952,7 @@ UiPreferencesView controlV1UiPreferencesMessageView(
     smartRouting: preferences.smartRouting,
     generation: preferences.generation.toInt(),
     quickSettingsHintAcknowledged: preferences.quickSettingsHintAcknowledged,
+    profileIntroductionSha256: preferences.profileIntroductionSha256,
   );
 }
 
@@ -1176,6 +1217,12 @@ RuntimeMonitorStatusView _runtimeMonitor(pb.RuntimeMonitorStatus monitor) {
     lastError: monitor.lastError,
     pendingEventBatches: monitor.pendingEventBatches.toInt(),
     droppedEventBatches: monitor.droppedEventBatches.toInt(),
+    routeAuthoritySource: monitor.hasRouteAuthoritySource()
+        ? _routeAuthoritySourceView(monitor.routeAuthoritySource)
+        : null,
+    scopedEnhancement: monitor.hasScopedEnhancement()
+        ? _scopedEnhancementStatusView(monitor.scopedEnhancement)
+        : null,
     adaptiveRoutePlan: monitor.hasAdaptiveRoutePlan()
         ? _adaptiveRoutePlanStatusView(monitor.adaptiveRoutePlan)
         : null,
@@ -1207,6 +1254,68 @@ RuntimeMonitorStatusView _runtimeMonitor(pb.RuntimeMonitorStatus monitor) {
   );
 }
 
+RouteAuthoritySourceView _routeAuthoritySourceView(pb.RouteAuthoritySource s) {
+  if (!RegExp(r'^rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}$').hasMatch(s.ownerEpoch) ||
+      !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(s.artifactSha256)) {
+    throw const FormatException('native route authority source is invalid');
+  }
+  if (s.profileId.isEmpty) {
+    throw const FormatException('native source profile is missing');
+  }
+  return RouteAuthoritySourceView(
+      ownerEpoch: s.ownerEpoch,
+      artifactSha256: s.artifactSha256,
+      profileId: s.profileId);
+}
+
+ScopedEnhancementExecutionStatusView _scopedEnhancementStatusView(
+    pb.ScopedEnhancementExecutionStatus s) {
+  final hash = RegExp(r'^sha256:[0-9a-f]{64}$');
+  final owner = RegExp(r'^rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}$');
+  final empty = !s.current &&
+      s.scopeCount == 0 &&
+      s.ownerEpoch.isEmpty &&
+      s.loadedArtifactSha256.isEmpty &&
+      s.validUntilUnixMs == Int64.ZERO &&
+      s.networkContextId.isEmpty &&
+      s.androidNetworkGeneration == Int64.ZERO &&
+      s.networkGeneration == Int64.ZERO &&
+      s.dnsEpoch == Int64.ZERO &&
+      s.routeEpoch == Int64.ZERO &&
+      s.nativeEpoch == Int64.ZERO &&
+      s.ruleRevision.isEmpty &&
+      s.proxyRevision.isEmpty;
+  final loaded = s.scopeCount > 0 &&
+      s.scopeCount <= 64 &&
+      owner.hasMatch(s.ownerEpoch) &&
+      hash.hasMatch(s.loadedArtifactSha256) &&
+      s.validUntilUnixMs > Int64.ZERO &&
+      RegExp(r'^network:[0-9a-f]{32}$').hasMatch(s.networkContextId) &&
+      s.androidNetworkGeneration > Int64.ZERO &&
+      s.networkGeneration > Int64.ZERO &&
+      s.dnsEpoch > Int64.ZERO &&
+      s.routeEpoch > Int64.ZERO &&
+      s.nativeEpoch != Int64.ZERO &&
+      hash.hasMatch(s.ruleRevision) &&
+      hash.hasMatch(s.proxyRevision);
+  if (!s.hasInstalled() ||
+      !s.hasCurrent() ||
+      !s.hasTcpOnly() ||
+      !s.tcpOnly ||
+      !(s.installed ? loaded : empty)) {
+    throw const FormatException(
+        'scoped enhancement collection status is invalid');
+  }
+  return ScopedEnhancementExecutionStatusView(
+      installed: s.installed,
+      current: s.current,
+      scopeCount: s.scopeCount,
+      ownerEpoch: s.ownerEpoch,
+      artifactSha256: s.loadedArtifactSha256,
+      validUntilUnixMs: s.validUntilUnixMs.toInt(),
+      tcpOnly: s.tcpOnly);
+}
+
 AdaptiveRoutePlanStatusView _adaptiveRoutePlanStatusView(
   pb.AdaptiveRoutePlanStatus value,
 ) {
@@ -1217,6 +1326,57 @@ AdaptiveRoutePlanStatusView _adaptiveRoutePlanStatusView(
   }
   if (!value.installed) {
     return AdaptiveRoutePlanStatusView(installed: false);
+  }
+  if (value.defaultEntryAbsent) {
+    if (value.hasPrimary() ||
+        value.hasSecondary() ||
+        value.confidenceBps != 0 ||
+        value.hedgeDelayMs != 0 ||
+        value.eligibleCandidateCount != 0 ||
+        value.constraintClass.value != 0 ||
+        value.constraintSource.value != 0 ||
+        value.reason.value != 0) {
+      throw const FormatException(
+          'catalog-only status contains a global route');
+    }
+    return AdaptiveRoutePlanStatusView(
+        installed: true,
+        defaultEntryAbsent: true,
+        profileId: value.profileId,
+        profileContentSha256: value.profileContentSha256,
+        canonicalPolicySha256: value.canonicalPolicySha256,
+        networkContextId: value.networkContextId,
+        generation: value.generation.toInt(),
+        planCount: value.planCount,
+        droppedPlanCount: value.droppedPlanCount,
+        validUntilUnixMs: value.validUntilUnixMs.toInt(),
+        catalogIdentitySha256: value.catalogIdentitySha256,
+        templateCount: value.templateCount,
+        targetPlanCount: value.targetPlanCount,
+        overlayPlanCount: value.overlayPlanCount,
+        temporaryPlanCount: value.temporaryPlanCount,
+        persistentPlanCount: value.persistentPlanCount,
+        fixedOperationCount: value.fixedOperationCount,
+        enforcementMode: switch (value.enforcementMode) {
+          pb.AdaptiveRoutingEnforcementMode
+                .ADAPTIVE_ROUTING_ENFORCEMENT_MODE_ENFORCE =>
+            AdaptiveRouteEnforcementModeView.enforce,
+          pb.AdaptiveRoutingEnforcementMode
+                .ADAPTIVE_ROUTING_ENFORCEMENT_MODE_OBSERVE =>
+            AdaptiveRouteEnforcementModeView.observe,
+          _ => throw const FormatException(
+              'catalog-only enforcement mode is invalid'),
+        });
+  }
+  if (value.catalogIdentitySha256.isNotEmpty ||
+      value.templateCount != 0 ||
+      value.targetPlanCount != 0 ||
+      value.overlayPlanCount != 0 ||
+      value.temporaryPlanCount != 0 ||
+      value.persistentPlanCount != 0 ||
+      value.fixedOperationCount != 0) {
+    throw const FormatException(
+        'default route status contains catalog-only fields');
   }
   if (!value.hasPrimary()) {
     throw const FormatException('installed adaptive RoutePlan omitted primary');
@@ -1299,6 +1459,9 @@ AdaptiveRoutePlanStatusView _adaptiveRoutePlanStatusView(
       pb.AdaptiveRoutePlanReason
             .ADAPTIVE_ROUTE_PLAN_REASON_PREVIOUS_PLAN_HYSTERESIS =>
         AdaptiveRoutePlanReasonView.previousPlanHysteresis,
+      pb.AdaptiveRoutePlanReason
+            .ADAPTIVE_ROUTE_PLAN_REASON_TARGET_TRANSFER_PREFERRED =>
+        AdaptiveRoutePlanReasonView.targetTransferPreferred,
       _ => throw const FormatException(
           'adaptive RoutePlan reason is invalid',
         ),

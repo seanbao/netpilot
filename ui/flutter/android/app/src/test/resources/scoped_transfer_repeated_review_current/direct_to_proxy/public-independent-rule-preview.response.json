@@ -1,0 +1,46 @@
+{
+  "protocol_version":  1,
+  "schema_fingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "request_id":  "scoped-repeated-public-independent-rule-preview",
+  "completed_unix_ms":  "1791367293270",
+  "execute":  {
+    "preview_enhancement_grant":  {
+      "review":  {
+        "profile_id":  "profile_fff0929c79e4aa6dc5bdf90f77aa3138",
+        "review_id":  "egrp1:660ac42160cecf06bca24d1bed5656e5",
+        "review_sha256":  "sha256:2c30cfe8b02b01359b8bacedff02c46bc5eb31c028e9fbbe8825bc907a571d52",
+        "configuration_revision":  "sha256:4edf1d86508b476a95957863af8fc1230aaab34864cdf628bf5aef4eb3e23a01",
+        "collection_revision":  "sha256:c3dfd92a0fc03f1e8ff60c84f555259faf1d291787d589a58001b391cd11b80d",
+        "slot_revision":  "sha256:425dfb3d72af891b2cea32885008fe55c8101f3068e61f5fe631cec60ea6bce8",
+        "scope_sha256":  "sha256:9c5695f0dc632ea27293afde03a3abc13c655218cdf24bd2b72b27c8e1304f85",
+        "valid_until_unix_ms":  "1791367323270",
+        "scope":  {
+          "rule":  {
+            "rule_space":  "main",
+            "rule_fingerprint":  "sha256:edefd694926daf44312cba4e360135bf3a1985c768a3c5ef56d63ff6ca5b2a0e",
+            "kind":  "Domain",
+            "value":  "download.example",
+            "original_adapter_type":  "direct",
+            "original_adapter":  "DIRECT",
+            "original_adapter_sha256":  "sha256:ab238740c2b8a655421b0f82508f2ef9223f3525fa22d80de1cf987d557b8be4"
+          }
+        },
+        "permissions":  {
+          "within_original_group":  false,
+          "other_groups":  [
+            {
+              "name":  "Review",
+              "semantic_sha256":  "sha256:cb558e64cb549ae09c8c619914f9ef54ffdf313bd67c209563bcda59fe86a314",
+              "member_set_sha256":  "sha256:c298e0cfebc12f02b40bd9084e2c80d7e5921c4266cae17ac16f1126e1415990"
+            }
+          ],
+          "direct_to_proxy":  true,
+          "proxy_to_direct":  false,
+          "active_probe":  false,
+          "hedge":  false
+        },
+        "original_group":  {}
+      }
+    }
+  }
+}

@@ -5,11 +5,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import io.nekohasekai.mihomo.Mihomo
+import io.nekohasekai.netpilot.Netpilot
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -1437,6 +1440,18 @@ class NetpilotVpnService : VpnService() {
     private val durableTunOperationOwner = AtomicReference<AndroidTunnelSessionRef?>(null)
     private val revokedStopConvergenceTarget = AtomicReference<String?>(null)
     private val platformOwnershipFence = AndroidVpnServicePlatformOwnershipFence()
+    private val alwaysOnBootWake = AndroidAlwaysOnBootWake()
+    private val alwaysOnBootEnrollment = lazy {
+        AndroidAlwaysOnBootEnrollmentObserver(this) {
+            if (activeService === this && durableLifecycle.canPublishSuccess() && !platformOwnershipFence.isRevoked() &&
+                durableNativeRuntimeOwner.isInitialized() && durableNativeRuntime.snapshotOwner() != null
+            ) {
+                isAlwaysOn
+            } else {
+                null
+            }
+        }
+    }
     private val tunDevice by lazy {
         AndroidVpnTunDevice(
             service = this,
@@ -1466,10 +1481,13 @@ class NetpilotVpnService : VpnService() {
             registrationFactory = AndroidFrameworkPhysicalNetworkRegistrationFactory(
                 manager = connectivityManager,
                 logFailure = { message, error -> NetpilotLog.w(TAG, message, error) },
+                readBootIdentity = { readAndroidUnderlayBootIdentity(contentResolver) },
             ),
             effects = AndroidVpnMihomoUnderlayEffects.forVpnService(
                 vpnService = this,
-                platformOwnerRevoked = platformOwnershipFence::isRevoked,
+                platformRouteReleased = { epoch ->
+                    platformOwnershipFence.isRevoked() || tunDevice.resourceSnapshot().confirmsClosed(epoch.tunGeneration)
+                },
             ),
             retryScheduler = AndroidUnderlayHandlerRetryScheduler.forHandler(
                 Handler(Looper.getMainLooper()),
@@ -1485,7 +1503,18 @@ class NetpilotVpnService : VpnService() {
         get() = physicalUnderlayRuntimeOwner.value
     private val durableResourceControllerOwner: Lazy<AndroidPlatformVpnServiceResourceController> = lazy {
         AndroidPlatformVpnServiceResourceController(
-            startCommandServer = commandServerCoordinator::start,
+            startCommandServer = { config ->
+                tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
+                    app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
+                ))
+                commandServerCoordinator.start(config)
+            },
+            startCommandServerWithObservation = { config, context ->
+                tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
+                    app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
+                ))
+                commandServerCoordinator.start(config, context)
+            },
             reloadCommandServer = commandServerCoordinator::reload,
             currentCommandServer = commandServerCoordinator::currentHandle,
             stopCommandServer = ::stopDurableCommandServer,
@@ -1502,6 +1531,11 @@ class NetpilotVpnService : VpnService() {
             abandonAll = ::abandonDurablePhysicalResources,
             beginTunOperation = durableTunOperationOwner::set,
             endTunOperation = { ref -> durableTunOperationOwner.compareAndSet(ref, null) },
+            requiresTunRestart = { config ->
+                tunDevice.appScope != AndroidAppVpnScope.fromProto(
+                    app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
+                )
+            },
         )
     }
     private val durableResourceController: AndroidPlatformVpnServiceResourceController
@@ -1690,6 +1724,7 @@ class NetpilotVpnService : VpnService() {
             createNotificationStopIntent = AndroidVpnNotificationStopIntentCodec::create,
             languageProvider = { instanceComposition.languageTagOr(DEFAULT_LANGUAGE_TAG) },
             logWarning = { message, error -> NetpilotLog.w(TAG, message, error) },
+            currentStopTarget = ::currentNotificationStopTarget,
         )
     }
     private val frameworkHost: AndroidVpnServiceFrameworkHost
@@ -1701,12 +1736,14 @@ class NetpilotVpnService : VpnService() {
         startNetworkMonitor = { physicalUnderlayRuntime.start() },
         stopNetworkMonitor = { physicalUnderlayRuntime.stop() },
         createServer = {
+            val ownerProvider by lazy { AndroidSystemConnectionOwnerProvider(applicationContext) }
             AndroidMihomoEngineRuntimeHandle(
                 platformOwner = this,
                 attachPlatform = { token ->
                     AndroidMihomoPlatformBridge.attach(
                         token,
                         { fd -> physicalUnderlayRuntime.protectSocket(fd) },
+                        { query -> AndroidConnectionOwnerResolver.resolve(query, Build.VERSION.SDK_INT, provider = ownerProvider) },
                     )
                 },
                 detachPlatform = AndroidMihomoPlatformBridge::detach,
@@ -1720,6 +1757,33 @@ class NetpilotVpnService : VpnService() {
                         tun.dnsHijack,
                         tun.mtu,
                     )
+                },
+                startTunWithObservation = { fd, context ->
+                    // Read the applied publication under its short lock, but
+                    // never hold that lock across JNI/socket protect callbacks.
+                    val network = checkNotNull(AndroidRoutingNetworkContextAuthority.snapshot()) {
+                        "prestack physical underlay unavailable"
+                    }
+                    val publication = checkNotNull(AndroidDNSAppliedContextAuthority.withCurrent(network) { it }) {
+                        "prestack applied DNS publication unavailable"
+                    }
+                    val before = AndroidDNSCaptureStatus.decode(AndroidNativeDNSCapture.status())
+                    check(before.systemDNSPublicationToken == publication && before.loadedArtifactSHA256 == context.source.artifactSHA256)
+                    check(AndroidRoutingNetworkContextAuthority.snapshot() == network &&
+                        AndroidDNSAppliedContextAuthority.withCurrent(network) { it } == publication)
+                    val tun = AndroidMihomoTunSpec.parameters()
+                    Mihomo.startTunWithObservationJSON(fd, tun.stack, tun.gateway, tun.dnsHijack, tun.mtu,
+                        context.encoded(network, publication))
+                    val after = AndroidDNSCaptureStatus.decode(AndroidNativeDNSCapture.status())
+                    val capturedSource = checkNotNull(after.source) { "prestack original DNS source was cleared" }
+                    val expectedSource = AndroidDNSCaptureSource.forOwner(context.ownerEpoch, context.source.artifactSHA256, network)
+                        .copy(captureID = capturedSource.captureID)
+                    check(AndroidRoutingNetworkContextAuthority.snapshot() == network &&
+                        AndroidDNSAppliedContextAuthority.withCurrent(network) { it } == publication &&
+                        after.systemDNSPublicationToken == publication && after.runtimeToken == before.runtimeToken &&
+                        after.loadedArtifactSHA256 == context.source.artifactSHA256 && capturedSource == expectedSource) {
+                        "prestack source changed during native start"
+                    }
                 },
                 releaseTunAfterFailedStart = {
                     val owner = checkNotNull(tunDevice.resourceSnapshot().owner) {
@@ -1744,11 +1808,16 @@ class NetpilotVpnService : VpnService() {
                 profileID = request.profileID,
                 sessionRef = request.sessionRef,
                 artifactOwner = request.artifactOwner,
+                appliedSourceReceipt = request.appliedSourceReceipt,
+                observationOwnerEpoch = request.observationOwnerEpoch,
                 onConnectionFailed = callbacks.onConnectionFailed,
                 probeEnvironment = AndroidRuntimeProbeEnvironmentProvider
                     .create(applicationContext)::snapshot,
                 routePlanSnapshotCore = AndroidProductionRuntimeCorePorts,
+                dnsEvidenceCore = AndroidProductionRuntimeCorePorts,
                 routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(),
+                routeCatalogOwner = AndroidRuntimeRouteCatalogOwner,
+                ordinaryObservations = AndroidOrdinaryRouteObservation,
             )
         },
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,
@@ -1797,7 +1866,7 @@ class NetpilotVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
         durableStartIdFence.withObservedFrameworkStart(startId) ingress@{
         val validatedStart = try {
-            androidVpnServiceFrameworkStartEnvelope(intent)
+            validatePostUnlockWake(androidVpnServiceFrameworkStartEnvelope(intent))
         } catch (failure: Throwable) {
             val preservedDurableOwner =
                 rejectMalformedServiceStartBeforeForeground(startId, failure)
@@ -1879,7 +1948,7 @@ class NetpilotVpnService : VpnService() {
                 }
                 NetpilotLog.d(TAG, "onStartCommand kind=$kind startId=$startId")
                 recordEvent("onStartCommand kind=$kind startId=$startId")
-                val command = DurableServiceStartCommand(startId, envelope, notificationStart)
+                val command = DurableServiceStartCommand(startId, envelope, notificationStart, verifiedFrameworkStart)
                 if (!enqueueDurableServiceStart(command)) {
                     recordEvent("transition actor rejected durable Service startId=$startId")
                     rejectDurableServiceStartBeforeActor(command)
@@ -1893,6 +1962,25 @@ class NetpilotVpnService : VpnService() {
         )
     }
 
+    private fun validatePostUnlockWake(
+        envelope: AndroidPlatformNativeServiceValidatedStartEnvelope,
+    ): AndroidPlatformNativeServiceValidatedStartEnvelope {
+        if (envelope is AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery) {
+            when (envelope.alwaysOnStartSource) {
+                AndroidFrameworkAlwaysOnStartSource.PostUnlockFallback -> {
+                    if (!alwaysOnBootWake.consume() || !hasCurrentAndroidAlwaysOnMode()) {
+                        auditAndroidAlwaysOnBoot("service_rejected")
+                        throw AndroidPlatformNativeServiceDispatchException("post-unlock recovery lost Android VPN authority")
+                    }
+                    auditAndroidAlwaysOnBoot("service_admitted")
+                }
+                AndroidFrameworkAlwaysOnStartSource.SystemVpnService -> auditAndroidAlwaysOnBoot("framework_action_received")
+                null -> Unit
+            }
+        }
+        return envelope
+    }
+
     private fun AndroidVpnServiceStartReturnMode.frameworkStartResult(): Int = when (this) {
         AndroidVpnServiceStartReturnMode.NotSticky -> START_NOT_STICKY
         AndroidVpnServiceStartReturnMode.Sticky -> START_STICKY
@@ -1902,6 +1990,7 @@ class NetpilotVpnService : VpnService() {
         val startId: Int,
         val envelope: AndroidPlatformNativeServiceValidatedStartEnvelope,
         val notificationStart: AndroidVpnServiceNotificationStartToken?,
+        val verifiedFrameworkStart: AndroidVpnServiceVerifiedFrameworkStart,
     ) {
         init {
             require(startId > 0) { "Service start ID must be positive" }
@@ -2131,14 +2220,18 @@ class NetpilotVpnService : VpnService() {
                 )
             }
             is AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery -> {
+                val start = command.verifiedFrameworkStart
+                val alwaysOnRequest = envelope.alwaysOnStartSource
+                    ?.takeUnless { start.redelivered || start.retry }
+                    ?.let { AndroidFrameworkAlwaysOnRequest(it, start.recordedElapsedRealtimeMs) }
                 when (val admission = durableRecoveryStartOwner.admitOrJoin(
                     command.startId,
                     envelope.takeoverRequestGeneration,
                 )) {
                     is AndroidVpnServiceDurableRecoveryStartAdmission.Started ->
-                        handleDurableRecoveryOnActor(admission.session, ownerLease)
+                        handleDurableRecoveryOnActor(admission.session, ownerLease, alwaysOnRequest)
                     is AndroidVpnServiceDurableRecoveryStartAdmission.Joined ->
-                        joinDurableRecoveryOnActor(admission.session)
+                        joinDurableRecoveryOnActor(admission.session, alwaysOnRequest)
                 }
             }
             AndroidPlatformNativeServiceValidatedStartEnvelope.FrameworkStickyRecovery -> {
@@ -2353,6 +2446,12 @@ class NetpilotVpnService : VpnService() {
             is AndroidVpnNotificationStopResult.Failed -> {
                 NetpilotLog.e(TAG, message, result.failure)
                 recordEvent(message)
+                if (result.failure.isAndroidManagedStopRejection()) {
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(applicationContext, R.string.vpn_android_always_on_stop, Toast.LENGTH_LONG)
+                            .show()
+                    }
+                }
             }
             is AndroidVpnNotificationStopResult.DurableWakeDeferred -> {
                 NetpilotLog.w(TAG, message)
@@ -2472,6 +2571,7 @@ class NetpilotVpnService : VpnService() {
     private fun handleDurableRecoveryOnActor(
         startSession: AndroidVpnServiceDurableRecoveryStartSession,
         ownerLease: AndroidVpnServiceOwnerLease,
+        alwaysOnRequest: AndroidFrameworkAlwaysOnRequest? = null,
     ) {
         val preAttachStartedElapsedMs = SystemClock.elapsedRealtime()
         if (preAttachStartedElapsedMs < 0) {
@@ -2495,6 +2595,7 @@ class NetpilotVpnService : VpnService() {
             composition = composition,
             startSession = startSession,
             ownerLease = ownerLease,
+            alwaysOnRequest = alwaysOnRequest,
             preAttachDeadlineElapsedMs = if (
                 preAttachStartedElapsedMs > Long.MAX_VALUE - waitBudget
             ) {
@@ -2531,6 +2632,7 @@ class NetpilotVpnService : VpnService() {
 
     private fun joinDurableRecoveryOnActor(
         startSession: AndroidVpnServiceDurableRecoveryStartSession,
+        alwaysOnRequest: AndroidFrameworkAlwaysOnRequest? = null,
     ) {
         val startId = durableRecoveryStartOwner.snapshot(startSession)?.latestStartId
             ?: startSession.initialStartId
@@ -2545,6 +2647,11 @@ class NetpilotVpnService : VpnService() {
             )
             stopRejectedServiceStart(startId)
             return
+        }
+        if (alwaysOnRequest != null &&
+            (attempt.alwaysOnRequest == null || alwaysOnRequest.source == AndroidFrameworkAlwaysOnStartSource.SystemVpnService)
+        ) {
+            attempt.alwaysOnRequest = alwaysOnRequest
         }
         val acknowledgement = durableAdmission.withOwnerActive {
             durableRecoveryStartOwner.acknowledgeJoined(startSession) { requestGeneration ->
@@ -2612,8 +2719,10 @@ class NetpilotVpnService : VpnService() {
         val composition: AndroidPlatformStateProcessComposition,
         val startSession: AndroidVpnServiceDurableRecoveryStartSession,
         val ownerLease: AndroidVpnServiceOwnerLease,
+        var alwaysOnRequest: AndroidFrameworkAlwaysOnRequest?,
         val preAttachDeadlineElapsedMs: Long,
     ) {
+        var frameworkStartLogicalID: String? = null
         private val standbyAnchorOwner = AndroidVpnServiceDurableRecoveryStandbyAnchorOwner()
         private val acknowledgedTakeoverThroughGeneration = AtomicLong()
 
@@ -3117,7 +3226,7 @@ class NetpilotVpnService : VpnService() {
                 activeOwner = activeOwner,
                 nativeOperationInFlight = nativeOperationInFlight,
                 tunnelPhase = authority.host.tunnelPhase,
-                nativeObligations = authority.durableNativeRecoveryObligations(),
+                nativeObligations = authority.durableNativeRecoveryObligations(attempt.frameworkStartLogicalID),
             )
             when (plan.decision) {
                 AndroidVpnServiceDurableRecoveryDecision.KeepActiveOwner -> {
@@ -3144,6 +3253,18 @@ class NetpilotVpnService : VpnService() {
                     return
                 }
                 AndroidVpnServiceDurableRecoveryDecision.StopOwnerFreeAuthority -> {
+                    val alwaysOnRequest = attempt.alwaysOnRequest
+                    if (onTransitionActor && alwaysOnRequest != null) {
+                        // One attempt per validated framework wake. Failed/uncertain preparation
+                        // must never restart a cancelled or newer authority owner.
+                        attempt.alwaysOnRequest = null
+                        val logicalID = stageFrameworkAlwaysOn(attempt, authority, alwaysOnRequest)
+                        auditAndroidAlwaysOnBoot(if (logicalID != null) "start_staged" else "start_skipped")
+                        if (logicalID != null) {
+                            attempt.frameworkStartLogicalID = logicalID
+                            continue
+                        }
+                    }
                     finalizeDurableRecoveryService(
                         attempt = attempt,
                         runningLease = runningLease,
@@ -3300,11 +3421,90 @@ class NetpilotVpnService : VpnService() {
         }
     }
 
-    private fun AndroidPlatformStateAuthority.durableNativeRecoveryObligations():
+    private fun stageFrameworkAlwaysOn(
+        attempt: DurableRecoveryAttempt,
+        authority: AndroidPlatformStateAuthority,
+        request: AndroidFrameworkAlwaysOnRequest,
+    ): String? {
+        if (attempt.frameworkStartLogicalID != null || !authority.ownerFreeForFrameworkAlwaysOn()) {
+            auditAndroidAlwaysOnBoot("start_host_owner_unconfirmed")
+            return null
+        }
+        return runCatching {
+            val baseline = AndroidQuickSettingsTileActionSnapshot.from(authority).startBaseline ?: run {
+                auditAndroidAlwaysOnBoot("start_host_baseline_unavailable")
+                return null
+            }
+            val composition = attempt.composition
+            val core = AndroidCoreControlV1RuntimeOperations(
+                ensureCoreInitialized = { AndroidNetpilotCoreRuntime.ensureInitialized(applicationContext) },
+                executeCoreControlV1 = Netpilot::executeCoreControlV1,
+                onCommittedRuntimeMutation = {},
+            )
+            val selected = AndroidQuickSettingsCoreActiveProfileSource(core)
+            val hostMutations = AndroidRepositoryControlV1PlatformHostMutationOperations(
+                repository = composition.repository,
+                outboxScheduler = composition.outboxScheduler,
+            )
+            val starter = AndroidQuickSettingsTileStartCoordinator(
+                snapshots = AndroidQuickSettingsTileActionSnapshotSource {
+                    AndroidQuickSettingsTileActionSnapshot.from(composition.repository.snapshotAuthority())
+                },
+                activeProfile = selected,
+                mutations = AndroidControlV1PlatformHostMutationOperations(hostMutations::executeFrameworkStart),
+            )
+            AndroidFrameworkAlwaysOnStart(
+                ownerFree = {
+                    composition.repository.snapshotAuthority().ownerFreeForFrameworkAlwaysOn() &&
+                        composition.nativeRuntimeTopology?.observe() is AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner
+                },
+                activeProfile = selected::activeProfile,
+                // Require adopted Core policy evidence for an unattended connection. The normal
+                // Start worker independently checks the current Host/Core admission and compiles anew.
+                prepare = AndroidTunnelArtifactPreparer(core, routingPolicyAuthorityAdopted = { true })::prepare,
+                starter = starter,
+                onSkipped = { auditAndroidAlwaysOnBoot(it.phase) },
+            ).stage(baseline) {
+                isCurrentDurableRecoveryAttempt(attempt) && durableLifecycle.canPublishSuccess() &&
+                    canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked() &&
+                    request.canStage(SystemClock.elapsedRealtime(), ::hasCurrentAndroidAlwaysOnMode).also { current ->
+                        if (!current) auditAndroidAlwaysOnBoot("start_android_wake_unconfirmed")
+                    }
+            }
+        }.onFailure { auditAndroidAlwaysOnBoot("start_stage_unavailable") }.getOrNull()
+    }
+
+    private fun hasCurrentAndroidAlwaysOnMode(): Boolean =
+        canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked() &&
+            isAlwaysOn
+
+    /** A boot binding only checks OS ownership. The validated Start still runs on the owner lane. */
+    private fun requestPostUnlockAlwaysOnRecovery(): AndroidAlwaysOnBootRequestResult =
+        requestAndroidAlwaysOnBootRecovery(
+            eligible = canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked(),
+            currentAndroidGrant = ::hasCurrentAndroidAlwaysOnMode,
+            alreadyRunning = { activeService === this && volatileProcessRuntimeStatus().service.tunActive },
+            requestForeground = {
+                alwaysOnBootWake.request {
+                    startForegroundService(
+                        Intent(this, NetpilotVpnService::class.java)
+                            .setAction(AndroidPlatformNativeServiceIntentContract.ACTION_POST_UNLOCK_RECOVERY),
+                    ) != null
+                }
+            },
+        )
+
+    private fun AndroidPlatformStateAuthority.durableNativeRecoveryObligations(
+        frameworkStartLogicalID: String? = null,
+    ):
         List<AndroidVpnServiceDurableRecoveryNativeObligation> = host.effectHistories.values
         .flatten()
         .filter { effect ->
-            !effect.state.terminal && effect.kind in DURABLE_NATIVE_EFFECT_KINDS
+            !effect.state.terminal && (
+                effect.kind in DURABLE_NATIVE_EFFECT_KINDS ||
+                    frameworkStartLogicalID != null && effect.commandRef.logicalID == frameworkStartLogicalID &&
+                    effect.kind == AndroidHostCommandEffectKind.PrepareStartArtifact
+            )
         }
         .map { effect ->
             AndroidVpnServiceDurableRecoveryNativeObligation(
@@ -3481,6 +3681,7 @@ class NetpilotVpnService : VpnService() {
     private fun refreshDurableRunningNotification(
         capability: AndroidPlatformVpnServiceBoundCapability,
     ) {
+        alwaysOnBootEnrollment.value.running()
         AndroidPlatformVpnServiceAuthorityNotificationRefresher(
             readCurrentLanguageTag = {
                 capability.processComposition.repository
@@ -3950,11 +4151,15 @@ class NetpilotVpnService : VpnService() {
     }
 
     override fun onBind(intent: Intent): IBinder? {
+        if (intent.action == ANDROID_ALWAYS_ON_BOOT_BIND_ACTION) {
+            return AndroidAlwaysOnBootBinder(::requestPostUnlockAlwaysOnRecovery)
+        }
         return super.onBind(intent)
     }
 
     override fun onDestroy() {
         val durableControl = durableAdmission.close()
+        if (alwaysOnBootEnrollment.isInitialized()) alwaysOnBootEnrollment.value.close()
         invalidateDurableRecoverySession()
         retireFrameworkNotificationReplay()
         val reason = "durable VPN service instance destroyed"
@@ -3963,16 +4168,23 @@ class NetpilotVpnService : VpnService() {
         } else {
             scheduleUnadmittedForegroundCleanup(reason)
         }
-        val dispatched = AndroidNetpilotTunnelTransitions.dispatch(
-            name = "service-destroyed",
-            onAcceptedFailure = { terminal ->
+        val destruction = AndroidVpnServiceDestroyCoordinator(
+            releaseExactOwner = {
+                processController.releaseService(this) { owner -> owner.cleanupDestroyedServiceOnActor() }
+            },
+            reportReleaseFailure = { failure ->
+                NetpilotLog.e(TAG, "destroyed Service process-owner release failed", failure)
+                recordEvent("destroyed Service process-owner release failed")
+            },
+        )
+        val dispatched = destruction.dispatch(
+            dispatcher = AndroidNetpilotTunnelTransitions,
+            reportAcceptedFailure = { terminal ->
                 recordEvent(
                     "accepted transition failed service destruction: ${terminal.kind.name}",
                 )
             },
-        ) {
-            processController.releaseService(this) { owner -> owner.cleanupDestroyedServiceOnActor() }
-        }
+        )
         if (!dispatched) {
             NetpilotLog.e(TAG, "transition actor rejected service destruction")
             if (durableControl) {
@@ -4007,6 +4219,8 @@ class NetpilotVpnService : VpnService() {
                 ).stageActiveTunnel()
             },
         )
+        runCatching { AndroidAlwaysOnBootEnrollment.update(this, false) }
+            .onFailure { auditAndroidAlwaysOnBoot("disarm_unavailable") }
         val stopResult = revoke.durableStop.mapCatching { result ->
             check(
                 result is AndroidVpnNotificationStopResult.Staged ||
@@ -4490,6 +4704,37 @@ class NetpilotVpnService : VpnService() {
     private fun notificationOwnerUncertain(
         detail: String,
     ) = AndroidPlatformNotificationPublicationResult.OutcomeUncertain(detail)
+
+    /** A locator for this live foreground owner, never a Stop command capability. */
+    private fun currentNotificationStopTarget(): AndroidVpnNotificationStopTarget? {
+        val capability = instanceComposition.capabilityOrNull() ?: return null
+        val presentation = instanceComposition.presentationFor(capability)
+        if (!presentation.foregroundReady || !durableAdmission.ownerActive ||
+            activeService !== this ||
+            !processController.mayFinalize(this, capability.ownerLease.generation)
+        ) return null
+        return AndroidVpnNotificationStopTarget.active(
+            capability.processComposition.repository.snapshotAuthority(),
+        )
+    }
+
+    /** No new Service, Core work, command or recovery is admitted after a failed Receiver handoff. */
+    internal fun rearmFailedNotificationStop(
+        expectedTarget: AndroidVpnNotificationStopTarget,
+    ): Boolean = AndroidNetpilotTunnelTransitions.dispatch(
+        name = "rearm-failed-notification-stop",
+        onAcceptedFailure = { terminal ->
+            NetpilotLog.w(TAG, "notification Stop rearm did not complete", terminal.asFailure())
+        },
+    ) {
+        if (instanceComposition.capabilityOrNull() == null) return@dispatch
+        durableLifecycle.runIfActive {
+            val result = frameworkHost.rearmFailedNotificationStop(expectedTarget, ::currentNotificationStopTarget)
+            if (result is AndroidVpnNotificationStopRearmResult.Failed) {
+                NetpilotLog.w(TAG, "notification Stop action could not be rearmed", result.failure)
+            }
+        }
+    }
 
     companion object {
         private const val TAG = "NetpilotVpnService"

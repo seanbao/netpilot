@@ -51,6 +51,70 @@ void main() {
     );
   });
 
+  test(
+      'history attribution changes findings while retaining raw watchdog evidence',
+      () {
+    final report = buildDiagnosticReport(DiagnosticReportInput(
+      renderContext: _reportRenderContext(
+          strings: strings,
+          evidenceLevel: DiagnosticExportEvidenceLevel.summary,
+          generatedAt: DateTime(2026, 10, 14)),
+      status: status(),
+      hostDiagnostics: HostDiagnosticsView(
+        platform: AndroidHostDiagnosticsView(
+            mainLooper: const AndroidMainLooperDiagnosticsView(
+          sessionStartedAt: 20000,
+          lastAckAt: 24001,
+          lastLagMs: 1,
+          stallCount: 26,
+          lastStallAt: 10000,
+          lastStallLagMs: 5036,
+        )),
+        ui: const UiHostDiagnosticsView(
+          currentSession: UiSessionDiagnosticsView(
+              sessionId: 'old-session',
+              startedAt: 1000,
+              lastHeartbeatAt: 10000,
+              heartbeatCount: 2,
+              maxForegroundGapMs: 357488,
+              maxEventLoopLagMs: 403223),
+          watchdog: UiWatchdogDiagnosticsView(
+              stallCount: 44,
+              lastStallAt: 9000,
+              lastStallAgeMs: 354212,
+              lastStallSessionId: 'old-session'),
+        ),
+      ),
+      profile: profile(),
+      runtimeConfig: runtimeConfig(),
+      pathProbeResult: null,
+      smartRouting: true,
+      compiledWarnings: const [],
+      compiledRuntimeRules: const [],
+      notificationPermission: null,
+    ));
+    for (final field in [
+      'android_main_watchdog_stall_count=26',
+      'android_main_watchdog_last_stall_at=10000',
+      'android_main_watchdog_last_stall_lag_ms=5036',
+      'android_main_watchdog_session_started_at=20000',
+      'android_main_watchdog_last_lag_ms=1',
+      'flutter_heartbeat_watchdog_stall_count=44',
+      'flutter_heartbeat_watchdog_last_stall_at=9000',
+      'flutter_heartbeat_watchdog_last_stall_age_ms=354212',
+      'flutter_heartbeat_max_foreground_gap_ms=357488',
+      'flutter_heartbeat_max_lag_ms=403223',
+    ]) {
+      expect(report, contains(field));
+    }
+    expect(report, contains('_key=android_main_thread_stall_history'));
+    expect(report, contains('_key=flutter_ui_heartbeat_history'));
+    expect(report, contains('_key=flutter_heartbeat_watchdog_history'));
+    expect(report, isNot(contains('_key=flutter_ui_heartbeat_ok')));
+    expect(report, isNot(contains('_key=android_main_thread_stalled')));
+    expect(report, isNot(contains('old-session')));
+  });
+
   test('normalizes diagnostic values for single-line export fields', () {
     expect(diagnosticValue('  first\nsecond\t third  '), 'first second third');
     expect(
@@ -229,11 +293,11 @@ void main() {
     expect(report, contains('diagnostic_state=running_data_plane_unverified'));
     expect(
       report,
-      contains('diagnostic_finding_4_key=runtime_evidence_incomplete'),
+      contains('diagnostic_finding_5_key=runtime_evidence_incomplete'),
     );
     expect(
       report,
-      contains('diagnostic_finding_4_detail=<redacted-free-text>'),
+      contains('diagnostic_finding_5_detail=<redacted-free-text>'),
     );
     expect(report, isNot(contains('diagnostic_state=ready')));
     expect(report, contains('startup_self_test_outcome=failed'));
@@ -631,6 +695,7 @@ void main() {
           ),
           mainLooper: const AndroidMainLooperDiagnosticsView(
             sessionStartedAt: 1000,
+            lastStallAt: 2000,
             stallCount: 4,
             lastStallLagMs: 5000,
             lastStallStack:

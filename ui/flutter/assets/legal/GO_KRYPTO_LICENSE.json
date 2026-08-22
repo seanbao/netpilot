@@ -1,0 +1,19 @@
+{
+  "schema": "netpilot.exact-go-module-root-license.v1",
+  "component": {
+    "name": "github.com/RyuaNerin/go-krypto",
+    "version": "v1.3.0",
+    "bom-ref": "go:github.com/RyuaNerin/go-krypto@v1.3.0",
+    "purl": "pkg:golang/github.com/RyuaNerin/go-krypto@v1.3.0",
+    "module_sum_kind": "go-directory-checksum-not-file-sha256",
+    "module_sum": "h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg="
+  },
+  "declared_expression": "MIT",
+  "original_license_member": "github.com/RyuaNerin/go-krypto@v1.3.0/LICENSE",
+  "original_text_sha256": "c2d2b9696b1303056e763bf9669bfdb956deb2d30dc5503ae9cdab8ee228e59f",
+  "original_text_size_bytes": 1071,
+  "original_text_utf8": "MIT License\n\nCopyright (c) 2020-2024 RyuaNerin\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+  "scope": "Exact versioned module root LICENSE only. Embedded files, dependencies, corresponding source and legal review remain separate.",
+  "legal_review": "unknown",
+  "rights_or_compatibility_approval": false
+}

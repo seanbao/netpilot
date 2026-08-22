@@ -117,6 +117,13 @@ func rewriteJournalForRecoveryTest(
 	defer store.mu.Unlock()
 	candidate := cloneStateFile(store.state)
 	rewrite(&candidate)
+	// This recovery fixture removes terminal rows through the same expiry-floor
+	// boundary as production GC; it must not fabricate a deletion without it.
+	for id, record := range store.state.MutationJournal {
+		if _, retained := candidate.MutationJournal[id]; !retained && record.CreatedUnixMS > candidate.MutationDedupeFloorUnixMS {
+			candidate.MutationDedupeFloorUnixMS = record.CreatedUnixMS
+		}
+	}
 	if err := saveMutationJournalCandidateLocked(store, candidate); err != nil {
 		t.Fatalf("rewrite mutation journal: %v", err)
 	}
@@ -332,6 +339,9 @@ func TestCoreStateValidationRejectsInvalidStorageBoundaries(t *testing.T) {
 	reference := mustRuntimeHistoryReferenceForTest(t)
 	version := model.StateVersion{Lineage: statePersistenceTestLineage, Generation: 2}
 	state := emptyState()
+	// A schema28 candidate explicitly owns empty, non-executable metadata;
+	// missing metadata itself is covered by the fail-closed load tests.
+	materializeEnhancementGrantState(&state)
 	state.RuntimeHistoryRef = reference
 	for _, mode := range []coreProfileContentValidation{
 		coreProfileContentPersisted,

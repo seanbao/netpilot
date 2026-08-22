@@ -2,7 +2,7 @@ package app.netpilot.android
 
 import java.nio.charset.StandardCharsets
 
-/** The framework decision made after Core has durably materialized a Start artifact. */
+/** How Start proceeds after Core has durably materialized its artifact. */
 internal sealed interface AndroidPlatformStartPermissionRoute {
     val successorEffectID: String
 
@@ -12,6 +12,11 @@ internal sealed interface AndroidPlatformStartPermissionRoute {
     ) : AndroidPlatformStartPermissionRoute
 
     data class AlreadyGranted(
+        override val successorEffectID: String,
+    ) : AndroidPlatformStartPermissionRoute
+
+    /** Let Android establish with its existing permission and owner; no permission request. */
+    data class EstablishOnly(
         override val successorEffectID: String,
     ) : AndroidPlatformStartPermissionRoute
 }
@@ -123,7 +128,8 @@ internal object AndroidPlatformStateAuthorityTransitionPolicy {
         val successorKind = when (permissionRoute) {
             is AndroidPlatformStartPermissionRoute.Request ->
                 AndroidHostCommandEffectKind.RequestVpnPermission
-            is AndroidPlatformStartPermissionRoute.AlreadyGranted ->
+            is AndroidPlatformStartPermissionRoute.AlreadyGranted,
+            is AndroidPlatformStartPermissionRoute.EstablishOnly ->
                 AndroidHostCommandEffectKind.StartNativeTunnel
         }
         val candidate = AndroidHostDurableAggregatePolicy.settleAndEnqueue(
@@ -148,7 +154,8 @@ internal object AndroidPlatformStateAuthorityTransitionPolicy {
         val phase = when (permissionRoute) {
             is AndroidPlatformStartPermissionRoute.Request ->
                 AndroidTunnelSessionPhase.PendingPermission
-            is AndroidPlatformStartPermissionRoute.AlreadyGranted ->
+            is AndroidPlatformStartPermissionRoute.AlreadyGranted,
+            is AndroidPlatformStartPermissionRoute.EstablishOnly ->
                 AndroidTunnelSessionPhase.Active
         }
         val projection = AndroidPlatformTunnelSessionTransitionPolicy.startDesired(
@@ -171,7 +178,8 @@ internal object AndroidPlatformStateAuthorityTransitionPolicy {
                     )
                 },
             )
-            is AndroidPlatformStartPermissionRoute.AlreadyGranted -> emptyList()
+            is AndroidPlatformStartPermissionRoute.AlreadyGranted,
+            is AndroidPlatformStartPermissionRoute.EstablishOnly -> emptyList()
         }
         val next = joinedAuthority(
             current = current,

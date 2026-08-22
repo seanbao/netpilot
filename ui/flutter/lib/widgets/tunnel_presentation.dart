@@ -14,22 +14,44 @@ import 'presentation.dart';
 const tunnelStartSemanticsIdentifier = 'netpilot.start_tunnel';
 const tunnelStopSemanticsIdentifier = 'netpilot.stop_tunnel';
 
+String connectionStatusLabel(
+  AppStrings t,
+  TunnelStatusView status, {
+  bool preparing = false,
+  bool stopInProgress = false,
+  bool statusReadUnconfirmed = false,
+}) {
+  if (statusReadUnconfirmed) return t.connectionStatusUnconfirmed;
+  if (preparing) return t.preparingConnection;
+  if (status.lifecycle.state == TunnelLifecycleStateView.stopping) {
+    return tunnelStopAwaitingReconciliation(status,
+            stopInProgress: stopInProgress)
+        ? t.connectionStopAwaitingConfirmation
+        : t.disconnecting;
+  }
+  if (status.lifecycle.state == TunnelLifecycleStateView.running &&
+      (status.runtime.ingressActive != true ||
+          status.runtime.controlEndpointActive != true)) {
+    return t.connectionNeedsAttention;
+  }
+  return tunnelOutcomeLabel(t, status.lifecycle.state);
+}
+
 String tunnelOutcomeLabel(
   AppStrings t,
-  TunnelLifecycleStateView state, {
-  required bool hasProfile,
-}) =>
+  TunnelLifecycleStateView state,
+) =>
     switch (state) {
-      TunnelLifecycleStateView.stopped =>
-        hasProfile ? t.homeReady : t.connectionStopped,
+      TunnelLifecycleStateView.stopped => t.connectionStopped,
       TunnelLifecycleStateView.awaitingAuthorization => t.waitingPermission,
       TunnelLifecycleStateView.starting => t.connecting,
       TunnelLifecycleStateView.running => t.connectionRunning,
-      TunnelLifecycleStateView.stopping => t.disconnecting,
+      TunnelLifecycleStateView.stopping => t.connectionStopAwaitingConfirmation,
       TunnelLifecycleStateView.failed => t.connectionFailed,
     };
 
 String startTunnelLabel(AppStrings t, TunnelActionState action) {
+  if (action.isPreparingStart) return t.preparingConnection;
   return switch (action.startButtonKind) {
     TunnelStartButtonKind.profileRequired => t.profileRequired,
     TunnelStartButtonKind.retry => t.retry,
@@ -37,7 +59,9 @@ String startTunnelLabel(AppStrings t, TunnelActionState action) {
       action.state == TunnelLifecycleStateView.awaitingAuthorization
           ? t.waitingPermission
           : t.connecting,
-    TunnelStartButtonKind.stopping => t.disconnecting,
+    TunnelStartButtonKind.stopping => action.stopAwaitingConfirmation
+        ? t.connectionStopAwaitingConfirmation
+        : t.disconnecting,
     TunnelStartButtonKind.startVpn => t.connect,
   };
 }
@@ -50,6 +74,7 @@ String secondaryTunnelLabel(AppStrings t, TunnelActionState action) {
   return switch (action.secondaryButtonKind) {
     TunnelSecondaryButtonKind.recheckStatus => t.recheckStatus,
     TunnelSecondaryButtonKind.recoverSession => t.recoverTunnelSession,
+    TunnelSecondaryButtonKind.stopRecovery => t.stopAndRecoverTunnel,
     TunnelSecondaryButtonKind.cancelStart => t.cancelConnection,
     TunnelSecondaryButtonKind.stop => t.disconnect,
   };
@@ -59,6 +84,7 @@ IconData secondaryTunnelIcon(TunnelActionState action) {
   return switch (action.secondaryButtonKind) {
     TunnelSecondaryButtonKind.recheckStatus => Icons.sync_outlined,
     TunnelSecondaryButtonKind.recoverSession => Icons.restore_outlined,
+    TunnelSecondaryButtonKind.stopRecovery => Icons.stop_circle_outlined,
     TunnelSecondaryButtonKind.cancelStart => Icons.cancel_outlined,
     TunnelSecondaryButtonKind.stop => Icons.stop_circle_outlined,
   };
@@ -79,7 +105,9 @@ class TunnelStatusPanel extends StatelessWidget {
     final t = context.t;
     final colors = Theme.of(context).colorScheme;
     final summary = tunnelStatusSummary(status, healthState: healthState);
-    final statusLabel = t.statusLabel(summary.state.wireName);
+    final statusLabel = summary.state == TunnelLifecycleStateView.stopping
+        ? connectionStatusLabel(t, status)
+        : t.statusLabel(summary.state.wireName);
     final statusText = summary.message.isEmpty
         ? statusLabel
         : '$statusLabel: ${t.statusMessage(summary.message)}';

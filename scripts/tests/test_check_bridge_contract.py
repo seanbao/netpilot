@@ -7,6 +7,11 @@ import unittest
 
 from scripts.check_bridge_contract import (
     BridgeContractVerificationError,
+    _validate_target_read_pair,
+    _validate_scoped_cache_request,
+    _validate_scoped_cache_pair,
+    _validate_scoped_f8_source,
+    _validate_scoped_f8_transfer,
     canonical_source_sha256,
     expected_protoc_version,
     update_fixture_fingerprint,
@@ -18,13 +23,277 @@ from scripts.check_bridge_contract import (
     validate_runtime_change_fixture_family,
     validate_runtime_metric_sample_fixture_family,
     validate_runtime_observation_fixture_family,
+    validate_route_plan_schema_sync,
+    verify_bridge_contract,
 )
 
 
 FINGERPRINT = "sha256:" + "a" * 64
 
 
+class RoutePlanSchemaSyncTest(unittest.TestCase):
+    CORE = "internal/routing/route_plan_snapshot.go"
+    ANDROID = "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidHostInternalRuntimeCore.kt"
+    MOCK = "ui/flutter/android/app/src/test/kotlin/app/netpilot/android/AndroidHostInternalRuntimeCoreTest.kt"
+
+    def fixture(self, repository, core="5", android="5", mock="5"):
+        sources = {
+            self.CORE: f"const (\n    RoutePlanSnapshotSchemaVersion uint32 = {core}\n)\n",
+            self.ANDROID: f"    require(response.schemaVersion == {android})\n",
+            self.MOCK: (
+                "    private fun snapshotResponse(request: RequestEnvelope): BuildRoutePlanSnapshotResponse {\n"
+                "        val context = request.execute.buildRoutePlanSnapshot.context\n"
+                "        return BuildRoutePlanSnapshotResponse.newBuilder()\n"
+                '            .setCanonicalSnapshotJson(ByteString.copyFromUtf8("{}"))\n'
+                f"            .setSchemaVersion({mock})\n"
+                "            .build()\n"
+                "    }\n"
+            ),
+        }
+        for relative, source in sources.items():
+            path = repository / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source, encoding="utf-8")
+        return sources
+
+    def test_current_schema_matches_and_unrelated_setter_is_not_the_mock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            sources = self.fixture(repository)
+            validate_route_plan_schema_sync(repository)
+            (repository / self.ANDROID).write_text(
+                sources[self.ANDROID] + '    val note = "response.schemaVersion == 4 at https://example.test/"\n',
+                encoding="utf-8",
+            )
+            (repository / self.MOCK).write_text(
+                sources[self.MOCK] + "    fun unrelatedResponse() = OtherResponse.newBuilder().setSchemaVersion(4).build()\n",
+                encoding="utf-8",
+            )
+            validate_route_plan_schema_sync(repository)
+
+    def test_drift_is_rejected_even_when_android_and_mock_agree(self):
+        for core, android, mock in (("5", "4", "4"), ("5", "5", "4"), ("6", "5", "5")):
+            with self.subTest(core=core, android=android, mock=mock), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                self.fixture(repository, core, android, mock)
+                with self.assertRaises(BridgeContractVerificationError):
+                    validate_route_plan_schema_sync(repository)
+
+    def test_missing_ambiguous_and_union_guards_fail_closed(self):
+        changes = (
+            (self.CORE, ""),
+            (self.CORE, "    RoutePlanSnapshotSchemaVersion uint32 = 5\n" * 2),
+            (self.CORE, "const note = `\n    RoutePlanSnapshotSchemaVersion uint32 = 5\n`\n"),
+            (self.ANDROID, ""),
+            (self.ANDROID, "    require(response.schemaVersion == 5)\n" * 2),
+            (self.ANDROID, "    require(response.schemaVersion == 4 || response.schemaVersion == 5)\n"),
+            (self.ANDROID, "    require(response.schemaVersion in setOf(4, 5))\n"),
+            (self.ANDROID, "    require(response.schemaVersion == 5 || true)\n"),
+            (self.ANDROID, "/*\n    require(response.schemaVersion == 5)\n*/\n"),
+            (self.ANDROID, '    val note = """\n    require(response.schemaVersion == 5)\n    """\n'),
+            (self.ANDROID, '    val note = "require(response.schemaVersion == 5)"\n'),
+            (self.MOCK, ""),
+        )
+        for relative, replacement in changes:
+            with self.subTest(relative=relative, replacement=replacement), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                self.fixture(repository)
+                (repository / relative).write_text(replacement, encoding="utf-8")
+                with self.assertRaises(BridgeContractVerificationError):
+                    validate_route_plan_schema_sync(repository)
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            sources = self.fixture(repository)
+            for replacement in (
+                sources[self.MOCK] * 2,
+                sources[self.MOCK].replace("            .setSchemaVersion(5)\n", ""),
+                sources[self.MOCK].replace("            .setSchemaVersion(5)\n", "            .setSchemaVersion(5)\n" * 2),
+                sources[self.MOCK].replace("    }\n", ""),
+                sources[self.MOCK].replace("            .setSchemaVersion(5)\n", "").replace(
+                    "        return BuildRoutePlanSnapshotResponse.newBuilder()",
+                    '        val note = """\n            .setSchemaVersion(5)\n        """\n'
+                    "        return BuildRoutePlanSnapshotResponse.newBuilder()",
+                ),
+                sources[self.MOCK].replace("            .setSchemaVersion(5)\n", "").replace(
+                    "        return BuildRoutePlanSnapshotResponse.newBuilder()",
+                    '        val note = ".setSchemaVersion(5)"\n'
+                    "        return BuildRoutePlanSnapshotResponse.newBuilder()",
+                ),
+            ):
+                with self.subTest(replacement=replacement):
+                    (repository / self.MOCK).write_text(replacement, encoding="utf-8")
+                    with self.assertRaises(BridgeContractVerificationError):
+                        validate_route_plan_schema_sync(repository)
+
+    def test_nonpositive_or_nonliteral_versions_fail_closed(self):
+        for field in ("core", "android", "mock"):
+            for value in ("0", "-1", "SCHEMA", "5 + 0", "0x5"):
+                with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as directory:
+                    repository = Path(directory)
+                    self.fixture(repository, **{field: value})
+                    with self.assertRaises(BridgeContractVerificationError):
+                        validate_route_plan_schema_sync(repository)
+
+    def test_update_cannot_regenerate_around_schema_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            self.fixture(repository, android="4", mock="4")
+            for update in (False, True):
+                with self.subTest(update=update), self.assertRaisesRegex(
+                    BridgeContractVerificationError, "RoutePlanSnapshot schema sync",
+                ):
+                    verify_bridge_contract(repository, update=update)
+            self.assertFalse((repository / "contracts/netpilot/v1/schema.pb").exists())
+
+
 class BridgeContractCheckTest(unittest.TestCase):
+    def test_scoped_f8_source_is_exact_metadata_not_a_serialized_capability(self):
+        path = Path("scoped-f8-source.json")
+        source = {"configurationRevision": "actual-config", "catalogIdentitySha256": FINGERPRINT,
+                  "recordSha256": FINGERPRINT, "scopeSha256": FINGERPRINT, "ruleSpace": "actual-subrule",
+                  "bindingOrdinal": 7, "ruleFingerprint": "actual-fingerprint", "originalAdapter": "Original",
+                  "networkContextId": "network", "dnsContextId": "dns", "publication": {
+                      "ownerEpoch": "owner", "artifactSha256": FINGERPRINT, "nativeEpoch": str(2**64 - 1),
+                      "ruleRevision": "rules", "proxyRevision": "proxies"}}
+        _validate_scoped_f8_source(source, path)
+        for change in ({"lease": "caller"}, {"bindingOrdinal": -1}, {"scopeSha256": "forged"}, {"publication": {"nativeEpoch": "0"}}):
+            with self.subTest(change=change), self.assertRaises(BridgeContractVerificationError):
+                _validate_scoped_f8_source(source | change, path)
+
+    def test_scoped_f8_optional_current_budget_and_actual_lane_are_not_success(self):
+        path = Path("scoped-f8-projection.json")
+        trial = {"identitySha256": FINGERPRINT, "decisionTrialIdentitySha256": "sha256:" + "b" * 64,
+                 "baselineIdentity": "baseline", "candidateIdentity": "candidate", "issuedAtUnixMs": "100",
+                 "validUntilUnixMs": "60100", "maxNewConnections": 3, "maxConcurrentConnections": 1, "dialTimeoutMs": 1000}
+        adoption = {"attemptId": "actual-attempt", "stage": "adapter_return", "candidateIdentity": "baseline",
+                    "observedAtUnixMs": "101", "selection": {"rankBasis": "target_transfer_preferred",
+                    "actualAttemptLane": "ordered_prebusiness_fallback", "selectedCandidateIdentity": "candidate"}}
+        value = {"state": "trial_issued", "createdAtUnixMs": "100", "validUntilUnixMs": "300100",
+                 "historicalOnly": True, "trial": trial, "adoptions": [adoption],
+                 "current": {"observedAtUnixMs": "102", "permissionCurrent": False}}
+        _validate_scoped_f8_transfer(value, path)
+        zero = json.loads(json.dumps(value))
+        zero["current"]["trial"] = {"identitySha256": FINGERPRINT, "observedAtUnixMs": "102",
+                                    "usedConnections": 3, "activeConnections": 0, "remainingConnections": 0, "retired": False}
+        _validate_scoped_f8_transfer(zero, path)
+        mutations = [
+            lambda v: v.update(historicalOnly=False),
+            lambda v: v.update(comparisonIdentitySha256=0),
+            lambda v: v["adoptions"][0].update(stage="http_completed"),
+            lambda v: v["adoptions"][0].update(downloadBytes="1"),
+            lambda v: v["adoptions"][0]["selection"].update(comparisonIdentitySha256=FINGERPRINT),
+            lambda v: v["adoptions"].append(v["adoptions"][0]),
+            lambda v: v["current"].update(sourceCurrent="true"),
+            lambda v: v["current"]["trial"].update(remainingConnections=3),
+            lambda v: v["current"]["trial"].pop("usedConnections"),
+            lambda v: v.update(nativeAuthenticated=True),
+        ]
+        for i, mutate in enumerate(mutations):
+            bad = json.loads(json.dumps(zero))
+            mutate(bad)
+            with self.subTest(index=i), self.assertRaises(BridgeContractVerificationError):
+                _validate_scoped_f8_transfer(bad, path)
+
+    def test_scoped_cache_requires_explicit_clear_scope_and_frozen_selector(self):
+        path = Path("scoped-cache-test.json")
+        _validate_scoped_cache_request("clearRuntimeEnhancementTargetCache", {"profileId": "profile-1", "expectedCacheRevision": FINGERPRINT, "all": {}}, path)
+        first = {"profileId": "profile-1", "pageSize": 8}
+        target = {"kind": "domain", "value": "example.com", "port": 443, "protocol": "tcp", "family": "any"}
+        cursor = "recpc1_" + "A" * 32
+        for value in ({"first": first}, {"first": first | {"target": target, "pageSize": 2}}, {"pageToken": cursor}):
+            _validate_scoped_cache_request("readRuntimeEnhancementTargetCache", value, path)
+        for operation, value in (
+            ("clearRuntimeEnhancementTargetCache", {"profileId": "profile-1", "expectedCacheRevision": FINGERPRINT}),
+            ("clearRuntimeEnhancementTargetCache", {"profileId": "profile-1", "expectedCacheRevision": FINGERPRINT, "all": {"lease": "caller"}}),
+            ("clearRuntimeEnhancementTargetCache", {"profileId": "profile-1", "expectedCacheRevision": FINGERPRINT, "all": {}, "target": {"kind": "domain", "value": "example.com", "port": 443, "protocol": "tcp", "family": "any"}}),
+            ("readRuntimeEnhancementTargetCache", {"profileId": "profile-1", "limit": 65}),
+            ("readRuntimeEnhancementTargetCache", {"profileId": "profile-1", "limit": 1, "offset": 1}),
+            ("readRuntimeEnhancementTargetCache", {"profileId": "profile-1", "limit": 1, "offset": 1, "expectedCacheRevision": FINGERPRINT}),
+            ("readRuntimeEnhancementTargetCache", {"profileId": "profile-1", "limit": 1, "expectedReadRevision": "bad"}),
+            ("readRuntimeEnhancementTargetCache", {"profileId": "profile-1", "limit": 1, "offset": 1, "expectedCacheRevision": FINGERPRINT, "expectedReadRevision": FINGERPRINT}),
+            ("readRuntimeEnhancementTargetCache", {}),
+            ("readRuntimeEnhancementTargetCache", {"first": None}),
+            ("readRuntimeEnhancementTargetCache", {"first": first, "pageToken": cursor}),
+            ("readRuntimeEnhancementTargetCache", {"first": first | {"pageSize": 9}}),
+            ("readRuntimeEnhancementTargetCache", {"first": first | {"target": target, "pageSize": 3}}),
+            ("readRuntimeEnhancementTargetCache", {"first": first | {"profileId": " profile-1"}}),
+            ("readRuntimeEnhancementTargetCache", {"first": first | {"minimumStateVersion": {"lineage": "bad", "generation": "1"}}}),
+            ("readRuntimeEnhancementTargetCache", {"first": first | {"offset": 1}}),
+            ("readRuntimeEnhancementTargetCache", {"pageToken": "recpc1_" + "A" * 31}),
+            ("readRuntimeEnhancementTargetCache", {"pageToken": "recps1_" + "A" * 32}),
+            ("readRuntimeEnhancementTargetCache", {"pageToken": cursor, "profileId": "profile-1"}),
+            ("restoreRuntimeEnhancementTargetCache", {"profileId": "profile-1", "expectedCacheRevision": FINGERPRINT, "snapshotId": FINGERPRINT, "evidence": []}),
+        ):
+            with self.subTest(operation=operation, value=value), self.assertRaises(BridgeContractVerificationError):
+                _validate_scoped_cache_request(operation, value, path)
+
+    def test_scoped_cache_pair_rejects_authority_and_renewed_restore_reference(self):
+        folder = Path(__file__).resolve().parents[2] / "contracts/netpilot/v1/testdata"
+        operation = "readRuntimeEnhancementTargetCache"
+        base = folder / "read_runtime_enhancement_target_cache"
+        request = json.loads((base / "minimal.request.json").read_text())
+        response = json.loads((base / "minimal.response.json").read_text())
+        _validate_scoped_cache_pair(operation, request, response, base, base)
+        for change in ({"current": True}, {"lease": "serialized"}, {"nextOffset": 1}, {"cacheRevision": "malformed"}, {"readRevision": "malformed"}, {"snapshotId": "sha256:" + "b" * 64}, {"snapshotUnixMs": str(int(response["completedUnixMs"]) + 1)}, {"complete": False}, {"nextPageToken": "recpc1_" + "A" * 32}, {"offset": 1}, {"selectedTarget": {"kind": "domain", "value": "example.com", "port": 443, "protocol": "tcp", "family": "any"}}, {"savedTargets": [{"kind": "domain", "value": "example.com", "port": 443, "protocol": "tcp", "family": "any"}]}):
+            with self.subTest(change=change), self.assertRaises(BridgeContractVerificationError):
+                changed = json.loads(json.dumps(response))
+                changed["execute"][operation].update(change)
+                _validate_scoped_cache_pair(operation, request, changed, base, base)
+        operation = "restoreRuntimeEnhancementTargetCache"
+        base = folder / "restore_runtime_enhancement_target_cache"
+        request = json.loads((base / "minimal.request.json").read_text())
+        response = json.loads((base / "minimal.response.json").read_text())
+        _validate_scoped_cache_pair(operation, request, response, base, base)
+        response["execute"][operation]["result"]["snapshotId"] = "sha256:" + "c" * 64
+        with self.assertRaises(BridgeContractVerificationError):
+            _validate_scoped_cache_pair(operation, request, response, base, base)
+
+    def test_scoped_cache_row_deadlines_bind_snapshot_not_continuation_completion(self):
+        # Detached JSON contract negative, not a produced Native/permission fact.
+        base = Path(__file__).resolve().parents[2] / "contracts/netpilot/v1/testdata/read_runtime_enhancement_target_cache"
+        operation = "readRuntimeEnhancementTargetCache"
+        request = json.loads((base / "minimal.request.json").read_text())
+        request["execute"][operation] = {"pageToken": "recpc1_" + "A" * 32}
+        response = json.loads((base / "minimal.response.json").read_text())
+        response["completedUnixMs"] = "10200"
+        row = {"id": FINGERPRINT, "recordId": "egr1:" + "a" * 32,
+               "target": {"kind": "domain", "value": "example.com", "port": 443, "protocol": "tcp", "family": "any"},
+               "observedAtUnixMs": "9000", "validUntilUnixMs": "10100",
+               "source": {"configurationRevision": "config", "catalogIdentitySha256": FINGERPRINT,
+                          "recordSha256": FINGERPRINT, "scopeSha256": FINGERPRINT, "ruleSpace": "main",
+                          "ruleFingerprint": "fingerprint", "originalAdapter": "Original", "networkContextId": "network", "dnsContextId": "dns",
+                          "publication": {"ownerEpoch": "owner", "artifactSha256": FINGERPRINT, "nativeEpoch": str(2**64 - 1), "ruleRevision": "rules", "proxyRevision": "proxies"}},
+               "paths": [{"identityKind": "scoped_branch", "candidateIdentity": "candidate", "level": "dial",
+                          "path": {"type": "node", "name": "node", "graphGeneration": str(2**64 - 1)},
+                          "retainedEventCount": 1, "summary": {"state": "unconfirmed", "unknownCount": 1}}]}
+        page = response["execute"][operation]
+        page.update(snapshotUnixMs="10000", offset=1, nextOffset=2, totalEntries=2, entries=[row])
+        # The row was valid at capture but expired before continuation completed.
+        _validate_scoped_cache_pair(operation, request, response, base, base)
+        for change in ({"observedAtUnixMs": "10001"}, {"validUntilUnixMs": "10000"}):
+            bad = json.loads(json.dumps(response))
+            bad["execute"][operation]["entries"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(BridgeContractVerificationError):
+                _validate_scoped_cache_pair(operation, request, bad, base, base)
+
+    def test_target_recent_result_rejects_unqualified_or_expired_claims(self):
+        folder = Path(__file__).resolve().parents[2] / "contracts/netpilot/v1/testdata/read_runtime_target_evidence"
+        request = json.loads((folder / "list.request.json").read_text())["execute"]["readRuntimeTargetEvidence"]
+        original = json.loads((folder / "list.response.json").read_text())["execute"]["readRuntimeTargetEvidence"]
+        _validate_target_read_pair(request, original, folder)
+        for change in (
+            {"level": "application", "source": "passive", "verificationId": "task:1"},
+            {"validUntilUnixMs": original["snapshotUnixMs"]},
+            {"observedAtUnixMs": str(int(original["snapshotUnixMs"])+1)},
+            {"sameTimeCount": 0}, {"sameTimeCount": 2},
+            {"outcome": "failure"}, {"failureCode": "not_a_failure"},
+            {"path": {"type": "direct", "name": "wrong", "graphGeneration": "14"}},
+        ):
+            with self.subTest(change=change), self.assertRaises(BridgeContractVerificationError):
+                response = json.loads(json.dumps(original))
+                response["items"][0]["target"]["recentResult"].update(change)
+                _validate_target_read_pair(request, response, folder)
+
     def test_source_fingerprint_depends_on_stable_relative_paths_and_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             contracts = Path(directory)

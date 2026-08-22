@@ -7,6 +7,11 @@ import argparse
 import re
 from pathlib import Path
 
+from assert_architecture_boundaries import (
+    _named_brace_scope, source_contains_tokens, source_call_scopes,
+    source_code_tokens, source_named_argument_tokens,
+)
+
 
 TEST_RELATIVE = Path(
     "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/"
@@ -78,9 +83,9 @@ SEMANTICS_IDENTIFIERS = (
     "netpilot.import_preview.cancel",
     "netpilot.import_preview.confirm",
     "netpilot.nav.home",
-    "netpilot.nav.advanced",
-    "netpilot.advanced.profiles",
-    "netpilot.advanced.diagnostics",
+    "netpilot.nav.profiles",
+    "netpilot.nav.activity",
+    "netpilot.activity.diagnostics",
     "netpilot.config.preview_profile_artifact",
     "netpilot.config.profile_artifact_preview",
     "netpilot.config.scroll",
@@ -133,6 +138,11 @@ UUID_HEX_TEXT_LENGTH = 32
 def require(source: str, needle: str, label: str) -> None:
     if needle not in source:
         raise ValueError(f"{label} is missing required source token: {needle}")
+
+
+def require_code(source: str, fragment: str, label: str) -> None:
+    if not source_contains_tokens(source, fragment):
+        raise ValueError(f"{label} is missing required code structure: {fragment}")
 
 
 def forbid(source: str, needle: str, label: str) -> None:
@@ -256,7 +266,7 @@ def validate(repo_root: Path) -> list[str]:
         "identifier: diagnosticsCurrentConnectionSemanticsIdentifier",
         "showExportAction: false",
     ):
-        require(diagnostics_page, token, "DiagnosticsPage exact scroll owner")
+        require_code(diagnostics_page, token, "DiagnosticsPage exact scroll owner")
     diagnostics_page_body = method_body(
         diagnostics_page,
         "class DiagnosticsPage extends StatelessWidget",
@@ -290,35 +300,86 @@ def validate(repo_root: Path) -> list[str]:
         "identifier: filterResultsSemanticsIdentifier",
         "label: filterResultsHostLabel",
         "runtimeObservationsFilterSummarySemanticsIdentifier,",
-        "identifier: _runtimeObservationSemanticsIdentifier(observation)",
+        "const runtimeObservationDetailsSemanticsIdentifier =",
+        "'netpilot.diagnostics.runtime_observation_details'",
         "container: true",
         "explicitChildNodes: true",
         "child: Column(",
     ):
-        require(
+        require_code(
             runtime_observations_panel,
             token,
             "RuntimeObservationsPanel exact filter semantics",
         )
-    runtime_observation_tile = method_body(
-        runtime_observations_panel,
-        "class _RuntimeObservationTile extends StatelessWidget",
-        "String _runtimeObservationElementIdentity(",
+    boundary = "RuntimeObservation exact Android accessibility title boundary"
+    widget = _named_brace_scope(
+        runtime_observations_panel, r"\bclass\s+_RuntimeObservationTile\s+extends\s+StatefulWidget\b",
     )
+    runtime_observation_tile = _named_brace_scope(
+        runtime_observations_panel, r"\bclass\s+_RuntimeObservationTileState\s+extends\s+State\s*<\s*_RuntimeObservationTile\s*>",
+    )
+    if widget is None or runtime_observation_tile is None:
+        raise ValueError(f"{boundary} stateful disclosure is missing")
+    require_code(widget, "State<_RuntimeObservationTile> createState() => _RuntimeObservationTileState();", boundary)
+    for token in (
+        "bool _expanded = false;",
+        "void _toggle() => setState(() => _expanded = !_expanded);",
+        "final observation = widget.observation;",
+        "final identifier = _runtimeObservationSemanticsIdentifier(observation);",
+        "final detailsIdentifier = identifier.replaceFirst(runtimeObservationResultSemanticsIdentifier, runtimeObservationDetailsSemanticsIdentifier,);",
+        "final summarySemantics = [ '$stateAndProtocol · ${t.uploadTraffic} $upload · ' '${t.downloadTraffic} $download', if (observation.outbound.isNotEmpty) '${t.outbound}: ${observation.outbound}', ].join('\\n');",
+    ):
+        require_code(runtime_observation_tile, token, boundary)
+    semantics = source_call_scopes(runtime_observation_tile, "Semantics")
+    headers = [scope for scope in semantics if source_named_argument_tokens(scope).get("identifier") == source_code_tokens("identifier")]
+    details = [scope for scope in semantics if source_named_argument_tokens(scope).get("identifier") == source_code_tokens("detailsIdentifier")]
+    if len(headers) != 1 or len(details) != 1:
+        raise ValueError(f"{boundary} requires one stable header and independent details")
+    header, detail = headers[0], details[0]
+    for scope, expected in (
+        (header, {"identifier": "identifier", "container": "true", "button": "true", "expanded": "_expanded", "onTap": "_toggle",
+                  "label": "[title, summarySemantics, if (observation.suspect) t.suspectConnections,].join('\\n')",
+                  "onTapHint": "_expanded ? localizations.expansionTileExpandedTapHint : localizations.expansionTileCollapsedTapHint"}),
+        (detail, {"identifier": "detailsIdentifier", "container": "true", "explicitChildNodes": "true"}),
+    ):
+        arguments = source_named_argument_tokens(scope)
+        if arguments.get("excludeSemantics") not in (None, source_code_tokens("false")):
+            raise ValueError(f"{boundary} cannot hide accessible header/details")
+        for name, value in expected.items():
+            if arguments.get(name) != source_code_tokens(value):
+                raise ValueError(f"{boundary} direct argument is missing: {name}")
+    excludes = source_call_scopes(header, "ExcludeSemantics")
+    list_tiles = source_call_scopes(header, "ListTile")
+    if len(excludes) != 1 or len(list_tiles) != 1:
+        raise ValueError(f"{boundary} must exclude only duplicate visual header semantics")
+    if (source_named_argument_tokens(header).get("child") != source_code_tokens(f"ExcludeSemantics({excludes[0]})") or
+            source_named_argument_tokens(excludes[0]).get("child") != source_code_tokens(f"ListTile({list_tiles[0]})") or
+            source_named_argument_tokens(excludes[0]).get("excluding") not in (None, source_code_tokens("true")) or
+            source_named_argument_tokens(list_tiles[0]).get("onTap") != source_code_tokens("_toggle")):
+        raise ValueError(f"{boundary} visual and accessible header must share the same toggle")
+    for hidden in ("ExcludeSemantics", "BlockSemantics", "Offstage", "Visibility", "Opacity"):
+        if source_call_scopes(detail, hidden):
+            raise ValueError(f"{boundary} expanded details cannot be hidden by {hidden}")
+    columns = source_call_scopes(runtime_observation_tile, "Column")
+    children = source_code_tokens(f"[Semantics({header}), if (_expanded) Semantics({detail}),]")
+    if not any(source_named_argument_tokens(scope).get("children") == children and
+               source_contains_tokens(runtime_observation_tile, f"return Column({scope});") for scope in columns):
+        raise ValueError(f"{boundary} header and conditional expanded details must be independent row children")
+    buttons = source_call_scopes(detail, "OutlinedButton.icon")
+    if len(buttons) != 1 or source_named_argument_tokens(buttons[0]).get("onPressed") != source_code_tokens("() => widget.onReviewAndAddRule(ruleDraft)"):
+        raise ValueError(f"{boundary} rule action must only open the original review callback")
     require(
         runtime_observations_panel,
         "import 'runtime_observation_panel_model.dart';",
         "RuntimeObservation resolved route model connection",
     )
     for token in (
-        "identifier: _runtimeObservationSemanticsIdentifier(observation)",
+        "identifier: identifier",
         "container: true",
-        "excludeSemantics: true",
-        "super.key,",
-        "label: ([title, ...details]).join('\\n')",
+        "expanded: _expanded",
         "child: ListTile(",
-        "title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)",
-        "subtitle: Text(details.join(' · '))",
+        "title: Text(title",
+        "SelectableText(details.join('\\n'))",
         "final title = observation.host.isNotEmpty\n"
         "        ? observation.host\n"
         "        : observation.destination.isNotEmpty\n"
@@ -333,14 +394,13 @@ def validate(repo_root: Path) -> list[str]:
         "if (resolvedPathHops.isNotEmpty)",
         "${t.connectionChain}: ${resolvedPathHops.join(' → ')}",
         "if (ruleDraft != null)",
-        "alignment: Alignment.centerRight",
     ):
-        require(
+        (require if token.startswith("${") else require_code)(
             runtime_observation_tile,
             token,
             "RuntimeObservation exact Android accessibility title boundary",
         )
-    # The journey extracts exact hosts from the shared title/details Semantics; it does not
+    # The journey extracts exact hosts from the owned summary header; it does not
     # derive a host from Mihomo's raw chain. Keep the UI's group-to-node route projection
     # connected to the same details rather than requiring the obsolete raw node-to-group text.
     resolved_path_hops = method_body(

@@ -1,0 +1,345 @@
+package tunnel
+
+import (
+	"context"
+	"sync/atomic"
+
+	"github.com/metacubex/mihomo/common/ruleauthority"
+	C "github.com/metacubex/mihomo/constant"
+)
+
+type RouteScopedNativeChainGeneration struct {
+	ObjectIdentity, ChildIdentity string
+	Generation                    uint64
+}
+
+type RouteScopedNativeChainMetadata struct {
+	AdapterChain []string
+	Generations  []RouteScopedNativeChainGeneration
+}
+
+type RouteScopedCandidateFact struct {
+	Identity, Direction string
+	Original            bool
+	SemanticSHA256      string
+}
+
+// A companion observation handle confers no dial permission. It is attached
+// to an already admitted synchronous selection and kept by the real actor.
+type RouteScopedObservationCustody interface{ NativeCurrent() bool }
+
+func (s *RouteScopedSelection) BindObservationCustody(c RouteScopedObservationCustody) bool {
+	return s.BindObservationCustodyWithContext(nil, c)
+}
+
+func (s *RouteScopedSelection) BindObservationCustodyWithContext(ctx context.Context, c RouteScopedObservationCustody) bool {
+	if s == nil || s.actor == nil || s.occurrence == nil || !s.occurrence.active.Load() || s.consumed.Load() ||
+		s.actor.observationCustody != nil || c == nil {
+		return false
+	}
+	current := false
+	if scopedBoundedSourceCheck(ctx) {
+		if owner, ok := c.(interface {
+			NativeCurrentWithContextFor(context.Context, interface{ NativeCurrent() bool }) bool
+		}); ok {
+			current = ctx.Err() == nil && owner.NativeCurrentWithContextFor(ctx, c) && ctx.Err() == nil
+		} else {
+			current = c.NativeCurrent()
+		}
+	} else {
+		current = c.NativeCurrent()
+	}
+	if !current {
+		return false
+	}
+	s.actor.observationCustody = c
+	return true
+}
+
+func (s *RouteScopedSelection) ObservationCustody() RouteScopedObservationCustody {
+	if s == nil || s.actor == nil {
+		return nil
+	}
+	return s.actor.observationCustody
+}
+
+func BindRouteScopedCandidateSet(ctx context.Context, selections []*RouteScopedSelection) bool {
+	if ctx == nil || ctx.Err() != nil || len(selections) == 0 || len(selections) > 8 {
+		return false
+	}
+	first := selections[0]
+	if first == nil || first.occurrence == nil || !first.occurrence.active.Load() {
+		return false
+	}
+	facts := make([]RouteScopedCandidateFact, 0, len(selections))
+	for _, s := range selections {
+		if s == nil || s.actor == nil || s.occurrence != first.occurrence || s.consumed.Load() || !s.actor.allocationCurrent(ctx, s.occurrence.metadata) {
+			return false
+		}
+		facts = append(facts, RouteScopedCandidateFact{Identity: s.CandidateIdentity(), Direction: s.Direction(), Original: s.Original(), SemanticSHA256: s.CandidateSemanticSHA256()})
+	}
+	for _, s := range selections {
+		s.actor.candidateFacts = append([]RouteScopedCandidateFact(nil), facts...)
+	}
+	return true
+}
+
+type routeScopedChainEdge struct {
+	group, original, child C.Proxy
+	generation             uint64
+	objectIdentity         string
+	childIdentity          string
+}
+
+// This custody is minted only from retained native objects and an actual
+// cached selection. A name, object ordinal, or serialized receipt cannot make
+// it executable. The generation retains transitions even if A returns after B.
+type RouteScopedNativeChainCustody struct {
+	capture *RouteNativeInspection
+	branch  []C.Proxy
+	edges   []routeScopedChainEdge
+	binding *RouteNativeExecutionBinding
+	retired atomic.Bool
+}
+
+func (*RouteScopedNativeChainCustody) MarshalJSON() ([]byte, error) {
+	return nil, errRouteNativeBindingJSON
+}
+
+func (c *RouteScopedNativeChainCustody) Metadata() RouteScopedNativeChainMetadata {
+	if c == nil {
+		return RouteScopedNativeChainMetadata{}
+	}
+	m := RouteScopedNativeChainMetadata{}
+	for i := len(c.branch) - 1; i >= 0; i-- {
+		m.AdapterChain = append(m.AdapterChain, c.branch[i].Name())
+	}
+	for _, edge := range c.edges {
+		m.Generations = append(m.Generations, RouteScopedNativeChainGeneration{edge.objectIdentity, edge.childIdentity, edge.generation})
+	}
+	return m
+}
+
+// Pure native-only try-read: Core calls this while holding its store lock.
+// In particular this never invokes a permit, refreshes a choice or writes any
+// clock/generation/retirement state. Unknown is simply unavailable.
+func (c *RouteScopedNativeChainCustody) NativeCurrent() bool {
+	current, _ := c.check(context.Background(), false)
+	return current
+}
+
+// NativeCurrentContext is the same non-refreshing native-only try-read, with
+// the caller's existing bounded observation context. It creates no authority
+// and never retries or renews an expired source.
+func (c *RouteScopedNativeChainCustody) NativeCurrentContext(ctx context.Context) bool {
+	current, _ := c.check(ctx, false)
+	return current
+}
+
+// A sealed transition remains an actual historical native fact after a later
+// selection. Validate original source and monotonic real object generations;
+// do not ask the changed original allocation to become Current again.
+func (c *RouteScopedNativeChainCustody) TransitionFrom(old *RouteScopedNativeChainCustody) bool {
+	if c == nil || old == nil || c.capture == nil || old.capture == nil || old.capture.source != c.capture.source || !ruleauthority.IsCurrent(c.capture.source) {
+		return false
+	}
+	// Validate configuration/provider/strong-reference source custody only.
+	// These established resolvers do not check or revive old choice validity.
+	for _, chain := range []*RouteScopedNativeChainCustody{old, c} {
+		if chain.binding == nil || !scopedSmallBinding(chain.binding) {
+			return false
+		}
+		if _, err := chain.binding.resolveEstablished(context.Background()); err != nil {
+			return false
+		}
+	}
+	advanced := false
+	for _, previous := range old.edges {
+		for _, observed := range c.edges {
+			if observed.group != previous.group {
+				continue
+			}
+			if observed.generation < previous.generation || observed.generation == previous.generation && observed.child != previous.child {
+				return false
+			}
+			reader, ok := observed.group.Adapter().(interface {
+				ReadNativeAutoChoice(context.Context) (C.Proxy, uint64, bool)
+			})
+			if !ok {
+				return false
+			}
+			_, generation, known := reader.ReadNativeAutoChoice(context.Background())
+			if !known || generation < observed.generation {
+				return false
+			}
+			advanced = advanced || observed.generation > previous.generation
+		}
+	}
+	return advanced
+}
+
+func (c *RouteScopedNativeChainCustody) check(ctx context.Context, refresh bool) (current, changed bool) {
+	if c == nil || c.capture == nil || c.retired.Load() || ctx == nil || ctx.Err() != nil {
+		return false, false
+	}
+	if !ruleauthority.IsCurrent(c.capture.source) {
+		return false, true
+	}
+	if !refresh && c.binding != nil {
+		if !scopedSmallBinding(c.binding) {
+			return false, true
+		}
+		if _, err := c.binding.resolveEstablished(ctx); err != nil {
+			return false, false
+		}
+	}
+	for _, edge := range c.edges {
+		reader, ok := edge.group.Adapter().(interface {
+			ReadNativeAutoChoice(context.Context) (C.Proxy, uint64, bool)
+			TryNativeAutoChoice(context.Context) (C.Proxy, uint64, error)
+		})
+		if !ok {
+			return false, true
+		}
+		var child C.Proxy
+		var generation uint64
+		if refresh {
+			var err error
+			child, generation, err = reader.TryNativeAutoChoice(ctx)
+			if err != nil {
+				return false, false
+			}
+		} else {
+			var known bool
+			child, generation, known = reader.ReadNativeAutoChoice(ctx)
+			if !known {
+				return false, false
+			}
+		}
+		if child != edge.original || generation != edge.generation || generation == 0 {
+			return false, true
+		}
+	}
+	return ctx.Err() == nil && ruleauthority.IsCurrent(c.capture.source), false
+}
+
+func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, first string) ([]string, *RouteScopedNativeChainCustody, error) {
+	v := routeNativeBranchValidator{capture: c}
+	path, seen := []string{}, map[string]bool{}
+	chain := &RouteScopedNativeChainCustody{capture: c}
+	id := root
+	for depth := 0; depth < MaxRouteScopedBranchNodes; depth++ {
+		index, err := v.index(id)
+		if err != nil || seen[id] || ctx == nil || ctx.Err() != nil {
+			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		seen[id] = true
+		row, proxy := c.objects[index], c.retained[index]
+		if !row.Complete || row.DialerObjectID != "" || row.DialerProxy != "" {
+			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		chain.branch = append(chain.branch, proxy)
+		if !row.IsGroup {
+			return path, chain, nil
+		}
+		if !scopedSmallGroup(proxy) {
+			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		reader, ok := proxy.Adapter().(interface {
+			TryNativeAutoChoice(context.Context) (C.Proxy, uint64, error)
+		})
+		if !ok {
+			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		original, generation, err := reader.TryNativeAutoChoice(ctx)
+		if err != nil || original == nil || generation == 0 {
+			return nil, nil, ErrRouteAuthorityUnknown
+		}
+		next := ""
+		for _, memberID := range row.EffectiveMembers {
+			memberIndex, err := v.index(memberID)
+			if err == nil && c.retained[memberIndex] == original {
+				next = memberID
+				break
+			}
+		}
+		if next == "" {
+			return nil, nil, ErrRouteAuthorityChanged
+		}
+		if depth == 0 && first != "" {
+			next = first
+		}
+		childIndex, err := v.index(next)
+		if err != nil {
+			return nil, nil, err
+		}
+		found := false
+		for _, memberID := range row.EffectiveMembers {
+			found = found || next == memberID
+		}
+		if !found {
+			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		chain.edges = append(chain.edges, routeScopedChainEdge{group: proxy, original: original, child: c.retained[childIndex], generation: generation,
+			objectIdentity: row.RuntimeIdentity, childIdentity: c.objects[childIndex].RuntimeIdentity})
+		path = append(path, next)
+		id = next
+	}
+	return nil, nil, ErrRouteAuthorityCapacity
+}
+
+func (s *RouteScopedSelection) NativeChain() *RouteScopedNativeChainCustody {
+	if s == nil || s.actor == nil || s.actor.execution == nil {
+		return nil
+	}
+	return s.actor.execution.chain
+}
+
+func (s *RouteScopedSelection) CandidateIdentity() string {
+	if s == nil || s.actor == nil {
+		return ""
+	}
+	return s.actor.execution.candidateIdentity
+}
+
+func (s *RouteScopedSelection) CandidateSemanticSHA256() string {
+	if s == nil || s.actor == nil || s.actor.execution == nil {
+		return ""
+	}
+	return s.actor.execution.candidateSemanticSHA256
+}
+
+func (s *RouteScopedSelection) Direction() string {
+	if s == nil || s.actor == nil {
+		return ""
+	}
+	return s.actor.execution.direction
+}
+
+func (s *RouteScopedSelection) Original() bool {
+	return s != nil && s.actor != nil && s.actor.execution.original
+}
+
+func (e *RouteScopedExecution) Direction() string         { return e.direction }
+func (e *RouteScopedExecution) CandidateIdentity() string { return e.candidateIdentity }
+
+func (e *RouteScopedExecution) CandidateSemanticSHA256() string {
+	if e == nil {
+		return ""
+	}
+	return e.candidateSemanticSHA256
+}
+func (e *RouteScopedExecution) Original() bool { return e.original }
+
+func (e *RouteScopedExecution) LeafIdentity() string {
+	if e == nil || e.chain == nil || len(e.chain.branch) == 0 {
+		return ""
+	}
+	leaf := e.chain.branch[len(e.chain.branch)-1]
+	for i, retained := range e.capture.retained {
+		if retained == leaf {
+			return e.capture.objects[i].RuntimeIdentity
+		}
+	}
+	return ""
+}

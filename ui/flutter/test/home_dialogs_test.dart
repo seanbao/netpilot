@@ -7,6 +7,27 @@ import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/profile/profile_save_impact.dart';
 
 void main() {
+  testWidgets('retained session Stop confirmation does not claim corruption',
+      (tester) async {
+    bool? decision;
+    await tester.pumpWidget(_wrap(Builder(
+      builder: (context) => FilledButton(
+        onPressed: () async {
+          decision = await HomeDialogs(context).confirmStopTunnelRecovery();
+        },
+        child: const Text('处理待清理会话'),
+      ),
+    )));
+    await tester.tap(find.text('处理待清理会话'));
+    await tester.pumpAndSettle();
+    expect(find.text('停止并恢复'), findsNWidgets(2));
+    expect(find.textContaining('不会自动重新连接'), findsOneWidget);
+    expect(find.textContaining('已损坏'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '停止并恢复'));
+    await tester.pumpAndSettle();
+    expect(decision, isTrue);
+  });
+
   testWidgets('diagnostic export dialog returns summary full and cancel',
       (tester) async {
     final choices = <DiagnosticExportEvidenceLevel?>[];

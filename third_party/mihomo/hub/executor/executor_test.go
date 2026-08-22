@@ -399,6 +399,9 @@ func (p *countingProxy) DialContext(ctx context.Context, metadata *C.Metadata) (
 }
 
 func TestInitializeProvidersBootstrapsEmptyRuleCacheThroughCandidateProxy(t *testing.T) {
+	if !isolatedCandidateHTTPProcess(t) {
+		return
+	}
 	homeDir := t.TempDir()
 	previousHomeDir := C.Path.HomeDir()
 	C.SetHomeDir(homeDir)
@@ -476,7 +479,19 @@ rules:
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("rule provider requests = %d, want 1", got)
 	}
+	// A real successful private bootstrap has not yet published its resource
+	// cache. Keep the actual candidate-proxy/download assertions above, then
+	// prove that the same configuration's formal Apply commits that cache.
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("unpublished candidate bootstrap changed shared cache: %v", err)
+	}
+	if err := ApplyConfig(cfg, false); err != nil {
+		t.Fatalf("formal candidate Apply: %v", err)
+	}
 	if _, err := os.Stat(cachePath); err != nil {
-		t.Fatalf("provider cache was not written: %v", err)
+		t.Fatalf("formally published provider cache was not written: %v", err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("formal publication redownloaded accepted bootstrap body: %d", got)
 	}
 }

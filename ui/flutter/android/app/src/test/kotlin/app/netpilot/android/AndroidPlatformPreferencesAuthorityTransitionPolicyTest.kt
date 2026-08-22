@@ -124,6 +124,56 @@ class AndroidPlatformPreferencesAuthorityTransitionPolicyTest {
     }
 
     @Test
+    fun `profile guide patch is preserved by omitted preference updates and cleared explicitly`() {
+        val current = absentAuthority(preferences().copy(quickSettingsHintAcknowledged = true))
+        val checkpoint = "a9b8c7d6".repeat(8)
+
+        fun update(
+            authority: AndroidPlatformStateAuthority,
+            nonce: String,
+            languageTag: String,
+            introduction: String? = null,
+        ): AndroidPlatformStateAuthority {
+            val before = requireNotNull(authority.preferences)
+            val command = command(AndroidHostCommandOperation.UpdateUiPreferences, null, nonce)
+            return policy.updateUiPreferences(
+                current = authority,
+                command = command,
+                expectedHostStateVersion = authority.host.version,
+                expectedPreferencesGeneration = before.generation,
+                newLanguageTag = languageTag,
+                smartRouting = before.smartRouting,
+                profileIntroductionSha256 = introduction,
+                publishEffectID = effectID(command),
+                nowUnixMs = NOW + before.generation,
+            ).commit().transaction.authority
+        }
+
+        val registered = update(current, "1", "zh-CN", checkpoint)
+        val changedLanguage = update(registered, "2", "en-US")
+        assertEquals(
+            AndroidPlatformPreferences("en-US", false, 5, true, checkpoint),
+            changedLanguage.preferences,
+        )
+        val cleared = update(changedLanguage, "3", "en-US", "")
+        assertEquals(AndroidPlatformPreferences("en-US", false, 6, true), cleared.preferences)
+
+        val original = command(AndroidHostCommandOperation.UpdateUiPreferences, null, nonce = "1")
+        val replay = policy.updateUiPreferences(
+            current = cleared,
+            command = original,
+            expectedHostStateVersion = current.host.version,
+            expectedPreferencesGeneration = 3,
+            newLanguageTag = "zh-CN",
+            smartRouting = false,
+            profileIntroductionSha256 = checkpoint,
+            publishEffectID = effectID(original),
+            nowUnixMs = NOW + 12,
+        )
+        assertSame(cleared, (replay as AndroidPlatformStateAuthorityTransition.Replay).authority)
+    }
+
+    @Test
     fun `preference mutation rejects stale Host preference and complete-value fences`() {
         val current = absentAuthority(preferences())
         val staleHostCommand = command(
@@ -182,7 +232,8 @@ class AndroidPlatformPreferencesAuthorityTransitionPolicyTest {
 
     @Test
     fun `ApplyTunnelPreferences without reload supports absent and stopped exact baselines`() {
-        val absent = absentAuthority(preferences())
+        val checkpoint = "d".repeat(64)
+        val absent = absentAuthority(preferences().copy(profileIntroductionSha256 = checkpoint))
         val absentCommand = command(
             AndroidHostCommandOperation.ApplyTunnelPreferences,
             target = null,
@@ -199,7 +250,10 @@ class AndroidPlatformPreferencesAuthorityTransitionPolicyTest {
         ).commit()
         val absentNext = absentCommit.transaction.authority
 
-        assertEquals(AndroidPlatformPreferences("zh-CN", true, 4), absentNext.preferences)
+        assertEquals(
+            AndroidPlatformPreferences("zh-CN", true, 4, profileIntroductionSha256 = checkpoint),
+            absentNext.preferences,
+        )
         assertNull(absentNext.tunnelSession)
         assertEquals(AndroidTunnelArtifactLifecyclePhase.Empty, absentNext.host.artifactLifecycle.phase)
 

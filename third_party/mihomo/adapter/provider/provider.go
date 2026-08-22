@@ -11,6 +11,8 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/common/convert"
+	"github.com/metacubex/mihomo/common/dnspublication"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/component/age"
@@ -18,10 +20,8 @@ import (
 	"github.com/metacubex/mihomo/component/resource"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/tunnel/statistic"
 
 	"github.com/dlclark/regexp2"
-	"github.com/metacubex/http"
 )
 
 const (
@@ -44,12 +44,18 @@ type providerForApi struct {
 }
 
 type baseProvider struct {
+	publication ruleauthority.ProviderOwner
 	mutex       sync.RWMutex
 	name        string
 	proxies     []C.Proxy
 	healthCheck *HealthCheck
 	version     uint32
 }
+
+// AuthorityTracked covers live membership publication, not health results.
+func (bp *baseProvider) AuthorityTracked() bool { return true }
+
+func (bp *baseProvider) RouteAuthorityOwner() *ruleauthority.ProviderOwner { return &bp.publication }
 
 func (bp *baseProvider) Name() string {
 	return bp.name
@@ -62,11 +68,13 @@ func (bp *baseProvider) Version() uint32 {
 }
 
 func (bp *baseProvider) Initial() error {
-	if bp.healthCheck.auto() {
+	if bp.publication.Published(ruleauthority.Proxies) && bp.healthCheck.auto() {
 		go bp.healthCheck.process()
 	}
 	return nil
 }
+
+func (bp *baseProvider) StartPublished() error { return bp.Initial() }
 
 func (bp *baseProvider) HealthCheck() {
 	bp.healthCheck.check()
@@ -101,12 +109,23 @@ func (bp *baseProvider) RegisterHealthCheckTask(url string, expectedStatus utils
 }
 
 func (bp *baseProvider) setProxies(proxies []C.Proxy) {
-	bp.mutex.Lock()
-	defer bp.mutex.Unlock()
-	bp.proxies = proxies
-	bp.version += 1
-	bp.healthCheck.setProxies(proxies)
-	if bp.healthCheck.auto() {
+	published := bp.publication.Mutate(ruleauthority.Proxies, func() {
+		bp.mutex.Lock()
+		bp.proxies = proxies
+		bp.version += 1
+		bp.healthCheck.setProxies(proxies)
+		bp.mutex.Unlock()
+		var members []*dnspublication.Participant
+		for _, proxy := range proxies {
+			if proxy != nil {
+				if adapter, ok := proxy.(dnspublication.Adapter); ok {
+					members = append(members, adapter.DNSPublicationParticipant())
+				}
+			}
+		}
+		dnspublication.UpdateProviderMembers(&bp.publication, bp.publication.Activation(), members)
+	})
+	if published && bp.healthCheck.auto() {
 		go bp.healthCheck.check()
 	}
 }
@@ -128,6 +147,9 @@ type proxySetProvider struct {
 }
 
 func (pp *proxySetProvider) MarshalJSON() ([]byte, error) {
+	pp.mutex.RLock()
+	info := pp.subscriptionInfo
+	pp.mutex.RUnlock()
 	return json.Marshal(providerForApi{
 		Name:             pp.Name(),
 		Type:             pp.Type().String(),
@@ -136,7 +158,7 @@ func (pp *proxySetProvider) MarshalJSON() ([]byte, error) {
 		TestUrl:          pp.healthCheck.url,
 		ExpectedStatus:   pp.healthCheck.expectedStatus.String(),
 		UpdatedAt:        pp.UpdatedAt(),
-		SubscriptionInfo: pp.subscriptionInfo,
+		SubscriptionInfo: info,
 	})
 }
 
@@ -150,6 +172,7 @@ func (pp *proxySetProvider) Update() error {
 }
 
 func (pp *proxySetProvider) Initial() error {
+	cachedInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name())
 	if err := pp.baseProvider.Initial(); err != nil {
 		return err
 	}
@@ -157,23 +180,19 @@ func (pp *proxySetProvider) Initial() error {
 	if err != nil {
 		return err
 	}
-	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
-		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
+	pp.mutex.Lock()
+	if pp.subscriptionInfo == nil && cachedInfo != "" {
+		pp.subscriptionInfo = NewSubscriptionInfo(cachedInfo)
 	}
-	pp.closeAllConnections()
+	pp.mutex.Unlock()
 	return nil
 }
 
-func (pp *proxySetProvider) closeAllConnections() {
-	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
-		for _, chain := range c.ProviderChains() {
-			if chain == pp.Name() {
-				_ = c.Close()
-				break
-			}
-		}
-		return true
-	})
+func (pp *proxySetProvider) StartPublished() error {
+	if err := pp.baseProvider.Initial(); err != nil {
+		return err
+	}
+	return pp.Fetcher.StartPublished()
 }
 
 func (pp *proxySetProvider) Close() error {
@@ -211,14 +230,13 @@ func NewProxySetProvider(name string, interval time.Duration, payload []map[stri
 
 	fetcher := resource.NewFetcher[[]C.Proxy](name, interval, vehicle, nil, parser, pd.setProxies)
 	pd.Fetcher = fetcher
-	if httpVehicle, ok := vehicle.(*resource.HTTPVehicle); ok {
-		httpVehicle.SetInRead(func(resp *http.Response) {
-			if subscriptionInfo := resp.Header.Get("subscription-userinfo"); subscriptionInfo != "" {
-				cachefile.Cache().SetSubscriptionInfo(name, subscriptionInfo)
-				pd.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
-			}
-		})
-	}
+	fetcher.BindEffects(&pd.publication, ruleauthority.Proxies, name, func(receipt *resource.HTTPReceipt) {
+		if value := receipt.SubscriptionInfo(); value != "" {
+			pd.mutex.Lock()
+			pd.subscriptionInfo = NewSubscriptionInfo(value)
+			pd.mutex.Unlock()
+		}
+	})
 
 	wrapper := &ProxySetProvider{pd}
 	runtime.SetFinalizer(wrapper, (*ProxySetProvider).Close)

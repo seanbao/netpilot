@@ -1,12 +1,403 @@
+import 'dart:ui' show SemanticsAction, Tristate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/config/config_node_field.dart';
 import 'package:netpilot/config/config_widgets.dart';
 import 'package:netpilot/profile/profile_editor_state.dart';
+import 'package:netpilot/profile/profile_hydration_state.dart';
 import 'package:netpilot/profile/profile_import_state.dart';
+import 'package:netpilot/widgets/presentation.dart';
+
+import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('finds the last of 4096 nodes and opens its exact traffic action',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final nodes = [
+      for (var index = 0; index < 4096; index++)
+        NodeView(
+          displayName: 'Relay $index',
+          type: index == 4095 ? 'wireguard' : 'socks5',
+          endpointHash: '0123456789abcdef',
+        ),
+    ];
+    final viewedTraffic = <NodeView>[];
+    await tester.pumpWidget(_wrap(ConfiguredNodeField(
+      nodes: nodes,
+      onViewNodeConnections: viewedTraffic.add,
+    )));
+
+    final browser = find.byKey(const Key('configured-nodes-browse'));
+    final search = find.byKey(const Key('configured-nodes-search'));
+    final farNode = find.text('Relay 4095');
+    Future<void> close(String id, String label) async {
+      final target = find.bySemanticsIdentifier(id);
+      final data = tester.getSemantics(target).getSemanticsData();
+      expect(data.label, label);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+    }
+
+    expect(farNode, findsNothing);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    final searchSemantics =
+        find.bySemanticsIdentifier('netpilot.config.node_browser.search');
+    expect(tester.getSemantics(searchSemantics).label, contains('搜索节点名称或类型'));
+    expect(farNode, findsNothing);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.pumpAndSettle();
+    await tester.enterText(search, 'missing-test-node');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的节点'), findsOneWidget);
+    await tester.enterText(search, ' ReLaY 4095 ');
+    await tester.pumpAndSettle();
+    expect(farNode.hitTestable(), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await close('netpilot.config.node_browser.close', '关闭节点列表');
+
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    await tester.enterText(search, 'WIREGUARD');
+    await tester.pumpAndSettle();
+    await tester.tap(farNode);
+    await tester.pumpAndSettle();
+    expect(find.text('端点指纹'), findsOneWidget);
+    expect(find.text('wireguard'), findsOneWidget);
+    await close('netpilot.config.node_details.close', '关闭节点详情');
+    expect(viewedTraffic, isEmpty);
+
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '4095');
+    await tester.pumpAndSettle();
+    await tester.tap(farNode);
+    await tester.pumpAndSettle();
+    expect(find.text('端点指纹'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('configured-node-view-connections')));
+    await tester.pumpAndSettle();
+    expect(viewedTraffic.single, same(nodes.last));
+  });
+
+  testWidgets('local drafts remain discoverable without any saved profile',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    var opened = 0;
+    await tester.pumpWidget(_wrap(ConfigPage(
+        profile: null,
+        editorSnapshot: _editor(ProfileEditorStatus.empty),
+        controller: controller,
+        busy: true,
+        profileMutationBlocked: true,
+        compiledHash: null,
+        compiledConfig: null,
+        compiledWarnings: const [],
+        compiledRuntimeRules: const [],
+        onPickFile: () {},
+        onSave: () {},
+        onDiscard: () {},
+        onPreview: () {},
+        onOpenLocalDrafts: () => opened++)));
+    final entry = find.byKey(const Key('config-local-drafts'));
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pump();
+    expect(
+        opened, 1); // Read-only working data does not need profile authority.
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'ConfigPage waits for saved profile hydration before adding $language',
+        (tester) async {
+      _useLargeViewport(tester);
+      final semantics = tester.ensureSemantics();
+      try {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        final ticket = _hydrationTicket();
+        var picked = 0;
+        Widget page(ProfileHydrationState hydration, {ProfileView? profile}) =>
+            _wrap(
+                ConfigPage(
+                    profile: profile,
+                    profileHydration: hydration,
+                    hasSavedProfiles: true,
+                    editorSnapshot: _editor(profile == null
+                        ? ProfileEditorStatus.empty
+                        : ProfileEditorStatus.saved),
+                    controller: controller,
+                    busy: false,
+                    profileMutationBlocked: false,
+                    compiledHash: null,
+                    compiledConfig: null,
+                    compiledWarnings: const [],
+                    compiledRuntimeRules: const [],
+                    onPickFile: () => picked++,
+                    onSave: () {},
+                    onDiscard: () {},
+                    onPreview: () {}),
+                language: language);
+        final source =
+            find.bySemanticsIdentifier(configSourcesSemanticsIdentifier);
+        for (final loading in [
+          const ProfileHydrationState.catalogLoading(attempt: 1),
+          for (final phase in [
+            ProfileHydrationPhase.detail,
+            ProfileHydrationPhase.content,
+            ProfileHydrationPhase.runtime
+          ])
+            ProfileHydrationState.hydrating(ticket: ticket, phase: phase),
+        ]) {
+          await tester.pumpWidget(page(loading));
+          await tester.pump();
+          expect(
+              find.text(
+                  language == AppLanguage.zh ? '还没有配置' : 'No profiles yet'),
+              findsNothing);
+          expect(
+              tester
+                  .widget<FilledButton>(find.descendant(
+                      of: source,
+                      matching: find.byWidgetPredicate(
+                          (widget) => widget is FilledButton)))
+                  .onPressed,
+              isNull);
+          final nodes = _semanticsBranch(tester.getSemantics(source));
+          expect(
+              nodes.any((node) =>
+                  node.getSemanticsData().hasAction(SemanticsAction.tap)),
+              false);
+          expect(
+              nodes.any((node) =>
+                  node.getSemanticsData().flagsCollection.isEnabled ==
+                  Tristate.isFalse),
+              true);
+          await tester.tap(source);
+          await tester.pump();
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(picked, 0);
+        }
+        await tester.pumpWidget(page(
+            ProfileHydrationState.ready(ticket: ticket),
+            profile: _profile()));
+        await tester.pumpAndSettle();
+        final action = _semanticsBranch(tester.getSemantics(source))
+            .singleWhere((node) =>
+                node.getSemanticsData().hasAction(SemanticsAction.tap));
+        expect(action.getSemanticsData().flagsCollection.isEnabled,
+            Tristate.isTrue);
+        tester.binding.renderViews.first.owner!.semanticsOwner!
+            .performAction(action.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        final file = find
+            .bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier);
+        expect(file, findsOneWidget);
+        await tester.tap(file);
+        await tester.pumpAndSettle();
+        expect(picked, 1);
+      } finally {
+        semantics.dispose();
+      }
+    });
+    testWidgets(
+        'ConfigPage keeps adding available after hydration failure $language',
+        (tester) async {
+      _useLargeViewport(tester);
+      final semantics = tester.ensureSemantics();
+      try {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        var picked = 0;
+        for (final phase in [
+          ProfileHydrationPhase.catalog,
+          ProfileHydrationPhase.content
+        ]) {
+          await tester.pumpWidget(_wrap(
+              ConfigPage(
+                  profile: null,
+                  profileHydration: ProfileHydrationState.failed(
+                      attempt: 1,
+                      failure: ProfileHydrationFailure(
+                          phase: phase,
+                          cause: StateError('fixture read failed'),
+                          stackTrace: StackTrace.current)),
+                  hasSavedProfiles: true,
+                  editorSnapshot: _editor(ProfileEditorStatus.empty),
+                  controller: controller,
+                  busy: false,
+                  profileMutationBlocked: false,
+                  compiledHash: null,
+                  compiledConfig: null,
+                  compiledWarnings: const [],
+                  compiledRuntimeRules: const [],
+                  onPickFile: () => picked++,
+                  onSave: () {},
+                  onDiscard: () {},
+                  onPreview: () {}),
+              language: language));
+          await tester.pumpAndSettle();
+          final source =
+              find.bySemanticsIdentifier(configSourcesSemanticsIdentifier);
+          final action = _semanticsBranch(tester.getSemantics(source))
+              .singleWhere((node) =>
+                  node.getSemanticsData().hasAction(SemanticsAction.tap));
+          expect(action.getSemanticsData().flagsCollection.isEnabled,
+              Tristate.isTrue);
+          tester.binding.renderViews.first.owner!.semanticsOwner!
+              .performAction(action.id, SemanticsAction.tap);
+          await tester.pumpAndSettle();
+          final file = find
+              .bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier);
+          expect(file, findsOneWidget);
+          await tester.tap(file);
+          await tester.pumpAndSettle();
+        }
+        expect(picked, 2);
+      } finally {
+        semantics.dispose();
+      }
+    });
+    testWidgets('source chooser reviews the task before dispatch $language',
+        (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final actions = <String>[];
+      await tester.pumpWidget(AppStringsScope(
+        language: language,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            home: Scaffold(
+                body: ConfigPage(
+          profile: null,
+          editorSnapshot: _editor(ProfileEditorStatus.empty),
+          controller: controller,
+          busy: false,
+          profileMutationBlocked: false,
+          compiledHash: null,
+          compiledConfig: null,
+          compiledWarnings: const [],
+          compiledRuntimeRules: const [],
+          onPickFile: () => actions.add('file'),
+          onImportSubscription: () => actions.add('import-subscription'),
+          onRestoreBackup: () => actions.add('backup'),
+          onSave: () => actions.add('save'),
+          onDiscard: () {},
+          onPreview: () {},
+        ))),
+      ));
+      expect(
+          find.text(language == AppLanguage.zh
+              ? 'YAML 文件 · HTTPS 订阅 · NetPilot 备份'
+              : 'YAML file · HTTPS subscription · NetPilot backup'),
+          findsOneWidget);
+      expect(find.bySemanticsIdentifier(configSourcesSemanticsIdentifier),
+          findsOneWidget);
+      Future<void> open() async {
+        await tester
+            .tap(find.bySemanticsIdentifier(configSourcesSemanticsIdentifier));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(actions, isEmpty);
+      expect(find.byKey(const Key('config-source-subscription')), findsNothing);
+      expect(
+          find.bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier),
+          findsOneWidget);
+      Navigator.of(tester.element(
+              find.byKey(const Key('config-source-import-subscription'))))
+          .pop();
+      await tester.pumpAndSettle();
+      expect(actions, isEmpty);
+      for (final (finder, action) in [
+        (
+          find.bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier),
+          'file'
+        ),
+        (
+          find.byKey(const Key('config-source-import-subscription')),
+          'import-subscription'
+        ),
+        (find.byKey(const Key('config-source-backup')), 'backup'),
+      ]) {
+        await open();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+        expect(actions.removeLast(), action);
+        expect(actions, isEmpty);
+        expect(find.byType(BottomSheet), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets(
+      'current profile and its maintenance stay together above other saved profiles',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final actions = <String>[];
+    await tester.pumpWidget(_wrap(ConfigPage(
+      profile: _profile(),
+      profiles: [
+        for (var i = 0; i < 10; i++) _summary('other-$i', 'other-$i.yaml'),
+        _summary('profile-a', 'home.yaml', active: true),
+      ],
+      profileManagerTunnelStatus:
+          tunnelStatusFixture(state: TunnelLifecycleStateView.running),
+      editorSnapshot: _editor(ProfileEditorStatus.saved),
+      controller: controller,
+      busy: false,
+      profileMutationBlocked: true,
+      compiledHash: 'abc',
+      compiledConfig: null,
+      compiledWarnings: const [],
+      compiledRuntimeRules: const [],
+      onPickFile: () => actions.add('pick'),
+      onSave: () => actions.add('save'),
+      onDiscard: () => actions.add('discard'),
+      onPreview: () => actions.add('preview'),
+      onSelectProfile: (_) => actions.add('select'),
+      onRenameProfile: (_) => actions.add('rename'),
+      onDeleteProfile: (_) => actions.add('delete'),
+      onMaintainProfile: () => actions.add('maintain'),
+    )));
+
+    final current = find.text('home.yaml');
+    final maintain =
+        find.bySemanticsIdentifier(configMaintainProfileSemanticsIdentifier);
+    final other = find.text('other-0.yaml');
+    expect(maintain.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(current).dy,
+        lessThan(tester.getTopLeft(maintain).dy));
+    expect(
+        tester.getTopLeft(maintain).dy, lessThan(tester.getTopLeft(other).dy));
+    await tester.tap(other);
+    await tester.tap(maintain);
+    await tester.pump();
+    expect(actions, ['maintain']);
+  });
   testWidgets('ConfigPage omits the development sample from product UI', (
     tester,
   ) async {
@@ -34,7 +425,8 @@ void main() {
       ),
     );
 
-    expect(find.text('编辑器为空，选择文件或粘贴 YAML。'), findsOneWidget);
+    expect(find.text('还没有配置'), findsOneWidget);
+    expect(find.text('YAML 文件'), findsOneWidget);
     await _expandRawYaml(tester);
     expect(find.text('载入示例'), findsNothing);
     expect(find.byIcon(Icons.science_outlined), findsNothing);
@@ -79,7 +471,7 @@ void main() {
     expect(find.text('mode: rule'), findsOneWidget);
     expect(find.text('新配置草稿尚未保存。'), findsOneWidget);
     expect(
-      find.bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier),
+      find.bySemanticsIdentifier(configSourcesSemanticsIdentifier),
       findsNothing,
     );
     expect(
@@ -149,7 +541,7 @@ void main() {
     await tester.pumpWidget(page(ProfileEditorStatus.empty));
 
     expect(
-      find.text('编辑器为空，选择文件或粘贴 YAML。'),
+      find.text('还没有配置'),
       findsOneWidget,
     );
     expect(
@@ -166,7 +558,11 @@ void main() {
       ),
       findsNothing,
     );
-    await tester.tap(find.widgetWithText(FilledButton, '选择 YAML 文件'));
+    await tester.tap(find.widgetWithText(FilledButton, '添加配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+        find.bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier));
+    await tester.pumpAndSettle();
     await _expandRawYaml(tester);
     await tester.tap(find.widgetWithText(OutlinedButton, '载入示例'));
     expect(picked, isTrue);
@@ -217,7 +613,7 @@ void main() {
     );
 
     expect(
-      find.bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier),
+      find.bySemanticsIdentifier(configSourcesSemanticsIdentifier),
       findsOneWidget,
     );
     expect(
@@ -267,6 +663,13 @@ void main() {
     await tester.pumpWidget(page(ProfileEditorStatus.saved));
     await _expandRawYaml(tester);
     expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'mode: global');
+    expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue);
 
     await tester.pumpWidget(page(ProfileEditorStatus.modified));
     await tester.pump();
@@ -274,9 +677,86 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      'mode: rule',
+      'mode: global',
     );
+    expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue);
     expect(find.widgetWithText(FilledButton, '保存修改'), findsOneWidget);
+  });
+
+  testWidgets('compact draft keeps actions and preview result beside YAML',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = TextEditingController(text: 'mode: global');
+    addTearDown(controller.dispose);
+    var saved = 0;
+    await tester.pumpWidget(_wrap(ConfigPage(
+      profile: _profile(),
+      editorSnapshot: _editor(ProfileEditorStatus.modified),
+      controller: controller,
+      busy: false,
+      profileMutationBlocked: false,
+      compiledHash: 'preview-draft-artifact',
+      compiledConfig: null,
+      compiledWarnings: const [],
+      compiledRuntimeRules: const [],
+      onPickFile: () {},
+      onSave: () => saved++,
+      onDiscard: () {},
+      onPreview: () {},
+      onMaintainProfile: () {},
+      onOpenLocalDrafts: () {},
+      onOpenRouting: () {},
+      onOpenRules: () {},
+    )));
+    final pageScroll = find
+        .descendant(
+          of: find.byKey(configPageScrollKey),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(find.text('原始 YAML（敏感）'), 140,
+        scrollable: pageScroll);
+    await tester.pumpAndSettle();
+    final editorCard =
+        find.byKey(const ValueKey('netpilot.config.raw_yaml.card'));
+    expect(find.byType(TextField), findsNothing);
+    await _expandRawYaml(tester);
+    final save =
+        find.bySemanticsIdentifier(configSaveProfileSemanticsIdentifier);
+    final discard =
+        find.bySemanticsIdentifier(configDiscardProfileSemanticsIdentifier);
+    final preview = find
+        .bySemanticsIdentifier(configPreviewProfileArtifactSemanticsIdentifier);
+    final result =
+        find.bySemanticsIdentifier(configPreviewResultSemanticsIdentifier);
+    for (final element in [save, discard, preview]) {
+      expect(
+          find.descendant(of: editorCard, matching: element), findsOneWidget);
+    }
+    expect(
+      tester.getTopLeft(save).dy -
+          tester.getBottomLeft(find.byType(TextField)).dy,
+      inInclusiveRange(0, 24),
+    );
+    await tester.scrollUntilVisible(result, 160, scrollable: pageScroll);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(result).dy - tester.getBottomLeft(editorCard).dy,
+        inInclusiveRange(0, 40));
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    expect(saved, 1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('ConfigPage saves or discards only a modified bound profile',
@@ -430,14 +910,16 @@ void main() {
     _useLargeViewport(tester);
     final controller = TextEditingController();
     addTearDown(controller.dispose);
+    final profile = _profile(
+      warnings: const ['unsupported field'],
+      rules: [_rule(0)],
+    );
+    final viewedTraffic = <NodeView>[];
 
     await tester.pumpWidget(
       _wrap(
         ConfigPage(
-          profile: _profile(
-            warnings: const ['unsupported field'],
-            rules: [_rule(0)],
-          ),
+          profile: profile,
           editorSnapshot: _editor(ProfileEditorStatus.saved),
           controller: controller,
           busy: false,
@@ -452,19 +934,38 @@ void main() {
           onSave: () {},
           onDiscard: () {},
           onPreview: () {},
+          onViewNodeConnections: viewedTraffic.add,
         ),
       ),
     );
 
     expect(find.text('导入提示'), findsOneWidget);
     expect(find.text('配置检查提示：unsupported field'), findsOneWidget);
-    expect(find.text('节点列表'), findsOneWidget);
+    expect(find.text('配置节点'), findsNothing);
+    expect(find.text('node-a'), findsNothing);
+    await tester.tap(find.text('配置内容'));
+    await tester.pumpAndSettle();
+    expect(find.text('配置节点'), findsOneWidget);
     expect(find.text('node-a'), findsOneWidget);
+    await tester.tap(find.text('node-a'));
+    await tester.pumpAndSettle();
+    expect(find.text('配置类型'), findsOneWidget);
+    expect(find.text('vless'), findsOneWidget);
+    expect(find.textContaining('hash-a'), findsNothing);
+    await tester.tap(find.text('查看此节点流量'));
+    await tester.pumpAndSettle();
+    expect(viewedTraffic.single, same(profile.nodes.single));
     expect(find.text('静态规则列表'), findsOneWidget);
     expect(find.text('匹配内容：Proxy · 出口：policy-0'), findsOneWidget);
+    expect(find.text('预览配置指纹: compiled-hash'), findsNothing);
+    await tester.tap(find.text('预览标识'));
+    await tester.pumpAndSettle();
     expect(find.text('预览配置指纹: compiled-hash'), findsOneWidget);
     expect(find.text('预览提示'), findsOneWidget);
     expect(find.text('配置检查提示：compile warning'), findsOneWidget);
+    expect(find.text('运行配置中的 NetPilot 规则'), findsNothing);
+    await tester.tap(find.text('路径规则（1）'));
+    await tester.pumpAndSettle();
     expect(find.text('运行配置中的 NetPilot 规则'), findsOneWidget);
     expect(find.text('完整域名 example.com'), findsOneWidget);
     expect(find.textContaining('固定路径规则'), findsWidgets);
@@ -475,9 +976,24 @@ void main() {
     expect(find.text('选择原因'), findsOneWidget);
     expect(find.text('待处理'), findsOneWidget);
     expect(find.text('编辑规则'), findsOneWidget);
+    expect(find.text('运行方式预览'), findsNothing);
+    await tester.tap(find.text('运行参数'));
+    await tester.pumpAndSettle();
     expect(find.text('运行方式预览'), findsOneWidget);
     expect(find.text('Android 创建并交给代理内核'), findsOneWidget);
     expect(find.text('代理内核是否另建 VPN 接口'), findsOneWidget);
+    await tester.tap(find.text('查看运行配置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileArtifactPreviewPanel), findsOneWidget);
+    // The preview's nested scroll position must not collide with the
+    // expansion tile's stored boolean when the details are reopened.
+    await tester.tap(find.text('查看运行配置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileArtifactPreviewPanel), findsNothing);
+    await tester.tap(find.text('查看运行配置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileArtifactPreviewPanel), findsOneWidget);
+    expect(tester.takeException(), isNull);
     expect(
       find.bySemanticsIdentifier(
         configProfileArtifactPreviewSemanticsIdentifier,
@@ -529,9 +1045,11 @@ void main() {
     expect(find.text('可以导入，但有 1 项需要确认'), findsOneWidget);
     expect(find.textContaining('启动能力以设备兼容性校验为准'), findsOneWidget);
     expect(find.text('配置检查提示：preview warning'), findsNothing);
+    expect(find.text('0123456789ab'), findsNothing);
     await tester.tap(find.text('技术详情（1）'));
     await tester.pumpAndSettle();
-    expect(find.text('配置检查提示：preview warning'), findsOneWidget);
+    expect(find.text('配置检查提示：preview warning'), findsNothing);
+    expect(find.text('另有 1 项配置检查提示。'), findsOneWidget);
     expect(find.text('0123456789ab'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(
@@ -581,8 +1099,110 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('已通过导入检查'), findsOneWidget);
-    expect(find.textContaining('启动 VPN 时仍会根据当前设备'), findsOneWidget);
-    expect(find.textContaining('技术详情'), findsNothing);
+    expect(find.textContaining('启动 VPN 时会检查设备兼容性'), findsOneWidget);
+    expect(find.textContaining('连接后可选择自动选路的范围'), findsOneWidget);
+    expect(find.text('节点'), findsOneWidget);
+    expect(find.text('代理组'), findsOneWidget);
+    expect(find.text('静态规则'), findsOneWidget);
+    expect(find.text('1'), findsNWidgets(3));
+    expect(find.text('mihomo'), findsNothing);
+    expect(find.text('0123456789ab'), findsNothing);
+    final details = find.text('配置详情');
+    expect(details, findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(
+        importProfilePreviewTechnicalDetailsSemanticsIdentifier,
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('mihomo'), findsOneWidget);
+    expect(find.text('0123456789ab'), findsOneWidget);
+  });
+
+  testWidgets('import preview explains rules that block Android VPN startup',
+      (tester) async {
+    _useLargeViewport(tester);
+    ProfileImportDecision? decision;
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async {
+              decision = await showDialog<ProfileImportDecision>(
+                context: context,
+                builder: (_) => ImportProfilePreviewDialog(
+                  profile: _profile(warnings: const [
+                    'profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution',
+                    'owner-rule-locations-v1:2|UID@rules[1]@1,'
+                        'CLASSICAL-RULE-SET@rule-providers[referenced]@3',
+                  ]),
+                ),
+              );
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('此配置无法在 Android 上连接 VPN'), findsOneWidget);
+    expect(find.text('UID · rules[1]'), findsOneWidget);
+    expect(find.text('无法检查的外部经典规则集 · rules[3] → rule-providers[referenced]'),
+        findsOneWidget);
+    expect(find.textContaining('保留原文件，在副本中替换'), findsOneWidget);
+    expect(find.text('已通过导入检查'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, '确认导入'));
+    await tester.pumpAndSettle();
+    expect(decision, isA<ProfileImportSaveDecision>());
+  });
+
+  testWidgets('the import preview fits large text on a compact screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    ProfileImportDecision? result;
+
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async {
+              result = await showDialog<ProfileImportDecision>(
+                context: context,
+                builder: (_) => ImportProfilePreviewDialog(profile: _profile()),
+              );
+            },
+            child: const Text('open'),
+          ),
+        ),
+        language: AppLanguage.en,
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final details = find.text('Profile details');
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('0123456789ab'));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Static rules'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+    await tester.pumpAndSettle();
+    expect((result! as ProfileImportSaveDecision).sourceName, 'home');
   });
 
   testWidgets(
@@ -884,6 +1504,24 @@ void _useLargeViewport(WidgetTester tester) {
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 }
+
+List<SemanticsNode> _semanticsBranch(SemanticsNode root) {
+  final nodes = <SemanticsNode>[root];
+  root.visitChildren((child) {
+    nodes.addAll(_semanticsBranch(child));
+    return true;
+  });
+  return nodes;
+}
+
+ProfileHydrationRetryTicket _hydrationTicket() => ProfileHydrationRetryTicket(
+    target: ProfileHydrationTarget.fromSummary(
+        summary: _summary('profile-a', 'home.yaml', active: true),
+        catalogStateVersion: CoreStateVersionView.fromJson({
+          'lineage': 's1:11111111111111111111111111111111',
+          'generation': 1,
+        })),
+    attempt: 1);
 
 ProfileEditorSnapshot _editor(ProfileEditorStatus status) =>
     ProfileEditorSnapshot(

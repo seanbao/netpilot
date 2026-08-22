@@ -259,17 +259,13 @@ secret: imported-secret
 		t.Fatalf("runtime-owned controller overlay = %#v", compiled)
 	}
 	wantRules := []any{
-		"DOMAIN-SUFFIX,example.com,AUTO",
-		"DOMAIN-KEYWORD,cdn,DIRECT",
 		"RULE-SET,private,AUTO",
 		"MATCH,DIRECT",
 	}
 	if !reflect.DeepEqual(compiled["rules"], wantRules) {
 		t.Fatalf("rules = %#v, want %#v", compiled["rules"], wantRules)
 	}
-	if len(result.RuntimeRulesApplied) != 2 ||
-		result.RuntimeRulesApplied[0].Source != "fixed_overlay" ||
-		result.RuntimeRulesApplied[1].Source != "overlay_primary" {
+	if len(result.RuntimeRulesApplied) != 0 {
 		t.Fatalf("runtime rule metadata = %#v", result.RuntimeRulesApplied)
 	}
 	summary := result.ExecutionSummary
@@ -285,7 +281,7 @@ secret: imported-secret
 		summary.ConfigStrictRouteEnabled ||
 		summary.ConfigRouteAutoDetectInterfaceEnabled ||
 		!summary.DNSHijackEnabled || summary.TunStack != "mixed" ||
-		summary.TunMTU != 9000 || summary.RouteRuleCount != 4 ||
+		summary.TunMTU != 9000 || summary.RouteRuleCount != 2 ||
 		summary.ProxyCount != 1 || summary.ProxyGroupCount != 1 ||
 		summary.FirstMatchRuleTarget != "DIRECT" {
 		t.Fatalf("typed Mihomo execution summary = %#v", summary)
@@ -370,6 +366,38 @@ rules:
 				t.Fatalf("CompileTunnel() = (%#v, %v), want error containing %q", result, err, test.wantErr)
 			}
 		})
+	}
+}
+
+func TestCompileTunnelDualStackCapturePreservesImportedIPv6ResolverPolicy(t *testing.T) {
+	t.Parallel()
+	for _, rootPolicy := range []string{"", "ipv6: false\n", "ipv6: true\n"} {
+		for _, dnsPolicy := range []string{"", "  ipv6: false\n", "  ipv6: true\n"} {
+			t.Run(strings.TrimSpace(rootPolicy)+"/dns:"+strings.TrimSpace(dnsPolicy), func(t *testing.T) {
+				profile, cfg, err := clash.ImportProfile("dual-stack.yaml", []byte(rootPolicy+
+					"dns:\n"+dnsPolicy+"  enable: true\n  nameserver: [https://dns.example/dns-query]\n"+
+					"rules:\n  - MATCH,DIRECT\n"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := copyMap(cfg.Raw)
+				result, err := CompileTunnel(profile, cfg, Options{
+					HostExecutionCapability: tunnelCapabilityForTest(),
+					EvaluationUnixSeconds:   1_700_000_000,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				compiled := decodeYAMLMap(t, result.ConfigYAML)
+				if !reflect.DeepEqual(compiled["ipv6"], before["ipv6"]) ||
+					!reflect.DeepEqual(compiled["dns"], before["dns"]) {
+					t.Fatalf("dual-stack capture changed resolver policy: before=%#v compiled=%#v", before, compiled)
+				}
+				if !reflect.DeepEqual(cfg.Raw, before) {
+					t.Fatal("dual-stack compilation mutated the original profile")
+				}
+			})
+		}
 	}
 }
 

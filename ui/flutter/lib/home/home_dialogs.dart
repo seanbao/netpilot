@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
+import '../design/connection_controls.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../config/config_widgets.dart';
 import '../diagnostics/diagnostic_export_policy.dart';
 import '../profile/profile_import_coordinator.dart';
 import '../profile/profile_import_state.dart';
+import '../profile/profile_name_presentation.dart';
 import '../profile/profile_save_impact.dart';
 import '../profile/profile_widgets.dart';
 import '../rules/rule_overlay_dialog.dart';
+import '../rules/rule_draft_store.dart';
 import '../widgets/presentation.dart';
 
 const diagnosticExportSummarySemanticsIdentifier =
@@ -26,24 +29,38 @@ const profileSaveImpactConfirmSemanticsIdentifier =
 
 /// All modal interactions for the home presentation layer.
 class HomeDialogs {
-  const HomeDialogs(this.context);
+  const HomeDialogs(this.context,
+      {this.connectionControlsBuilder,
+      this.androidConnectionOwnerRulesAvailable});
 
   final BuildContext context;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final bool Function()? androidConnectionOwnerRulesAvailable;
+
+  Future<T?> _showDialog<T>(
+          {required BuildContext context, required WidgetBuilder builder}) =>
+      showDialog<T>(
+          context: context,
+          builder: (context) => connectionAwareDialog(context,
+              controlsBuilder: connectionControlsBuilder,
+              child: builder(context)));
 
   Future<ProfileImportDecision?> confirmProfileImport(
     ProfileImportPreviewResult preview,
   ) {
-    return showDialog<ProfileImportDecision>(
+    return _showDialog<ProfileImportDecision>(
       context: context,
       builder: (_) => ImportProfilePreviewDialog(
         profile: preview.profile,
         exactDuplicateProfiles: preview.exactContentMatches,
+        androidConnectionOwnerRulesAvailable:
+            androidConnectionOwnerRulesAvailable?.call() ?? false,
       ),
     );
   }
 
   Future<String?> requestProfileName(ProfileSummaryView summary) {
-    return showDialog<String>(
+    return _showDialog<String>(
       context: context,
       builder: (_) => RenameProfileDialog(
         initialName: summary.sourceName,
@@ -51,11 +68,27 @@ class HomeDialogs {
     );
   }
 
-  Future<bool> confirmDeleteProfile(ProfileSummaryView summary) {
+  Future<bool> confirmConnectedProfileSwitch(ProfileSummaryView summary,
+      {required List<ProfileSummaryView> profiles}) {
+    final t = context.t;
+    return _confirm(
+      title: t.isZh ? '切换并连接' : 'Switch and connect',
+      body: t.isZh
+          ? '切换到 ${summary.sourceName} 时，现有 VPN 连接会短暂中断。'
+          : 'Switching to ${summary.sourceName} will briefly interrupt the current VPN connection.',
+      detail: profileRecordContext(summary, t, profiles: profiles),
+      confirmLabel: t.isZh ? '切换并连接' : 'Switch and connect',
+    );
+  }
+
+  Future<bool> confirmDeleteProfile(ProfileSummaryView summary,
+      {List<ProfileSummaryView> profiles = const []}) {
     final t = context.t;
     return _confirm(
       title: t.deleteProfile,
       body: t.deleteProfileConfirm(summary.sourceName),
+      detail: '${profileRecordContext(summary, t, profiles: profiles)}\n'
+          '${summary.active ? (t.isZh ? '当前选择的配置' : 'Currently selected profile') : (t.isZh ? '未选择的配置' : 'Not currently selected')}',
       confirmLabel: t.deleteProfile,
     );
   }
@@ -70,7 +103,7 @@ class HomeDialogs {
       currentPolicy: currentPolicy,
       tunnelStatus: tunnelStatus,
     );
-    return showDialog<ProfileSaveReviewDecision>(
+    return _showDialog<ProfileSaveReviewDecision>(
       context: context,
       builder: (dialogContext) {
         final t = dialogContext.t;
@@ -78,6 +111,7 @@ class HomeDialogs {
           identifier: profileSaveImpactSemanticsIdentifier,
           container: true,
           child: AlertDialog(
+            scrollable: true,
             title: Text(t.profileSaveImpactTitle),
             content: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
@@ -201,6 +235,15 @@ class HomeDialogs {
     );
   }
 
+  Future<bool> confirmStopTunnelRecovery() {
+    final t = context.t;
+    return _confirm(
+      title: t.stopAndRecoverTunnel,
+      body: t.stopAndRecoverTunnelBody,
+      confirmLabel: t.stopAndRecoverTunnel,
+    );
+  }
+
   Future<bool> confirmBuiltInPolicySelection(
     BuiltInPolicyResolutionView policy,
   ) {
@@ -240,12 +283,15 @@ class HomeDialogs {
     RuleOverlayView rule,
     List<PathRefView> availablePaths, {
     required bool Function() isCurrent,
+    RuleDraftSession? draftSession,
   }) {
     return showRuleOverlayEditDialog(
       context: context,
       rule: rule,
       availablePaths: availablePaths,
       isCurrent: isCurrent,
+      draftSession: draftSession,
+      connectionControlsBuilder: connectionControlsBuilder,
     );
   }
 
@@ -253,15 +299,18 @@ class HomeDialogs {
     RuleOverlayDraft draft,
     List<PathRefView> availablePaths, {
     required bool Function() isCurrent,
+    RuleDraftSession? draftSession,
   }) {
     final t = context.t;
     return showRuleOverlayDraftDialog(
       context: context,
-      title: t.newRule,
-      submitLabel: t.addRule,
+      title: draft.id.isEmpty ? t.newRule : t.editRule,
+      submitLabel: draft.id.isEmpty ? t.addRule : t.editRule,
       draft: draft,
       availablePaths: availablePaths,
       isCurrent: isCurrent,
+      draftSession: draftSession,
+      connectionControlsBuilder: connectionControlsBuilder,
     );
   }
 
@@ -269,12 +318,15 @@ class HomeDialogs {
     RuleOverlayDraft draft,
     List<PathRefView> availablePaths, {
     required bool Function() isCurrent,
+    RuleDraftSession? draftSession,
   }) {
     return showRuleOverlayDraftDialog(
       context: context,
       draft: draft,
       availablePaths: availablePaths,
       isCurrent: isCurrent,
+      draftSession: draftSession,
+      connectionControlsBuilder: connectionControlsBuilder,
     );
   }
 
@@ -296,21 +348,26 @@ class HomeDialogs {
     );
   }
 
-  Future<bool> confirmClearRuntimeDiagnostics() {
+  Future<bool> confirmClearRuntimeDiagnostics({String? profileName}) {
     final t = context.t;
+    final body = profileName == null
+        ? t.clearRuntimeDiagnosticsConfirm
+        : '${t.profileName} · ${profilePresentationName(profileName)}\n\n'
+            '${t.clearRuntimeDiagnosticsConfirm}';
     return _confirm(
       title: t.clearRuntimeDiagnostics,
-      body: t.clearRuntimeDiagnosticsConfirm,
+      body: body,
       confirmLabel: t.clearRuntimeDiagnostics,
     );
   }
 
   Future<DiagnosticExportEvidenceLevel?> chooseDiagnosticExportEvidenceLevel() {
-    return showDialog<DiagnosticExportEvidenceLevel>(
+    return _showDialog<DiagnosticExportEvidenceLevel>(
       context: context,
       builder: (dialogContext) {
         final t = dialogContext.t;
         return AlertDialog(
+          scrollable: true,
           title: Text(t.diagnosticExportPrivacyTitle),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
@@ -369,14 +426,26 @@ class HomeDialogs {
     required String title,
     required String body,
     required String confirmLabel,
+    String? detail,
   }) async {
-    return await showDialog<bool>(
+    return await _showDialog<bool>(
           context: context,
           builder: (dialogContext) {
             final t = dialogContext.t;
             return AlertDialog(
+              scrollable: true,
               title: Text(title),
-              content: Text(body),
+              content: detail == null
+                  ? Text(body)
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(body),
+                        const SizedBox(height: 16),
+                        Text(detail),
+                      ],
+                    ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(false),

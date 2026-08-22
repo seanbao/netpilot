@@ -221,6 +221,35 @@ internal class AndroidPlatformStateRepository(
     }
 
     /**
+     * Single reviewed admission: only a new, native-fenced commit can return post-commit work.
+     *
+     * An uncertain Store result remains the exact original uncertainty, even when a later read
+     * could find a byte-model-equal candidate. This path never reloads/adopts a winner or returns
+     * a wake ticket after uncertainty. The caller may separately query its original command.
+     * Legacy transitions retain their existing exact-candidate reconciliation contract.
+     */
+    @Synchronized
+    fun applyExactAdmissionTransition(
+        planner: (AndroidPlatformStateAuthority) -> AndroidPlatformStateAuthorityTransition,
+    ): AndroidPlatformStateAppliedAuthorityTransition {
+        val current = owned(requireNotNull(resolveAuthorityCache().authority))
+        val transition = planner(current) as? AndroidPlatformStateAuthorityTransition.Commit
+            ?: throw AndroidPlatformStateTransactionException(
+                "exact admission requires one new commit, never a replay",
+            )
+        if (transition.transaction.nativeRuntimeTopologyFence == null) {
+            throw AndroidPlatformStateTransactionException(
+                "exact admission omitted its original native topology fence",
+            )
+        }
+        return AndroidPlatformStateAppliedAuthorityTransition(
+            authority = commitAuthority(transition.transaction, reconcileUncertainty = false),
+            postCommitWork = transition.postCommitWork,
+            committed = true,
+        )
+    }
+
+    /**
      * Commits one complete HostVersion + artifact-owner-fence CAS.
      *
      * A reported write uncertainty is reconciled by loading the durable authority. The operation
@@ -231,6 +260,11 @@ internal class AndroidPlatformStateRepository(
     @Synchronized
     fun commit(
         candidate: AndroidPlatformStateAuthorityCommit,
+    ): AndroidPlatformStateAuthority = commitAuthority(candidate, reconcileUncertainty = true)
+
+    private fun commitAuthority(
+        candidate: AndroidPlatformStateAuthorityCommit,
+        reconcileUncertainty: Boolean,
     ): AndroidPlatformStateAuthority {
         val detached = detachedCommit(candidate)
         // Differential SQLite commits are an optimization of an already-published predecessor,
@@ -263,7 +297,12 @@ internal class AndroidPlatformStateRepository(
                 }
             }
         } catch (uncertain: AndroidPlatformStateStoreWriteUncertainException) {
-            reconcileAuthorityWrite(detached.authority, uncertain)
+            if (reconcileUncertainty) {
+                reconcileAuthorityWrite(detached.authority, uncertain)
+            } else {
+                invalidateAuthorityCache()
+                throw uncertain
+            }
         } catch (failure: AndroidPlatformStateStoreException) {
             invalidateAuthorityCache()
             throw failure

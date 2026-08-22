@@ -70,6 +70,49 @@ class AndroidHostDurableSqlRowsTest {
     }
 
     @Test
+    fun decodingRetainedHistoryDoesNotRescanEveryManifestForEveryCommand() {
+        val original = projection()
+        val template = terminalCommand(
+            AndroidHostCommandOperation.StopTunnel,
+            STOPPED,
+            "8",
+            AndroidHostCommandState.Committed,
+        )
+        val retained = (1..512).map { index ->
+            template.copy(ref = template.ref.copy(
+                logicalID = "m1:${template.ref.createdUnixMs}:${template.ref.expiresUnixMs}:" +
+                    index.toString(16).padStart(32, '0'),
+            ))
+        }
+        val projection = original.copy(
+            commands = original.commands + retained.associateBy { it.ref.logicalID },
+            effectHistories = original.effectHistories + retained.associate {
+                it.ref.logicalID to emptyList<AndroidHostCommandEffect>()
+            },
+        )
+        val encoded = AndroidHostDurableSqlRowsCodec.encode(projection)
+        var manifestVisits = 0
+        val counted = object : AbstractList<AndroidHostDurableSqlEffectManifestRow>() {
+            override val size: Int get() = encoded.effectManifests.size
+            override fun get(index: Int): AndroidHostDurableSqlEffectManifestRow {
+                manifestVisits++
+                return encoded.effectManifests[index]
+            }
+        }
+
+        assertEquals(
+            projection,
+            AndroidHostDurableSqlRowsCodec.decode(
+                projection.commands,
+                encoded.copy(effectManifests = counted),
+            ),
+        )
+        // Count input traversal, not wall time: the limit tolerates validation/sorting passes but
+        // fails an N-by-N lookup independently of machine speed or profiler overhead.
+        assertTrue("manifest rows visited $manifestVisits times", manifestVisits <= counted.size * 16)
+    }
+
+    @Test
     fun appendAdmissionRejectsForgedRetainedRowsAndClaimedNewEffect() {
         val retained = terminalCommand(
             AndroidHostCommandOperation.StopTunnel,
@@ -153,6 +196,7 @@ class AndroidHostDurableSqlRowsTest {
         val failures = listOf(
             rows.copy(effectManifests = rows.effectManifests.dropLast(1)),
             rows.copy(effectManifests = rows.effectManifests + rows.effectManifests.last()),
+            rows.copy(effectManifests = listOf(rows.effectManifests.first()) + rows.effectManifests.dropLast(1)),
             rows.copy(effects = rows.effects.filterNot { it.effectID == EFFECT_RELOAD }),
             rows.copy(effects = rows.effects + rows.effects.last()),
         )

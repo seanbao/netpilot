@@ -1,0 +1,1664 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/material.dart';
+import '../app/netpilot_theme.dart';
+import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import '../bridge/models.dart';
+import '../bridge/target_evidence_models.dart';
+import '../bridge/target_verification_models.dart';
+import '../bridge/temporary_target_route_models.dart';
+import '../bridge/scoped_temporary_target_authorization.dart';
+import '../bridge/target_operation_intent_models.dart';
+import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
+import '../design/spatial_interaction.dart';
+import 'target_address_input.dart';
+import 'target_evidence_presentation.dart';
+import 'verification_path_result.dart';
+import 'verification_rule_explanation.dart';
+import 'target_operation_coordinator.dart';
+import 'target_operation_pending_card.dart';
+
+/// Opens the ordinary verification form with an optional exact target.
+Future<void> showNewTargetVerification(
+  BuildContext context, {
+  required TargetVerificationClientPort client,
+  required ProfileView profile,
+  required TargetOperationCoordinator operations,
+  required ConnectionControlsBuilder connectionControlsBuilder,
+  required bool Function() isCurrentOwner,
+  Listenable? authority,
+  TargetIdentityView? target,
+  String address = '',
+}) {
+  FocusScope.of(context).unfocus();
+  return Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => TargetVerificationPage(
+            client: client,
+            profile: profile,
+            initialAddress: address,
+            initialTarget: target,
+            targetOperations: operations,
+            connectionControlsBuilder: connectionControlsBuilder,
+            authority: authority,
+            isCurrentOwner: isCurrentOwner,
+          )));
+}
+
+/// One explicit target check. Navigation never replays a saved request, and
+/// the shared live connection control remains reachable during every state.
+class TargetVerificationPage extends StatefulWidget {
+  const TargetVerificationPage(
+      {super.key,
+      required this.client,
+      required ProfileView this.profile,
+      required this.targetOperations,
+      required this.connectionControlsBuilder,
+      required this.isCurrentOwner,
+      this.authority,
+      this.initialTarget,
+      this.initialAddress = '',
+      this.initialFixedDestinationIP = '',
+      this.initialOriginalPath = '',
+      this.allowComparisonReview = false,
+      this.temporaryClient,
+      this.loadTemporaryAuthoritySource,
+      this.onOpenEnhancementGrant,
+      this.reviewedConfigurationRevision = '',
+      this.nowMs,
+      this.initialCommand,
+      this.historicalOnly = false})
+      : _historicalProfileID = '',
+        _historicalProfileName = '';
+  const TargetVerificationPage.historical({
+    super.key,
+    required this.client,
+    required String profileID,
+    required String profileDisplayName,
+    required this.targetOperations,
+    required this.connectionControlsBuilder,
+    required this.initialCommand,
+  })  : profile = null,
+        _historicalProfileID = profileID,
+        _historicalProfileName = profileDisplayName,
+        historicalOnly = true,
+        isCurrentOwner = _noCurrentOwner,
+        authority = null,
+        initialFixedDestinationIP = '',
+        initialOriginalPath = '',
+        initialAddress = '',
+        allowComparisonReview = false,
+        temporaryClient = null,
+        loadTemporaryAuthoritySource = null,
+        onOpenEnhancementGrant = null,
+        reviewedConfigurationRevision = '',
+        nowMs = null,
+        initialTarget = null;
+  static bool _noCurrentOwner() => false;
+  final String _historicalProfileID, _historicalProfileName;
+  String get profileID => profile?.id ?? _historicalProfileID;
+  String get profileDisplayName =>
+      profile?.sourceName ?? _historicalProfileName;
+  final TargetVerificationClientPort client;
+  final ProfileView? profile;
+  final TargetOperationCoordinator targetOperations;
+  final ConnectionControlsBuilder connectionControlsBuilder;
+  final bool Function() isCurrentOwner;
+  final Listenable? authority;
+  final TargetIdentityView? initialTarget;
+
+  /// Unsubmitted text carried from the access search; validated only on Start.
+  final String initialAddress;
+  final String initialFixedDestinationIP, initialOriginalPath;
+  final bool allowComparisonReview;
+  final TemporaryTargetRouteClientPort? temporaryClient;
+  final TemporaryTargetAuthoritySource? loadTemporaryAuthoritySource;
+  final VoidCallback? onOpenEnhancementGrant;
+  final String reviewedConfigurationRevision;
+  final int Function()? nowMs;
+  final TargetVerificationCommandView? initialCommand;
+  final bool historicalOnly;
+  @override
+  State<TargetVerificationPage> createState() => _TargetVerificationPageState();
+}
+
+class _TargetVerificationPageState extends State<TargetVerificationPage>
+    with WidgetsBindingObserver {
+  final _host = TextEditingController(),
+      _port = TextEditingController(text: '443');
+  final _httpPath = TextEditingController();
+  final _httpHash = TextEditingController(),
+      _httpStatus = TextEditingController(text: '200');
+  final _httpLimit = TextEditingController(text: '65536');
+  final _fixedAddress = TextEditingController();
+  final _form = GlobalKey<FormState>();
+  final _settingsController = ExpansibleController();
+  final _routeEvidenceController = ExpansibleController();
+  final _routeEvidenceKey = GlobalKey();
+  String? _focusedRoute;
+  static const _settingsAnimation = Duration(milliseconds: 200);
+  TargetVerificationCommandView? _command;
+  TargetVerificationReceiptView? _receipt;
+  TemporaryTargetPreviewView? _scopedChoices;
+  String? _scopedSelected;
+  bool _loadingScoped = false;
+  int _scopedGeneration = 0;
+  Timer? _scopedTicker;
+  int get _now => widget.nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
+  bool _comparisonSelected = false;
+  String? _ordinaryHost, _ordinaryPort;
+  bool get _comparisonAvailable =>
+      widget.allowComparisonReview &&
+      widget.initialTarget?.kind == 'domain' &&
+      widget.initialTarget?.protocol == 'tcp' &&
+      widget.client is ScopedTargetVerificationClientPort &&
+      widget.temporaryClient != null &&
+      widget.loadTemporaryAuthoritySource != null;
+  // Saved commands keep their original mode even when the current source or
+  // comparison capability is unavailable. Only unsubmitted input can switch.
+  bool get _scopedEntry => _command?.isScoped ?? _comparisonSelected;
+  bool get _currentScopedChoices =>
+      _scopedChoices != null &&
+      scopedTemporaryTargetContextIsCurrentAt(
+          _scopedChoices!.scopedContext, Int64(_now));
+  String? _error, _contextReason;
+  bool _starting = false,
+      _querying = false,
+      _cancelling = false,
+      _http = false,
+      _openingRepair = false,
+      _finishing = false,
+      _foreground = true;
+  bool _notSent = false;
+  int _polls = 0;
+  Timer? _poll;
+  String text(String zh, String en) => targetText(context, zh, en);
+  bool get _busy =>
+      _starting ||
+      _querying ||
+      _cancelling ||
+      _openingRepair ||
+      _finishing ||
+      _loadingScoped;
+  bool get _unsupportedRecent =>
+      widget.initialTarget?.protocol == 'udp' && _command == null;
+  bool get _editable => !_busy && _command == null;
+  bool get _newAllowed =>
+      _editable &&
+      !widget.historicalOnly &&
+      widget.profile != null &&
+      !_unsupportedRecent &&
+      widget.isCurrentOwner() &&
+      widget.targetOperations.canCreate &&
+      (!_scopedEntry || _scopedSelected != null);
+  bool get _hasSavedCommand {
+    final pending = widget.targetOperations.pending;
+    return _command != null &&
+        pending?.isVerification == true &&
+        pending!.verificationCommand.facts == _command!.facts;
+  }
+
+  bool get _canReviewAgain =>
+      !widget.historicalOnly &&
+      !_busy &&
+      widget.isCurrentOwner() &&
+      widget.targetOperations.canCreate;
+  bool get _canFinish =>
+      !_busy &&
+      _receipt?.terminal == true &&
+      _hasSavedCommand &&
+      widget.targetOperations.canDismiss;
+
+  bool get _canReviewRepair =>
+      !_busy &&
+      widget.allowComparisonReview &&
+      widget.isCurrentOwner() &&
+      !widget.historicalOnly &&
+      _receipt?.terminal == true &&
+      _receipt!.facts.comparisonIdentitySha256.isNotEmpty &&
+      _command!.target == widget.initialTarget &&
+      (_command!.isScoped ||
+          !_scopedEntry &&
+              _command!.facts.fixedDestinationIp ==
+                  widget.initialFixedDestinationIP) &&
+      (widget.targetOperations.canCreate ||
+          _hasSavedCommand && widget.targetOperations.canDismiss);
+
+  Future<void> _finish(TargetOperationIntentSnapshotView reviewed) async {
+    if (!_canFinish ||
+        reviewed.intent?.verificationCommand.facts != _command!.facts) {
+      return;
+    }
+    _poll?.cancel();
+    setState(() {
+      _finishing = true;
+      _error = null;
+    });
+    try {
+      await widget.targetOperations.dismissReviewed(reviewed);
+      if (mounted) await Navigator.of(context).maybePop();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = text('未能结束这条检查记录，请核对记录后重试。',
+            'This check record could not be closed. Review the record and retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _finishing = false);
+    }
+  }
+
+  Widget _finishAction() {
+    // Capture the displayed record. A replacement must not be acknowledged by
+    // a click on the old result, even if it arrives before the next frame.
+    final reviewed = widget.targetOperations.snapshot!;
+    return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+        child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+                key: const Key('verification-finish'),
+                onPressed: _canFinish ? () => _finish(reviewed) : null,
+                icon: const Icon(Icons.check, size: 18),
+                label: Text(text('完成并返回', 'Done and return')))));
+  }
+
+  void _reviewAgain() {
+    if (!_canReviewAgain) return;
+    _poll?.cancel();
+    setState(() {
+      _command = null;
+      _receipt = null;
+      _notSent = false;
+      _error = null;
+      _contextReason = null;
+      _polls = 0;
+      _comparisonSelected = false;
+      _focusedRoute = null;
+      _scopedGeneration++;
+      _scopedChoices = null;
+      _scopedSelected = null;
+    });
+    _scopedTicker?.cancel();
+  }
+
+  void _selectComparison(bool selected) {
+    if (_command != null ||
+        _starting ||
+        _querying ||
+        _cancelling ||
+        _openingRepair ||
+        _finishing ||
+        !widget.isCurrentOwner() ||
+        selected && !_comparisonAvailable ||
+        selected == _comparisonSelected) {
+      return;
+    }
+    _scopedTicker?.cancel();
+    setState(() {
+      _scopedGeneration++;
+      _loadingScoped = false;
+      _scopedChoices = null;
+      _scopedSelected = null;
+      _contextReason = null;
+      _error = null;
+      if (selected) {
+        _ordinaryHost = _host.text;
+        _ordinaryPort = _port.text;
+        _host.text = widget.initialTarget!.value;
+        _port.text = '${widget.initialTarget!.port}';
+      } else {
+        _host.text = _ordinaryHost ?? _host.text;
+        _port.text = _ordinaryPort ?? _port.text;
+      }
+      _comparisonSelected = selected;
+    });
+    if (selected) {
+      _scopedTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && _foreground && _command == null) setState(() {});
+      });
+      _loadScopedChoices();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.authority?.addListener(_changed);
+    widget.targetOperations.addListener(_changed);
+    // Resuming an operation is an explicit navigation action. A pending
+    // check must not replace the target supplied by a new-check entry.
+    _command = widget.initialCommand;
+    final target = _command?.target ?? widget.initialTarget;
+    if (target != null) {
+      _host.text = target.value;
+      _port.text = '${target.port}';
+    } else {
+      _host.text = widget.initialAddress;
+      _splitAddress();
+    }
+    if (_command == null) {
+      _fixedAddress.text = widget.initialFixedDestinationIP;
+    }
+    if (_command != null) {
+      _fixedAddress.text = _command!.facts.fixedDestinationIp;
+      if (_hasSavedCommand) {
+        _receipt = widget.targetOperations.verificationReceipt;
+        _notSent = widget.targetOperations.locallyUnsent;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _query();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _poll?.cancel();
+    } else {
+      _schedule();
+    }
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    final pending = widget.targetOperations.pending;
+    if (_command != null &&
+        pending?.isVerification == true &&
+        pending!.verificationCommand.facts == _command!.facts) {
+      final receipt = widget.targetOperations.verificationReceipt;
+      if (receipt != null &&
+          !(_receipt?.terminal == true && !receipt.terminal)) {
+        _receipt = receipt;
+      }
+      _notSent = widget.targetOperations.locallyUnsent;
+    }
+    setState(() {});
+  }
+
+  Future<void> _loadScopedChoices() async {
+    final profile = widget.profile;
+    final target = widget.initialTarget;
+    final client = widget.temporaryClient;
+    final loadSource = widget.loadTemporaryAuthoritySource;
+    final grants = widget.targetOperations.enhancementGrantClient;
+    if (!_scopedEntry ||
+        _loadingScoped ||
+        _command != null ||
+        profile == null ||
+        target == null ||
+        client == null ||
+        loadSource == null ||
+        !widget.isCurrentOwner()) {
+      return;
+    }
+    final generation = ++_scopedGeneration;
+    setState(() {
+      _loadingScoped = true;
+      _scopedChoices = null;
+      _scopedSelected = null;
+      _contextReason = null;
+      _error = null;
+    });
+    try {
+      if (grants == null ||
+          widget.client is! ScopedTargetVerificationClientPort) {
+        throw const TemporaryTargetAuthorizationUnavailable('authorization');
+      }
+      final current = await client.readTarget(profile.id, target);
+      if (!current.isFreshAt(_now) ||
+          current.facts.configurationRevision !=
+              widget.reviewedConfigurationRevision) {
+        throw const TemporaryTargetAuthorizationUnavailable('source');
+      }
+      final reference = await readTemporaryTargetScopedReference(
+          client: grants,
+          loadSource: loadSource,
+          profile: profile,
+          target: target,
+          configurationRevision: widget.reviewedConfigurationRevision,
+          nowMs: () => _now);
+      if (!mounted ||
+          generation != _scopedGeneration ||
+          !widget.isCurrentOwner() ||
+          !_foreground) {
+        return;
+      }
+      final choices = await client.preview(
+          pb.PreviewRuntimeTemporaryTargetRouteRequest(
+              profileId: profile.id,
+              expectedConfigurationRevision:
+                  widget.reviewedConfigurationRevision,
+              expectedSlotRevision: current.facts.slotRevision,
+              scoped: reference,
+              durationSeconds: 900));
+      if (!mounted ||
+          generation != _scopedGeneration ||
+          !widget.isCurrentOwner() ||
+          !_foreground) {
+        return;
+      }
+      if (!choices.isScoped ||
+          choices.scopedContext.target !=
+              temporaryTargetIdentityProto(target) ||
+          choices.selectedScopedCandidate != null) {
+        throw const FormatException('candidate-only scoped comparison differs');
+      }
+      setState(() => _scopedChoices = choices);
+    } catch (error) {
+      if (mounted && generation == _scopedGeneration) {
+        setState(() => _contextReason =
+            error is TemporaryTargetAuthorizationUnavailable
+                ? error.reason
+                : 'source_revoked');
+      }
+    } finally {
+      if (mounted && generation == _scopedGeneration) {
+        setState(() => _loadingScoped = false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _scopedTicker?.cancel();
+    _scopedGeneration++;
+    _settingsController.dispose();
+    _routeEvidenceController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.authority?.removeListener(_changed);
+    widget.targetOperations.removeListener(_changed);
+    for (final c in [
+      _host,
+      _fixedAddress,
+      _port,
+      _httpPath,
+      _httpHash,
+      _httpStatus,
+      _httpLimit
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _splitAddress() {
+    final address = TargetAddressInput.parse(_host.text);
+    if (address?.port case final port?) {
+      _host.text = address!.host;
+      _port.text = '$port';
+    }
+  }
+
+  Future<void> _start() async {
+    if (!_newAllowed || _form.currentState == null) return;
+    // Optional fields remain mounted and validated even when folded away.
+    // Reopen their section so an invalid custom value is never silently used.
+    final invalid = _form.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      final expand = !_settingsController.isExpanded &&
+          invalid.any(
+              (field) => field.widget.key != const Key('verification-host'));
+      if (expand) _settingsController.expand();
+      setState(
+          () => _error = text('请检查标记的设置。', 'Review the highlighted fields.'));
+      if (expand) {
+        // Measure the invalid field after the expansion has its final height.
+        await WidgetsBinding.instance.endOfFrame;
+        await Future<void>.delayed(_settingsAnimation);
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _command != null || !invalid.first.mounted) return;
+      await Scrollable.ensureVisible(invalid.first.context,
+          alignment: 0.15, duration: const Duration(milliseconds: 200));
+      return;
+    }
+    final address = TargetAddressInput.parse(_host.text);
+    final port = address?.port ?? int.tryParse(_port.text);
+    if (address == null || port == null || port < 1 || port > 65535) return;
+    final target = address.tcpTarget(port);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _starting = true;
+      _error = null;
+      _contextReason = null;
+      _notSent = false;
+    });
+    TargetVerificationCommandView? command;
+    try {
+      if (_scopedEntry && !await _recheckScopedIntention()) return;
+      final current = await widget.client.context(widget.profileID);
+      if (!mounted || !widget.isCurrentOwner()) return;
+      if (!current.ready) {
+        setState(() => _contextReason = current.reasonCode);
+        return;
+      }
+      final rng = Random.secure();
+      final id =
+          'tv1:${List.generate(16, (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+      final httpContract = !_http
+          ? null
+          : TargetVerificationHTTPContractView(
+              path: _httpPath.text,
+              statusCode: int.parse(_httpStatus.text),
+              bodySha256: _httpHash.text.trim().toLowerCase(),
+              bodyLimit: int.parse(_httpLimit.text));
+      command = _scopedEntry
+          ? (widget.client as ScopedTargetVerificationClientPort).prepareScoped(
+              context: current,
+              choices: _scopedChoices!,
+              selectedCandidateReference: _scopedSelected!,
+              verificationId: id,
+              httpContract: httpContract)
+          : widget.client.prepare(
+              context: current,
+              verificationId: id,
+              target: target,
+              candidateTags: const [],
+              useRulePaths: true,
+              fixedDestinationIp: _fixedAddress.text.trim(),
+              httpContract: httpContract);
+      setState(() {
+        _command = command;
+        _polls = 0;
+      });
+      final receipt = await widget.client.begin(command,
+          persistBeforeBegin: (frozen) async {
+        if (!mounted || !widget.isCurrentOwner()) {
+          throw StateError('Reviewed owner changed before persistence');
+        }
+        await widget.targetOperations.persistVerificationBeforeBegin(frozen,
+            profileDisplayName: widget.profileDisplayName);
+        if (!mounted || !widget.isCurrentOwner()) {
+          throw StateError('Reviewed owner changed before first Execute');
+        }
+      });
+      _record(command, receipt);
+    } on TargetVerificationNotSentException {
+      if (command != null) {
+        widget.targetOperations.recordVerificationNotSent(command);
+      }
+      if (mounted) {
+        setState(() {
+          _notSent = true;
+          _error = widget.targetOperations.storageError != null
+              ? text('验证没有发出，但恢复记录的写入状态尚未确认。请先重新读取恢复记录。',
+                  'The check was not sent, but recovery storage is unconfirmed. Reload the recovery record first.')
+              : _hasSavedCommand
+                  ? text('验证没有发出。可以结束这条操作跟踪后重新审阅。',
+                      'The check was not sent. End this operation’s tracking before reviewing again.')
+                  : text('验证没有发出，可以重新编辑目标。',
+                      'The check was not sent. You can edit the target again.');
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = command == null
+            ? text('未能准备这次验证。请核对输入与当前连接。',
+                'This check could not be prepared. Check the input and current connection.')
+            : _hasSavedCommand
+                ? text('暂时无法确认结果。原请求已保存，查询不会重新执行验证。',
+                    'The result is unconfirmed. The saved request can be queried without running it again.')
+                : text('未取得可确认的回执，恢复记录也尚未确认。请先重新读取操作记录。',
+                    'No confirmed receipt or recovery record is available. Reload the operation record first.'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _starting = false);
+        _schedule();
+      }
+    }
+  }
+
+  Future<bool> _recheckScopedIntention() async {
+    final before = _scopedChoices?.scopedContext;
+    final intended = before?.candidates
+        .where((c) => c.candidateReference == _scopedSelected)
+        .firstOrNull;
+    if (before == null || intended == null) return false;
+    // Editing a GET contract is a draft, not an execution lease. The single
+    // explicit Start re-reads actual current facts without sending a probe.
+    // A new address, rule, path object or selection must be reviewed again.
+    await _loadScopedChoices();
+    if (!mounted ||
+        !_foreground ||
+        !widget.isCurrentOwner() ||
+        !_currentScopedChoices) {
+      return false;
+    }
+    final after = _scopedChoices!.scopedContext;
+    final matches = after.candidates
+        .where((candidate) =>
+            candidate.direction == intended.direction &&
+            candidate.rootName == intended.rootName &&
+            candidate.rootRuntimeIdentity == intended.rootRuntimeIdentity &&
+            candidate.leafName == intended.leafName &&
+            listEquals(candidate.adapterChain, intended.adapterChain) &&
+            listEquals(candidate.generations, intended.generations))
+        .toList();
+    if (before.target != after.target ||
+        before.publication != after.publication ||
+        before.networkContextId != after.networkContextId ||
+        before.dnsContextId != after.dnsContextId ||
+        before.grant.recordId != after.grant.recordId ||
+        before.grant.recordRevision != after.grant.recordRevision ||
+        before.grant.recordSha256 != after.grant.recordSha256 ||
+        before.grant.slotRevision != after.grant.slotRevision ||
+        before.grant.scopeSha256 != after.grant.scopeSha256 ||
+        before.ruleFingerprint != after.ruleFingerprint ||
+        before.originalAdapter != after.originalAdapter ||
+        before.observation.destinationIp != after.observation.destinationIp ||
+        matches.length != 1 ||
+        matches.single.candidateReference == after.originalCandidateReference) {
+      setState(() {
+        _scopedSelected = null;
+        _contextReason = 'source_changed';
+        _error = text('当前地址、规则或路径发生变化，请重新选择并审阅；检查设置已保留。',
+            'The address, rule, or path changed. Select and review it again; your check settings are preserved.');
+      });
+      return false;
+    }
+    setState(() => _scopedSelected = matches.single.candidateReference);
+    return true;
+  }
+
+  void _record(TargetVerificationCommandView command,
+      TargetVerificationReceiptView receipt) {
+    widget.targetOperations.recordVerificationReceipt(command, receipt);
+    if (!mounted || _command?.facts != command.facts) return;
+    setState(() {
+      if (!(_receipt?.terminal == true && !receipt.terminal)) {
+        _receipt = receipt;
+      }
+      _error = null;
+    });
+  }
+
+  Future<void> _query({bool automatic = false}) async {
+    final command = _command;
+    if (command == null || _querying || _cancelling || _notSent) return;
+    if (automatic &&
+        (!mounted ||
+            !_foreground ||
+            ModalRoute.of(context)?.isCurrent != true)) {
+      return;
+    }
+    setState(() => _querying = true);
+    try {
+      _record(command, await widget.client.query(command));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = text('结果查询暂不可用，原操作仍被保留。',
+            'The result cannot be read yet. The original operation is retained.'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _querying = false);
+        _schedule();
+      }
+    }
+  }
+
+  Future<void> _cancel() async {
+    final command = _command;
+    if (command == null ||
+        _cancelling ||
+        _receipt?.terminal == true ||
+        _notSent) {
+      return;
+    }
+    _poll?.cancel();
+    setState(() {
+      _cancelling = true;
+      _error = null;
+    });
+    try {
+      _record(command, await widget.client.cancel(command));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = text('取消请求尚未确认。请查询原请求的状态。',
+            'Cancellation is unconfirmed. Query the original request status.'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _cancelling = false);
+        _schedule();
+      }
+    }
+  }
+
+  void _schedule() {
+    _poll?.cancel();
+    if (!mounted ||
+        !_foreground ||
+        _command == null ||
+        _notSent ||
+        _receipt?.terminal == true ||
+        _busy ||
+        _polls >= 24) {
+      return;
+    }
+    _poll = Timer(const Duration(milliseconds: 800), () {
+      _polls++;
+      _query(automatic: true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final input = _command == null;
+    final inlineStart = input &&
+        keyboard > 0 &&
+        MediaQuery.sizeOf(context).height - keyboard < 320;
+    return Scaffold(
+        appBar: AppBar(
+          title: Text(_command == null
+              ? text('检查访问', 'Check access')
+              : text('检查结果', 'Check results')),
+          actions: [
+            if (_command != null)
+              IconButton(
+                  key: const Key('verification-query'),
+                  tooltip: text('重新读取结果', 'Reload results'),
+                  onPressed: _querying || _cancelling || _notSent
+                      ? null
+                      : () => _query(),
+                  icon: const Icon(Icons.refresh)),
+          ],
+        ),
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.only(bottom: keyboard),
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (input && !inlineStart)
+                Material(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  child: Align(
+                    alignment: Alignment.center,
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                          child: _startAction()),
+                    ),
+                  ),
+                ),
+              if (_canFinish) _finishAction(),
+              if (_command != null && _receipt?.terminal != true && !_notSent)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton.icon(
+                      key: const Key('verification-cancel'),
+                      onPressed: _cancelling ? null : _cancel,
+                      icon: const Icon(Icons.close, size: 18),
+                      label: Text(_cancelling
+                          ? text('请求取消…', 'Requesting cancellation…')
+                          : text('取消本次检查', 'Cancel this check')),
+                    ),
+                  ),
+                ),
+              widget.connectionControlsBuilder(context,
+                  localOperationInProgress: _busy, compact: true),
+            ]),
+          ),
+        ),
+        body: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: KeyedSubtree(
+                    // A new step starts at its heading. Receipt updates stay in
+                    // the same result step and preserve the reader's position.
+                    key: ValueKey(
+                        _command == null ? 'check-input' : 'check-result'),
+                    // Keep every field mounted while the fixed Start action
+                    // can submit from any scroll position.
+                    child: SingleChildScrollView(
+                        key: const Key('target-verification-scroll'),
+                        padding: NetPilotLayout.pagePadding,
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_command == null)
+                                TargetOperationPendingCard(
+                                    newCheckEntry: true,
+                                    coordinator: widget.targetOperations,
+                                    connectionControlsBuilder:
+                                        widget.connectionControlsBuilder),
+                              if (_command != null) ...[
+                                Text(targetEndpoint(_command!.target),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall),
+                                if (_command!
+                                    .facts.fixedDestinationIp.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                      text(
+                                          '固定地址：${_command!.facts.fixedDestinationIp}',
+                                          'Fixed address: ${_command!.facts.fixedDestinationIp}'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall),
+                                ],
+                                const SizedBox(height: 8),
+                              ],
+                              if (_command == null) ...[
+                                Text(text('开始后会检查目标的安全连接和证书。',
+                                    'Start a check to test the TLS connection and certificate.')),
+                                const SizedBox(height: 16),
+                              ],
+                              if (_command == null) _input() else _result(),
+                              if (inlineStart) ...[
+                                const SizedBox(height: 12),
+                                _startAction(),
+                              ],
+                              if (_contextReason != null &&
+                                  (!_scopedEntry || _command != null)) ...[
+                                const SizedBox(height: 12),
+                                ..._contextMessages(),
+                              ],
+                              if (_command == null && _error != null) ...[
+                                const SizedBox(height: 12),
+                                _errorMessage(),
+                              ],
+                              if (!_newAllowed &&
+                                  _command == null &&
+                                  !widget.isCurrentOwner()) ...[
+                                const SizedBox(height: 12),
+                                Text(text('配置或连接已变化，请返回后重新打开。',
+                                    'The configuration or connection changed. Go back and reopen this page.'))
+                              ],
+                              const SizedBox(height: 16),
+                            ]))))));
+  }
+
+  Widget _startAction() => SizedBox(
+        width: double.infinity,
+        child: SpatialPress(
+            enabled: _newAllowed,
+            baseColor: Theme.of(context).colorScheme.primaryContainer,
+            child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                    key: const Key('verification-start'),
+                    onPressed: _newAllowed ? _start : null,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                    label: Text(_starting
+                        ? text('准备检查…', 'Preparing…')
+                        : text('开始检查', 'Start check'))))),
+      );
+
+  Widget _errorMessage() => ExperienceMessage(
+      key: const Key('verification-error'),
+      icon: Icons.error_outline,
+      title: text('需要确认', 'Needs review'),
+      body: _error);
+
+  String _settingsSummary(int? addressPort) {
+    final kind = _http
+        ? text('连接、证书与指定内容', 'Connection, certificate and content')
+        : text('连接与证书', 'Connection and certificate');
+    final portText = addressPort?.toString() ?? _port.text;
+    final port = text('端口 $portText', 'Port $portText');
+    final fixed = _fixedAddress.text.trim();
+    return '$port · $kind${fixed.isEmpty ? '' : '\n${text('固定地址', 'Fixed address')}: $fixed'}';
+  }
+
+  Widget _input() {
+    final address = TargetAddressInput.parse(_host.text);
+    final addressPort = address?.port;
+    final effectivePort = addressPort ?? int.tryParse(_port.text);
+    final endpoint = address == null ||
+            effectivePort == null ||
+            effectivePort < 1 ||
+            effectivePort > 65535 ||
+            _unsupportedRecent
+        ? null
+        : targetEndpoint(address.tcpTarget(effectivePort));
+    return Form(
+        key: _form,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExperienceSection(
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                        key: const Key('verification-host'),
+                        controller: _host,
+                        enabled:
+                            _editable && !_unsupportedRecent && !_scopedEntry,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        keyboardType: TextInputType.url,
+                        textInputAction: TextInputAction.done,
+                        decoration: InputDecoration(
+                            labelText: text('目标地址', 'Target address'),
+                            hintText: text(
+                                '域名、IP 或网址', 'Domain, IP address, or URL')),
+                        onChanged: (_) => setState(() {}),
+                        onFieldSubmitted: (_) => setState(_splitAddress),
+                        validator: (value) => TargetAddressInput.parse(
+                                    value ?? '') ==
+                                null
+                            ? text('请输入有效的域名、IP 或 HTTP(S) 网址。',
+                                'Enter a valid domain, IP address, or HTTP(S) URL.')
+                            : null),
+                    if (endpoint != null) ...[
+                      const SizedBox(height: 12),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerLow,
+                            borderRadius:
+                                BorderRadius.circular(NetPilotRadii.control)),
+                        child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                            child: Text(
+                                '${text('检查目标', 'Endpoint')}: $endpoint',
+                                key: const Key('verification-entered-endpoint'),
+                                style: Theme.of(context).textTheme.labelLarge)),
+                      ),
+                    ],
+                    if (_unsupportedRecent)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(text('这是一条 UDP 记录，目前不能用此 TLS/TCP 检查代替验证。',
+                              'This is a UDP record. A TLS/TCP check cannot verify this recorded flow.'))),
+                  ],
+                ),
+              ),
+              if (!_scopedEntry) ...[
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  key: const Key('verification-current-path'),
+                  leading: const Icon(Icons.alt_route_rounded),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  title: Text(text('按当前规则检查', 'Use current routing rules')),
+                  subtitle: Text(text(
+                      '仅检查规则选定的路径 · 最多 15 秒', 'One path · Up to 15 seconds')),
+                ),
+              ],
+            ]),
+          ),
+          if (_scopedEntry || _comparisonAvailable) ...[
+            const SizedBox(height: 12),
+            _pathPicker(),
+          ],
+          const SizedBox(height: 16),
+          ExperienceSection(
+            child: ExpansionTile(
+              key: const Key('verification-settings'),
+              controller: _settingsController,
+              expansionAnimationStyle: const AnimationStyle(
+                  duration: _settingsAnimation,
+                  reverseDuration: _settingsAnimation),
+              maintainState: true,
+              title: Text(text('检查选项', 'Check options')),
+              subtitle: Text(_settingsSummary(addressPort)),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                if (addressPort == null) ...[
+                  TextFormField(
+                      key: const Key('verification-port'),
+                      controller: _port,
+                      onChanged: (_) => setState(() {}),
+                      enabled:
+                          _editable && !_unsupportedRecent && !_scopedEntry,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                          labelText: text('端口', 'Port'),
+                          suffixText: 'TLS / TCP'),
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return n == null || n < 1 || n > 65535
+                            ? text('端口为 1–65535', 'Port must be 1–65535')
+                            : null;
+                      }),
+                  const SizedBox(height: 16),
+                ],
+                if (!_scopedEntry)
+                  TextFormField(
+                      key: const Key('verification-fixed-address'),
+                      controller: _fixedAddress,
+                      onChanged: (_) => setState(() {}),
+                      enabled: _editable && !_unsupportedRecent,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(
+                          labelText: text('固定目标 IP（可选）',
+                              'Fixed destination IP (optional)')),
+                      validator: (value) {
+                        final ip = value?.trim() ?? '';
+                        if (ip.isEmpty) return null;
+                        final parsed = InternetAddress.tryParse(ip);
+                        return TargetAddressInput.parse(_host.text)?.kind ==
+                                    'domain' &&
+                                parsed != null &&
+                                parsed.address == ip &&
+                                !ip.contains('%')
+                            ? null
+                            : text('固定地址仅用于域名目标，请输入标准 IP 地址。',
+                                'Use a canonical IP address with a domain target.');
+                      }),
+                if (!_scopedEntry)
+                  Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(text(
+                          '填写后，所选线路都访问这个 IP，并继续校验原域名的证书。留空则保留线路原有的解析方式。地址需为公网真实地址，不能填写虚拟地址。',
+                          'All selected paths will dial this IP while verifying the original domain certificate. Leave empty to retain configured resolution. Use a real public address, not a synthetic address.'))),
+                Text(text('使用系统信任证书，不携带 Cookie、登录凭据或原业务请求。',
+                    'Uses system certificate trust without cookies, credentials, or the original application request.')),
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(text(
+                        '同时验证已知 HTTP 内容', 'Also verify known HTTP content')),
+                    subtitle: Text(text('需要已知路径、状态码和内容 SHA-256',
+                        'Requires a known path, status, and content SHA-256')),
+                    value: _http,
+                    onChanged:
+                        _editable ? (v) => setState(() => _http = v) : null),
+                if (_http) ...[
+                  TextFormField(
+                      key: const Key('verification-http-path'),
+                      controller: _httpPath,
+                      enabled: _editable,
+                      decoration: InputDecoration(
+                          labelText: text('GET 路径', 'GET path'),
+                          hintText: '/health'),
+                      validator: (v) {
+                        final uri = Uri.tryParse(v ?? '');
+                        return !_http ||
+                                uri != null &&
+                                    v!.startsWith('/') &&
+                                    !v.startsWith('//') &&
+                                    uri.path == v &&
+                                    !uri.hasQuery &&
+                                    !uri.hasFragment &&
+                                    !uri.hasAuthority &&
+                                    v.length <= 1024
+                            ? null
+                            : text('填写无查询参数的明确路径',
+                                'Enter a specific path without query parameters.');
+                      }),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                      key: const Key('verification-http-sha'),
+                      controller: _httpHash,
+                      enabled: _editable,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                          labelText:
+                              text('预期内容 SHA-256', 'Expected content SHA-256')),
+                      validator: (v) => !_http ||
+                              RegExp(r'^[0-9a-fA-F]{64}$')
+                                  .hasMatch(v?.trim() ?? '')
+                          ? null
+                          : text('填写已知内容的 64 位 SHA-256',
+                              'Provide the known content’s 64-character SHA-256.')),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                      controller: _httpStatus,
+                      enabled: _editable,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                          labelText:
+                              text('预期 HTTP 状态码', 'Expected HTTP status')),
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return !_http || n != null && n >= 200 && n <= 299
+                            ? null
+                            : text('仅支持 200–299', 'Only 200–299 is supported.');
+                      }),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                      controller: _httpLimit,
+                      enabled: _editable,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                          labelText: text('内容上限（字节）', 'Content limit (bytes)')),
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return !_http || n != null && n >= 0 && n <= 65536
+                            ? null
+                            : text('范围为 0–65536', 'Must be 0–65536.');
+                      }),
+                ],
+                if (_scopedEntry) ...[
+                  const SizedBox(height: 12),
+                  Text(text('两条路径检查同一个目标，最多 15 秒。',
+                      'Both paths check the same destination for up to 15 seconds.')),
+                ],
+              ],
+            ),
+          ),
+        ]));
+  }
+
+  Widget _pathPicker() =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_scopedEntry) ...[
+          _scopedPathPicker(),
+          TextButton.icon(
+              key: const Key('verification-use-current-rules'),
+              onPressed: _command == null && widget.isCurrentOwner()
+                  ? () => _selectComparison(false)
+                  : null,
+              icon: const Icon(Icons.arrow_back),
+              label: Text(text('返回按原配置检查', 'Return to configured path check'))),
+        ] else ...[
+          OutlinedButton.icon(
+              key: const Key('verification-compare-paths'),
+              onPressed: _editable && widget.isCurrentOwner()
+                  ? () => _selectComparison(true)
+                  : null,
+              icon: const Icon(Icons.compare_arrows),
+              label: Text(text(
+                  '对比原路径与获准备选', 'Compare original and permitted alternative'))),
+          Text(text('根据所选访问记录及其当前授权选择可比较的路径。',
+              'Uses the selected access record and its current authorization.')),
+        ],
+      ]);
+
+  List<Widget> _contextMessages() => [
+        ExperienceMessage(
+            key: const Key('verification-context-reason'),
+            icon: Icons.info_outline,
+            title: text('当前暂不能验证', 'Verification is unavailable'),
+            body: _reason(_contextReason!)),
+        if (_command == null &&
+            {'authorization', 'conflicting_owner'}.contains(_contextReason) &&
+            widget.onOpenEnhancementGrant != null)
+          TextButton.icon(
+              key: const Key('verification-open-authorization'),
+              onPressed: _editable && widget.isCurrentOwner()
+                  ? widget.onOpenEnhancementGrant
+                  : null,
+              icon: const Icon(Icons.tune),
+              label: Text(text('审阅这个目标的授权', 'Review target authorization'))),
+      ];
+
+  Widget _scopedPathPicker() {
+    final scoped = _scopedChoices?.scopedContext;
+    final alternatives = scoped?.candidates
+            .where((c) =>
+                c.candidateReference != scoped.originalCandidateReference)
+            .toList() ??
+        <pb.RuntimeTemporaryTargetScopedCandidate>[];
+    return ExperienceSection(
+        key: const Key('verification-scoped-path-picker'),
+        child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                      text('对比原路径与一条备选',
+                          'Compare the original and one alternative'),
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  if (_loadingScoped)
+                    Text(text('正在读取当前候选…', 'Reading current choices…')),
+                  if (_contextReason != null) ...[
+                    ..._contextMessages(),
+                    const SizedBox(height: 8),
+                  ],
+                  if (scoped != null) ...[
+                    VerificationRouteLane(
+                      role:
+                          text('原线路 · 来自访问记录', 'Original path · Access record'),
+                      path: scoped.originalAdapter,
+                      status: text('观测目标 ${scoped.observation.destinationIp}',
+                          'Observed destination ${scoped.observation.destinationIp}'),
+                      recorded: true,
+                      viaNode:
+                          verificationChainUsesNode([scoped.originalAdapter]),
+                    ),
+                    const SizedBox(height: 8),
+                    if (!_currentScopedChoices)
+                      Text(text('这份来源已到期，开始时会重新核对。没有当前来源会保留设置，不发出探测。',
+                          'This source expired. Start will recheck it; without current facts your settings are kept and no probe is sent.')),
+                    for (final candidate in alternatives) ...[
+                      const SizedBox(height: 8),
+                      VerificationRouteLane(
+                          key: ValueKey(
+                              'verification-scoped-choice-${candidate.candidateReference}'),
+                          role: text('获准备选 · 待检查',
+                              'Permitted alternative · Awaiting check'),
+                          path: candidate.rootName,
+                          status: candidate.adapterChain.join(' → '),
+                          viaNode:
+                              verificationChainUsesNode(candidate.adapterChain),
+                          tone: _scopedSelected == candidate.candidateReference
+                              ? ExperienceTone.action
+                              : ExperienceTone.neutral,
+                          selected:
+                              _scopedSelected == candidate.candidateReference,
+                          // Selecting a displayed path edits intent only.
+                          // Start revalidates its exact current Native object.
+                          onTap: _editable && widget.isCurrentOwner()
+                              ? () => setState(() => _scopedSelected =
+                                  candidate.candidateReference)
+                              : null),
+                    ],
+                    if (alternatives.isEmpty)
+                      Text(text('当前授权没有其他可对比路径。',
+                          'The current authorization has no alternative to compare.')),
+                  ],
+                  Text(text('读取候选不会发出探测，也不会产生可应用的修复。',
+                      'Reading choices sends no probe and creates no applicable repair.')),
+                  TextButton.icon(
+                      key: const Key('verification-reload-scoped'),
+                      onPressed: _editable && widget.isCurrentOwner()
+                          ? _loadScopedChoices
+                          : null,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(text('重新读取候选', 'Reload choices'))),
+                ])));
+  }
+
+  Widget _result() {
+    final receipt = _receipt;
+    final status = receipt?.disposition;
+    final colors = Theme.of(context).colorScheme;
+    final title = _notSent
+        ? text('检查尚未发出', 'Check was not sent')
+        : switch (status) {
+            'completed' => text('检查完成', 'Check complete'),
+            'cancelled' => text('检查已取消', 'Check cancelled'),
+            'rejected' => text('未能开始检查', 'Check could not start'),
+            'running' => receipt!.cleanupPending
+                ? text('正在等待连接清理', 'Waiting for connection cleanup')
+                : _command!.facts.useRulePaths
+                    ? text(
+                        '正在按原配置检查当前路径', 'Checking the configured current path')
+                    : text('正在检查所选路径', 'Checking selected paths'),
+            _ => text('结果待确认', 'Result unconfirmed')
+          };
+    final summary = _notSent
+        ? (_hasSavedCommand
+            ? text('没有发出检查请求。处理检查记录后可重新编辑。',
+                'No check was sent. Review the check record before editing again.')
+            : text('没有发出检查请求。恢复记录确认后可重新编辑。',
+                'No check was sent. You can edit again once recovery storage is confirmed.'))
+        : receipt == null
+            ? text('正在查询这次检查的结果。', 'Reading this check’s result.')
+            : status == 'completed' && receipt.reasonCode == 'checks_finished'
+                ? null
+                : _reason(receipt.reasonCode);
+    final results = receipt?.results ?? <pb.RuntimeTargetVerificationResult>[];
+    final current = widget.isCurrentOwner() && !widget.historicalOnly;
+    final original = results.where(_isOriginalPath).singleOrNull;
+    final alternative = results.where((row) => row != original).singleOrNull;
+    final originalConclusion =
+        original == null ? null : VerificationPathConclusion.from(original);
+    final originalLabel = originalConclusion?.label(context) ?? '';
+    final alternativeConclusion = alternative == null || original == null
+        ? null
+        : VerificationPathConclusion.from(alternative);
+    final recoveryAvailable = status == 'completed' &&
+        current &&
+        originalConclusion?.failed == true &&
+        alternativeConclusion?.verified == true &&
+        _canReviewRepair;
+    final retryInApp = status == 'completed' &&
+        current &&
+        originalConclusion?.verified == true;
+    final Widget? nextAction = _canReviewRepair
+        ? FilledButton.icon(
+            key: const Key('verification-review-repair'),
+            onPressed: _reviewRepair,
+            icon: const Icon(Icons.route_outlined),
+            label: Text(text('查看修复方案', 'Review repair options')),
+          )
+        : (!_notSent && receipt?.outcomeUnknown == true)
+            ? OutlinedButton.icon(
+                key: const Key('verification-follow-up-query'),
+                onPressed: _querying || _cancelling ? null : () => _query(),
+                icon: const Icon(Icons.manage_search_outlined),
+                label: Text(text('查询本次结果', 'Check this result')),
+              )
+            : null;
+    final String? nextTitle = recoveryAvailable
+        ? text('备选线路通过了本次检查', 'The alternative passed this check')
+        : retryInApp
+            ? text('回到原应用重试', 'Retry in the original app')
+            : status == 'completed' &&
+                    current &&
+                    originalConclusion?.failed == true
+                ? text('原线路未通过本次检查', 'The original path failed this check')
+                : null;
+    final String? nextBody = recoveryAvailable
+        ? text('原线路检查失败。可以审阅备选线路、作用范围和恢复方式。',
+            'The original path failed. Review the alternative, its scope and how to restore the original routing.')
+        : retryInApp
+            ? text('$originalLabel。回来后可继续查看这个目标的新访问记录。',
+                '$originalLabel. When you return, look for a new access record for this destination.')
+            : nextTitle != null
+                ? text('$originalLabel。查看线路依据，确认连接在哪一步中断。',
+                    '$originalLabel. Open the path evidence to see where the check failed.')
+                : _canReviewRepair
+                    ? text('可根据本次对照审阅线路、作用范围和恢复方式。',
+                        'Use this comparison to review paths, their scope and how to restore the original routing.')
+                    : summary;
+    final useSpatialComparison = results.length == 2 &&
+        results[0].path != results[1].path &&
+        MediaQuery.sizeOf(context).width >= 340 &&
+        MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+    final focused = useSpatialComparison
+        ? results.where((row) => row.path == _focusedRoute).firstOrNull ??
+            results.first
+        : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (nextTitle != null) ...[
+        Text(title,
+            style: Theme.of(context)
+                .textTheme
+                .labelMedium
+                ?.copyWith(color: colors.onSurfaceVariant)),
+        const SizedBox(height: 8),
+      ],
+      ExperienceMessage(
+        key: const Key('verification-next-step'),
+        title: nextTitle ?? title,
+        icon: nextTitle == null
+            ? (status == 'completed'
+                ? Icons.fact_check_outlined
+                : Icons.pending_outlined)
+            : recoveryAvailable
+                ? Icons.alt_route_rounded
+                : retryInApp
+                    ? Icons.open_in_new_rounded
+                    : Icons.error_outline,
+        tone: nextTitle == null
+            ? ExperienceTone.neutral
+            : recoveryAvailable || retryInApp
+                ? ExperienceTone.action
+                : ExperienceTone.caution,
+        body: nextBody,
+        action: nextAction,
+      ),
+      if (_error != null) ...[
+        const SizedBox(height: 12),
+        _errorMessage(),
+      ],
+      if (!_hasSavedCommand ||
+          _notSent ||
+          receipt == null ||
+          receipt.outcomeUnknown ||
+          widget.targetOperations.storageError != null ||
+          widget.targetOperations.queryError != null)
+        TargetOperationPendingCard(
+            coordinator: widget.targetOperations,
+            inlineDetails: _hasSavedCommand,
+            showVerificationLink: !_hasSavedCommand,
+            connectionControlsBuilder: widget.connectionControlsBuilder),
+      const SizedBox(height: 12),
+      if (_canReviewAgain)
+        Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+                key: const Key('verification-review-again'),
+                onPressed: _reviewAgain,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: Text(text('重新编辑目标', 'Edit target again')))),
+      if (!widget.isCurrentOwner() || widget.historicalOnly)
+        Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(text('这里是原请求记录，尚未用当前连接重新验证。',
+                'These are the original request records; they have not been reverified on the current connection.'))),
+      const SizedBox(height: 16),
+      if (focused != null) ...[
+        Semantics(
+            header: true,
+            child: Text(text('线路对照', 'Compare paths'),
+                style: Theme.of(context).textTheme.titleMedium)),
+        const SizedBox(height: 4),
+        Text(
+          text('点线路查看检查结果。实线表示有实际线路记录，虚线表示缺少该记录。',
+              'Tap a path for check details. Solid lines have a route record. Dashed lines are missing that record.'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        SpatialDeck(
+          key: const Key('verification-spatial-deck'),
+          height: 214,
+          initialId: focused.path,
+          onFocused: (id) => setState(() => _focusedRoute = id as String),
+          panels: [
+            for (final row in results)
+              (id: row.path, child: _comparisonFace(row))
+          ],
+        ),
+        ExperienceSection(
+            child: ExpansionTile(
+          key: _routeEvidenceKey,
+          controller: _routeEvidenceController,
+          leading:
+              const ExperienceIconTile(Icons.receipt_long_outlined, size: 32),
+          title: Text(text('所选线路的依据', 'Evidence for the selected path')),
+          subtitle: Text(_routeName(focused)),
+          children: [_pathResult(focused, showRoute: false)],
+        )),
+        const SizedBox(height: 16),
+      ] else if (results.isNotEmpty) ...[
+        ExperienceSection(
+            key: const Key('verification-path-results'),
+            child: Column(children: [
+              for (var index = 0; index < results.length; index++) ...[
+                if (index > 0)
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                _pathResult(results[index]),
+              ],
+            ])),
+        const SizedBox(height: 16),
+      ],
+      if (receipt?.facts.hasRuleExplanation() == true) ...[
+        VerificationRuleExplanationCard(
+          explanation: receipt!.facts.ruleExplanation,
+          currentOwner: widget.isCurrentOwner() && !widget.historicalOnly,
+        ),
+        const SizedBox(height: 12),
+      ],
+      ExperienceSection(
+          child: ExpansionTile(
+              key: const Key('verification-check-details'),
+              title: Text(text('检查说明', 'About this check')),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+            Text(text('返回或刷新只读取这次检查，不会重新发送。完成并返回仅结束这条检查记录，不会改变连接和选路。',
+                'Back and refresh only read this check; they never run it again. Done and return closes this check record without changing the connection or routes.')),
+            const SizedBox(height: 12),
+            Text(_command!.isScoped
+                ? text(
+                    '固定观察地址：${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : '待原生回执确认'}；证书身份：${_command!.target.value}',
+                    'Observed destination: ${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : 'awaiting native receipt'}; certificate identity: ${_command!.target.value}')
+                : _command!.facts.fixedDestinationIp.isEmpty
+                    ? text('解析方式：按各线路配置，目标地址可能不同。',
+                        'Resolution: configured per path; destination addresses may differ.')
+                    : text(
+                        '固定目标：${_command!.facts.fixedDestinationIp}；证书身份：${_command!.target.value}',
+                        'Fixed destination: ${_command!.facts.fixedDestinationIp}; certificate identity: ${_command!.target.value}')),
+            const SizedBox(height: 12),
+            Text(text('检查只说明本次连接、证书或指定内容的结果，不能代替应用任务的完成情况。',
+                'These results cover this connection, certificate or specified content, not completion of the app’s task.')),
+            const SizedBox(height: 12),
+            SelectableText(
+                '${_command!.profileId}\n${_command!.verificationId}\n${_command!.facts.ticket.source.ownerEpoch}\n${_command!.facts.ticket.routeSnapshotSha256}'),
+            const SizedBox(height: 8),
+            Text(text(
+                '仅此目标的新验证连接。每条路径最多读取 128 KiB、写入 32 KiB；这些限制从适配器返回连接后开始，不包含代理握手开销。',
+                'Only new verification connections for this target. Per path: up to 128 KiB read and 32 KiB written after the adapter returns a connection; proxy-handshake overhead is excluded.')),
+          ])),
+    ]);
+  }
+
+  Future<void> _reviewRepair() async {
+    final receipt = _receipt;
+    if (!_canReviewRepair || receipt == null) {
+      return;
+    }
+    final operations = widget.targetOperations;
+    setState(() {
+      _openingRepair = true;
+      _error = null;
+    });
+    try {
+      if (_hasSavedCommand) {
+        final reviewed = operations.snapshot;
+        if (reviewed == null || !operations.canDismiss) return;
+        await operations.dismissReviewed(reviewed);
+      }
+      if (mounted && widget.isCurrentOwner() && operations.canCreate) {
+        Navigator.of(context).pop(
+            TargetVerificationReceiptView(receipt.facts, command: _command));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = text('验证记录尚未收妥，请重试。',
+              'The verification record could not be settled. Retry.');
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _openingRepair = false;
+        });
+      }
+    }
+  }
+
+  bool _isOriginalPath(pb.RuntimeTargetVerificationResult row) =>
+      _command!.isScoped
+          ? row.path != _command!.facts.scopedSelectedCandidateReference
+          : row.path == _receipt?.facts.originalAdapter;
+
+  String _routeName(pb.RuntimeTargetVerificationResult row) {
+    if (!_command!.isScoped) return row.path;
+    if (row.actualAdapter.isNotEmpty) return row.actualAdapter;
+    final original = _receipt?.facts.originalAdapter;
+    if (_isOriginalPath(row) && original?.isNotEmpty == true) return original!;
+    return text('线路名称待确认', 'Path name unconfirmed');
+  }
+
+  Widget _comparisonFace(pb.RuntimeTargetVerificationResult row) {
+    final conclusion = VerificationPathConclusion.from(row);
+    return VerificationRouteLane(
+      key: ValueKey(('route-face', row.path)),
+      path: _routeName(row),
+      role: _isOriginalPath(row)
+          ? text('原线路', 'Original path')
+          : text('备选线路', 'Alternative path'),
+      status: conclusion.label(context),
+      tone: conclusion.tone,
+      recorded: row.actualChain.isNotEmpty,
+      viaNode: verificationChainUsesNode(row.actualChain),
+      actionLabel: text('查看线路依据', 'See path evidence'),
+      onTap: () {
+        _routeEvidenceController.expand();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final anchor = _routeEvidenceKey.currentContext;
+          if (mounted && anchor != null) {
+            unawaited(Scrollable.ensureVisible(anchor,
+                duration: ExperienceMotion.transition(context), alignment: .1));
+          }
+        });
+      },
+    );
+  }
+
+  Widget _pathResult(pb.RuntimeTargetVerificationResult row,
+          {bool showRoute = true}) =>
+      VerificationPathResultCard(
+          result: row,
+          grouped: true,
+          showRoute: showRoute,
+          pathLabel: _routeName(row),
+          pathRole: _command!.isScoped
+              ? row.path == _command!.facts.scopedSelectedCandidateReference
+                  ? text('对比路径', 'Comparison path')
+                  : text('原规则', 'Original rule')
+              : _command!.facts.useRulePaths
+                  ? row.path == _receipt?.facts.originalAdapter
+                      ? text('原规则', 'Original rule')
+                      : text('对比路径', 'Comparison path')
+                  : null,
+          layerLabel: _layer,
+          outcomeLabel: _outcome,
+          reasonLabel: _reason);
+  String _layer(String name) => switch (name) {
+        'adapter' => text('路径连接', 'Path connection'),
+        'tls' => text('TLS 身份', 'TLS identity'),
+        'http' => text('指定内容', 'Specified content'),
+        _ => text('检查', 'Check')
+      };
+  String _outcome(String value) => switch (value) {
+        'returned_connection' => text('仅返回连接对象', 'Connection object returned'),
+        'verified' => text('本项通过', 'This check passed'),
+        'failed' => text('本项失败', 'This check failed'),
+        _ => text('尚未确认', 'Unconfirmed')
+      };
+  String _reason(String reason) => switch (reason) {
+        'checks_finished' => text('各条路径的检查已结束。', 'The path checks have ended.'),
+        'admitted' =>
+          text('验证已开始，正在等待各项结果。', 'Verification started; waiting for results.'),
+        'cleanup_pending' => text('已请求结束，但部分连接尚未完成清理。',
+            'Completion was requested, but some connections have not finished cleanup.'),
+        'candidate_not_authorized' => text('所选路径不在这个目标的当前许可范围内。请核对规则。',
+            'A selected path is not authorized for this target. Check its routing rules.'),
+        'authorization' || 'conflicting_owner' => text(
+            '这个目标没有唯一、有效的增强授权。请先从目标详情审阅授权范围。',
+            'This target needs one current enhancement authorization. Review its scope from target details first.'),
+        'source' || 'observation' => text('当前没有可核实的原路径观察。请在连接保持运行时重试原应用，再读取候选。',
+            'No current original-path observation is available. Retry the original app while connected, then reload choices.'),
+        'rule_rejected' =>
+          text('此目标被当前规则拒绝。', 'The current rules reject this target.'),
+        'rule_context_unsupported' => text('当前检查无法安全判定这条规则或其所需上下文，请查看原规则与诊断。',
+            'This check cannot safely evaluate the rule or its required context. Review the original rule and diagnostics.'),
+        'certificate_invalid' => text('目标证书或名称校验失败。',
+            'The target certificate or name failed validation.'),
+        'contract_mismatch' => text('响应状态或内容与已知预期不一致。',
+            'The response status or content differs from the known expectation.'),
+        'context_changed' || 'source_changed' || 'source_revoked' => text(
+            '连接、DNS 或规则范围已变化，请重新审阅后发起新验证。',
+            'The connection, DNS, or routing context changed. Review it before a new check.'),
+        'timeout' || 'deadline_elapsed' || 'route_snapshot_expired' => text(
+            '本次时间范围已结束，不能据此认定目标永久不可用。',
+            'The time window ended; this does not establish permanent unavailability.'),
+        'cancelled_before_admission' =>
+          text('验证在开始前已被取消。', 'Verification was cancelled before it started.'),
+        'canceled' ||
+        'cancelled' =>
+          text('验证已取消。', 'Verification was cancelled.'),
+        'rate_limited' || 'capacity_exhausted' => text('当前验证预算已用完，请稍后再试。',
+            'The current verification budget is exhausted. Try again later.'),
+        'transport_failed' => text('这一步未能完成网络交换。',
+            'The network exchange did not complete at this step.'),
+        'runtime_owner_unavailable' || 'profile_not_running' => text(
+            '请先连接这个配置，再开始验证。',
+            'Connect this configuration before verifying it.'),
+        'native_receipt_uncertain' || 'receipt_unavailable' => text(
+            '没有取得可确认的原回执。可继续查询，不会自动重新验证。',
+            'The original receipt is unconfirmed. Query again without automatically rerunning the check.'),
+        _ => text('当前状态：$reason', 'Current status: $reason'),
+      };
+}

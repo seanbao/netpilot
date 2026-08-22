@@ -303,6 +303,35 @@ void main() {
     expect(result.after.hostStateVersion, _version(12));
   });
 
+  test('guide checkpoint preserves other preferences and fences stale clears',
+      () async {
+    final host = _HostClientFake();
+    final coordinator = HostControlCoordinator(client: host);
+    final marker = 'a' * 64;
+    final newer = 'b' * 64;
+    await coordinator.setProfileIntroduction(marker);
+    await coordinator.setLanguagePreference('en');
+    await coordinator.acknowledgeQuickSettingsHint();
+    final preferences =
+        (await coordinator.setProfileIntroduction(newer)).preferences;
+    expect(preferences.profileIntroductionSha256, newer);
+    expect(preferences.language, 'en');
+    expect(preferences.quickSettingsHintAcknowledged, isTrue);
+    final before = host.mutationEffects;
+
+    final stale =
+        await coordinator.setProfileIntroduction('', expectedCurrent: marker);
+    expect(stale.preferences.profileIntroductionSha256, newer);
+    expect(host.mutationEffects, before);
+
+    final current =
+        await coordinator.setProfileIntroduction('', expectedCurrent: newer);
+    expect(current.preferences.profileIntroductionSha256, isEmpty);
+    expect(current.preferences.language, 'en');
+    expect(current.preferences.quickSettingsHintAcknowledged, isTrue);
+    expect(host.mutationEffects, before + 1);
+  });
+
   test('Quick Settings guide acknowledgement is durable and deduplicated',
       () async {
     final host = _HostClientFake();
@@ -371,6 +400,120 @@ void main() {
       restarted.tunnel.lifecycle.sessionCursor!.opaqueId,
       isNot(stoppedCursor.opaqueId),
     );
+  });
+
+  test('confirmed failed-session Stop retains its exact cursor at admission',
+      () async {
+    final confirmed = _cursor(generation: 3, revision: 2, updatedAt: 2400);
+    final host = _HostClientFake(initialSession: confirmed)
+      ..tunnelState = TunnelLifecycleStateView.failed;
+    final coordinator = HostControlCoordinator(client: host);
+
+    final result = await coordinator.stopTunnel(
+      expectedSessionCursor: confirmed,
+    );
+
+    expect(host.stopCursor, confirmed);
+    expect(host.mutationEffects, 1);
+    expect(result.command.targetTunnel, confirmed);
+    final resumed = await coordinator.stopTunnel(
+      expectedSessionCursor: confirmed,
+      resumeHandle: result.command.handle,
+      resumeCommand: result.command,
+    );
+    expect(resumed.command.targetTunnel, confirmed);
+    expect(host.mutationEffects, 1);
+    expect(host.queryHandles, everyElement(result.command.handle.logicalId));
+  });
+
+  test('fresh authority cannot substitute a newer session for confirmed Stop',
+      () async {
+    final confirmed = _cursor(generation: 3, revision: 2, updatedAt: 2400);
+    final fresh = _cursor(generation: 4, revision: 1, updatedAt: 2500);
+    final gate = Completer<void>();
+    final host = _HostClientFake(
+      initialSession: confirmed,
+      snapshotGate: gate.future,
+    )..tunnelState = TunnelLifecycleStateView.failed;
+    final coordinator = HostControlCoordinator(client: host);
+    final rejected = expectLater(
+      coordinator.stopTunnel(expectedSessionCursor: confirmed),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    await pumpEventQueue();
+    host.initialSession = fresh;
+    gate.complete();
+    await rejected;
+
+    expect(host.stopCursor, isNull);
+    expect(host.mutationEffects, 0);
+    expect(host.initialSession, fresh);
+  });
+
+  test('profile switch start cannot rebase onto a newer stopped authority',
+      () async {
+    final stopped = _cursor(generation: 4, revision: 1, updatedAt: 2500);
+    final host = _HostClientFake(initialSession: stopped)
+      ..tunnelState = TunnelLifecycleStateView.stopped;
+    final coordinator = HostControlCoordinator(client: host);
+    final witness = (await coordinator.getTunnelStatus()).lifecycle;
+    host.hostGeneration += 1;
+    await expectLater(
+      coordinator.startTunnel('target',
+          smartRouting: true,
+          expectedSwitchStop: witness,
+          canSubmitSwitch: () => true),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    expect(host.mutationEffects, 0);
+  });
+
+  test('profile switch stops only its exact running authority', () async {
+    final running = _cursor(generation: 3, revision: 2, updatedAt: 2400);
+    final host = _HostClientFake(initialSession: running)
+      ..tunnelState = TunnelLifecycleStateView.running;
+    final coordinator = HostControlCoordinator(client: host);
+    final witness = (await coordinator.getTunnelStatus()).lifecycle;
+    await expectLater(
+      coordinator.stopTunnel(
+          expectedSessionCursor: running,
+          expectedRunningVersion: witness.hostStateVersion,
+          canSubmitSwitch: () => false),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+    expect(host.mutationEffects, 0);
+    final admitted = await coordinator.stopTunnel(
+      expectedSessionCursor: running,
+      expectedRunningVersion: witness.hostStateVersion,
+      canSubmitSwitch: () => true,
+    );
+    expect(admitted.command.targetTunnel, running);
+    expect(host.mutationEffects, 1);
+  });
+
+  test('confirmed recovery cannot reuse a different retained Stop ticket',
+      () async {
+    final original = _cursor(generation: 3, revision: 2, updatedAt: 2400);
+    final host = _HostClientFake(initialSession: original)
+      ..tunnelState = TunnelLifecycleStateView.failed;
+    final coordinator = HostControlCoordinator(client: host);
+    final admitted = await coordinator.stopTunnel(
+      expectedSessionCursor: original,
+    );
+    final queryCount = host.queryHandles.length;
+
+    await expectLater(
+      coordinator.stopTunnel(
+        expectedSessionCursor:
+            _cursor(generation: 5, revision: 1, updatedAt: 2600),
+        resumeHandle: admitted.command.handle,
+        resumeCommand: admitted.command,
+      ),
+      throwsA(isA<NetPilotControlV1Exception>()),
+    );
+
+    expect(host.mutationEffects, 1);
+    expect(host.queryHandles.length, queryCount);
   });
 
   test('durable pending start releases reads and stop before start terminal',
@@ -746,6 +889,44 @@ void main() {
     );
     expect((await retrying.readAuthority()).hostStateVersion, _version(10));
     expect(retryHost.snapshotReads, 2);
+  });
+
+  test(
+      'tunnel status starts a fresh read after an older coalesced authority read',
+      () async {
+    final capturedBeforeCommit = await _HostClientFake().getHostSnapshot();
+    final originalReply = Completer<HostSnapshotView>();
+    final host = _HostClientFake()
+      ..queuedSnapshotReads.add(() => originalReply.future);
+    final coordinator = HostControlCoordinator(client: host);
+    final oldRead = coordinator.readAuthority();
+    final coalescedOldRead = coordinator.readAuthority();
+    await Future<void>.delayed(Duration.zero);
+    expect(host.snapshotReads, 1);
+    host.hostGeneration = 11;
+    final afterCommitStatus = coordinator.getTunnelStatus();
+    originalReply.complete(capturedBeforeCommit);
+    expect((await oldRead).hostStateVersion, _version(10));
+    expect((await coalescedOldRead).hostStateVersion, _version(10));
+    expect((await afterCommitStatus).lifecycle.hostStateVersion, _version(11));
+    expect(host.snapshotReads, 2);
+  });
+
+  test('a fresh tunnel read does not reuse a failed earlier authority future',
+      () async {
+    final originalReply = Completer<HostSnapshotView>();
+    final host = _HostClientFake()
+      ..queuedSnapshotReads.add(() => originalReply.future);
+    final coordinator = HostControlCoordinator(client: host);
+    final oldFailure = expectLater(coordinator.readAuthority(),
+        throwsA(isA<NetPilotControlV1Exception>()));
+    await Future<void>.delayed(Duration.zero);
+    final fresh = coordinator.getTunnelStatus();
+    originalReply.completeError(
+        const NetPilotControlV1Exception('old read failed', retryable: true));
+    await oldFailure;
+    expect((await fresh).lifecycle.hostStateVersion, _version(10));
+    expect(host.snapshotReads, 2);
   });
 
   test('covering authority retries a transient OP219 failure within its bound',
@@ -1478,6 +1659,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
   int mutationEffects = 0;
   int _nonce = 0;
   int snapshotReads = 0;
+  final List<Future<HostSnapshotView> Function()> queuedSnapshotReads = [];
   final List<String> calls = [];
   final List<String> queryHandles = [];
   NetPilotMutationHandle? lastHandle;
@@ -1526,6 +1708,9 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
   Future<HostSnapshotView> getHostSnapshot() async {
     calls.add('snapshot');
     snapshotReads += 1;
+    if (queuedSnapshotReads.isNotEmpty) {
+      return queuedSnapshotReads.removeAt(0)();
+    }
     final gate = snapshotGate;
     if (gate != null) await gate;
     if (snapshotFailuresRemaining > 0) {
@@ -1628,6 +1813,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
     expectedPreferenceGeneration = expectedGeneration;
@@ -1643,6 +1829,8 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
       generation: preferences.generation + 1,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           preferences.quickSettingsHintAcknowledged,
+      profileIntroductionSha256:
+          profileIntroductionSha256 ?? preferences.profileIntroductionSha256,
     );
     if (throwPending) {
       throw NetPilotMutationPendingException(
@@ -1678,6 +1866,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
       generation:
           preferences.generation + (invalidApplyPreferencesResponse ? 0 : 1),
       quickSettingsHintAcknowledged: preferences.quickSettingsHintAcknowledged,
+      profileIntroductionSha256: preferences.profileIntroductionSha256,
     );
     if (!invalidApplyPreferencesResponse) {
       preferences = projectedPreferences;
@@ -1693,6 +1882,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
   Future<HostTunnelCommandCommit> startTunnel(
     String requestedProfileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,

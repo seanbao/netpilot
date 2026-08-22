@@ -1,0 +1,21 @@
+{
+  "deadlineUnixMs": "1710000060000",
+  "execute": {
+    "readEnhancementGrantChoices": {
+      "expectedArtifactSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedConfigurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expectedOwnerEpoch": "rm1:33333333333333333333333333333333:1",
+      "expectedStateVersion": {
+        "generation": "12",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "kind": "ENHANCEMENT_GRANT_CHOICE_KIND_RULE",
+      "limit": 1,
+      "offset": 2,
+      "profileId": "profile_fixture"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-157",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

@@ -1,0 +1,2186 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/material.dart';
+import 'package:fixnum/fixnum.dart';
+import '../app_strings.dart';
+import '../bridge/control_v1_enhancement_grants.dart';
+import '../bridge/control_v1_errors.dart';
+import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
+import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import '../bridge/models.dart';
+import '../bridge/target_evidence_models.dart';
+import '../bridge/control_v1_enhancement_target_cache.dart';
+import '../activity/target_operation_coordinator.dart';
+import '../activity/target_operation_pending_card.dart';
+import '../activity/target_evidence_presentation.dart';
+import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
+import 'daily_rule_draft.dart';
+import 'ordinary_traffic_scope.dart';
+
+part 'ordinary_traffic_setup_view.dart';
+part 'daily_rule_selection.dart';
+part 'ordinary_backup_picker.dart';
+
+// Only fixed Core grant paths can be disclosed as additional technical details.
+// Values/descriptions and unrecognized field names never enter this display.
+const _knownGrantTechnicalFieldPaths = <String>{
+  'preview_enhancement_grant',
+  'preview_enhancement_grant.expected_configuration_revision',
+  'preview_enhancement_grant.expected_state_version',
+  'preview_enhancement_grant.review.capacity',
+  'preview_enhancement_grant.review.capture_clock',
+  'preview_enhancement_grant.review.capture_expired',
+  'preview_enhancement_grant.review.capture_publication',
+  'preview_enhancement_grant.review.capture_shape',
+  'preview_enhancement_grant.review.catalog',
+  'preview_enhancement_grant.review.clock',
+  'preview_enhancement_grant.review.configuration',
+  'preview_enhancement_grant.review.group_binding',
+  'preview_enhancement_grant.review.imported_pending',
+  'preview_enhancement_grant.review.lease.capture_binding_validation_declined',
+  'preview_enhancement_grant.review.lease.capture_validation_declined',
+  'preview_enhancement_grant.review.lease.catalog_absent',
+  'preview_enhancement_grant.review.lease.catalog_capture_changed',
+  'preview_enhancement_grant.review.lease.catalog_publication_changed',
+  'preview_enhancement_grant.review.lease.collection_changed',
+  'preview_enhancement_grant.review.lease.configuration_changed',
+  'preview_enhancement_grant.review.lease.configuration_lookup_declined',
+  'preview_enhancement_grant.review.lease.context_after_source',
+  'preview_enhancement_grant.review.lease.context_before_source',
+  'preview_enhancement_grant.review.lease.enhancement_reader_absent',
+  'preview_enhancement_grant.review.lease.grant_clock_rollback',
+  'preview_enhancement_grant.review.lease.grant_state_absent',
+  'preview_enhancement_grant.review.lease.group_binding_changed',
+  'preview_enhancement_grant.review.lease.group_lookup_declined',
+  'preview_enhancement_grant.review.lease.group_native_rule_present',
+  'preview_enhancement_grant.review.lease.lineage_changed',
+  'preview_enhancement_grant.review.lease.native_rule_changed',
+  'preview_enhancement_grant.review.lease.other_group_binding_changed',
+  'preview_enhancement_grant.review.lease.other_group_lookup_declined',
+  'preview_enhancement_grant.review.lease.permissions_changed',
+  'preview_enhancement_grant.review.lease.reader_absent',
+  'preview_enhancement_grant.review.lease.retained_review_changed',
+  'preview_enhancement_grant.review.lease.review_absent',
+  'preview_enhancement_grant.review.lease.review_clock_rollback',
+  'preview_enhancement_grant.review.lease.review_digest_changed',
+  'preview_enhancement_grant.review.lease.review_time_invalid',
+  'preview_enhancement_grant.review.lease.route_catalog_validation_declined',
+  'preview_enhancement_grant.review.lease.rule_binding_changed',
+  'preview_enhancement_grant.review.lease.rule_lookup_declined',
+  'preview_enhancement_grant.review.lease.rule_native_rule_absent',
+  'preview_enhancement_grant.review.lease.scope_changed',
+  'preview_enhancement_grant.review.lease.scope_digest_changed',
+  'preview_enhancement_grant.review.lease.scope_unsupported',
+  'preview_enhancement_grant.review.lease.slot_changed',
+  'preview_enhancement_grant.review.lease.target_capture_unexpected',
+  'preview_enhancement_grant.review.lease.target_validation_declined',
+  'preview_enhancement_grant.review.native_source',
+  'preview_enhancement_grant.review.state_absent',
+  'preview_enhancement_grant.review.state_version',
+  'read_enhancement_grant_choices',
+  'read_enhancement_grant_choices.catalog_admission.artifact',
+  'read_enhancement_grant_choices.catalog_admission.configuration',
+  'read_enhancement_grant_choices.catalog_admission.policy',
+  'read_enhancement_grant_choices.catalog_admission.state_version',
+  'read_enhancement_grant_choices.catalog_reference.artifact',
+  'read_enhancement_grant_choices.catalog_reference.configuration',
+  'read_enhancement_grant_choices.catalog_reference.owner',
+  'read_enhancement_grant_choices.catalog_reference.source',
+  'read_enhancement_grant_choices.catalog_reference.state_version',
+  'read_enhancement_grant_choices.choices.capture_clock',
+  'read_enhancement_grant_choices.choices.capture_expired',
+  'read_enhancement_grant_choices.choices.capture_publication',
+  'read_enhancement_grant_choices.choices.capture_shape',
+  'read_enhancement_grant_choices.choices.catalog',
+  'read_enhancement_grant_choices.choices.configuration',
+  'read_enhancement_grant_choices.choices.group_binding',
+  'read_enhancement_grant_choices.choices.native_source',
+  'read_enhancement_grant_choices.choices.native_validation',
+  'read_enhancement_grant_choices.choices.page_offset',
+  'read_enhancement_grant_choices.choices.parent_validation',
+  'read_enhancement_grant_choices.choices.state_version',
+  'read_enhancement_grant_choices.expected_configuration_revision',
+  'read_enhancement_grant_choices.expected_state_version',
+};
+final _grantTechnicalFieldShape =
+    RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$');
+List<String> _grantTechnicalFields(Object error) {
+  if (error is! NetPilotControlV1Exception) return const [];
+  final fields = error.fieldViolations.keys
+      .where((field) =>
+          field.length <= 128 &&
+          _grantTechnicalFieldShape.hasMatch(field) &&
+          _knownGrantTechnicalFieldPaths.contains(field))
+      .toList()
+    ..sort();
+  return fields.take(4).toList(growable: false);
+}
+
+/// Synchronous identity of the already-observed source. This is only a UI
+/// invalidation fence; Core still validates the exact reviewed CAS on send.
+/// Telemetry generations and revisions of the same Host session are excluded.
+final class EnhancementGrantAuthorityToken {
+  const EnhancementGrantAuthorityToken._(this._profileContent, this._source);
+
+  final String _profileContent;
+  final (String, String, String, String, int, String, String) _source;
+
+  static EnhancementGrantAuthorityToken? fromSnapshot({
+    required String? profileId,
+    required String? profileContentSha256,
+    required RuntimeConfigView? config,
+    required TunnelStatusView tunnel,
+    bool authorityReady = true,
+    bool stopInProgress = false,
+  }) {
+    final source = _sourceIdentity(config, tunnel);
+    if (!authorityReady ||
+        stopInProgress ||
+        profileId == null ||
+        profileContentSha256 == null ||
+        profileContentSha256.isEmpty ||
+        source == null ||
+        source.$1 != profileId) {
+      return null;
+    }
+    return EnhancementGrantAuthorityToken._(profileContentSha256, source);
+  }
+
+  static (String, String, String, String, int, String, String)? _sourceIdentity(
+      RuntimeConfigView? config, TunnelStatusView tunnel) {
+    final lifecycle = tunnel.lifecycle;
+    final session = lifecycle.sessionCursor;
+    final authority = tunnel.runtime.monitor?.routeAuthoritySource;
+    if (config == null ||
+        config.profileId.isEmpty ||
+        config.configurationRevision.isEmpty ||
+        lifecycle.state != TunnelLifecycleStateView.running ||
+        lifecycle.profileId != config.profileId ||
+        session == null ||
+        authority == null ||
+        authority.profileId != config.profileId ||
+        authority.ownerEpoch.isEmpty ||
+        authority.artifactSha256.isEmpty) {
+      return null;
+    }
+    return (
+      config.profileId,
+      config.stateVersion.lineage,
+      config.configurationRevision,
+      session.opaqueId,
+      session.generation,
+      authority.ownerEpoch,
+      authority.artifactSha256
+    );
+  }
+
+  bool matchesSource(RuntimeConfigView config, TunnelStatusView tunnel) =>
+      _source == _sourceIdentity(config, tunnel);
+
+  @override
+  bool operator ==(Object other) =>
+      other is EnhancementGrantAuthorityToken &&
+      _profileContent == other._profileContent &&
+      _source == other._source;
+
+  @override
+  int get hashCode => Object.hash(_profileContent, _source);
+}
+
+/// An already-read disclosure, not a new assertion about the backend. Reopening
+/// keeps its exact evidence and deadline; Confirm still validates the Core lease.
+final class _GrantReviewSnapshot {
+  const _GrantReviewSnapshot({
+    required this.review,
+    required this.draft,
+    required this.binding,
+    required this.authority,
+    required this.authorityRevision,
+    required this.draftRevision,
+    required this.owner,
+    required this.readAtUnixMs,
+  });
+
+  final pb.EnhancementGrantReview review;
+  final pb.PreviewEnhancementGrantRequest draft;
+  final Object? binding;
+  final EnhancementGrantAuthorityToken? authority;
+  final int authorityRevision;
+  final int draftRevision;
+  final (String, String, String)? owner;
+  final int readAtUnixMs;
+}
+
+/// The original rule/group journey: read choices, review exact permissions,
+/// explicitly confirm, then read desired and native context independently.
+class EnhancementGrantsPage extends StatefulWidget {
+  const EnhancementGrantsPage(
+      {required this.client,
+      required this.profileId,
+      required this.profileName,
+      required this.loadSource,
+      required this.isCurrent,
+      required this.operations,
+      this.initialTarget,
+      this.targetOnly = false,
+      this.ordinaryTraffic = false,
+      this.onOrdinarySetupFinished,
+      this.suggestedRule,
+      this.openAdvanced,
+      this.authority,
+      this.authorityToken,
+      this.connectionControlsBuilder,
+      this.nowMs,
+      super.key})
+      : assert(!ordinaryTraffic || initialTarget == null),
+        assert(!targetOnly || initialTarget != null),
+        assert(onOrdinarySetupFinished == null || ordinaryTraffic);
+  final bool ordinaryTraffic;
+  final VoidCallback? onOrdinarySetupFinished;
+  final bool targetOnly;
+  final DailyRuleHint? suggestedRule;
+  final Future<void> Function()? openAdvanced;
+  final EnhancementGrantClientPort client;
+  final String profileId;
+  final String profileName;
+  final Future<({RuntimeConfigView config, TunnelStatusView tunnel})> Function()
+      loadSource;
+  final bool Function() isCurrent;
+  final TargetOperationCoordinator operations;
+  final TargetIdentityView? initialTarget;
+  final Listenable? authority;
+
+  /// Reads controller memory only. A null token means authority is unknown.
+  final EnhancementGrantAuthorityToken? Function()? authorityToken;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
+  final int Function()? nowMs;
+  @override
+  State<EnhancementGrantsPage> createState() => _EnhancementGrantsPageState();
+}
+
+class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
+  final _editorScrollController = ScrollController();
+  final _savedPermissionsKey = GlobalKey();
+  pb.ReadEnhancementGrantsResponse? _desired;
+  pb.ReadEnhancementGrantChoicesResponse? _choices;
+  pb.EnhancementGrantReview? _review;
+  TunnelStatusView? _tunnel;
+  pb.EnhancementGrantTargetChoice? _selectedTarget;
+  pb.ReadEnhancementGrantChoicesResponse? _groups;
+  final _otherGroups = <String>{};
+  final _draftOtherGroups = <String>{};
+  bool _busy = false;
+  bool _within = false, _proxyToDirect = false, _directToProxy = false;
+  String? _error;
+  Object? _errorCause;
+  String? _selectedGroup;
+  int? _selectedRule;
+  bool _ordinaryCatalogRead = false;
+  DailyRuleDraft? _dailyDraft;
+  List<pb.EnhancementGrantRuleChoice> _dailyRules = const [];
+  bool _ordinaryPaused = false;
+  bool _readOnConnect = false;
+  bool _rules = false;
+  bool _targets = false;
+  int _readEpoch = 0;
+  int? _lastSourceReadUnixMs;
+  bool _snapshotStale = false;
+  Timer? _deadlineTimer;
+  StateSetter? _reviewSheetSetState;
+  String? _draftScopeLabel;
+  String? _outcome;
+  bool _reviewSheetOpen = false;
+  _GrantReviewSnapshot? _reviewSnapshot;
+  bool _outcomeSucceeded = false;
+  bool _ordinarySetupSaved = false;
+  int _authorityRevision = 0;
+  int _draftRevision = 0;
+  EnhancementGrantAuthorityToken? _lastObservedAuthority;
+  EnhancementGrantAuthorityToken? _sourceAuthority;
+  int get _nowMs =>
+      widget.nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
+  bool get _current => mounted && widget.isCurrent();
+  bool get _sourceCurrent =>
+      _current &&
+      (widget.authorityToken == null ||
+          _sourceAuthority != null &&
+              widget.authorityToken!() == _sourceAuthority);
+  bool get _pending =>
+      widget.operations.pending != null ||
+      widget.operations.storageError != null;
+  // Editing and the Core's read-only review do not use the single mutation
+  // slot. Keep an older operation intact without making it block disclosure.
+  // An unknown/failed slot read still fails closed; saving remains serialized.
+  bool get _mayRead =>
+      widget.operations.initialized &&
+      !widget.operations.busy &&
+      widget.operations.storageError == null &&
+      widget.operations.snapshot != null &&
+      widget.operations.store != null;
+  bool get _mayReview => widget.operations.canCreate && !_pending;
+  bool get _hasScope => widget.targetOnly
+      ? _selectedTarget?.target == enhancementCacheTarget(widget.initialTarget!)
+      : _selectedGroup != null ||
+          _selectedRule != null ||
+          _selectedTarget != null;
+  bool get _hasPermission =>
+      _within || _proxyToDirect || _directToProxy || _otherGroups.isNotEmpty;
+
+  Iterable<pb.EnhancementGrantTargetChoice> _targetChoices(
+      pb.ReadEnhancementGrantChoicesResponse? choices) {
+    final rows = choices?.targets ?? const <pb.EnhancementGrantTargetChoice>[];
+    if (!widget.targetOnly) return rows;
+    final target = enhancementCacheTarget(widget.initialTarget!);
+    return rows.where((row) => row.hasTarget() && row.target == target);
+  }
+
+  bool _canSelectTargetChoice(pb.EnhancementGrantTargetChoice row) =>
+      row.hasRule() &&
+      row.validUntilUnixMs.toInt() > _nowMs &&
+      row.rule.descriptorKnown &&
+      !row.rule.disabled &&
+      row.rule.disposition == 'route';
+
+  bool _isExactSavedSlot(pb.EnhancementGrantSlot slot) {
+    final target = widget.initialTarget;
+    if (target == null ||
+        slot.profileId != widget.profileId ||
+        !slot.hasRecord() ||
+        !slot.record.scope.hasTarget()) {
+      return false;
+    }
+    final saved = slot.record.scope.target;
+    return saved.kind == target.kind &&
+        saved.value == target.value &&
+        saved.port == target.port &&
+        saved.protocol == target.protocol &&
+        saved.family == target.family;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _targets = widget.initialTarget != null;
+    _rules = widget.ordinaryTraffic;
+    _lastObservedAuthority = widget.authorityToken?.call();
+    widget.operations.addListener(_operationChanged);
+    widget.authority?.addListener(_authorityChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _readEpoch++;
+    _deadlineTimer?.cancel();
+    _editorScrollController.dispose();
+    widget.operations.removeListener(_operationChanged);
+    widget.authority?.removeListener(_authorityChanged);
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant EnhancementGrantsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.authority != widget.authority) {
+      oldWidget.authority?.removeListener(_authorityChanged);
+      widget.authority?.addListener(_authorityChanged);
+    }
+    if (oldWidget.operations != widget.operations) {
+      oldWidget.operations.removeListener(_operationChanged);
+      widget.operations.addListener(_operationChanged);
+    }
+    final authorityChanged = _observeAuthority();
+    if (!widget.isCurrent() || authorityChanged) {
+      _rememberScopeDraft();
+      _deadlineTimer?.cancel();
+      _snapshotStale = true;
+      _sourceAuthority = null;
+      _review = null;
+      _choices = null;
+      _groups = null;
+      _selectedGroup = null;
+      _selectedRule = null;
+      _selectedTarget = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateReviewSheet();
+      });
+    }
+  }
+
+  void _operationChanged() {
+    if (mounted) setState(() {});
+    _updateReviewSheet();
+  }
+
+  void _updateReviewSheet() {
+    if (mounted) _reviewSheetSetState?.call(() {});
+  }
+
+  void _rememberScopeDraft() {
+    final target = _selectedTarget;
+    final rule = _choices?.rules
+        .where((r) => r.bindingOrdinal == _selectedRule)
+        .firstOrNull;
+    _draftScopeLabel = target != null
+        ? '${target.target.value}:${target.target.port} · ${target.rule.kind} ${target.rule.value}'
+        : rule != null
+            ? '${rule.kind} ${rule.value} → ${rule.originalAdapter}'
+            : _selectedGroup ?? _draftScopeLabel;
+    _clearOtherGroupSelection();
+  }
+
+  void _clearOtherGroupSelection() {
+    // Names preserve the user's intent only. They are never rebound to new
+    // descriptors or used by Preview without another explicit checkbox action.
+    _draftOtherGroups.addAll(_otherGroups);
+    _otherGroups.clear();
+  }
+
+  bool _mayChooseOtherGroup(String name) =>
+      _otherGroups.contains(name) ||
+      _draftOtherGroups.contains(name) ||
+      _otherGroups.length + _draftOtherGroups.length < 16;
+
+  void _authorityChanged() {
+    if (!mounted) return;
+    final previous = _lastObservedAuthority;
+    final changed = _observeAuthority();
+    if (!widget.isCurrent() || changed) _invalidateSnapshot();
+    if (widget.ordinaryTraffic &&
+        changed &&
+        previous == null &&
+        _lastObservedAuthority != null &&
+        _current) {
+      _readOnConnect = true;
+      _readOrdinaryAfterConnect();
+    }
+  }
+
+  void _readOrdinaryAfterConnect() {
+    if (!_readOnConnect || _busy || !_current) return;
+    _readOnConnect = false;
+    scheduleMicrotask(() {
+      if (_current && !_busy && _lastObservedAuthority != null) {
+        unawaited(_load());
+      }
+    });
+  }
+
+  bool _observeAuthority() {
+    if (widget.authorityToken == null) return false;
+    final current = widget.authorityToken!();
+    if (current == _lastObservedAuthority) return false;
+    _lastObservedAuthority = current;
+    _authorityRevision++;
+    return true;
+  }
+
+  bool get _deadlineElapsed {
+    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
+    final sourceRead = _lastSourceReadUnixMs;
+    // A declaration already stale when read cannot attest Current, but fresh
+    // choices can still support an explicit new review. A deadline that elapses
+    // while this page holds the snapshot invalidates that page's choices.
+    return actual?.installed == true &&
+            sourceRead != null &&
+            actual!.validUntilUnixMs > sourceRead &&
+            actual.validUntilUnixMs <= _nowMs ||
+        _review != null && _review!.validUntilUnixMs.toInt() <= _nowMs ||
+        _selectedTarget != null &&
+            _selectedTarget!.validUntilUnixMs.toInt() <= _nowMs;
+  }
+
+  void _invalidateSnapshot() {
+    _rememberScopeDraft();
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
+    if (!mounted) return;
+    setState(() {
+      _snapshotStale = true;
+      _sourceAuthority = null;
+      _review = null;
+      _choices = null;
+      _selectedGroup = null;
+      _selectedRule = null;
+      _selectedTarget = null;
+      _groups = null;
+    });
+    _updateReviewSheet();
+  }
+
+  void _scheduleDeadline() {
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
+    if (!mounted || _snapshotStale) return;
+    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
+    final sourceRead = _lastSourceReadUnixMs;
+    final deadlines = <int>[
+      if (actual?.installed == true &&
+          sourceRead != null &&
+          actual!.validUntilUnixMs > sourceRead)
+        actual.validUntilUnixMs,
+      if (_review != null) _review!.validUntilUnixMs.toInt(),
+      if (_selectedTarget != null) _selectedTarget!.validUntilUnixMs.toInt(),
+    ]..sort();
+    if (deadlines.isEmpty) return;
+    // One timer only, bounded to five minutes per wake. It never reads the
+    // network, refreshes authority, probes or submits an operation.
+    final delay = (deadlines.first - _nowMs).clamp(0, 300000);
+    _deadlineTimer = Timer(Duration(milliseconds: delay), () {
+      _deadlineTimer = null;
+      if (!mounted) return;
+      if (!_current || _deadlineElapsed) {
+        _invalidateSnapshot();
+      } else {
+        _scheduleDeadline();
+      }
+    });
+  }
+
+  Future<void> _load({int offset = 0}) async {
+    if (_busy) return;
+    _observeAuthority();
+    var prepareOrdinary = false;
+    final previousChoices = _choices;
+    final epoch = ++_readEpoch;
+    final authorityRevision = _authorityRevision;
+    final authorityAtRead = widget.authorityToken?.call();
+    bool sourceUnchanged() =>
+        widget.authorityToken == null ||
+        authorityAtRead != null &&
+            authorityRevision == _authorityRevision &&
+            widget.authorityToken!() == authorityAtRead;
+    _rememberScopeDraft();
+    setState(() {
+      _busy = true;
+      if (widget.ordinaryTraffic) {
+        _ordinaryCatalogRead = false;
+        _desired = null;
+        _directToProxy = _proxyToDirect = false;
+        _otherGroups.clear();
+      }
+      // A failed source refresh must not leave the previous review actionable.
+      // Core still enforces its CAS, but the page also requires a fresh review.
+      _review = null;
+      _choices = null;
+      _selectedGroup = null;
+      _selectedRule = null;
+      _selectedTarget = null;
+      _groups = null;
+      _error = null;
+    });
+    _updateReviewSheet();
+    try {
+      final desired = await widget.client.read(widget.profileId);
+      if (!_current || epoch != _readEpoch) return;
+      setState(() {
+        _desired = desired;
+      });
+      if (!sourceUnchanged()) {
+        _invalidateSnapshot();
+        return;
+      }
+      var source = await widget.loadSource();
+      var sourceReadUnixMs = _nowMs;
+      pb.ReadEnhancementGrantChoicesResponse? choices;
+      List<pb.EnhancementGrantRuleChoice> dailyRules = const [];
+      // One read-only retry can absorb a telemetry generation advancing between
+      // reads. Each attempt re-reads the actual Core/Host source; it never
+      // retries Preview/Confirm or reconstructs consent from an old review.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (!_current || epoch != _readEpoch) return;
+        if (!sourceUnchanged()) {
+          _invalidateSnapshot();
+          return;
+        }
+        if (source.config.profileId != widget.profileId) {
+          throw StateError(
+              'Configuration changed; return to the original configuration');
+        }
+        final authority = source.tunnel.runtime.monitor?.routeAuthoritySource;
+        if (!(authority != null &&
+            authority.profileId == widget.profileId &&
+            source.tunnel.lifecycle.state ==
+                TunnelLifecycleStateView.running)) {
+          break;
+        }
+        try {
+          final request = pb.ReadEnhancementGrantChoicesRequest(
+              profileId: widget.profileId,
+              expectedStateVersion: common.StateVersion(
+                  lineage: source.config.stateVersion.lineage,
+                  generation: Int64(source.config.stateVersion.generation)),
+              expectedConfigurationRevision:
+                  source.config.configurationRevision,
+              expectedArtifactSha256: authority.artifactSha256,
+              expectedOwnerEpoch: authority.ownerEpoch,
+              kind: _targets
+                  ? pb.EnhancementGrantChoiceKind
+                      .ENHANCEMENT_GRANT_CHOICE_KIND_TARGET
+                  : _rules
+                      ? pb.EnhancementGrantChoiceKind
+                          .ENHANCEMENT_GRANT_CHOICE_KIND_RULE
+                      : pb.EnhancementGrantChoiceKind
+                          .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
+              offset: offset,
+              limit: 32,
+              target: _targets && widget.initialTarget != null
+                  ? enhancementCacheTarget(widget.initialTarget!)
+                  : null,
+              expectedChoicesRevision: _targets && offset > 0
+                  ? previousChoices?.choicesRevision
+                  : null);
+          choices = widget.ordinaryTraffic
+              ? await ordinaryTrafficRulePage(widget.client, request,
+                  () => _current && epoch == _readEpoch && sourceUnchanged(),
+                  onRules: (rows) => dailyRules = rows)
+              : await widget.client.choices(request);
+          break;
+        } on NetPilotControlV1Exception catch (e) {
+          if (attempt != 0 ||
+              !{
+                common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+                common.ErrorCode.ERROR_CODE_CONFLICT,
+                common.ErrorCode.ERROR_CODE_UNAVAILABLE
+              }.contains(e.code)) {
+            rethrow;
+          }
+          if (!sourceUnchanged()) {
+            _invalidateSnapshot();
+            return;
+          }
+          source = await widget.loadSource();
+          sourceReadUnixMs = _nowMs;
+        }
+      }
+      if (!_current || epoch != _readEpoch) return;
+      if (!sourceUnchanged()) {
+        _invalidateSnapshot();
+        return;
+      }
+      pb.ReadEnhancementGrantChoicesResponse? groups;
+      if (choices != null) {
+        if (!_targets && !_rules) {
+          groups = choices;
+        } else if (!widget.ordinaryTraffic ||
+            _ordinaryChoice(choices)?.originalAdapter == 'DIRECT') {
+          final authority = source.tunnel.runtime.monitor?.routeAuthoritySource;
+          if (authority != null) {
+            final groupRequest = pb.ReadEnhancementGrantChoicesRequest(
+                profileId: widget.profileId,
+                expectedStateVersion: choices.sourceStateVersion,
+                expectedConfigurationRevision: choices.configurationRevision,
+                expectedArtifactSha256: authority.artifactSha256,
+                expectedOwnerEpoch: authority.ownerEpoch,
+                kind: pb.EnhancementGrantChoiceKind
+                    .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
+                limit: 128);
+            groups = widget.ordinaryTraffic
+                ? await ordinaryTrafficGroups(
+                    widget.client,
+                    groupRequest,
+                    choices.catalogIdentitySha256,
+                    () => _current && epoch == _readEpoch && sourceUnchanged())
+                : await widget.client.choices(groupRequest);
+          }
+        }
+      }
+      if (!_current || epoch != _readEpoch) return;
+      if (!sourceUnchanged() ||
+          (widget.ordinaryTraffic &&
+              choices != null &&
+              (desired.configurationRevision != choices.configurationRevision ||
+                  (groups != null &&
+                      (groups.sourceStateVersion !=
+                              choices.sourceStateVersion ||
+                          groups.catalogIdentitySha256 !=
+                              choices.catalogIdentitySha256))))) {
+        _invalidateSnapshot();
+        return;
+      }
+      setState(() {
+        _desired = desired;
+        _tunnel = source.tunnel;
+        _lastSourceReadUnixMs = sourceReadUnixMs;
+        final currentAuthority = widget.authorityToken?.call();
+        final usable = widget.authorityToken == null ||
+            authorityRevision == _authorityRevision &&
+                authorityAtRead != null &&
+                currentAuthority == authorityAtRead &&
+                currentAuthority?.matchesSource(source.config, source.tunnel) ==
+                    true;
+        _snapshotStale = !usable;
+        _sourceAuthority = usable ? currentAuthority : null;
+        _choices = usable ? choices : null;
+        _groups = usable ? groups : null;
+        _review = null;
+        _selectedGroup = null;
+        _selectedRule = null;
+        _selectedTarget = null;
+        // Prefill only an unambiguous actual rule match. Permissions and the
+        // review still require action, and a changed match must be selected
+        // explicitly when carrying forward any entered permission.
+        if (widget.targetOnly &&
+            offset == 0 &&
+            !_hasPermission &&
+            _choices?.targetReviewSupported == true &&
+            _choices!.totalChoices == 1) {
+          final choice = _targetChoices(_choices).singleOrNull;
+          if (choice != null && _canSelectTargetChoice(choice)) {
+            _selectedTarget = choice;
+          }
+        }
+        if (widget.ordinaryTraffic) {
+          _dailyRules = usable ? dailyRules : const [];
+          _ordinaryCatalogRead = usable &&
+              source.tunnel.lifecycle.state ==
+                  TunnelLifecycleStateView.running &&
+              source.tunnel.runtime.monitor?.routeAuthoritySource?.profileId ==
+                  widget.profileId;
+          _ordinaryPaused =
+              source.config.adaptiveRoutingPolicy?.optimizationEnabled ==
+                      false ||
+                  source.config.routingPolicy?.dynamicRulesEnabled == false;
+          final rule = _ordinaryChoice(_choices);
+          if (rule != null &&
+              desired.configurationRevision == choices!.configurationRevision &&
+              desired.profileId == widget.profileId &&
+              ordinaryTrafficSlots(desired).isEmpty &&
+              !_ordinaryPaused) {
+            _selectedRule = rule.bindingOrdinal;
+            if (rule.originalAdapter == 'DIRECT') {
+              final candidates = _ordinaryGroupNames;
+              if (candidates.length == 1 &&
+                  groups?.nextOffset == groups?.totalChoices) {
+                _otherGroups.add(candidates.single);
+                _directToProxy = true;
+              }
+            } else {
+              _proxyToDirect = true;
+            }
+            prepareOrdinary = _hasPermission &&
+                _mayReview &&
+                !_usesDailyRuleSelection(rule,
+                    hasOptions:
+                        dailyRules.any((r) => selectableDailyRule(r, rule)),
+                    hasDefaultPermissions: false);
+          }
+        }
+        _error = null;
+      });
+      _scheduleDeadline();
+    } catch (e) {
+      if (mounted && epoch == _readEpoch) {
+        setState(() {
+          _error = _readFailureMessage(e, preview: false);
+          _errorCause = e;
+        });
+      }
+    } finally {
+      if (mounted && epoch == _readEpoch) setState(() => _busy = false);
+      _updateReviewSheet();
+      if (mounted && widget.ordinaryTraffic) _readOrdinaryAfterConnect();
+    }
+    if (prepareOrdinary && _current && epoch == _readEpoch) await _preview();
+  }
+
+  void _changePermission(VoidCallback change) {
+    setState(() {
+      change();
+      _retireEditedReview();
+    });
+    _scheduleDeadline();
+  }
+
+  void _retireEditedReview() {
+    _draftRevision++;
+    _review = null;
+    _reviewSnapshot = null;
+  }
+
+  pb.PreviewEnhancementGrantRequest _previewDraft(
+          pb.ReadEnhancementGrantChoicesResponse choices) =>
+      pb.PreviewEnhancementGrantRequest(
+          profileId: widget.profileId,
+          expectedStateVersion: choices.sourceStateVersion.deepCopy(),
+          expectedConfigurationRevision: choices.configurationRevision,
+          catalogIdentitySha256: choices.catalogIdentitySha256,
+          group: _selectedGroup == null
+              ? null
+              : pb.EnhancementGrantGroupReference(groupName: _selectedGroup),
+          rule: _selectedRule == null
+              ? null
+              : pb.EnhancementGrantRuleReference(bindingOrdinal: _selectedRule),
+          target: _selectedTarget == null
+              ? null
+              : pb.EnhancementGrantTargetReference(
+                  observationRef: _selectedTarget!.observationRef,
+                  target: _selectedTarget!.target.deepCopy()),
+          permissions: pb.EnhancementGrantPermissionIntent(
+              withinOriginalGroup: _within,
+              directToProxy: _directToProxy,
+              proxyToDirect: _proxyToDirect,
+              otherGroupNames: _otherGroups.toList()..sort(),
+              activeProbe: false,
+              hedge: false));
+
+  (String, String, String)? get _knownOwner {
+    final owner = _tunnel?.runtime.monitor?.routeAuthoritySource;
+    return owner == null
+        ? null
+        : (owner.profileId, owner.ownerEpoch, owner.artifactSha256);
+  }
+
+  Object? _knownSelectedBinding(pb.PreviewEnhancementGrantRequest draft) {
+    final choices = _choices;
+    if (choices == null) return null;
+    final proof = pb.ReadEnhancementGrantChoicesResponse(kind: choices.kind);
+    if (draft.hasGroup()) {
+      final rows = choices.groups
+          .where((row) => row.name == draft.group.groupName)
+          .toList();
+      if (rows.length != 1) return null;
+      proof.groups.add(rows.single.deepCopy());
+    } else if (draft.hasRule()) {
+      final rows = choices.rules
+          .where((row) => row.bindingOrdinal == draft.rule.bindingOrdinal)
+          .toList();
+      if (rows.length != 1) return null;
+      proof.rules.add(rows.single.deepCopy());
+    } else {
+      final rows = choices.targets
+          .where((row) =>
+              row.observationRef == draft.target.observationRef &&
+              row.target == draft.target.target)
+          .toList();
+      if (rows.length != 1) return null;
+      proof.targets.add(rows.single.deepCopy());
+    }
+    // Names alone cannot attest an explicitly selected other group's dynamic
+    // descriptor. Keep each already-read descriptor in the same frozen proof.
+    for (final name in draft.permissions.otherGroupNames) {
+      final rows = _groups?.groups.where((row) => row.name == name).toList();
+      if (rows == null || rows.length != 1) return null;
+      proof.groups.add(rows.single.deepCopy());
+    }
+    return proof..freeze();
+  }
+
+  bool _sameDraftInputs(pb.PreviewEnhancementGrantRequest original,
+      pb.PreviewEnhancementGrantRequest draft) {
+    // A harmless global generation can advance after issuance. This comparison
+    // is disclosure-only; no outgoing Core request CAS is changed or weakened.
+    return original.profileId == draft.profileId &&
+        original.expectedStateVersion.lineage ==
+            draft.expectedStateVersion.lineage &&
+        original.expectedConfigurationRevision ==
+            draft.expectedConfigurationRevision &&
+        original.catalogIdentitySha256 == draft.catalogIdentitySha256 &&
+        original.hasGroup() == draft.hasGroup() &&
+        original.hasRule() == draft.hasRule() &&
+        original.hasTarget() == draft.hasTarget() &&
+        (!draft.hasGroup() || original.group == draft.group) &&
+        (!draft.hasRule() || original.rule == draft.rule) &&
+        (!draft.hasTarget() || original.target == draft.target) &&
+        original.permissions == draft.permissions;
+  }
+
+  bool _sameKnownReviewDraft(_GrantReviewSnapshot snapshot,
+          pb.PreviewEnhancementGrantRequest draft) =>
+      snapshot.authorityRevision == _authorityRevision &&
+      snapshot.draftRevision == _draftRevision &&
+      snapshot.authority == _sourceAuthority &&
+      snapshot.owner != null &&
+      snapshot.owner == _knownOwner &&
+      _sameDraftInputs(snapshot.draft, draft) &&
+      snapshot.binding != null &&
+      snapshot.binding == _knownSelectedBinding(draft);
+
+  Future<void> _preview() async {
+    if (_busy ||
+        !_sourceCurrent ||
+        !_mayRead ||
+        _snapshotStale ||
+        _choices == null ||
+        !_hasPermission ||
+        !_hasScope) {
+      return;
+    }
+    if (_deadlineElapsed) {
+      _invalidateSnapshot();
+      return;
+    }
+    final c = _choices!;
+    final request = _previewDraft(c)..freeze();
+    final draftRevision = _draftRevision;
+    final bindingAtSend = _knownSelectedBinding(request);
+    final retained = _reviewSnapshot;
+    if (_review != null &&
+        retained != null &&
+        identical(_review, retained.review)) {
+      if (_sameKnownReviewDraft(retained, request)) {
+        if (widget.ordinaryTraffic) return;
+        // Back did not edit the draft. Show the same immutable snapshot without
+        // refreshing its source, obtaining another lease or renewing its expiry.
+        await _showReview(retained.review);
+      } else {
+        _invalidateSnapshot();
+      }
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _review = null;
+      _reviewSnapshot = null;
+      _outcome = null;
+      _outcomeSucceeded = false;
+    });
+    try {
+      final originalAuthorityRevision = _authorityRevision;
+      final originalAuthority = _sourceAuthority;
+      final originalOwner = _tunnel?.runtime.monitor?.routeAuthoritySource;
+      var reviewedRequest = request;
+      var reviewedBinding = bindingAtSend;
+      late final pb.EnhancementGrantReview review;
+      try {
+        review = await widget.client.preview(request);
+      } on NetPilotControlV1Exception catch (error) {
+        // Preview is read-only. A newer telemetry generation may justify one
+        // fresh read and preview of the SAME selected binding and permissions.
+        // Never retry Confirm, unknown transport outcomes or unchanged state.
+        if (error.code != common.ErrorCode.ERROR_CODE_CONFLICT ||
+            error.origin != common.ErrorOrigin.ERROR_ORIGIN_CORE ||
+            // Other-group dynamic descriptors are not rebound implicitly.
+            // Keep the selected permissions/draft and require explicit refresh.
+            request.permissions.otherGroupNames.isNotEmpty) {
+          rethrow;
+        }
+        if (_draftRevision != draftRevision ||
+            _choices == null ||
+            !_sameDraftInputs(request, _previewDraft(_choices!)) ||
+            bindingAtSend != _knownSelectedBinding(request)) {
+          return;
+        }
+        final source = await widget.loadSource();
+        final sourceReadUnixMs = _nowMs;
+        if (!_sourceCurrent ||
+            _snapshotStale ||
+            _deadlineElapsed ||
+            _authorityRevision != originalAuthorityRevision) {
+          if (_current) _invalidateSnapshot();
+          return;
+        }
+        final owner = source.tunnel.runtime.monitor?.routeAuthoritySource;
+        if (source.config.profileId != widget.profileId ||
+            source.config.configurationRevision != c.configurationRevision ||
+            source.config.stateVersion.lineage !=
+                c.sourceStateVersion.lineage ||
+            source.tunnel.lifecycle.state != TunnelLifecycleStateView.running ||
+            source.tunnel.lifecycle.profileId != widget.profileId ||
+            originalOwner == null ||
+            owner == null ||
+            owner.profileId != originalOwner.profileId ||
+            owner.ownerEpoch != originalOwner.ownerEpoch ||
+            owner.artifactSha256 != originalOwner.artifactSha256 ||
+            originalAuthority != null &&
+                !originalAuthority.matchesSource(
+                    source.config, source.tunnel)) {
+          _invalidateSnapshot();
+          return;
+        }
+        if (Int64(source.config.stateVersion.generation) <=
+            c.sourceStateVersion.generation) {
+          rethrow;
+        }
+        final offset =
+            c.nextOffset - c.groups.length - c.rules.length - c.targets.length;
+        final targetKind = c.kind ==
+            pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_TARGET;
+        final refreshRequest = pb.ReadEnhancementGrantChoicesRequest(
+            profileId: widget.profileId,
+            expectedStateVersion: common.StateVersion(
+                lineage: source.config.stateVersion.lineage,
+                generation: Int64(source.config.stateVersion.generation)),
+            expectedConfigurationRevision: c.configurationRevision,
+            expectedArtifactSha256: owner.artifactSha256,
+            expectedOwnerEpoch: owner.ownerEpoch,
+            kind: c.kind,
+            offset: offset,
+            limit: 32,
+            target: targetKind && widget.initialTarget != null
+                ? enhancementCacheTarget(widget.initialTarget!)
+                : null,
+            expectedChoicesRevision:
+                targetKind && offset > 0 ? c.choicesRevision : null);
+        final fresh = widget.ordinaryTraffic
+            ? await ordinaryTrafficRulePage(widget.client, refreshRequest,
+                () => _sourceCurrent && _draftRevision == draftRevision)
+            : await widget.client.choices(refreshRequest);
+        if (fresh == null) {
+          if (_current) _invalidateSnapshot();
+          return;
+        }
+        if (_draftRevision != draftRevision ||
+            _choices == null ||
+            !_sameDraftInputs(request, _previewDraft(_choices!)) ||
+            bindingAtSend != _knownSelectedBinding(request)) {
+          return;
+        }
+        bool sameSelection() {
+          if (request.hasGroup()) {
+            final old = c.groups
+                .where((v) => v.name == request.group.groupName)
+                .toList();
+            final next = fresh.groups
+                .where((v) => v.name == request.group.groupName)
+                .toList();
+            return old.length == 1 &&
+                next.length == 1 &&
+                old.single == next.single;
+          }
+          if (request.hasRule()) {
+            final old = c.rules
+                .where((v) => v.bindingOrdinal == request.rule.bindingOrdinal)
+                .toList();
+            final next = fresh.rules
+                .where((v) => v.bindingOrdinal == request.rule.bindingOrdinal)
+                .toList();
+            return old.length == 1 &&
+                next.length == 1 &&
+                old.single == next.single;
+          }
+          final old = c.targets
+              .where((v) =>
+                  v.observationRef == request.target.observationRef &&
+                  v.target == request.target.target)
+              .toList();
+          final next = fresh.targets
+              .where((v) =>
+                  v.observationRef == request.target.observationRef &&
+                  v.target == request.target.target)
+              .toList();
+          return old.length == 1 &&
+              next.length == 1 &&
+              old.single == next.single &&
+              old.single.validUntilUnixMs.toInt() > _nowMs;
+        }
+
+        if (!_sourceCurrent ||
+            _snapshotStale ||
+            _deadlineElapsed ||
+            _authorityRevision != originalAuthorityRevision ||
+            fresh.catalogIdentitySha256 != c.catalogIdentitySha256 ||
+            !sameSelection()) {
+          if (_current) _invalidateSnapshot();
+          return;
+        }
+        // Publish only the read snapshot whose complete source and selected
+        // binding passed the same checks above. Returning from review must not
+        // send this older page snapshot's CAS again. Keep authority and the
+        // explicit scope/permissions unchanged; Core still checks its exact CAS.
+        final refreshed = fresh.deepCopy()..freeze();
+        setState(() {
+          _choices = refreshed;
+          _tunnel = source.tunnel;
+          _lastSourceReadUnixMs = sourceReadUnixMs;
+        });
+        _scheduleDeadline();
+        final next = request.deepCopy()
+          ..expectedStateVersion = refreshed.sourceStateVersion.deepCopy()
+          ..freeze();
+        reviewedRequest = next;
+        reviewedBinding = _knownSelectedBinding(next);
+        review = await widget.client.preview(next);
+      }
+      // A callback from a previous frame can still edit while Preview awaits.
+      // An edit (including ABA) retires this reply, never the user's new draft.
+      if (_draftRevision != draftRevision ||
+          _choices == null ||
+          !_sameDraftInputs(reviewedRequest, _previewDraft(_choices!)) ||
+          reviewedBinding != _knownSelectedBinding(reviewedRequest)) {
+        return;
+      }
+      if (widget.ordinaryTraffic) {
+        final rule = _ordinaryChoice(_choices);
+        if (rule == null ||
+            !review.scope.hasRule() ||
+            !ordinaryBindingMatches(review.scope.rule, rule) ||
+            review.collectionRevision != _desired?.collectionRevision) {
+          _invalidateSnapshot();
+          return;
+        }
+      }
+      final selectedTarget = _selectedTarget;
+      if (selectedTarget != null &&
+          (!review.scope.hasTarget() ||
+              review.scope.target.rule.ruleSpace !=
+                  selectedTarget.rule.ruleSpace ||
+              review.scope.target.rule.bindingOrdinal !=
+                  selectedTarget.rule.bindingOrdinal ||
+              review.scope.target.rule.ruleFingerprint !=
+                  selectedTarget.rule.ruleFingerprint ||
+              review.scope.target.rule.originalAdapter !=
+                  selectedTarget.rule.originalAdapter)) {
+        throw const FormatException(
+            'review changed the actual observed first match');
+      }
+      if (_sourceCurrent &&
+          !_snapshotStale &&
+          review.validUntilUnixMs.toInt() > _nowMs) {
+        final snapshot = _GrantReviewSnapshot(
+            review: review.deepCopy()..freeze(),
+            draft: reviewedRequest,
+            binding: reviewedBinding,
+            authority: _sourceAuthority,
+            authorityRevision: _authorityRevision,
+            draftRevision: draftRevision,
+            owner: _knownOwner,
+            readAtUnixMs: _nowMs);
+        setState(() {
+          _review = snapshot.review;
+          _reviewSnapshot = snapshot;
+          _error = null;
+        });
+        _scheduleDeadline();
+        // Present the reviewed evidence independently of the long editor.
+        // Confirmation remains a second, explicit action with a fixed footer.
+        setState(() => _busy = false);
+        if (!widget.ordinaryTraffic) await _showReview(snapshot.review);
+      } else if (_current) {
+        _invalidateSnapshot();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = _readFailureMessage(e, preview: true);
+          _errorCause = e;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+        _updateReviewSheet();
+      }
+    }
+  }
+
+  Future<void> _showReview(pb.EnhancementGrantReview displayedReview) async {
+    if (!mounted || _reviewSheetOpen) return;
+    final readAt = _reviewSnapshot;
+    final readAtText =
+        readAt != null && identical(readAt.review, displayedReview)
+            ? DateTime.fromMillisecondsSinceEpoch(readAt.readAtUnixMs)
+                .toLocal()
+                .toIso8601String()
+                .replaceFirst('T', ' ')
+                .split('.')
+                .first
+            : null;
+    _reviewSheetOpen = true;
+    try {
+      await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          isDismissible: false,
+          enableDrag: false,
+          builder: (sheetContext) =>
+              StatefulBuilder(builder: (context, update) {
+                _reviewSheetSetState = update;
+                final zh = context.appLanguage == AppLanguage.zh;
+                String s(String cn, String en) => zh ? cn : en;
+                final usable = identical(_review, displayedReview) &&
+                    !_snapshotStale &&
+                    !_deadlineElapsed &&
+                    _sourceCurrent &&
+                    displayedReview.validUntilUnixMs.toInt() > _nowMs;
+                final review = displayedReview;
+                final until = DateTime.fromMillisecondsSinceEpoch(
+                        review.validUntilUnixMs.toInt())
+                    .toLocal()
+                    .toIso8601String()
+                    .replaceFirst('T', ' ')
+                    .split('.')
+                    .first;
+                return PopScope(
+                    canPop: !_busy,
+                    child: SizedBox(
+                        height: MediaQuery.sizeOf(context).height * .88,
+                        child: Column(children: [
+                          if (widget.connectionControlsBuilder
+                              case final controls?)
+                            controls(context,
+                                localOperationInProgress: _busy, compact: true),
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+                              child: Row(children: [
+                                Expanded(
+                                    child: Text(
+                                        s('审阅并保存授权',
+                                            'Review and save permission'),
+                                        key: const Key('grant-review-sheet'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge)),
+                                IconButton(
+                                    key: const Key('grant-review-close'),
+                                    tooltip: s('返回编辑', 'Return to editing'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => Navigator.pop(sheetContext),
+                                    icon: const Icon(Icons.close))
+                              ])),
+                          Expanded(
+                              child: SingleChildScrollView(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(review.scope.hasGroup()
+                                            ? review.scope.group.name
+                                            : review.scope.hasRule()
+                                                ? '${review.scope.rule.kind} ${review.scope.rule.value} → ${review.scope.rule.originalAdapter}'
+                                                : '${review.scope.target.value}:${review.scope.target.port} · ${review.scope.target.protocol.toUpperCase()} · ${review.scope.target.family.toUpperCase()}\n${review.scope.target.rule.kind} ${review.scope.target.rule.value} → ${review.scope.target.rule.originalAdapter}'),
+                                        if (review.hasOriginalGroup())
+                                          Text(
+                                              '${s('原组候选', 'Original group candidates')}: ${review.originalGroup.effectiveMemberCount}'),
+                                        if (review.scope.hasTarget()) ...[
+                                          Text(s(
+                                              '只在此精确目标实际命中已审阅原规则时增强；其他目标、端口、协议、地址族或不同原规则命中不包含。',
+                                              'Enhance only this exact target when it matches the reviewed original rule; other targets, ports, protocols, families or original matches are excluded.')),
+                                          Text(s(
+                                              '此目标范围优先，规则和组权限不合并。目标授权无效、过期或执行未确认时，保留原配置行为，不借更宽权限换路。',
+                                              'This target scope takes precedence; rule and group permissions are not combined. Invalid, expired or unconfirmed target execution keeps original native behavior without borrowing broader permission.'))
+                                        ],
+                                        const SizedBox(height: 12),
+                                        Text(
+                                            '${s('原组内', 'Within original group')}: ${review.permissions.withinOriginalGroup ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
+                                        Text(
+                                            '${s('其他组', 'Other groups')}: ${review.permissions.otherGroups.isEmpty ? s('无', 'None') : review.permissions.otherGroups.map((g) => g.name).join(', ')}'),
+                                        Text(
+                                            '${s('代理 → 直连', 'Proxy → DIRECT')}: ${review.permissions.proxyToDirect ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
+                                        Text(
+                                            '${s('直连 → 代理', 'DIRECT → proxy')}: ${review.permissions.directToProxy ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
+                                        Text(s('主动验证：不允许；并发尝试：不允许。',
+                                            'Active probes: not allowed; hedging: not allowed.')),
+                                        const SizedBox(height: 12),
+                                        Text(s(
+                                            '未保存前不会授权。授权只影响后续新连接，不迁移已建立连接，也不重放请求。配置、网络或成员变化可能要求重新审阅。',
+                                            'Nothing is granted before saving. Permission affects future connections only; existing connections are not migrated and requests are not replayed. Configuration, network or member changes may require a fresh review.')),
+                                        Text(
+                                            '${s('此次审阅期限截至', 'This review deadline')}: $until',
+                                            key: const Key(
+                                                'grant-review-deadline')),
+                                        if (readAtText != null)
+                                          Text(
+                                              '${s('审阅读取时间', 'Review read at')}: $readAtText',
+                                              key: const Key(
+                                                  'grant-review-read-at')),
+                                        Text(
+                                            s('这是已读取的审阅快照。再次打开保留原内容与期限；保存时会重新核对来源。',
+                                                'This is the previously read review snapshot. Reopening keeps its evidence and deadline; saving revalidates the source.'),
+                                            key: const Key(
+                                                'grant-review-snapshot')),
+                                        Text(s('这是本次确认的期限，不代表已改善访问。',
+                                            'This is the confirmation deadline, not evidence of improved access.'))
+                                      ]))),
+                          SafeArea(
+                              top: false,
+                              child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                                  child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (_busy)
+                                          const LinearProgressIndicator(
+                                              key: Key('grant-save-busy')),
+                                        if (_error != null)
+                                          _errorFeedback('grant-save-error'),
+                                        if (_outcome != null)
+                                          Text(_outcome!,
+                                              key: const Key(
+                                                  'grant-save-outcome')),
+                                        if (!usable && _outcome == null)
+                                          Text(
+                                              s('此次审阅已失效。返回编辑并刷新，重新选择范围后预览；不会自动保存。',
+                                                  'This review is no longer valid. Return to editing, refresh, select the scope and review again; nothing is saved automatically.'),
+                                              key: const Key(
+                                                  'grant-review-invalid')),
+                                        if (usable && _pending)
+                                          Text(
+                                              s('仅预览，尚未保存。上一条操作仍待处理，保存授权暂不可用；原记录保留，不会重发。',
+                                                  'Preview only — not saved. Saving is blocked while the previous operation remains pending. Its record is retained and nothing is resent.'),
+                                              key: const Key(
+                                                  'grant-review-save-blocked')),
+                                        if (_pending && !_busy)
+                                          OutlinedButton(
+                                              key: const Key(
+                                                  'grant-review-query'),
+                                              onPressed: _queryPending,
+                                              child: Text(s('查询原操作结果',
+                                                  'Query original outcome'))),
+                                        if (usable)
+                                          FilledButton(
+                                              key: const Key('grant-confirm'),
+                                              onPressed: !_busy && _mayReview
+                                                  ? () => _submit(pb.ExecuteRequest(
+                                                      confirmEnhancementGrant: pb
+                                                          .ConfirmEnhancementGrantRequest(
+                                                              profileId: widget
+                                                                  .profileId,
+                                                              reviewId: review
+                                                                  .reviewId,
+                                                              reviewSha256: review
+                                                                  .reviewSha256,
+                                                              expectedCollectionRevision:
+                                                                  review
+                                                                      .collectionRevision,
+                                                              expectedSlotRevision:
+                                                                  review
+                                                                      .slotRevision)))
+                                                  : null,
+                                              child: Text(s('确认并保存授权',
+                                                  'Confirm and save permission'))),
+                                        if (_outcomeSucceeded &&
+                                            !_busy &&
+                                            !_pending)
+                                          FilledButton(
+                                              key: const Key('grant-save-done'),
+                                              onPressed: () =>
+                                                  _viewSavedPermissions(
+                                                      sheetContext),
+                                              child: Text(s('完成，查看已保存授权',
+                                                  'Done — view saved permissions')))
+                                      ])))
+                        ])));
+              }));
+    } finally {
+      _reviewSheetSetState = null;
+      _reviewSheetOpen = false;
+    }
+  }
+
+  void _viewSavedPermissions(BuildContext sheetContext) {
+    Navigator.pop(sheetContext);
+    if (!_editorScrollController.hasClients) return;
+    // The editor retains its old scroll position behind the review. Start at
+    // the list header so its lazy children are laid out before locating it.
+    _editorScrollController.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final savedContext = _savedPermissionsKey.currentContext;
+      if (savedContext != null) {
+        unawaited(Scrollable.ensureVisible(savedContext,
+            duration: const Duration(milliseconds: 200)));
+      }
+    });
+  }
+
+  void _markOrdinarySetupSaved() {
+    final finish = widget.onOrdinarySetupFinished;
+    if (finish == null || !_current || _ordinarySetupSaved) return;
+    setState(() => _ordinarySetupSaved = true);
+    finish();
+  }
+
+  Future<void> _finishConfirmedGrantOutcome() async {
+    if (!mounted) return;
+    final operations = widget.operations;
+    final snapshot = operations.snapshot;
+    if (snapshot?.intent?.isEnhancementGrant != true ||
+        snapshot!.intent!.profileId != widget.profileId ||
+        !operations.confirmedTerminal ||
+        !operations.canDismiss) {
+      return;
+    }
+    final state = operations.enhancementGrantCommit?.mutation.state ??
+        operations.enhancementGrantStatus?.receipt.state;
+    final committed = state == common.MutationState.MUTATION_STATE_COMMITTED;
+    final revoking = snapshot.intent!.enhancementGrantCommand.command
+        .hasRevokeEnhancementGrant();
+    final zh = context.appLanguage == AppLanguage.zh;
+    setState(() {
+      _outcomeSucceeded = committed;
+      _outcome = committed
+          ? (revoking
+              ? (zh ? '授权已撤销。' : 'Permission revoked.')
+              : (zh
+                  ? '授权配置已保存。保存不等于正在执行或已改善访问。'
+                  : 'Permission configuration saved. Saving does not prove execution or improved access.'))
+          : (zh
+              ? '授权未保存：原操作已明确拒绝。请重新审阅，不会自动重发。'
+              : 'Permission was not saved: the original operation was rejected. Review again; it will not be resent automatically.');
+      _review = null;
+    });
+    _updateReviewSheet();
+    // Delete only this exact, proven terminal metadata snapshot. Unknown or
+    // lost outcomes never reach this path and remain query-only.
+    await operations.dismissReviewed(snapshot);
+    if (committed && !revoking) {
+      _markOrdinarySetupSaved();
+    }
+  }
+
+  String _operationFailureMessage(Object error) {
+    final zh = context.appLanguage == AppLanguage.zh;
+    final operations = widget.operations;
+    final intent = operations.pending;
+    final state = operations.enhancementGrantCommit?.mutation.state ??
+        operations.enhancementGrantStatus?.receipt.state;
+    if (intent != null &&
+        intent.isEnhancementGrant &&
+        intent.profileId == widget.profileId &&
+        state == common.MutationState.MUTATION_STATE_COMMITTED) {
+      final action = intent.isEnhancementGrantRevoke
+          ? (zh ? '授权已撤销' : 'Permission was revoked')
+          : (zh ? '授权已保存' : 'Permission was saved');
+      return zh
+          ? '$action，但本机待处理记录整理失败。不会重发；可查询原操作并再次整理。'
+          : '$action, but local pending-record cleanup failed. Nothing is resent; query the original operation to retry cleanup.';
+    }
+    if (intent != null &&
+        intent.isEnhancementGrant &&
+        intent.profileId == widget.profileId &&
+        state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL) {
+      return zh
+          ? '原操作已明确拒绝，但本机待处理记录整理失败。不会重发。'
+          : 'The original operation was rejected, but local pending-record cleanup failed. Nothing is resent.';
+    }
+    return _pending
+        ? (zh
+            ? '结果待确认，仅查询原操作，不会重新提交。'
+            : 'Outcome is unconfirmed. Query the original operation only; it will not be resubmitted.')
+        : (zh
+            ? '未能完成授权操作。请刷新状态并重新审阅，不会自动提交。'
+            : 'The permission action could not be completed. Refresh its state and review again; nothing is submitted automatically.');
+  }
+
+  String _readFailureMessage(Object error, {required bool preview}) {
+    final zh = context.appLanguage == AppLanguage.zh;
+    String s(String cn, String en) => zh ? cn : en;
+    final task = preview
+        ? s('预览未完成', 'Preview did not complete')
+        : s('读取未完成', 'Read did not complete');
+    final unchanged =
+        s('本次未保存或更改授权。', 'This did not save or change permission.');
+    if (error is NetPilotControlV1Exception) {
+      final guidance = switch (error.code) {
+        common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION => s(
+            '当前连接的规则来源尚未确认。请确认已连接此配置，再刷新并重新选择范围。',
+            'The rule source for this connection is unconfirmed. Connect this configuration, then refresh and select the scope again.'),
+        common.ErrorCode.ERROR_CODE_CONFLICT => preview &&
+                (_desired?.slots.any(
+                      (slot) => slot.desiredState == 'imported_pending_review',
+                    ) ??
+                    false)
+            ? s(
+                '若此范围已有“导入后待审阅”记录，请先明确结束本配置的该条待审阅状态，再重新选择范围并预览；撤销历史会保留，来源配置的授权不受影响。其他配置或连接变化请刷新后重新选择。',
+                'If this scope has an imported pending-review record, explicitly end that local pending review first, then select the scope and preview again. Revocation history is retained and source-configuration permissions are unaffected. Refresh and reselect for other configuration or connection changes.',
+              )
+            : s(
+                '配置、连接或审阅已变化。请刷新并重新选择范围后预览。',
+                'The configuration, connection or review changed. Refresh, select the scope and preview again.',
+              ),
+        common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT => s(
+            '所选范围或许可未通过检查。请检查选择后重新预览。',
+            'The selected scope or permissions failed validation. Check the selections and preview again.'),
+        common.ErrorCode.ERROR_CODE_NOT_FOUND => s('配置或所选范围已不存在。请返回，重新选择当前配置。',
+            'The configuration or selected scope no longer exists. Return and select the current configuration.'),
+        common.ErrorCode.ERROR_CODE_PERMISSION_DENIED => s(
+            '当前条件不允许读取或审阅此范围。请返回确认配置和连接权限。',
+            'This scope cannot be read or reviewed with the current permissions. Return and check the configuration and connection permissions.'),
+        common.ErrorCode.ERROR_CODE_CANCELLED => s('本次任务已取消。需要继续时请刷新并重新预览。',
+            'This task was cancelled. Refresh and preview again when ready.'),
+        common.ErrorCode.ERROR_CODE_PERSISTENCE_FAILED => s(
+            '本机记录暂时无法读取或保存。请保留现有记录，稍后刷新。',
+            'Local records cannot currently be read or saved. Keep the existing records and refresh later.'),
+        common.ErrorCode.ERROR_CODE_PROTOCOL_MISMATCH ||
+        common.ErrorCode.ERROR_CODE_UNSUPPORTED_OPERATION =>
+          s('当前应用版本无法完成此项操作。请检查应用版本或功能支持情况。',
+              'This app version cannot complete the action. Check the app version and supported features.'),
+        _ => error.origin == common.ErrorOrigin.ERROR_ORIGIN_TRANSPORT
+            ? s('与本机服务的通信暂时不可用。请稍后刷新；不会自动重试。',
+                'Communication with the local service is unavailable. Refresh later; no automatic retry will follow.')
+            : error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST
+                ? s('系统连接状态暂时不可读。请确认 VPN 状态后刷新。',
+                    'The system connection state is unavailable. Check the VPN state and refresh.')
+                : s('服务暂时不可用或未及时返回。请稍后刷新并重新预览。',
+                    'The service is unavailable or did not respond in time. Refresh and preview again later.'),
+      };
+      return '$task${zh ? '。' : '. '}$guidance $unchanged';
+    }
+    return '$task${zh ? '。' : '. '}${s('请刷新状态并重新预览。', 'Refresh the state and preview again.')} $unchanged';
+  }
+
+  Widget _errorFeedback(String identifier) {
+    final zh = context.appLanguage == AppLanguage.zh;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(
+          child: Text(_error!,
+              key: Key(identifier),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis)),
+      if (_errorCause != null)
+        IconButton(
+            key: Key('$identifier-details'),
+            tooltip: zh ? '查看技术详情' : 'View technical details',
+            onPressed: () => _showErrorDetails(_errorCause!),
+            icon: const Icon(Icons.info_outline, size: 20)),
+    ]);
+  }
+
+  Future<void> _showErrorDetails(Object error) async {
+    final zh = context.appLanguage == AppLanguage.zh;
+    final fields = _grantTechnicalFields(error);
+    final details = error is NetPilotControlV1Exception
+        ? '${error.message}\ncode: ${error.code?.name ?? 'unspecified'}\norigin: ${error.origin?.name ?? 'unspecified'}'
+        : error.toString();
+    await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          final dialog = AlertDialog(
+              scrollable: true,
+              title: Text(zh ? '技术详情' : 'Technical details'),
+              content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_error != null) Text(_error!),
+                    const SizedBox(height: 12),
+                    SelectableText(details,
+                        key: const Key('grant-error-technical-text')),
+                    if (fields.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(zh ? '校验字段' : 'Validation fields'),
+                      SelectableText(fields.join('\n'),
+                          key: const Key('grant-error-technical-fields')),
+                    ],
+                  ]),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: Text(zh ? '关闭' : 'Close')),
+              ]);
+          final controls = widget.connectionControlsBuilder;
+          return controls == null
+              ? dialog
+              : connectionAwareDialog(dialogContext,
+                  controlsBuilder: controls, child: dialog);
+        });
+  }
+
+  Future<void> _revokeSavedSlot(pb.EnhancementGrantSlot displayed) async {
+    if (_busy || !_current || !_mayReview || _desired == null) return;
+    if (widget.targetOnly && !_isExactSavedSlot(displayed)) return;
+    if ((widget.ordinaryTraffic || widget.targetOnly) &&
+        (ModalRoute.isCurrentOf(context) == false ||
+            !_desired!.slots.any((s) => s == displayed))) {
+      return;
+    }
+    final epoch = _readEpoch;
+    final profileId = widget.profileId;
+    final record = displayed.record.deepCopy();
+    final command = pb.ExecuteRequest(
+      revokeEnhancementGrant: pb.RevokeEnhancementGrantRequest(
+        profileId: profileId,
+        recordId: record.recordId,
+        expectedRecordRevision: record.revision,
+        expectedRecordSha256: record.identitySha256,
+        expectedCollectionRevision: _desired!.collectionRevision,
+        expectedSlotRevision: displayed.slotRevision,
+      ),
+    );
+    if (displayed.desiredState == 'imported_pending_review') {
+      final zh = context.appLanguage == AppLanguage.zh;
+      String s(String cn, String en) => zh ? cn : en;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          final dialog = AlertDialog(
+            key: const Key('grant-end-imported-dialog'),
+            scrollable: true,
+            title: Text(
+              s('结束此配置的待审阅状态？', 'End pending review for this configuration?'),
+            ),
+            content: Text(
+              s(
+                '配置：${widget.profileName}\n\n仅结束本机此配置的待审阅状态，并保留撤销历史。这条历史记录目前不会执行；来源配置的授权不受影响。\n\n如需启用相同范围，请之后从当前配置重新选择、预览并明确确认。不会自动保存新授权。',
+                'Configuration: ${widget.profileName}\n\nEnd only this configuration’s local pending review and retain the revocation history. This historical record does not execute; permissions on the source configuration are unaffected.\n\nTo enable the same scope, select it again from the current configuration, preview it and explicitly confirm. No new permission is saved automatically.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(s('取消', 'Cancel')),
+              ),
+              FilledButton(
+                key: const Key('grant-end-imported-confirm'),
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(s('结束待审阅', 'End pending review')),
+              ),
+            ],
+          );
+          final controls = widget.connectionControlsBuilder;
+          return controls == null
+              ? dialog
+              : connectionAwareDialog(
+                  dialogContext,
+                  controlsBuilder: controls,
+                  child: dialog,
+                );
+        },
+      );
+      if (accepted != true ||
+          !_current ||
+          widget.profileId != profileId ||
+          epoch != _readEpoch) {
+        return;
+      }
+    }
+    await _submit(command, record: record);
+  }
+
+  Future<void> _submit(pb.ExecuteRequest command,
+      {pb.EnhancementGrantRecord? record}) async {
+    if (_busy || !_current || !_mayReview) return;
+    if (command.hasConfirmEnhancementGrant() &&
+        (!_sourceCurrent ||
+            _snapshotStale ||
+            _review == null ||
+            _deadlineElapsed)) {
+      _invalidateSnapshot();
+      return;
+    }
+    final review = _review;
+    final epoch = _readEpoch;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _outcomeSucceeded = false;
+      _reviewSnapshot = null;
+    });
+    _updateReviewSheet();
+    try {
+      await widget.operations.changeEnhancementGrant(command,
+          reviewed: command.hasConfirmEnhancementGrant() ? review : null,
+          reviewedRecord: record,
+          profileDisplayName: widget.profileName,
+          canSendReviewed: () =>
+              _current &&
+              epoch == _readEpoch &&
+              (!widget.ordinaryTraffic ||
+                  ModalRoute.isCurrentOf(context) != false) &&
+              (!command.hasConfirmEnhancementGrant() ||
+                  _sourceCurrent &&
+                      !_snapshotStale &&
+                      review != null &&
+                      review.validUntilUnixMs.toInt() > _nowMs &&
+                      !_deadlineElapsed));
+      await _finishConfirmedGrantOutcome();
+      if (mounted) {
+        setState(() {
+          _review = null;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = _operationFailureMessage(e);
+          _errorCause = e;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _review = null;
+        });
+        _updateReviewSheet();
+      }
+    }
+    if (_current && !_pending && _outcome != null) await _load();
+  }
+
+  Future<void> _queryPending() async {
+    if (_busy || !_pending) return;
+    setState(() => _busy = true);
+    _updateReviewSheet();
+    try {
+      await widget.operations.refresh();
+      await _finishConfirmedGrantOutcome();
+      if (mounted && !_pending) setState(() => _error = null);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = _operationFailureMessage(e);
+          _errorCause = e;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      _updateReviewSheet();
+    }
+    if (_current && !_pending && _outcome != null) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.ordinaryTraffic) return _ordinaryPage();
+    final zh = context.appLanguage == AppLanguage.zh;
+    String s(String cn, String en) => zh ? cn : en;
+    final exactTarget = widget.targetOnly ? widget.initialTarget! : null;
+    final allSlots = _desired?.slots ?? const <pb.EnhancementGrantSlot>[];
+    final savedSlots = exactTarget == null
+        ? allSlots
+        : allSlots.where(_isExactSavedSlot).toList();
+    final targetChoices = _targetChoices(_choices).toList();
+    String savedStateLabel(String state) => switch (state) {
+          'active' => s('已授权', 'Authorized'),
+          'needs_review' => s('需重新审阅', 'Review required'),
+          'imported_pending_review' => s('导入后待审阅', 'Imported; review required'),
+          'revoked' => s('已撤销', 'Revoked'),
+          'expired' => s('已到期', 'Expired'),
+          _ => s('状态未知', 'Unknown state'),
+        };
+    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
+    final nowUnixMs = _nowMs;
+    final draftOtherGroups = _draftOtherGroups.toList()..sort();
+    String clock(int value) => DateTime.fromMillisecondsSinceEpoch(value)
+        .toLocal()
+        .toIso8601String()
+        .replaceFirst('T', ' ')
+        .split('.')
+        .first;
+    final enabled = !_busy && _mayRead && widget.isCurrent();
+    final mutationEnabled = enabled && _mayReview;
+    return Scaffold(
+        appBar: AppBar(
+            title: Text(exactTarget == null
+                ? s('增强授权', 'Enhancement permissions')
+                : s('目标选路', 'Target routing'))),
+        body: Column(children: [
+          if (widget.connectionControlsBuilder case final controls?)
+            controls(context, localOperationInProgress: _busy, compact: true),
+          Expanded(
+              child: ListView(
+                  controller: _editorScrollController,
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                // Keep the small summary and saved-list anchor in one lazy child,
+                // so returning to it also works with large text or long summaries.
+                Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TargetOperationPendingCard(
+                          coordinator: widget.operations,
+                          connectionControlsBuilder:
+                              widget.connectionControlsBuilder),
+                      Text(widget.profileName,
+                          style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 8),
+                      if (exactTarget != null) ...[
+                        Text(
+                            '${targetEndpoint(exactTarget)} · ${exactTarget.protocol.toUpperCase()} · ${exactTarget.family.toUpperCase()}',
+                            style: Theme.of(context).textTheme.titleLarge),
+                        const SizedBox(height: 4),
+                        Text(s('针对这个目标单独授权，变更用于后续新连接。撤销后，匹配的规则或代理组仍可允许自动选路。',
+                            'Changes to this target’s permission affect future connections. After revocation, matching rule or proxy group permissions may still apply.')),
+                      ] else
+                        Text(s('未授权时按原配置运行。授权只影响后续新连接；已建立连接不迁移，也不重放请求。',
+                            'Without permission, the original configuration applies. Permission affects future connections only; existing connections and requests are not replayed.')),
+                      const SizedBox(height: 12),
+                      if (exactTarget == null && !_snapshotStale)
+                        Text(
+                            !widget.isCurrent() || _snapshotStale
+                                ? s('最近读取的快照已失效，当前执行上下文未确认',
+                                    'The last-read snapshot is stale; current execution context is unconfirmed')
+                                : actual == null
+                                    ? s('当前执行上下文未确认',
+                                        'Current execution context unavailable')
+                                    : !actual.installed
+                                        ? s('最近读取时未加载增强集合',
+                                            'No enhancement collection was loaded at the last read')
+                                        : actual.validUntilUnixMs <= nowUnixMs
+                                            ? s('最近读取的集合声明已到期，当前执行上下文未确认',
+                                                'The last-read collection declaration expired; current execution context is unconfirmed')
+                                            : actual.current
+                                                ? s('最近读取时增强集合上下文有效 · 仅 TCP。具体授权和访问结果仍需分别核实。',
+                                                    'Collection context was valid at the last read · TCP only. Individual permission and access results require separate evidence.')
+                                                : s('最近读取时集合已加载，但执行上下文未确认',
+                                                    'A collection was loaded at the last read, but its execution context was unconfirmed'),
+                            key: const Key('grant-context-snapshot')),
+                      if (exactTarget == null && _lastSourceReadUnixMs != null)
+                        Text(
+                            '${s('最近读取（本机时间）', 'Last read (device time)')}: ${clock(_lastSourceReadUnixMs!)}',
+                            key: const Key('grant-last-read')),
+                      if (exactTarget == null && actual?.installed == true)
+                        Text(
+                            '${s('集合声明期限截至', 'Collection declaration deadline')}: ${clock(actual!.validUntilUnixMs)}',
+                            key: const Key('grant-status-deadline')),
+                      if (exactTarget == null && !_snapshotStale)
+                        Text(s('这是最近读取的快照，不是实时执行证明。连接、网络或配置变化后请手动刷新。',
+                            'This is the last-read snapshot, not live execution proof. Refresh after connection, network or configuration changes.')),
+                      if (_snapshotStale)
+                        Text(
+                            s('当前执行上下文未确认。请检查连接状态，刷新并重新预览；不会自动提交授权。',
+                                'Current execution context is unconfirmed. Check the connection, refresh and review again; no permission is submitted automatically.'),
+                            key: const Key('grant-snapshot-stale')),
+                      if (!widget.isCurrent())
+                        Text(s('配置已改变，请返回重新打开。',
+                            'Configuration changed. Return and reopen.')),
+                      if (_pending) ...[
+                        Text(widget.operations.confirmedTerminal
+                            ? s('原操作结果已确认，本机待处理记录尚未整理。仍可编辑并预览范围，保存授权需先处理原记录；不会重新提交原操作。',
+                                'The original outcome is confirmed, but its local pending record remains. Editing and scope previews are available; saving waits for that record to be resolved. The original action is not resent.')
+                            : s('上一条操作结果待确认。仍可编辑并预览范围，保存授权需先处理原记录；查询不会重发原操作。',
+                                'The previous outcome is unconfirmed. Editing and scope previews are available; saving waits for that record to be resolved. Queries do not resend the original action.')),
+                        OutlinedButton(
+                            onPressed: _busy ? null : _queryPending,
+                            child: Text(s('查询操作结果', 'Query outcome'))),
+                      ],
+                      Row(key: _savedPermissionsKey, children: [
+                        Expanded(
+                            child: Text(
+                                exactTarget == null
+                                    ? s('已保存的授权', 'Saved permissions')
+                                    : s('此目标的授权记录',
+                                        'Permissions for this target'),
+                                style: Theme.of(context).textTheme.titleSmall)),
+                        IconButton(
+                            tooltip: s('刷新', 'Refresh'),
+                            onPressed: enabled ? () => _load() : null,
+                            icon: const Icon(Icons.refresh))
+                      ]),
+                    ]),
+                if (exactTarget != null &&
+                    _desired != null &&
+                    savedSlots.isEmpty)
+                  Text(s('此目标尚无单独的授权记录。',
+                      'No individual permission is saved for this target.'))
+                else if (exactTarget == null && savedSlots.isEmpty)
+                  Text(s('没有本版明确确认的授权。旧设置不会自动授予权限。',
+                      'No explicitly confirmed current-version permissions. Older settings do not grant permission.')),
+                for (final slot in savedSlots)
+                  Card(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        ListTile(
+                            title: Text(slot.record.scope.hasGroup()
+                                ? slot.record.scope.group.name
+                                : slot.record.scope.hasRule()
+                                    ? '${slot.record.scope.rule.kind} ${slot.record.scope.rule.value}'
+                                    : '${slot.record.scope.target.value}:${slot.record.scope.target.port} · ${slot.record.scope.target.protocol.toUpperCase()} · ${slot.record.scope.target.family.toUpperCase()}'),
+                            subtitle: Text(
+                                '${s('保存状态', 'Saved state')}: ${savedStateLabel(slot.desiredState)}\n${s('保存不等于正在执行或已改善访问', 'Saved does not mean executing or improved access')}'),
+                            trailing: slot.desiredState == 'revoked' ||
+                                    slot.desiredState ==
+                                        'imported_pending_review'
+                                ? null
+                                : TextButton(
+                                    onPressed: mutationEnabled
+                                        ? () => _revokeSavedSlot(slot)
+                                        : null,
+                                    child: Text(s('撤销', 'Revoke')))),
+                        if (slot.desiredState == 'imported_pending_review')
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              child: Text(s(
+                                  '本机待审阅记录不会执行。审阅相同范围前，先明确结束此配置的待审阅状态，再从当前配置重新选择并预览。保留撤销历史，来源配置的授权不受影响。',
+                                  'This local pending-review record does not execute. Before reviewing the same scope, explicitly end its pending review for this configuration, then select and preview from the current configuration. Revocation history is retained; source-configuration permissions are unaffected.'))),
+                        if (slot.desiredState == 'imported_pending_review')
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                              child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                      onPressed: mutationEnabled
+                                          ? () => _revokeSavedSlot(slot)
+                                          : null,
+                                      child: Text(
+                                          s('结束待审阅', 'End pending review'))))),
+                      ])),
+                const Divider(height: 32),
+                if (_outcome != null && !_reviewSheetOpen)
+                  Text(_outcome!, key: const Key('grant-page-outcome')),
+                Text(
+                    exactTarget == null
+                        ? s('在原配置上授权',
+                            'Authorize on the original configuration')
+                        : s('审阅此目标的授权', 'Review permission for this target'),
+                    style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                if (_draftScopeLabel != null && !_hasScope)
+                  Text(
+                      '${s('草稿范围', 'Draft scope')}: $_draftScopeLabel\n${s('许可意图已保留。请重新选择范围；跨组许可需重新勾选，再预览并确认保存。', 'Permission intent is retained. Select the scope again and reselect any other groups, then preview and confirm saving.')}',
+                      key: const Key('grant-draft-scope')),
+                if (exactTarget == null)
+                  SegmentedButton<int>(
+                      segments: [
+                        ButtonSegment(
+                            value: 0, label: Text(s('策略组', 'Groups'))),
+                        ButtonSegment(
+                            value: 1, label: Text(s('实际规则', 'Actual rules'))),
+                        ButtonSegment(
+                            value: 2, label: Text(s('具体目标', 'Targets'))),
+                      ],
+                      selected: {
+                        _targets
+                            ? 2
+                            : _rules
+                                ? 1
+                                : 0
+                      },
+                      onSelectionChanged: enabled
+                          ? (v) {
+                              setState(() {
+                                _rememberScopeDraft();
+                                _retireEditedReview();
+                                _choices = null;
+                                _groups = null;
+                                _selectedGroup = null;
+                                _selectedRule = null;
+                                _selectedTarget = null;
+                                _targets = v.single == 2;
+                                _rules = v.single == 1;
+                              });
+                              _load();
+                            }
+                          : null),
+                if (_choices == null)
+                  Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                _busy
+                                    ? s('正在读取当前范围信息…',
+                                        'Reading current scope information…')
+                                    : _snapshotStale
+                                        ? s('范围信息已失效。请刷新后重新选择；许可意图已保留，跨组许可需重新勾选，不会自动保存。',
+                                            'Scope information is no longer valid. Refresh and select again; permission intent is retained, other groups must be reselected and nothing is saved automatically.')
+                                        : s('当前范围来源尚未确认。请检查连接状态后刷新范围。',
+                                            'The current scope source is unconfirmed. Check the connection state, then refresh the scope.'),
+                                key: const Key('grant-choices-status')),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                                key: const Key('grant-refresh-scope'),
+                                onPressed: enabled ? () => _load() : null,
+                                icon: const Icon(Icons.refresh),
+                                label: Text(s('刷新范围', 'Refresh scope'))),
+                          ])),
+                RadioGroup<String>(
+                    groupValue: _selectedGroup,
+                    onChanged: (v) {
+                      if (enabled) {
+                        setState(() {
+                          _selectedGroup = v;
+                          _selectedRule = null;
+                          _retireEditedReview();
+                          _selectedTarget = null;
+                          _clearOtherGroupSelection();
+                        });
+                      }
+                    },
+                    child: Column(children: [
+                      for (final g in _choices?.groups ??
+                          <pb.EnhancementGrantGroupChoice>[])
+                        RadioListTile<String>(
+                            value: g.name,
+                            enabled: enabled,
+                            title: Text(g.name),
+                            subtitle: Text(
+                                '${g.kind} · ${g.rawSelected} · ${g.effectiveMemberCount} ${s('有效成员', 'effective members')}'))
+                    ])),
+                RadioGroup<int>(
+                    groupValue: _selectedRule,
+                    onChanged: (v) {
+                      if (enabled) {
+                        setState(() {
+                          _selectedRule = v;
+                          _selectedGroup = null;
+                          _retireEditedReview();
+                          _selectedTarget = null;
+                          _clearOtherGroupSelection();
+                        });
+                      }
+                    },
+                    child: Column(children: [
+                      for (final r in _choices?.rules ??
+                          <pb.EnhancementGrantRuleChoice>[])
+                        RadioListTile<int>(
+                            value: r.bindingOrdinal,
+                            enabled: enabled &&
+                                r.descriptorKnown &&
+                                !r.disabled &&
+                                r.adapterIsGroup,
+                            title: Text('${r.kind} ${r.value}'),
+                            subtitle: Text(
+                                '${r.originalAdapter} · ${s('原配置出口', 'original egress')}'))
+                    ])),
+                if (_choices != null &&
+                    _choices!.nextOffset != 0 &&
+                    _choices!.nextOffset < _choices!.totalChoices)
+                  OutlinedButton(
+                      onPressed: enabled
+                          ? () => _load(offset: _choices!.nextOffset)
+                          : null,
+                      child: Text(s('下一页', 'Next page'))),
+                if (_targets) ...[
+                  Text(s('仅使用真实访问记录的精确目标与实际原规则；不会根据域名后缀、共享 IP 或默认端口推断。',
+                      'Use exact targets and actual original matches from real access records; never infer from domain suffixes, shared IP or a default port.')),
+                  if (_choices?.targetReviewSupported != true ||
+                      targetChoices.isEmpty)
+                    Text(s('尚未取得此目标可审阅的真实匹配记录。请在连接此配置后访问目标，再重新读取；不会自动探测补齐。',
+                        'No reviewable actual match is available. Access the target while this configuration is connected, then reload; no automatic probe will fill the gap.')),
+                  RadioGroup<String>(
+                      groupValue: _selectedTarget?.observationRef,
+                      onChanged: (ref) {
+                        if (!enabled) return;
+                        setState(() {
+                          _selectedTarget = targetChoices
+                              .singleWhere((t) => t.observationRef == ref);
+                          _selectedGroup = null;
+                          _selectedRule = null;
+                          _retireEditedReview();
+                          _clearOtherGroupSelection();
+                        });
+                        _scheduleDeadline();
+                      },
+                      child: Column(children: [
+                        for (final t in targetChoices)
+                          RadioListTile<String>(
+                              value: t.observationRef,
+                              enabled: enabled && _canSelectTargetChoice(t),
+                              title: Text(
+                                  '${targetEndpoint(enhancementCacheTargetView(t.target))} · ${t.target.protocol.toUpperCase()} · ${t.target.family.toUpperCase()}'),
+                              subtitle: Text(
+                                  '${t.rule.kind} ${t.rule.value} → ${t.rule.originalAdapter}\n${s('实际观察', 'Observed')}: ${clock(t.issuedAtUnixMs.toInt())}'))
+                      ])),
+                ],
+                CheckboxListTile(
+                    key: const Key('grant-within'),
+                    value: _within,
+                    onChanged: enabled
+                        ? (v) => _changePermission(() => _within = v ?? false)
+                        : null,
+                    title: Text(s('允许在原组有效候选内自动改善',
+                        'Allow automatic improvement within original group candidates'))),
+                CheckboxListTile(
+                    value: _proxyToDirect,
+                    onChanged: enabled
+                        ? (v) =>
+                            _changePermission(() => _proxyToDirect = v ?? false)
+                        : null,
+                    title: Text(
+                        s('单独允许代理 → 直连', 'Separately allow proxy → DIRECT'))),
+                CheckboxListTile(
+                    value: _directToProxy,
+                    onChanged: enabled
+                        ? (v) =>
+                            _changePermission(() => _directToProxy = v ?? false)
+                        : null,
+                    title: Text(
+                        s('单独允许直连 → 代理', 'Separately allow DIRECT → proxy'))),
+                if (_draftOtherGroups.isNotEmpty) ...[
+                  Text(
+                      '${s('此前选择的其他组', 'Previously selected other groups')}: ${draftOtherGroups.join(', ')}\n${s('这里只保留草稿。请从当前列表重新勾选；本次预览仅包含当前勾选，不会自动保存。', 'This is a draft only. Select again from the current list; the next preview includes only currently checked groups and nothing is saved automatically.')}',
+                      key: const Key('grant-other-group-draft')),
+                  Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                          key: const Key('grant-clear-other-group-draft'),
+                          onPressed: enabled
+                              ? () => setState(() => _draftOtherGroups.clear())
+                              : null,
+                          child: Text(s('清除跨组草稿', 'Clear other-group draft')))),
+                ],
+                if (_draftOtherGroups.isNotEmpty &&
+                    _otherGroups.length + _draftOtherGroups.length >= 16)
+                  Text(s('跨组选择与草稿合计最多16组。可先清除不再需要的草稿，再增加其他组。',
+                      'Other-group selections and drafts are limited to 16 groups. Clear drafts you no longer need before adding other groups.')),
+                ExpansionTile(
+                    key: const PageStorageKey<String>('grant-other-groups'),
+                    title:
+                        Text(s('单独允许使用其他组', 'Separately allow other groups')),
+                    subtitle: Text(s('不勾选就不允许跨组；组列表不是权限',
+                        'Unchecked groups are not permitted; a group list is not permission')),
+                    children: [
+                      for (final group in _groups?.groups ??
+                          <pb.EnhancementGrantGroupChoice>[])
+                        if (group.name !=
+                            (_selectedTarget?.rule.originalAdapter ??
+                                _selectedGroup ??
+                                (_selectedRule == null
+                                    ? null
+                                    : _choices?.rules
+                                        .where((r) =>
+                                            r.bindingOrdinal == _selectedRule)
+                                        .firstOrNull
+                                        ?.originalAdapter)))
+                          CheckboxListTile(
+                              value: _otherGroups.contains(group.name),
+                              title: Text(group.name),
+                              onChanged: enabled &&
+                                      _mayChooseOtherGroup(group.name)
+                                  ? (value) => _changePermission(() {
+                                        if (value == true &&
+                                            !_mayChooseOtherGroup(group.name)) {
+                                          return;
+                                        }
+                                        // Editing one group resolves only its
+                                        // reference; other draft names remain.
+                                        _draftOtherGroups.remove(group.name);
+                                        if (value == true) {
+                                          _otherGroups.add(group.name);
+                                        } else {
+                                          _otherGroups.remove(group.name);
+                                        }
+                                      })
+                                  : null)
+                    ]),
+                Text(s('主动验证和并发尝试未获授权。实际能力不足时保持原生行为；不会改写 YAML。',
+                    'Active probes and hedging are not authorized. Unsupported execution keeps native behavior; YAML is not rewritten.')),
+                const SizedBox(height: 12),
+              ])),
+        ]),
+        // The next action and its local result never depend on the editor's
+        // scroll position. Inserting a failure cannot push it off the phone.
+        bottomNavigationBar: SafeArea(
+            top: false,
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_error != null)
+                        KeyedSubtree(
+                            key: const Key('grant-error'),
+                            child: _errorFeedback('grant-preview-error')),
+                      if (_busy)
+                        const LinearProgressIndicator(
+                            key: Key('grant-preview-busy')),
+                      OutlinedButton(
+                          key: const Key('grant-preview'),
+                          onPressed: enabled &&
+                                  !_snapshotStale &&
+                                  _hasPermission &&
+                                  _hasScope
+                              ? _preview
+                              : null,
+                          child: Text(s('预览授权范围', 'Preview permission scope'))),
+                    ]))));
+  }
+}

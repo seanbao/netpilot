@@ -1,0 +1,227 @@
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/bridge/control_v1_adapters.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as wire;
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/home/home_network_scene.dart';
+
+final _version = CoreStateVersionView(lineage: 's1:${'a' * 32}', generation: 2);
+final _owner = RuntimeEvidenceOwner(
+  profileId: 'current',
+  session: TunnelSessionCursorView(
+    opaqueId: 'a' * 64,
+    generation: 1,
+    revision: 1,
+    updatedAt: 1,
+  ),
+  artifact: TunnelArtifactIdentityView(
+    configSha256: 'a' * 64,
+    sourceStateVersion: _version,
+    smartRouting: true,
+  ),
+);
+final _producer = 'rm1:${'b' * 32}';
+const _second = 1000000000;
+
+RuntimeObservationView _connection(
+  String id, {
+  String host = 'example.test',
+  String destination = '192.0.2.10:443',
+  String network = 'tcp',
+  String outbound = 'Office',
+  List<String> chain = const ['Gateway', 'Office'],
+  int revision = 1,
+  bool suspect = false,
+  bool probe = false,
+}) =>
+    RuntimeObservationView(
+      id: id,
+      profileId: _owner.profileId,
+      state: 'active',
+      network: network,
+      host: host,
+      destination: destination,
+      rule: 'MATCH',
+      outbound: outbound,
+      outboundType: outbound == 'DIRECT' ? 'direct' : 'proxy',
+      chain: chain,
+      uploadBytes: 8,
+      downloadBytes: suspect ? 0 : 32,
+      createdAt: 1000,
+      observedAt: 1004,
+      closedAt: 0,
+      suspect: suspect,
+      reason: '',
+      provenance: RuntimeEvidenceProvenanceView(
+        profileId: _owner.profileId,
+        tunnelSession: TunnelSessionCursorView(
+          opaqueId: _owner.session.opaqueId,
+          generation: 1,
+          revision: revision,
+          updatedAt: _owner.session.updatedAt,
+        ),
+        tunnelArtifact: _owner.artifact,
+        producerOpaqueId: probe ? 'mp1:${'b' * 32}' : _producer,
+        producerGeneration: 1,
+        producerKind: probe ? 'manual_probe' : 'connection_monitor',
+      ),
+    );
+
+RuntimeConfigView _snapshot(List<RuntimeObservationView> rows) =>
+    RuntimeConfigView(
+      profileId: _owner.profileId,
+      stateVersion: _version,
+      runtimePolicy: RuntimePolicyView.fromJson(const {}),
+      availablePaths: const [],
+      ruleOverlays: const [],
+      decisionCache: const [],
+      observations: rows,
+      observationTotal: rows.length,
+      metricSamples: const [],
+      metricSampleTotal: 0,
+    );
+
+wire.RuntimeObservation _wireTransfer({
+  bool wrongTransferOwner = false,
+  bool missingWindow = false,
+}) {
+  const download = [0, 256000, 512000, 576000, 640000];
+  return wire.RuntimeObservation(
+    id: 'measured-connection',
+    profileId: _owner.profileId,
+    state: 'active',
+    network: 'tcp',
+    host: 'download.example.test',
+    destination: '192.0.2.10:443',
+    outbound: 'DIRECT',
+    outboundType: 'direct',
+    chain: const ['DIRECT'],
+    uploadBytes: Int64(400),
+    downloadBytes: Int64(download.last),
+    createdUnixSeconds: Int64(1000),
+    observedUnixSeconds: Int64(1004),
+    provenance: wire.RuntimeEvidenceProvenance(
+      profileId: _owner.profileId,
+      tunnelSession: wire.TunnelSessionCursor(
+        ref: wire.TunnelSessionRef(
+          opaqueId: _owner.session.opaqueId,
+          generation: Int64.ONE,
+        ),
+        revision: Int64.ONE,
+        updatedUnixMs: Int64.ONE,
+      ),
+      tunnelArtifact: wire.TunnelArtifactIdentity(
+        configSha256: _owner.artifact.configSha256,
+        sourceStateVersion: common.StateVersion(
+          lineage: _version.lineage,
+          generation: Int64(_version.generation),
+        ),
+        smartRouting: true,
+      ),
+      producer: wire.RuntimeEvidenceProducerRef(
+        opaqueId: _producer,
+        generation: Int64.ONE,
+        kind: wire.RuntimeEvidenceProducerKind
+            .RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR,
+      ),
+    ),
+    transfer: wire.RuntimeTransferObservation(
+      nativeOwnerEpoch:
+          wrongTransferOwner ? 'rm1:${'c' * 32}:1' : '$_producer:1',
+      attemptId: '${'d' * 32}:1',
+      windows: [
+        for (var i = 0; i < 4; i++)
+          wire.RuntimeTransferWindow(
+            sequence: Int64(i + 1 + (missingWindow && i > 1 ? 1 : 0)),
+            startedUnixNs: Int64((1000 + i) * _second),
+            observedUnixNs: Int64((1001 + i) * _second),
+            elapsedNs: Int64(i < 2 ? _second : 2 * _second),
+            uploadStartBytes: Int64(i * 100),
+            uploadEndBytes: Int64((i + 1) * 100),
+            downloadStartBytes: Int64(download[i]),
+            downloadEndBytes: Int64(download[i + 1]),
+          ),
+      ],
+    ),
+  );
+}
+
+void main() {
+  test('the scene separates configured inventory, observed hops and targets',
+      () {
+    final profile = ProfileView.fromJson({
+      'id': _owner.profileId,
+      'nodes': [
+        {'display_name': 'Gateway', 'type': 'ss'},
+        {'display_name': 'Idle', 'type': 'vmess'},
+      ],
+      'proxy_groups': [
+        {'name': 'Office', 'type': 'select'},
+      ],
+    });
+    final scene = HomeNetworkScene.build(
+      owner: _owner,
+      profile: profile,
+      snapshot: _snapshot([
+        _connection('proxy'),
+        _connection('group-only', chain: []),
+        _connection('direct',
+            host: '',
+            destination: '[2001:db8::1]:8443',
+            network: 'udp',
+            outbound: 'DIRECT',
+            chain: const ['DIRECT'],
+            suspect: true),
+        _connection('provider', chain: const ['Provider leaf', 'Office']),
+        _connection('wrong-cursor', revision: 2),
+        _connection('probe', probe: true),
+      ]),
+    );
+    final connections = {
+      for (final row in scene.connections) row.observation.id: row
+    };
+    expect(connections.keys, ['proxy', 'group-only', 'direct', 'provider']);
+    expect(connections['proxy']!.hops, ['Office', 'Gateway']);
+    expect(connections['proxy']!.exitNodeId, 'proxy:Gateway');
+    expect(connections['group-only']!.exitNodeId, isNull);
+    expect(connections['direct']!.direct, isTrue);
+    expect(connections['direct']!.exitNodeId, isNull);
+    expect(connections['direct']!.target.value, '2001:db8::1');
+    expect(connections['direct']!.target.port, 8443);
+    expect(connections['direct']!.quality,
+        HomeNetworkConnectionQuality.needsAttention);
+    expect(connections['provider']!.exitNodeId, 'observedExit:Provider leaf');
+    expect(scene.connectionsForNode('group:Office'), hasLength(3));
+    expect(scene.connectionsForNode('proxy:Idle'), isEmpty);
+    expect(HomeNetworkScene.build(profile: profile).nodes, hasLength(3));
+  });
+
+  test('native adapter windows produce a time-weighted average and recent dip',
+      () {
+    final row = controlV1RuntimeObservationView(_wireTransfer());
+    final scene =
+        HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner);
+    final transfer = scene.connections.single.transfer!;
+    expect(transfer.averageDownloadBytesPerSecond, closeTo(640000 / 6, .001));
+    expect(transfer.peakDownloadBytesPerSecond, 256000);
+    expect(transfer.windowCount, 4);
+    expect(transfer.recentDownloadRateDropped, isTrue);
+  });
+
+  test(
+      'different producer or gapped native windows leave transfer rates unavailable',
+      () {
+    for (final row in [
+      _wireTransfer(wrongTransferOwner: true),
+      _wireTransfer(missingWindow: true),
+    ]) {
+      final view = controlV1RuntimeObservationView(row);
+      final scene =
+          HomeNetworkScene.build(snapshot: _snapshot([view]), owner: _owner);
+      expect(scene.connections.single.transfer, isNull);
+      expect(scene.connections.single.quality,
+          HomeNetworkConnectionQuality.twoWay);
+    }
+  });
+}

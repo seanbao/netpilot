@@ -3,7 +3,6 @@ package appservice
 import (
 	"context"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 
@@ -17,7 +16,9 @@ func (s *Service) CompileProfile(ctx context.Context, req model.CompileProfileRe
 }
 
 func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRequest) (*model.CompileResult, error) {
-	_ = ctx
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	target := req.Target
 	if target == "" {
 		target = "mihomo"
@@ -29,6 +30,9 @@ func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRe
 		return nil, fmt.Errorf("compile profile: runtime evaluation time is required for a tunnel artifact")
 	}
 	content := req.Content
+	if len(content) > MaxProfileContentBytes {
+		return nil, fmt.Errorf("compile profile: %w", validateProfileContentInput(content))
+	}
 	if strings.TrimSpace(content) == "" && req.ProfileID != "" {
 		var err error
 		content, err = s.profileContent(req.ProfileID)
@@ -36,8 +40,11 @@ func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRe
 			return nil, err
 		}
 	}
-	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("compile profile: content is required")
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateProfileContentInput(content); err != nil {
+		return nil, fmt.Errorf("compile profile: %w", err)
 	}
 	sourceName := req.SourceName
 	if sourceName == "" {
@@ -45,6 +52,9 @@ func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRe
 	}
 	profile, cfg, err := clash.ImportProfile(sourceName, []byte(content))
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if profileID := strings.TrimSpace(req.ProfileID); profileID != "" {
@@ -85,13 +95,13 @@ func (s *Service) CompileProfileFileAt(
 	runtimeEvaluationUnixSeconds int64,
 	hostExecutionCapability *model.TunnelArtifactHostExecutionCapability,
 ) (*model.CompileResult, error) {
-	content, err := os.ReadFile(path)
+	content, err := readProfileContentFile(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("read profile file: %w", err)
+		return nil, err
 	}
 	return s.CompileProfile(ctx, model.CompileProfileRequest{
 		SourceName:                   path,
-		Content:                      string(content),
+		Content:                      content,
 		Target:                       target,
 		RuntimeEvaluationUnixSeconds: runtimeEvaluationUnixSeconds,
 		HostExecutionCapability:      hostExecutionCapability,

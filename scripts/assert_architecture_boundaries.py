@@ -36,28 +36,45 @@ GO_LAYER_IMPORTS: dict[str, frozenset[str]] = {
 	"internal/routing": frozenset({"internal/model"}),
 	"internal/policycatalog": frozenset({"internal/model"}),
     "internal/redaction": frozenset(),
+    # Shared bounded DNS observation contracts stay independent of services and platforms.
+    "internal/dnsevidence": frozenset(),
+    # Repair decisions consume pure route/evidence contracts, never the probe engine.
+    "internal/rulerepair": frozenset({"internal/routing"}),
+    "internal/targetverify": frozenset({"internal/routing"}),
+    # Typed catalog admission transport is above Core and receives native functions by injection.
+    # Temporary target authority joins the installed catalog to the native DNS
+    # capture's bounded value type; this adds no resolver/network dependency.
+    "internal/runtimecatalog": frozenset({"internal/appservice", "internal/routing", "internal/dnsevidence", "internal/rulerepair"}),
     "internal/importer/clash": frozenset({"internal/model", "internal/redaction"}),
     "internal/compiler/mihomo": frozenset({"internal/importer/clash", "internal/model"}),
     "internal/appservice": frozenset(
         {
             "internal/compiler/mihomo",
+            "internal/dnsevidence",
             "internal/importer/clash",
             "internal/model",
 			"internal/policycatalog",
             "internal/redaction",
+			"internal/rulerepair",
 			"internal/routing",
         }
     ),
     "internal/controlv1": frozenset(
         {
             "internal/appservice",
+            "internal/dnsevidence",
             "internal/contract/gen/netpilot/v1",
             "internal/model",
             "internal/redaction",
+			"internal/rulerepair",
 			"internal/routing",
         }
     ),
-    "mobile/netpilot": frozenset({"internal/appservice", "internal/controlv1"}),
+    # The mobile composition root binds the actual native catalog reader to typed Core admission.
+    # Core itself still cannot import mobile/mihomo or this transport adapter.
+    "mobile/netpilot": frozenset(
+        {"internal/appservice", "internal/controlv1", "internal/runtimecatalog", "mobile/mihomo"}
+    ),
     # The CLI is a composition root. It may materialize an explicit typed Host
     # execution contract, but the appservice/compiler must never infer one.
     "cmd/netpilot": frozenset(
@@ -74,6 +91,10 @@ GO_BEHAVIOR_ROOTS = (
 	"internal/routing",
 	"internal/policycatalog",
     "internal/redaction",
+    "internal/dnsevidence",
+    "internal/runtimecatalog",
+    "internal/rulerepair",
+    "internal/targetverify",
 )
 PURE_DART_SUFFIXES = ("_coordinator.dart", "_planner.dart", "_state.dart")
 PURE_DART_FORBIDDEN_IMPORTS = (
@@ -87,6 +108,9 @@ PURE_DART_ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
     # FrameTiming is an observation supplied by Flutter's renderer. The coordinator remains free
     # of widgets, services and platform channels; only this narrow timing type is allowed.
     "diagnostics/ui_session_coordinator.dart": frozenset({"dart:ui"}),
+    # This application presentation owner exposes ChangeNotifier state to views; its operations
+    # still depend only on typed ports. Widgets, platform services and IO remain forbidden.
+    "activity/target_operation_coordinator.dart": frozenset({"package:flutter/foundation.dart"}),
 }
 FLUTTER_SERVICES_ALLOWED_FILES = frozenset(
     {
@@ -769,7 +793,9 @@ def _kotlin_function_body(source: str, signature: str) -> str | None:
     return None
 
 
-def _mask_kotlin_non_code(source: str, *, mask_literals: bool = True) -> str:
+def _mask_kotlin_non_code(
+    source: str, *, mask_literals: bool = True, mask_go_raw_strings: bool = False,
+) -> str:
     """Mask Kotlin comments and, optionally, literals while preserving offsets and newlines."""
 
     masked = list(source)
@@ -807,6 +833,13 @@ def _mask_kotlin_non_code(source: str, *, mask_literals: bool = True) -> str:
             start = index
             end = source.find('"""', index + 3)
             index = len(source) if end < 0 else end + 3
+            if mask_literals:
+                blank(start, index)
+            continue
+        if mask_go_raw_strings and source[index] == "`":
+            start = index
+            end = source.find("`", index + 1)
+            index = len(source) if end < 0 else end + 1
             if mask_literals:
                 blank(start, index)
             continue
@@ -867,6 +900,59 @@ def _kotlin_named_type_scope(source: str, name: str) -> str | None:
             end = _kotlin_balanced_end(masked, index, "{", "}")
             return None if end is None else source[match.start():end + 1]
     return None
+
+
+def source_code_tokens(source: str) -> tuple[str, ...]:
+    """Code/literal tokens, ignoring formatting and comments (not literal text).
+
+    This is a narrow structural source check, not a Dart/Kotlin parser. Runtime
+    behavior remains covered by widget/coordinator tests and mutation tests.
+    """
+    code = _mask_kotlin_non_code(source, mask_literals=False)
+    return tuple(re.findall(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[A-Za-z_$][\w$]*|[0-9]+|[^\s]", code))
+
+
+def source_contains_tokens(source: str, fragment: str) -> bool:
+    tokens = source_code_tokens(source)
+    expected = source_code_tokens(fragment)
+    return bool(expected) and any(
+        tokens[index:index + len(expected)] == expected
+        for index in range(len(tokens) - len(expected) + 1)
+    )
+
+
+def source_named_argument_tokens(call_scope: str) -> dict[str, tuple[str, ...]]:
+    """Read direct named arguments; nested calls cannot lend a sibling property."""
+    arguments: dict[str, tuple[str, ...]] = {}
+    tokens = source_code_tokens(call_scope)
+    start = 0
+    depth = 0
+    for index, token in enumerate((*tokens, ",")):
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            depth -= 1
+        elif token == "," and depth == 0:
+            argument = tokens[start:index]
+            if len(argument) >= 3 and argument[1] == ":":
+                name = argument[0]
+                if name in arguments:
+                    return {}  # Duplicate ownership declarations are invalid.
+                arguments[name] = argument[2:]
+            start = index + 1
+    return arguments
+
+
+def source_call_scopes(source: str, name: str) -> list[str]:
+    """Balanced argument scopes keep adjacent widgets from lending invariants."""
+    masked = _mask_kotlin_non_code(source)
+    scopes: list[str] = []
+    for match in re.finditer(rf"\b{re.escape(name)}\s*\(", masked):
+        opening = masked.find("(", match.start(), match.end())
+        end = _kotlin_balanced_end(masked, opening, "(", ")")
+        if end is not None:
+            scopes.append(source[opening + 1:end])
+    return scopes
 
 
 def _named_brace_scope(source: str, declaration: str) -> str | None:
@@ -1366,7 +1452,7 @@ def check_flutter_layers(repository: Path) -> list[Violation]:
 def check_flutter_navigation_authority_boundary(
     repository: Path,
 ) -> list[Violation]:
-    """Protect the one Home/Advanced presentation authority and lazy routes."""
+    """Protect the shared three-task navigation authority, responsive presentation and lazy routes."""
 
     relative_paths = {
         "route": "ui/flutter/lib/app_route.dart",
@@ -1376,6 +1462,9 @@ def check_flutter_navigation_authority_boundary(
         "presenter": "ui/flutter/lib/home/home_page_presenter.dart",
         "home": "ui/flutter/lib/home/simple_home_page.dart",
         "advanced": "ui/flutter/lib/home/advanced_workspace.dart",
+        "navigation": "ui/flutter/lib/design/experience_navigation.dart",
+        "config": "ui/flutter/lib/config/config_widgets.dart",
+        "activity": "ui/flutter/lib/activity/target_evidence_page.dart",
     }
     paths = {name: repository / relative for name, relative in relative_paths.items()}
     violations: list[Violation] = []
@@ -1418,7 +1507,8 @@ def check_flutter_navigation_authority_boundary(
         "advancedProfiles,",
         "advancedPolicy,",
         "advancedRules,",
-        "advancedDiagnostics;",
+        "advancedDiagnostics,",
+        "activity;",
         "return HomeRoute.values[value]",
         "fromAdvancedSectionIndex",
     )
@@ -1433,6 +1523,9 @@ def check_flutter_navigation_authority_boundary(
         "HomeRoute _lastAdvancedRoute = HomeRoute.advancedProfiles",
         "void selectPrimaryDestination(int index)",
         "void selectAdvancedSection(int index)",
+        "void selectRoute(HomeRoute route)",
+        "void selectDestination(HomeRoute route)",
+        "void navigateBack()",
     ):
         if token not in sources["controller"]:
             violations.append(
@@ -1445,18 +1538,22 @@ def check_flutter_navigation_authority_boundary(
     shell = sources["shell"]
     for token in (
         "'netpilot.nav.home'",
-        "'netpilot.nav.advanced'",
-        "selectedIndex: route.isAdvanced ? 1 : 0",
+        "ExperienceNavigation(",
+        "onSelected: onRouteSelected",
+        "if (wide)",
+        "bottomNavigationBar: wide",
     ):
         if token not in shell:
             violations.append(
                 Violation(paths["shell"], f"HomeShell is missing {token}")
             )
-    if shell.count("NavigationDestination(") != 2:
+    if shell.count("ExperienceNavigation(") != 2 or any(
+        token in shell for token in ("NavigationDestination(", "NavigationBar(", "NavigationRail(")
+    ):
         violations.append(
             Violation(
                 paths["shell"],
-                "HomeShell must expose exactly two bottom destinations",
+                "HomeShell must use the same three-task navigation for rail and bottom destinations",
             )
         )
     for token in ("onBackToHome", "Icons.arrow_back"):
@@ -1468,19 +1565,50 @@ def check_flutter_navigation_authority_boundary(
                 )
             )
 
+    navigation = sources["navigation"]
+    destinations = re.search(r"final\s+destinations\s*=\s*\[([\s\S]*?)\n\s*\];", navigation)
+    identifiers = (
+        "connectionDestinationIdentifier", "activityDestinationIdentifier",
+        "profilesDestinationIdentifier",
+    )
+    if destinations is None or any(
+        len(re.findall(r"\b" + identifier + r"\b", destinations.group(1))) != 1
+        for identifier in identifiers
+    ) or len(re.findall(r"\b\w+DestinationIdentifier\b", destinations.group(1))) != 3:
+        violations.append(Violation(paths["navigation"], "navigation must retain exactly three distinct task destinations"))
+    for token in (
+        "'netpilot.nav.home'", "'netpilot.nav.activity'", "'netpilot.nav.profiles'",
+        "HomeRoute.home", "HomeRoute.activity", "HomeRoute.advancedProfiles", "route.primaryDestination == target",
+        "onSelected(target)", "selected: selected", "identifier: identifier",
+        # Large-text layout is checked by the UI/physical-device matrix. Do not
+        # require the old two-row layout's local variable as an architecture rule.
+        "SingleChildScrollView(", "shortScreen",
+    ):
+        if token not in navigation:
+            violations.append(Violation(paths["navigation"], f"shared task navigation is missing {token}"))
+    if re.search(r"\b(?:Navigator\.|NetPilotControlV1Client\b|setState\()", navigation):
+        violations.append(Violation(paths["navigation"], "task navigation must delegate route changes to its typed controller callback"))
+
     presenter = sources["presenter"]
     for token in (
-        "if (state.route == HomeRoute.home)",
+        "if (state.route == HomeRoute.home && customPolicyOwner == null)",
+        "currentOwner != customPolicyOwner",
+        "build(pageContext, customPolicyOwner: owner)",
         "return SimpleHomePage(",
         "final advancedChild = switch (route)",
         "HomeRoute.advancedProfiles => ConfigPage(",
         "HomeRoute.advancedPolicy || HomeRoute.advancedRules => RulesPage(",
         "HomeRoute.advancedDiagnostics => DiagnosticsPage(",
+        "TargetEvidencePage(",
+        "initialSearch: initialSearch",
     ):
         if token not in presenter:
             violations.append(
                 Violation(paths["presenter"], f"lazy route presenter is missing {token}")
             )
+    if (not re.search(r"\bWidget\s+targetPage\s*\(", presenter)
+            or not re.search(r"\bHomeRoute\.activity\s*=>\s*targetPage\s*\(", presenter)):
+        violations.append(Violation(paths["presenter"], "lazy route presenter is missing its target page factory"))
     for token in ("ControlPage(", "IndexedStack(", "List<Widget> pages"):
         if token in presenter:
             violations.append(
@@ -1490,27 +1618,23 @@ def check_flutter_navigation_authority_boundary(
                 )
             )
 
+    # Task entries live in their owning page, not a second navigation bar.
+    for name, tokens in {
+        "config": ("'netpilot.advanced.policy'", "'netpilot.advanced.rules'", "onTap: onOpenRouting", "onTap: onOpenRules"),
+        "activity": ("'netpilot.activity.diagnostics'", "onPressed: widget.onOpenDiagnostics"),
+        "screen": ("_controller.navigateBack()", "onBack: _controller.navigateBack"),
+        "shell": ("route.isSecondary", "BackButton(onPressed: onBack)"),
+        "advanced": ("ConnectionControlBar(", "key: ValueKey<HomeRoute>(route)"),
+    }.items():
+        for token in tokens:
+            if token not in sources[name]:
+                violations.append(Violation(paths[name], f"daily task navigation is missing {token}"))
     advanced = sources["advanced"]
-    for token in (
-        "'netpilot.advanced.profiles'",
-        "'netpilot.advanced.policy'",
-        "'netpilot.advanced.rules'",
-        "'netpilot.advanced.diagnostics'",
-        "SingleChildScrollView(",
-        "scrollDirection: Axis.horizontal",
-    ):
-        if token not in advanced:
-            violations.append(
-                Violation(
-                    paths["advanced"],
-                    f"advanced section authority is missing {token}",
-                )
-            )
     if "NavigationBar(" in advanced:
         violations.append(
             Violation(
                 paths["advanced"],
-                "advanced sections must use the narrow-screen scroll authority",
+                "advanced sections must not duplicate primary task navigation",
             )
         )
 
@@ -1524,14 +1648,27 @@ def check_flutter_navigation_authority_boundary(
             )
 
     for token in (
-        "canPop: !state.route.isAdvanced",
-        "_controller.showHome()",
+        "canPop: _controller.backRoute == null",
+        "_controller.navigateBack()",
     ):
         if token not in sources["screen"]:
             violations.append(
-                Violation(paths["screen"], f"advanced Back contract is missing {token}")
+                Violation(paths["screen"], f"task Back contract is missing {token}")
             )
 
+    # UI preparation may wrap navigation; inspect its actual HomeShell argument.
+    callbacks = [
+        _mask_kotlin_non_code(re.split(r"onRouteSelected\s*:", arg, maxsplit=1)[1]).strip()
+        for _, args in _kotlin_call_argument_lists(sources["screen"], "HomeShell")
+        for arg in args if re.match(r"onRouteSelected\s*:", arg)
+    ]
+    callback = callbacks[0] if len(callbacks) == 1 else ""
+    delegates = (re.fullmatch(r"_controller\s*\.\s*selectDestination", callback)
+                 or len(_kotlin_call_argument_lists(callback, "_controller.selectDestination")) == 1)
+    if (not delegates or re.search(
+            r"\b_controller\s*\.\s*selectRoute\b"
+            r"|\b(?:_controller\s*\.\s*)?(?:_route|_tabIndex)\s*=", callback)):
+        violations.append(Violation(paths["screen"], "primary task navigation must use _controller.selectDestination without another route authority"))
     return violations
 
 
@@ -2251,6 +2388,7 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
         source = start_prepare.read_text(encoding="utf-8")
         code = _mask_kotlin_non_code(source)
         execute_body = _kotlin_named_function_body(source, "execute")
+        interactive_permission_body = _kotlin_named_function_body(source, "decideInteractivePermission")
         prepared_body = _kotlin_named_function_body(source, "applyPreparedStart")
         reject_body = _kotlin_named_function_body(source, "rejectTerminal")
         actor_body = _kotlin_named_function_body(source, "applyClaimTransition")
@@ -2259,7 +2397,7 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
         else:
             external_markers = (
                 "coreArtifact.prepare(",
-                "permissionDecision.decide()",
+                "decideInteractivePermission(",
                 "armDecisionCacheExpiry(",
             )
             for marker in external_markers + ("applyPreparedStart(", "scheduler.schedule(ticket)"):
@@ -2284,6 +2422,24 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                         start_prepare,
                         "Start successor wake must remain after the atomic Authority transition",
                     )
+                )
+            establish_only_route = _normalized_kotlin_code(
+                """
+                if (payload.establishOnly) {
+                    AndroidPlatformStartPermissionRoute.EstablishOnly(successorEffectID)
+                } else {
+                    decideInteractivePermission(claim, materialization, successorEffectID, nowUnixMs)
+                }
+                """
+            )
+            if (
+                establish_only_route not in _normalized_kotlin_code(execute_body)
+                or interactive_permission_body is None
+                or "permissionDecision.decide()" not in interactive_permission_body
+                or code.count("permissionDecision.decide()") != 1
+            ):
+                violations.append(
+                    Violation(start_prepare, "only interactive Start may probe or request VPN permission"),
                 )
         if (
             prepared_body is None
@@ -2808,8 +2964,8 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                     )
             if "private fun resolveNativeStart(" in resolver_scope:
                 for marker in (
-                    "superseded-process terminal failure belongs to a non-user Start",
-                    "effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel",
+                    "request.proof.confirmsInterruptedStart()",
+                    "resolveNativeStart(request)",
                 ):
                     if marker not in resolver_scope:
                         violations.append(
@@ -2855,11 +3011,34 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
                 Violation(native_outbox_worker, "native outbox execute boundary is missing")
             )
         else:
-            native_call = execute_body.find("native.execute(prepared.request)")
-            terminal_call = execute_body.find(
-                "commitTerminalOutcome(claim, prepared, proof, completedUnixMs)"
+            execute_code = re.sub(r"\s+", "", _mask_kotlin_non_code(execute_body))
+            dispatch_marker = "valdispatchRequest=when(valrequest=prepared.request){"
+            dispatch = execute_code.find(dispatch_marker)
+            dispatch_end = _kotlin_balanced_end(
+                execute_code, dispatch + len(dispatch_marker) - 1, "{", "}",
+            ) if dispatch >= 0 else None
+            dispatch_code = execute_code[dispatch + len(dispatch_marker):dispatch_end] if dispatch_end is not None else ""
+            expected_dispatch = "".join(
+                f"isAndroidPlatformNativeEffectRequest.{kind}->request.copy(appliedSourceReceipt=appliedSourceReceipt)"
+                for kind in ("Start", "Reload", "Rollback")
+            ) + "isAndroidPlatformNativeEffectRequest.Stop,isAndroidPlatformNativeEffectRequest.Cleanup->request"
+            native_call = execute_code.find("native.execute(dispatchRequest)")
+            completed = execute_code.find("valcompletedUnixMs=clock.now()")
+            proof = execute_code.find("effectProof(claim,prepared.request,outcome,witness,completedUnixMs)")
+            terminal_call = execute_code.find(
+                "commitTerminalOutcome(claim,prepared,proof,completedUnixMs)"
             )
-            if native_call < 0 or terminal_call < 0 or native_call > terminal_call:
+            if (
+                dispatch < 0
+                or dispatch_end is None
+                or dispatch_code != expected_dispatch
+                or native_call < 0
+                or completed < 0
+                or proof < 0
+                or terminal_call < 0
+                or execute_code.count("native.execute(") != 1
+                or not (dispatch < dispatch_end < native_call < completed < proof < terminal_call)
+            ):
                 violations.append(
                     Violation(
                         native_outbox_worker,
@@ -3404,9 +3583,8 @@ def check_android_host_transition_actor_boundary(repository: Path) -> list[Viola
         )
     if "AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort" in process_runtime_source:
         for marker in (
-            "request.effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel",
+            "result.commitFence?.confirmsInterruptedStart(request.effect.kind, request.effect.commandRef.operation)",
             "AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied",
-            "terminate it so the UI can retry explicitly",
         ):
             if marker not in process_runtime_source:
                 violations.append(
@@ -4234,11 +4412,12 @@ def check_diagnostic_export_result_owner_boundary(
         coordinator_source,
         r"\bclass\s+DiagnosticExportActionCoordinator\b",
     )
-    export_body = (
+    export_parts = (
         None
         if coordinator_scope is None
-        else _dart_function_body(coordinator_scope, "Future<void> export({")
+        else _dart_named_block_function_parts(coordinator_scope, r"\bFuture<void>\s+export\s*\(")
     )
+    export_body = None if export_parts is None else export_parts[1]
     if export_body is None:
         violations.append(
             Violation(
@@ -4247,7 +4426,7 @@ def check_diagnostic_export_result_owner_boundary(
             )
         )
     else:
-        normalized = re.sub(r"\s+", " ", export_body)
+        normalized = re.sub(r"\s+", " ", _mask_kotlin_non_code(export_body))
         start_update = normalized.find(
             "final startUpdate = diagnosticExportStartUpdate(currentOperation())"
         )
@@ -4255,13 +4434,20 @@ def check_diagnostic_export_result_owner_boundary(
             "final operationOwner = startUpdate.operation",
             start_update + 1,
         )
+        export_token = normalized.find("final exportOwner = Object()", capture + 1)
+        token_claim = normalized.find("_activeExport = exportOwner", export_token + 1)
         obligation = normalized.find(
             "var startAttempted = false",
-            capture + 1,
+            token_claim + 1,
+        )
+        continuation = normalized.find(
+            "bool canContinue() => identical(_activeExport, exportOwner) && "
+            "isActive() && identical(currentOperation(), operationOwner);",
+            obligation + 1,
         )
         try_branch = normalized.find(
             "try {",
-            obligation + 1,
+            continuation + 1,
         )
         obligation_claim = normalized.find(
             "startAttempted = true",
@@ -4279,72 +4465,74 @@ def check_diagnostic_export_result_owner_boundary(
             "current: operationOwner",
             launch + 1,
         )
+        runner_guard = normalized.find("canContinue: canContinue,", owned_input + 1)
         owner_fence = normalized.find(
-            "!identical(currentOperation(), operationOwner)",
-            owned_input + 1,
+            "if (!canContinue() || result.isCancelled) { return; }",
+            runner_guard + 1,
         )
         result_apply = normalized.find(
             "applyResult(result)",
             owner_fence + 1,
         )
         notice_schedule = normalized.find(
-            "scheduleNoticeDismiss()",
+            "if (result.shouldDismissNotice && identical(_activeExport, exportOwner) && "
+            "isActive() && identical(currentOperation(), result.uiUpdate.operation)) "
+            "{ scheduleNoticeDismiss(); }",
             result_apply + 1,
         )
         finally_branch = normalized.find(
             "finally",
             notice_schedule + 1,
         )
-        finish_guard = normalized.find(
-            "if (startAttempted && isActive())",
-            finally_branch + 1,
-        )
-        finish_try = normalized.find(
-            "try {",
-            finish_guard + 1,
-        )
-        finish_current = normalized.find(
-            "applyFinished(diagnosticExportFinishedUpdate(currentOperation()))",
-            finish_try + 1,
-        )
-        finish_finally = normalized.find(
-            "finally",
-            finish_current + 1,
-        )
-        end_notify = normalized.find(
-            "notifyExportEnd()",
-            finish_finally + 1,
-        )
+        # Finish/end/clear must retain independent export-token ownership even
+        # if a finish listener starts a newer export or publication throws.
+        exact_cleanup = re.search(r"""
+            finally\s*\{\s*
+              if\s*\(startAttempted\s*&&\s*identical\(_activeExport,\s*exportOwner\)\)\s*\{\s*
+                try\s*\{\s*if\s*\(isActive\(\)\)\s*\{\s*try\s*\{\s*
+                  applyFinished\(\s*diagnosticExportFinishedUpdate\(currentOperation\(\)\)\s*,?\s*\);\s*
+                \}\s*finally\s*\{\s*
+                  if\s*\(identical\(_activeExport,\s*exportOwner\)\)\s*\{\s*notifyExportEnd\(\);\s*\}\s*
+                \}\s*\}\s*\}\s*finally\s*\{\s*
+                  if\s*\(identical\(_activeExport,\s*exportOwner\)\)\s*\{\s*_activeExport\s*=\s*null;\s*\}\s*
+                \}\s*\}\s*\}\s*$
+        """, normalized, re.VERBOSE)
         indexes = (
             start_update,
             capture,
+            export_token,
+            token_claim,
             obligation,
+            continuation,
             try_branch,
             obligation_claim,
             start_apply,
             launch,
             owned_input,
+            runner_guard,
             owner_fence,
             result_apply,
             notice_schedule,
             finally_branch,
-            finish_guard,
-            finish_try,
-            finish_current,
-            finish_finally,
-            end_notify,
         )
         if (
             min(indexes) < 0
             or tuple(sorted(indexes)) != indexes
+            or exact_cleanup is None
+            or normalized.count("applyStart(startUpdate)") != 1
+            or normalized.count("applyResult(result)") != 1
+            or normalized.count("scheduleNoticeDismiss()") != 1
+            or normalized.count("notifyExportEnd()") != 1
+            or normalized.count("_activeExport = null") != 1
             or "final operationOwner = currentOperation()" in normalized
         ):
             violations.append(
                 Violation(
                     coordinator_path,
                     "Diagnostic export must derive its exact owner from the "
-                    "start update, claim cleanup before start publication, "
-                    "and always notify end after a finish attempt",
+                    "start update, retain an independent export token and continuation, "
+                    "claim cleanup before start publication, and exact-token notify/clear "
+                    "in finally after a finish attempt",
                 )
             )
         if "current: currentOperation()" in normalized:
@@ -4908,7 +5096,7 @@ def check_profile_hydration_failure_operation_owner_boundary(
 
     def require_sequence(
         signature: str,
-        markers: tuple[str, ...],
+        markers: tuple[str | re.Pattern[str], ...],
         detail: str,
     ) -> None:
         body = _dart_function_body(source, signature)
@@ -4918,17 +5106,18 @@ def check_profile_hydration_failure_operation_owner_boundary(
         normalized = re.sub(r"\s+", " ", body)
         offset = 0
         for marker in markers:
-            index = normalized.find(marker, offset)
-            if index < 0:
+            pattern = re.escape(marker) if isinstance(marker, str) else marker
+            match = re.search(pattern, normalized[offset:])
+            if match is None:
                 violations.append(Violation(home_path, detail))
                 return
-            offset = index + len(marker)
+            offset += match.end()
 
     require_sequence(
         "Future<void> _restoreAppState()",
         (
             "final operationOwner = _operation",
-            "return _profileRestoreAction.restore(",
+            re.compile(r"\b(?:return|await) _profileRestoreAction\.restore\("),
             "onFailure:",
             "_showProfileHydrationErrorIfOwned(",
             "operationOwner: operationOwner",
@@ -5013,6 +5202,36 @@ def check_profile_hydration_failure_operation_owner_boundary(
     return violations
 
 
+def _runtime_apply_read_owner_wired(source: str, name: str, method: str) -> bool:
+    """Capture a commit owner at the actual read, then forward that read's owner."""
+    parts = _dart_named_block_function_parts(
+        source, rf"\bFuture<void>\s+{re.escape(name)}\s*\(",
+    )
+    if parts is None:
+        return False
+    body = _mask_kotlin_non_code(parts[1])
+    fetch = _dart_named_block_function_parts(body, r"\bfetchStatus:\s*\(")
+    apply = _dart_named_block_function_parts(body, r"\bapplyStatusUpdate:\s*\(")
+    if fetch is None or apply is None:
+        return False
+    forwarded = re.search(
+        r"\b_applyTunnelActionState\(\s*update,\s*"
+        r"runtimeApplyReadOwner:\s*runtimeApplyReadOwner,?\s*\)", apply[1],
+    )
+    return (
+        re.match(r"\s*Object\?\s+runtimeApplyReadOwner;\s*return\s+_statusRefresh\." + method + r"\(", body) is not None
+        and re.fullmatch(
+            r"\s*runtimeApplyReadOwner\s*=\s*_runtimeApplyTracker\.commitOwner;\s*"
+            r"return\s+_bridge\.tunnelStatus\(\);\s*", fetch[1],
+        ) is not None
+        and body.count("_bridge.tunnelStatus(") == 1
+        and forwarded is not None
+        and apply[1].count("_applyTunnelActionState(") == 1
+        and re.search(r"\b_commit\(\s*\(\)\s*(?:=>|\{)\s*$", apply[1][:forwarded.start()] if forwarded else "") is not None
+        and not re.search(r"\b(?:if|return|_ownsRuntimeApplyOperation|_runtimeApplyOperationOwner)\b", apply[1][:forwarded.start()] if forwarded else "")
+    )
+
+
 def check_tunnel_status_poll_result_owner_boundary(
     repository: Path,
 ) -> list[Violation]:
@@ -5058,148 +5277,173 @@ def check_tunnel_status_poll_result_owner_boundary(
             )
         )
     else:
-        normalized = re.sub(r"\s+", " ", poll_body)
-        generation = normalized.find("final generation = ++_generation")
-        status_capture = normalized.find(
-            "final statusOwner = currentStatus()",
-            generation + 1,
-        )
-        operation_capture = normalized.find(
-            "final operationOwner = currentOperation()",
-            status_capture + 1,
-        )
-        in_progress = normalized.find(
-            "_inProgress = true",
-            operation_capture + 1,
-        )
-        outer_try = normalized.find(
-            "try {",
-            in_progress + 1,
-        )
-        status_declaration = normalized.find(
-            "late final TunnelStatusView status",
-            outer_try + 1,
-        )
-        fetch_try = normalized.find(
-            "try {",
-            status_declaration + 1,
-        )
-        fetch = normalized.find(
-            "status = await fetchStatus()",
-            fetch_try + 1,
-        )
-        failure = normalized.find(
-            "catch (error)",
-            fetch + 1,
-        )
-        failure_accept = normalized.find(
-            "_accepts(generation, isActive)",
-            failure + 1,
-        )
-        failure_status_fence = normalized.find(
-            "!identical(currentStatus(), statusOwner)",
-            failure_accept + 1,
-        )
-        failure_operation_fence = normalized.find(
-            "!identical(currentOperation(), operationOwner)",
-            failure_status_fence + 1,
-        )
-        owned_error = normalized.find(
-            "operationOwner.showBridgeError(error)",
-            failure_operation_fence + 1,
-        )
-        owned_busy = normalized.find(
-            "operationOwner.busy && "
-            "operationOwner.busyPhase == tunnelStartBusyPhase",
-            owned_error + 1,
-        )
-        operation_apply = normalized.find(
-            "applyOperation(failed)",
-            owned_busy + 1,
-        )
-        failure_return = normalized.find(
-            "return",
-            operation_apply + 1,
-        )
-        success_accept = normalized.find(
-            "_accepts(generation, isActive)",
-            failure_return + 1,
-        )
-        success_status_fence = normalized.find(
-            "!identical(currentStatus(), statusOwner)",
-            success_accept + 1,
-        )
-        status_apply = normalized.find(
-            "applyStatusUpdate(tunnelStatusRefreshUpdate(status))",
-            success_status_fence + 1,
-        )
-        finally_branch = normalized.find(
-            "finally",
-            status_apply + 1,
-        )
-        finish = normalized.find(
-            "_inProgress = false",
-            finally_branch + 1,
-        )
-        indexes = (
-            generation,
-            status_capture,
-            operation_capture,
-            in_progress,
-            outer_try,
-            status_declaration,
-            fetch_try,
-            fetch,
-            failure,
-            failure_accept,
-            failure_status_fence,
-            failure_operation_fence,
-            owned_error,
-            owned_busy,
-            operation_apply,
-            failure_return,
-            success_accept,
-            success_status_fence,
-            status_apply,
-            finally_branch,
-            finish,
-        )
+        masked = _mask_kotlin_non_code(poll_body)
+        normalized = re.sub(r"\s+", " ", masked).strip()
         failure_scope = _named_brace_scope(
             poll_body,
             r"\bcatch\s*\(error\)",
         )
+        failure = (
+            ""
+            if failure_scope is None
+            else re.sub(r"\s+", " ", _mask_kotlin_non_code(failure_scope))
+        )
+        # A publication callback is not Host I/O. Only this single fetch may
+        # enter the catch; callback errors must escape through finally.
+        fetch_clause = re.search(
+            r"\btry\s*\{\s*status\s*=\s*await\s+fetchStatus\(\)\s*;\s*\}"
+            r"\s*catch\s*\(error\)\s*\{",
+            masked,
+        )
+        warning_apply = re.search(
+            r"applyOperation\(\s*operationOwner\.withTunnelReadWarning\("
+            r"\s*TunnelStatusReadWarning\(generation:\s*generation\),?\s*"
+            r"\)\s*\)\s*;",
+            failure,
+        )
+        failure_guard = re.search(
+            r"catch\s*\(error\)\s*\{\s*if\s*\("
+            r"!_accepts\(generation,\s*isActive\)\s*\|\|\s*"
+            r"!identical\(currentStatus\(\),\s*statusOwner\)\s*\|\|\s*"
+            r"!identical\(currentOperation\(\),\s*operationOwner\)"
+            r"\s*\)\s*\{\s*return\s*;\s*\}",
+            failure,
+        )
+        failure_start = (
+            -1 if failure_scope is None else poll_body.find(failure_scope)
+        )
+        success_source = (
+            ""
+            if failure_start < 0
+            else poll_body[failure_start + len(failure_scope):]
+        )
+        success = re.sub(
+            r"\s+", " ", _mask_kotlin_non_code(success_source)
+        )
+        success_guard = re.search(
+            r"if\s*\(!_accepts\(generation,\s*isActive\)\s*\|\|\s*"
+            r"!identical\(currentStatus\(\),\s*statusOwner\)\s*\)"
+            r"\s*\{\s*return\s*;\s*\}",
+            success,
+        )
+        clear_scope = _named_brace_scope(
+            success_source,
+            r"\bif\s*\(warning\s*!=\s*null\s*&&\s*"
+            r"identical\(warning,\s*operationOwner\.tunnelReadWarning\)"
+            r"\s*&&\s*warning\.generation\s*==\s*_pollWarningGeneration\s*\)",
+        )
+        clear = (
+            ""
+            if clear_scope is None
+            else re.sub(r"\s+", " ", _mask_kotlin_non_code(clear_scope))
+        )
+        final_scope = _named_brace_scope(poll_body, r"\bfinally\b")
+        final = (
+            ""
+            if final_scope is None
+            else re.sub(r"\s+", " ", _mask_kotlin_non_code(final_scope))
+        )
+        markers = (
+            "if (_disposed || _inProgress || lifecycleState != _activeLifecycleState)",
+            "final generation = ++_generation;",
+            "final statusOwner = currentStatus();",
+            "final operationOwner = currentOperation();",
+            "_inProgress = true;",
+            "try {",
+            "late final TunnelStatusView status;",
+        )
+        indexes = tuple(normalized.find(marker) for marker in markers)
+        entry_guard = re.search(
+            r"if\s*\(_disposed\s*\|\|\s*_inProgress\s*\|\|\s*"
+            r"lifecycleState\s*!=\s*_activeLifecycleState\s*\)"
+            r"\s*\{\s*return\s*;\s*\}",
+            masked,
+        )
+        failure_mark = failure.find("_pollWarningGeneration = generation;")
+        failure_return = (
+            -1
+            if warning_apply is None
+            else failure.find("return;", warning_apply.end())
+        )
+        status_apply = success.find(
+            "applyStatusUpdate(tunnelStatusRefreshUpdate(status));"
+        )
+        current_capture = success.find("final current = currentOperation();")
+        warning_capture = success.find("final warning = current.tunnelReadWarning;")
+        clear_apply = clear.find("applyOperation(current.withTunnelReadWarning(null));")
+        clear_generation = clear.find("_pollWarningGeneration = null;")
+        invalid_business_change = re.search(
+            r"\.\s*(?:showBridgeError|showError|showNotice|clearMessages|"
+            r"complete|begin)\s*\(|\b(?:error|notice|busy|busyPhase)\s*=",
+            masked,
+        )
         if (
             min(indexes) < 0
             or tuple(sorted(indexes)) != indexes
-            or failure_scope is None
-            or "applyStatusUpdate(" in failure_scope
+            or entry_guard is None
+            or fetch_clause is None
+            or failure_guard is None
+            or warning_apply is None
+            or failure_mark < (0 if failure_guard is None else failure_guard.end())
+            or warning_apply is not None and failure_mark >= warning_apply.start()
+            or failure_return < 0
+            or "applyStatusUpdate(" in failure
+            or success_guard is None
+            or status_apply < (0 if success_guard is None else success_guard.end())
+            or not (status_apply < current_capture < warning_capture)
+            or clear_scope is None
+            or clear_apply < 0
+            or clear_generation <= clear_apply
+            or invalid_business_change is not None
+            or len(source_call_scopes(poll_body, "applyOperation")) != 2
+            or len(source_call_scopes(poll_body, "applyStatusUpdate")) != 1
+            or re.search(r"\bstopPolling\s*\(", masked)
+            or not re.fullmatch(
+                r"finally\s*\{\s*_inProgress\s*=\s*false\s*;"
+                r"\s*_startPendingSync\(\)\s*;\s*\}",
+                final,
+            )
         ):
             violations.append(
                 Violation(
                     coordinator_path,
-                    "Tunnel status poll must freeze status and operation "
-                    "owners before OP214, catch only the Host read failure, "
-                    "publish success outside that catch, and always release "
-                    "its in-progress lease",
+                    "Tunnel status poll must freeze exact result owners before "
+                    "OP214, catch only fetch failure, preserve business/busy "
+                    "state with an owned read warning, clear only the captured "
+                    "warning identity/generation, and release/drain in finally",
                 )
             )
+
+        parts = _dart_named_block_function_parts(
+            coordinator_scope,
+            r"\bFuture<void>\s+poll\s*\(",
+        )
+        header = "" if parts is None else re.sub(r"\s+", " ", parts[0])
         for marker in (
             "required TunnelStatusReader currentStatus",
             "required OperationStateReader currentOperation",
         ):
-            if marker not in re.sub(r"\s+", " ", coordinator_scope):
+            if marker not in header:
                 violations.append(
                     Violation(
                         coordinator_path,
                         "Tunnel status poll owner input is missing: " + marker,
                     )
                 )
-        if "currentOperation().showBridgeError(error)" in normalized:
+        accepts = _dart_function_body(
+            coordinator_scope,
+            "bool _accepts(",
+        )
+        if accepts is None or not re.fullmatch(
+            r"\s*return\s+!_disposed\s*&&\s*generation\s*==\s*_generation"
+            r"\s*&&\s*isActive\(\)\s*;\s*",
+            _mask_kotlin_non_code(accepts),
+        ):
             violations.append(
                 Violation(
                     coordinator_path,
-                    "Tunnel status poll failure must use its frozen operation "
-                    "owner",
+                    "Tunnel status poll must reject disposed, inactive and "
+                    "superseded generation owners",
                 )
             )
 
@@ -5209,7 +5453,6 @@ def check_tunnel_status_poll_result_owner_boundary(
         "isActive: () => isActive && _lifecycleState == 'resumed'",
         "currentStatus: () => _tunnelStatus",
         "currentOperation: () => _operation",
-        "_commit(() => _applyTunnelActionState(update))",
         "_commit(() => _operation = operation)",
     ):
         if marker not in normalized_home:
@@ -5219,6 +5462,11 @@ def check_tunnel_status_poll_result_owner_boundary(
                     "Home tunnel status poll owner wiring is missing: " + marker,
                 )
             )
+    if not _runtime_apply_read_owner_wired(home_source, "_pollTunnelStatus", "poll"):
+        violations.append(Violation(
+            home_path,
+            "Home tunnel status poll must capture the runtime commit owner inside the actual fetch and forward it without a banner-owner gate",
+        ))
 
     normalized_controller = re.sub(r"\s+", " ", controller_source)
     if (
@@ -5398,8 +5646,11 @@ def check_tunnel_status_sync_result_owner_boundary(
             run_body or "",
             r"\bcatch\s*\(error\)",
         )
+        status_publication_at = (run_body or "").find(
+            "request.applyStatusUpdate(tunnelStatusRefreshUpdate(status))",
+        )
         publication_failure_scope = _named_brace_scope(
-            run_body or "",
+            (run_body or "")[status_publication_at:] if status_publication_at >= 0 else "",
             r"\bcatch\s*\(_\)",
         )
         if (
@@ -5419,6 +5670,43 @@ def check_tunnel_status_sync_result_owner_boundary(
                     "and preserve the exact publication exception",
                 )
             )
+        established_failure_scope = _named_brace_scope(
+            fetch_failure_scope or "",
+            r"\bif\s*\(request\.hadAuthority\)",
+        )
+        if "request.hadAuthority" in (run_body or ""):
+            warning_code = _mask_kotlin_non_code(established_failure_scope or "")
+            warning_failure_scope = _named_brace_scope(
+                established_failure_scope or "", r"\bcatch\s*\(_\)",
+            )
+            if (
+                established_failure_scope is None
+                or not ordered(warning_code, (
+                    "final operation = request.currentOperation?.call()",
+                    "operation.tunnelReadWarning == null",
+                    "final previousWarningGeneration = _pollWarningGeneration",
+                    "_pollWarningGeneration = request.generation",
+                    "request.applyOperation!(operation.withTunnelReadWarning(",
+                    "TunnelStatusReadWarning(generation: request.generation)",
+                    "catch (_)",
+                    "_pollWarningGeneration = previousWarningGeneration",
+                    "rethrow",
+                ))
+                or warning_failure_scope is None
+                or "_pollWarningGeneration = previousWarningGeneration" not in warning_failure_scope
+                or "rethrow" not in warning_failure_scope
+                or re.search(
+                    r"\b(?:_authorityState|_lastAuthorityError)\s*=|"
+                    r"\b(?:applyStatusUpdate|fetchStatus|showError)\s*\(",
+                    warning_code,
+                ) is not None
+            ):
+                violations.append(Violation(
+                    coordinator_path,
+                    "Established tunnel read failure must retain Host authority and business "
+                    "state, publish only a new read warning, and roll back warning ownership "
+                    "while rethrowing the exact publication exception",
+                ))
         if not ordered(
             finish_body,
             (
@@ -5497,11 +5785,9 @@ def check_tunnel_status_sync_result_owner_boundary(
         "Future<void> syncTunnelStatus({ "
         "bool ensureFreshAfterActive = false, })",
         "return _statusRefresh.sync(",
-        "fetchStatus: _bridge.tunnelStatus",
         "isActive: () => isActive",
         "currentStatus: () => _tunnelStatus",
         "ensureFreshAfterActive: ensureFreshAfterActive",
-        "_commit(() => _applyTunnelActionState(update))",
     ):
         if marker not in normalized_home:
             violations.append(
@@ -5510,6 +5796,11 @@ def check_tunnel_status_sync_result_owner_boundary(
                     "Home tunnel status sync owner wiring is missing: " + marker,
                 )
             )
+    if not _runtime_apply_read_owner_wired(home_source, "syncTunnelStatus", "sync"):
+        violations.append(Violation(
+            home_path,
+            "Home tunnel status sync must capture the runtime commit owner inside the actual fetch and forward it without a banner-owner gate",
+        ))
 
     lifecycle_body = _dart_function_body(
         controller_source,
@@ -5666,10 +5957,34 @@ def check_tunnel_stop_start_exclusion_boundary(
             "_commit(() => _tunnelStopInProgress = true)",
             pending_return + 1,
         )
-        bridge_call = normalized_submit.find(
-            "() => _bridge.stopTunnel(reason: reason)",
-            claimed + 1,
+        # A confirmed recovery target must reach the same exact Stop request.
+        # Keep the legacy one-argument form valid only when no cursor is used.
+        cursor_argument = (
+            r"\s*,\s*expectedSessionCursor\s*:\s*expectedSessionCursor"
+            if re.search(r"\bexpectedSessionCursor\b", normalized_submit)
+            else ""
         )
+        # Preparing cancellation uses the same claimed Future and identical
+        # completion fence. Recognize only its exact null-checked dispatch;
+        # either branch must preserve the captured target rather than guess it.
+        preparing_dispatch = (
+            r"preparingStart\s*!=\s*null\s*\?\s*"
+            r"_bridge\.cancelPreparingTunnelStart\(\s*preparingStart\s*\)\s*:\s*"
+            if re.search(r"\bpreparingStart\b", normalized_submit)
+            or re.search(
+                r"_submitTunnelStop\([^)]*\bpreparingStart\b",
+                home_scope,
+            )
+            else ""
+        )
+        bridge_match = re.compile(
+            r"\(\)\s*=>\s*"
+            + preparing_dispatch
+            + r"_bridge\.stopTunnel\(\s*reason\s*:\s*reason"
+            + cursor_argument
+            + r"\s*,?\s*\)"
+        ).search(normalized_submit, claimed + 1)
+        bridge_call = -1 if bridge_match is None else bridge_match.start()
         completion = normalized_submit.find(
             ".whenComplete(()",
             bridge_call + 1,
@@ -6489,8 +6804,6 @@ def check_profile_content_blob_boundary(repository: Path) -> list[Violation]:
     violations: list[Violation] = []
     required_markers: dict[str, tuple[str, ...]] = {
         "internal/appservice/state.go": (
-            'ContentRef model.ProfileContentDescriptor `json:"content_ref"`',
-            'Content    string                         `json:"-"`',
             "profileContentBlobs profileContentBlobStore",
         ),
         "internal/appservice/state_persistence.go": (
@@ -6507,6 +6820,16 @@ def check_profile_content_blob_boundary(repository: Path) -> list[Violation]:
             "func (s *stateStore) pruneProfileContentBlobsAtStartupLocked(",
         ),
     }
+    state_path = repository / "internal/appservice/state.go"
+    if state_path.exists():
+        state_source = state_path.read_text(encoding="utf-8")
+        for name, field_type, tag in (
+            ("ContentRef", "model.ProfileContentDescriptor", "content_ref"),
+            ("Content", "string", "-"),
+        ):
+            if not re.search(r"(?m)^\s*" + name + r"\s+" + re.escape(field_type) +
+                             r'\s+`json:"' + re.escape(tag) + r'"`\s*$', state_source):
+                violations.append(Violation(state_path, f'profile content blob boundary must retain {name} {field_type} `json:"{tag}"`'))
     for relative, markers in required_markers.items():
         path = repository / relative
         if not path.exists():
@@ -6718,7 +7041,7 @@ def check_runtime_history_sqlite_boundary(repository: Path) -> list[Violation]:
 
 
 def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
-    """Keep schema-v13 production state under one SQLite transaction."""
+    """Keep current production state under one SQLite transaction."""
 
     violations: list[Violation] = []
     required_markers: dict[str, tuple[str, ...]] = {
@@ -6739,13 +7062,13 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "s.coreState.Commit(",
         ),
         "internal/appservice/core_state_sqlite.go": (
-            "coreStateSQLiteStorageSchema     = 13",
             "type coreBusinessStateFile struct",
             "type sqliteCoreStateStore struct",
             "history *sqliteRuntimeHistoryStore",
             "func (store *sqliteCoreStateStore) LoadRecovery(",
             "func (store *sqliteCoreStateStore) ResetFromRecovery(",
-            "replaceCoreRecoveryCheckpoint(tx, before, expectedVersion)",
+            "captureCoreMutationGCHistory(tx, &gcDeletions)",
+            "replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))",
             "preserveCoreMutationForRecovery(",
             "coreMutationJournalEqual(",
             "validateAndNormalizeStoredCoreMutationJournal(&state)",
@@ -6753,9 +7076,11 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "applyRuntimeHistoryDelta(tx, historyDelta)",
             "writeRuntimeHistoryMetadata(tx, reference, targetVersion)",
             "writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))",
+            "writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))",
         ),
         "internal/appservice/runtime_history_sqlite.go": (
-            "runtimeHistoryDatabaseSchemaVersion  = 4",
+            "runtimeHistoryDatabaseSchemaVersion  = 6",
+            "tx.Exec(coreMutationGCWitnessSchema)",
             "maxCoreStateDatabaseOverheadBytes",
             "2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes +",
             "CREATE TABLE IF NOT EXISTS core_state_meta",
@@ -6799,6 +7124,17 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
     core = repository / "internal/appservice/core_state_sqlite.go"
     if core.exists():
         source = core.read_text(encoding="utf-8")
+        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*29\s*$", source):
+            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 29"))
+        retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
+        if retention_test.exists():
+            core_schema = re.search(r"coreStateSQLiteStorageSchema\s*=\s*(\d+)\b", source)
+            expected_schema = re.search(
+                r"const\s+val\s+EXPECTED_CORE_STORAGE_SCHEMA\s*=\s*(\d+)\b",
+                retention_test.read_text(encoding="utf-8"),
+            )
+            if core_schema is None or expected_schema is None or core_schema.group(1) != expected_schema.group(1):
+                violations.append(Violation(retention_test, "Android retained-upgrade schema expectation must match Core storage schema"))
         business = re.search(
             r"type\s+coreBusinessStateFile\s+struct\s*\{([\s\S]*?)\n\}",
             source,
@@ -6814,7 +7150,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             violations.append(
                 Violation(
                     core,
-                    "schema-v12 business BLOB must exclude receipts and runtime history",
+                    "Core business BLOB must exclude receipts and runtime history",
                 )
             )
 
@@ -6823,19 +7159,21 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
         body = source[commit_start:commit_end] if commit_start >= 0 and commit_end >= 0 else ""
         ordered = (
             body.find("store.history.beginWrite()"),
-            body.find("replaceCoreRecoveryCheckpoint(tx, before, expectedVersion)"),
+            body.find("captureCoreMutationGCHistory(tx, &gcDeletions)"),
+            body.find("replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))"),
             body.find("UPDATE core_business_state"),
             body.find("syncCoreMutationJournal("),
             body.find("applyRuntimeHistoryDelta(tx, historyDelta)"),
             body.find("writeRuntimeHistoryMetadata(tx, reference, targetVersion)"),
             body.find("writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))"),
+            body.find("writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))"),
             body.find("tx.Commit()"),
         )
         if any(position < 0 for position in ordered) or tuple(sorted(ordered)) != ordered:
             violations.append(
                 Violation(
                     core,
-                    "schema-v12 commit must publish recovery, business, receipts, history, metadata, and version in one ordered SQLite transaction",
+                    "Core commit must publish recovery, business, receipts, history, metadata, and exact GC witness in one ordered SQLite transaction",
                 )
             )
         if "sql.Open(" in source or "runtimeHistoryDatabaseName" in source:
@@ -6866,20 +7204,36 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
         version = body.find('store.db.QueryRow("PRAGMA user_version")')
         pragmas = body.find("pragmas := []string{")
         schema = body.find("store.db.Exec(runtimeHistorySQLiteSchema)")
-        validate = body.find("validateRuntimeHistorySQLiteSchema(store.db)")
+        preflight = body.find("validateRuntimeHistorySQLiteSchema(store.db)")
+        validate = body.rfind("validateRuntimeHistorySQLiteSchema(store.db)")
         if (
             version < 0
             or pragmas < 0
             or schema < 0
+            or preflight < 0
             or validate < 0
-            or not (version < pragmas < schema < validate)
+            or "if schemaVersion >= 4 {" not in body
+            or "if schemaVersion < 4 {" not in body
+            or "else if schemaVersion == 4 || schemaVersion == 5 {" not in body
+            or not (version < preflight < pragmas < schema < validate)
         ):
             violations.append(
                 Violation(
                     sqlite,
-                    "schema-v12 initialization must reject future versions before pragmas/DDL and validate current objects after migration",
+                    "SQLite initialization must reject future versions before writes, validate existing v4+ objects before migration and retain final schema validation",
                 )
             )
+        migration_start = body.find("else if schemaVersion == 4 || schemaVersion == 5 {")
+        migration_end = body.find("} else if schemaVersion == 0 {", migration_start + 1)
+        migration = body[migration_start:migration_end] if migration_start >= 0 and migration_end >= 0 else ""
+        migration_order = (
+            migration.find("store.beginWrite()"),
+            migration.find("tx.Exec(coreMutationGCWitnessSchema)"),
+            migration.find('"PRAGMA user_version = %d"'),
+            migration.find("tx.Commit()"),
+        )
+        if any(position < 0 for position in migration_order) or tuple(sorted(migration_order)) != migration_order:
+            violations.append(Violation(sqlite, "Core physical v4/v5 migration must atomically install the GC witness table before publishing v6"))
 
     persistence = repository / "internal/appservice/state_persistence.go"
     if persistence.exists():
@@ -6954,7 +7308,6 @@ def check_profile_detail_boundary(repository: Path) -> list[Violation]:
             "store.mu.Lock()",
             "stored.Profile.ContentSizeBytes != stored.ContentRef.ContentSizeBytes",
             "validateProfileContentBody([]byte(stored.Content), stored.ContentRef)",
-            "cloneProfile(stored.Profile)",
         ),
         "internal/controlv1/profile_operations.go": (
             "func (e *Executor) executeGetProfileDetail(",
@@ -7009,6 +7362,20 @@ def check_profile_detail_boundary(repository: Path) -> list[Violation]:
                         "typed profile-detail boundary must retain " + marker,
                     )
                 )
+
+    detail_path = repository / "internal/appservice/profile_detail.go"
+    if detail_path.exists():
+        projection_path = repository / "internal/appservice/profile_read_projection.go"
+        if not source_contains_tokens(
+            detail_path.read_text(encoding="utf-8"),
+            "Profile: projectProfileReadModel(stored.Profile, stored.Content)",
+        ):
+            violations.append(Violation(detail_path, "profile detail must return the content-bound detached read projection"))
+        if not projection_path.exists() or not source_contains_tokens(
+            projection_path.read_text(encoding="utf-8"),
+            "projected := cloneProfile(profile)",
+        ):
+            violations.append(Violation(projection_path, "profile read projection must clone before rebuilding derived rules"))
 
     read_models = repository / "contracts/netpilot/v1/read_models.proto"
     if read_models.exists():
@@ -8662,18 +9029,44 @@ def check_runtime_mutation_commit_operation_owner_boundary(
 
     rule_action_source = sources["rule_action"]
     rule_action_path = paths["rule_action"]
-    normalized_rule_action = re.sub(r"\s+", " ", rule_action_source)
-    if (
-        normalized_rule_action.count("(onCommitted) => commands.") != 7
-        or normalized_rule_action.count("onCommitted: onCommitted") != 7
-    ):
-        violations.append(
-            Violation(
-                rule_action_path,
-                "All seven runtime rule action routes must forward the "
-                "request-scoped commit observer",
-            )
+    # Check each saver/command interface instead of counting seven textual
+    # occurrences: the reviewed-draft route wraps the observer for cleanup.
+    command_routes = {
+        "updatePolicy", "upsertRule", "deleteRule", "clearAllDecisionCache",
+        "clearDecisionCacheEntry", "restoreDecisionCache", "clearRuntimeDiagnostics",
+    }
+    found_routes: set[str] = set()
+    for saver in source_call_scopes(rule_action_source, "saveMutation"):
+        command_calls = re.findall(
+            r"\bcommands\s*\.\s*(\w+)\s*\(", _mask_kotlin_non_code(saver)
         )
+        forwarded = bool(command_calls)
+        for command in command_calls:
+            found_routes.add(command)
+            for scope in source_call_scopes(saver, command):
+                observer = source_named_argument_tokens(scope).get("onCommitted", ())
+                direct = observer == ("onCommitted",)
+                wrapped = (
+                    len(observer) > 4
+                    and observer[0] == "("
+                    and observer[2:4] == (")", "{")
+                    and source_contains_tokens(
+                        " ".join(observer[4:]), f"onCommitted({observer[1]})"
+                    )
+                )
+                forwarded = forwarded and (direct or wrapped)
+        if not forwarded:
+            violations.append(Violation(
+                rule_action_path,
+                "Every runtime rule action route must forward its "
+                "request-scoped commit observer",
+            ))
+    if not command_routes.issubset(found_routes):
+        violations.append(Violation(
+            rule_action_path,
+            "Runtime rule commit observer routes are missing: "
+            + ", ".join(sorted(command_routes - found_routes)),
+        ))
 
     home_runtime_source = sources["home_runtime"]
     home_runtime_path = paths["home_runtime"]
@@ -9100,9 +9493,7 @@ def check_runtime_apply_operation_owner_boundary(
         )
 
         normalized_observe = re.sub(r"\s+", " ", observe)
-        observe_tracker = normalized_observe.find(
-            "final next = _runtimeApplyTracker.observe(outcome)"
-        )
+        observe_tracker = normalized_observe.find("final next = _runtimeApplyTracker.observe(")
         presentation = normalized_observe.find(
             "_runtimeApplyPresentation = next",
             observe_tracker + 1,
@@ -9126,6 +9517,51 @@ def check_runtime_apply_operation_owner_boundary(
             changed,
             switch_state,
         )
+        # The four observe transitions are distinct from the independent
+        # committed notice in _recordRuntimeCommit. Count and bind each case.
+        masked_observe = _mask_kotlin_non_code(observe)
+        cases = list(re.finditer(r"\bcase\s+RuntimeApplyPresentationState\.(\w+)\s*:", masked_observe))
+        expected_cases = ("idle", "committed", "pending", "notRequired", "applied", "failed")
+        case_owned = tuple(match[1] for match in cases) == expected_cases
+        for index, match in enumerate(cases):
+            state = match[1]
+            branch = masked_observe[match.end():cases[index + 1].start() if index + 1 < len(cases) else len(masked_observe)]
+            if state in ("idle", "committed"):
+                case_owned &= branch.strip() == ("" if state == "idle" else "return;")
+                continue
+            kind = {"pending": "Pending", "notRequired": "NotRequired", "applied": "Applied", "failed": "Failed"}.get(state)
+            if kind is None:
+                case_owned = False
+                continue
+            case_owned &= branch.count("_replaceRuntimeApplyOwnedOperation(") == 1
+            replace = re.search(r"_replaceRuntimeApplyOwnedOperation\s*\(", branch)
+            opening = replace.end() - 1 if replace else -1
+            end = _kotlin_balanced_end(branch, opening, "(", ")") if replace else None
+            arguments = "" if end is None else branch[opening + 1:end]
+            message = r"UiMessage\(UiMessageKind\.runtimeApplyFailed,\s*next\.error\)" if state == "failed" else r"const\s+UiMessage\(UiMessageKind\.runtimeApply" + kind + r"\)"
+            publication = "showError" if state == "failed" else "showNotice"
+            case_owned &= re.fullmatch(
+                r"\s*_operation\." + publication + r"\(\s*" + message + r",?\s*\),\s*retainOwner:\s*"
+                + ("true" if state == "pending" else "false") + r",?\s*", arguments,
+            ) is not None
+            case_owned &= len(re.findall(r"\.\s*(?:showNotice|showError)\s*\(", branch)) == 1
+            if state in ("notRequired", "applied"):
+                case_owned &= re.match(
+                    r"\s*if\s*\(!_ownsRuntimeApplyOperation\)\s*\{\s*_releaseRuntimeApplyOperationOwner\(\);\s*return;\s*\}\s*_replaceRuntimeApplyOwnedOperation\(", branch,
+                ) is not None
+        tracking_prefix = masked_observe[:cases[0].start()] if cases else masked_observe
+        tracking_wired = re.match(
+            r"\s*final\s+previous\s*=\s*_runtimeApplyPresentation;\s*"
+            r"final\s+next\s*=\s*_runtimeApplyTracker\.observe\(\s*status\.lifecycle\.artifactApply,\s*"
+            r"status:\s*status,\s*readCommitOwner:\s*readCommitOwner,?\s*\);\s*"
+            r"_runtimeApplyPresentation\s*=\s*next;\s*if\s*\(next\.shouldPoll\)", tracking_prefix,
+        ) is not None and not re.search(r"\b_ownsRuntimeApplyOperation\b|\b_runtimeApplyOperationOwner\b", tracking_prefix)
+        apply_state = _dart_function_body(tunnel_source, "void _applyTunnelActionState(")
+        apply_state_masked = "" if apply_state is None else _mask_kotlin_non_code(apply_state)
+        applied_read = re.search(r"_observeRuntimeApply\(\s*update\.status,\s*readCommitOwner:\s*runtimeApplyReadOwner,?\s*\)", apply_state_masked)
+        tracking_wired &= applied_read is not None and not re.search(
+            r"\b_ownsRuntimeApplyOperation\b|\b_runtimeApplyOperationOwner\b", apply_state_masked[:applied_read.start()] if applied_read else "",
+        )
         if (
             min(record_indexes) < 0
             or tuple(sorted(record_indexes)) != record_indexes
@@ -9137,6 +9573,10 @@ def check_runtime_apply_operation_owner_boundary(
             != 4
             or normalized_observe.count("retainOwner: true") != 1
             or normalized_observe.count("retainOwner: false") != 3
+            or normalized_observe.count("_runtimeApplyTracker.observe(") != 1
+            or "_claimRuntimeApplyOperation(" in normalized_observe
+            or not case_owned
+            or not tracking_wired
             or "_operation = _operation.showNotice" in normalized_observe
             or "_operation = _operation.showError" in normalized_observe
         ):
@@ -9144,8 +9584,8 @@ def check_runtime_apply_operation_owner_boundary(
                 Violation(
                     tunnel_path,
                     "Host apply tracking and polling must remain "
-                    "unconditional while all four banner transitions require "
-                    "the exact local runtime apply operation owner",
+                    "unconditional with the exact status read commit owner while all four banner transitions require "
+                    "the exact local runtime apply operation owner and notRequired/applied release stale owners",
                 )
             )
 
@@ -11264,12 +11704,27 @@ def check_profile_selection_editor_owner_boundary(
         home_source,
         "Future<void> selectProfile(ProfileSummaryView summary)",
     )
-    if select_body is None:
+    switch_body = _dart_function_body(
+        home_source, "Future<void> switchConnectedProfile("
+    )
+    activation_body = _dart_function_body(
+        home_source, "Future<void> _activateSelectedProfile("
+    )
+    if select_body is None or switch_body is None or activation_body is None:
         violations.append(
-            Violation(home_path, "Home profile selection action is missing")
+            Violation(home_path, "Home profile selection actions are missing")
         )
     else:
-        normalized_home = re.sub(r"\s+", " ", select_body)
+        for body, marker in (
+            (select_body, "_activateSelectedProfile(summary)"),
+            (switch_body, "_activateSelectedProfile(target, ownsSelection: ownsSwitch)"),
+        ):
+            normalized_select = re.sub(r"\s+", " ", body)
+            if marker not in normalized_select or "_profileSummaryAction.select(" in normalized_select:
+                violations.append(
+                    Violation(home_path, "Home must select through the shared editor owner")
+                )
+        normalized_home = re.sub(r"\s+", " ", activation_body)
         begin = normalized_home.find("_beginProfileAction()")
         capture = normalized_home.find(
             "final selectionOwner = ProfileSelectionUiOwner.capture(",
@@ -11735,7 +12190,7 @@ def check_profile_summary_mutation_editor_owner_boundary(
 def check_runtime_rule_interaction_owner_boundary(
     repository: Path,
 ) -> list[Violation]:
-    """Bind async runtime-rule interactions to one exact Core snapshot."""
+    """Bind rule editors to Core configuration; retain legacy/destructive fences."""
 
     action_path = (
         repository
@@ -11758,13 +12213,12 @@ def check_runtime_rule_interaction_owner_boundary(
             )
         )
     else:
-        normalized_owner = re.sub(r"\s+", " ", owner_scope)
         for marker in (
             "profile?.id == profileId",
             "runtimeConfig?.profileId == profileId",
             "runtimeConfig?.stateVersion == stateVersion",
         ):
-            if marker not in normalized_owner:
+            if not source_contains_tokens(owner_scope, marker):
                 violations.append(
                     Violation(
                         action_path,
@@ -11773,6 +12227,14 @@ def check_runtime_rule_interaction_owner_boundary(
                     )
                 )
 
+    if owner_scope is not None and source_contains_tokens(owner_scope, "final String configurationRevision"):
+        for marker in (
+            "configurationRevision.isNotEmpty ? runtimeConfig?.configurationRevision == configurationRevision : runtimeConfig?.stateVersion == stateVersion",
+            "useConfigurationRevision = false",
+        ):
+            if not source_contains_tokens(owner_scope, marker):
+                violations.append(Violation(action_path, f"Runtime rule configuration owner/fallback is missing: {marker}"))
+
     async_methods = {
         "reviewAndEditRuleOverlay": "await editRule(",
         "reviewAndAddRuleOverlay": "await editRule(",
@@ -11780,50 +12242,54 @@ def check_runtime_rule_interaction_owner_boundary(
         "clearDecisionCache": "await confirmClear(",
         "clearRuntimeDiagnostics": "await confirmClear(",
     }
-    action_scope = _named_brace_scope(
-        source,
-        r"\bclass\s+RuntimeRuleActionCoordinator\b",
-    )
-    method_offsets: dict[str, int] = {}
-    if action_scope is not None:
-        for method in async_methods:
-            match = re.search(
-                rf"\bFuture<void>\s+{method}\b",
-                action_scope,
-            )
-            if match is not None:
-                method_offsets[method] = match.start()
     for method, await_marker in async_methods.items():
-        method_start = method_offsets.get(method)
-        if method_start is None or action_scope is None:
-            violations.append(
-                Violation(
-                    action_path,
-                    f"Runtime rule async interaction is missing: {method}",
-                )
-            )
+        parts = _dart_named_block_function_parts(source, rf"\bFuture\s*<\s*void\s*>\s+{method}\s*\(")
+        if parts is None:
+            violations.append(Violation(action_path, f"Runtime rule async interaction is missing: {method}"))
             continue
-        later_offsets = [
-            offset
-            for candidate, offset in method_offsets.items()
-            if candidate != method and offset > method_start
-        ]
-        method_end = min(later_offsets, default=len(action_scope))
-        method_scope = action_scope[method_start:method_end]
-        normalized_method = re.sub(r"\s+", " ", method_scope)
+        _, body = parts
+        for marker in ("RuntimeRuleInteractionOwner.capture(", await_marker, "owner.matches("):
+            if not source_contains_tokens(body, marker):
+                violations.append(Violation(action_path, f"Runtime rule async interaction must capture and revalidate its exact owner: {method}: {marker}"))
+        tokens = source_code_tokens(body)
+        await_tokens = source_code_tokens(await_marker)
+        await_positions = [index for index in range(len(tokens)) if tokens[index:index + len(await_tokens)] == await_tokens]
+        if await_positions:
+            after_await = tokens[await_positions[-1]:]
+            # Both the legacy inline guard and the named editor checker are
+            # accepted, but a guard before the await cannot authorize its result.
+            has_post_guard = any(
+                after_await[index:index + len(guard)] == guard
+                for guard in (source_code_tokens("!owner.matches("), source_code_tokens("!isCurrent("))
+                for index in range(len(after_await))
+            )
+            if not has_post_guard:
+                violations.append(Violation(action_path, f"Runtime rule result lacks post-await owner guard: {method}"))
+        if method.startswith("reviewAnd") and source_contains_tokens(body, "draftSession"):
+            for marker in ("useConfigurationRevision: true", "draftSession?.isCurrent", "copyWithConfigurationRevision("):
+                if not source_contains_tokens(body, marker):
+                    violations.append(Violation(action_path, f"Runtime rule draft must carry its reviewed configuration: {method}: {marker}"))
+        if method in ("clearDecisionCache", "clearRuntimeDiagnostics") and source_contains_tokens(body, "useConfigurationRevision: true"):
+            violations.append(Violation(action_path, f"Runtime rule destructive telemetry operation must retain exact state owner: {method}"))
+
+    session_path = repository / "ui/flutter/lib/rules/rule_draft_store.dart"
+    if session_path.exists():
+        session_source = session_path.read_text(encoding="utf-8")
         for marker in (
-            "RuntimeRuleInteractionOwner.capture(",
-            await_marker,
-            "owner.matches(",
+            "profileId == other.profileId", "configurationRevision == other.configurationRevision",
+            "reviewed.profileId != _reviewedBaseline.profileId",
+            "!reviewed.sameOwner(currentBaseline())", "_reviewedBaseline = record.baseline",
+            "store.remove(record.profileId, record.ruleId, record.writeId)",
         ):
-            if marker not in normalized_method:
-                violations.append(
-                    Violation(
-                        action_path,
-                        "Runtime rule async interaction must capture and "
-                        f"revalidate its exact owner: {method}: {marker}",
-                    )
-                )
+            if not source_contains_tokens(session_source, marker):
+                violations.append(Violation(session_path, f"Runtime rule persistent draft owner is missing: {marker}"))
+        committed = _dart_named_block_function_parts(source, r"\bFuture\s*<\s*void\s*>\s+_saveReviewedDraft\s*\(")
+        if committed is None:
+            violations.append(Violation(action_path, "Runtime rule draft commit cleanup coordinator is missing"))
+        else:
+            for marker in ("var committed = false", "onCommitted: (commit)", "committed = true", "if (committed && session != null)", "await session.discard()"):
+                if not source_contains_tokens(committed[1], marker):
+                    violations.append(Violation(action_path, f"Runtime rule draft cleanup must require actual commit: {marker}"))
 
     presentation_contracts: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         "ui/flutter/lib/rules/runtime_rule_widgets.dart": (
@@ -11866,9 +12332,8 @@ def check_runtime_rule_interaction_owner_boundary(
         if not path.exists():
             continue
         presentation = path.read_text(encoding="utf-8")
-        normalized_presentation = re.sub(r"\s+", " ", presentation)
         for marker in required:
-            if marker not in normalized_presentation:
+            if not source_contains_tokens(presentation, marker):
                 violations.append(
                     Violation(
                         path,
@@ -11877,7 +12342,7 @@ def check_runtime_rule_interaction_owner_boundary(
                     )
                 )
         for marker in forbidden:
-            if marker in normalized_presentation:
+            if source_contains_tokens(presentation, marker):
                 violations.append(
                     Violation(
                         path,
@@ -15094,7 +15559,9 @@ def check_android_vpn_service_ingress(repository: Path) -> list[Violation]:
             None,
         )
         if after_acknowledgement is not None:
-            command = "val command = DurableServiceStartCommand(startId, envelope, notificationStart)"
+            command = (
+                "val command = DurableServiceStartCommand(startId, envelope, notificationStart, verifiedFrameworkStart)"
+            )
             submit = "enqueueDurableServiceStart(command)"
             return_evidence = (
                 "AndroidVpnServiceStartReturnEvidence.ForegroundAcknowledged(envelope)"
@@ -15129,7 +15596,7 @@ def check_android_vpn_service_ingress(repository: Path) -> list[Violation]:
     expected_malformed_boundary = _normalized_kotlin_code(
         """
         val validatedStart = try {
-            androidVpnServiceFrameworkStartEnvelope(intent)
+            validatePostUnlockWake(androidVpnServiceFrameworkStartEnvelope(intent))
         } catch (failure: Throwable) {
             val preservedDurableOwner =
                 rejectMalformedServiceStartBeforeForeground(startId, failure)
@@ -15430,9 +15897,8 @@ def check_android_vpn_service_ingress(repository: Path) -> list[Violation]:
             )
         )
 
-    # The system always-on entry carries no profile or new-Start authority. Until NetPilot has a
-    # persisted user-selected always-on profile and a typed system-start transition, advertising
-    # support can put Android lockdown mode into an owner-free, traffic-blocking loop.
+    # An unqualified advertisement can expose lockdown on SDKs that cannot verify system consent.
+    # Restrict the positive capability to API 29+ and require the production owner-free Start path.
     manifest = repository / "ui/flutter/android/app/src/main/AndroidManifest.xml"
     if manifest.exists():
         try:
@@ -15461,12 +15927,61 @@ def check_android_vpn_service_ingress(repository: Path) -> list[Violation]:
                     ),
                     None,
                 )
-            if always_on != "false":
+            verified_always_on = False
+            if always_on == "@bool/netpilot_vpn_supports_always_on" and vpn_service is not None:
+                boot_receiver = next(
+                    (
+                        receiver
+                        for receiver in application.findall("receiver")
+                        if receiver.get(f"{{{ANDROID_NAMESPACE}}}name") == ".AndroidAlwaysOnBootReceiver"
+                    ),
+                    None,
+                )
+                res = manifest.parent / "res"
+                try:
+                    actual = tuple(
+                        ET.parse(res / values / "vpn_capabilities.xml").getroot().findtext(
+                            "bool[@name='netpilot_vpn_supports_always_on']"
+                        )
+                        for values in ("values", "values-v29")
+                    )
+                    bootstrap = (path.parent / "AndroidFrameworkAlwaysOnStart.kt").read_text(encoding="utf-8")
+                except (OSError, ET.ParseError):
+                    pass
+                else:
+                    verified_always_on = (
+                        actual == ("false", "true")
+                        and vpn_service.get(f"{{{ANDROID_NAMESPACE}}}exported") == "false"
+                        and vpn_service.get(f"{{{ANDROID_NAMESPACE}}}permission")
+                        == "android.permission.BIND_VPN_SERVICE"
+                        and "envelope.alwaysOnStartSource" in source
+                        and "stageFrameworkAlwaysOn(attempt, authority, alwaysOnRequest)" in source
+                        and "takeUnless { start.redelivered || start.retry }" in source
+                        and "alwaysOnBootWake.consume() || !hasCurrentAndroidAlwaysOnMode()" in source
+                        and "canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked()" in source
+                        and "AndroidControlV1PlatformHostMutationOperations(hostMutations::executeFrameworkStart)" in source
+                        and "VpnService.prepare(" not in source
+                        and "ownerFreeForFrameworkAlwaysOn()" in source
+                        and "starter.startFromFramework(" in bootstrap
+                        and "nowElapsedMs - receivedElapsedMs <= FRESHNESS_MS" in bootstrap
+                        and "ownerFree() && frameworkAdmissionCurrent()" in bootstrap
+                        and "AndroidPlatformStoppedRuntimeRecoveryPolicy.ownerFreeStopped(this)" in bootstrap
+                        and boot_receiver is not None
+                        and all(
+                            boot_receiver.get(f"{{{ANDROID_NAMESPACE}}}{flag}") == "false"
+                            for flag in ("enabled", "exported", "directBootAware")
+                        )
+                        and [
+                            action.get(f"{{{ANDROID_NAMESPACE}}}name")
+                            for action in boot_receiver.findall("intent-filter/action")
+                        ] == ["android.intent.action.BOOT_COMPLETED"]
+                    )
+            if always_on != "false" and not verified_always_on:
                 violations.append(
                     Violation(
                         manifest,
-                        "Android VPN Service must opt out of always-on until system entry can "
-                        "author a typed Start from owner-free Authority",
+                        "Android VPN Service must opt out of always-on unless API 29+ system entry can "
+                        "author a typed Start from owner-free Authority and the boot fallback is private",
                     )
                 )
     return violations
@@ -17957,6 +18472,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
 
     monitor_source = monitor.read_text(encoding="utf-8")
     monitor_code = _mask_kotlin_non_code(monitor_source)
+    monitor_literal_code = _mask_kotlin_non_code(monitor_source, mask_literals=False)
     for retired in (
         "RuntimeMonitorTaskLauncher",
         "RuntimeMonitorThreadLauncher",
@@ -17974,20 +18490,71 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
                 )
             )
     for marker in (
-        "val constraintClass = runtimeFlowConstraintClass(snapshot, runtimePlan)",
+        "val constraintClass = runtimeFlowConstraintClass(snapshot, runtimePlan, nativeCustodyVerified = custody != null)",
         "val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed",
         "val sampleMapping = if (adaptiveEvidence)",
         'kind == "profile_fallback" || kind == "unmatched"',
         "RUNTIME_PATH_PLAN_SOURCE_RULE_OVERLAY_FIXED -> RuntimeFlowConstraintClass.Fixed",
         "RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY ->",
     ):
-        if marker not in monitor_source:
+        if marker not in monitor_literal_code:
             violations.append(
                 Violation(
                     monitor,
                     f"legacy learning must retain real rule-resolution scope fence: {marker}",
                 )
             )
+    processing_body = _kotlin_named_function_body(monitor_source, "processConnectionSnapshots")
+    closed_loop = None if processing_body is None else _named_brace_scope(
+        processing_body, r"\bfor\s*\(snapshot\s+in\s+closedSnapshots\)",
+    )
+    loop_code = re.sub(r"\s+", " ", _mask_kotlin_non_code(closed_loop or ""))
+    custody_markers = (
+        "val custody = snapshot.flowNetworkCustody.takeIf { flowNetworkCustody.live(it, nowMs()) }",
+        "val currentCustody = custody != null && routePlanNetworkContextProvider() == custody.network && "
+        "runtimePlan.networkContext == custody.network && contextID == custody.networkContextID",
+        "val constraintClass = runtimeFlowConstraintClass(snapshot, runtimePlan, nativeCustodyVerified = custody != null)",
+        "val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed",
+        "if (suspect && adaptiveEvidence && currentCustody && contextID.isNotBlank())",
+        "adaptiveEvidence && currentCustody && snapshot.closed",
+        "val sampleMapping = if (adaptiveEvidence)",
+    )
+    custody_positions = tuple(loop_code.find(marker) for marker in custody_markers)
+    constraint_body = _kotlin_named_function_body(monitor_source, "runtimeFlowConstraintClass")
+    native_branch = None if constraint_body is None else _named_brace_scope(
+        constraint_body, r"\bif\s*\(nativeCustodyVerified\)",
+    )
+    expected_native_branch = """
+        if (nativeCustodyVerified) {
+            val native = snapshot.nativePlanCustody ?: return RuntimeFlowConstraintClass.Fixed
+            val winner = snapshot.routePlanWinnerAdapter.ifBlank { snapshot.outbound }
+            if (snapshot.routePlanGeneration != native.planGeneration || !sameRuntimeAdapter(winner, snapshot.outbound) ||
+                !sameRuntimeAdapter(winner, snapshot.routePlanRecommendedAdapter) &&
+                !sameRuntimeAdapter(winner, snapshot.routePlanSecondaryAdapter)) {
+                return RuntimeFlowConstraintClass.Fixed
+            }
+        }
+    """
+    constraint_code = re.sub(r"\s+", " ", _mask_kotlin_non_code(constraint_body or "", mask_literals=False))
+    constraint_positions = tuple(constraint_code.find(marker) for marker in (
+        "if (decision.routePlan == null) return RuntimeFlowConstraintClass.Fixed",
+        "if (!ROUTE_RULE_FINGERPRINT.matches(snapshot.routeRuleFingerprint))",
+        "if (nativeCustodyVerified)",
+        "return when (decision.selection.source)",
+    ))
+    if (
+        min(custody_positions) < 0
+        or tuple(sorted(custody_positions)) != custody_positions
+        or min(constraint_positions) < 0
+        or tuple(sorted(constraint_positions)) != constraint_positions
+        or re.sub(r"\s+", "", _mask_kotlin_non_code(native_branch or ""))
+        != re.sub(r"\s+", "", expected_native_branch)
+        or "nativeCustodyVerified: Boolean = false" not in re.sub(r"\s+", " ", monitor_code)
+    ):
+        violations.append(Violation(
+            monitor,
+            "legacy learning custody proof must bind live flow custody before classification and retain native plan/generation/winner plus current-network scope guards",
+        ))
     for marker in (
         "telemetryOwner.attach(",
         "acceptLease = { lease ->",
@@ -18716,7 +19283,6 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
         ),
         controller: (
             "private val createStopIntent: (AndroidVpnNotificationStopTarget) -> Intent",
-            "stamp?.stopTarget?.let { stopTarget ->",
             "val stopCommand = createStopIntent(stopTarget)",
             "PendingIntent.FLAG_ONE_SHOT",
             "PendingIntent.FLAG_IMMUTABLE",
@@ -18890,9 +19456,51 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
                                         )
                                         is not None
                                     )
+                    # A decoded target may be frozen once so a failed synchronous
+                    # handoff can re-arm only that same one-shot presentation.
+                    frozen_target: str | None = None
+                    target_valid = target_argument == (
+                        "target = AndroidVpnNotificationStopIntentCodec.decode(intent)"
+                    )
+                    local_target = re.fullmatch(r"target = ([A-Za-z_][A-Za-z0-9_]*)", target_argument)
+                    if local_target is not None:
+                        name = local_target.group(1)
+                        bindings = re.findall(
+                            rf"\bval\s+{re.escape(name)}\s*=\s*"
+                            r"AndroidVpnNotificationStopIntentCodec\s*\.\s*decode\s*\(\s*intent\s*\)",
+                            receiver_code,
+                        )
+                        assignments = re.findall(rf"\b{re.escape(name)}\s*=(?!=)", receiver_code)
+                        decodes = _kotlin_call_argument_lists(receiver, "AndroidVpnNotificationStopIntentCodec.decode")
+                        target_valid = len(bindings) == len(assignments) == len(decodes) == 1
+                        if target_valid:
+                            frozen_target = name
+                    rearm_calls = _kotlin_call_argument_lists(receiver, "rearmFailedNotificationStop")
+                    rearm_valid = not rearm_calls
+                    if rearm_calls:
+                        failed_scope = _named_brace_scope(
+                            receiver,
+                            r"\bis\s+AndroidVpnNotificationStopForegroundHandoff\s*\.\s*Failed\s*->",
+                        )
+                        failed_calls = _kotlin_call_argument_lists(failed_scope or "", "rearmFailedNotificationStop")
+                        failed_code = _mask_kotlin_non_code(failed_scope or "")
+                        rearm_valid = (
+                            frozen_target is not None
+                            and len(rearm_calls) == len(failed_calls) == 1
+                            and len(failed_calls[0][1]) == 1
+                            and _normalized_kotlin_code(failed_calls[0][1][0]) == f"checkNotNull({frozen_target})"
+                            and re.search(
+                                r"AndroidVpnProcessController\s*\.\s*activeService\s*\?\s*\.\s*rearmFailedNotificationStop\s*\(",
+                                failed_code,
+                            ) is not None
+                            and re.search(
+                                r"\b(?:startService|startForegroundService|recoverDurableAuthorityNow|executeCoreControlV1)\s*\(",
+                                failed_code,
+                            ) is None
+                        )
                     receiver_valid = (
-                        target_argument
-                        == "target = AndroidVpnNotificationStopIntentCodec.decode(intent)"
+                        target_valid
+                        and rearm_valid
                         and report_target_valid
                         and create_target_valid
                         and sdk_branch_valid
@@ -18906,6 +19514,79 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
                     "goAsync or the retired process owner",
                 )
             )
+
+        if receiver is not None and _kotlin_call_argument_lists(receiver, "rearmFailedNotificationStop"):
+            service_source = service.read_text(encoding="utf-8") if service.exists() else ""
+            controller_source = controller.read_text(encoding="utf-8") if controller.exists() else ""
+            flow_source = service_flow.read_text(encoding="utf-8") if service_flow.exists() else ""
+            service_rearm = _kotlin_named_function_trailing_lambda_body(
+                service_source, "rearmFailedNotificationStop", "AndroidNetpilotTunnelTransitions.dispatch",
+            )
+            current_target = _kotlin_named_function_body(service_source, "currentNotificationStopTarget")
+            controller_rearm = _kotlin_named_function_trailing_lambda_body(
+                controller_source, "rearmFailedStop", "synchronized",
+            )
+            policy_rearm = _named_brace_scope(
+                flow_source, r"\bfun\s+rearmFailedAndroidVpnNotificationStop\s*\(",
+            )
+            service_code = _mask_kotlin_non_code(service_rearm or "")
+            owner_code = _mask_kotlin_non_code(current_target or "")
+            controller_code = _mask_kotlin_non_code(controller_rearm or "")
+            policy_code = _mask_kotlin_non_code(policy_rearm or "")
+            policy_start = flow_source.find("fun rearmFailedAndroidVpnNotificationStop(")
+            policy_failure = _named_brace_scope(
+                flow_source[policy_start:] if policy_start >= 0 else "",
+                r"\bcatch\s*\(failure\s*:\s*Throwable\)",
+            )
+            policy_publication_order = [policy_code.find(marker) for marker in (
+                "AndroidVpnNotificationStopRearmResult.NoLongerCurrent",
+                "publishSameTarget()", "AndroidVpnNotificationStopRearmResult.Rearmed",
+            )]
+            if (
+                service_rearm is None
+                or not all(marker in service_code for marker in (
+                    "durableLifecycle.runIfActive",
+                    "frameworkHost.rearmFailedNotificationStop(expectedTarget, ::currentNotificationStopTarget)",
+                ))
+                or not all(marker in owner_code for marker in (
+                    "instanceComposition.capabilityOrNull() ?: return null",
+                    "instanceComposition.presentationFor(capability)",
+                    "!presentation.foregroundReady",
+                    "!durableAdmission.ownerActive",
+                    "activeService !== this",
+                    "!processController.mayFinalize(this, capability.ownerLease.generation)",
+                    "AndroidVpnNotificationStopTarget.active(",
+                    "capability.processComposition.repository.snapshotAuthority()",
+                ))
+                or re.search(r"\b(?:startService|startForegroundService|recoverDurableAuthorityNow|executeCoreControlV1)\s*\(", service_code + owner_code)
+                or controller_rearm is None
+                or not all(marker in controller_code for marker in (
+                    "rearmFailedAndroidVpnNotificationStop(", "currentTarget = currentTarget",
+                    "val actionTarget = stamp?.stopTarget ?: standaloneStopTarget(active?.extras)",
+                    "actionTarget != expectedTarget", "contentHash(content) != stamp.contentHash",
+                    "explicitStamp = stamp", "preserveExistingStamp = false", "explicitStopTarget = expectedTarget",
+                    "frameworkNotifications.prepareForPublication(notification)",
+                    "notificationManager().notify(notificationID, notification)",
+                    "AndroidPlatformActiveNotificationObservation.Exact",
+                    "receiptStamp(observed.extras) == null",
+                    "standaloneStopTarget(observed.extras) == expectedTarget",
+                    "stopActionMatchesTarget(context, observed.actions?.singleOrNull()?.actionIntent, expectedTarget)",
+                ))
+                or policy_rearm is None
+                or len(re.findall(r"\bcurrentTarget\s*\(\s*\)\s*!=\s*expectedTarget", policy_code)) != 2
+                or "notificationTarget() != expectedTarget" not in policy_code
+                or min(policy_publication_order) < 0
+                or policy_publication_order != sorted(policy_publication_order)
+                or policy_failure is None
+                or "AndroidVpnNotificationStopRearmResult.Failed(failure)" not in _mask_kotlin_non_code(policy_failure)
+            ):
+                violations.append(Violation(
+                    stop,
+                    "Failed notification handoff may rearm only the same still-current Service/"
+                    "notification target on the transition actor, preserve its receipt and "
+                    "one-shot publication boundary, and report read/notify failure without "
+                    "adopting a replacement or admitting commands",
+                ))
 
         coordinator_scope = _kotlin_named_type_scope(
             source,
@@ -19217,7 +19898,7 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
                 and _normalized_kotlin_code(durable_start_calls[0][1][0]) == "startId"
                 and any(
                     [_normalized_kotlin_code(argument) for argument in arguments]
-                    == ["startId", "envelope", "notificationStart"]
+                    == ["startId", "envelope", "notificationStart", "verifiedFrameworkStart"]
                     for _, arguments in command_calls
                 )
             )
@@ -19678,7 +20359,9 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
                 in controller_header
             )
             stop_target = re.search(
-                r"stamp\s*\?\.\s*stopTarget\s*\?\.\s*let\s*\{\s*stopTarget\s*->",
+                r"\bval\s+actionTarget\s*=\s*stamp\s*\?\.\s*stopTarget\s*\?:\s*"
+                r"explicitStopTarget\s*\?:\s*currentStopTarget\s*\(\s*\)\s*"
+                r"actionTarget\s*\?\.\s*let\s*\{\s*stopTarget\s*->",
                 notification_code,
             )
             stop_command = re.search(
@@ -19793,15 +20476,21 @@ def check_android_vpn_notification_stop_owner(repository: Path) -> list[Violatio
                 )
             )
 
-        matcher_body = None if controller_scope is None else _kotlin_named_function_body(
+        stamp_matcher = None if controller_scope is None else _kotlin_named_function_body(
             controller_scope,
             "stopActionMatchesStamp",
         )
+        matcher_body = None if controller_scope is None else _kotlin_named_function_body(
+            controller_scope,
+            "stopActionMatchesTarget",
+        )
         matcher_valid = False
-        if matcher_body is not None:
+        if matcher_body is not None and _normalized_kotlin_code(stamp_matcher or "") == (
+            "return stopActionMatchesTarget(context, action, stamp?.stopTarget)"
+        ):
             matcher_code = _mask_kotlin_non_code(matcher_body)
             target_capture = re.search(
-                r"\bval\s+target\s*=\s*stamp\s*\?\.\s*stopTarget\s*\?:\s*return\s+false",
+                r"\btarget\s*\?:\s*return\s+false",
                 matcher_code,
             )
             expected_capture = re.search(r"\bval\s+expected\s*=", matcher_code)
@@ -20406,7 +21095,8 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
         android / "AndroidPlatformActivityVpnPermissionLifecycleCoordinator.kt",
         "VPN permission callback lifecycle handoff",
         (
-            "callbackMailbox.capture(requestCode, granted)",
+            "callbackMailbox.captureExact(it, granted)",
+            "raw.captureExactCallback(callback.expectedRequest, callback.granted)",
             "raw.capturePendingCallback()",
             "permissionObservationHandoff.observe",
             "session.permissionObservationForegroundEpoch == session.foregroundEpoch",
@@ -20494,7 +21184,7 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
         (
             "data class AndroidVpnPhysicalEpoch",
             "class AndroidAppliedRouteLeaseGate",
-            "fun clearAppliedRoute(): Result<Unit>",
+            "effects.clearAppliedRoute(physicalEpoch)",
             "AndroidUnderlayPhase.RollingBack",
             "AndroidUnderlayPhase.Clearing",
             "AndroidUnderlayFailureKind.ROUTE_CLEAR_FAILED",
@@ -20527,7 +21217,7 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
             "tun.closingOwner == null",
             "tun.closingTunGeneration == null",
             "!tun.closeAttemptInProgress",
-            "private fun AndroidVpnTunResourceSnapshot.isFullyReleased()",
+            "current.isFullyReleased()",
             "socketRouteTelemetry =",
             "exactSocketRouteTelemetrySnapshot()",
         ),
@@ -20553,7 +21243,7 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
             "AndroidVpnPhysicalUnderlayRuntime(",
             "AndroidFrameworkPhysicalNetworkRegistrationFactory(",
             "AndroidVpnMihomoUnderlayEffects.forVpnService(",
-            "platformOwnerRevoked = platformOwnershipFence::isRevoked",
+            "platformOwnershipFence.isRevoked() || tunDevice.resourceSnapshot().confirmsClosed(epoch.tunGeneration)",
             "establishTun = tunDevice::openWithExactUnderlay",
             "binder.protectorForOwner(routeOwner)",
             "{ fd -> physicalUnderlayRuntime.protectSocket(fd) }",
@@ -20771,10 +21461,17 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
             "cleanupFailedStart(command.desiredOwner, handle, failure)",
             "private fun cleanupFailedStart(",
             "PhysicalCleanupFailures",
-            "private fun AndroidVpnTunResourceSnapshot.isFullyReleased()",
-            "closingOwner == null",
-            "closingTunGeneration == null",
-            "!closeAttemptInProgress",
+            "tunSnapshot().isFullyReleased()",
+        ),
+    )
+    require_markers(
+        android / "AndroidVpnTunDevice.kt",
+        "exact descriptor release and route cleanup",
+        (
+            "fun isFullyReleased()",
+            "lastClosedTunGeneration = receipt.tunGeneration",
+            "lastClosedTunGeneration == generation && lastTunGeneration == generation && isFullyReleased()",
+            "closingOwner != null || closingTunGeneration != null || closeAttemptInProgress",
         ),
     )
     resource_controller = android / "AndroidPlatformVpnServiceResourceController.kt"
@@ -20822,13 +21519,13 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
                 violations.append(Violation(resource_controller, detail))
     require_markers(
         android / "AndroidEngineFamilyMigration.kt",
-        "Host capability-bound runtime migration",
+        "Host capability identity refresh without deleting authority",
         (
             'ANDROID_ENGINE_RUNTIME_MARKER = "netpilot-engine-runtime.marker"',
             "AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID",
             "AndroidTunnelArtifactHostExecutionCapabilityProvider.REVISION",
-            'File(noBackupRoot, "$databaseName-wal")',
-            'File(noBackupRoot, "$databaseName-shm")',
+            "UPDATE_RUNTIME_IDENTITY",
+            "KEEP_RUNTIME_IDENTITY",
             "publishMarker(marker)",
         ),
     )
@@ -21739,14 +22436,47 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
     executor = repository / "third_party/mihomo/hub/executor/executor.go"
     if executor.exists():
         source = executor.read_text(encoding="utf-8")
-        initialization = source.find("if err := initializeProvidersReplacing(")
-        suspension = source.find("tunnel.OnSuspend()", initialization + 1)
-        publication = source.find("updateProxies(cfg.Proxies, cfg.Providers)", initialization + 1)
+        # Reuse the existing comment/literal mask and brace-balanced body reader.
+        # Only actual ApplyConfig statements count, not comments, raw strings or
+        # calls in another function. Publication now occurs in the locked hook.
+        body = _kotlin_function_body(
+            _mask_kotlin_non_code(source, mask_go_raw_strings=True),
+            "func ApplyConfig(",
+        )
+        code = re.sub(r"\s+", "", body or "")
+        initialization = code.find("iferr:=initializeProvidersReplacing(")
+        suspension = code.find("tunnel.OnSuspend()")
+        publication = code.find("tunnel.UpdateProxiesLocked(cfg.Proxies,cfg.Providers)")
+        rule_publication = code.find("tunnel.UpdateRulesLocked(cfg.Rules,cfg.SubRules,cfg.RuleProviders)")
+        writer_lock = code.find("ruleauthority.ControlWriter.Lock()")
+        commit_marker = "geoPublication.CommitWithHooksLocked(resource.PublicationHooks{"
+        commit = code.find(commit_marker)
+        hooks_end = _kotlin_balanced_end(code, commit + len(commit_marker) - 1, "{", "}") if commit >= 0 else None
+        finalize_marker = "Finalize:func(){"
+        finalize = code.find(finalize_marker, commit + 1)
+        finalize_end = _kotlin_balanced_end(code, finalize + len(finalize_marker) - 1, "{", "}") if finalize >= 0 else None
+        writer_unlock = code.find("ruleauthority.ControlWriter.Unlock()")
+        publication_calls = re.findall(
+            r"\b(?:updateProxies|updateRules|tunnel\.Update(?:Proxies|Rules)(?:Locked)?)\(",
+            code,
+        )
         if (
             initialization < 0
             or suspension < 0
             or publication < 0
-            or not (initialization < suspension < publication)
+            or rule_publication < 0
+            or writer_lock < 0
+            or commit < 0
+            or finalize < 0
+            or finalize_end is None
+            or hooks_end is None
+            or writer_unlock < 0
+            or code.count("tunnel.OnSuspend()") != 1
+            or len(publication_calls) != 2
+            or not (
+                initialization < writer_lock < commit < finalize < suspension
+                < publication < rule_publication < finalize_end < hooks_end < writer_unlock
+            )
         ):
             violations.append(
                 Violation(
@@ -21755,16 +22485,16 @@ def check_android_mihomo_runtime_safety(repository: Path) -> list[Violation]:
                     "global engine publication",
                 )
             )
-        rule_retirement = source.find(
-            "closeRetiredProviders(previousRuleProviders, cfg.RuleProviders)",
+        rule_retirement = code.find(
+            "closeRetiredProviders(previousRuleProviders,cfg.RuleProviders)",
             publication + 1,
         )
-        proxy_retirement = source.find(
-            "closeRetiredProviders(previousProxyProviders, cfg.Providers)",
+        proxy_retirement = code.find(
+            "closeRetiredProviders(previousProxyProviders,cfg.Providers)",
             publication + 1,
         )
-        post_publish_error = source.find(
-            "return NewPostPublishError(retirementErr)",
+        post_publish_error = code.find(
+            "returnNewPostPublishError(retirementErr)",
             proxy_retirement + 1,
         )
         if (

@@ -30,6 +30,87 @@ import org.junit.Test
 
 class AndroidControlV1PlatformHostMutationOperationsTest {
     @Test
+    fun `framework-managed VPN rejects a fresh user Stop without disabling recovery`() {
+        val store = FakeStore(activeAuthority())
+        val operations = AndroidRepositoryControlV1PlatformHostMutationOperations(
+            repository = AndroidPlatformStateRepository(store),
+            outboxScheduler = AndroidPlatformOutboxScheduler { _, done -> done() },
+            clock = { NOW },
+            frameworkAlwaysOn = { true },
+        )
+        val user = stopRequest(ACTIVE_CURSOR, expectedHostGeneration = 1)
+        val rejected = runCatching { operations.execute(envelope(user, nonce = 91)) }.exceptionOrNull()
+        assertTrue(rejected.isAndroidManagedStopRejection())
+        assertEquals(0, store.commitCount)
+
+        val recovered = user.toBuilder().setStopTunnel(user.stopTunnel.toBuilder()
+            .setReason(TunnelStopReason.TUNNEL_STOP_REASON_RECOVERY)).build()
+        assertEquals(MutationState.MUTATION_STATE_RUNNING,
+            operations.execute(envelope(recovered, nonce = 92)).stopTunnel.command.state)
+    }
+
+    @Test
+    fun `explicit stopped recovery uses typed owner absence and commits its native fence without new effects`() {
+        val base = stoppedAuthority()
+        val historical = base.copy(tunnelSession = requireNotNull(base.tunnelSession).copy(
+            runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                CORE_VERSION, CORE_VERSION, "old native apply error", recoveryRequired = true,
+            ),
+        ))
+        val store = FakeStore(historical)
+        val noOwner = exactNoOwnerNativeRuntimeTopology().let {
+            it.copy(fence = it.fence.copy(observedUnixMs = NOW))
+        }
+        var wakes = 0
+        val operations = AndroidRepositoryControlV1PlatformHostMutationOperations(
+            repository = AndroidPlatformStateRepository(store),
+            outboxScheduler = AndroidPlatformOutboxScheduler { _, drained -> wakes++; drained() },
+            nativeRuntimeTopology = AndroidPlatformNativeRuntimeTopologyObservationPort { noOwner },
+            clock = { NOW },
+        )
+        val request = envelope(stopRequest(STOPPED_CURSOR, 1), nonce = 82)
+        val result = operations.execute(request).stopTunnel
+        assertEquals(MutationState.MUTATION_STATE_COMMITTED, result.command.state)
+        assertEquals(TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED, result.tunnel.lifecycle.state)
+        assertFalse(requireNotNull(store.authority.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals("old native apply error", store.authority.tunnelSession?.runtimeApply?.error)
+        assertEquals(historical.preferences, store.authority.preferences)
+        assertEquals(noOwner.fence, store.lastCandidate?.nativeRuntimeTopologyFence)
+        assertEquals(0, wakes)
+        assertTrue(store.authority.host.effectHistories.values.flatten().isEmpty())
+        operations.execute(request)
+        assertEquals(1, store.commitCount)
+    }
+
+    @Test
+    fun `unobserved or currently owned stopped recovery remains blocked without any durable change`() {
+        val base = stoppedAuthority()
+        val historical = base.copy(tunnelSession = requireNotNull(base.tunnelSession).copy(
+            runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                CORE_VERSION, CORE_VERSION, "old native apply error", recoveryRequired = true,
+            ),
+        ))
+        for (observation in listOf(
+            AndroidPlatformNativeRuntimeTopologyObservation.Unknown("test:unknown", "receipt is unknown"),
+            exactNativeRuntimeTopology(AndroidTunnelArtifactOwner(ACTIVE_CURSOR, ACTIVE_DESCRIPTOR)),
+        )) {
+            val store = FakeStore(historical)
+            val operations = AndroidRepositoryControlV1PlatformHostMutationOperations(
+                repository = AndroidPlatformStateRepository(store),
+                outboxScheduler = AndroidPlatformOutboxScheduler { _, _ -> error("must not dispatch") },
+                nativeRuntimeTopology = AndroidPlatformNativeRuntimeTopologyObservationPort { observation },
+                clock = { NOW },
+            )
+            val error = assertThrows(AndroidControlV1OperationException::class.java) {
+                operations.execute(envelope(stopRequest(STOPPED_CURSOR, 1), nonce = 83))
+            }
+            assertEquals(ErrorCode.ERROR_CODE_FAILED_PRECONDITION, error.code)
+            assertEquals(historical, store.authority)
+            assertEquals(0, store.commitCount)
+        }
+    }
+
+    @Test
     fun `UpdateUI commits Ready notification and same-ref replay only re-wakes it`() {
         val store = FakeStore(absentAuthority(preferences = null))
         val fixture = fixture(store)
@@ -291,6 +372,29 @@ class AndroidControlV1PlatformHostMutationOperationsTest {
         assertEquals(2, store.commitCount)
         assertEquals(2, wakeCalls)
         assertEquals(store.authority.effect().effectID, delivered.single().effectID)
+    }
+
+    @Test
+    fun `framework Start stores its establish-only policy and public replay cannot remove it`() {
+        val store = FakeStore(stoppedAuthority())
+        val fixture = fixture(store)
+        val request = envelope(
+            startRequest(sessionExpectation(STOPPED_CURSOR), expectedHostGeneration = 1),
+            nonce = 93,
+        )
+        val first = fixture.operations.executeFrameworkStart(request).startTunnel
+        val command = store.authority.host.commands.getValue(request.mutationRef.logicalId)
+
+        assertEquals(MutationState.MUTATION_STATE_RUNNING, first.command.state)
+        assertTrue(command.canonicalPayload.endsWith("\"vpn_permission_mode\":\"establish_only\"}"))
+        assertFalse(command.ref.payloadFingerprint == request.mutationRef.payloadFingerprint)
+        assertThrows(AndroidControlV1OperationException::class.java) { fixture.operations.execute(request) }
+        val replay = fixture.operations.executeFrameworkStart(request).startTunnel
+        assertEquals(first.command, replay.command)
+        assertEquals(1, store.commitCount)
+        assertEquals(command, store.authority.host.commands.getValue(request.mutationRef.logicalId))
+        assertEquals(2, fixture.delivered.size)
+        assertEquals(fixture.delivered[0].effectID, fixture.delivered[1].effectID)
     }
 
     @Test
@@ -973,6 +1077,8 @@ class AndroidControlV1PlatformHostMutationOperationsTest {
             private set
         var commitFailure: AndroidPlatformStateStoreException? = null
         var casConflictWinner: AndroidPlatformStateAuthority? = null
+        var lastCandidate: AndroidPlatformStateAuthorityCommit? = null
+            private set
 
         override fun load(): AndroidPlatformStateAuthority = authority
 
@@ -983,6 +1089,7 @@ class AndroidControlV1PlatformHostMutationOperationsTest {
         override fun commit(
             candidate: AndroidPlatformStateAuthorityCommit,
         ): AndroidPlatformStateCommitResult {
+            lastCandidate = candidate
             commitFailure?.let { throw it }
             casConflictWinner?.let { winner ->
                 casConflictWinner = null

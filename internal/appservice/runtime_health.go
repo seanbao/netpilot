@@ -8,6 +8,12 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+// A route plan may remain valid for days, but path-health observations describe
+// the current underlay. Bound them to the same five-minute horizon used by
+// target evidence so a brief radio outage cannot poison a stable Android
+// network context for the entire policy-cache lifetime.
+const maxRuntimePathHealthEvidenceAgeMS int64 = 5 * 60 * 1_000
+
 func runtimePathHealthSnapshot(
 	spec routing.CanonicalPolicySpec,
 	network routing.NetworkContext,
@@ -16,11 +22,15 @@ func runtimePathHealthSnapshot(
 ) (routing.PathHealthSnapshot, error) {
 	attempts := make([]routing.FlowAttempt, 0, len(samples))
 	evidenceDeadline := int64(0)
+	evidenceTTLMS := min(int64(spec.PlanTTLSeconds)*1_000, maxRuntimePathHealthEvidenceAgeMS)
 	paths := make(map[string]routing.BoundPathRef, len(spec.AllowedPaths))
 	for _, path := range spec.AllowedPaths {
 		paths[pathKey(model.PathRef{Type: string(path.Type), Name: path.Name})] = path
 	}
 	for _, sample := range samples {
+		if !runtimeMetricSampleEligibleForPathLearning(sample) {
+			continue
+		}
 		if sample.NetworkContextID != network.OpaqueID || sample.RoutePlanGeneration == 0 ||
 			sample.ID == "" || sample.RecordedAt <= 0 || sample.RecordedAt > math.MaxInt64/1_000 {
 			continue
@@ -30,14 +40,14 @@ func runtimePathHealthSnapshot(
 			continue
 		}
 		terminalUnixMS := sample.RecordedAt * 1_000
-		// RoutePlan TTL also bounds the age of the evidence authorizing it.
-		if terminalUnixMS > nowUnixMS || nowUnixMS-terminalUnixMS >= int64(spec.PlanTTLSeconds)*1_000 {
+		// RoutePlan TTL remains an upper bound, while volatile underlay health
+		// has a shorter ceiling independent of a long-lived policy cache.
+		if terminalUnixMS > nowUnixMS || nowUnixMS-terminalUnixMS >= evidenceTTLMS {
 			continue
 		}
-		ttlMS := int64(spec.PlanTTLSeconds) * 1_000
 		deadline := int64(math.MaxInt64)
-		if terminalUnixMS <= math.MaxInt64-ttlMS {
-			deadline = terminalUnixMS + ttlMS
+		if terminalUnixMS <= math.MaxInt64-evidenceTTLMS {
+			deadline = terminalUnixMS + evidenceTTLMS
 		}
 		if evidenceDeadline == 0 || deadline < evidenceDeadline {
 			evidenceDeadline = deadline
@@ -58,7 +68,12 @@ func runtimePathHealthSnapshot(
 			bytesReceived = uint64(sample.TransferBytes)
 		}
 		throughput := uint64(0)
-		if sample.ThroughputBPS > 0 {
+		source := runtimeFlowAttemptSource(sample)
+		// Legacy passive samples measured lifetime bytes, including upload and
+		// application idle time. Even persisted samples cannot provide a path
+		// throughput score; target transfer evidence has separate custody.
+		monitor := sample.Provenance != nil && sample.Provenance.Producer.Kind == model.RuntimeEvidenceProducerConnectionMonitor
+		if sample.ThroughputBPS > 0 && source != routing.FlowAttemptSourcePassive && !monitor {
 			throughput = min(uint64(sample.ThroughputBPS), uint64(routing.MaxHealthThroughputBPS))
 		}
 		latency := uint32(0)
@@ -75,7 +90,7 @@ func runtimePathHealthSnapshot(
 			Path:                path,
 			Phase:               routing.FlowAttemptPhaseTerminal,
 			RoutePlanGeneration: sample.RoutePlanGeneration,
-			Source:              runtimeFlowAttemptSource(sample),
+			Source:              source,
 			TerminalUnixMS:      terminalUnixMS,
 			ThroughputBPS:       throughput,
 		})
@@ -93,6 +108,45 @@ func runtimePathHealthSnapshot(
 	})
 	health.ValidUntilUnixMS = evidenceDeadline
 	return health, err
+}
+
+// ManualProbe and AutomaticProbe both probe one requested endpoint. Neither a
+// successful connect nor a failed arbitrary URL proves all-target path health:
+// failures may instead belong to that endpoint, its credentials, or the local
+// probe controller. Retain the receipts for diagnostics, but do not score them
+// or build legacy decisions from them. Fence both sources and producer kinds so
+// persisted receipts cannot gain authority by omitting or relabeling a source.
+// A FailureReason string (including path_unavailable) cannot grant native
+// node-absence custody; issued native target evidence has its separate channel.
+// ConnectionMonitor may retain a positive close whose establishment custody is
+// unknown/expired. Blank/zero tags are diagnostic, not permission to populate a
+// network-agnostic legacy cache. A present tuple still does not replace native
+// owner admission or make this legacy writer grant-aware.
+func runtimeMetricSampleEligibleForPathLearning(sample model.MetricSample) bool {
+	source := strings.ToLower(strings.TrimSpace(sample.AttemptSource))
+	if source == "reactive_probe" || source == "warm_probe" {
+		return false
+	}
+	if sample.Provenance != nil {
+		switch sample.Provenance.Producer.Kind {
+		case model.RuntimeEvidenceProducerAutomaticProbe, model.RuntimeEvidenceProducerManualProbe:
+			return false
+		case model.RuntimeEvidenceProducerConnectionMonitor:
+			if sample.RoutePlanGeneration == 0 || sample.NetworkContextID == "" ||
+				sample.NetworkContextID != strings.TrimSpace(sample.NetworkContextID) || len(sample.NetworkContextID) > 256 {
+				return false
+			}
+		}
+	}
+	if !sample.Success {
+		switch strings.ToLower(strings.TrimSpace(sample.FailureReason)) {
+		case "canceled", "capacity_unavailable", "native_unavailable", "invalid_native_result":
+			// Local scheduling, cancellation and bridge failures are diagnostic
+			// facts, not evidence that an outbound path is unavailable.
+			return false
+		}
+	}
+	return true
 }
 
 func runtimeFlowAttemptSource(sample model.MetricSample) routing.FlowAttemptSource {

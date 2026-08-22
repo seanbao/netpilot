@@ -1,0 +1,116 @@
+{
+  "schema": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "pairs": 8,
+  "pair_count": 8,
+  "capture_source": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/exports/persistent",
+  "payloads_unmodified": true,
+  "files": [
+    {
+      "name": "active.request.pb",
+      "bytes": 155,
+      "sha256": "e9acc955d743e16bcf7b3aec07715f623ef962a85a7d3e18de45289d5f28ccd7"
+    },
+    {
+      "name": "active.response.pb",
+      "bytes": 3252,
+      "sha256": "3cf34e4f9ee9580ae260b22e87345246f13d94c4d727e707c4ee5aa32836fce1"
+    },
+    {
+      "name": "apply-replay.request.pb",
+      "bytes": 512,
+      "sha256": "b13547c213d8b9be883c587b4a7edce0d672dbe36b06dc23dabbf38538a4221f"
+    },
+    {
+      "name": "apply-replay.response.pb",
+      "bytes": 610,
+      "sha256": "1619a7dde397a5ce98443b61516583e5ce3bdf664fdca97abfa6f6aa498d34a5"
+    },
+    {
+      "name": "apply.request.pb",
+      "bytes": 505,
+      "sha256": "724f25cb105c25ebd2a606b8e0939d1aa289251c8e2472bf235a530159b302eb"
+    },
+    {
+      "name": "apply.response.pb",
+      "bytes": 603,
+      "sha256": "47e8abe3c318abb0ed6bb39160b34ba311014433a7c005a1c7eab480d0445780"
+    },
+    {
+      "name": "empty.request.pb",
+      "bytes": 154,
+      "sha256": "4930392bd82018839f5c4a21aaa0563ccf5e06b4a44150f6f1b76eb0d6d86e1e"
+    },
+    {
+      "name": "empty.response.pb",
+      "bytes": 354,
+      "sha256": "e24fd02c7db54d7ac48eb639b9bfdd72788ae5bfb830e49c9176d4d70366afaa"
+    },
+    {
+      "name": "inactive.request.pb",
+      "bytes": 157,
+      "sha256": "c67b9baa923862d14fe2f0652295e956737069fdff378ff0c9b2a0d23d38f02e"
+    },
+    {
+      "name": "inactive.response.pb",
+      "bytes": 3627,
+      "sha256": "e214f728c6772aabb5949c05f8549d01a84b75312d31955e4e347108ffeac236"
+    },
+    {
+      "name": "preview.request.pb",
+      "bytes": 826,
+      "sha256": "993ff887ced05e4c0a6c7d11292ec6c833816604fe8c1c87f4e3a02c6ced5d9c"
+    },
+    {
+      "name": "preview.response.pb",
+      "bytes": 2782,
+      "sha256": "2e52c645694d0e474cf724ef195036f2781468240b92df46e696c6fbd769c3d4"
+    },
+    {
+      "name": "revoke.request.pb",
+      "bytes": 502,
+      "sha256": "3407072402e237f2bb2660fd38d76722aea01dfdc340defdbeb7d6939a52f37a"
+    },
+    {
+      "name": "revoke.response.pb",
+      "bytes": 604,
+      "sha256": "cba7d87c090b730978e469116c4476eb0d1a1757200526a0ae2483f12e3b0b3f"
+    },
+    {
+      "name": "used.request.pb",
+      "bytes": 153,
+      "sha256": "fcc8b1af4ee8cc7704d4f1d1624475d24ecd496908e21cc1dc781463640a89ed"
+    },
+    {
+      "name": "used.response.pb",
+      "bytes": 3617,
+      "sha256": "cfb955a8411d6bdb87925cf20c5514bd1920e8ab0ad579102f5fb40370f14d9c"
+    }
+  ],
+  "import_producer_source_identity": {
+    "source_manifest": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/producer-source-before.sha256",
+    "source_manifest_sha256": "348e514f586012797a2509a6d5a5cbf7b72e3cddee849306e47a1fe2c89f64ff",
+    "identity_scope": "original actual successful producer capture; not live-before-after equality",
+    "reviewed_unused_tagged_STOP_harness_delta_to_live": {
+      "mobile/mihomo/scoped_transfer_direction_stop_support_linux_test.go": {
+        "before": "8450bfffb7e47ed43f18163381f5b6a4fd915fbcb44327b77812be64357349e8",
+        "after": "9ccb2fe5142e64172e3a5b4fd25610e419435a4f59645cfb16d0c25872c9acd8"
+      }
+    }
+  },
+  "import_successful_section": {
+    "log": "<capture-root>/target-aware-goal-20260908T023455Z/6106-integration-repair.K2XxNTZe/native-exporters.log",
+    "log_sha256": "8f68b44dc01b78ea3be4829d10a9093b53e420f9efd74a876a061c50da3a3835",
+    "successful_tests": [
+      "TestScopedTransferPublicTypedF8Exporter",
+      "TestScopedTransferPublicTypedF8NegativeExporter",
+      "TestScopedTransferPublicFrozenPageActualIndependentRuleGroupAndOrdinaryDial",
+      "TestPersistentRepairBinaryCoreNativeHTTPAndRevocation",
+      "TestPersistentRepairToggleBinaryCoreNativeHTTPAndRevocation",
+      "TestPersistentScopedPublicBinaryActualNativeBodyCycle",
+      "TestTemporaryScopedPublicBinaryActualNativeSocketCycle",
+      "TestScopedEnhancementActualAutomaticComparisonChainRetirementAndSettledACK"
+    ],
+    "whole_package_passed": true,
+    "failed_original_STOP_preserved": false
+  }
+}

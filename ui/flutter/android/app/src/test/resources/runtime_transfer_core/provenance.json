@@ -1,0 +1,34 @@
+{
+  "producer_test": "TestExecutorTransferObservationBinaryRoundTripAndInvalidIsolation",
+  "producer": "TestExecutorTransferObservationBinaryRoundTripAndInvalidIsolation",
+  "captured_at": "2026-10-03",
+  "schema_fingerprint": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "schema": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "pairs": 1,
+  "producer_exit_code": 0,
+  "source_directory": "tmp/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/runtime_transfer_core",
+  "raw_source": "<capture-root>/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/runtime_transfer_core",
+  "raw_files_unchanged": true,
+  "producer_log": "tmp/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/runtime-transfer-producer.jsonl",
+  "producer_log_sha256": "4b63f37eccc3ba1da93a7ede168a031b446c31a585ae7f84c5dd3c41203405eb",
+  "producer_manifest": "tmp/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/source-before.manifest",
+  "producer_manifest_sha256": "e7bb9fb75cc753077eb33143916648fe92e95a0d26b5901e5dc76f7b20e0f63c",
+  "source_boundary": "444 selected Core/model/catalog/generated/schema module identities byte-identical before/after three sequential producers; not a whole Native/AAR/device freeze.",
+  "prior_capture_preserved_at": "tmp/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/original-runtime_transfer_core",
+  "independent_decode_log": "tmp/target-aware-goal-20260908T023455Z/core-only-fixtures-current-TvqBmS/independent-decode-validation.log",
+  "independent_decode_log_sha256": "c78c239822b073762b89ee5ea2889d799878bc6978993398d16562755e49e047",
+  "scope": "Actual Core binary raw-observation accepted1/ignored1, exact nanoseconds/uint64 IDs/counters and duplicate isolation; controlled diagnostic inputs, not Native actor, path quality, RTT or download proof.",
+  "producer_source_sha256": "8ff2c1862916af097cfd7259a67254a84312f6a8c5ddb15329ce22e2f0159f73",
+  "files": {
+    "report.request.pb": {
+      "original": "report.request.pb",
+      "bytes": 977,
+      "sha256": "d85c656fd370774f6778fc56fa07a8bc9655195f95862d84d1186c540c298b4a"
+    },
+    "report.response.pb": {
+      "original": "report.response.pb",
+      "bytes": 1446,
+      "sha256": "f37cb42c1885934eeca5ec696d05b3c50bd663a8c3d0bd7c6fec02b1e26666f5"
+    }
+  }
+}

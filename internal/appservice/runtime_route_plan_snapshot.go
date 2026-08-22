@@ -25,6 +25,20 @@ type RuntimeRoutePlanSnapshotResult struct {
 func BuildRuntimeRoutePlanSnapshot(
 	req model.RuntimePathPlanRequest,
 ) (RuntimeRoutePlanSnapshotResult, error) {
+	return buildRuntimeRoutePlanSnapshot(req, nil)
+}
+
+// BuildTargetAwareRuntimeRoutePlanSnapshot keeps the existing Rank authority and
+// supplies only scoped target facts to its per-target input.
+func BuildTargetAwareRuntimeRoutePlanSnapshot(req model.RuntimePathPlanRequest, evidence routing.TargetEvidenceSnapshot) (RuntimeRoutePlanSnapshotResult, error) {
+	return buildRuntimeRoutePlanSnapshot(req, &evidence)
+}
+
+func buildRuntimeRoutePlanSnapshot(req model.RuntimePathPlanRequest, evidence *routing.TargetEvidenceSnapshot) (RuntimeRoutePlanSnapshotResult, error) {
+	return buildRuntimeRoutePlanSnapshotForScope(req, evidence, routing.AdaptiveScopeFallbackOnly, true)
+}
+
+func buildRuntimeRoutePlanSnapshotForScope(req model.RuntimePathPlanRequest, evidence *routing.TargetEvidenceSnapshot, adaptiveScope routing.AdaptiveScope, includeLegacyTargetEntries bool) (RuntimeRoutePlanSnapshotResult, error) {
 	config := req.RuntimeConfig
 	if config == nil || config.Profile == nil || config.Profile.ID != config.ProfileID ||
 		config.RuntimePolicy.ProfileID != config.ProfileID ||
@@ -39,7 +53,7 @@ func BuildRuntimeRoutePlanSnapshot(
 		return RuntimeRoutePlanSnapshotResult{}, fmt.Errorf("runtime snapshot planner: build PathGraph: %w", err)
 	}
 	spec, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
-		AdaptiveScope:   routing.AdaptiveScopeFallbackOnly,
+		AdaptiveScope:   adaptiveScope,
 		EnforcementMode: routing.RouteEnforcementEnforce,
 		Graph:           graph,
 		RuntimePolicy:   config.RuntimePolicy,
@@ -94,20 +108,30 @@ func BuildRuntimeRoutePlanSnapshot(
 	if err != nil {
 		return RuntimeRoutePlanSnapshotResult{}, fmt.Errorf("runtime snapshot planner: Rank fallback: %w", err)
 	}
-	entries, err := runtimeSnapshotOverlayEntries(
-		config,
-		graph,
-		network,
-		req.NowUnixMS,
-	)
-	if err != nil {
-		return RuntimeRoutePlanSnapshotResult{}, err
+	// The legacy snapshot cannot prove a fixed predicate's original native
+	// resolution. Only the catalog-bound post-match collection may execute it;
+	// preserve all desired records, not synthetic first-candidate/fixed rules.
+	entries := []routing.RoutePlanSnapshotEntry{}
+	var learningScope *routing.RoutePlanLearningScope
+	if evidence != nil {
+		learningScope, err = routing.NewRoutePlanLearningScope(evidence.Scope, evidence.ScopeEpoch)
+		if err != nil {
+			return RuntimeRoutePlanSnapshotResult{}, err
+		}
+		if includeLegacyTargetEntries {
+			targetEntries, targetErr := runtimeTargetSnapshotEntries(req, graph, spec, network, health, routing.RoutePlanSnapshotEntry{Constraint: constraint, Scope: scope, Plan: plan}, entries, *evidence)
+			if targetErr != nil {
+				return RuntimeRoutePlanSnapshotResult{}, targetErr
+			}
+			entries = append(entries, targetEntries...)
+		}
 	}
 	snapshot, err := routing.BuildRoutePlanSnapshot(routing.RoutePlanSnapshotBuildInput{
-		Graph:      graph,
-		Policy:     spec,
-		Network:    network,
-		Generation: config.StateVersion.Generation,
+		LearningScope: learningScope,
+		Graph:         graph,
+		Policy:        spec,
+		Network:       network,
+		Generation:    config.StateVersion.Generation,
 		DefaultEntry: routing.RoutePlanSnapshotEntry{
 			Constraint: constraint,
 			Scope:      scope,
@@ -130,136 +154,6 @@ func BuildRuntimeRoutePlanSnapshot(
 	}, nil
 }
 
-func runtimeSnapshotOverlayEntries(
-	config *model.RuntimeConfig,
-	graph routing.PathGraph,
-	baseNetwork routing.NetworkContext,
-	nowUnixMS int64,
-) ([]routing.RoutePlanSnapshotEntry, error) {
-	entries := make([]routing.RoutePlanSnapshotEntry, 0, len(config.RuleOverlays))
-	seenFingerprints := make(map[string]struct{}, len(config.RuleOverlays))
-	for index := range config.RuleOverlays {
-		overlay := &config.RuleOverlays[index]
-		if !overlay.Enabled {
-			continue
-		}
-		var original model.PathRef
-		switch {
-		case overlay.FixedPath != nil:
-			original = *overlay.FixedPath
-		case len(overlay.CandidatePaths) > 0:
-			original = overlay.CandidatePaths[0]
-		default:
-			return nil, fmt.Errorf("runtime snapshot planner: overlay %q has no executable path", overlay.ID)
-		}
-		fingerprint, err := mihomocompiler.RuntimeRuleFingerprint(
-			overlay.Kind,
-			overlay.Value,
-			original,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: fingerprint overlay %q: %w", overlay.ID, err)
-		}
-		// Mihomo resolves identical rules by first match. Keep the first Core
-		// overlay for the same executable fingerprint so the snapshot mirrors
-		// that precedence and remains representable as a single lookup table.
-		if _, duplicate := seenFingerprints[fingerprint]; duplicate {
-			continue
-		}
-		seenFingerprints[fingerprint] = struct{}{}
-		adaptiveScope := routing.AdaptiveScopeFallbackOnly
-		if overlay.FixedPath == nil {
-			adaptiveScope = routing.AdaptiveScopeSelectedRules
-		}
-		entryPolicy, err := routing.CompileCanonicalPolicy(routing.PolicyCompileInput{
-			AdaptiveScope:   adaptiveScope,
-			EnforcementMode: routing.RouteEnforcementEnforce,
-			Graph:           graph,
-			Overlay:         overlay,
-			RuntimePolicy:   config.RuntimePolicy,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: compile overlay %q policy: %w", overlay.ID, err)
-		}
-		originalPath, err := runtimeSnapshotBoundPath(graph, original)
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: overlay %q original path: %w", overlay.ID, err)
-		}
-		selection := &routing.SelectedRuleConstraint{MatchedRuleFingerprint: fingerprint}
-		if overlay.FixedPath != nil {
-			fixed := originalPath
-			selection.FixedPath = &fixed
-		} else {
-			selection.CandidatePaths = append(
-				[]routing.BoundPathRef(nil),
-				entryPolicy.PreferenceOrder...,
-			)
-		}
-		resolutionKind := routing.RuleResolutionConcreteRule
-		if strings.EqualFold(strings.TrimSpace(overlay.Kind), "MATCH") {
-			resolutionKind = routing.RuleResolutionProfileFallback
-		}
-		constraint, err := routing.ResolveRuleConstraint(routing.RuleConstraintResolutionInput{
-			Graph:  graph,
-			Policy: entryPolicy,
-			Evidence: routing.RuleResolutionEvidence{
-				Kind:                   resolutionKind,
-				OriginalPath:           originalPath,
-				MatchedRuleFingerprint: fingerprint,
-			},
-			SelectedRule: selection,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: resolve overlay %q constraint: %w", overlay.ID, err)
-		}
-		scope, err := routing.BuildCandidateScope(graph, entryPolicy, constraint)
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: build overlay %q scope: %w", overlay.ID, err)
-		}
-		entryPolicySHA, err := routing.CanonicalPolicySHA256(entryPolicy)
-		if err != nil {
-			return nil, err
-		}
-		entryNetwork := baseNetwork
-		entryNetwork.PolicySHA256 = entryPolicySHA
-		health, err := runtimePathHealthSnapshot(
-			entryPolicy,
-			entryNetwork,
-			config.MetricSamples,
-			nowUnixMS,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: reduce overlay %q health: %w", overlay.ID, err)
-		}
-		prepared, err := routing.PrepareRankContext(graph, entryPolicy)
-		if err != nil {
-			return nil, err
-		}
-		plan, err := routing.Rank(routing.RankInput{
-			Flow: routing.FlowContext{MatchKey: routing.RouteMatchKey{
-				Kind:  strings.ToUpper(strings.TrimSpace(overlay.Kind)),
-				Value: strings.TrimSpace(overlay.Value),
-			}},
-			Health:         health,
-			Network:        entryNetwork,
-			NowUnixMS:      nowUnixMS,
-			PlanGeneration: config.StateVersion.Generation,
-			Prepared:       prepared,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("runtime snapshot planner: Rank overlay %q: %w", overlay.ID, err)
-		}
-		policyCopy := entryPolicy
-		entries = append(entries, routing.RoutePlanSnapshotEntry{
-			BuildPolicy: &policyCopy,
-			Constraint:  constraint,
-			Scope:       scope,
-			Plan:        plan,
-		})
-	}
-	return entries, nil
-}
-
 func runtimeSnapshotDefaultPath(
 	graph routing.PathGraph,
 	profile *model.Profile,
@@ -269,7 +163,11 @@ func runtimeSnapshotDefaultPath(
 	for _, rule := range profile.Rules {
 		ruleKind := strings.ToUpper(strings.TrimSpace(rule.Kind))
 		if ruleKind == "MATCH" || ruleKind == "FINAL" {
-			target = strings.TrimSpace(rule.Policy)
+			var err error
+			target, err = runtimeSnapshotFallbackPolicy(rule)
+			if err != nil {
+				return routing.BoundPathRef{}, "", err
+			}
 			kind = routing.RuleResolutionProfileFallback
 			break
 		}
@@ -278,7 +176,7 @@ func runtimeSnapshotDefaultPath(
 		if root.Path.Type == routing.PathTypeDirect && strings.EqualFold(target, "DIRECT") {
 			return root.Path, kind, nil
 		}
-		if root.Path.Name == target {
+		if root.Path.Type != routing.PathTypeDirect && root.Path.Name == target {
 			return root.Path, kind, nil
 		}
 		for _, member := range root.Members {
@@ -288,6 +186,35 @@ func runtimeSnapshotDefaultPath(
 		}
 	}
 	return routing.BoundPathRef{}, "", fmt.Errorf("runtime snapshot planner: YAML fallback target %q is not a routable PathGraph path", target)
+}
+
+// Older imported Profiles put MATCH's second field in Target and left Policy
+// empty. Read that projection without rewriting the profile or its raw YAML.
+// Conflicting or missing metadata must never match DIRECT's empty Name.
+func runtimeSnapshotFallbackPolicy(rule model.RouteRule) (string, error) {
+	policy := strings.TrimSpace(rule.Policy)
+	legacyTarget := strings.TrimSpace(rule.Target)
+	if raw := strings.TrimSpace(rule.Raw); raw != "" {
+		parts := strings.Split(raw, ",")
+		if len(parts) < 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), strings.TrimSpace(rule.Kind)) {
+			return "", fmt.Errorf("runtime snapshot planner: fallback raw rule differs from metadata")
+		}
+		original := strings.TrimSpace(parts[1])
+		if original == "" || policy != "" && policy != original || legacyTarget != "" && legacyTarget != original {
+			return "", fmt.Errorf("runtime snapshot planner: fallback original path is missing or contradictory")
+		}
+		return original, nil
+	}
+	if policy != "" && legacyTarget != "" && policy != legacyTarget {
+		return "", fmt.Errorf("runtime snapshot planner: fallback target and policy disagree")
+	}
+	if policy == "" {
+		policy = legacyTarget
+	}
+	if policy == "" {
+		return "", fmt.Errorf("runtime snapshot planner: fallback original path is empty")
+	}
+	return policy, nil
 }
 
 func runtimeSnapshotBoundPath(
@@ -316,14 +243,20 @@ func runtimeSnapshotDefaultFingerprint(
 	path routing.BoundPathRef,
 	kind routing.RuleResolutionKind,
 ) string {
-	payload := strings.Join([]string{
-		"runtime-snapshot-default-v1",
-		profile.ID,
-		profile.ContentSHA256,
-		string(kind),
-		string(path.Type),
-		path.Name,
-	}, "\x00")
-	digest := sha256.Sum256([]byte(payload))
-	return "sha256:" + hex.EncodeToString(digest[:])
+	if kind == routing.RuleResolutionProfileFallback {
+		value, err := mihomocompiler.RuntimeRuleFingerprint("MATCH", "", model.PathRef{Type: string(path.Type), Name: path.Name})
+		if err == nil {
+			return value
+		}
+	}
+	original := path.Name
+	if path.Type == routing.PathTypeDirect {
+		original = "DIRECT"
+	}
+	digest := sha256.New()
+	for _, part := range []string{string(kind), "rule", "", "", "", original, ""} {
+		_, _ = digest.Write([]byte(part))
+		_, _ = digest.Write([]byte{0})
+	}
+	return "sha256:" + hex.EncodeToString(digest.Sum(nil))
 }

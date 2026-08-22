@@ -1,0 +1,26 @@
+{
+  "business_requests_replayed": false,
+  "complete_resources": [
+    {
+      "bytes": 483328,
+      "certificate_sha256": "1284420804faee61a922775665879ff7ca7685fd48ea890411eeaa95c9314574",
+      "id": "quic-cold-complete",
+      "protocol": "HTTP/3.0",
+      "sha256": "4410eaa0b3c751d8dcef4a61d44c062f9067078b072d870c5159736159fda886",
+      "verified_tls": true
+    },
+    {
+      "bytes": 483328,
+      "certificate_sha256": "1284420804faee61a922775665879ff7ca7685fd48ea890411eeaa95c9314574",
+      "id": "quic-held-complete",
+      "protocol": "HTTP/3.0",
+      "sha256": "4410eaa0b3c751d8dcef4a61d44c062f9067078b072d870c5159736159fda886",
+      "verified_tls": true
+    }
+  ],
+  "core_passive_layer": "bidirectional",
+  "held_connection_survived_plan_publication": true,
+  "negative_tls_error": "Get \"https://quic-invalid.example/complete\": CRYPTO_ERROR 0x12a (local): tls: failed to verify certificate: x509: certificate is valid for quic.example, not quic-invalid.example",
+  "scope": "isolated Linux native Core/catalog/UDP/QUIC/HTTP3; simulated ingress and TUN lifecycle, not Android VPN",
+  "server_request_count": 2
+}

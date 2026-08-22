@@ -1,0 +1,209 @@
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"time"
+)
+
+var errRouteScopedTCPAttemptBudget = errors.New("scoped TCP internal pre-business attempt budget exhausted")
+var errRouteScopedTCPReturnedConnection = errors.New("scoped TCP adapter already returned a connection; retry forbidden")
+
+type routeScopedTCPAttemptParentKey struct{}
+
+func scopedInternalAttemptBudget(ctx context.Context) bool {
+	parent, _ := ctx.Value(routeScopedTCPAttemptParentKey{}).(context.Context)
+	return parent != nil && parent.Err() == nil && ctx.Err() == context.DeadlineExceeded && context.Cause(ctx) == errRouteScopedTCPAttemptBudget
+}
+
+const (
+	MaxRouteScopedTCPAttempts   = 3
+	RouteScopedTCPAttemptBudget = 2 * time.Second
+	RouteScopedTCPOverallBudget = 6 * time.Second
+)
+
+// Implemented by the trusted composition's private holder of Core's opaque
+// trial. Metadata/JSON cannot implement native authority: every trial still
+// joins an unconsumed actual synchronous occurrence and qualified actor.
+type RouteScopedTCPTrialPermit interface {
+	Current() bool
+	CandidateIdentity() string
+	BaselineIdentity() string
+	DialTimeoutMS() uint32
+	Reserve() (func(), bool)
+	Retire()
+}
+
+func routeScopedTrialCurrent(ctx context.Context, permit RouteScopedTCPTrialPermit) bool {
+	if scopedBoundedSourceCheck(ctx) {
+		if current, ok := permit.(interface {
+			CurrentWithContextFor(context.Context, interface{ Current() bool }) bool
+		}); ok {
+			return current.CurrentWithContextFor(ctx, permit) && ctx.Err() == nil
+		}
+	}
+	return permit.Current()
+}
+
+func routeScopedTrialReserve(ctx context.Context, permit RouteScopedTCPTrialPermit) (func(), bool) {
+	if scopedBoundedSourceCheck(ctx) {
+		if current, ok := permit.(interface {
+			ReserveWithContextFor(context.Context, interface{ Reserve() (func(), bool) }) (func(), bool)
+		}); ok {
+			return current.ReserveWithContextFor(ctx, permit)
+		}
+	}
+	return permit.Reserve()
+}
+
+func PrepareRouteScopedTCPTrial(ctx context.Context, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit) *RouteScopedSelection {
+	observer := installedSelectionDiagnosticObserver.Load()
+	if observer == nil || observer.observe == nil || observer.retired.Load() {
+		return prepareRouteScopedTCPTrial(ctx, baseline, candidate, permit, nil)
+	}
+	var diagnostic routeScopedTrialDiagnostic
+	prepared := prepareRouteScopedTCPTrial(ctx, baseline, candidate, permit, &diagnostic)
+	observer.publishScopedTrialPrepare(baseline, candidate, diagnostic)
+	return prepared
+}
+
+// The ordered cases below are the original short-circuit predicate. Recording
+// a result never rechecks a permit, candidate, context or timeout getter.
+func prepareRouteScopedTCPTrial(ctx context.Context, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit, diagnostic *routeScopedTrialDiagnostic) *RouteScopedSelection {
+	declined := func(stage string) *RouteScopedSelection {
+		if diagnostic != nil {
+			diagnostic.stage = stage
+		}
+		return nil
+	}
+	switch {
+	case ctx == nil:
+		return declined("trial_prepare_context_missing")
+	case ctx.Err() != nil:
+		return declined("trial_prepare_context_done")
+	case baseline == nil:
+		return declined("trial_prepare_baseline_missing")
+	case candidate == nil:
+		return declined("trial_prepare_candidate_missing")
+	case baseline == candidate:
+		return declined("trial_prepare_same_selection")
+	case permit == nil:
+		return declined("trial_prepare_permit_missing")
+	case !routeScopedTrialCurrent(ctx, permit):
+		return declined("trial_prepare_permit_not_current")
+	case baseline.actor == nil:
+		return declined("trial_prepare_baseline_actor_missing")
+	case candidate.actor == nil:
+		return declined("trial_prepare_candidate_actor_missing")
+	case baseline.occurrence == nil:
+		return declined("trial_prepare_occurrence_missing")
+	case baseline.occurrence != candidate.occurrence:
+		return declined("trial_prepare_occurrence_mismatch")
+	case !baseline.occurrence.active.Load():
+		return declined("trial_prepare_occurrence_inactive")
+	case baseline.consumed.Load():
+		return declined("trial_prepare_baseline_consumed")
+	case candidate.consumed.Load():
+		return declined("trial_prepare_candidate_consumed")
+	case candidate.trial != nil:
+		return declined("trial_prepare_candidate_has_trial")
+	case baseline.actor.execution.candidateIdentity != permit.BaselineIdentity():
+		return declined("trial_prepare_baseline_identity_mismatch")
+	case candidate.actor.execution.candidateIdentity != permit.CandidateIdentity():
+		return declined("trial_prepare_candidate_identity_mismatch")
+	case !sameScopedPermit(baseline.actor.execution.permit, candidate.actor.execution.permit):
+		return declined("trial_prepare_permit_mismatch")
+	case baseline.actor.resolution != candidate.actor.resolution:
+		return declined("trial_prepare_resolution_mismatch")
+	case !routeScopedTrialCandidateCurrent(candidate.actor, ctx, candidate.occurrence.metadata, diagnostic):
+		return declined("trial_prepare_candidate_not_current")
+	case permit.DialTimeoutMS() < 100:
+		return declined("trial_prepare_timeout_below_min")
+	case permit.DialTimeoutMS() > 5000:
+		return declined("trial_prepare_timeout_above_max")
+	}
+	remaining := make([]*RouteScopedSelection, 0, len(baseline.sequence))
+	for _, next := range baseline.sequence {
+		if next != candidate {
+			remaining = append(remaining, next)
+		}
+	}
+	baseline.sequence, baseline.trial = remaining, candidate
+	candidate.actor.trial = permit
+	if diagnostic != nil {
+		diagnostic.stage, diagnostic.accepted = "trial_prepare_accepted", true
+	}
+	return baseline
+}
+
+// Only an active synchronous native occurrence can combine already admitted
+// branches. This does not resolve names, mint permission, probe, or retry
+// business data. Ordering comes from the composition's single Rank pipeline.
+func PrepareRouteScopedTCPSequence(ctx context.Context, ordered []*RouteScopedSelection) *RouteScopedSelection {
+	if ctx == nil || ctx.Err() != nil || len(ordered) == 0 || len(ordered) > MaxRouteScopedTCPAttempts {
+		return nil
+	}
+	first := ordered[0]
+	if first == nil || first.actor == nil || first.occurrence == nil || !first.occurrence.active.Load() || first.consumed.Load() || len(first.sequence) != 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, selection := range ordered {
+		if selection == nil || selection.actor == nil || selection.occurrence != first.occurrence || selection.consumed.Load() ||
+			len(selection.sequence) != 0 || selection.actor.Proxy != first.actor.Proxy || selection.actor.resolution != first.actor.resolution ||
+			selection.actor.execution.facts != first.actor.execution.facts ||
+			!sameScopedPermit(selection.actor.execution.permit, first.actor.execution.permit) ||
+			!selection.actor.allocationCurrent(ctx, first.occurrence.metadata) || seen[selection.actor.execution.candidateIdentity] {
+			return nil
+		}
+		seen[selection.actor.execution.candidateIdentity] = true
+	}
+	first.sequence = append([]*RouteScopedSelection{}, ordered[1:]...)
+	return first
+}
+
+func sameScopedPermit(a, b RouteScopedExecutionPermit) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	left, right := reflect.ValueOf(a), reflect.ValueOf(b)
+	return left.Kind() == reflect.Pointer && right.Kind() == reflect.Pointer && left.Type() == right.Type() && left.Pointer() == right.Pointer()
+}
+
+// Attach read-only Rank metadata only to an existing unconsumed actual match
+// and all its already qualified actors. No JSON/name lookup or new selection
+// can be made through this method; data plane facts are minted only on I/O.
+func BindRouteScopedTCPSelectionFacts(ctx context.Context, selection *RouteScopedSelection, facts RouteScopedTCPSelectionFacts) bool {
+	if ctx == nil || ctx.Err() != nil || selection == nil || selection.actor == nil || selection.occurrence == nil ||
+		!selection.occurrence.active.Load() || selection.consumed.Load() || facts.RankBasis == "" || len(facts.RankBasis) > 128 ||
+		facts.RankSelectedCandidateIdentity != selection.actor.execution.candidateIdentity || facts.ActualAttemptLane != "" || facts.SelectedCandidateIdentity != "" {
+		return false
+	}
+	for _, identity := range []string{facts.ComparisonIdentitySHA256, facts.TrialIdentitySHA256} {
+		if identity == "" {
+			continue
+		}
+		if len(identity) != 71 || identity[:7] != "sha256:" {
+			return false
+		}
+		for _, c := range identity[7:] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+	}
+	all := append([]*RouteScopedSelection{selection}, selection.sequence...)
+	if selection.trial != nil {
+		all = append(all, selection.trial)
+	}
+	for _, s := range all {
+		if s == nil || s.actor == nil || s.occurrence != selection.occurrence || s.consumed.Load() || s.actor.selectionFacts.RankBasis != "" {
+			return false
+		}
+	}
+	for _, s := range all {
+		s.actor.selectionFacts = facts
+	}
+	return true
+}

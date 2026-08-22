@@ -5,6 +5,52 @@ import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/home/adaptive_routing_status_card.dart';
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'routing event shows traceable attempt and excludes unmatched generation ${language.name}',
+        (tester) async {
+      final t = AppStrings(language);
+      Widget app(int generation) => AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: AdaptiveRoutingStatusCard(
+            runtimeConfig: _runtimeConfig(migrationRequired: false),
+            tunnelStatus: _runningStatus(
+                outcome: AdaptiveRoutePlanOutcomeView(
+                    generation: generation,
+                    recommendedAdapter: 'AUTO',
+                    winnerAdapter: 'DIRECT',
+                    failedCandidateCount: 1,
+                    hedged: true,
+                    observedUnixMs: 1700000000000)),
+            busy: false,
+            advanced: true,
+          )))));
+      await tester.pumpWidget(app(9));
+      expect(find.text(t.routingEventPaths('AUTO', 'DIRECT')), findsOneWidget);
+      expect(find.text(t.routingEventAttempts(1, true)), findsOneWidget);
+      expect(find.text(t.routingEventBoundary), findsOneWidget);
+      expect(find.textContaining(_canonicalHash, findRichText: true),
+          findsNothing);
+      await tester.ensureVisible(find.text(t.routingEventTrace));
+      await tester.tap(find.text(t.routingEventTrace));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(_canonicalHash, findRichText: true),
+          findsOneWidget);
+      expect(
+          find.textContaining('${t.routePlanGeneration}: 9',
+              findRichText: true),
+          findsOneWidget);
+      await tester.pumpWidget(app(8));
+      await tester.pumpAndSettle();
+      expect(find.text(t.routingEventPaths('AUTO', 'DIRECT')), findsNothing);
+      expect(find.text(t.routingEventUnavailable), findsOneWidget);
+    });
+  }
+
   testWidgets('ordinary routing conclusion and migration remain usable at 2x',
       (tester) async {
     tester.view.physicalSize = const Size(320, 640);
@@ -186,7 +232,8 @@ RuntimeConfigView _runtimeConfig({required bool migrationRequired}) {
   );
 }
 
-TunnelStatusView _runningStatus() => TunnelStatusView(
+TunnelStatusView _runningStatus({AdaptiveRoutePlanOutcomeView? outcome}) =>
+    TunnelStatusView(
       lifecycle: const TunnelLifecycleView(
         state: TunnelLifecycleStateView.running,
         session: TunnelSessionIdentityView.absent(),
@@ -198,6 +245,7 @@ TunnelStatusView _runningStatus() => TunnelStatusView(
         ),
         monitor: RuntimeMonitorStatusView(
           connectionState: RuntimeMonitorConnectionStateView.connected,
+          adaptiveRoutePlanOutcome: outcome,
           adaptiveRoutePlanRefreshState:
               AdaptiveRoutePlanRefreshStateView.ready,
           adaptiveRoutePlan: AdaptiveRoutePlanStatusView(

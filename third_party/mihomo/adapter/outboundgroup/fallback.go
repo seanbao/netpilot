@@ -6,8 +6,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/callback"
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/utils"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -19,8 +21,9 @@ type Fallback struct {
 	*GroupBase
 	disableUDP     bool
 	testUrl        string
-	selected       string
+	selected       atomic.TypedValue[string]
 	expectedStatus string
+	choiceTracker  nativeAutoChoiceTracker
 }
 
 func (f *Fallback) Now() string {
@@ -30,7 +33,15 @@ func (f *Fallback) Now() string {
 
 // DialContext implements C.ProxyAdapter
 func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	proxy := f.findAliveProxy(true)
+	proxy, scoped, err := C.GuardScopedAutomaticGroupChild(ctx, metadata, f)
+	if err != nil {
+		return nil, err
+	}
+	if !scoped {
+		proxy = f.findAliveProxy(true)
+	} else {
+		f.Touch()
+	}
 	c, err := proxy.DialContext(ctx, metadata)
 	if err == nil {
 		c.AppendToChains(f)
@@ -89,7 +100,7 @@ func (f *Fallback) MarshalJSON() ([]byte, error) {
 		"all":            all,
 		"testUrl":        f.testUrl,
 		"expectedStatus": f.expectedStatus,
-		"fixed":          f.selected,
+		"fixed":          f.selected.Load(),
 		"hidden":         f.Hidden(),
 		"icon":           f.Icon(),
 		"emptyFallback":  f.EmptyFallback().Name(),
@@ -104,23 +115,15 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 
 func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
 	proxies := f.GetProxies(touch)
-	for _, proxy := range proxies {
-		if len(f.selected) == 0 {
-			if proxy.AliveForTestUrl(f.testUrl) {
-				return proxy
-			}
-		} else {
-			if proxy.Name() == f.selected {
-				if proxy.AliveForTestUrl(f.testUrl) {
-					return proxy
-				} else {
-					f.selected = ""
-				}
-			}
-		}
-	}
-
-	return proxies[0]
+	selected := f.selected.Load()
+	choice := nativeSelectFirstAlive(proxies, selected, func(p C.Proxy) bool { return p.AliveForTestUrl(f.testUrl) }, func(selected string) string {
+		endAuthorityChange := ruleauthority.Begin(ruleauthority.Proxies)
+		f.selected.CompareAndSwap(selected, "")
+		endAuthorityChange()
+		return f.selected.Load()
+	})
+	_, _ = f.choiceTracker.record(choice, false)
+	return choice
 }
 
 func (f *Fallback) Set(name string) error {
@@ -136,7 +139,7 @@ func (f *Fallback) Set(name string) error {
 		return errors.New("proxy not exist")
 	}
 
-	f.selected = name
+	f.ForceSet(name)
 	if !p.AliveForTestUrl(f.testUrl) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
 		defer cancel()
@@ -148,7 +151,9 @@ func (f *Fallback) Set(name string) error {
 }
 
 func (f *Fallback) ForceSet(name string) {
-	f.selected = name
+	endAuthorityChange := ruleauthority.Begin(ruleauthority.Proxies)
+	defer endAuthorityChange()
+	f.selected.Store(name)
 }
 
 func (f *Fallback) Providers() []P.ProxyProvider {
@@ -173,6 +178,8 @@ func NewFallback(option GroupCommonOption, fallbackOption FallbackOption, emptyF
 			MaxFailedTimes: option.MaxFailedTimes,
 			EmptyFallback:  emptyFallback,
 			Providers:      providers,
+			Interval:       option.Interval,
+			Lazy:           option.Lazy,
 		}),
 		disableUDP:     option.DisableUDP,
 		testUrl:        option.URL,

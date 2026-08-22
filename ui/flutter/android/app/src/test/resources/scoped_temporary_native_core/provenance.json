@@ -1,0 +1,198 @@
+{
+  "schema_fingerprint": "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "protocol_version": 1,
+  "pair_count": 11,
+  "pb_files": 22,
+  "files": [
+    {
+      "name": "active.request.pb",
+      "bytes": 190,
+      "sha256": "dbbcbead0a229604b7a35d41cd3390191bca3ab69acb38aba7d12dde2677564b"
+    },
+    {
+      "name": "active.response.pb",
+      "bytes": 3405,
+      "sha256": "ef06478febfbcd07f0480aeee58c7980de47abb15af01b669bbadc5b525cdb2f"
+    },
+    {
+      "name": "apply-replay.request.pb",
+      "bytes": 503,
+      "sha256": "77eff80c4bd79545bb395c6754be317dff9b792dca744725aeb41a55100b62dd"
+    },
+    {
+      "name": "apply-replay.response.pb",
+      "bytes": 615,
+      "sha256": "a7671e28bbfdf41e4978607c9e16659e94d1683c98e2bef16a6299704fadeeb8"
+    },
+    {
+      "name": "apply.request.pb",
+      "bytes": 496,
+      "sha256": "5205bc8f165c143a76e515b5b5fcfe64c0bb9ee7d9d21ba78a0f3ebeee618d2d"
+    },
+    {
+      "name": "apply.response.pb",
+      "bytes": 608,
+      "sha256": "8df176c41ed230e66f407417e349a001461954f7c095d8cd31727a641af20ebc"
+    },
+    {
+      "name": "choices.request.pb",
+      "bytes": 703,
+      "sha256": "01f4faf91bf8c1fb801792bfc0728f305d252d6df90778e290b8bda6a4991bdf"
+    },
+    {
+      "name": "choices.response.pb",
+      "bytes": 2697,
+      "sha256": "86171f67aa98df101e82f06dc9c29197d808f08a79f7a8654adc5badfe34ef35"
+    },
+    {
+      "name": "empty.request.pb",
+      "bytes": 189,
+      "sha256": "9cf79bd12db83b9e461eea0aba428c894529fd8b51a4f99fefa3b85a3dc2859a"
+    },
+    {
+      "name": "empty.response.pb",
+      "bytes": 522,
+      "sha256": "1c0faf14b28a778d8bbeb995c5437bfa8b018ba7fb20a472e054c2b42f6f63fb"
+    },
+    {
+      "name": "grant-confirm.request.pb",
+      "bytes": 577,
+      "sha256": "d19740cd93cf7b0f1e201a1b148bcea2ced3cfc1ddab73fd4d9f2635fef5b3e5"
+    },
+    {
+      "name": "grant-confirm.response.pb",
+      "bytes": 571,
+      "sha256": "8e25d2fb5d0b72587bc9baf8f75ef3ab9ba74eca5c51b28c2655c4b9976462ec"
+    },
+    {
+      "name": "grant-review.request.pb",
+      "bytes": 368,
+      "sha256": "66466dae5ab6db2676077d99d29b58cfdc59ea3d95dba2674634de88f6a5b360"
+    },
+    {
+      "name": "grant-review.response.pb",
+      "bytes": 849,
+      "sha256": "1356eb0de4f9a27fb4b596f6d21e89f2d1657c68b715e984db4969ce8fd265c7"
+    },
+    {
+      "name": "inactive.request.pb",
+      "bytes": 192,
+      "sha256": "b7bbee5f349ae2cc6205dd4318c9871756d99d3b22ddd01a41fabe98ee6ed153"
+    },
+    {
+      "name": "inactive.response.pb",
+      "bytes": 3718,
+      "sha256": "405833a1ae66fe1cba38adcd5e3533c0cc01dd90802f3924f8b2472afc5c904e"
+    },
+    {
+      "name": "preview.request.pb",
+      "bytes": 796,
+      "sha256": "bdae68b55eaacdee279f9782366a8e25bd5d8e6e30994ad2dbde9ac9a4bf543f"
+    },
+    {
+      "name": "preview.response.pb",
+      "bytes": 3081,
+      "sha256": "f4cb4f27a7b801182ed5621f136e85506a3751daaef34b4aa4747e9a3b16e4d0"
+    },
+    {
+      "name": "revoke.request.pb",
+      "bytes": 498,
+      "sha256": "3fbf67bf7257faeb0c78cb37c7d6a17bfc81fbfbf369f4d180f51843a2ec6d84"
+    },
+    {
+      "name": "revoke.response.pb",
+      "bytes": 609,
+      "sha256": "69416052d9b48ed6c77f425b505780147a61dfe5ef3eaf67883876ebb0865bc0"
+    },
+    {
+      "name": "used.request.pb",
+      "bytes": 188,
+      "sha256": "829ba424571e2fc30fab3318981f5717571d6fb1c2f9a24608d0c7fc2563590f"
+    },
+    {
+      "name": "used.response.pb",
+      "bytes": 3720,
+      "sha256": "38b41dd4b44eefbad15635830b4ccb611b7ba057ff2d447e5d9ecf42ebecef00"
+    }
+  ],
+  "producer": "mobile/mihomo/temporary_target_scoped_public_native_test.go",
+  "producer_test": "TestTemporaryScopedPublicBinaryActualNativeSocketCycle",
+  "producer_env": "NETPILOT_SCOPED_TEMPORARY_NATIVE_EXPORT_DIR",
+  "producer_source_sha256": "ad3538cf21e0882eb61e7861ba4a482a98f0d3bb437a60df4ea8eb1ab26af7a6",
+  "producer_command": "CGO_ENABLED=1 GOMAXPROCS=2 GOTOOLCHAIN=local NETPILOT_SCOPED_TEMPORARY_NATIVE_EXPORT_DIR=<evidence>/producer go test -json -p=2 -count=1 -timeout=2m ./mobile/mihomo -run '^TestTemporaryScopedPublicBinaryActualNativeSocketCycle$'",
+  "producer_normal": {
+    "session": 38494,
+    "raw_log": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/producer-normal.jsonl",
+    "sha256": "9bf67e1ad40a5b7e178019370bc585daebd90c45725ec094a76cd4f8ad26548c",
+    "exit": 0,
+    "top_tests": 1,
+    "subtests": 0,
+    "failures": 0,
+    "skips": 0,
+    "test_elapsed_seconds": 0.05,
+    "package_reported_seconds": 0.059,
+    "started_at": "2026-10-03T02:36:18.496780241+08:00",
+    "ended_at": "2026-10-03T02:36:18.55630015+08:00"
+  },
+  "source_sha256": {
+    "mobile/mihomo/temporary_target_scoped_public_native_test.go": "ad3538cf21e0882eb61e7861ba4a482a98f0d3bb437a60df4ea8eb1ab26af7a6",
+    "mobile/mihomo/temporary_target_scoped_native_test.go": "d368fa4ce7195d7bda776369c1a6ba7ce0a8428a0c46608afcaac37c9a5f17d6",
+    "mobile/mihomo/route_scoped_enhancement_socket_test.go": "0dd116ffef3613f0e25a63038b5d54cd4a748bb67482dea375ee00ebf69fee93",
+    "mobile/mihomo/temporary_target_scoped_preparation.go": "32386b06ab79df712f1d740617c3828a3429698eacbb1be7e83fe056a261a37a",
+    "mobile/mihomo/temporary_target_scoped_holder.go": "5808c7881dcff9efb1ffa3fda7c64a782e9856e5708c4110ea9e8495360b2135",
+    "mobile/mihomo/temporary_target_scoped_use.go": "b1465e057e6bf7733924da510380e7919273c54a590f4eda550ce4612317f61f",
+    "internal/contract/gen/netpilot/v1/schema_metadata.go": "773a0c721f93652c42a598b12881562305bb7d571a977261df915f10847ca896"
+  },
+  "source_identity": {
+    "before": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/go-source-before.manifest",
+    "after": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/go-source-after.manifest",
+    "sha256": "e2093af5ff3dbda2fc4a42365f242d42214c94aeb6e6665785c7e49ebc4ec719",
+    "entries": 1765,
+    "exact_match": true,
+    "affected_before": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/affected-source-before.manifest",
+    "affected_after": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/affected-source-after.manifest",
+    "affected_sha256": "770840db4947dd5bf96207dfd362935e5364a36d583853868cb38fd6f7db7c2c",
+    "affected_exact_match": true
+  },
+  "independent_audit": {
+    "protoc": "libprotoc 3.20.1",
+    "decoded_pb_files": 22,
+    "decode_reencode_byte_exact": true,
+    "raw_log": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/independent-verification.log",
+    "sha256": "9e4f23a275819cd020d00b16ddc7ded537f482c45d9e572285682a52fadf8d88",
+    "exit": 0,
+    "script": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/verify_whole_family.py",
+    "script_sha256": "024a5f4adf33019151f944482174a533e1d00ede5b05aeb37404d7ef9b86d44f"
+  },
+  "scope": "Real public binary Core commands over imported/parsed original YAML, actual ordinary settled socket, exact retained Native actors, actual opaque holder/use/revoke/empty collection and later ordinary full body. Closed loopback proxy/origin and host TUN lifecycle are fixtures. Not JNI/device/remote-origin/TLS/business success/whole Goal.",
+  "facts_binding": [
+    "Public exact Review group authorization: withinOriginalGroup true, both cross-directions/activeProbe/hedge explicit false; Confirm joins review and original consent CAS",
+    "Exact grant ID/revision/SHA/slot and prepared observation/target/publication/rule/source network/DNS; actual leaf-first native chain/generation retained",
+    "Candidate choices do not mint preview; selected preview joins one exact original candidate; no legacy PathRef authority",
+    "Apply/replay exact immutable receipt; captured actual Native holder confirmed active, not merely desired save",
+    "Original 30-second observation/preparation deadlines and 300-second desired record expiry; revoke changes transition revision/collection epoch only",
+    "One genuine original opaque use with actual candidate/chain/record/IP/positive transport counters retained after revoke",
+    "Actual empty holder confirmed inactive and future ordinary full-body connection after revoke"
+  ],
+  "native_producer_assertions": {
+    "original_ordinary_full_body_sha_equal": true,
+    "selected_future_full_body_sha_equal": true,
+    "post_revoke_ordinary_full_body_sha_equal": true,
+    "http_requests_after_selected_future": 2,
+    "http_requests_after_revoke_ordinary": 3,
+    "actual_use_count": 1,
+    "actual_use_accepted_count": 1,
+    "evidence_type": "Existing unchanged test assertions enforced by the single actual PASS/source SHA; no extra body/hash JSON export or caller supplied facts were invented"
+  },
+  "migration": {
+    "evidence_directory": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6",
+    "producer_directory": "<capture-root>/target-aware-goal-20260908T023455Z/scoped-temporary-native-whole-current-J5eFU6/producer",
+    "formal_directory": "ui/flutter/android/app/src/test/resources/scoped_temporary_native_core",
+    "formal_was_absent": true,
+    "whole_copied_pb_files": 22,
+    "byte_cmp_exact": true,
+    "header_payload_modified": false,
+    "core_trusted_port_15_pair_family_unchanged": true
+  },
+  "validation_boundary": "No Host/Dart/Gradle gate run here; Root and scoped_comparison_app own current consumer integration. No race producer batch run or device claim."
+}

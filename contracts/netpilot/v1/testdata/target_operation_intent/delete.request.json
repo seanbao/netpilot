@@ -1,0 +1,15 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "targetOperationIntent": {
+      "delete": {
+        "expectedIntentId": "toi1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectedIntentSha256": "sha256:5374c355c7e495c52777e26dd3f217409e1960e0a6ef8fb99b459ed9001e1728",
+        "expectedRevision": "pti1_cccccccccccccccccccccccccccccccc"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "target-intent-delete",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

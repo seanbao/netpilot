@@ -40,6 +40,8 @@ CREATE TABLE platform_preferences (
     generation INTEGER NOT NULL CHECK (generation > 0),
     quick_settings_hint_acknowledged INTEGER NOT NULL DEFAULT 0
         CHECK (quick_settings_hint_acknowledged IN (0, 1)),
+    profile_introduction_sha256 TEXT NOT NULL DEFAULT ''
+        CHECK (profile_introduction_sha256 = '' OR (length(CAST(profile_introduction_sha256 AS BLOB)) = 64 AND profile_introduction_sha256 NOT GLOB '*[^0-9a-f]*')),
     FOREIGN KEY (singleton) REFERENCES platform_meta(singleton) ON DELETE CASCADE
 );
 

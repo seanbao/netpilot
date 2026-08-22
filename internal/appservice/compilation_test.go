@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/seanbao/netpilot/internal/importer/clash"
 	"github.com/seanbao/netpilot/internal/model"
 	"gopkg.in/yaml.v3"
 )
@@ -350,7 +352,7 @@ func TestCompileOutputCanBeWritten(t *testing.T) {
 	}
 }
 
-func TestCompileMihomoAppliesRuntimeRules(t *testing.T) {
+func TestCompileMihomoKeepsFixedControlsSeparateFromNativeRules(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -389,34 +391,17 @@ func TestCompileMihomoAppliesRuntimeRules(t *testing.T) {
 		t.Fatalf("compile profile: %v", err)
 	}
 	for _, want := range []string{
-		"- DOMAIN-SUFFIX,fixed.example,AUTO",
 		"external-controller: 127.0.0.1:39100",
 	} {
 		if !strings.Contains(result.ConfigYAML, want) {
 			t.Fatalf("compiled config missing %s\n%s", want, result.ConfigYAML)
 		}
 	}
-	if len(result.RuntimeRulesApplied) != 1 {
-		t.Fatalf("runtime rules applied = %d, want 1", len(result.RuntimeRulesApplied))
+	if len(result.RuntimeRulesApplied) != 0 {
+		t.Fatalf("runtime rules applied = %d, want none prepended", len(result.RuntimeRulesApplied))
 	}
-	if strings.Contains(result.ConfigYAML, "cached.example") {
-		t.Fatalf("compiled config retained non-executable decision cache\n%s", result.ConfigYAML)
-	}
-	wantSourceIDs := map[string]string{
-		"fixed_overlay": "fixed_rule",
-	}
-	for _, rule := range result.RuntimeRulesApplied {
-		wantID, ok := wantSourceIDs[rule.Source]
-		if !ok {
-			continue
-		}
-		if rule.SourceID != wantID {
-			t.Fatalf("runtime rule %s source id = %q, want %q; rule=%#v", rule.Source, rule.SourceID, wantID, rule)
-		}
-		delete(wantSourceIDs, rule.Source)
-	}
-	if len(wantSourceIDs) != 0 {
-		t.Fatalf("runtime rule source IDs missing for sources: %#v; rules=%#v", wantSourceIDs, result.RuntimeRulesApplied)
+	if strings.Contains(result.ConfigYAML, "cached.example") || strings.Contains(result.ConfigYAML, "fixed.example") {
+		t.Fatalf("compiled YAML fabricated non-native cache or fixed predicate\n%s", result.ConfigYAML)
 	}
 }
 
@@ -462,12 +447,14 @@ func TestCompileMihomoDecisionCacheDoesNotOverrideImportedRules(t *testing.T) {
 	}
 }
 
-func TestCompileMihomoRuntimeMatchRuleOverridesImportedRules(t *testing.T) {
+func TestCompileMihomoRuntimeMatchCandidatesPreserveImportedRules(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	result, err := New().CompileProfile(context.Background(), model.CompileProfileRequest{
+	service := New()
+	t.Cleanup(func() { _ = service.Close() })
+	request := model.CompileProfileRequest{
 		SourceName:                   "basic.yaml",
 		Content:                      string(content),
 		Target:                       "mihomo",
@@ -480,8 +467,17 @@ func TestCompileMihomoRuntimeMatchRuleOverridesImportedRules(t *testing.T) {
 				Kind:           "MATCH",
 				CandidatePaths: []model.PathRef{{Type: "direct"}},
 			},
+			{
+				ID:        "explicit_fixed_direct",
+				Enabled:   true,
+				Kind:      "DOMAIN",
+				Value:     "manual-fixed.example",
+				FixedPath: &model.PathRef{Type: "direct"},
+			},
 		},
-	})
+	}
+	before := cloneRuleOverlays(request.RuleOverlays)
+	result, err := service.CompileProfile(context.Background(), request)
 	if err != nil {
 		t.Fatalf("compile profile: %v", err)
 	}
@@ -495,14 +491,15 @@ func TestCompileMihomoRuntimeMatchRuleOverridesImportedRules(t *testing.T) {
 	}
 	runtimeIndex := routeNetworkRuleIndex(rules, "direct")
 	importedIndex := routeRuleIndex(rules, "domain_suffix", ".example.invalid", "SELECT")
-	if runtimeIndex < 0 {
-		t.Fatalf("runtime MATCH override rule not found\n%s", result.ConfigYAML)
+	if runtimeIndex >= 0 {
+		t.Fatalf("ungranted candidate MATCH rule was applied at %d\n%s", runtimeIndex, result.ConfigYAML)
 	}
 	if importedIndex < 0 {
 		t.Fatalf("imported static rule not found\n%s", result.ConfigYAML)
 	}
-	if runtimeIndex >= importedIndex {
-		t.Fatalf("runtime MATCH index = %d, imported index = %d; want runtime before imported\n%s", runtimeIndex, importedIndex, result.ConfigYAML)
+	wantRules := []any{"DOMAIN-SUFFIX,example.invalid,SELECT", "IP-CIDR,192.0.2.0/24,DIRECT,no-resolve", "MATCH,SELECT"}
+	if !reflect.DeepEqual(rules, wantRules) || len(result.RuntimeRulesApplied) != 0 || !reflect.DeepEqual(before, request.RuleOverlays) {
+		t.Fatalf("original imported rules, explicit fixed control or retained candidates changed: rules=%#v applied=%#v", rules, result.RuntimeRulesApplied)
 	}
 }
 
@@ -511,7 +508,9 @@ func TestCompileProfileNormalizesRequestRuleOverlayPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	result, err := New().CompileProfile(context.Background(), model.CompileProfileRequest{
+	service := New()
+	t.Cleanup(func() { _ = service.Close() })
+	request := model.CompileProfileRequest{
 		SourceName:                   "basic.yaml",
 		Content:                      string(content),
 		Target:                       "mihomo",
@@ -533,8 +532,30 @@ func TestCompileProfileNormalizesRequestRuleOverlayPaths(t *testing.T) {
 				},
 				Strategy: "manual_order",
 			},
+			{
+				ID:        "explicit-known-fixed",
+				Enabled:   true,
+				Kind:      "DOMAIN",
+				Value:     "explicit-fixed.example",
+				FixedPath: &model.PathRef{Type: "group", Name: "AUTO"},
+			},
 		},
-	})
+	}
+	before := cloneRuleOverlays(request.RuleOverlays)
+	profile, _, err := clash.ImportProfile(request.SourceName, []byte(request.Content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, err := service.runtimeOptions(profile, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCandidates := []model.PathRef{{Type: "proxy_group", Name: "AUTO"}, {Type: "direct"}}
+	if len(options.RuleOverlays) != 2 || options.RuleOverlays[0].ID != "request-overlay" || options.RuleOverlays[0].FixedPath != nil || !reflect.DeepEqual(options.RuleOverlays[0].CandidatePaths, wantCandidates) ||
+		options.RuleOverlays[1].FixedPath == nil || *options.RuleOverlays[1].FixedPath != (model.PathRef{Type: "proxy_group", Name: "AUTO"}) || !reflect.DeepEqual(before, request.RuleOverlays) {
+		t.Fatalf("candidate normalization, explicit fixed path or retained request changed: %#v", options.RuleOverlays)
+	}
+	result, err := service.CompileProfile(context.Background(), request)
 	if err != nil {
 		t.Fatalf("compile profile: %v", err)
 	}
@@ -543,21 +564,16 @@ func TestCompileProfileNormalizesRequestRuleOverlayPaths(t *testing.T) {
 			t.Fatalf("request overlay leaked unknown path warning: %s", warning)
 		}
 	}
-	var foundOverlayPrimary bool
 	for _, rule := range result.RuntimeRulesApplied {
-		if rule.Source == "overlay_primary" &&
-			rule.MatchKind == "DOMAIN" &&
-			rule.MatchValue == "request-normalized.example" &&
-			rule.Path.Type == "proxy_group" &&
-			rule.Path.Name == "AUTO" {
-			foundOverlayPrimary = true
+		if rule.Source == "overlay_primary" {
+			t.Fatalf("normalized candidates became implicit execution authority: %#v", rule)
 		}
 		if rule.Source == "fixed_overlay" && rule.MatchValue == "request-normalized.example" {
 			t.Fatalf("unknown request fixed path was applied: %#v", rule)
 		}
 	}
-	if !foundOverlayPrimary {
-		t.Fatalf("normalized request overlay primary not applied: %#v", result.RuntimeRulesApplied)
+	if len(result.RuntimeRulesApplied) != 0 || !reflect.DeepEqual(before, request.RuleOverlays) {
+		t.Fatalf("explicit known fixed control or retained request changed: %#v", result.RuntimeRulesApplied)
 	}
 	var compiled map[string]any
 	if err := yaml.Unmarshal([]byte(result.ConfigYAML), &compiled); err != nil {
@@ -567,8 +583,12 @@ func TestCompileProfileNormalizesRequestRuleOverlayPaths(t *testing.T) {
 	if !ok {
 		t.Fatalf("compiled route rules missing\n%s", result.ConfigYAML)
 	}
-	if routeRuleIndex(rules, "domain", "request-normalized.example", "AUTO") < 0 {
-		t.Fatalf("compiled route missing normalized request overlay rule\n%s", result.ConfigYAML)
+	if routeRuleIndex(rules, "domain", "request-normalized.example", "AUTO") >= 0 {
+		t.Fatalf("compiled route applied ungranted normalized candidates\n%s", result.ConfigYAML)
+	}
+	wantRules := []any{"DOMAIN-SUFFIX,example.invalid,SELECT", "IP-CIDR,192.0.2.0/24,DIRECT,no-resolve", "MATCH,SELECT"}
+	if !reflect.DeepEqual(rules, wantRules) {
+		t.Fatalf("explicit fixed rule or native imported rules changed\n%s", result.ConfigYAML)
 	}
 }
 

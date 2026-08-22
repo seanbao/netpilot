@@ -37,8 +37,68 @@ internal data class AndroidCanonicalMutationPayload(
  * recursively sorts every object by protobuf source-field name.
  */
 internal object AndroidControlV1MutationCanonicalizer {
-    fun canonicalize(request: ExecuteRequest): AndroidCanonicalMutationPayload {
+    fun canonicalize(request: ExecuteRequest): AndroidCanonicalMutationPayload = canonicalize(request,false)
+    /** Exact old disk-command hash for query-only recovery; never live submission. */
+    fun canonicalizeHistoricalPersistent(request: ExecuteRequest): AndroidCanonicalMutationPayload {
+        require(request.operationCase in setOf(ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR,ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED))
+        return canonicalize(request,true)
+    }
+    private fun canonicalize(request: ExecuteRequest,historicalPersistent:Boolean): AndroidCanonicalMutationPayload {
         val tree = when (request.operationCase) {
+            ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> {
+                AndroidRuntimeTargetTransferControlValidation.request(request)
+                val command = request.setRuntimeTargetTransferPaused
+                objectValue(
+                    "expected_configuration_revision" to command.expectedConfigurationRevision,
+                    // Optional scalar presence is part of this CAS payload, including 0/false.
+                    "expected_control_revision" to CanonicalNumber(java.lang.Long.toUnsignedString(command.expectedControlRevision)),
+                    "paused" to command.paused,
+                    "profile_id" to command.profileId,
+                    "target" to objectValue(
+                        "family" to command.target.family,
+                        "kind" to command.target.kind,
+                        "port" to presentUInt32(command.target.port),
+                        "protocol" to command.target.protocol,
+                        "value" to command.target.value,
+                    ),
+                )
+            }
+            ExecuteRequest.OperationCase.CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE -> {
+                AndroidEnhancementTargetCacheValidation.request(request)
+                val command = request.clearRuntimeEnhancementTargetCache
+                objectValue(
+                    "all" to if (command.hasAll()) objectValue() else null,
+                    "expected_cache_revision" to command.expectedCacheRevision,
+                    "profile_id" to command.profileId,
+                    "target" to if (command.hasTarget()) objectValue(
+                        "family" to command.target.family,
+                        "kind" to command.target.kind,
+                        "port" to presentUInt32(command.target.port),
+                        "protocol" to command.target.protocol,
+                        "value" to command.target.value,
+                    ) else null,
+                )
+            }
+            ExecuteRequest.OperationCase.RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE -> {
+                AndroidEnhancementTargetCacheValidation.request(request)
+                val command = request.restoreRuntimeEnhancementTargetCache
+                objectValue(
+                    "expected_cache_revision" to command.expectedCacheRevision,
+                    "profile_id" to command.profileId,
+                    "snapshot_id" to command.snapshotId,
+                )
+            }
+            ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> {
+                AndroidEnhancementGrantValidation.request(request)
+                val c=request.confirmEnhancementGrant
+                objectValue("expected_collection_revision" to c.expectedCollectionRevision,"expected_slot_revision" to c.expectedSlotRevision,"profile_id" to c.profileId,"review_id" to c.reviewId,"review_sha256" to c.reviewSha256)
+            }
+            ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> {
+                AndroidEnhancementGrantValidation.request(request)
+                val c=request.revokeEnhancementGrant
+                objectValue("expected_collection_revision" to c.expectedCollectionRevision,"expected_record_revision" to presentUInt64(c.expectedRecordRevision),"expected_record_sha256" to c.expectedRecordSha256,"expected_slot_revision" to c.expectedSlotRevision,"profile_id" to c.profileId,"record_id" to c.recordId)
+            }
             ExecuteRequest.OperationCase.SAVE_PROFILE -> {
                 val save = request.saveProfile
                 objectValue(
@@ -100,6 +160,8 @@ internal object AndroidControlV1MutationCanonicalizer {
             }
             ExecuteRequest.OperationCase.UPSERT_RULE_OVERLAY -> upsertRule(request.upsertRuleOverlay)
             ExecuteRequest.OperationCase.DELETE_RULE_OVERLAY -> objectValue(
+                "expected_configuration_revision" to request.deleteRuleOverlay
+                    .takeIf { it.hasExpectedConfigurationRevision() }?.expectedConfigurationRevision,
                 "profile_id" to presentString(request.deleteRuleOverlay.profileId),
                 "rule_id" to presentString(request.deleteRuleOverlay.ruleId),
             )
@@ -112,6 +174,70 @@ internal object AndroidControlV1MutationCanonicalizer {
                     request.restoreDecisionCache.runtimeChangeId,
                 ),
             )
+            ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR -> {
+                if(historicalPersistent) AndroidRuntimePersistentRepairValidation.historicalPendingRequest(request)
+                else AndroidRuntimePersistentRepairValidation.request(request)
+                val c=request.applyRuntimePersistentRepair
+                objectValue("acknowledge_expanded_scope" to c.acknowledgeExpandedScope, "acknowledge_persistent" to (if(c.hasAcknowledgePersistent()) c.acknowledgePersistent else null), "acknowledge_priority" to c.acknowledgePriority,
+                    "expected_collection_revision" to c.expectedCollectionRevision, "preview_id" to c.previewId, "preview_sha256" to c.previewSha256, "profile_id" to c.profileId)
+            }
+            ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED -> {
+                AndroidRuntimePersistentRepairValidation.request(request)
+                val c=request.setRuntimePersistentRepairEnabled
+                objectValue("enabled" to c.enabled,"expected_collection_revision" to c.expectedCollectionRevision,
+                    "expected_configuration_revision" to c.expectedConfigurationRevision,"expected_record_revision" to presentUInt64(c.expectedRecordRevision),
+                    "expected_record_sha256" to c.expectedRecordSha256,"profile_id" to c.profileId,"record_id" to c.recordId)
+            }
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR -> {
+                AndroidRuntimePersistentRepairValidation.request(request)
+                val c=request.revokeRuntimePersistentRepair
+                objectValue("expected_collection_revision" to c.expectedCollectionRevision,"expected_record_revision" to presentUInt64(c.expectedRecordRevision),
+                    "expected_record_sha256" to c.expectedRecordSha256,"profile_id" to c.profileId,"record_id" to c.recordId)
+            }
+    ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE -> {
+                AndroidRuntimeTemporaryTargetValidation.request(request)
+                val command = request.applyRuntimeTemporaryTargetRoute
+                objectValue(
+                    "expected_slot_revision" to command.expectedSlotRevision,
+                    "preview_id" to command.previewId,
+                    "preview_sha256" to command.previewSha256,
+                    "profile_id" to command.profileId,
+                )
+            }
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE -> {
+                AndroidRuntimeTemporaryTargetValidation.request(request)
+                val command = request.revokeRuntimeTemporaryTargetRoute
+                objectValue(
+                    "expected_record_revision" to presentUInt64(command.expectedRecordRevision),
+                    "expected_record_sha256" to command.expectedRecordSha256,
+                    "expected_slot_revision" to command.expectedSlotRevision,
+                    "profile_id" to command.profileId,
+                    "record_id" to command.recordId,
+                )
+            }
+            ExecuteRequest.OperationCase.CLEAR_RUNTIME_TARGET_EVIDENCE -> {
+                val command = request.clearRuntimeTargetEvidence
+                AndroidRuntimeTargetValidation.request(request)
+                objectValue(
+                    "expected_configuration_revision" to command.expectedConfigurationRevision,
+                    "expected_observation_source_sha256" to command.expectedObservationSourceSha256.takeIf { command.observationOnly },
+                    "expected_scope_epoch" to presentUInt64(command.expectedScopeEpoch),
+                    "expected_scope_identity_sha256" to presentString(command.expectedScopeIdentitySha256),
+                    "expected_state_version" to command.expectedStateVersion.takeIf { command.observationOnly && command.hasExpectedStateVersion() }?.let {
+                        objectValue("generation" to presentUInt64(it.generation), "lineage" to it.lineage)
+                    },
+                    "expected_target_epoch" to presentUInt64(command.expectedTargetEpoch),
+                    "observation_only" to true.takeIf { command.observationOnly },
+                    "profile_id" to command.profileId,
+                    "target" to objectValue(
+                        "family" to command.target.family,
+                        "kind" to command.target.kind,
+                        "port" to presentUInt32(command.target.port),
+                        "protocol" to command.target.protocol,
+                        "value" to command.target.value,
+                    ),
+                )
+            }
             ExecuteRequest.OperationCase.CLEAR_RUNTIME_DIAGNOSTICS -> objectValue(
                 "profile_id" to presentString(request.clearRuntimeDiagnostics.profileId),
             )
@@ -143,6 +269,32 @@ internal object AndroidControlV1MutationCanonicalizer {
                         .takeIf { adoption.hasLegacySmartRouting() },
                 )
             }
+            ExecuteRequest.OperationCase.DELETE_PROFILE_REPAIR_INPUT -> request.deleteProfileRepairInput.let {
+                objectValue("profile_id" to presentString(it.profileId),
+                    "expected_configuration_revision" to presentString(it.expectedConfigurationRevision),
+                    "expected_inputs_revision" to presentString(it.expectedInputsRevision),
+                    "input_sha256" to presentString(it.inputSha256))
+            }
+            ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> objectValue(
+                "command" to request.applyProfileUpdate.takeIf { it.hasCommand() }
+                    ?.command?.let(::profileUpdateCommand),
+            )
+            ExecuteRequest.OperationCase.UPDATE_PROFILE_SUBSCRIPTION -> objectValue(
+                "profile_id" to presentString(request.updateProfileSubscription.profileId),
+                "expected_configuration_revision" to presentString(request.updateProfileSubscription.expectedConfigurationRevision),
+                "url" to request.updateProfileSubscription.takeIf { it.hasUrl() }?.url,
+                "trusted_lan_https" to request.updateProfileSubscription.trustedLanHttps.takeIf { it },
+            )
+            ExecuteRequest.OperationCase.UPDATE_APP_VPN_SCOPE -> objectValue(
+                "profile_id" to presentString(request.updateAppVpnScope.profileId),
+                "expected_configuration_revision" to presentString(request.updateAppVpnScope.expectedConfigurationRevision),
+                "scope" to request.updateAppVpnScope.takeIf { it.hasScope() }?.scope?.let { scope ->
+                    objectValue(
+                        "mode" to presentEnum(scope.modeValue, app.netpilot.contract.v1.AppVpnScopeMode.forNumber(scope.modeValue)?.name),
+                        "package_names" to presentList(scope.packageNamesList),
+                    )
+                },
+            )
             else -> throw IllegalArgumentException(
                 "operation has no canonical Core mutation payload: ${request.operationCase}",
             )
@@ -253,9 +405,29 @@ internal object AndroidControlV1MutationCanonicalizer {
     )
 
     private fun upsertRule(request: UpsertRuleOverlayRequest): Map<String, Any> = objectValue(
+        "expected_configuration_revision" to request.takeIf { it.hasExpectedConfigurationRevision() }?.expectedConfigurationRevision,
         "create" to request.takeIf { it.hasCreate() }?.create?.let(::rule),
         "profile_id" to presentString(request.profileId),
         "update" to request.takeIf { it.hasUpdate() }?.update?.let(::updateRule),
+    )
+
+    private fun profileUpdateCommand(command: app.netpilot.contract.v1.ProfileUpdateCommand): Map<String, Any> = objectValue(
+        "profile_id" to command.takeIf { it.hasProfileId() }?.profileId,
+        "expected_configuration_revision" to presentString(command.expectedConfigurationRevision),
+        "expected_repair_state_revision" to presentString(command.expectedRepairStateRevision),
+        "kind" to presentEnum(command.kindValue, app.netpilot.contract.v1.ProfileUpdateKind.forNumber(command.kindValue)?.name),
+        "source_name" to presentString(command.sourceName),
+        "revision_id" to presentString(command.revisionId),
+        "subscription_url_sha256" to presentString(command.subscriptionUrlSha256),
+        "expected_subscription_source_id" to presentString(command.expectedSubscriptionSourceId),
+        "new_subscription_url" to presentString(command.newSubscriptionUrl),
+        "new_subscription_trusted_lan_https" to command.newSubscriptionTrustedLanHttps.takeIf { it },
+        "content_descriptor" to command.takeIf { it.hasContentDescriptor() }?.contentDescriptor?.let { descriptor ->
+            objectValue(
+                "content_sha256" to descriptor.takeIf { it.hasContentSha256() }?.contentSha256,
+                "content_size_bytes" to descriptor.takeIf { it.hasContentSizeBytes() }?.contentSizeBytes?.let(::presentUInt64),
+            )
+        },
     )
 
     private fun updateRule(command: UpdateRuleOverlayCommand): Map<String, Any> = objectValue(
@@ -355,6 +527,15 @@ internal object AndroidControlV1MutationCanonicalizer {
 }
 
 internal fun ExecuteRequest.OperationCase.coreMutationOperation(): Operation? = when (this) {
+    ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
+    ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT
+    ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT
+    ExecuteRequest.OperationCase.CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE
+    ExecuteRequest.OperationCase.RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE
+    ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> Operation.OPERATION_APPLY_PROFILE_UPDATE
+    ExecuteRequest.OperationCase.UPDATE_PROFILE_SUBSCRIPTION -> Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION
+    ExecuteRequest.OperationCase.DELETE_PROFILE_REPAIR_INPUT -> Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT
+    ExecuteRequest.OperationCase.UPDATE_APP_VPN_SCOPE -> Operation.OPERATION_UPDATE_APP_VPN_SCOPE
     ExecuteRequest.OperationCase.SAVE_PROFILE -> Operation.OPERATION_SAVE_PROFILE
     ExecuteRequest.OperationCase.ACTIVATE_PROFILE -> Operation.OPERATION_ACTIVATE_PROFILE
     ExecuteRequest.OperationCase.RENAME_PROFILE -> Operation.OPERATION_RENAME_PROFILE
@@ -364,6 +545,12 @@ internal fun ExecuteRequest.OperationCase.coreMutationOperation(): Operation? = 
     ExecuteRequest.OperationCase.DELETE_RULE_OVERLAY -> Operation.OPERATION_DELETE_RULE_OVERLAY
     ExecuteRequest.OperationCase.CLEAR_DECISION_CACHE -> Operation.OPERATION_CLEAR_DECISION_CACHE
     ExecuteRequest.OperationCase.RESTORE_DECISION_CACHE -> Operation.OPERATION_RESTORE_DECISION_CACHE
+    ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED -> Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED
+    ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.CLEAR_RUNTIME_TARGET_EVIDENCE -> Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE
     ExecuteRequest.OperationCase.CLEAR_RUNTIME_DIAGNOSTICS -> Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS
     else -> null
 }

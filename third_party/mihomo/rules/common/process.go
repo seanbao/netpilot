@@ -30,14 +30,19 @@ func (ps *Process) RuleType() C.RuleType {
 }
 
 func (ps *Process) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, string) {
-	if helper.FindProcess != nil {
-		helper.FindProcess()
-	}
 	var target string
 	switch ps.ruleType {
 	case C.ProcessName, C.ProcessNameRegex, C.ProcessNameWildcard:
+		if helper.FindProcess != nil {
+			helper.FindProcess()
+		}
 		target = metadata.Process
 	default:
+		if helper.FindProcessPath != nil {
+			helper.FindProcessPath()
+		} else if helper.FindProcess != nil {
+			helper.FindProcess()
+		}
 		target = metadata.ProcessPath
 	}
 

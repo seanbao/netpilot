@@ -1,11 +1,69 @@
 # NetPilot bridge contract v1
 
+## Current enhancement grant journey (OP157–161)
+
+OP157 reads bounded (1–128) group/rule display choices from a trusted in-process
+native catalog. Expected profile, committed state, configuration, artifact and
+owner references fence that source; they do not supply native facts. An already
+valid retained catalog is reused so pagination does not retire installed scoped
+actors. Cold admission uses the trusted outcome-flush hook before reading native
+source. Group choices read current child metadata without refreshing it; an
+expired child needs a new explicit Preview or committed-collection maintenance,
+not automatic renewal by a metadata read.
+
+OP158 reviews exactly one group name or actual native output occurrence ordinal
+(including explicit zero). Every independent permission boolean has required
+presence; explicit false is preserved. The empty other-group list means no
+cross-group request. Native graph/capture/adapter facts never enter this request.
+TARGET and all-rules Preview/Confirm are unsupported.
+
+OP159 confirms only the private review ID/hash and exact slot/collection CAS via
+the durable `MutationRef`. OP160 revokes the exact record ID/revision/hash with
+slot/collection CAS. QueryMutation also returns their typed desired receipt.
+Mutation replay cannot reconstruct a private review or execution lease. A valid
+persisted consent may become a revalidation candidate after a verified reopen or
+a trusted, previously unseen runtime-owner incarnation. A fresh trusted native
+source must revalidate the original slot/collection CAS, lineage, semantics,
+permissions, revocation and expiry before issuing a new short execution lease;
+this does not replay Confirm, rewrite the saved permission or extend its expiry.
+Unknown current facts remain pending; observed semantic changes and corrupt
+recovery do not silently restore authority. RULESET restoration additionally
+requires matching trusted provider-content/behavior proofs in the saved binding
+and current source; legacy missing proofs are not upgraded by name.
+Passive health can influence a new connection only after current native branch
+semantics and the opaque stable underlay proof are revalidated, within the
+original fact lifetime. Old process-local custody, setup/response priors and
+transfer/comparison credit are not restored. These source rules still require
+integration and physical-device acceptance.
+Persisted raw history alone is not a completion witness. Restart health reuse
+must intersect the original events with a versioned, event-bound qualification
+written after final trusted-source validation. Missing or invalid qualification
+keeps facts diagnostic; it never refreshes their timestamps or expiry and never
+recreates receipt custody.
+OP161 reads desired slots and record provenance while stopped or running;
+`desired_state=active` is not `executionCurrent`, native installation, per-flow
+qualification or measured routing improvement. Opaque leases remain inside Go.
+Newly confirmed collections require the next valid OP133 BuildRoutePlanSnapshot
+to be issued and installed by trusted composition. Revoke immediately denies
+the old private lease's Current check. This source contract does not establish
+Android/JNI/UI integration or actual device effects.
+
 This directory is the language-neutral source of truth for the next NetPilot
 bridge. The Android production host uses this contract for typed profile and
 runtime reads/mutations, mutation recovery, pure tunnel-artifact preparation,
 UI preferences, permission status, platform-neutral tunnel status, and
 independent Host diagnostics. Deferred operations remain disabled until they
 receive a typed schema and production implementation.
+
+## Background subscription check settings (OP228)
+
+Android Host accepts the saved profile ID, URL digest, and immutable source
+ID. An absent `enabled` reads settings for that source, and an explicit
+boolean idempotently sets its local opt-in. OP228 does not use a Core mutation
+reference. It cannot change a subscription URL or apply a configuration.
+Disabled settings and enabled sources that have not been checked report zero
+time and `SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED`. Check outcomes contain a
+timestamp and an enum; URL credentials and downloaded YAML are excluded.
 
 ## Contract invariants
 
@@ -47,6 +105,23 @@ receive a typed schema and production implementation.
   must validate stable owner, totals, StateVersion, capture time, ordering, and
   record identity on every page. Draining a snapshot proves only that retained
   window, not records already evicted before capture.
+- `READ_RUNTIME_ENHANCEMENT_TARGET_CACHE` uses exactly one `first` or opaque
+  `page_token` selector. Retired offset/revision request fields are reserved,
+  not a compatibility paging path. Core captures the original scoped read
+  once; list pages contain at most8 rows, exact-target pages at most2, and
+  replies remain within60KiB. Continuations preserve snapshot ID/time,
+  Profile/target, source version, raw cache revision, read revision and saved
+  scope even when current records are cleared or their evidence expires.
+  The shared process-local store remains32 snapshots/32MiB/4096rows/2minutes,
+  with an additional2MiB scoped-snapshot ceiling. Expired, evicted or foreign
+  cursors fail; consumers must not silently reopen a First query.
+  Optional `Current` facets describe the snapshot capture time, not live
+  execution authority. Only Native budget observation may differ by at most
+  1000ms. Core alone owns read custody; Host does not maintain a second cursor
+  registry, and the client checks exact cross-page continuity. Clear/restore
+  requires a fresh mutation review and raw CAS, never authority from a read
+  token. Native epoch and graph generation are nonzero uint64 identities,
+  including values above the signed64-bit boundary.
 - `TunnelLifecycleSnapshot.artifact_apply` is the single authority for desired
   and applied artifact provenance. Core mutation `COMMITTED` remains owned by
   its durable receipt; the snapshot independently reports whether native apply
@@ -258,7 +333,10 @@ truth.
 `LoadUiPreferences` maps to a dedicated Dart `UiPreferencesView`. The typed
 response intentionally excludes profile ID, source name, and profile content;
 the Flutter bridge has no cross-authority aggregate that combines these Core
-and Host values. Profile startup performs mutation list/query recovery first,
+and Host values. The optional UI-only `profile_introduction_sha256` stores a
+lowercase 64-hex checkpoint for an unfinished import guide. An empty checkpoint
+means no guide is pending, and a preference update that omits the field keeps
+the current value. Profile startup performs mutation list/query recovery first,
 then rebuilds UI state from typed preferences, profile list, and a read-only
 runtime-config lookup; it never re-saves YAML during restoration.
 
@@ -269,3 +347,22 @@ OP219 coverage. File names ending in
 `.request.json` decode as `RequestEnvelope`; `.response.json` decode as
 `ResponseEnvelope`. Fixtures exercise negotiation, cancellation, structured
 errors, typed reads, canonical mutation refs/receipts, and recovery paging.
+
+## Local draft metadata catalog
+
+`ReadRuleDraftRequest.all_profiles_metadata` must be explicitly present and true
+for a global catalog. This query requires an empty `profile_id` and absent
+`rule_id`; an empty ordinary request never means a wildcard. The response contains
+only `metadata` (at most 256 entries, at most 16 per profile), never JSON bodies.
+The native response is bounded to 1 MiB, within the existing 2 MiB dispatcher
+limit. Each metadata entry binds one profile/slot/write ID, saved timestamp,
+content size and SHA-256. Opening content uses the existing exact profile/slot
+read and checks all these fields before presenting copy or discard controls.
+
+Ordinary reads return only `documents`, at most 16 bounded 48 KiB bodies for one
+profile. `DeleteRuleDraftRequest.expected_write_id` keeps its existing conditional
+delete behavior. Catalog observation never grants a rule submission authority,
+changes an editor CAS baseline or permits cross-profile restoration. Deleting a
+profile retains working documents; users can inspect, copy or explicitly discard
+unavailable-profile drafts through Local drafts. Metadata is not a disk snapshot;
+the private file continues to contain only document bodies.

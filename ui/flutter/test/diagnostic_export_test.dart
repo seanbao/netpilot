@@ -367,7 +367,9 @@ void main() {
     expect(unavailableFlutterPartition.captureComplete, isFalse);
   });
 
-  test('capture completeness requires one exact OP110 OP130 detail vector', () {
+  test(
+      'capture completeness requires one Core version across available streams',
+      () {
     final status = _status();
     final detail = DiagnosticProfileDetailSnapshotV1.fromDetail(
       ProfileDetailView(
@@ -392,7 +394,10 @@ void main() {
     );
     const notRequested = DiagnosticCoreOperationCaptureV1.notRequested();
 
-    DiagnosticCaptureVectorV1 capture(CoreStateVersionView op130Version) =>
+    DiagnosticCaptureVectorV1 capture(
+      CoreStateVersionView op130Version, {
+      CoreStateVersionView? observationVersion,
+    }) =>
         DiagnosticCaptureVectorV1(
           captureStartedUnixMs: 1000,
           captureCompletedUnixMs: 1001,
@@ -415,7 +420,16 @@ void main() {
               retentionSaturationKnown: false,
               retentionSaturated: false,
             ),
-            op127: notRequested,
+            op127: observationVersion == null
+                ? notRequested
+                : DiagnosticCoreOperationCaptureV1.available(
+                    stateVersion: observationVersion,
+                    coverage: DiagnosticCoreCoverageV1.exactOwnerSnapshot,
+                    complete: true,
+                    drainComplete: true,
+                    retentionSaturationKnown: true,
+                    retentionSaturated: false,
+                  ),
             op128: notRequested,
             op129: notRequested,
           ),
@@ -431,6 +445,11 @@ void main() {
 
     expect(capture(_version(7)).captureComplete, isTrue);
     expect(capture(_version(8)).captureComplete, isFalse);
+    final independent = capture(_version(7), observationVersion: _version(8));
+    expect(independent.core.hasIndependentSnapshotVersions, isTrue);
+    expect(independent.degradedReasons, isEmpty);
+    expect(independent.captureComplete, isFalse);
+    expect(independent.globalAtomic, isFalse);
   });
 
   test('active Host profile without Flutter selection is explicitly incomplete',
@@ -1771,7 +1790,7 @@ void main() {
     expect(bundle.runtimeRefreshError, isEmpty);
   });
 
-  test('active export never combines V1 V2 V3 V4 after retry exhaustion',
+  test('active export retains individually versioned evidence after one retry',
       () async {
     final session = _session();
     final artifact = _artifact();
@@ -1810,8 +1829,8 @@ void main() {
         return _observationSnapshot(
           owner,
           _version(2),
-          observations: const [],
-          sourceTotal: 0,
+          observations: [_observation(owner)],
+          sourceTotal: 1,
         );
       },
       loadRuntimeMetricSampleSnapshot: (
@@ -1839,41 +1858,61 @@ void main() {
     expect(changeReads, 2);
     expect(
       bundle.runtimeConfigSnapshot?.observationCoverage.isExactOwnerSnapshot,
-      isFalse,
+      isTrue,
     );
     expect(
       bundle.runtimeConfigSnapshot?.metricSampleCoverage.isExactOwnerSnapshot,
-      isFalse,
+      isTrue,
     );
     expect(
       bundle
           .runtimeConfigSnapshot?.changeHistoryCoverage.isExactProfileSnapshot,
-      isFalse,
+      isTrue,
     );
-    expect(bundle.runtimeRefreshError, contains('OP127='));
-    expect(bundle.runtimeRefreshError, contains('OP129='));
+    expect(bundle.runtimeRefreshError, isEmpty);
+    expect(bundle.runtimeConfigSnapshot?.stateVersion, _version(1));
+    expect(bundle.runtimeConfigSnapshot?.observations.single.host,
+        'exact.example');
+    expect(
+        bundle.runtimeConfigSnapshot?.observationCoverage.snapshotStateVersion,
+        _version(2));
+    expect(
+        bundle.runtimeConfigSnapshot?.metricSampleCoverage.snapshotStateVersion,
+        _version(3));
+    expect(
+        bundle
+            .runtimeConfigSnapshot?.changeHistoryCoverage.snapshotStateVersion,
+        _version(4));
     final vector = bundle.capture.captureVector;
     expect(
       vector.core.op127.coverage,
-      DiagnosticCoreCoverageV1.boundedProfileWindowFallback,
+      DiagnosticCoreCoverageV1.exactOwnerSnapshot,
     );
     expect(
       vector.core.op128.coverage,
-      DiagnosticCoreCoverageV1.boundedProfileWindowFallback,
+      DiagnosticCoreCoverageV1.exactOwnerSnapshot,
     );
     expect(
       vector.core.op129.coverage,
-      DiagnosticCoreCoverageV1.boundedProfileWindowFallback,
+      DiagnosticCoreCoverageV1.exactProfileSnapshot,
     );
     expect(vector.captureComplete, isFalse);
-    expect(vector.degradedReasons, contains('core_op127_fallback'));
-    expect(vector.degradedReasons, contains('core_op128_fallback'));
-    expect(vector.degradedReasons, contains('core_op129_fallback'));
-    expect(vector.degradedReasons, contains('core_runtime_refresh_error'));
+    expect(vector.globalAtomic, isFalse);
+    expect(vector.core.hasIndependentSnapshotVersions, isTrue);
+    expect(
+        vector.degradedReasons, contains('core_independent_snapshot_versions'));
+    expect(vector.degradedReasons, isNot(contains('core_op127_fallback')));
+    expect(vector.degradedReasons, isNot(contains('core_op128_fallback')));
+    expect(vector.degradedReasons, isNot(contains('core_op129_fallback')));
+    expect(
+        vector.degradedReasons, isNot(contains('core_runtime_refresh_error')));
+    expect(
+        bundle.text,
+        contains(
+            'diagnostics_core_combined_conclusion=unknown_independent_snapshots'));
   });
 
-  test('active export keeps exact evidence when OP129 independently degrades',
-      () async {
+  test('active export retains independently captured OP129 history', () async {
     final session = _session();
     final artifact = _artifact();
     final owner = RuntimeEvidenceOwner(
@@ -1941,9 +1980,15 @@ void main() {
     expect(
       bundle
           .runtimeConfigSnapshot?.changeHistoryCoverage.isExactProfileSnapshot,
-      isFalse,
+      isTrue,
     );
-    expect(bundle.runtimeRefreshError, contains('OP129='));
+    expect(bundle.runtimeRefreshError, isEmpty);
+    expect(
+        bundle
+            .runtimeConfigSnapshot?.changeHistoryCoverage.snapshotStateVersion,
+        _version(2));
+    expect(bundle.capture.captureVector.degradedReasons,
+        contains('core_independent_snapshot_versions'));
     expect(bundle.runtimeRefreshError, isNot(contains('OP127=')));
     expect(bundle.runtimeRefreshError, isNot(contains('OP128=')));
     expect(
@@ -1956,9 +2001,216 @@ void main() {
     );
     expect(
       bundle.capture.captureVector.core.op129.coverage,
-      DiagnosticCoreCoverageV1.boundedProfileWindowFallback,
+      DiagnosticCoreCoverageV1.exactProfileSnapshot,
     );
   });
+
+  test(
+      'telemetry across both export attempts preserves the actual version vector',
+      () async {
+    final session = _session();
+    final artifact = _artifact();
+    final owner = RuntimeEvidenceOwner(
+      profileId: 'profile-a',
+      session: session,
+      artifact: artifact,
+    );
+    final status = _status(
+      session: session,
+      profileId: 'profile-a',
+      artifact: artifact,
+    );
+    var generation = 99;
+    final reads = <String>[];
+    RuntimeConfigView? baseline;
+    RuntimeObservationSnapshotView? observations;
+    RuntimeMetricSampleSnapshotView? metrics;
+    RuntimeChangeSnapshotView? changes;
+
+    final bundle = await buildDiagnosticExportBundle(
+      profile: _profile('profile-a'),
+      loadTunnelStatus: () async => status,
+      loadHostDiagnostics: () async => HostDiagnosticsView(observedAt: 123),
+      loadRuntimeConfig: (
+        profileId, {
+        required maxObservations,
+        required maxMetricSamples,
+      }) async {
+        reads.add('OP110:${++generation}');
+        final value = _runtimeConfig('balanced', generation: generation);
+        baseline = value;
+        return value;
+      },
+      loadRuntimeObservationSnapshot: (
+        value, {
+        required minimumStateVersion,
+      }) async {
+        expect(value, owner);
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        reads.add('OP127:$generation');
+        final snapshot = _observationSnapshot(
+          value,
+          version,
+          observations: [_observation(value)],
+          sourceTotal: 1,
+          snapshotId: 'ros1_${generation.toString().padLeft(32, 'A')}',
+          snapshotAt: generation * 1000,
+        );
+        observations = snapshot;
+        return snapshot;
+      },
+      loadRuntimeMetricSampleSnapshot: (
+        value, {
+        required minimumStateVersion,
+      }) async {
+        expect(value, owner);
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        reads.add('OP128:$generation');
+        final snapshot = _metricSnapshotAt(
+          value,
+          version,
+          snapshotId: 'rms1_${generation.toString().padLeft(32, 'A')}',
+          snapshotAt: generation * 1000,
+        );
+        metrics = snapshot;
+        return snapshot;
+      },
+      loadRuntimeChangeSnapshot: (
+        profileId, {
+        required minimumStateVersion,
+      }) async {
+        final version = _version(++generation);
+        expect(version.covers(minimumStateVersion), isTrue);
+        reads.add('OP129:$generation');
+        final snapshot = _changeSnapshotAt(
+          profileId,
+          version,
+          snapshotId: 'rcs1_${generation.toString().padLeft(32, 'A')}',
+          snapshotAt: generation * 1000,
+        );
+        changes = snapshot;
+        return snapshot;
+      },
+      buildReport: (_) => 'report',
+      maxObservations: 200,
+      maxMetricSamples: 100,
+    );
+
+    expect(reads, [
+      'OP110:100',
+      'OP127:101',
+      'OP128:102',
+      'OP129:103',
+      'OP110:104',
+      'OP127:105',
+      'OP128:106',
+      'OP129:107',
+    ]);
+    final shown = bundle.runtimeConfigSnapshot!;
+    expect(shown.stateVersion, _version(104));
+    expect(shown.runtimePolicy, same(baseline!.runtimePolicy));
+    expect(shown.observations.single, same(observations!.observations.single));
+    expect(shown.observationCoverage, same(observations!.coverage));
+    expect(shown.metricSampleCoverage, same(metrics!.coverage));
+    expect(shown.changeHistoryCoverage, same(changes!.coverage));
+    expect(shown.observationCoverage.snapshotAt, 105000);
+    expect(shown.metricSampleCoverage.snapshotAt, 106000);
+    expect(shown.changeHistoryCoverage.snapshotAt, 107000);
+    expect(bundle.runtimeRefreshError, isEmpty);
+    final vector = bundle.capture.captureVector;
+    expect(vector.core.op110.stateVersion, _version(104));
+    expect(vector.core.op127.stateVersion, _version(105));
+    expect(vector.core.op128.stateVersion, _version(106));
+    expect(vector.core.op129.stateVersion, _version(107));
+    expect(vector.core.op127.complete, isTrue);
+    expect(vector.core.op128.complete, isTrue);
+    expect(vector.core.op129.complete, isTrue);
+    expect(vector.globalAtomic, isFalse);
+    expect(vector.captureComplete, isFalse);
+    expect(
+        vector.degradedReasons, contains('core_independent_snapshot_versions'));
+    expect(
+        vector.degradedReasons, isNot(contains('core_runtime_refresh_error')));
+    expect(bundle.text,
+        contains('diagnostics_core_independent_snapshot_versions=true'));
+    expect(
+        bundle.text,
+        contains(
+            'diagnostics_core_combined_conclusion=unknown_independent_snapshots'));
+  });
+
+  for (final invalid in ['old_version', 'wrong_lineage', 'wrong_owner']) {
+    test('independent export rejects $invalid observation snapshots', () async {
+      final session = _session();
+      final artifact = _artifact();
+      final owner = RuntimeEvidenceOwner(
+        profileId: 'profile-a',
+        session: session,
+        artifact: artifact,
+      );
+      final wrongOwner = RuntimeEvidenceOwner(
+        profileId: 'foreign-profile',
+        session: session,
+        artifact: artifact,
+      );
+      final status = _status(
+        session: session,
+        profileId: 'profile-a',
+        artifact: artifact,
+      );
+      var reads = 0;
+      final bundle = await buildDiagnosticExportBundle(
+        profile: _profile('profile-a'),
+        loadTunnelStatus: () async => status,
+        loadHostDiagnostics: () async => HostDiagnosticsView(observedAt: 123),
+        loadRuntimeConfig: (
+          profileId, {
+          required maxObservations,
+          required maxMetricSamples,
+        }) async {
+          reads += 1;
+          return _runtimeConfig('balanced', generation: 7);
+        },
+        loadRuntimeObservationSnapshot: (
+          value, {
+          required minimumStateVersion,
+        }) async {
+          final snapshotOwner = invalid == 'wrong_owner' ? wrongOwner : owner;
+          final version = invalid == 'old_version'
+              ? _version(6)
+              : invalid == 'wrong_lineage'
+                  ? CoreStateVersionView(
+                      lineage: 's1:22222222222222222222222222222222',
+                      generation: 8,
+                    )
+                  : minimumStateVersion;
+          return _observationSnapshot(
+            snapshotOwner,
+            version,
+            observations: [_observation(snapshotOwner)],
+            sourceTotal: 1,
+          );
+        },
+        loadRuntimeMetricSampleSnapshot: _emptyMetricSnapshot,
+        buildReport: (_) => 'report',
+        maxObservations: 200,
+        maxMetricSamples: 100,
+      );
+
+      expect(reads, invalid == 'wrong_owner' ? 1 : 2);
+      expect(bundle.runtimeRefreshError, isNotEmpty);
+      expect(bundle.runtimeConfigSnapshot!.observations, isEmpty);
+      expect(
+          bundle
+              .runtimeConfigSnapshot!.observationCoverage.isExactOwnerSnapshot,
+          isFalse);
+      expect(bundle.capture.captureVector.core.op127.coverage,
+          DiagnosticCoreCoverageV1.boundedProfileWindowFallback);
+      expect(bundle.capture.captureVector.captureComplete, isFalse);
+    });
+  }
 
   test(
       'failed OP127 drain keeps fresh bounded OP110 and never reuses exact data',
@@ -2512,6 +2764,8 @@ RuntimeObservationSnapshotView _observationSnapshot(
   CoreStateVersionView stateVersion, {
   required List<RuntimeObservationView> observations,
   required int sourceTotal,
+  String snapshotId = 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  int snapshotAt = 1000,
 }) =>
     RuntimeObservationSnapshotView(
       owner: owner,
@@ -2524,8 +2778,8 @@ RuntimeObservationSnapshotView _observationSnapshot(
         drainComplete: true,
         retentionSaturated: false,
         snapshotStateVersion: stateVersion,
-        snapshotId: 'ros1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-        snapshotAt: 1000,
+        snapshotId: snapshotId,
+        snapshotAt: snapshotAt,
         pageCount: 1,
       ),
     );
@@ -2538,8 +2792,10 @@ Future<RuntimeMetricSampleSnapshotView> _emptyMetricSnapshot(
 
 RuntimeMetricSampleSnapshotView _metricSnapshotAt(
   RuntimeEvidenceOwner owner,
-  CoreStateVersionView stateVersion,
-) =>
+  CoreStateVersionView stateVersion, {
+  String snapshotId = 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  int snapshotAt = 1000,
+}) =>
     RuntimeMetricSampleSnapshotView(
       owner: owner,
       samples: const [],
@@ -2551,16 +2807,18 @@ RuntimeMetricSampleSnapshotView _metricSnapshotAt(
         drainComplete: true,
         retentionSaturated: false,
         snapshotStateVersion: stateVersion,
-        snapshotId: 'rms1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-        snapshotAt: 1000,
+        snapshotId: snapshotId,
+        snapshotAt: snapshotAt,
         pageCount: 1,
       ),
     );
 
 RuntimeChangeSnapshotView _changeSnapshotAt(
   String profileId,
-  CoreStateVersionView stateVersion,
-) =>
+  CoreStateVersionView stateVersion, {
+  String snapshotId = 'rcs1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  int snapshotAt = 1000,
+}) =>
     RuntimeChangeSnapshotView(
       profileId: profileId,
       changes: const [],
@@ -2571,8 +2829,8 @@ RuntimeChangeSnapshotView _changeSnapshotAt(
         drainComplete: true,
         retentionSaturated: false,
         snapshotStateVersion: stateVersion,
-        snapshotId: 'rcs1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-        snapshotAt: 1000,
+        snapshotId: snapshotId,
+        snapshotAt: snapshotAt,
         pageCount: 1,
       ),
     );

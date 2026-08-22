@@ -42,7 +42,9 @@ func (u *Uid) RuleType() C.RuleType {
 }
 
 func (u *Uid) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, string) {
-	if helper.FindProcess != nil {
+	if helper.FindUID != nil {
+		helper.FindUID()
+	} else if helper.FindProcess != nil {
 		helper.FindProcess()
 	}
 	if metadata.Uid != 0 {

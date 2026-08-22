@@ -313,6 +313,121 @@ class Operation extends $pb.ProtobufEnum {
   /// never implies a Mihomo YAML reload.
   static const Operation OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT = Operation._(
       133, _omitEnumNames ? '' : 'OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT');
+  static const Operation OPERATION_GET_PROFILE_LIFECYCLE =
+      Operation._(134, _omitEnumNames ? '' : 'OPERATION_GET_PROFILE_LIFECYCLE');
+  static const Operation OPERATION_GET_PROFILE_REVISION =
+      Operation._(135, _omitEnumNames ? '' : 'OPERATION_GET_PROFILE_REVISION');
+  static const Operation OPERATION_PREVIEW_PROFILE_UPDATE = Operation._(
+      136, _omitEnumNames ? '' : 'OPERATION_PREVIEW_PROFILE_UPDATE');
+  static const Operation OPERATION_APPLY_PROFILE_UPDATE =
+      Operation._(137, _omitEnumNames ? '' : 'OPERATION_APPLY_PROFILE_UPDATE');
+  static const Operation OPERATION_UPDATE_PROFILE_SUBSCRIPTION = Operation._(
+      138, _omitEnumNames ? '' : 'OPERATION_UPDATE_PROFILE_SUBSCRIPTION');
+  static const Operation OPERATION_GET_APP_VPN_SCOPE =
+      Operation._(139, _omitEnumNames ? '' : 'OPERATION_GET_APP_VPN_SCOPE');
+  static const Operation OPERATION_UPDATE_APP_VPN_SCOPE =
+      Operation._(140, _omitEnumNames ? '' : 'OPERATION_UPDATE_APP_VPN_SCOPE');
+
+  /// Host-internal native attempt facts. This never asserts application success.
+  static const Operation OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE = Operation._(
+      141, _omitEnumNames ? '' : 'OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE');
+  static const Operation OPERATION_READ_RUNTIME_TARGET_EVIDENCE = Operation._(
+      142, _omitEnumNames ? '' : 'OPERATION_READ_RUNTIME_TARGET_EVIDENCE');
+  static const Operation OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE = Operation._(
+      143, _omitEnumNames ? '' : 'OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE');
+  static const Operation OPERATION_REPORT_RUNTIME_DNS_EVIDENCE = Operation._(
+      144, _omitEnumNames ? '' : 'OPERATION_REPORT_RUNTIME_DNS_EVIDENCE');
+  static const Operation OPERATION_READ_RUNTIME_DNS_EVIDENCE = Operation._(
+      145, _omitEnumNames ? '' : 'OPERATION_READ_RUNTIME_DNS_EVIDENCE');
+
+  /// Independent, bounded target directives; never persistent YAML overlays.
+  static const Operation OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE =
+      Operation._(
+          146,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE');
+  static const Operation OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE =
+      Operation._(
+          147,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE');
+  static const Operation OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE =
+      Operation._(
+          148,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE');
+  static const Operation OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE =
+      Operation._(
+          149,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE');
+  static const Operation OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS =
+      Operation._(150,
+          _omitEnumNames ? '' : 'OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS');
+  static const Operation OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR =
+      Operation._(151,
+          _omitEnumNames ? '' : 'OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR');
+  static const Operation OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR =
+      Operation._(152,
+          _omitEnumNames ? '' : 'OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR');
+  static const Operation OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR =
+      Operation._(153,
+          _omitEnumNames ? '' : 'OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR');
+  static const Operation OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED =
+      Operation._(
+          154,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED');
+  static const Operation OPERATION_READ_PROFILE_REPAIR_INPUTS = Operation._(
+      155, _omitEnumNames ? '' : 'OPERATION_READ_PROFILE_REPAIR_INPUTS');
+  static const Operation OPERATION_DELETE_PROFILE_REPAIR_INPUT = Operation._(
+      156, _omitEnumNames ? '' : 'OPERATION_DELETE_PROFILE_REPAIR_INPUT');
+  static const Operation OPERATION_READ_ENHANCEMENT_GRANT_CHOICES = Operation._(
+      157, _omitEnumNames ? '' : 'OPERATION_READ_ENHANCEMENT_GRANT_CHOICES');
+  static const Operation OPERATION_PREVIEW_ENHANCEMENT_GRANT = Operation._(
+      158, _omitEnumNames ? '' : 'OPERATION_PREVIEW_ENHANCEMENT_GRANT');
+  static const Operation OPERATION_CONFIRM_ENHANCEMENT_GRANT = Operation._(
+      159, _omitEnumNames ? '' : 'OPERATION_CONFIRM_ENHANCEMENT_GRANT');
+  static const Operation OPERATION_REVOKE_ENHANCEMENT_GRANT = Operation._(
+      160, _omitEnumNames ? '' : 'OPERATION_REVOKE_ENHANCEMENT_GRANT');
+  static const Operation OPERATION_READ_ENHANCEMENT_GRANTS = Operation._(
+      161, _omitEnumNames ? '' : 'OPERATION_READ_ENHANCEMENT_GRANTS');
+
+  /// Inert scoped evidence lifecycle. These operations never grant execution.
+  static const Operation OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE =
+      Operation._(
+          162,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE');
+  static const Operation OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE =
+      Operation._(
+          163,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE');
+  static const Operation OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE =
+      Operation._(
+          164,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE');
+
+  /// Exact TCP target control; never grants routes or refills trial allowance.
+  static const Operation OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED =
+      Operation._(165,
+          _omitEnumNames ? '' : 'OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED');
+  static const Operation OPERATION_RECOVER_RUNTIME_DNS =
+      Operation._(225, _omitEnumNames ? '' : 'OPERATION_RECOVER_RUNTIME_DNS');
+  static const Operation OPERATION_VERIFY_RUNTIME_TARGET =
+      Operation._(226, _omitEnumNames ? '' : 'OPERATION_VERIFY_RUNTIME_TARGET');
+  static const Operation OPERATION_TARGET_OPERATION_INTENT = Operation._(
+      227, _omitEnumNames ? '' : 'OPERATION_TARGET_OPERATION_INTENT');
   static const Operation OPERATION_REPORT_UI_HEARTBEAT =
       Operation._(200, _omitEnumNames ? '' : 'OPERATION_REPORT_UI_HEARTBEAT');
   static const Operation OPERATION_REPORT_UI_SESSION_END =
@@ -366,6 +481,22 @@ class Operation extends $pb.ProtobufEnum {
   /// version carried by the durable section.
   static const Operation OPERATION_GET_HOST_SNAPSHOT =
       Operation._(219, _omitEnumNames ? '' : 'OPERATION_GET_HOST_SNAPSHOT');
+  static const Operation OPERATION_LIST_INSTALLED_APPS =
+      Operation._(220, _omitEnumNames ? '' : 'OPERATION_LIST_INSTALLED_APPS');
+  static const Operation OPERATION_READ_RULE_DRAFT =
+      Operation._(221, _omitEnumNames ? '' : 'OPERATION_READ_RULE_DRAFT');
+  static const Operation OPERATION_WRITE_RULE_DRAFT =
+      Operation._(222, _omitEnumNames ? '' : 'OPERATION_WRITE_RULE_DRAFT');
+  static const Operation OPERATION_DELETE_RULE_DRAFT =
+      Operation._(223, _omitEnumNames ? '' : 'OPERATION_DELETE_RULE_DRAFT');
+  static const Operation OPERATION_FETCH_PROFILE_SUBSCRIPTION = Operation._(
+      224, _omitEnumNames ? '' : 'OPERATION_FETCH_PROFILE_SUBSCRIPTION');
+  static const Operation OPERATION_PROFILE_SUBSCRIPTION_CHECK_SETTINGS =
+      Operation._(
+          228,
+          _omitEnumNames
+              ? ''
+              : 'OPERATION_PROFILE_SUBSCRIPTION_CHECK_SETTINGS');
 
   static const $core.List<Operation> values = <Operation>[
     OPERATION_UNSPECIFIED,
@@ -403,6 +534,41 @@ class Operation extends $pb.ProtobufEnum {
     OPERATION_LIST_BUILT_IN_POLICIES,
     OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
     OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT,
+    OPERATION_GET_PROFILE_LIFECYCLE,
+    OPERATION_GET_PROFILE_REVISION,
+    OPERATION_PREVIEW_PROFILE_UPDATE,
+    OPERATION_APPLY_PROFILE_UPDATE,
+    OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+    OPERATION_GET_APP_VPN_SCOPE,
+    OPERATION_UPDATE_APP_VPN_SCOPE,
+    OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE,
+    OPERATION_READ_RUNTIME_TARGET_EVIDENCE,
+    OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+    OPERATION_REPORT_RUNTIME_DNS_EVIDENCE,
+    OPERATION_READ_RUNTIME_DNS_EVIDENCE,
+    OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+    OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS,
+    OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+    OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+    OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+    OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+    OPERATION_READ_PROFILE_REPAIR_INPUTS,
+    OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+    OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
+    OPERATION_PREVIEW_ENHANCEMENT_GRANT,
+    OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+    OPERATION_REVOKE_ENHANCEMENT_GRANT,
+    OPERATION_READ_ENHANCEMENT_GRANTS,
+    OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+    OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+    OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+    OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+    OPERATION_RECOVER_RUNTIME_DNS,
+    OPERATION_VERIFY_RUNTIME_TARGET,
+    OPERATION_TARGET_OPERATION_INTENT,
     OPERATION_REPORT_UI_HEARTBEAT,
     OPERATION_REPORT_UI_SESSION_END,
     OPERATION_PROBE_PATHS,
@@ -423,6 +589,12 @@ class Operation extends $pb.ProtobufEnum {
     OPERATION_LIST_HOST_COMMANDS,
     OPERATION_GET_HOST_DIAGNOSTICS,
     OPERATION_GET_HOST_SNAPSHOT,
+    OPERATION_LIST_INSTALLED_APPS,
+    OPERATION_READ_RULE_DRAFT,
+    OPERATION_WRITE_RULE_DRAFT,
+    OPERATION_DELETE_RULE_DRAFT,
+    OPERATION_FETCH_PROFILE_SUBSCRIPTION,
+    OPERATION_PROFILE_SUBSCRIPTION_CHECK_SETTINGS,
   ];
 
   static final $core.Map<$core.int, Operation> _byValue =

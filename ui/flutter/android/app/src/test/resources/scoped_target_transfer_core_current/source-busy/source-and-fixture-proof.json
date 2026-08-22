@@ -1,0 +1,28 @@
+{
+  "actual_baseline_connections": 3,
+  "actual_candidate_connections": 0,
+  "actual_http_requests": 3,
+  "files_sha256": {
+    "before.request.pb": "96f8e28134eadb0491664e95ecaa5fa566f7fa87280ccd4ebe1557a8cd7072d0",
+    "before.response.json": "017c90ed874d6794713390c65994ba7ef98b138db6da1fa7e461b918631124d3",
+    "before.response.pb": "6563c888f7c8311ece7cd2179da206e6870713e8210deb94fd377939d6e9f14d",
+    "source-busy-unknown.request.pb": "218cddafcffd4466a795ac7e8b1e6e65ae3d0aa57b0408d439296fa9460856b8",
+    "source-busy-unknown.response.json": "8f646c702ec9708136c96fb21a4d879f3d15384753fd16989da8d67f6ff69cbc",
+    "source-busy-unknown.response.pb": "28fd54c555d2240729581c10acb81241b8115529143192d1008ccaee2e20614d",
+    "source-recovered.request.pb": "824ea6896b1abf7e2e371ba32650ec4d576859b29952deb0deb2dc0ef669f3d0",
+    "source-recovered.response.json": "9309825a53527a81dcc0f4521fe53b3fe8d488ca20faa16cdae20dd8986c4b0b",
+    "source-recovered.response.pb": "fce1cb821601899e2c94f2f5993a7b8552b5af6bce755f8907e273df41e8ba8c"
+  },
+  "original_trial": {
+    "IdentitySHA256": "sha256:c7372f9b52bc05e282dd4d3bc7eea93b0a0584a7c657767c196b8bfd5a38296b",
+    "BaselineIdentity": "rn1:d3956c500a484acd941ef842c4cb6335/rn1:34df6110a87e46bdaf46d843f3a7c30d",
+    "CandidateIdentity": "rn1:d3956c500a484acd941ef842c4cb6335/rn1:3fca6f2edd6f4d468503ddac2138dbab",
+    "IssuedAtUnixMS": 1791367054793,
+    "ValidUntilUnixMS": 1791367114793,
+    "MaxNewConnections": 3,
+    "MaxConcurrentConnections": 1,
+    "DialTimeoutMS": 1000
+  },
+  "proof_scope": "host actual scoped sockets/TUN lifecycle fixture; requested address not proven origin; not Android/direction matrix/ordinary review continuation/20 paired causal effect",
+  "schema_fingerprint": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46"
+}

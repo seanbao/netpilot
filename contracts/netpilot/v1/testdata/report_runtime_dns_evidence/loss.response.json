@@ -1,0 +1,64 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "reportRuntimeDnsEvidence": {
+      "bufferSnapshot": {
+        "acknowledgedThrough": "1",
+        "bufferEpoch": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "bufferLastSequence": "1",
+        "capacity": 512,
+        "droppedCapacity": "2",
+        "evidenceKind": "native_dns_and_pre_match_facts_only",
+        "maxBatchBytes": 262144,
+        "offered": "3"
+      },
+      "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidenceBatchId": "dns-batch:1",
+      "provenance": {
+        "producer": {
+          "generation": "1",
+          "kind": "RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR",
+          "opaqueId": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profileId": "profile-home",
+        "tunnelArtifact": {
+          "configSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "smartRouting": true,
+          "sourceStateVersion": {
+            "generation": "8",
+            "lineage": "s1:11111111111111111111111111111111"
+          }
+        },
+        "tunnelSession": {
+          "ref": {
+            "generation": "7",
+            "opaqueId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": "3",
+          "updatedUnixMs": "1735689599000"
+        }
+      },
+      "reportScope": {
+        "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "currentCaptureSource": {
+          "androidNetworkGeneration": "7",
+          "artifactSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "captureId": "cccccccccccccccccccccccccccccccc",
+          "dnsContextId": "dns-network-v1:7:3:dns:3",
+          "dnsEpoch": "3",
+          "networkContextId": "dns-network-v1:7:3",
+          "networkGeneration": "3",
+          "ownerEpoch": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"
+        },
+        "profileId": "profile-home"
+      },
+      "sourceStateVersion": {
+        "generation": "14",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "dns-report_runtime_dns_evidence-loss",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

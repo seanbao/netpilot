@@ -30,6 +30,7 @@ import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.ResponseEnvelope
 import app.netpilot.contract.v1.RuntimeMutationResponse
 import app.netpilot.contract.v1.RuntimePolicy
+import app.netpilot.contract.v1.RuntimeNetworkContextSnapshot
 import app.netpilot.contract.v1.RuntimeEvidenceOwner
 import app.netpilot.contract.v1.RuntimeEvidenceProducerKind
 import app.netpilot.contract.v1.RuntimeObservation
@@ -75,12 +76,25 @@ internal data class AndroidCommittedCoreMutationRef(
         private val LOGICAL_ID = Regex("m1:([1-9][0-9]*):([1-9][0-9]*):([0-9a-f]{32})")
         private val PAYLOAD_FINGERPRINT = Regex("sha256:[0-9a-f]{64}")
         private val RUNTIME_MUTATION_OPERATIONS = setOf(
+            Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_APPLY_PROFILE_UPDATE,
+            Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
             Operation.OPERATION_UPSERT_RUNTIME_POLICY,
             Operation.OPERATION_UPSERT_RULE_OVERLAY,
             Operation.OPERATION_DELETE_RULE_OVERLAY,
             Operation.OPERATION_CLEAR_DECISION_CACHE,
             Operation.OPERATION_RESTORE_DECISION_CACHE,
             Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+            Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+            Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+            Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+            Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
         )
     }
 }
@@ -128,10 +142,23 @@ internal class AndroidCoreControlV1RuntimeOperations(
     private val executeCoreControlV1: (ByteArray) -> ByteArray,
     private val onCommittedRuntimeMutation: (AndroidCommittedCoreMutation) -> Unit,
     private val onReconcileFailure: (Throwable) -> Unit = {},
+    private val currentTargetEvidenceNetwork: (() -> RuntimeNetworkContextSnapshot?)? = null,
 ) : AndroidControlV1CoreRuntimeOperations {
     override fun execute(request: RequestEnvelope): ExecuteResponse {
         val operation = request.execute.operationCase.internalCoreRuntimeOperation()
             ?: throw data("execute.operation", "operation is not owned by the Core runtime boundary")
+        try {
+            AndroidDailyCoreValidation.request(request.execute)
+            AndroidRuntimeTargetValidation.request(request.execute)
+            AndroidRuntimeTemporaryTargetValidation.request(request.execute)
+            AndroidRuntimePersistentRepairValidation.request(request.execute)
+            AndroidRuntimeDNSValidation.request(request.execute)
+            AndroidEnhancementGrantValidation.request(request.execute)
+            AndroidEnhancementTargetCacheValidation.request(request.execute)
+            AndroidRuntimeTargetTransferControlValidation.request(request.execute)
+        } catch (error: AndroidControlV1ProviderDataException) {
+            throw transportArgument(error.field, "configuration lifecycle request is invalid")
+        }
         if (request.execute.operationCase == ExecuteRequest.OperationCase.LIST_PROFILES) {
             validateProfileListRequest(request.execute.listProfiles)
         } else if (
@@ -208,7 +235,22 @@ internal class AndroidCoreControlV1RuntimeOperations(
             }
         }
         ensureCoreInitialized()
-        val raw = executeCoreControlV1(request.toByteArray())
+        val targetFirstPage = currentTargetEvidenceNetwork != null &&
+            request.execute.hasReadRuntimeTargetEvidence() &&
+            request.execute.readRuntimeTargetEvidence.hasFirstPage()
+        val targetNetwork = if (targetFirstPage) currentTargetEvidenceNetwork?.invoke() else null
+        // The UI cannot attest the current Android network. Bind only a new
+        // read snapshot to the host observation; an unavailable host context
+        // deliberately leaves Core's retained-history semantics intact.
+        // Continuation tokens and mutation payloads remain byte-for-byte fixed.
+        val forwarded = if (targetFirstPage) {
+            val read = request.execute.readRuntimeTargetEvidence.toBuilder()
+            val first = read.firstPage.toBuilder().clearNetworkContext()
+            targetNetwork?.let { first.setNetworkContext(it) }
+            request.toBuilder().setExecute(request.execute.toBuilder()
+                .setReadRuntimeTargetEvidence(read.setFirstPage(first))).build()
+        } else request
+        val raw = executeCoreControlV1(forwarded.toByteArray())
         if (raw.isEmpty() || raw.size > AndroidControlV1Dispatcher.MAX_RESPONSE_BYTES) {
             throw data("core.response", "Core response size is invalid")
         }
@@ -218,8 +260,11 @@ internal class AndroidCoreControlV1RuntimeOperations(
             throw data("core.response", "Core response is not a valid ResponseEnvelope")
         }
         validateCorrelation(request, response)
+        if (targetFirstPage && targetNetwork != null && currentTargetEvidenceNetwork?.invoke() != targetNetwork) {
+            throw data("target.network_context", "Android network changed while reading target evidence; read a new snapshot")
+        }
         return when (response.responseCase) {
-            ResponseEnvelope.ResponseCase.EXECUTE -> validateResult(request, operation, response.execute)
+            ResponseEnvelope.ResponseCase.EXECUTE -> validateResult(forwarded, operation, response.execute)
             ResponseEnvelope.ResponseCase.ERROR -> throw coreFailure(response.error)
             ResponseEnvelope.ResponseCase.NEGOTIATE,
             ResponseEnvelope.ResponseCase.CANCEL,
@@ -261,7 +306,73 @@ internal class AndroidCoreControlV1RuntimeOperations(
         if (result.resultCase.number != request.execute.operationCase.number) {
             throw data("execute.result", "Core returned a different typed operation result")
         }
+        AndroidDailyCoreValidation.result(request.execute, result)
+        AndroidRuntimeTargetValidation.result(request.execute, result)
+        AndroidRuntimeTemporaryTargetValidation.result(request.execute, result)
+        AndroidRuntimePersistentRepairValidation.result(request.execute, result)
+        AndroidRuntimeDNSValidation.result(request.execute, result)
+        AndroidEnhancementGrantValidation.result(request.execute, result)
+        AndroidEnhancementTargetCacheValidation.result(request.execute, result)
+        AndroidRuntimeTargetTransferControlValidation.result(request.execute, result)
         when (request.execute.operationCase) {
+            ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> {
+                val value = result.setRuntimeTargetTransferPaused
+                validateMutation(request, operation, "target_transfer_control",
+                    request.execute.setRuntimeTargetTransferPaused.profileId,
+                    RuntimeMutationResponse.newBuilder().setProfileId(value.profileId).setMutation(value.mutation).build())
+            }
+            ExecuteRequest.OperationCase.READ_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Unit
+            ExecuteRequest.OperationCase.CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            ExecuteRequest.OperationCase.RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE -> {
+                val restore = request.execute.hasRestoreRuntimeEnhancementTargetCache()
+                val value = if (restore) result.restoreRuntimeEnhancementTargetCache
+                    else result.clearRuntimeEnhancementTargetCache
+                val profile = if (restore) request.execute.restoreRuntimeEnhancementTargetCache.profileId
+                    else request.execute.clearRuntimeEnhancementTargetCache.profileId
+                validateMutation(request, operation, "enhancement_target_cache", profile,
+                    RuntimeMutationResponse.newBuilder().setProfileId(value.result.profileId).setMutation(value.mutation).build())
+            }
+            ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANTS,
+            ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANT_CHOICES,
+            ExecuteRequest.OperationCase.PREVIEW_ENHANCEMENT_GRANT -> Unit
+            ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT,
+            ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> {
+                val confirm=request.execute.hasConfirmEnhancementGrant()
+                val value=if(confirm) result.confirmEnhancementGrant else result.revokeEnhancementGrant
+                val profile=if(confirm) request.execute.confirmEnhancementGrant.profileId else request.execute.revokeEnhancementGrant.profileId
+                validateMutation(request, operation, "enhancement_grant", profile,
+                    RuntimeMutationResponse.newBuilder().setProfileId(value.result.profileId).setMutation(value.mutation).build())
+            }
+            ExecuteRequest.OperationCase.READ_RUNTIME_PERSISTENT_REPAIRS,
+            ExecuteRequest.OperationCase.READ_PROFILE_REPAIR_INPUTS,
+            ExecuteRequest.OperationCase.PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.READ_RUNTIME_TARGET_EVIDENCE,
+            ExecuteRequest.OperationCase.READ_RUNTIME_DNS_EVIDENCE,
+            ExecuteRequest.OperationCase.GET_PROFILE_LIFECYCLE,
+            ExecuteRequest.OperationCase.GET_PROFILE_REVISION,
+            ExecuteRequest.OperationCase.GET_APP_VPN_SCOPE -> Unit
+            ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE ->
+                validateProfile(result.previewProfileUpdate.profile, "preview_profile_update.profile")
+            ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> validateMutation(
+                request, operation, "apply_profile_update",
+                request.execute.applyProfileUpdate.command.takeIf { it.hasProfileId() }?.profileId
+                    ?: result.applyProfileUpdate.profileId,
+                result.applyProfileUpdate,
+            )
+            ExecuteRequest.OperationCase.DELETE_PROFILE_REPAIR_INPUT -> validateProfileMutation(
+                request, "delete_profile_repair_input", request.execute.deleteProfileRepairInput.profileId,
+                result.deleteProfileRepairInput.profileId, result.deleteProfileRepairInput.mutation,
+            )
+            ExecuteRequest.OperationCase.UPDATE_PROFILE_SUBSCRIPTION -> validateProfileMutation(
+                request, "update_profile_subscription", request.execute.updateProfileSubscription.profileId,
+                result.updateProfileSubscription.profileId, result.updateProfileSubscription.mutation,
+            )
+            ExecuteRequest.OperationCase.UPDATE_APP_VPN_SCOPE -> validateMutation(
+                request, operation, "update_app_vpn_scope", request.execute.updateAppVpnScope.profileId,
+                result.updateAppVpnScope,
+            )
             ExecuteRequest.OperationCase.IMPORT_PROFILE -> validateProfile(
                 result.importProfile.profile,
                 "import_profile.profile",
@@ -405,6 +516,31 @@ internal class AndroidCoreControlV1RuntimeOperations(
                 "clear_runtime_diagnostics",
                 request.execute.clearRuntimeDiagnostics.profileId,
                 result.clearRuntimeDiagnostics,
+            )
+            ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED -> {
+                val toggle = request.execute.hasSetRuntimePersistentRepairEnabled()
+                val apply = request.execute.hasApplyRuntimePersistentRepair()
+                val profile = if(toggle) request.execute.setRuntimePersistentRepairEnabled.profileId else if(apply) request.execute.applyRuntimePersistentRepair.profileId else request.execute.revokeRuntimePersistentRepair.profileId
+                val v = if(toggle) result.setRuntimePersistentRepairEnabled else if(apply) result.applyRuntimePersistentRepair else result.revokeRuntimePersistentRepair
+                validateMutation(request,operation,"persistent_repair",profile,RuntimeMutationResponse.newBuilder().setProfileId(v.profileId).setMutation(v.mutation).build())
+            }
+            ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE -> {
+                val apply = request.execute.hasApplyRuntimeTemporaryTargetRoute()
+                val commandProfile = if (apply) request.execute.applyRuntimeTemporaryTargetRoute.profileId
+                    else request.execute.revokeRuntimeTemporaryTargetRoute.profileId
+                val response = if (apply) result.applyRuntimeTemporaryTargetRoute else result.revokeRuntimeTemporaryTargetRoute
+                validateMutation(request, operation, "temporary_target_route", commandProfile,
+                    RuntimeMutationResponse.newBuilder().setProfileId(response.profileId).setMutation(response.mutation).build())
+            }
+            ExecuteRequest.OperationCase.CLEAR_RUNTIME_TARGET_EVIDENCE -> validateMutation(
+                request, operation, "clear_runtime_target_evidence",
+                request.execute.clearRuntimeTargetEvidence.profileId,
+                RuntimeMutationResponse.newBuilder()
+                    .setProfileId(result.clearRuntimeTargetEvidence.profileId)
+                    .setMutation(result.clearRuntimeTargetEvidence.mutation).build(),
             )
             ExecuteRequest.OperationCase.ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY -> {
                 val adoption = result.adoptLegacyRoutingPolicyAuthority
@@ -857,17 +993,18 @@ internal class AndroidCoreControlV1RuntimeOperations(
         ) {
             throw data(field, "profile content lease is non-canonical")
         }
-        validateProfileContentDescriptor(lease.descriptor, "$field.descriptor")
+        validateProfileContentDescriptor(lease.descriptor, "$field.descriptor", AndroidDailyCoreValidation.MAX_BACKUP_BYTES)
     }
 
     private fun validateProfileContentDescriptor(
         descriptor: ProfileContentDescriptor,
         field: String,
+        maximum: Long = MAX_PROFILE_CONTENT_BYTES,
     ) {
         if (
             !descriptor.hasContentSizeBytes() ||
             descriptor.contentSizeBytes == 0L ||
-            descriptor.contentSizeBytes > MAX_PROFILE_CONTENT_BYTES ||
+            descriptor.contentSizeBytes > maximum ||
             !descriptor.hasContentSha256() ||
             !PROFILE_CONTENT_SHA256.matches(descriptor.contentSha256)
         ) {
@@ -1141,6 +1278,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
             observation.createdUnixSeconds < 0 ||
             observation.observedUnixSeconds < 0 ||
             observation.closedUnixSeconds < 0 ||
+            !runtimeTransferObservationIsValid(observation) ||
             !observation.hasProvenance() ||
             provenance.profileId != owner.profileId ||
             provenance.tunnelSession != owner.tunnelSession ||
@@ -1893,9 +2031,9 @@ internal class AndroidCoreControlV1RuntimeOperations(
         }
         validateJournalReceipt(response.receipt, "query_mutation.receipt")
         val committed = response.receipt.state == MutationState.MUTATION_STATE_COMMITTED
-		val committedProfileExpected = committed &&
-			response.receipt.ref.operation !=
-			Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY
+        val committedProfileExpected = committed &&
+            response.receipt.ref.operation !=
+                Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY
         if (committedProfileExpected != response.hasCommittedProfileId() ||
             (response.hasCommittedProfileId() && response.committedProfileId.isBlank())
         ) {
@@ -1912,6 +2050,11 @@ internal class AndroidCoreControlV1RuntimeOperations(
         } else if (response.hasTerminalError()) {
             throw data("query_mutation.terminal_error", "non-rejected mutation returned a terminal error")
         }
+        AndroidRuntimeTemporaryTargetValidation.query(response)
+        AndroidRuntimePersistentRepairValidation.query(response)
+        AndroidEnhancementGrantValidation.query(response)
+        AndroidEnhancementTargetCacheValidation.query(response)
+        AndroidRuntimeTargetTransferControlValidation.query(response)
         if (committed && response.receipt.ref.operation in RUNTIME_MUTATION_OPERATIONS) {
             stageCommittedRuntimeMutation(
                 onCommitted = onCommittedRuntimeMutation,
@@ -2059,6 +2202,12 @@ internal class AndroidCoreControlV1RuntimeOperations(
         )
         if (artifact.profileId != request.profileId || artifact.profileId.isBlank()) {
             throw data("prepare_tunnel_artifact.profile_id", "Core prepared an artifact for another profile")
+        }
+        if (!PROFILE_CONTENT_SHA256.matches(artifact.profileContentSha256)) {
+            throw data("prepare_tunnel_artifact.profile_content_sha256", "Core artifact omitted or malformed its original profile content hash")
+        }
+        if (!PROFILE_CONTENT_SHA256.matches(artifact.configurationRevision)) {
+            throw data("prepare_tunnel_artifact.configuration_revision", "Core artifact omitted or malformed its original configuration revision")
         }
         if (
             request.target != TunnelArtifactTarget.TUNNEL_ARTIFACT_TARGET_MIHOMO ||
@@ -2468,14 +2617,28 @@ internal class AndroidCoreControlV1RuntimeOperations(
             Regex("rcc1_[A-Za-z0-9_-]{32}")
         val RUNTIME_CHANGE_ID = Regex("[A-Za-z0-9._:-]{1,128}")
         val RUNTIME_MUTATION_OPERATIONS = setOf(
+            Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+            Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+            Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+            Operation.OPERATION_APPLY_PROFILE_UPDATE,
+            Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
             Operation.OPERATION_UPSERT_RUNTIME_POLICY,
             Operation.OPERATION_UPSERT_RULE_OVERLAY,
             Operation.OPERATION_DELETE_RULE_OVERLAY,
             Operation.OPERATION_CLEAR_DECISION_CACHE,
             Operation.OPERATION_RESTORE_DECISION_CACHE,
             Operation.OPERATION_CLEAR_RUNTIME_DIAGNOSTICS,
+            Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+            Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+            Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+            Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
         )
         val CORE_MUTATION_OPERATIONS = RUNTIME_MUTATION_OPERATIONS + setOf(
+            Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
             Operation.OPERATION_SAVE_PROFILE,
             Operation.OPERATION_ACTIVATE_PROFILE,
             Operation.OPERATION_RENAME_PROFILE,
@@ -2510,6 +2673,36 @@ internal fun stageCommittedRuntimeMutation(
 
 /** Core operations intentionally reachable from the negotiated Flutter transport. */
 internal fun ExecuteRequest.OperationCase.coreRuntimeOperation(): Operation? = when (this) {
+    ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
+    ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANT_CHOICES -> Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES
+    ExecuteRequest.OperationCase.PREVIEW_ENHANCEMENT_GRANT -> Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT
+    ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT
+    ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT
+    ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANTS -> Operation.OPERATION_READ_ENHANCEMENT_GRANTS
+    ExecuteRequest.OperationCase.READ_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE
+    ExecuteRequest.OperationCase.CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE
+    ExecuteRequest.OperationCase.RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE -> Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE
+    ExecuteRequest.OperationCase.READ_RUNTIME_TARGET_EVIDENCE -> Operation.OPERATION_READ_RUNTIME_TARGET_EVIDENCE
+    ExecuteRequest.OperationCase.READ_RUNTIME_DNS_EVIDENCE -> Operation.OPERATION_READ_RUNTIME_DNS_EVIDENCE
+    ExecuteRequest.OperationCase.READ_RUNTIME_PERSISTENT_REPAIRS -> Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS
+    ExecuteRequest.OperationCase.READ_PROFILE_REPAIR_INPUTS -> Operation.OPERATION_READ_PROFILE_REPAIR_INPUTS
+    ExecuteRequest.OperationCase.PREVIEW_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.APPLY_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.REVOKE_RUNTIME_PERSISTENT_REPAIR -> Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR
+    ExecuteRequest.OperationCase.SET_RUNTIME_PERSISTENT_REPAIR_ENABLED -> Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED
+    ExecuteRequest.OperationCase.READ_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE -> Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE
+    ExecuteRequest.OperationCase.CLEAR_RUNTIME_TARGET_EVIDENCE -> Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE
+    ExecuteRequest.OperationCase.GET_PROFILE_LIFECYCLE -> Operation.OPERATION_GET_PROFILE_LIFECYCLE
+    ExecuteRequest.OperationCase.GET_PROFILE_REVISION -> Operation.OPERATION_GET_PROFILE_REVISION
+    ExecuteRequest.OperationCase.PREVIEW_PROFILE_UPDATE -> Operation.OPERATION_PREVIEW_PROFILE_UPDATE
+    ExecuteRequest.OperationCase.APPLY_PROFILE_UPDATE -> Operation.OPERATION_APPLY_PROFILE_UPDATE
+    ExecuteRequest.OperationCase.UPDATE_PROFILE_SUBSCRIPTION -> Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION
+    ExecuteRequest.OperationCase.DELETE_PROFILE_REPAIR_INPUT -> Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT
+    ExecuteRequest.OperationCase.GET_APP_VPN_SCOPE -> Operation.OPERATION_GET_APP_VPN_SCOPE
+    ExecuteRequest.OperationCase.UPDATE_APP_VPN_SCOPE -> Operation.OPERATION_UPDATE_APP_VPN_SCOPE
     ExecuteRequest.OperationCase.IMPORT_PROFILE -> Operation.OPERATION_IMPORT_PROFILE
     ExecuteRequest.OperationCase.SAVE_PROFILE -> Operation.OPERATION_SAVE_PROFILE
     ExecuteRequest.OperationCase.LIST_PROFILES -> Operation.OPERATION_LIST_PROFILES

@@ -1,0 +1,17 @@
+{
+  "core_health_promoted": false,
+  "enhancement_grant_count": 0,
+  "ordinary_only": true,
+  "producer": "TestOrdinaryDirectDatagramSixSceneWholeExporter",
+  "scenes": [
+    "ipv4-cold",
+    "ipv4-repeat",
+    "ipv6-cold",
+    "ipv6-repeat",
+    "quic",
+    "quic-certificate-mismatch"
+  ],
+  "schema_fingerprint": "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "scope": "isolated Linux actual DIRECT UDP4/6/HTTP3 plus private Native/Core whole PB; fixture Host/TUN, not Android VPN or remote path",
+  "target_epoch": 0
+}

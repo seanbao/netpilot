@@ -17,7 +17,7 @@ import android.service.quicksettings.TileService
 import android.widget.Toast
 import io.nekohasekai.netpilot.Netpilot
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** Framework adapter for the NetPilot Quick Settings toggle. */
 class NetpilotQuickSettingsTileService : TileService() {
@@ -29,6 +29,18 @@ class NetpilotQuickSettingsTileService : TileService() {
     @Volatile
     private var destroyed = false
 
+    // Framework callbacks and posted worker completions use the main thread.
+    private var presentedSnapshot: AndroidQuickSettingsTileActionSnapshot? = null
+    private var readFence = Any()
+    private var togglePending = false
+
+    private val authorityRefresh: () -> Unit = {
+        mainHandler.post {
+            if (!destroyed && listening) refreshAsync()
+        }
+        Unit
+    }
+
     override fun onTileAdded() {
         super.onTileAdded()
         AndroidQuickSettingsTileRefresh.request(applicationContext)
@@ -37,39 +49,62 @@ class NetpilotQuickSettingsTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         listening = true
+        AndroidQuickSettingsTileRefresh.addListener(authorityRefresh)
         refreshAsync()
     }
 
     override fun onStopListening() {
         listening = false
+        invalidatePresentedSnapshot()
+        AndroidQuickSettingsTileRefresh.removeListener(authorityRefresh)
         super.onStopListening()
     }
 
     override fun onClick() {
         super.onClick()
+        val presented = presentedSnapshot
+        if (presented == null) {
+            showMessage(R.string.quick_settings_tile_busy_message)
+            refreshAsync()
+            return
+        }
         if (isLocked) {
             // Turning a VPN off changes the device's traffic protection, so a lock-screen click
             // must never execute until Android has authenticated the device owner.
-            unlockAndRun(::submitToggle)
+            unlockAndRun { submitToggle(presented) }
         } else {
-            submitToggle()
+            submitToggle(presented)
         }
     }
 
     override fun onDestroy() {
         destroyed = true
         listening = false
+        invalidatePresentedSnapshot()
+        AndroidQuickSettingsTileRefresh.removeListener(authorityRefresh)
         super.onDestroy()
     }
 
-    private fun submitToggle() {
+    private fun invalidatePresentedSnapshot() {
+        presentedSnapshot = null
+        readFence = Any()
+    }
+
+    private fun submitToggle(presented: AndroidQuickSettingsTileActionSnapshot) {
         if (destroyed) return
+        if (togglePending) {
+            showMessage(R.string.quick_settings_tile_busy_message)
+            return
+        }
+        togglePending = true
+        invalidatePresentedSnapshot()
         renderPendingAction()
         val applicationContext = applicationContext
         val accepted = AndroidQuickSettingsTileProcessRuntime.submitToggle(
-            action = { productionCoordinator(applicationContext).toggle() },
+            action = { productionCoordinator(applicationContext).toggle(presented) },
             completion = { result ->
                 mainHandler.post {
+                    togglePending = false
                     result.fold(
                         onSuccess = ::presentToggleResult,
                         onFailure = { failure ->
@@ -85,29 +120,34 @@ class NetpilotQuickSettingsTileService : TileService() {
             },
         )
         if (!accepted) {
+            togglePending = false
             showMessage(R.string.quick_settings_tile_busy_message)
             refreshAsync()
         }
     }
 
     private fun refreshAsync() {
+        if (destroyed || !listening || togglePending) return
         val applicationContext = applicationContext
+        val fence = readFence
         AndroidQuickSettingsTileProcessRuntime.submitRead(
             action = {
                 val composition = AndroidNetpilotPlatformStateProcessRuntime.acquire(
                     applicationContext,
                 )
-                AndroidQuickSettingsTileStateProjector.project(
+                AndroidQuickSettingsTileActionSnapshot.from(
                     composition.repository.snapshotAuthority(),
                 )
             },
             completion = { result ->
                 mainHandler.post {
-                    if (!destroyed && listening) {
+                    if (!destroyed && listening && readFence === fence) {
                         render(
                             result.getOrElse { failure ->
                                 logFailure("Quick Settings state refresh failed", failure)
-                                AndroidQuickSettingsTilePhase.NeedsAttention
+                                AndroidQuickSettingsTileActionSnapshot(
+                                    AndroidQuickSettingsTilePhase.NeedsAttention,
+                                )
                             },
                         )
                     }
@@ -180,28 +220,30 @@ class NetpilotQuickSettingsTileService : TileService() {
                 refreshAsync()
             }
             is AndroidQuickSettingsTileToggleResult.NoChange -> {
-                render(result.phase)
                 if (
                     result.phase == AndroidQuickSettingsTilePhase.Starting ||
                     result.phase == AndroidQuickSettingsTilePhase.Stopping
                 ) {
                     showMessage(R.string.quick_settings_tile_busy_message)
                 }
+                refreshAsync()
             }
             is AndroidQuickSettingsTileToggleResult.OpenApp -> {
                 result.failure?.let { failure ->
                     logFailure("Quick Settings toggle failed", failure)
                 }
-                showMessage(result.reason.messageResource())
+                showMessage(if (result.failure.isAndroidManagedStopRejection())
+                    R.string.vpn_android_always_on_stop else result.reason.messageResource())
                 openMainActivity(result.reason)
                 refreshAsync()
             }
         }
     }
 
-    private fun render(phase: AndroidQuickSettingsTilePhase) {
+    private fun render(snapshot: AndroidQuickSettingsTileActionSnapshot) {
         if (destroyed) return
         val tile = qsTile ?: return
+        val phase = snapshot.phase
         val stateText = getString(phase.stateResource())
         tile.label = getString(R.string.quick_settings_tile_label)
         tile.state = when (phase) {
@@ -211,7 +253,7 @@ class NetpilotQuickSettingsTileService : TileService() {
             -> Tile.STATE_INACTIVE
             AndroidQuickSettingsTilePhase.Starting,
             AndroidQuickSettingsTilePhase.Stopping,
-            -> Tile.STATE_UNAVAILABLE
+            -> Tile.STATE_INACTIVE
         }
         tile.contentDescription = getString(
             R.string.quick_settings_tile_content_description,
@@ -224,6 +266,7 @@ class NetpilotQuickSettingsTileService : TileService() {
             tile.stateDescription = stateText
         }
         tile.updateTile()
+        presentedSnapshot = snapshot
     }
 
     private fun renderPendingAction() {
@@ -231,7 +274,8 @@ class NetpilotQuickSettingsTileService : TileService() {
         val tile = qsTile ?: return
         val stateText = getString(R.string.quick_settings_tile_state_working)
         tile.label = getString(R.string.quick_settings_tile_label)
-        tile.state = Tile.STATE_UNAVAILABLE
+        // Keep long-press navigation available. The coordinator serializes repeated toggle taps.
+        tile.state = Tile.STATE_INACTIVE
         tile.contentDescription = getString(
             R.string.quick_settings_tile_content_description,
             stateText,
@@ -322,39 +366,24 @@ class NetpilotQuickSettingsTileService : TileService() {
 
 /** Process-owned lane prevents rapid tile taps from minting concurrent lifecycle commands. */
 internal object AndroidQuickSettingsTileProcessRuntime {
-    private val executor = Executors.newSingleThreadExecutor(
-        AndroidPlatformStateProcessNamedThreadFactory("netpilot-quick-tile"),
+    private val lane = AndroidQuickSettingsTileTaskLane(
+        toggleExecutor = Executors.newSingleThreadExecutor(
+            AndroidPlatformStateProcessNamedThreadFactory("netpilot-quick-tile-action"),
+        ),
+        readExecutor = Executors.newSingleThreadExecutor(
+            AndroidPlatformStateProcessNamedThreadFactory("netpilot-quick-tile-read"),
+        ),
     )
-    private val toggleInFlight = AtomicBoolean(false)
 
     fun submitToggle(
         action: () -> AndroidQuickSettingsTileToggleResult,
         completion: (Result<AndroidQuickSettingsTileToggleResult>) -> Unit,
-    ): Boolean {
-        if (!toggleInFlight.compareAndSet(false, true)) return false
-        try {
-            executor.execute {
-                val result = runCatching(action)
-                toggleInFlight.set(false)
-                completion(result)
-            }
-        } catch (failure: Throwable) {
-            toggleInFlight.set(false)
-            completion(Result.failure(failure))
-        }
-        return true
-    }
+    ): Boolean = lane.submitToggle(action, completion)
 
     fun submitRead(
-        action: () -> AndroidQuickSettingsTilePhase,
-        completion: (Result<AndroidQuickSettingsTilePhase>) -> Unit,
-    ) {
-        try {
-            executor.execute { completion(runCatching(action)) }
-        } catch (failure: Throwable) {
-            completion(Result.failure(failure))
-        }
-    }
+        action: () -> AndroidQuickSettingsTileActionSnapshot,
+        completion: (Result<AndroidQuickSettingsTileActionSnapshot>) -> Unit,
+    ) = lane.submitRead(action, completion)
 }
 
 /** Bridges durable phase changes to Android's active-tile refresh protocol. */
@@ -374,8 +403,14 @@ internal class AndroidQuickSettingsTileAuthorityObserver(
 /** Requests fresh SystemUI state now and after the bounded asynchronous Start/Stop stages. */
 internal object AndroidQuickSettingsTileRefresh {
     private val delaysMs = longArrayOf(0L, 250L, 1_000L, 3_000L, 10_000L)
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    fun addListener(listener: () -> Unit) { listeners.add(listener) }
+
+    fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
     fun request(context: Context): Boolean = runCatching {
+        listeners.forEach { it() }
         TileService.requestListeningState(
             context.applicationContext,
             ComponentName(

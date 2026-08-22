@@ -2,6 +2,7 @@ package clash
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -28,6 +29,20 @@ func TestParseRejectsInvalidDocuments(t *testing.T) {
 				t.Fatalf("Parse() = %#v, nil error; want rejection", cfg)
 			}
 		})
+	}
+}
+
+func TestProfileImportPreservesMinimalProfilesAndExtensions(t *testing.T) {
+	for _, source := range []string{
+		"{}",
+		"rules: ['MATCH,DIRECT']",
+		"dns: {enable: true}\nmsg: custom metadata",
+		"proxy-providers: {edge: {type: http}}\nstatus: active",
+		"format: {custom: true}\nproxies: []",
+	} {
+		if _, _, err := ImportProfile("source", []byte(source)); err != nil {
+			t.Fatalf("valid profile rejected: %v", err)
+		}
 	}
 }
 
@@ -182,7 +197,10 @@ rules:
 	if err != nil {
 		t.Fatalf("ImportProfile() error = %v", err)
 	}
-	if got, want := profile.Warnings, []string{ownerRuleCapabilityWarning}; !reflect.DeepEqual(got, want) {
+	if got, want := profile.Warnings, []string{
+		ownerRuleCapabilityWarning,
+		"owner-rule-locations-v1:1|PROCESS-NAME@rules[0].and[1]@0",
+	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Warnings = %#v, want %#v", got, want)
 	}
 	if strings.Contains(strings.Join(profile.Warnings, "\n"), "private.browser") {
@@ -222,7 +240,10 @@ rule-providers:
 	if err != nil {
 		t.Fatalf("ImportProfile() error = %v", err)
 	}
-	if got, want := profile.Warnings, []string{ownerRuleCapabilityWarning}; !reflect.DeepEqual(got, want) {
+	if got, want := profile.Warnings, []string{
+		ownerRuleCapabilityWarning,
+		"owner-rule-locations-v1:1|CLASSICAL-RULE-SET@rule-providers[referenced]@0",
+	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Warnings = %#v, want %#v", got, want)
 	}
 	joined := strings.Join(profile.Warnings, "\n")
@@ -274,10 +295,31 @@ rule-providers:
 		if strings.Contains(requirement.Location, "unused") {
 			t.Fatalf("unreachable rule became a requirement: %#v", requirement)
 		}
+		wantReference := map[string]int{"UID": 0, "CLASSICAL-RULE-SET": 1, "PROCESS-NAME-WILDCARD": 2}
+		if requirement.RootRuleIndex != wantReference[requirement.Kind] {
+			t.Fatalf("root reference = %d for %q, want %d", requirement.RootRuleIndex,
+				requirement.Kind, wantReference[requirement.Kind])
+		}
 	}
 	sort.Strings(kinds)
 	if want := []string{"CLASSICAL-RULE-SET", "PROCESS-NAME-WILDCARD", "UID"}; !reflect.DeepEqual(kinds, want) {
 		t.Fatalf("owner-rule kinds = %#v, want %#v", kinds, want)
+	}
+}
+
+func TestOwnerRuleLocationsWarningReportsMoreFindingsThanFit(t *testing.T) {
+	t.Parallel()
+
+	requirements := make([]OwnerRuleRequirement, 8)
+	for index := range requirements {
+		requirements[index] = OwnerRuleRequirement{
+			Kind: "UID", Location: fmt.Sprintf("rules[%d]", index), RootRuleIndex: index,
+		}
+	}
+	got := ownerRuleLocationsWarning(requirements)
+	const want = "owner-rule-locations-v1:8|UID@rules[0]@0,UID@rules[1]@1,UID@rules[2]@2,UID@rules[3]@3,UID@rules[4]@4,UID@rules[5]@5"
+	if got != want {
+		t.Fatalf("owner rule detail = %q, want %q", got, want)
 	}
 }
 

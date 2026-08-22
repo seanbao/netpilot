@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strconv"
@@ -32,6 +33,9 @@ func TestPrepareTunnelArtifactIsPureAgainstLiveFileStore(t *testing.T) {
 	err = store.mutateAndSaveLocked(func() {
 		store.state.RuleOverlays[profile.ID] = tunnelArtifactOverlays(profile.ID, "pure-snapshot.example")
 	})
+	store.mu.Unlock()
+	artifactSnapshotScope(t, svc, profile.ID, "org.netpilot.pure.snapshot", 996001)
+	store.mu.Lock()
 	beforeState := cloneStateFile(store.state)
 	beforeVersion := store.versionLocked()
 	beforeSnapshot := append([]byte(nil), store.committedSnapshot...)
@@ -69,17 +73,17 @@ func TestPrepareTunnelArtifactIsPureAgainstLiveFileStore(t *testing.T) {
 	if result.ConfigHash != wantHash || len(result.ConfigHash) != sha256.Size*2 {
 		t.Fatalf("artifact hash = %q, want full SHA-256 %q", result.ConfigHash, wantHash)
 	}
-	for _, want := range []string{"pure-snapshot.example", "127.0.0.1:19090", "artifact-secret"} {
+	for _, want := range []string{"org.netpilot.pure.snapshot", "127.0.0.1:19090", "artifact-secret"} {
 		if !strings.Contains(result.ConfigYAML, want) {
 			t.Fatalf("artifact config omitted %q:\n%s", want, result.ConfigYAML)
 		}
 	}
-	if len(result.RuntimeRulesApplied) != 1 {
-		t.Fatalf("applied runtime rules = %#v, want one snapshot overlay", result.RuntimeRulesApplied)
+	artifactSnapshotAssertBytes(t, result.ConfigYAML, result.ConfigHash, content, "org.netpilot.pure.snapshot")
+	if !reflect.DeepEqual(store.state.RuleOverlays[profile.ID], tunnelArtifactOverlays(profile.ID, "pure-snapshot.example")) {
+		t.Fatal("read discarded original explicit fixed instruction data")
 	}
-	applied := result.RuntimeRulesApplied[0]
-	if applied.Source != "fixed_overlay" || applied.SourceID != "snapshot-rule" || applied.MatchValue != "pure-snapshot.example" || applied.Path.Type != "direct" {
-		t.Fatalf("applied runtime rule = %#v", applied)
+	if len(result.RuntimeRulesApplied) != 0 {
+		t.Fatalf("applied runtime rules = %#v, want no original-rule rewrite", result.RuntimeRulesApplied)
 	}
 	summary := result.ExecutionSummary
 	if summary == nil || summary.TunExecutionMode != model.TunnelArtifactTunExecutionModeHostExternalFD ||
@@ -88,7 +92,7 @@ func TestPrepareTunnelArtifactIsPureAgainstLiveFileStore(t *testing.T) {
 		summary.ConfigRouteAutoDetectInterfaceEnabled ||
 		!summary.HostAutoRouteEnabled || !summary.HostStrictRouteEnabled ||
 		!summary.DNSHijackEnabled || summary.TunStack != "system" ||
-		summary.TunMTU != 9000 || summary.RouteRuleCount != 4 ||
+		summary.TunMTU != 9000 || summary.RouteRuleCount != 3 ||
 		summary.ProxyCount != 2 || summary.ProxyGroupCount != 2 ||
 		summary.FirstMatchRuleTarget != "SELECT" {
 		t.Fatalf("typed execution summary = %#v", summary)
@@ -167,6 +171,9 @@ func TestPrepareTunnelArtifactReturnsNewestCoveringVersion(t *testing.T) {
 	err := store.mutateAndSaveLocked(func() {
 		store.state.RuleOverlays[profile.ID] = tunnelArtifactOverlays(profile.ID, "newest.example")
 	})
+	store.mu.Unlock()
+	artifactSnapshotScope(t, svc, profile.ID, "org.netpilot.newest.snapshot", 996002)
+	store.mu.Lock()
 	current := store.versionLocked()
 	store.mu.Unlock()
 	if err != nil {
@@ -180,7 +187,8 @@ func TestPrepareTunnelArtifactReturnsNewestCoveringVersion(t *testing.T) {
 	if result.SourceStateVersion != current {
 		t.Fatalf("source version = %#v, want newest covering version %#v", result.SourceStateVersion, current)
 	}
-	if !strings.Contains(result.ConfigYAML, "newest.example") {
+	artifactSnapshotAssertBytes(t, result.ConfigYAML, result.ConfigHash, readTunnelArtifactFixture(t), "org.netpilot.newest.snapshot")
+	if !strings.Contains(result.ConfigYAML, "org.netpilot.newest.snapshot") {
 		t.Fatalf("artifact did not use newest runtime state:\n%s", result.ConfigYAML)
 	}
 }
@@ -195,6 +203,7 @@ func TestPrepareTunnelArtifactDoesNotMislabelPendingRuntimeBatch(t *testing.T) {
 	svc := newServiceWithStore(store)
 	profile := saveTunnelArtifactProfile(t, svc, readTunnelArtifactFixture(t))
 
+	artifactSnapshotScope(t, svc, profile.ID, "org.netpilot.durable.baseline", 996003)
 	store.mu.Lock()
 	err = store.mutateAndSaveLocked(func() {
 		store.state.RuleOverlays[profile.ID] = tunnelArtifactOverlays(profile.ID, "durable-baseline.example")
@@ -202,6 +211,7 @@ func TestPrepareTunnelArtifactDoesNotMislabelPendingRuntimeBatch(t *testing.T) {
 	if err == nil {
 		err = store.mutateAndSaveRuntimeLocked(func() {
 			setTunnelArtifactOverlayValue(store, profile.ID, "pending-runtime.example")
+			store.state.AppVpnScopes[profile.ID] = model.AppVpnScope{Mode: model.AppVpnScopeInclude, PackageNames: []string{"org.netpilot.pending.runtime"}}
 		})
 	}
 	version := store.versionLocked()
@@ -229,8 +239,9 @@ func TestPrepareTunnelArtifactDoesNotMislabelPendingRuntimeBatch(t *testing.T) {
 	if result.SourceStateVersion != version {
 		t.Fatalf("source version = %#v, want durable version %#v", result.SourceStateVersion, version)
 	}
-	if !strings.Contains(result.ConfigYAML, "durable-baseline.example") ||
-		strings.Contains(result.ConfigYAML, "pending-runtime.example") {
+	artifactSnapshotAssertBytes(t, result.ConfigYAML, result.ConfigHash, readTunnelArtifactFixture(t), "org.netpilot.durable.baseline")
+	if !strings.Contains(result.ConfigYAML, "org.netpilot.durable.baseline") ||
+		strings.Contains(result.ConfigYAML, "org.netpilot.pending.runtime") {
 		t.Fatalf("artifact mislabeled pending state as durable version %#v:\n%s", version, result.ConfigYAML)
 	}
 	if commits := backend.commits.Load(); commits != 0 {
@@ -471,6 +482,9 @@ func TestPreviewProfileArtifactBoundDraftInheritsOneSnapshotWithoutMutation(t *t
 			}},
 		)
 	})
+	store.mu.Unlock()
+	artifactSnapshotScope(t, svc, profile.ID, "org.netpilot.bound.draft", 996004)
+	store.mu.Lock()
 	beforeVersion := store.versionLocked()
 	beforeState := cloneStateFile(store.state)
 	beforeSnapshot := append([]byte(nil), store.committedSnapshot...)
@@ -513,7 +527,8 @@ func TestPreviewProfileArtifactBoundDraftInheritsOneSnapshotWithoutMutation(t *t
 		result.ValidUntilUnixSeconds != 0 {
 		t.Fatalf("bound draft preview evidence = %#v", result)
 	}
-	if !strings.Contains(result.ConfigYAML, "bound-draft-overlay.example") ||
+	artifactSnapshotAssertBytes(t, result.ConfigYAML, result.ConfigHash, draftContent, "org.netpilot.bound.draft")
+	if !strings.Contains(result.ConfigYAML, "org.netpilot.bound.draft") ||
 		strings.Contains(result.ConfigYAML, "bound-draft-cache.example") {
 		t.Fatalf("bound draft preview projected the wrong runtime state:\n%s", result.ConfigYAML)
 	}
@@ -521,10 +536,16 @@ func TestPreviewProfileArtifactBoundDraftInheritsOneSnapshotWithoutMutation(t *t
 	for _, rule := range result.RuntimeRulesApplied {
 		sources[rule.Source] = true
 	}
-	if !sources["fixed_overlay"] || sources["decision_cache"] {
+	if sources["fixed_overlay"] || sources["decision_cache"] {
+		// Explicit post-match fixed controls remain in the captured source;
+		// no cached/global or fixed instruction is prepended into original YAML.
 		t.Fatalf("bound draft inherited rules = %#v", result.RuntimeRulesApplied)
 	}
 
+	if !reflect.DeepEqual(store.state.RuleOverlays[profile.ID], tunnelArtifactOverlays(profile.ID, "bound-draft-overlay.example")) ||
+		len(store.state.DecisionCache[profile.ID]) != 1 || len(store.state.MetricSamples[profile.ID]) != 1 {
+		t.Fatal("draft preview discarded original overlay/cache/metric data")
+	}
 	store.mu.Lock()
 	afterVersion := store.versionLocked()
 	afterState := cloneStateFile(store.state)
@@ -721,41 +742,40 @@ func TestTunnelArtifactTypedErrorsExposeStableClassification(t *testing.T) {
 
 func TestPrepareTunnelArtifactConcurrentMutationUsesOneSnapshot(t *testing.T) {
 	svc := New()
-	profile := saveTunnelArtifactProfile(t, svc, readTunnelArtifactFixture(t))
+	content := readTunnelArtifactFixture(t)
+	profile := saveTunnelArtifactProfile(t, svc, content)
 	minimum := tunnelArtifactVersion(t, svc)
 	store := svc.stateStore()
 
-	setOverlay := func(value string) model.StateVersion {
+	// Retain the original explicit fixed instruction as immutable desired data.
+	// It does not rewrite original rules or act as the artifact-version marker.
+	store.mu.Lock()
+	err := store.mutateAndSaveLocked(func() {
+		store.state.RuleOverlays[profile.ID] = tunnelArtifactOverlays(profile.ID, "snapshot-second.example")
+	})
+	originalOverlays := cloneStateRuleOverlays(store.state.RuleOverlays[profile.ID])
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := 996010
+	setScope := func(pkg string) model.StateVersion {
 		t.Helper()
-		store.mu.Lock()
-		err := store.mutateAndSaveLocked(func() {
-			setTunnelArtifactOverlayValue(store, profile.ID, value)
-		})
-		version := store.versionLocked()
-		store.mu.Unlock()
-		if err != nil {
-			t.Fatalf("set overlay %q: %v", value, err)
-		}
-		return version
+		nonce++
+		return artifactSnapshotScope(t, svc, profile.ID, pkg, nonce)
 	}
-
-	markers := [2]string{}
+	markers := [2]string{"org.netpilot.snapshot.first", "org.netpilot.snapshot.second"}
 	hashes := [2]string{}
-	firstVersion := setOverlay("snapshot-first.example")
-	firstParity := firstVersion.Generation % 2
-	markers[firstParity] = "snapshot-first.example"
-	hashes[firstParity] = prepareTunnelArtifactForTest(t, svc, profile.ID, minimum).ConfigHash
-	secondVersion := setOverlay("snapshot-second.example")
-	secondParity := secondVersion.Generation % 2
-	if secondParity == firstParity {
-		t.Fatalf("consecutive versions have the same parity: %#v then %#v", firstVersion, secondVersion)
+	firstVersion := setScope("org.netpilot.snapshot.first")
+	hashes[0] = prepareTunnelArtifactForTest(t, svc, profile.ID, minimum).ConfigHash
+	secondVersion := setScope("org.netpilot.snapshot.second")
+	if secondVersion.Lineage != firstVersion.Lineage || secondVersion.Generation <= firstVersion.Generation {
+		t.Fatalf("public scope journal did not advance its committed witness: %#v then %#v", firstVersion, secondVersion)
 	}
-	markers[secondParity] = "snapshot-second.example"
-	hashes[secondParity] = prepareTunnelArtifactForTest(t, svc, profile.ID, minimum).ConfigHash
+	hashes[1] = prepareTunnelArtifactForTest(t, svc, profile.ID, minimum).ConfigHash
 	if hashes[0] == hashes[1] {
 		t.Fatalf("snapshot variants compiled to the same hash %q", hashes[0])
 	}
-
 	const (
 		readerCount = 6
 		readCount   = 20
@@ -763,23 +783,46 @@ func TestPrepareTunnelArtifactConcurrentMutationUsesOneSnapshot(t *testing.T) {
 	)
 	start := make(chan struct{})
 	errCh := make(chan error, readerCount*readCount+writeCount)
+	results := make(chan *model.PrepareTunnelArtifactResult, readerCount*readCount)
+	// Each real journal reservation exposes the previous package snapshot;
+	// its terminal version exposes the committed package. No generation parity
+	// or unstated one-commit increment is assumed. Validate all reader samples
+	// after the writer has recorded each exact persisted version.
+	versions := map[model.StateVersion]int{secondVersion: 1}
+	lastCommitted := secondVersion
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		<-start
 		for index := 0; index < writeCount; index++ {
-			store.mu.Lock()
-			current := store.versionLocked()
-			value := markers[(current.Generation+1)%2]
-			err := store.mutateAndSaveLocked(func() {
-				setTunnelArtifactOverlayValue(store, profile.ID, value)
-			})
-			store.mu.Unlock()
-			if err != nil {
-				errCh <- err
+			nextVariant := index % 2
+			previousVariant := 1 - nextVariant
+			current := lastCommitted
+			value := markers[nextVariant]
+			nonce++
+			next, err := artifactSnapshotSetScope(t, svc, profile.ID, value, nonce)
+			if err != nil || next.Lineage != current.Lineage || next.Generation <= current.Generation {
+				errCh <- fmt.Errorf("single explicit package commit: %v version %#v -> %#v", err, current, next)
 				return
 			}
+			store.mu.Lock()
+			var reservation, terminal model.StateVersion
+			for _, record := range store.state.MutationJournal {
+				if record.Operation == CoreMutationUpdateAppVpnScope && record.TerminalVersion == next {
+					reservation, terminal = record.ReservationVersion, record.TerminalVersion
+					break
+				}
+			}
+			actualVersion := store.versionLocked()
+			store.mu.Unlock()
+			if reservation.Lineage != current.Lineage || reservation.Generation <= current.Generation || terminal != next || actualVersion != next {
+				errCh <- fmt.Errorf("public package journal versions not exact: before=%#v reserved=%#v terminal=%#v actual=%#v", current, reservation, terminal, actualVersion)
+				return
+			}
+			versions[reservation] = previousVariant
+			versions[terminal] = nextVariant
+			lastCommitted = next
 		}
 	}()
 	for reader := 0; reader < readerCount; reader++ {
@@ -789,9 +832,7 @@ func TestPrepareTunnelArtifactConcurrentMutationUsesOneSnapshot(t *testing.T) {
 			<-start
 			for index := 0; index < readCount; index++ {
 				result, err := svc.PrepareTunnelArtifact(context.Background(), model.PrepareTunnelArtifactRequest{
-					ProfileID:               profile.ID,
-					MinimumStateVersion:     minimum,
-					Target:                  model.TunnelArtifactTargetMihomo,
+					ProfileID: profile.ID, MinimumStateVersion: minimum, Target: model.TunnelArtifactTargetMihomo,
 					HostExecutionCapability: testTunnelArtifactHostExecutionCapability(),
 					SmartRouting:            legacySmartRoutingForTunnelArtifactTest(),
 				})
@@ -799,23 +840,40 @@ func TestPrepareTunnelArtifactConcurrentMutationUsesOneSnapshot(t *testing.T) {
 					errCh <- err
 					return
 				}
-				wantHash := hashes[result.SourceStateVersion.Generation%2]
-				if result.ConfigHash != wantHash {
-					errCh <- &tunnelArtifactSnapshotMismatch{
-						version:  result.SourceStateVersion,
-						gotHash:  result.ConfigHash,
-						wantHash: wantHash,
-					}
+				digest := sha256.Sum256([]byte(result.ConfigYAML))
+				if result.ConfigHash != hex.EncodeToString(digest[:]) {
+					errCh <- errors.New("concurrent full hash does not describe its actual bytes")
 					return
 				}
+				results <- result
 			}
 		}()
 	}
 	close(start)
 	wg.Wait()
 	close(errCh)
+	close(results)
 	for err := range errCh {
 		t.Errorf("concurrent snapshot: %v", err)
+	}
+	readSamples := 0
+	for result := range results {
+		readSamples++
+		variant, known := versions[result.SourceStateVersion]
+		scope, scopeErr := ExtractArtifactAppVpnScope(result.ConfigYAML)
+		if !known || scopeErr != nil || !reflect.DeepEqual(scope.PackageNames, []string{markers[variant]}) || result.ConfigHash != hashes[variant] || result.SourceStateVersion.Lineage != minimum.Lineage {
+			t.Errorf("actual captured package/hash doesn't match exact public journal version: version=%#v known=%t scope=%#v gotHash=%s", result.SourceStateVersion, known, scope, result.ConfigHash)
+		}
+	}
+	if readSamples != readerCount*readCount {
+		t.Errorf("reader matrix incomplete: actual=%d want=%d", readSamples, readerCount*readCount)
+	}
+	store.mu.Lock()
+	after := cloneStateRuleOverlays(store.state.RuleOverlays[profile.ID])
+	finalVersion := store.versionLocked()
+	store.mu.Unlock()
+	if !reflect.DeepEqual(originalOverlays, after) || finalVersion != lastCommitted || len(versions) != 1+2*writeCount {
+		t.Fatal("reads changed retained overlays or committed beyond the 60 legitimate writes")
 	}
 }
 
@@ -880,13 +938,21 @@ func prepareTunnelArtifactForTest(
 	minimum model.StateVersion,
 ) *model.PrepareTunnelArtifactResult {
 	t.Helper()
-	result, err := svc.PrepareTunnelArtifact(context.Background(), model.PrepareTunnelArtifactRequest{
+	request := model.PrepareTunnelArtifactRequest{
 		ProfileID:               profileID,
 		MinimumStateVersion:     minimum,
 		Target:                  model.TunnelArtifactTargetMihomo,
 		HostExecutionCapability: testTunnelArtifactHostExecutionCapability(),
 		SmartRouting:            legacySmartRoutingForTunnelArtifactTest(),
-	})
+	}
+	store := svc.stateStore()
+	store.mu.Lock()
+	if store.state.RoutingPolicyAuthority.MigrationState == model.RoutingPolicyMigrationAdopted {
+		request.SmartRouting = nil
+		request.ExpectedPolicySHA256 = store.state.RoutingPolicy[profileID].PolicySHA256
+	}
+	store.mu.Unlock()
+	result, err := svc.PrepareTunnelArtifact(context.Background(), request)
 	if err != nil {
 		t.Fatalf("PrepareTunnelArtifact: %v", err)
 	}

@@ -16,6 +16,9 @@ import 'control_v1_path_probe_adapter.dart';
 import 'control_v1_tunnel_artifact_capability.dart';
 import 'mock_bridge.dart';
 import 'models.dart';
+import 'daily_use_models.dart';
+import 'target_evidence_models.dart';
+import 'runtime_dns_models.dart';
 import 'profile_catalog_loader.dart';
 
 typedef MockControlBeforeStartTunnel = Future<void> Function();
@@ -23,6 +26,14 @@ typedef MockControlBeforeStartTunnel = Future<void> Function();
 /// Development client that exercises the same binary control.v1 stack as the
 /// production Android transport. Only the in-process host is mocked.
 class MockNetPilotControlV1Client extends NetPilotControlV1Client {
+  // Lifecycle features use focused typed-port fakes in their own tests; this
+  // legacy development Host must not advertise unimplemented operations.
+  @override
+  DnsDiagnosticsClientPort? get dnsDiagnosticsClient => null;
+  @override
+  DailyUseClientPort? get dailyUse => null;
+  @override
+  TargetEvidenceClientPort? get targetEvidenceClient => null;
   MockNetPilotControlV1Client({
     required ControlV1HostBinding hostBinding,
     MockControlBeforeStartTunnel? beforeStartTunnel,
@@ -202,19 +213,28 @@ final class _MockControlV1Host {
         _mockTunnelArtifactHostExecutionCapability(request.platform);
     _negotiatedTunnelArtifactCapability = tunnelArtifactCapability.clone();
     final operations = request.requestedOperations
-        .where(
-            (operation) => operation != common.Operation.OPERATION_UNSPECIFIED)
+        .where((operation) =>
+            operation != common.Operation.OPERATION_UNSPECIFIED &&
+            !(operation.value >= 134 && operation.value <= 140) &&
+            !(operation.value >= 220 && operation.value <= 224))
         .map(
           (operation) => common.OperationCapability(
             operation: operation,
             owner: operation.value >= 100 && operation.value < 200
                 ? common.OperationOwner.OPERATION_OWNER_CORE
                 : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST,
-            enabled: true,
+            enabled:
+                !_unimplementedTargetEvidenceOperations.contains(operation),
             cancellable: false,
             mutationRefRequired: _mutationOperations.contains(operation),
-            maxRequestBytes: 64 * 1024,
-            maxResponseBytes: 2 * 1024 * 1024,
+            maxRequestBytes:
+                _unimplementedTargetEvidenceOperations.contains(operation)
+                    ? 0
+                    : 64 * 1024,
+            maxResponseBytes:
+                _unimplementedTargetEvidenceOperations.contains(operation)
+                    ? 0
+                    : 2 * 1024 * 1024,
             tunnelArtifactHostExecutionCapability: operation ==
                         common.Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT ||
                     operation ==
@@ -491,6 +511,9 @@ final class _MockControlV1Host {
               value.hasQuickSettingsHintAcknowledged()
                   ? value.quickSettingsHintAcknowledged
                   : null,
+          profileIntroductionSha256: value.hasProfileIntroductionSha256()
+              ? value.profileIntroductionSha256
+              : null,
           resumeHandle: NetPilotMutationHandle(mutationRef!),
         );
         return control.ExecuteResponse(
@@ -522,6 +545,9 @@ final class _MockControlV1Host {
         final commit = await _service.startTunnel(
           value.profileId,
           smartRouting: value.hasSmartRouting() ? value.smartRouting : null,
+          expectedRoutingPolicySha256: value.expectedRoutingPolicySha256.isEmpty
+              ? null
+              : value.expectedRoutingPolicySha256,
           expectedTunnel: _tunnelExpectationView(value.expectedTunnel),
           expectedHostStateVersion:
               _hostStateVersionView(value.expectedHostStateVersion),
@@ -1613,7 +1639,47 @@ final class _MockControlV1Host {
       );
 }
 
+const _unimplementedTargetEvidenceOperations = <common.Operation>{
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
+  common.Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_READ_ENHANCEMENT_GRANTS,
+  common.Operation.OPERATION_READ_PROFILE_REPAIR_INPUTS,
+  common.Operation.OPERATION_READ_RUNTIME_PERSISTENT_REPAIRS,
+  common.Operation.OPERATION_PREVIEW_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_READ_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_VERIFY_RUNTIME_TARGET,
+  common.Operation.OPERATION_TARGET_OPERATION_INTENT,
+  common.Operation.OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_READ_RUNTIME_TARGET_EVIDENCE,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
+};
+
 const _mutationOperations = <common.Operation>{
+  common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
+  common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
+  common.Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
+  common.Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
+  common.Operation.OPERATION_DELETE_PROFILE_REPAIR_INPUT,
+  common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
+  common.Operation.OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE,
   common.Operation.OPERATION_SAVE_PROFILE,
   common.Operation.OPERATION_ACTIVATE_PROFILE,
   common.Operation.OPERATION_RENAME_PROFILE,
@@ -1875,6 +1941,9 @@ reads.UiPreferences _preferencesProto(UiPreferencesView value) =>
       smartRouting: value.smartRouting,
       generation: Int64(value.generation),
       quickSettingsHintAcknowledged: value.quickSettingsHintAcknowledged,
+      profileIntroductionSha256: value.profileIntroductionSha256.isEmpty
+          ? null
+          : value.profileIntroductionSha256,
     );
 
 HostStateVersionView _hostStateVersionView(reads.HostStateVersion value) =>
@@ -4039,10 +4108,12 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
     final quickSettingsHintAcknowledged =
         data['quick_settings_hint_acknowledged'] as bool? ??
             _preferences.quickSettingsHintAcknowledged;
+    final introduction = data['profile_introduction_sha256'] as String? ?? '';
     if (language != _preferences.language ||
         smartRouting != _preferences.smartRouting ||
         quickSettingsHintAcknowledged !=
-            _preferences.quickSettingsHintAcknowledged) {
+            _preferences.quickSettingsHintAcknowledged ||
+        introduction != _preferences.profileIntroductionSha256) {
       _preferencesGeneration += 1;
       MockBridge.advanceHostState();
       _preferences = UiPreferencesView(
@@ -4050,6 +4121,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
         smartRouting: smartRouting,
         generation: _preferencesGeneration,
         quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
+        profileIntroductionSha256: introduction,
       );
     }
     return _preferences;
@@ -4061,6 +4133,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
     _requirePreferenceFence(expectedGeneration, expectedHostStateVersion);
@@ -4068,6 +4141,8 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       'language': languageTag,
       if (quickSettingsHintAcknowledged != null)
         'quick_settings_hint_acknowledged': quickSettingsHintAcknowledged,
+      if (profileIntroductionSha256 != null)
+        'profile_introduction_sha256': profileIntroductionSha256,
     });
     _preferencesGeneration += 1;
     MockBridge.advanceHostState();
@@ -4077,6 +4152,8 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       generation: _preferencesGeneration,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           _preferences.quickSettingsHintAcknowledged,
+      profileIntroductionSha256:
+          profileIntroductionSha256 ?? _preferences.profileIntroductionSha256,
     );
     final command = _beginHostCommand(
       common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
@@ -4111,6 +4188,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       smartRouting: smartRouting,
       generation: _preferencesGeneration,
       quickSettingsHintAcknowledged: _preferences.quickSettingsHintAcknowledged,
+      profileIntroductionSha256: _preferences.profileIntroductionSha256,
     );
     final tunnel = _observeTunnel(MockBridge.readTunnelStatusSnapshot());
     final command = _beginHostCommand(
@@ -4129,6 +4207,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
   Future<HostTunnelCommandCommit> startTunnel(
     String profileId, {
     bool? smartRouting,
+    String? expectedRoutingPolicySha256,
     required TunnelSessionExpectationView expectedTunnel,
     required HostStateVersionView expectedHostStateVersion,
     NetPilotMutationHandle? resumeHandle,

@@ -156,6 +156,7 @@ func (e *Executor) executeReportRuntimeObservations(
 		Observations:     observations,
 		MaxObservations:  observationLimit,
 		MaxMetricSamples: metricLimit,
+		ReceiptOnly:      request.GetReceiptOnly(),
 	})
 	if err != nil {
 		return nil, runtimeEvidenceExecutionError(err, "report_runtime_observations.profile_id")
@@ -166,16 +167,31 @@ func (e *Executor) executeReportRuntimeObservations(
 		result.AcceptedCount+result.IgnoredCount+result.DuplicateCount != len(observations) {
 		return nil, fmt.Errorf("Core returned inconsistent observation evidence counts")
 	}
-	runtimeConfig, err := runtimeConfigResponse(result.RuntimeConfig)
-	if err != nil {
-		return nil, fmt.Errorf("map observation report runtime config: %w", err)
-	}
 	response := &contractv1.ReportRuntimeObservationsResponse{
 		EvidenceBatchId: batchID,
-		RuntimeConfig:   runtimeConfig,
 		AcceptedCount:   uint32(result.AcceptedCount),
 		IgnoredCount:    uint32(result.IgnoredCount),
 		DuplicateCount:  uint32(result.DuplicateCount),
+	}
+	if request.GetReceiptOnly() {
+		if result.RuntimeConfig != nil || result.Receipt == nil || result.Receipt.ProfileID != profileID {
+			return nil, fmt.Errorf("Core returned inconsistent observation receipt projection")
+		}
+		version, versionErr := stateVersionMessage(result.Receipt.CommittedStateVersion)
+		if versionErr != nil {
+			return nil, fmt.Errorf("map observation receipt committed version: %w", versionErr)
+		}
+		response.Receipt = &contractv1.RuntimeObservationReportReceipt{
+			ProfileId: profileID, CommittedStateVersion: version,
+		}
+	} else {
+		if result.Receipt != nil {
+			return nil, fmt.Errorf("Core returned unexpected observation receipt projection")
+		}
+		response.RuntimeConfig, err = runtimeConfigResponse(result.RuntimeConfig)
+		if err != nil {
+			return nil, fmt.Errorf("map observation report runtime config: %w", err)
+		}
 	}
 	response.Provenance, err = runtimeEvidenceProvenanceMessage(result.Provenance)
 	if err != nil {
@@ -319,25 +335,39 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 	if err != nil {
 		return nil, err
 	}
-	result, err := appservice.BuildRuntimeRoutePlanSnapshot(model.RuntimePathPlanRequest{
-		RuntimeConfig:  config,
-		NetworkContext: networkContext,
-		NowUnixMS:      now.UnixMilli(),
-	})
+	if !contentSHA256Pattern.MatchString(request.GetArtifactSha256()) || networkContext == nil {
+		return nil, invalidRuntimeHostArgument("target plans require the applied artifact and current network", "build_route_plan_snapshot.artifact_sha256")
+	}
+	var result appservice.RuntimeRoutePlanSnapshotResult
+	if e.RuntimeCatalogReader != nil {
+		result, err = e.buildCatalogRouteSnapshot(ctx, config, networkContext, request.GetArtifactSha256(), now)
+	} else {
+		result, err = e.Service.BuildTargetAwareRuntimeRoutePlanSnapshot(ctx, appservice.RuntimeTargetPlanRequest{
+			ProfileID: config.ProfileID, ExpectedStateVersion: config.StateVersion,
+			NetworkContext: networkContext, ArtifactSHA256: request.GetArtifactSha256(), NowUnixMS: now.UnixMilli(),
+		})
+	}
 	if err != nil {
-		return nil, routePlanSnapshotBuildError(err)
+		return nil, runtimeTargetExecutionError(routePlanSnapshotBuildError(err), "build_route_plan_snapshot")
 	}
 	snapshot := result.Snapshot
-	if result.ProfileID != config.ProfileID || result.SourceStateVersion != config.StateVersion ||
+	validSourceVersion := result.SourceStateVersion.Lineage == config.StateVersion.Lineage &&
+		result.SourceStateVersion.Generation >= config.StateVersion.Generation &&
+		result.SourceStateVersion.Generation-config.StateVersion.Generation <= 2
+	if result.ProfileID != config.ProfileID || !validSourceVersion ||
 		len(result.CanonicalPayload) == 0 || len(result.CanonicalPayload) > routing.MaxRoutePlanSnapshotBytes ||
-		snapshot.Generation != config.StateVersion.Generation ||
+		snapshot.Generation != result.SourceStateVersion.Generation ||
 		!contentSHA256Pattern.MatchString(snapshot.ContentSHA256) ||
 		!contentSHA256Pattern.MatchString(snapshot.GraphSHA256) ||
 		!contentSHA256Pattern.MatchString(snapshot.PolicySHA256) ||
 		snapshot.NetworkContextID == "" || snapshot.SchemaVersion != routing.RoutePlanSnapshotSchemaVersion ||
-		1+len(snapshot.Entries) > routing.MaxRoutePlanSnapshotPlans ||
-		snapshot.SourcePlanCount < uint32(1+len(snapshot.Entries)) {
+		routing.RoutePlanSnapshotPlanCount(snapshot) > routing.MaxRoutePlanSnapshotPlans ||
+		snapshot.SourcePlanCount < uint32(routing.RoutePlanSnapshotPlanCount(snapshot)) {
 		return nil, fmt.Errorf("Core returned an invalid RoutePlanSnapshot projection")
+	}
+	if result.SourceStateVersion != config.StateVersion &&
+		(snapshot.LearningScope == nil || snapshot.LearningScope.Scope.ConfigurationRevision != config.ConfigurationRevision) {
+		return nil, fmt.Errorf("Core RoutePlanSnapshot advanced unrelated configuration")
 	}
 	parsed, err := routing.ParseCanonicalRoutePlanSnapshot(result.CanonicalPayload)
 	if err != nil || !reflect.DeepEqual(parsed, snapshot) {
@@ -356,13 +386,38 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 		GraphSha256:              snapshot.GraphSHA256,
 		PolicySha256:             snapshot.PolicySHA256,
 		NetworkContextId:         snapshot.NetworkContextID,
-		PlanCount:                uint32(1 + len(snapshot.Entries)),
+		PlanCount:                uint32(routing.RoutePlanSnapshotPlanCount(snapshot)),
 		SourcePlanCount:          snapshot.SourcePlanCount,
 		DroppedPlanCount:         snapshot.DroppedPlanCount,
 		SchemaVersion:            snapshot.SchemaVersion,
 		GraphGeneration:          snapshot.GraphGeneration,
 		AndroidNetworkGeneration: snapshot.AndroidNetworkGeneration,
 		NetworkGeneration:        snapshot.NetworkGeneration,
+		ConfigurationRevision:    config.ConfigurationRevision,
+	}
+	if e.RuntimeCatalogReader != nil && e.RefreshScopedEnhancements != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if networkContext == nil || snapshot.CatalogExecution == nil {
+			return nil, runtimeTargetExecutionError(appservice.ErrRuntimeCatalogSource, "build_route_plan_snapshot")
+		}
+		// Project only the exact, already validated Core/native source facts.
+		// The mobile composition root receives no model-layer dependencies and
+		// this value is not a lease or a caller-selectable execution capability.
+		observation := *networkContext
+		collectionRequest := appservice.RuntimeEnhancementExecutionCollectionRequest{
+			ProfileID: config.ProfileID, ExpectedStateVersion: result.SourceStateVersion,
+			ExpectedConfigurationRevision: config.ConfigurationRevision,
+			CatalogIdentitySHA256:         snapshot.CatalogExecution.CatalogIdentitySHA256,
+			NetworkContext:                &observation,
+		}
+		if err := e.RefreshScopedEnhancements(ctx, e.Service, collectionRequest, result); err != nil {
+			return nil, runtimeTargetExecutionError(err, "build_route_plan_snapshot")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return &contractv1.ExecuteResponse{
 		Result: &contractv1.ExecuteResponse_BuildRoutePlanSnapshot{
@@ -372,6 +427,9 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 }
 
 func routePlanSnapshotBuildError(err error) error {
+	if errors.Is(err, appservice.ErrRuntimeCatalogFence) {
+		return executionError{code: contractv1.ErrorCode_ERROR_CODE_CONFLICT, message: "Runtime catalog references changed; read current state before retrying", field: "build_route_plan_snapshot.context.expected_state_version"}
+	}
 	if errors.Is(err, routing.ErrNoEligiblePath) {
 		return executionError{
 			code:    contractv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION,
@@ -536,6 +594,7 @@ func modelRuntimeNetworkContext(
 		return nil, fmt.Errorf("runtime network transport is unsupported")
 	}
 	result := &model.RuntimeNetworkContextObservation{
+		StableUnderlaySHA256:     value.GetStableUnderlaySha256(),
 		AndroidNetworkGeneration: value.GetAndroidNetworkGeneration(),
 		Revision:                 value.GetRevision(),
 		Transport:                transport,
@@ -547,6 +606,8 @@ func modelRuntimeNetworkContext(
 	}
 	if result.AndroidNetworkGeneration == 0 || result.Revision == 0 ||
 		result.DNSEpoch == 0 || result.RouteEpoch == 0 ||
+		result.StableUnderlaySHA256 != "" && (!strings.HasPrefix(result.StableUnderlaySHA256, "sha256:") ||
+			!runtimeEvidenceSHA256Pattern.MatchString(strings.TrimPrefix(result.StableUnderlaySHA256, "sha256:"))) ||
 		!result.IPv4Available && !result.IPv6Available {
 		return nil, fmt.Errorf("runtime network context bounds are invalid")
 	}
@@ -579,6 +640,7 @@ func modelRuntimeObservation(observation *contractv1.RuntimeObservation) model.R
 		ClosedAt:      observation.GetClosedUnixSeconds(),
 		Suspect:       observation.GetSuspect(),
 		Reason:        observation.GetReason(),
+		Transfer:      modelRuntimeTransfer(observation.GetTransfer()),
 	}
 }
 
@@ -719,6 +781,8 @@ func routePlanReasonValue(value routing.RoutePlanReasonCode) (contractv1.RoutePl
 		return contractv1.RoutePlanReasonCode_ROUTE_PLAN_REASON_CODE_PREFERENCE_TIE_BREAK, nil
 	case routing.RoutePlanReasonPreviousHysteresis:
 		return contractv1.RoutePlanReasonCode_ROUTE_PLAN_REASON_CODE_PREVIOUS_PLAN_HYSTERESIS, nil
+	case routing.RoutePlanReasonTargetTransfer:
+		return contractv1.RoutePlanReasonCode_ROUTE_PLAN_REASON_CODE_TARGET_TRANSFER_PREFERRED, nil
 	default:
 		return contractv1.RoutePlanReasonCode_ROUTE_PLAN_REASON_CODE_UNSPECIFIED,
 			fmt.Errorf("RoutePlan reason %q is unsupported", value)

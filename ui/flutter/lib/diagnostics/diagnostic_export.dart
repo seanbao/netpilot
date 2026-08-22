@@ -246,6 +246,18 @@ final class DiagnosticCoreCaptureVectorV1 {
   final DiagnosticCoreOperationCaptureV1 op127;
   final DiagnosticCoreOperationCaptureV1 op128;
   final DiagnosticCoreOperationCaptureV1 op129;
+
+  /// Available streams retain their own original Core versions. Different
+  /// versions cannot support one joint Core-snapshot conclusion.
+  bool get hasIndependentSnapshotVersions {
+    final baseline = op110.stateVersion;
+    return baseline != null &&
+        [op130, op127, op128, op129].any(
+          (operation) =>
+              operation.status == DiagnosticCoreOperationStatusV1.available &&
+              operation.stateVersion != baseline,
+        );
+  }
 }
 
 enum DiagnosticFlutterProfileBindingV1 {
@@ -620,6 +632,7 @@ final class DiagnosticCaptureVectorV1 {
       host.preferencesComplete &&
       op218.available &&
       !op218.partial &&
+      !core.hasIndependentSnapshotVersions &&
       _diagnosticProfileDetailCoreBindingComplete(core, flutterContext) &&
       _coreOperationComplete(core.op110) &&
       _coreOperationComplete(core.op130) &&
@@ -1088,7 +1101,22 @@ Future<_DiagnosticRuntimeSnapshotResult> _loadDiagnosticRuntimeSnapshot({
           );
         } on RuntimeSnapshotStateVersionMismatch catch (error) {
           evidenceMismatch = error;
-          evidenceError = error;
+          if (attempt == 0) {
+            evidenceError = error;
+          } else {
+            try {
+              config = assembleIndependentRuntimeEvidenceSnapshots(
+                config: baseline,
+                owner: owner,
+                observationSnapshot: observations.value!,
+                metricSampleSnapshot: metrics.value!,
+              );
+            } catch (error) {
+              // Invalid owners, old versions and different lineages retain the
+              // original bounded fallback; they are never independent evidence.
+              evidenceError = error;
+            }
+          }
         } catch (error) {
           evidenceError = error;
         }
@@ -1108,16 +1136,27 @@ Future<_DiagnosticRuntimeSnapshotResult> _loadDiagnosticRuntimeSnapshot({
           );
         } on RuntimeSnapshotStateVersionMismatch catch (error) {
           changeMismatch = error;
-          changeError = error;
+          if (attempt == 0) {
+            changeError = error;
+          } else {
+            try {
+              config = assembleIndependentRuntimeChangeSnapshot(
+                config: config,
+                snapshot: changes.value!,
+              );
+            } catch (error) {
+              changeError = error;
+            }
+          }
         } catch (error) {
           changeError = error;
         }
       }
     }
 
-    // A version mismatch means the group straddled a Core mutation. Discard
-    // every read from that attempt and re-read OP110 plus all exact drains
-    // once. Other failures retain their existing bounded fallback semantics.
+    // Keep the original one group retry. On its second attempt, individually
+    // valid streams may be retained with their own versions, never as one
+    // coherent Core snapshot. Real failures keep the bounded fallback.
     if (attempt == 0 && (evidenceMismatch != null || changeMismatch != null)) {
       continue;
     }
@@ -1280,6 +1319,9 @@ DiagnosticCaptureVectorV1 _buildDiagnosticCaptureVector({
     runtimeChangeLoaderAvailable: runtimeChangeLoaderAvailable,
     degradedReasons: degradedReasons,
   );
+  if (core.hasIndependentSnapshotVersions) {
+    degradedReasons.add('core_independent_snapshot_versions');
+  }
   if (runtimeRefreshError.isNotEmpty) {
     degradedReasons.add('core_runtime_refresh_error');
   }
@@ -1851,6 +1893,8 @@ String buildDiagnosticExportText({
     report,
     'diagnostics_capture_model=multi_authority_version_vector_v1',
     'diagnostics_global_atomic=${vector.globalAtomic}',
+    'diagnostics_core_independent_snapshot_versions=${vector.core.hasIndependentSnapshotVersions}',
+    'diagnostics_core_combined_conclusion=${vector.core.hasIndependentSnapshotVersions ? 'unknown_independent_snapshots' : 'subject_to_other_capture_checks'}',
     'diagnostics_capture_started_unix_ms=${vector.captureStartedUnixMs}',
     'diagnostics_capture_completed_unix_ms=${vector.captureCompletedUnixMs}',
     'diagnostics_capture_time_semantics=observational_interval_only',

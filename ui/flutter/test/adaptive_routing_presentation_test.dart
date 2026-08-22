@@ -4,6 +4,202 @@ import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/home/adaptive_routing_presentation.dart';
 
 void main() {
+  test(
+      'permission wording preserves migration metadata without creating an installed plan',
+      () {
+    final migration = AdaptiveRoutingMigrationPreviewView(
+      state: AdaptiveRoutingMigrationStateView.previewRequired,
+      sourceModelVersion: 1,
+      targetModelVersion: 2,
+      targetBuiltIn:
+          const BuiltInPolicyRefView(id: 'smart-balanced-v1', version: 2),
+      currentCanonicalPolicySha256: _policyHash,
+      targetCanonicalPolicySha256: _otherHash,
+      behaviorEquivalent: true,
+    );
+    final result = adaptiveRoutingPresentation(
+      config: _runtimeConfig().copyWith(adaptiveRoutingMigration: migration),
+      tunnelStatus: _status(TunnelLifecycleStateView.stopped),
+      nowUnixMs: 1000,
+    );
+    expect(result.conclusion, AdaptiveRoutingConclusion.inactive);
+    expect(result.migration, same(migration));
+    expect(result.migrationPreviewRequired, isTrue);
+    expect(result.desiredMatchesInstalled, isFalse);
+    expect(
+        adaptiveRoutingRouteSummary(const AppStrings(AppLanguage.zh), result),
+        isNull);
+  });
+  test(
+      'static scope copy does not infer authorization from enabled switches or rule counts',
+      () {
+    for (final language in AppLanguage.values) {
+      final t = AppStrings(language);
+      for (final counts in [(0, 0), (3, 9)]) {
+        final body =
+            t.routingInterventionHomeSummary(true, counts.$1, counts.$2);
+        expect(
+            t.isZh ? body : body.toLowerCase(),
+            contains(t.isZh
+                ? '原配置规则默认决定出口'
+                : 'original profile rules control routing by default'));
+        expect(
+            body,
+            contains(t.isZh
+                ? '仅限已明确授权'
+                : 'limited to explicitly authorized scopes'));
+        expect(
+            body,
+            isNot(contains(
+                'other traffic starts with original rules and adapts per destination')));
+      }
+      expect(
+          t.smartRoutingBody,
+          contains(t.isZh
+              ? '开启选路不等于授权'
+              : 'Turning routing on does not grant authorization'));
+      expect(t.netpilotOverrideBody,
+          contains(t.isZh ? '不会授权主动探测' : 'does not authorize active probes'));
+      expect(t.routingInterventionHomeSummary(false, 3, 9),
+          t.isZh ? '关闭，仅执行导入 YAML' : 'Off; imported YAML only');
+    }
+  });
+  test(
+      'transport comparison explains subsequent routing without claiming completed download improvement',
+      () {
+    final result = adaptiveRoutingPresentation(
+      config: _runtimeConfig(),
+      nowUnixMs: 1000,
+      tunnelStatus: _status(TunnelLifecycleStateView.running,
+          monitor: RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected,
+            adaptiveRoutePlanRefreshState:
+                AdaptiveRoutePlanRefreshStateView.ready,
+            adaptiveRoutePlan: _routePlan(
+                reason: AdaptiveRoutePlanReasonView.targetTransferPreferred),
+          )),
+    );
+    final summary =
+        adaptiveRoutingRouteSummary(const AppStrings(AppLanguage.zh), result)!;
+    expect(summary.reasonLine, contains('后续连接'));
+    expect(summary.reasonLine, isNot(contains('已提速')));
+    expect(result.lastOutcome, isNull);
+  });
+  test('catalog-only readiness does not infer permission or target adaptation',
+      () {
+    final route = AdaptiveRoutePlanStatusView(
+        installed: true,
+        defaultEntryAbsent: true,
+        profileId: 'profile-a',
+        profileContentSha256: _profileHash,
+        canonicalPolicySha256: _policyHash,
+        networkContextId: 'network:opaque',
+        generation: 9,
+        planCount: 2,
+        droppedPlanCount: 0,
+        validUntilUnixMs: 10000,
+        catalogIdentitySha256: 'sha256:${'c' * 64}',
+        templateCount: 2,
+        targetPlanCount: 0,
+        overlayPlanCount: 0,
+        enforcementMode: AdaptiveRouteEnforcementModeView.enforce);
+    final result = adaptiveRoutingPresentation(
+        config: _runtimeConfig(),
+        nowUnixMs: 1000,
+        tunnelStatus: _status(TunnelLifecycleStateView.running,
+            monitor: RuntimeMonitorStatusView(
+                connectionState: RuntimeMonitorConnectionStateView.connected,
+                adaptiveRoutePlanRefreshState:
+                    AdaptiveRoutePlanRefreshStateView.ready,
+                adaptiveRoutePlan: route)));
+    expect(result.conclusion, AdaptiveRoutingConclusion.ruleRouting);
+    expect(result.lastOutcome, isNull);
+    expect(result.routePlan!.primary, isNull);
+    for (final language in AppLanguage.values) {
+      final t = AppStrings(language);
+      final summary = adaptiveRoutingRouteSummary(t, result)!;
+      expect(
+          summary.routeLine,
+          t.isZh
+              ? '默认出口由原配置规则决定'
+              : 'Original profile rules determine the default route');
+      expect(summary.routeLine, isNot(contains('DIRECT')));
+      expect(
+          summary.reasonLine,
+          contains(
+              t.isZh ? '仅限已明确授权' : 'limited to explicitly authorized scopes'));
+      expect(
+          adaptiveRoutingConclusionBody(t, result.conclusion),
+          contains(
+              t.isZh ? '仅限已明确授权' : 'limited to explicitly authorized scopes'));
+    }
+  });
+  test(
+      'absent global entry preserves correlated actual outlet without inferring permission',
+      () {
+    final result = adaptiveRoutingPresentation(
+      config: _runtimeConfig(),
+      nowUnixMs: 1000,
+      tunnelStatus: _status(TunnelLifecycleStateView.running,
+          monitor: RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected,
+            adaptiveRoutePlanRefreshState:
+                AdaptiveRoutePlanRefreshStateView.ready,
+            adaptiveRoutePlan: AdaptiveRoutePlanStatusView(
+              installed: true,
+              defaultEntryAbsent: true,
+              profileId: 'profile-a',
+              profileContentSha256: _profileHash,
+              canonicalPolicySha256: _policyHash,
+              networkContextId: 'network:opaque',
+              generation: 9,
+              planCount: 3,
+              droppedPlanCount: 0,
+              validUntilUnixMs: 10000,
+              catalogIdentitySha256: 'sha256:${'c' * 64}',
+              templateCount: 3,
+              targetPlanCount: 0,
+              overlayPlanCount: 0,
+              enforcementMode: AdaptiveRouteEnforcementModeView.enforce,
+            ),
+            adaptiveRoutePlanOutcome: AdaptiveRoutePlanOutcomeView(
+              generation: 9,
+              recommendedAdapter: 'AUTO',
+              winnerAdapter: 'DIRECT',
+              failedCandidateCount: 1,
+              hedged: false,
+              observedUnixMs: 900,
+            ),
+          )),
+    );
+    expect(result.conclusion, AdaptiveRoutingConclusion.usingAvailablePath);
+    for (final language in AppLanguage.values) {
+      final summary =
+          adaptiveRoutingRouteSummary(AppStrings(language), result)!;
+      expect(
+          summary.reasonLine,
+          language == AppLanguage.zh
+              ? '最近一次新连接实际出口：直连'
+              : 'Latest new connection actually used Direct');
+      expect(summary.reasonLine, isNot(contains('authorized')));
+    }
+  });
+  test(
+      'inactive and insufficient evidence explain permission boundaries without current adaptation claims',
+      () {
+    for (final language in AppLanguage.values) {
+      for (final conclusion in [
+        AdaptiveRoutingConclusion.inactive,
+        AdaptiveRoutingConclusion.learning
+      ]) {
+        final body =
+            adaptiveRoutingConclusionBody(AppStrings(language), conclusion);
+        expect(
+            body, contains(language == AppLanguage.zh ? '授权' : 'authorized'));
+        expect(body, isNot(contains('Candidate order is used first')));
+      }
+    }
+  });
   test('ordinary conclusion uses desired policy and exact installed plan', () {
     final config = _runtimeConfig();
 
@@ -223,6 +419,8 @@ RuntimeConfigView _runtimeConfig() => RuntimeConfigView(
 
 AdaptiveRoutePlanStatusView _routePlan({
   String canonicalPolicySha256 = _policyHash,
+  AdaptiveRoutePlanReasonView reason =
+      AdaptiveRoutePlanReasonView.highestWeightedScore,
 }) =>
     AdaptiveRoutePlanStatusView(
       installed: true,
@@ -245,7 +443,7 @@ AdaptiveRoutePlanStatusView _routePlan({
       constraintClass: AdaptiveRouteConstraintClassView.fallback,
       constraintSource: AdaptiveRouteConstraintSourceView.profileFallback,
       enforcementMode: AdaptiveRouteEnforcementModeView.enforce,
-      reason: AdaptiveRoutePlanReasonView.highestWeightedScore,
+      reason: reason,
     );
 
 TunnelStatusView _status(

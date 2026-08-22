@@ -8,6 +8,19 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestTryLastContendedHistoryRemainsUnknown(t *testing.T) {
+	q := New[int](2)
+	q.Put(17, 29)
+	q.lock.Lock()
+	if value, known := q.TryLast(); known || value != 0 {
+		t.Fatal("contended native health history guessed a zero/current delay")
+	}
+	q.lock.Unlock()
+	if value, known := q.TryLast(); !known || value != 29 || q.Len() != 2 {
+		t.Fatal("pure native health read consumed history")
+	}
+}
+
 // TestQueuePut tests the Put method of Queue
 func TestQueuePut(t *testing.T) {
 	// Initialize a new queue

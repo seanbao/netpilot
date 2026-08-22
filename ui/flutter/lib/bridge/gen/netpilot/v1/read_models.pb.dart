@@ -3561,6 +3561,3424 @@ class DeleteProfileResponse extends $pb.GeneratedMessage {
   $0.MutationReceipt ensureMutation() => $_ensure(1);
 }
 
+/// Local portable backups contain only desired configuration. Core excludes
+/// telemetry, caches, mutation receipts, Host ownership and subscription URLs.
+/// OP135 returns at most 48 KiB per chunk; the complete UTF-8 JSON is <=4 MiB.
+class ProfileRevisionSummary extends $pb.GeneratedMessage {
+  factory ProfileRevisionSummary({
+    $core.String? revisionId,
+    $core.String? sourceName,
+    $core.String? contentSha256,
+    $fixnum.Int64? savedUnixSeconds,
+    $core.int? nodeCount,
+    $core.int? ruleCount,
+  }) {
+    final $result = create();
+    if (revisionId != null) {
+      $result.revisionId = revisionId;
+    }
+    if (sourceName != null) {
+      $result.sourceName = sourceName;
+    }
+    if (contentSha256 != null) {
+      $result.contentSha256 = contentSha256;
+    }
+    if (savedUnixSeconds != null) {
+      $result.savedUnixSeconds = savedUnixSeconds;
+    }
+    if (nodeCount != null) {
+      $result.nodeCount = nodeCount;
+    }
+    if (ruleCount != null) {
+      $result.ruleCount = ruleCount;
+    }
+    return $result;
+  }
+  ProfileRevisionSummary._() : super();
+  factory ProfileRevisionSummary.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileRevisionSummary.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileRevisionSummary',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'revisionId')
+    ..aOS(2, _omitFieldNames ? '' : 'sourceName')
+    ..aOS(3, _omitFieldNames ? '' : 'contentSha256')
+    ..aInt64(4, _omitFieldNames ? '' : 'savedUnixSeconds')
+    ..a<$core.int>(5, _omitFieldNames ? '' : 'nodeCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(6, _omitFieldNames ? '' : 'ruleCount', $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileRevisionSummary clone() =>
+      ProfileRevisionSummary()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileRevisionSummary copyWith(
+          void Function(ProfileRevisionSummary) updates) =>
+      super.copyWith((message) => updates(message as ProfileRevisionSummary))
+          as ProfileRevisionSummary;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileRevisionSummary create() => ProfileRevisionSummary._();
+  ProfileRevisionSummary createEmptyInstance() => create();
+  static $pb.PbList<ProfileRevisionSummary> createRepeated() =>
+      $pb.PbList<ProfileRevisionSummary>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileRevisionSummary getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ProfileRevisionSummary>(create);
+  static ProfileRevisionSummary? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get revisionId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set revisionId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasRevisionId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearRevisionId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get sourceName => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set sourceName($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasSourceName() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSourceName() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get contentSha256 => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set contentSha256($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasContentSha256() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearContentSha256() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get savedUnixSeconds => $_getI64(3);
+  @$pb.TagNumber(4)
+  set savedUnixSeconds($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasSavedUnixSeconds() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSavedUnixSeconds() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get nodeCount => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set nodeCount($core.int v) {
+    $_setUnsignedInt32(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasNodeCount() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearNodeCount() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.int get ruleCount => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set ruleCount($core.int v) {
+    $_setUnsignedInt32(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasRuleCount() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRuleCount() => $_clearField(6);
+}
+
+class ProfileSubscriptionMetadata extends $pb.GeneratedMessage {
+  factory ProfileSubscriptionMetadata({
+    $core.String? url,
+    $core.String? displayUrl,
+    $core.String? urlSha256,
+    $fixnum.Int64? lastAppliedUnixSeconds,
+    $core.String? lastContentSha256,
+    $core.String? sourceId,
+    $core.bool? trustedLanHttps,
+  }) {
+    final $result = create();
+    if (url != null) {
+      $result.url = url;
+    }
+    if (displayUrl != null) {
+      $result.displayUrl = displayUrl;
+    }
+    if (urlSha256 != null) {
+      $result.urlSha256 = urlSha256;
+    }
+    if (lastAppliedUnixSeconds != null) {
+      $result.lastAppliedUnixSeconds = lastAppliedUnixSeconds;
+    }
+    if (lastContentSha256 != null) {
+      $result.lastContentSha256 = lastContentSha256;
+    }
+    if (sourceId != null) {
+      $result.sourceId = sourceId;
+    }
+    if (trustedLanHttps != null) {
+      $result.trustedLanHttps = trustedLanHttps;
+    }
+    return $result;
+  }
+  ProfileSubscriptionMetadata._() : super();
+  factory ProfileSubscriptionMetadata.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileSubscriptionMetadata.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileSubscriptionMetadata',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'url')
+    ..aOS(2, _omitFieldNames ? '' : 'displayUrl')
+    ..aOS(3, _omitFieldNames ? '' : 'urlSha256')
+    ..aInt64(4, _omitFieldNames ? '' : 'lastAppliedUnixSeconds')
+    ..aOS(5, _omitFieldNames ? '' : 'lastContentSha256')
+    ..aOS(6, _omitFieldNames ? '' : 'sourceId')
+    ..aOB(7, _omitFieldNames ? '' : 'trustedLanHttps')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionMetadata clone() =>
+      ProfileSubscriptionMetadata()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionMetadata copyWith(
+          void Function(ProfileSubscriptionMetadata) updates) =>
+      super.copyWith(
+              (message) => updates(message as ProfileSubscriptionMetadata))
+          as ProfileSubscriptionMetadata;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionMetadata create() =>
+      ProfileSubscriptionMetadata._();
+  ProfileSubscriptionMetadata createEmptyInstance() => create();
+  static $pb.PbList<ProfileSubscriptionMetadata> createRepeated() =>
+      $pb.PbList<ProfileSubscriptionMetadata>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionMetadata getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ProfileSubscriptionMetadata>(create);
+  static ProfileSubscriptionMetadata? _defaultInstance;
+
+  /// Sensitive local setting. Never include this in diagnostics or logs.
+  @$pb.TagNumber(1)
+  $core.String get url => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set url($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasUrl() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearUrl() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get displayUrl => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set displayUrl($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasDisplayUrl() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDisplayUrl() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get urlSha256 => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set urlSha256($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasUrlSha256() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearUrlSha256() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get lastAppliedUnixSeconds => $_getI64(3);
+  @$pb.TagNumber(4)
+  set lastAppliedUnixSeconds($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasLastAppliedUnixSeconds() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearLastAppliedUnixSeconds() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.String get lastContentSha256 => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set lastContentSha256($core.String v) {
+    $_setString(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasLastContentSha256() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearLastContentSha256() => $_clearField(5);
+
+  /// Immutable owner of this saved source. Removing or replacing the source
+  /// creates a different owner even if the same URL is later saved again.
+  @$pb.TagNumber(6)
+  $core.String get sourceId => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set sourceId($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasSourceId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSourceId() => $_clearField(6);
+
+  /// User approved a foreground-only HTTPS fetch over a trusted local link.
+  @$pb.TagNumber(7)
+  $core.bool get trustedLanHttps => $_getBF(6);
+  @$pb.TagNumber(7)
+  set trustedLanHttps($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasTrustedLanHttps() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearTrustedLanHttps() => $_clearField(7);
+}
+
+class GetProfileLifecycleRequest extends $pb.GeneratedMessage {
+  factory GetProfileLifecycleRequest({
+    $core.String? profileId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    return $result;
+  }
+  GetProfileLifecycleRequest._() : super();
+  factory GetProfileLifecycleRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetProfileLifecycleRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetProfileLifecycleRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetProfileLifecycleRequest clone() =>
+      GetProfileLifecycleRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetProfileLifecycleRequest copyWith(
+          void Function(GetProfileLifecycleRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as GetProfileLifecycleRequest))
+          as GetProfileLifecycleRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetProfileLifecycleRequest create() => GetProfileLifecycleRequest._();
+  GetProfileLifecycleRequest createEmptyInstance() => create();
+  static $pb.PbList<GetProfileLifecycleRequest> createRepeated() =>
+      $pb.PbList<GetProfileLifecycleRequest>();
+  @$core.pragma('dart2js:noInline')
+  static GetProfileLifecycleRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetProfileLifecycleRequest>(create);
+  static GetProfileLifecycleRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+}
+
+class GetProfileLifecycleResponse extends $pb.GeneratedMessage {
+  factory GetProfileLifecycleResponse({
+    $core.String? profileId,
+    $core.String? configurationRevision,
+    $core.Iterable<ProfileRevisionSummary>? revisions,
+    ProfileSubscriptionMetadata? subscription,
+    $core.String? repairStateRevision,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (configurationRevision != null) {
+      $result.configurationRevision = configurationRevision;
+    }
+    if (revisions != null) {
+      $result.revisions.addAll(revisions);
+    }
+    if (subscription != null) {
+      $result.subscription = subscription;
+    }
+    if (repairStateRevision != null) {
+      $result.repairStateRevision = repairStateRevision;
+    }
+    return $result;
+  }
+  GetProfileLifecycleResponse._() : super();
+  factory GetProfileLifecycleResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetProfileLifecycleResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetProfileLifecycleResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'configurationRevision')
+    ..pc<ProfileRevisionSummary>(
+        3, _omitFieldNames ? '' : 'revisions', $pb.PbFieldType.PM,
+        subBuilder: ProfileRevisionSummary.create)
+    ..aOM<ProfileSubscriptionMetadata>(4, _omitFieldNames ? '' : 'subscription',
+        subBuilder: ProfileSubscriptionMetadata.create)
+    ..aOS(5, _omitFieldNames ? '' : 'repairStateRevision')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetProfileLifecycleResponse clone() =>
+      GetProfileLifecycleResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetProfileLifecycleResponse copyWith(
+          void Function(GetProfileLifecycleResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as GetProfileLifecycleResponse))
+          as GetProfileLifecycleResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetProfileLifecycleResponse create() =>
+      GetProfileLifecycleResponse._();
+  GetProfileLifecycleResponse createEmptyInstance() => create();
+  static $pb.PbList<GetProfileLifecycleResponse> createRepeated() =>
+      $pb.PbList<GetProfileLifecycleResponse>();
+  @$core.pragma('dart2js:noInline')
+  static GetProfileLifecycleResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetProfileLifecycleResponse>(create);
+  static GetProfileLifecycleResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get configurationRevision => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set configurationRevision($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasConfigurationRevision() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearConfigurationRevision() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $pb.PbList<ProfileRevisionSummary> get revisions => $_getList(2);
+
+  @$pb.TagNumber(4)
+  ProfileSubscriptionMetadata get subscription => $_getN(3);
+  @$pb.TagNumber(4)
+  set subscription(ProfileSubscriptionMetadata v) {
+    $_setField(4, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasSubscription() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSubscription() => $_clearField(4);
+  @$pb.TagNumber(4)
+  ProfileSubscriptionMetadata ensureSubscription() => $_ensure(3);
+
+  @$pb.TagNumber(5)
+  $core.String get repairStateRevision => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set repairStateRevision($core.String v) {
+    $_setString(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasRepairStateRevision() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearRepairStateRevision() => $_clearField(5);
+}
+
+class GetProfileRevisionRequest extends $pb.GeneratedMessage {
+  factory GetProfileRevisionRequest({
+    $core.String? profileId,
+    $core.String? revisionId,
+    $core.String? expectedConfigurationRevision,
+    $fixnum.Int64? offsetBytes,
+    $core.int? maxChunkBytes,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (revisionId != null) {
+      $result.revisionId = revisionId;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    if (offsetBytes != null) {
+      $result.offsetBytes = offsetBytes;
+    }
+    if (maxChunkBytes != null) {
+      $result.maxChunkBytes = maxChunkBytes;
+    }
+    return $result;
+  }
+  GetProfileRevisionRequest._() : super();
+  factory GetProfileRevisionRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetProfileRevisionRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetProfileRevisionRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'revisionId')
+    ..aOS(3, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..a<$fixnum.Int64>(
+        4, _omitFieldNames ? '' : 'offsetBytes', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$core.int>(
+        5, _omitFieldNames ? '' : 'maxChunkBytes', $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetProfileRevisionRequest clone() =>
+      GetProfileRevisionRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetProfileRevisionRequest copyWith(
+          void Function(GetProfileRevisionRequest) updates) =>
+      super.copyWith((message) => updates(message as GetProfileRevisionRequest))
+          as GetProfileRevisionRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetProfileRevisionRequest create() => GetProfileRevisionRequest._();
+  GetProfileRevisionRequest createEmptyInstance() => create();
+  static $pb.PbList<GetProfileRevisionRequest> createRepeated() =>
+      $pb.PbList<GetProfileRevisionRequest>();
+  @$core.pragma('dart2js:noInline')
+  static GetProfileRevisionRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetProfileRevisionRequest>(create);
+  static GetProfileRevisionRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  /// Empty selects current configuration. Otherwise selects a retained ID.
+  @$pb.TagNumber(2)
+  $core.String get revisionId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set revisionId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasRevisionId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearRevisionId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get expectedConfigurationRevision => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasExpectedConfigurationRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearExpectedConfigurationRevision() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get offsetBytes => $_getI64(3);
+  @$pb.TagNumber(4)
+  set offsetBytes($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasOffsetBytes() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearOffsetBytes() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get maxChunkBytes => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set maxChunkBytes($core.int v) {
+    $_setUnsignedInt32(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasMaxChunkBytes() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearMaxChunkBytes() => $_clearField(5);
+}
+
+class GetProfileRevisionResponse extends $pb.GeneratedMessage {
+  factory GetProfileRevisionResponse({
+    ProfileContentDescriptor? backupDescriptor,
+    $fixnum.Int64? offsetBytes,
+    $core.List<$core.int>? chunk,
+    $core.bool? complete,
+  }) {
+    final $result = create();
+    if (backupDescriptor != null) {
+      $result.backupDescriptor = backupDescriptor;
+    }
+    if (offsetBytes != null) {
+      $result.offsetBytes = offsetBytes;
+    }
+    if (chunk != null) {
+      $result.chunk = chunk;
+    }
+    if (complete != null) {
+      $result.complete = complete;
+    }
+    return $result;
+  }
+  GetProfileRevisionResponse._() : super();
+  factory GetProfileRevisionResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetProfileRevisionResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetProfileRevisionResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<ProfileContentDescriptor>(
+        1, _omitFieldNames ? '' : 'backupDescriptor',
+        subBuilder: ProfileContentDescriptor.create)
+    ..a<$fixnum.Int64>(
+        2, _omitFieldNames ? '' : 'offsetBytes', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'chunk', $pb.PbFieldType.OY)
+    ..aOB(4, _omitFieldNames ? '' : 'complete')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetProfileRevisionResponse clone() =>
+      GetProfileRevisionResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetProfileRevisionResponse copyWith(
+          void Function(GetProfileRevisionResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as GetProfileRevisionResponse))
+          as GetProfileRevisionResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetProfileRevisionResponse create() => GetProfileRevisionResponse._();
+  GetProfileRevisionResponse createEmptyInstance() => create();
+  static $pb.PbList<GetProfileRevisionResponse> createRepeated() =>
+      $pb.PbList<GetProfileRevisionResponse>();
+  @$core.pragma('dart2js:noInline')
+  static GetProfileRevisionResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetProfileRevisionResponse>(create);
+  static GetProfileRevisionResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  ProfileContentDescriptor get backupDescriptor => $_getN(0);
+  @$pb.TagNumber(1)
+  set backupDescriptor(ProfileContentDescriptor v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasBackupDescriptor() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearBackupDescriptor() => $_clearField(1);
+  @$pb.TagNumber(1)
+  ProfileContentDescriptor ensureBackupDescriptor() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $fixnum.Int64 get offsetBytes => $_getI64(1);
+  @$pb.TagNumber(2)
+  set offsetBytes($fixnum.Int64 v) {
+    $_setInt64(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasOffsetBytes() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearOffsetBytes() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get chunk => $_getN(2);
+  @$pb.TagNumber(3)
+  set chunk($core.List<$core.int> v) {
+    $_setBytes(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasChunk() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearChunk() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.bool get complete => $_getBF(3);
+  @$pb.TagNumber(4)
+  set complete($core.bool v) {
+    $_setBool(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasComplete() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearComplete() => $_clearField(4);
+}
+
+/// YAML updates retain user policy/overlays/scope. Backup and revision restores
+/// restore their captured desired configuration. Bodies use the OP125 lease;
+/// YAML remains <=1 MiB even though backup transport allows <=4 MiB.
+class ProfileUpdateCommand extends $pb.GeneratedMessage {
+  factory ProfileUpdateCommand({
+    $core.String? profileId,
+    $core.String? expectedConfigurationRevision,
+    ProfileUpdateKind? kind,
+    $core.String? sourceName,
+    ProfileContentDescriptor? contentDescriptor,
+    $core.String? revisionId,
+    $core.String? subscriptionUrlSha256,
+    $core.String? expectedRepairStateRevision,
+    $core.String? newSubscriptionUrl,
+    $core.bool? newSubscriptionTrustedLanHttps,
+    $core.String? expectedSubscriptionSourceId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    if (kind != null) {
+      $result.kind = kind;
+    }
+    if (sourceName != null) {
+      $result.sourceName = sourceName;
+    }
+    if (contentDescriptor != null) {
+      $result.contentDescriptor = contentDescriptor;
+    }
+    if (revisionId != null) {
+      $result.revisionId = revisionId;
+    }
+    if (subscriptionUrlSha256 != null) {
+      $result.subscriptionUrlSha256 = subscriptionUrlSha256;
+    }
+    if (expectedRepairStateRevision != null) {
+      $result.expectedRepairStateRevision = expectedRepairStateRevision;
+    }
+    if (newSubscriptionUrl != null) {
+      $result.newSubscriptionUrl = newSubscriptionUrl;
+    }
+    if (newSubscriptionTrustedLanHttps != null) {
+      $result.newSubscriptionTrustedLanHttps = newSubscriptionTrustedLanHttps;
+    }
+    if (expectedSubscriptionSourceId != null) {
+      $result.expectedSubscriptionSourceId = expectedSubscriptionSourceId;
+    }
+    return $result;
+  }
+  ProfileUpdateCommand._() : super();
+  factory ProfileUpdateCommand.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileUpdateCommand.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileUpdateCommand',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..e<ProfileUpdateKind>(3, _omitFieldNames ? '' : 'kind', $pb.PbFieldType.OE,
+        defaultOrMaker: ProfileUpdateKind.PROFILE_UPDATE_KIND_UNSPECIFIED,
+        valueOf: ProfileUpdateKind.valueOf,
+        enumValues: ProfileUpdateKind.values)
+    ..aOS(4, _omitFieldNames ? '' : 'sourceName')
+    ..aOM<ProfileContentDescriptor>(
+        5, _omitFieldNames ? '' : 'contentDescriptor',
+        subBuilder: ProfileContentDescriptor.create)
+    ..aOS(6, _omitFieldNames ? '' : 'revisionId')
+    ..aOS(7, _omitFieldNames ? '' : 'subscriptionUrlSha256')
+    ..aOS(8, _omitFieldNames ? '' : 'expectedRepairStateRevision')
+    ..aOS(9, _omitFieldNames ? '' : 'newSubscriptionUrl')
+    ..aOB(10, _omitFieldNames ? '' : 'newSubscriptionTrustedLanHttps')
+    ..aOS(11, _omitFieldNames ? '' : 'expectedSubscriptionSourceId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileUpdateCommand clone() =>
+      ProfileUpdateCommand()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileUpdateCommand copyWith(void Function(ProfileUpdateCommand) updates) =>
+      super.copyWith((message) => updates(message as ProfileUpdateCommand))
+          as ProfileUpdateCommand;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileUpdateCommand create() => ProfileUpdateCommand._();
+  ProfileUpdateCommand createEmptyInstance() => create();
+  static $pb.PbList<ProfileUpdateCommand> createRepeated() =>
+      $pb.PbList<ProfileUpdateCommand>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileUpdateCommand getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ProfileUpdateCommand>(create);
+  static ProfileUpdateCommand? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedConfigurationRevision => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedConfigurationRevision() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedConfigurationRevision() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  ProfileUpdateKind get kind => $_getN(2);
+  @$pb.TagNumber(3)
+  set kind(ProfileUpdateKind v) {
+    $_setField(3, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasKind() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearKind() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get sourceName => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set sourceName($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasSourceName() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSourceName() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  ProfileContentDescriptor get contentDescriptor => $_getN(4);
+  @$pb.TagNumber(5)
+  set contentDescriptor(ProfileContentDescriptor v) {
+    $_setField(5, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasContentDescriptor() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearContentDescriptor() => $_clearField(5);
+  @$pb.TagNumber(5)
+  ProfileContentDescriptor ensureContentDescriptor() => $_ensure(4);
+
+  @$pb.TagNumber(6)
+  $core.String get revisionId => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set revisionId($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasRevisionId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRevisionId() => $_clearField(6);
+
+  /// Present only for a manually downloaded subscription update. Core compares
+  /// it with the current URL hash; downloads themselves do not mutate state.
+  @$pb.TagNumber(7)
+  $core.String get subscriptionUrlSha256 => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set subscriptionUrlSha256($core.String v) {
+    $_setString(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasSubscriptionUrlSha256() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearSubscriptionUrlSha256() => $_clearField(7);
+
+  /// Restore reviews cover saved repair and restored-input changes separately
+  /// from YAML configuration. Empty for YAML updates and new-profile restore.
+  @$pb.TagNumber(8)
+  $core.String get expectedRepairStateRevision => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set expectedRepairStateRevision($core.String v) {
+    $_setString(7, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasExpectedRepairStateRevision() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearExpectedRepairStateRevision() => $_clearField(8);
+
+  /// First-time subscription import only: no profile_id or prior revision.
+  /// Saved atomically with the reviewed YAML; the URL hash above must match.
+  /// Private source metadata, never part of a portable backup or display label.
+  @$pb.TagNumber(9)
+  $core.String get newSubscriptionUrl => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set newSubscriptionUrl($core.String v) {
+    $_setString(8, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasNewSubscriptionUrl() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearNewSubscriptionUrl() => $_clearField(9);
+
+  /// Explicit opt-in for the new URL only. Saved sources carry this in metadata.
+  @$pb.TagNumber(10)
+  $core.bool get newSubscriptionTrustedLanHttps => $_getBF(9);
+  @$pb.TagNumber(10)
+  set newSubscriptionTrustedLanHttps($core.bool v) {
+    $_setBool(9, v);
+  }
+
+  @$pb.TagNumber(10)
+  $core.bool hasNewSubscriptionTrustedLanHttps() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearNewSubscriptionTrustedLanHttps() => $_clearField(10);
+
+  /// Saved source owner for a subscription preview or apply. An empty value
+  /// is accepted for pre-existing public-source commands.
+  @$pb.TagNumber(11)
+  $core.String get expectedSubscriptionSourceId => $_getSZ(10);
+  @$pb.TagNumber(11)
+  set expectedSubscriptionSourceId($core.String v) {
+    $_setString(10, v);
+  }
+
+  @$pb.TagNumber(11)
+  $core.bool hasExpectedSubscriptionSourceId() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearExpectedSubscriptionSourceId() => $_clearField(11);
+}
+
+class PreviewProfileUpdateRequest extends $pb.GeneratedMessage {
+  factory PreviewProfileUpdateRequest({
+    ProfileUpdateCommand? command,
+  }) {
+    final $result = create();
+    if (command != null) {
+      $result.command = command;
+    }
+    return $result;
+  }
+  PreviewProfileUpdateRequest._() : super();
+  factory PreviewProfileUpdateRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory PreviewProfileUpdateRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PreviewProfileUpdateRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<ProfileUpdateCommand>(1, _omitFieldNames ? '' : 'command',
+        subBuilder: ProfileUpdateCommand.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  PreviewProfileUpdateRequest clone() =>
+      PreviewProfileUpdateRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  PreviewProfileUpdateRequest copyWith(
+          void Function(PreviewProfileUpdateRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as PreviewProfileUpdateRequest))
+          as PreviewProfileUpdateRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static PreviewProfileUpdateRequest create() =>
+      PreviewProfileUpdateRequest._();
+  PreviewProfileUpdateRequest createEmptyInstance() => create();
+  static $pb.PbList<PreviewProfileUpdateRequest> createRepeated() =>
+      $pb.PbList<PreviewProfileUpdateRequest>();
+  @$core.pragma('dart2js:noInline')
+  static PreviewProfileUpdateRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<PreviewProfileUpdateRequest>(create);
+  static PreviewProfileUpdateRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  ProfileUpdateCommand get command => $_getN(0);
+  @$pb.TagNumber(1)
+  set command(ProfileUpdateCommand v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasCommand() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearCommand() => $_clearField(1);
+  @$pb.TagNumber(1)
+  ProfileUpdateCommand ensureCommand() => $_ensure(0);
+}
+
+class PreviewProfileUpdateResponse extends $pb.GeneratedMessage {
+  factory PreviewProfileUpdateResponse({
+    Profile? profile,
+    $core.String? expectedConfigurationRevision,
+    $core.bool? preservesUserConfiguration,
+    $core.int? restoredRuleCount,
+    $core.Iterable<$core.String>? warnings,
+    $core.String? expectedRepairStateRevision,
+    $core.int? restoredRepairInputCount,
+    ProfileUpdateSettingsSummary? currentSettings,
+    ProfileUpdateSettingsSummary? candidateSettings,
+    $core.bool? overlayRulesChanged,
+    $core.bool? appScopeSelectionChanged,
+  }) {
+    final $result = create();
+    if (profile != null) {
+      $result.profile = profile;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    if (preservesUserConfiguration != null) {
+      $result.preservesUserConfiguration = preservesUserConfiguration;
+    }
+    if (restoredRuleCount != null) {
+      $result.restoredRuleCount = restoredRuleCount;
+    }
+    if (warnings != null) {
+      $result.warnings.addAll(warnings);
+    }
+    if (expectedRepairStateRevision != null) {
+      $result.expectedRepairStateRevision = expectedRepairStateRevision;
+    }
+    if (restoredRepairInputCount != null) {
+      $result.restoredRepairInputCount = restoredRepairInputCount;
+    }
+    if (currentSettings != null) {
+      $result.currentSettings = currentSettings;
+    }
+    if (candidateSettings != null) {
+      $result.candidateSettings = candidateSettings;
+    }
+    if (overlayRulesChanged != null) {
+      $result.overlayRulesChanged = overlayRulesChanged;
+    }
+    if (appScopeSelectionChanged != null) {
+      $result.appScopeSelectionChanged = appScopeSelectionChanged;
+    }
+    return $result;
+  }
+  PreviewProfileUpdateResponse._() : super();
+  factory PreviewProfileUpdateResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory PreviewProfileUpdateResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PreviewProfileUpdateResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<Profile>(1, _omitFieldNames ? '' : 'profile',
+        subBuilder: Profile.create)
+    ..aOS(2, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..aOB(3, _omitFieldNames ? '' : 'preservesUserConfiguration')
+    ..a<$core.int>(
+        4, _omitFieldNames ? '' : 'restoredRuleCount', $pb.PbFieldType.OU3)
+    ..pPS(5, _omitFieldNames ? '' : 'warnings')
+    ..aOS(6, _omitFieldNames ? '' : 'expectedRepairStateRevision')
+    ..a<$core.int>(7, _omitFieldNames ? '' : 'restoredRepairInputCount',
+        $pb.PbFieldType.OU3)
+    ..aOM<ProfileUpdateSettingsSummary>(
+        8, _omitFieldNames ? '' : 'currentSettings',
+        subBuilder: ProfileUpdateSettingsSummary.create)
+    ..aOM<ProfileUpdateSettingsSummary>(
+        9, _omitFieldNames ? '' : 'candidateSettings',
+        subBuilder: ProfileUpdateSettingsSummary.create)
+    ..aOB(10, _omitFieldNames ? '' : 'overlayRulesChanged')
+    ..aOB(11, _omitFieldNames ? '' : 'appScopeSelectionChanged')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  PreviewProfileUpdateResponse clone() =>
+      PreviewProfileUpdateResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  PreviewProfileUpdateResponse copyWith(
+          void Function(PreviewProfileUpdateResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as PreviewProfileUpdateResponse))
+          as PreviewProfileUpdateResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static PreviewProfileUpdateResponse create() =>
+      PreviewProfileUpdateResponse._();
+  PreviewProfileUpdateResponse createEmptyInstance() => create();
+  static $pb.PbList<PreviewProfileUpdateResponse> createRepeated() =>
+      $pb.PbList<PreviewProfileUpdateResponse>();
+  @$core.pragma('dart2js:noInline')
+  static PreviewProfileUpdateResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<PreviewProfileUpdateResponse>(create);
+  static PreviewProfileUpdateResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  Profile get profile => $_getN(0);
+  @$pb.TagNumber(1)
+  set profile(Profile v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfile() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfile() => $_clearField(1);
+  @$pb.TagNumber(1)
+  Profile ensureProfile() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedConfigurationRevision => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedConfigurationRevision() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedConfigurationRevision() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get preservesUserConfiguration => $_getBF(2);
+  @$pb.TagNumber(3)
+  set preservesUserConfiguration($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasPreservesUserConfiguration() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearPreservesUserConfiguration() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.int get restoredRuleCount => $_getIZ(3);
+  @$pb.TagNumber(4)
+  set restoredRuleCount($core.int v) {
+    $_setUnsignedInt32(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasRestoredRuleCount() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearRestoredRuleCount() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $pb.PbList<$core.String> get warnings => $_getList(4);
+
+  @$pb.TagNumber(6)
+  $core.String get expectedRepairStateRevision => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set expectedRepairStateRevision($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasExpectedRepairStateRevision() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearExpectedRepairStateRevision() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.int get restoredRepairInputCount => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set restoredRepairInputCount($core.int v) {
+    $_setUnsignedInt32(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasRestoredRepairInputCount() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearRestoredRepairInputCount() => $_clearField(7);
+
+  /// Produced from the same locked current state and validated candidate.
+  /// Current is absent only when creating a profile; candidate is always set.
+  @$pb.TagNumber(8)
+  ProfileUpdateSettingsSummary get currentSettings => $_getN(7);
+  @$pb.TagNumber(8)
+  set currentSettings(ProfileUpdateSettingsSummary v) {
+    $_setField(8, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasCurrentSettings() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearCurrentSettings() => $_clearField(8);
+  @$pb.TagNumber(8)
+  ProfileUpdateSettingsSummary ensureCurrentSettings() => $_ensure(7);
+
+  @$pb.TagNumber(9)
+  ProfileUpdateSettingsSummary get candidateSettings => $_getN(8);
+  @$pb.TagNumber(9)
+  set candidateSettings(ProfileUpdateSettingsSummary v) {
+    $_setField(9, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasCandidateSettings() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearCandidateSettings() => $_clearField(9);
+  @$pb.TagNumber(9)
+  ProfileUpdateSettingsSummary ensureCandidateSettings() => $_ensure(8);
+
+  /// Explicit false differs from an older producer that omitted this review.
+  /// Creation has no prior settings and reports both flags as present false.
+  @$pb.TagNumber(10)
+  $core.bool get overlayRulesChanged => $_getBF(9);
+  @$pb.TagNumber(10)
+  set overlayRulesChanged($core.bool v) {
+    $_setBool(9, v);
+  }
+
+  @$pb.TagNumber(10)
+  $core.bool hasOverlayRulesChanged() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearOverlayRulesChanged() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $core.bool get appScopeSelectionChanged => $_getBF(10);
+  @$pb.TagNumber(11)
+  set appScopeSelectionChanged($core.bool v) {
+    $_setBool(10, v);
+  }
+
+  @$pb.TagNumber(11)
+  $core.bool hasAppScopeSelectionChanged() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearAppScopeSelectionChanged() => $_clearField(11);
+}
+
+/// Settings review only: no YAML, overlay matches, or application package list.
+/// The policy bundle preserves custom parameters, compatibility and optional
+/// dynamic-rules presence. Counts alone do not determine the changed flags.
+class ProfileUpdateSettingsSummary extends $pb.GeneratedMessage {
+  factory ProfileUpdateSettingsSummary({
+    RoutingPolicyBundle? routingPolicy,
+    $core.int? overlayRuleCount,
+    AppVpnScopeMode? appScopeMode,
+    $core.int? appScopePackageCount,
+  }) {
+    final $result = create();
+    if (routingPolicy != null) {
+      $result.routingPolicy = routingPolicy;
+    }
+    if (overlayRuleCount != null) {
+      $result.overlayRuleCount = overlayRuleCount;
+    }
+    if (appScopeMode != null) {
+      $result.appScopeMode = appScopeMode;
+    }
+    if (appScopePackageCount != null) {
+      $result.appScopePackageCount = appScopePackageCount;
+    }
+    return $result;
+  }
+  ProfileUpdateSettingsSummary._() : super();
+  factory ProfileUpdateSettingsSummary.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileUpdateSettingsSummary.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileUpdateSettingsSummary',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<RoutingPolicyBundle>(1, _omitFieldNames ? '' : 'routingPolicy',
+        subBuilder: RoutingPolicyBundle.create)
+    ..a<$core.int>(
+        2, _omitFieldNames ? '' : 'overlayRuleCount', $pb.PbFieldType.OU3)
+    ..e<AppVpnScopeMode>(
+        3, _omitFieldNames ? '' : 'appScopeMode', $pb.PbFieldType.OE,
+        defaultOrMaker: AppVpnScopeMode.APP_VPN_SCOPE_MODE_UNSPECIFIED,
+        valueOf: AppVpnScopeMode.valueOf,
+        enumValues: AppVpnScopeMode.values)
+    ..a<$core.int>(
+        4, _omitFieldNames ? '' : 'appScopePackageCount', $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileUpdateSettingsSummary clone() =>
+      ProfileUpdateSettingsSummary()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileUpdateSettingsSummary copyWith(
+          void Function(ProfileUpdateSettingsSummary) updates) =>
+      super.copyWith(
+              (message) => updates(message as ProfileUpdateSettingsSummary))
+          as ProfileUpdateSettingsSummary;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileUpdateSettingsSummary create() =>
+      ProfileUpdateSettingsSummary._();
+  ProfileUpdateSettingsSummary createEmptyInstance() => create();
+  static $pb.PbList<ProfileUpdateSettingsSummary> createRepeated() =>
+      $pb.PbList<ProfileUpdateSettingsSummary>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileUpdateSettingsSummary getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ProfileUpdateSettingsSummary>(create);
+  static ProfileUpdateSettingsSummary? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  RoutingPolicyBundle get routingPolicy => $_getN(0);
+  @$pb.TagNumber(1)
+  set routingPolicy(RoutingPolicyBundle v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasRoutingPolicy() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearRoutingPolicy() => $_clearField(1);
+  @$pb.TagNumber(1)
+  RoutingPolicyBundle ensureRoutingPolicy() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.int get overlayRuleCount => $_getIZ(1);
+  @$pb.TagNumber(2)
+  set overlayRuleCount($core.int v) {
+    $_setUnsignedInt32(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasOverlayRuleCount() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearOverlayRuleCount() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  AppVpnScopeMode get appScopeMode => $_getN(2);
+  @$pb.TagNumber(3)
+  set appScopeMode(AppVpnScopeMode v) {
+    $_setField(3, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasAppScopeMode() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearAppScopeMode() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.int get appScopePackageCount => $_getIZ(3);
+  @$pb.TagNumber(4)
+  set appScopePackageCount($core.int v) {
+    $_setUnsignedInt32(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasAppScopePackageCount() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearAppScopePackageCount() => $_clearField(4);
+}
+
+class ApplyProfileUpdateRequest extends $pb.GeneratedMessage {
+  factory ApplyProfileUpdateRequest({
+    ProfileUpdateCommand? command,
+  }) {
+    final $result = create();
+    if (command != null) {
+      $result.command = command;
+    }
+    return $result;
+  }
+  ApplyProfileUpdateRequest._() : super();
+  factory ApplyProfileUpdateRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ApplyProfileUpdateRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ApplyProfileUpdateRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<ProfileUpdateCommand>(1, _omitFieldNames ? '' : 'command',
+        subBuilder: ProfileUpdateCommand.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ApplyProfileUpdateRequest clone() =>
+      ApplyProfileUpdateRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ApplyProfileUpdateRequest copyWith(
+          void Function(ApplyProfileUpdateRequest) updates) =>
+      super.copyWith((message) => updates(message as ApplyProfileUpdateRequest))
+          as ApplyProfileUpdateRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ApplyProfileUpdateRequest create() => ApplyProfileUpdateRequest._();
+  ApplyProfileUpdateRequest createEmptyInstance() => create();
+  static $pb.PbList<ApplyProfileUpdateRequest> createRepeated() =>
+      $pb.PbList<ApplyProfileUpdateRequest>();
+  @$core.pragma('dart2js:noInline')
+  static ApplyProfileUpdateRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ApplyProfileUpdateRequest>(create);
+  static ApplyProfileUpdateRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  ProfileUpdateCommand get command => $_getN(0);
+  @$pb.TagNumber(1)
+  set command(ProfileUpdateCommand v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasCommand() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearCommand() => $_clearField(1);
+  @$pb.TagNumber(1)
+  ProfileUpdateCommand ensureCommand() => $_ensure(0);
+}
+
+class UpdateProfileSubscriptionRequest extends $pb.GeneratedMessage {
+  factory UpdateProfileSubscriptionRequest({
+    $core.String? profileId,
+    $core.String? expectedConfigurationRevision,
+    $core.String? url,
+    $core.bool? trustedLanHttps,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    if (url != null) {
+      $result.url = url;
+    }
+    if (trustedLanHttps != null) {
+      $result.trustedLanHttps = trustedLanHttps;
+    }
+    return $result;
+  }
+  UpdateProfileSubscriptionRequest._() : super();
+  factory UpdateProfileSubscriptionRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory UpdateProfileSubscriptionRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateProfileSubscriptionRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..aOS(3, _omitFieldNames ? '' : 'url')
+    ..aOB(4, _omitFieldNames ? '' : 'trustedLanHttps')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  UpdateProfileSubscriptionRequest clone() =>
+      UpdateProfileSubscriptionRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  UpdateProfileSubscriptionRequest copyWith(
+          void Function(UpdateProfileSubscriptionRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as UpdateProfileSubscriptionRequest))
+          as UpdateProfileSubscriptionRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static UpdateProfileSubscriptionRequest create() =>
+      UpdateProfileSubscriptionRequest._();
+  UpdateProfileSubscriptionRequest createEmptyInstance() => create();
+  static $pb.PbList<UpdateProfileSubscriptionRequest> createRepeated() =>
+      $pb.PbList<UpdateProfileSubscriptionRequest>();
+  @$core.pragma('dart2js:noInline')
+  static UpdateProfileSubscriptionRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateProfileSubscriptionRequest>(
+          create);
+  static UpdateProfileSubscriptionRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedConfigurationRevision => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedConfigurationRevision() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedConfigurationRevision() => $_clearField(2);
+
+  /// Explicit empty value removes the subscription. Absence is invalid.
+  @$pb.TagNumber(3)
+  $core.String get url => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set url($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasUrl() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearUrl() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.bool get trustedLanHttps => $_getBF(3);
+  @$pb.TagNumber(4)
+  set trustedLanHttps($core.bool v) {
+    $_setBool(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasTrustedLanHttps() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearTrustedLanHttps() => $_clearField(4);
+}
+
+class AppVpnScope extends $pb.GeneratedMessage {
+  factory AppVpnScope({
+    AppVpnScopeMode? mode,
+    $core.Iterable<$core.String>? packageNames,
+  }) {
+    final $result = create();
+    if (mode != null) {
+      $result.mode = mode;
+    }
+    if (packageNames != null) {
+      $result.packageNames.addAll(packageNames);
+    }
+    return $result;
+  }
+  AppVpnScope._() : super();
+  factory AppVpnScope.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory AppVpnScope.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'AppVpnScope',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..e<AppVpnScopeMode>(1, _omitFieldNames ? '' : 'mode', $pb.PbFieldType.OE,
+        defaultOrMaker: AppVpnScopeMode.APP_VPN_SCOPE_MODE_UNSPECIFIED,
+        valueOf: AppVpnScopeMode.valueOf,
+        enumValues: AppVpnScopeMode.values)
+    ..pPS(2, _omitFieldNames ? '' : 'packageNames')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  AppVpnScope clone() => AppVpnScope()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  AppVpnScope copyWith(void Function(AppVpnScope) updates) =>
+      super.copyWith((message) => updates(message as AppVpnScope))
+          as AppVpnScope;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static AppVpnScope create() => AppVpnScope._();
+  AppVpnScope createEmptyInstance() => create();
+  static $pb.PbList<AppVpnScope> createRepeated() => $pb.PbList<AppVpnScope>();
+  @$core.pragma('dart2js:noInline')
+  static AppVpnScope getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<AppVpnScope>(create);
+  static AppVpnScope? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  AppVpnScopeMode get mode => $_getN(0);
+  @$pb.TagNumber(1)
+  set mode(AppVpnScopeMode v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasMode() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearMode() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $pb.PbList<$core.String> get packageNames => $_getList(1);
+}
+
+class GetAppVpnScopeRequest extends $pb.GeneratedMessage {
+  factory GetAppVpnScopeRequest({
+    $core.String? profileId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    return $result;
+  }
+  GetAppVpnScopeRequest._() : super();
+  factory GetAppVpnScopeRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetAppVpnScopeRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetAppVpnScopeRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetAppVpnScopeRequest clone() =>
+      GetAppVpnScopeRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetAppVpnScopeRequest copyWith(
+          void Function(GetAppVpnScopeRequest) updates) =>
+      super.copyWith((message) => updates(message as GetAppVpnScopeRequest))
+          as GetAppVpnScopeRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetAppVpnScopeRequest create() => GetAppVpnScopeRequest._();
+  GetAppVpnScopeRequest createEmptyInstance() => create();
+  static $pb.PbList<GetAppVpnScopeRequest> createRepeated() =>
+      $pb.PbList<GetAppVpnScopeRequest>();
+  @$core.pragma('dart2js:noInline')
+  static GetAppVpnScopeRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetAppVpnScopeRequest>(create);
+  static GetAppVpnScopeRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+}
+
+class GetAppVpnScopeResponse extends $pb.GeneratedMessage {
+  factory GetAppVpnScopeResponse({
+    $core.String? profileId,
+    AppVpnScope? scope,
+    $core.String? configurationRevision,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (scope != null) {
+      $result.scope = scope;
+    }
+    if (configurationRevision != null) {
+      $result.configurationRevision = configurationRevision;
+    }
+    return $result;
+  }
+  GetAppVpnScopeResponse._() : super();
+  factory GetAppVpnScopeResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory GetAppVpnScopeResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GetAppVpnScopeResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOM<AppVpnScope>(2, _omitFieldNames ? '' : 'scope',
+        subBuilder: AppVpnScope.create)
+    ..aOS(3, _omitFieldNames ? '' : 'configurationRevision')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  GetAppVpnScopeResponse clone() =>
+      GetAppVpnScopeResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  GetAppVpnScopeResponse copyWith(
+          void Function(GetAppVpnScopeResponse) updates) =>
+      super.copyWith((message) => updates(message as GetAppVpnScopeResponse))
+          as GetAppVpnScopeResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetAppVpnScopeResponse create() => GetAppVpnScopeResponse._();
+  GetAppVpnScopeResponse createEmptyInstance() => create();
+  static $pb.PbList<GetAppVpnScopeResponse> createRepeated() =>
+      $pb.PbList<GetAppVpnScopeResponse>();
+  @$core.pragma('dart2js:noInline')
+  static GetAppVpnScopeResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<GetAppVpnScopeResponse>(create);
+  static GetAppVpnScopeResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  AppVpnScope get scope => $_getN(1);
+  @$pb.TagNumber(2)
+  set scope(AppVpnScope v) {
+    $_setField(2, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasScope() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearScope() => $_clearField(2);
+  @$pb.TagNumber(2)
+  AppVpnScope ensureScope() => $_ensure(1);
+
+  @$pb.TagNumber(3)
+  $core.String get configurationRevision => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set configurationRevision($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasConfigurationRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearConfigurationRevision() => $_clearField(3);
+}
+
+class UpdateAppVpnScopeRequest extends $pb.GeneratedMessage {
+  factory UpdateAppVpnScopeRequest({
+    $core.String? profileId,
+    AppVpnScope? scope,
+    $core.String? expectedConfigurationRevision,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (scope != null) {
+      $result.scope = scope;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    return $result;
+  }
+  UpdateAppVpnScopeRequest._() : super();
+  factory UpdateAppVpnScopeRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory UpdateAppVpnScopeRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateAppVpnScopeRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOM<AppVpnScope>(2, _omitFieldNames ? '' : 'scope',
+        subBuilder: AppVpnScope.create)
+    ..aOS(3, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  UpdateAppVpnScopeRequest clone() =>
+      UpdateAppVpnScopeRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  UpdateAppVpnScopeRequest copyWith(
+          void Function(UpdateAppVpnScopeRequest) updates) =>
+      super.copyWith((message) => updates(message as UpdateAppVpnScopeRequest))
+          as UpdateAppVpnScopeRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static UpdateAppVpnScopeRequest create() => UpdateAppVpnScopeRequest._();
+  UpdateAppVpnScopeRequest createEmptyInstance() => create();
+  static $pb.PbList<UpdateAppVpnScopeRequest> createRepeated() =>
+      $pb.PbList<UpdateAppVpnScopeRequest>();
+  @$core.pragma('dart2js:noInline')
+  static UpdateAppVpnScopeRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateAppVpnScopeRequest>(create);
+  static UpdateAppVpnScopeRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  AppVpnScope get scope => $_getN(1);
+  @$pb.TagNumber(2)
+  set scope(AppVpnScope v) {
+    $_setField(2, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasScope() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearScope() => $_clearField(2);
+  @$pb.TagNumber(2)
+  AppVpnScope ensureScope() => $_ensure(1);
+
+  @$pb.TagNumber(3)
+  $core.String get expectedConfigurationRevision => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasExpectedConfigurationRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearExpectedConfigurationRevision() => $_clearField(3);
+}
+
+class ListInstalledAppsRequest extends $pb.GeneratedMessage {
+  factory ListInstalledAppsRequest() => create();
+  ListInstalledAppsRequest._() : super();
+  factory ListInstalledAppsRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ListInstalledAppsRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ListInstalledAppsRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ListInstalledAppsRequest clone() =>
+      ListInstalledAppsRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ListInstalledAppsRequest copyWith(
+          void Function(ListInstalledAppsRequest) updates) =>
+      super.copyWith((message) => updates(message as ListInstalledAppsRequest))
+          as ListInstalledAppsRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ListInstalledAppsRequest create() => ListInstalledAppsRequest._();
+  ListInstalledAppsRequest createEmptyInstance() => create();
+  static $pb.PbList<ListInstalledAppsRequest> createRepeated() =>
+      $pb.PbList<ListInstalledAppsRequest>();
+  @$core.pragma('dart2js:noInline')
+  static ListInstalledAppsRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ListInstalledAppsRequest>(create);
+  static ListInstalledAppsRequest? _defaultInstance;
+}
+
+class InstalledApp extends $pb.GeneratedMessage {
+  factory InstalledApp({
+    $core.String? packageName,
+    $core.String? label,
+  }) {
+    final $result = create();
+    if (packageName != null) {
+      $result.packageName = packageName;
+    }
+    if (label != null) {
+      $result.label = label;
+    }
+    return $result;
+  }
+  InstalledApp._() : super();
+  factory InstalledApp.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory InstalledApp.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'InstalledApp',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'packageName')
+    ..aOS(2, _omitFieldNames ? '' : 'label')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  InstalledApp clone() => InstalledApp()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  InstalledApp copyWith(void Function(InstalledApp) updates) =>
+      super.copyWith((message) => updates(message as InstalledApp))
+          as InstalledApp;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static InstalledApp create() => InstalledApp._();
+  InstalledApp createEmptyInstance() => create();
+  static $pb.PbList<InstalledApp> createRepeated() =>
+      $pb.PbList<InstalledApp>();
+  @$core.pragma('dart2js:noInline')
+  static InstalledApp getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<InstalledApp>(create);
+  static InstalledApp? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get packageName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set packageName($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasPackageName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPackageName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get label => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set label($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasLabel() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearLabel() => $_clearField(2);
+}
+
+class ListInstalledAppsResponse extends $pb.GeneratedMessage {
+  factory ListInstalledAppsResponse({
+    $core.Iterable<InstalledApp>? apps,
+  }) {
+    final $result = create();
+    if (apps != null) {
+      $result.apps.addAll(apps);
+    }
+    return $result;
+  }
+  ListInstalledAppsResponse._() : super();
+  factory ListInstalledAppsResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ListInstalledAppsResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ListInstalledAppsResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..pc<InstalledApp>(1, _omitFieldNames ? '' : 'apps', $pb.PbFieldType.PM,
+        subBuilder: InstalledApp.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ListInstalledAppsResponse clone() =>
+      ListInstalledAppsResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ListInstalledAppsResponse copyWith(
+          void Function(ListInstalledAppsResponse) updates) =>
+      super.copyWith((message) => updates(message as ListInstalledAppsResponse))
+          as ListInstalledAppsResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ListInstalledAppsResponse create() => ListInstalledAppsResponse._();
+  ListInstalledAppsResponse createEmptyInstance() => create();
+  static $pb.PbList<ListInstalledAppsResponse> createRepeated() =>
+      $pb.PbList<ListInstalledAppsResponse>();
+  @$core.pragma('dart2js:noInline')
+  static ListInstalledAppsResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ListInstalledAppsResponse>(create);
+  static ListInstalledAppsResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $pb.PbList<InstalledApp> get apps => $_getList(0);
+}
+
+class RuleDraftKey extends $pb.GeneratedMessage {
+  factory RuleDraftKey({
+    $core.String? profileId,
+    $core.String? ruleId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (ruleId != null) {
+      $result.ruleId = ruleId;
+    }
+    return $result;
+  }
+  RuleDraftKey._() : super();
+  factory RuleDraftKey.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuleDraftKey.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuleDraftKey',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'ruleId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuleDraftKey clone() => RuleDraftKey()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuleDraftKey copyWith(void Function(RuleDraftKey) updates) =>
+      super.copyWith((message) => updates(message as RuleDraftKey))
+          as RuleDraftKey;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftKey create() => RuleDraftKey._();
+  RuleDraftKey createEmptyInstance() => create();
+  static $pb.PbList<RuleDraftKey> createRepeated() =>
+      $pb.PbList<RuleDraftKey>();
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftKey getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuleDraftKey>(create);
+  static RuleDraftKey? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get ruleId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set ruleId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasRuleId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearRuleId() => $_clearField(2);
+}
+
+class RuleDraftDocument extends $pb.GeneratedMessage {
+  factory RuleDraftDocument({
+    $core.String? profileId,
+    $core.String? ruleId,
+    $core.String? writeId,
+    $fixnum.Int64? updatedUnixMs,
+    $core.List<$core.int>? json,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (ruleId != null) {
+      $result.ruleId = ruleId;
+    }
+    if (writeId != null) {
+      $result.writeId = writeId;
+    }
+    if (updatedUnixMs != null) {
+      $result.updatedUnixMs = updatedUnixMs;
+    }
+    if (json != null) {
+      $result.json = json;
+    }
+    return $result;
+  }
+  RuleDraftDocument._() : super();
+  factory RuleDraftDocument.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuleDraftDocument.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuleDraftDocument',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'ruleId')
+    ..aOS(3, _omitFieldNames ? '' : 'writeId')
+    ..aInt64(4, _omitFieldNames ? '' : 'updatedUnixMs')
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'json', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuleDraftDocument clone() => RuleDraftDocument()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuleDraftDocument copyWith(void Function(RuleDraftDocument) updates) =>
+      super.copyWith((message) => updates(message as RuleDraftDocument))
+          as RuleDraftDocument;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftDocument create() => RuleDraftDocument._();
+  RuleDraftDocument createEmptyInstance() => create();
+  static $pb.PbList<RuleDraftDocument> createRepeated() =>
+      $pb.PbList<RuleDraftDocument>();
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftDocument getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuleDraftDocument>(create);
+  static RuleDraftDocument? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get ruleId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set ruleId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasRuleId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearRuleId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get writeId => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set writeId($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasWriteId() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearWriteId() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get updatedUnixMs => $_getI64(3);
+  @$pb.TagNumber(4)
+  set updatedUnixMs($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasUpdatedUnixMs() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearUpdatedUnixMs() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get json => $_getN(4);
+  @$pb.TagNumber(5)
+  set json($core.List<$core.int> v) {
+    $_setBytes(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasJson() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearJson() => $_clearField(5);
+}
+
+/// Bounded catalog without JSON bodies. Identity and digest bind a later exact
+/// slot read; this list never authorizes a write or a cross-profile submission.
+class RuleDraftMetadata extends $pb.GeneratedMessage {
+  factory RuleDraftMetadata({
+    $core.String? profileId,
+    $core.String? ruleId,
+    $core.String? writeId,
+    $fixnum.Int64? updatedUnixMs,
+    $core.int? contentSizeBytes,
+    $core.String? contentSha256,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (ruleId != null) {
+      $result.ruleId = ruleId;
+    }
+    if (writeId != null) {
+      $result.writeId = writeId;
+    }
+    if (updatedUnixMs != null) {
+      $result.updatedUnixMs = updatedUnixMs;
+    }
+    if (contentSizeBytes != null) {
+      $result.contentSizeBytes = contentSizeBytes;
+    }
+    if (contentSha256 != null) {
+      $result.contentSha256 = contentSha256;
+    }
+    return $result;
+  }
+  RuleDraftMetadata._() : super();
+  factory RuleDraftMetadata.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuleDraftMetadata.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuleDraftMetadata',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'ruleId')
+    ..aOS(3, _omitFieldNames ? '' : 'writeId')
+    ..aInt64(4, _omitFieldNames ? '' : 'updatedUnixMs')
+    ..a<$core.int>(
+        5, _omitFieldNames ? '' : 'contentSizeBytes', $pb.PbFieldType.OU3)
+    ..aOS(6, _omitFieldNames ? '' : 'contentSha256')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuleDraftMetadata clone() => RuleDraftMetadata()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuleDraftMetadata copyWith(void Function(RuleDraftMetadata) updates) =>
+      super.copyWith((message) => updates(message as RuleDraftMetadata))
+          as RuleDraftMetadata;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftMetadata create() => RuleDraftMetadata._();
+  RuleDraftMetadata createEmptyInstance() => create();
+  static $pb.PbList<RuleDraftMetadata> createRepeated() =>
+      $pb.PbList<RuleDraftMetadata>();
+  @$core.pragma('dart2js:noInline')
+  static RuleDraftMetadata getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuleDraftMetadata>(create);
+  static RuleDraftMetadata? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get ruleId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set ruleId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasRuleId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearRuleId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get writeId => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set writeId($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasWriteId() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearWriteId() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get updatedUnixMs => $_getI64(3);
+  @$pb.TagNumber(4)
+  set updatedUnixMs($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasUpdatedUnixMs() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearUpdatedUnixMs() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get contentSizeBytes => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set contentSizeBytes($core.int v) {
+    $_setUnsignedInt32(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasContentSizeBytes() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearContentSizeBytes() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.String get contentSha256 => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set contentSha256($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasContentSha256() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearContentSha256() => $_clearField(6);
+}
+
+class ReadRuleDraftRequest extends $pb.GeneratedMessage {
+  factory ReadRuleDraftRequest({
+    $core.String? profileId,
+    $core.String? ruleId,
+    $core.bool? allProfilesMetadata,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (ruleId != null) {
+      $result.ruleId = ruleId;
+    }
+    if (allProfilesMetadata != null) {
+      $result.allProfilesMetadata = allProfilesMetadata;
+    }
+    return $result;
+  }
+  ReadRuleDraftRequest._() : super();
+  factory ReadRuleDraftRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ReadRuleDraftRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ReadRuleDraftRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'ruleId')
+    ..aOB(3, _omitFieldNames ? '' : 'allProfilesMetadata')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ReadRuleDraftRequest clone() =>
+      ReadRuleDraftRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ReadRuleDraftRequest copyWith(void Function(ReadRuleDraftRequest) updates) =>
+      super.copyWith((message) => updates(message as ReadRuleDraftRequest))
+          as ReadRuleDraftRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ReadRuleDraftRequest create() => ReadRuleDraftRequest._();
+  ReadRuleDraftRequest createEmptyInstance() => create();
+  static $pb.PbList<ReadRuleDraftRequest> createRepeated() =>
+      $pb.PbList<ReadRuleDraftRequest>();
+  @$core.pragma('dart2js:noInline')
+  static ReadRuleDraftRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ReadRuleDraftRequest>(create);
+  static ReadRuleDraftRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get ruleId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set ruleId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasRuleId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearRuleId() => $_clearField(2);
+
+  /// Explicit true requests all local metadata (at most 256), without bodies.
+  /// profile_id must be empty and rule_id absent for this query. False presence
+  /// is rejected; absence retains the existing profile-scoped document read.
+  @$pb.TagNumber(3)
+  $core.bool get allProfilesMetadata => $_getBF(2);
+  @$pb.TagNumber(3)
+  set allProfilesMetadata($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasAllProfilesMetadata() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearAllProfilesMetadata() => $_clearField(3);
+}
+
+class ReadRuleDraftResponse extends $pb.GeneratedMessage {
+  factory ReadRuleDraftResponse({
+    $core.Iterable<RuleDraftDocument>? documents,
+    $core.Iterable<RuleDraftMetadata>? metadata,
+  }) {
+    final $result = create();
+    if (documents != null) {
+      $result.documents.addAll(documents);
+    }
+    if (metadata != null) {
+      $result.metadata.addAll(metadata);
+    }
+    return $result;
+  }
+  ReadRuleDraftResponse._() : super();
+  factory ReadRuleDraftResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ReadRuleDraftResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ReadRuleDraftResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..pc<RuleDraftDocument>(
+        1, _omitFieldNames ? '' : 'documents', $pb.PbFieldType.PM,
+        subBuilder: RuleDraftDocument.create)
+    ..pc<RuleDraftMetadata>(
+        2, _omitFieldNames ? '' : 'metadata', $pb.PbFieldType.PM,
+        subBuilder: RuleDraftMetadata.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ReadRuleDraftResponse clone() =>
+      ReadRuleDraftResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ReadRuleDraftResponse copyWith(
+          void Function(ReadRuleDraftResponse) updates) =>
+      super.copyWith((message) => updates(message as ReadRuleDraftResponse))
+          as ReadRuleDraftResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ReadRuleDraftResponse create() => ReadRuleDraftResponse._();
+  ReadRuleDraftResponse createEmptyInstance() => create();
+  static $pb.PbList<ReadRuleDraftResponse> createRepeated() =>
+      $pb.PbList<ReadRuleDraftResponse>();
+  @$core.pragma('dart2js:noInline')
+  static ReadRuleDraftResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ReadRuleDraftResponse>(create);
+  static ReadRuleDraftResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $pb.PbList<RuleDraftDocument> get documents => $_getList(0);
+
+  @$pb.TagNumber(2)
+  $pb.PbList<RuleDraftMetadata> get metadata => $_getList(1);
+}
+
+class WriteRuleDraftRequest extends $pb.GeneratedMessage {
+  factory WriteRuleDraftRequest({
+    RuleDraftDocument? document,
+    $core.String? expectedWriteId,
+  }) {
+    final $result = create();
+    if (document != null) {
+      $result.document = document;
+    }
+    if (expectedWriteId != null) {
+      $result.expectedWriteId = expectedWriteId;
+    }
+    return $result;
+  }
+  WriteRuleDraftRequest._() : super();
+  factory WriteRuleDraftRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory WriteRuleDraftRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'WriteRuleDraftRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<RuleDraftDocument>(1, _omitFieldNames ? '' : 'document',
+        subBuilder: RuleDraftDocument.create)
+    ..aOS(2, _omitFieldNames ? '' : 'expectedWriteId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  WriteRuleDraftRequest clone() =>
+      WriteRuleDraftRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  WriteRuleDraftRequest copyWith(
+          void Function(WriteRuleDraftRequest) updates) =>
+      super.copyWith((message) => updates(message as WriteRuleDraftRequest))
+          as WriteRuleDraftRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static WriteRuleDraftRequest create() => WriteRuleDraftRequest._();
+  WriteRuleDraftRequest createEmptyInstance() => create();
+  static $pb.PbList<WriteRuleDraftRequest> createRepeated() =>
+      $pb.PbList<WriteRuleDraftRequest>();
+  @$core.pragma('dart2js:noInline')
+  static WriteRuleDraftRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<WriteRuleDraftRequest>(create);
+  static WriteRuleDraftRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  RuleDraftDocument get document => $_getN(0);
+  @$pb.TagNumber(1)
+  set document(RuleDraftDocument v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasDocument() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearDocument() => $_clearField(1);
+  @$pb.TagNumber(1)
+  RuleDraftDocument ensureDocument() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedWriteId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedWriteId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedWriteId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedWriteId() => $_clearField(2);
+}
+
+class WriteRuleDraftResponse extends $pb.GeneratedMessage {
+  factory WriteRuleDraftResponse({
+    RuleDraftDocument? document,
+  }) {
+    final $result = create();
+    if (document != null) {
+      $result.document = document;
+    }
+    return $result;
+  }
+  WriteRuleDraftResponse._() : super();
+  factory WriteRuleDraftResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory WriteRuleDraftResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'WriteRuleDraftResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<RuleDraftDocument>(1, _omitFieldNames ? '' : 'document',
+        subBuilder: RuleDraftDocument.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  WriteRuleDraftResponse clone() =>
+      WriteRuleDraftResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  WriteRuleDraftResponse copyWith(
+          void Function(WriteRuleDraftResponse) updates) =>
+      super.copyWith((message) => updates(message as WriteRuleDraftResponse))
+          as WriteRuleDraftResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static WriteRuleDraftResponse create() => WriteRuleDraftResponse._();
+  WriteRuleDraftResponse createEmptyInstance() => create();
+  static $pb.PbList<WriteRuleDraftResponse> createRepeated() =>
+      $pb.PbList<WriteRuleDraftResponse>();
+  @$core.pragma('dart2js:noInline')
+  static WriteRuleDraftResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<WriteRuleDraftResponse>(create);
+  static WriteRuleDraftResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  RuleDraftDocument get document => $_getN(0);
+  @$pb.TagNumber(1)
+  set document(RuleDraftDocument v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasDocument() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearDocument() => $_clearField(1);
+  @$pb.TagNumber(1)
+  RuleDraftDocument ensureDocument() => $_ensure(0);
+}
+
+class DeleteRuleDraftRequest extends $pb.GeneratedMessage {
+  factory DeleteRuleDraftRequest({
+    RuleDraftKey? key,
+    $core.String? expectedWriteId,
+  }) {
+    final $result = create();
+    if (key != null) {
+      $result.key = key;
+    }
+    if (expectedWriteId != null) {
+      $result.expectedWriteId = expectedWriteId;
+    }
+    return $result;
+  }
+  DeleteRuleDraftRequest._() : super();
+  factory DeleteRuleDraftRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory DeleteRuleDraftRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'DeleteRuleDraftRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<RuleDraftKey>(1, _omitFieldNames ? '' : 'key',
+        subBuilder: RuleDraftKey.create)
+    ..aOS(2, _omitFieldNames ? '' : 'expectedWriteId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  DeleteRuleDraftRequest clone() =>
+      DeleteRuleDraftRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  DeleteRuleDraftRequest copyWith(
+          void Function(DeleteRuleDraftRequest) updates) =>
+      super.copyWith((message) => updates(message as DeleteRuleDraftRequest))
+          as DeleteRuleDraftRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static DeleteRuleDraftRequest create() => DeleteRuleDraftRequest._();
+  DeleteRuleDraftRequest createEmptyInstance() => create();
+  static $pb.PbList<DeleteRuleDraftRequest> createRepeated() =>
+      $pb.PbList<DeleteRuleDraftRequest>();
+  @$core.pragma('dart2js:noInline')
+  static DeleteRuleDraftRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<DeleteRuleDraftRequest>(create);
+  static DeleteRuleDraftRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  RuleDraftKey get key => $_getN(0);
+  @$pb.TagNumber(1)
+  set key(RuleDraftKey v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasKey() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearKey() => $_clearField(1);
+  @$pb.TagNumber(1)
+  RuleDraftKey ensureKey() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedWriteId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedWriteId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedWriteId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedWriteId() => $_clearField(2);
+}
+
+class DeleteRuleDraftResponse extends $pb.GeneratedMessage {
+  factory DeleteRuleDraftResponse() => create();
+  DeleteRuleDraftResponse._() : super();
+  factory DeleteRuleDraftResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory DeleteRuleDraftResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'DeleteRuleDraftResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  DeleteRuleDraftResponse clone() =>
+      DeleteRuleDraftResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  DeleteRuleDraftResponse copyWith(
+          void Function(DeleteRuleDraftResponse) updates) =>
+      super.copyWith((message) => updates(message as DeleteRuleDraftResponse))
+          as DeleteRuleDraftResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static DeleteRuleDraftResponse create() => DeleteRuleDraftResponse._();
+  DeleteRuleDraftResponse createEmptyInstance() => create();
+  static $pb.PbList<DeleteRuleDraftResponse> createRepeated() =>
+      $pb.PbList<DeleteRuleDraftResponse>();
+  @$core.pragma('dart2js:noInline')
+  static DeleteRuleDraftResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<DeleteRuleDraftResponse>(create);
+  static DeleteRuleDraftResponse? _defaultInstance;
+}
+
+/// Android fetches through the physical underlay; Core never performs network
+/// I/O. Only public HTTPS, bounded redirects, 20 seconds and 1 MiB are supported.
+class FetchProfileSubscriptionRequest extends $pb.GeneratedMessage {
+  factory FetchProfileSubscriptionRequest({
+    $core.String? url,
+    $core.String? expectedUrlSha256,
+    $core.bool? trustedLanHttps,
+  }) {
+    final $result = create();
+    if (url != null) {
+      $result.url = url;
+    }
+    if (expectedUrlSha256 != null) {
+      $result.expectedUrlSha256 = expectedUrlSha256;
+    }
+    if (trustedLanHttps != null) {
+      $result.trustedLanHttps = trustedLanHttps;
+    }
+    return $result;
+  }
+  FetchProfileSubscriptionRequest._() : super();
+  factory FetchProfileSubscriptionRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory FetchProfileSubscriptionRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'FetchProfileSubscriptionRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'url')
+    ..aOS(2, _omitFieldNames ? '' : 'expectedUrlSha256')
+    ..aOB(3, _omitFieldNames ? '' : 'trustedLanHttps')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  FetchProfileSubscriptionRequest clone() =>
+      FetchProfileSubscriptionRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  FetchProfileSubscriptionRequest copyWith(
+          void Function(FetchProfileSubscriptionRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as FetchProfileSubscriptionRequest))
+          as FetchProfileSubscriptionRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static FetchProfileSubscriptionRequest create() =>
+      FetchProfileSubscriptionRequest._();
+  FetchProfileSubscriptionRequest createEmptyInstance() => create();
+  static $pb.PbList<FetchProfileSubscriptionRequest> createRepeated() =>
+      $pb.PbList<FetchProfileSubscriptionRequest>();
+  @$core.pragma('dart2js:noInline')
+  static FetchProfileSubscriptionRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<FetchProfileSubscriptionRequest>(
+          create);
+  static FetchProfileSubscriptionRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get url => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set url($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasUrl() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearUrl() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedUrlSha256 => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedUrlSha256($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedUrlSha256() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedUrlSha256() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get trustedLanHttps => $_getBF(2);
+  @$pb.TagNumber(3)
+  set trustedLanHttps($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasTrustedLanHttps() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearTrustedLanHttps() => $_clearField(3);
+}
+
+class FetchProfileSubscriptionResponse extends $pb.GeneratedMessage {
+  factory FetchProfileSubscriptionResponse({
+    ProfileContentLease? lease,
+    $core.String? sourceUrlSha256,
+  }) {
+    final $result = create();
+    if (lease != null) {
+      $result.lease = lease;
+    }
+    if (sourceUrlSha256 != null) {
+      $result.sourceUrlSha256 = sourceUrlSha256;
+    }
+    return $result;
+  }
+  FetchProfileSubscriptionResponse._() : super();
+  factory FetchProfileSubscriptionResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory FetchProfileSubscriptionResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'FetchProfileSubscriptionResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<ProfileContentLease>(1, _omitFieldNames ? '' : 'lease',
+        subBuilder: ProfileContentLease.create)
+    ..aOS(2, _omitFieldNames ? '' : 'sourceUrlSha256')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  FetchProfileSubscriptionResponse clone() =>
+      FetchProfileSubscriptionResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  FetchProfileSubscriptionResponse copyWith(
+          void Function(FetchProfileSubscriptionResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as FetchProfileSubscriptionResponse))
+          as FetchProfileSubscriptionResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static FetchProfileSubscriptionResponse create() =>
+      FetchProfileSubscriptionResponse._();
+  FetchProfileSubscriptionResponse createEmptyInstance() => create();
+  static $pb.PbList<FetchProfileSubscriptionResponse> createRepeated() =>
+      $pb.PbList<FetchProfileSubscriptionResponse>();
+  @$core.pragma('dart2js:noInline')
+  static FetchProfileSubscriptionResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<FetchProfileSubscriptionResponse>(
+          create);
+  static FetchProfileSubscriptionResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  ProfileContentLease get lease => $_getN(0);
+  @$pb.TagNumber(1)
+  set lease(ProfileContentLease v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasLease() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearLease() => $_clearField(1);
+  @$pb.TagNumber(1)
+  ProfileContentLease ensureLease() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.String get sourceUrlSha256 => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set sourceUrlSha256($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasSourceUrlSha256() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSourceUrlSha256() => $_clearField(2);
+}
+
+/// Android-only check preference. The optional value is an explicit set;
+/// absence reads the current preference and last check. No URL is transmitted.
+class ProfileSubscriptionCheckSettingsRequest extends $pb.GeneratedMessage {
+  factory ProfileSubscriptionCheckSettingsRequest({
+    $core.String? profileId,
+    $core.String? expectedUrlSha256,
+    $core.bool? enabled,
+    $core.String? expectedSourceId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (expectedUrlSha256 != null) {
+      $result.expectedUrlSha256 = expectedUrlSha256;
+    }
+    if (enabled != null) {
+      $result.enabled = enabled;
+    }
+    if (expectedSourceId != null) {
+      $result.expectedSourceId = expectedSourceId;
+    }
+    return $result;
+  }
+  ProfileSubscriptionCheckSettingsRequest._() : super();
+  factory ProfileSubscriptionCheckSettingsRequest.fromBuffer(
+          $core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileSubscriptionCheckSettingsRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileSubscriptionCheckSettingsRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'expectedUrlSha256')
+    ..aOB(3, _omitFieldNames ? '' : 'enabled')
+    ..aOS(4, _omitFieldNames ? '' : 'expectedSourceId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionCheckSettingsRequest clone() =>
+      ProfileSubscriptionCheckSettingsRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionCheckSettingsRequest copyWith(
+          void Function(ProfileSubscriptionCheckSettingsRequest) updates) =>
+      super.copyWith((message) =>
+              updates(message as ProfileSubscriptionCheckSettingsRequest))
+          as ProfileSubscriptionCheckSettingsRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionCheckSettingsRequest create() =>
+      ProfileSubscriptionCheckSettingsRequest._();
+  ProfileSubscriptionCheckSettingsRequest createEmptyInstance() => create();
+  static $pb.PbList<ProfileSubscriptionCheckSettingsRequest> createRepeated() =>
+      $pb.PbList<ProfileSubscriptionCheckSettingsRequest>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionCheckSettingsRequest getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<
+          ProfileSubscriptionCheckSettingsRequest>(create);
+  static ProfileSubscriptionCheckSettingsRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedUrlSha256 => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedUrlSha256($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedUrlSha256() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedUrlSha256() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get enabled => $_getBF(2);
+  @$pb.TagNumber(3)
+  set enabled($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasEnabled() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearEnabled() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get expectedSourceId => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set expectedSourceId($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasExpectedSourceId() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearExpectedSourceId() => $_clearField(4);
+}
+
+class ProfileSubscriptionCheckSettingsResponse extends $pb.GeneratedMessage {
+  factory ProfileSubscriptionCheckSettingsResponse({
+    $core.String? profileId,
+    $core.String? urlSha256,
+    $core.bool? enabled,
+    $fixnum.Int64? lastCheckedUnixMs,
+    SubscriptionCheckStatus? status,
+    $core.String? sourceId,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (urlSha256 != null) {
+      $result.urlSha256 = urlSha256;
+    }
+    if (enabled != null) {
+      $result.enabled = enabled;
+    }
+    if (lastCheckedUnixMs != null) {
+      $result.lastCheckedUnixMs = lastCheckedUnixMs;
+    }
+    if (status != null) {
+      $result.status = status;
+    }
+    if (sourceId != null) {
+      $result.sourceId = sourceId;
+    }
+    return $result;
+  }
+  ProfileSubscriptionCheckSettingsResponse._() : super();
+  factory ProfileSubscriptionCheckSettingsResponse.fromBuffer(
+          $core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ProfileSubscriptionCheckSettingsResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileSubscriptionCheckSettingsResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'urlSha256')
+    ..aOB(3, _omitFieldNames ? '' : 'enabled')
+    ..aInt64(4, _omitFieldNames ? '' : 'lastCheckedUnixMs')
+    ..e<SubscriptionCheckStatus>(
+        5, _omitFieldNames ? '' : 'status', $pb.PbFieldType.OE,
+        defaultOrMaker:
+            SubscriptionCheckStatus.SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED,
+        valueOf: SubscriptionCheckStatus.valueOf,
+        enumValues: SubscriptionCheckStatus.values)
+    ..aOS(6, _omitFieldNames ? '' : 'sourceId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionCheckSettingsResponse clone() =>
+      ProfileSubscriptionCheckSettingsResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ProfileSubscriptionCheckSettingsResponse copyWith(
+          void Function(ProfileSubscriptionCheckSettingsResponse) updates) =>
+      super.copyWith((message) =>
+              updates(message as ProfileSubscriptionCheckSettingsResponse))
+          as ProfileSubscriptionCheckSettingsResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionCheckSettingsResponse create() =>
+      ProfileSubscriptionCheckSettingsResponse._();
+  ProfileSubscriptionCheckSettingsResponse createEmptyInstance() => create();
+  static $pb.PbList<ProfileSubscriptionCheckSettingsResponse>
+      createRepeated() =>
+          $pb.PbList<ProfileSubscriptionCheckSettingsResponse>();
+  @$core.pragma('dart2js:noInline')
+  static ProfileSubscriptionCheckSettingsResponse getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<
+          ProfileSubscriptionCheckSettingsResponse>(create);
+  static ProfileSubscriptionCheckSettingsResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get urlSha256 => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set urlSha256($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasUrlSha256() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearUrlSha256() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get enabled => $_getBF(2);
+  @$pb.TagNumber(3)
+  set enabled($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasEnabled() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearEnabled() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get lastCheckedUnixMs => $_getI64(3);
+  @$pb.TagNumber(4)
+  set lastCheckedUnixMs($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasLastCheckedUnixMs() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearLastCheckedUnixMs() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  SubscriptionCheckStatus get status => $_getN(4);
+  @$pb.TagNumber(5)
+  set status(SubscriptionCheckStatus v) {
+    $_setField(5, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasStatus() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearStatus() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.String get sourceId => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set sourceId($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasSourceId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSourceId() => $_clearField(6);
+}
+
 class PathRef extends $pb.GeneratedMessage {
   factory PathRef({
     PathType? type,
@@ -4732,6 +8150,14 @@ class AdaptiveRoutePlanStatus extends $pb.GeneratedMessage {
     AdaptiveRouteConstraintSource? constraintSource,
     AdaptiveRoutingEnforcementMode? enforcementMode,
     AdaptiveRoutePlanReason? reason,
+    $core.bool? defaultEntryAbsent,
+    $core.String? catalogIdentitySha256,
+    $core.int? templateCount,
+    $core.int? targetPlanCount,
+    $core.int? overlayPlanCount,
+    $core.int? temporaryPlanCount,
+    $core.int? persistentPlanCount,
+    $core.int? fixedOperationCount,
   }) {
     final $result = create();
     if (installed != null) {
@@ -4787,6 +8213,30 @@ class AdaptiveRoutePlanStatus extends $pb.GeneratedMessage {
     }
     if (reason != null) {
       $result.reason = reason;
+    }
+    if (defaultEntryAbsent != null) {
+      $result.defaultEntryAbsent = defaultEntryAbsent;
+    }
+    if (catalogIdentitySha256 != null) {
+      $result.catalogIdentitySha256 = catalogIdentitySha256;
+    }
+    if (templateCount != null) {
+      $result.templateCount = templateCount;
+    }
+    if (targetPlanCount != null) {
+      $result.targetPlanCount = targetPlanCount;
+    }
+    if (overlayPlanCount != null) {
+      $result.overlayPlanCount = overlayPlanCount;
+    }
+    if (temporaryPlanCount != null) {
+      $result.temporaryPlanCount = temporaryPlanCount;
+    }
+    if (persistentPlanCount != null) {
+      $result.persistentPlanCount = persistentPlanCount;
+    }
+    if (fixedOperationCount != null) {
+      $result.fixedOperationCount = fixedOperationCount;
     }
     return $result;
   }
@@ -4848,6 +8298,20 @@ class AdaptiveRoutePlanStatus extends $pb.GeneratedMessage {
             AdaptiveRoutePlanReason.ADAPTIVE_ROUTE_PLAN_REASON_UNSPECIFIED,
         valueOf: AdaptiveRoutePlanReason.valueOf,
         enumValues: AdaptiveRoutePlanReason.values)
+    ..aOB(19, _omitFieldNames ? '' : 'defaultEntryAbsent')
+    ..aOS(20, _omitFieldNames ? '' : 'catalogIdentitySha256')
+    ..a<$core.int>(
+        21, _omitFieldNames ? '' : 'templateCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        22, _omitFieldNames ? '' : 'targetPlanCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        23, _omitFieldNames ? '' : 'overlayPlanCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        24, _omitFieldNames ? '' : 'temporaryPlanCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        25, _omitFieldNames ? '' : 'persistentPlanCount', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        26, _omitFieldNames ? '' : 'fixedOperationCount', $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -5094,6 +8558,103 @@ class AdaptiveRoutePlanStatus extends $pb.GeneratedMessage {
   $core.bool hasReason() => $_has(17);
   @$pb.TagNumber(18)
   void clearReason() => $_clearField(18);
+
+  /// A catalog-only snapshot selects per actual rule; it has no global primary.
+  @$pb.TagNumber(19)
+  $core.bool get defaultEntryAbsent => $_getBF(18);
+  @$pb.TagNumber(19)
+  set defaultEntryAbsent($core.bool v) {
+    $_setBool(18, v);
+  }
+
+  @$pb.TagNumber(19)
+  $core.bool hasDefaultEntryAbsent() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearDefaultEntryAbsent() => $_clearField(19);
+
+  @$pb.TagNumber(20)
+  $core.String get catalogIdentitySha256 => $_getSZ(19);
+  @$pb.TagNumber(20)
+  set catalogIdentitySha256($core.String v) {
+    $_setString(19, v);
+  }
+
+  @$pb.TagNumber(20)
+  $core.bool hasCatalogIdentitySha256() => $_has(19);
+  @$pb.TagNumber(20)
+  void clearCatalogIdentitySha256() => $_clearField(20);
+
+  @$pb.TagNumber(21)
+  $core.int get templateCount => $_getIZ(20);
+  @$pb.TagNumber(21)
+  set templateCount($core.int v) {
+    $_setUnsignedInt32(20, v);
+  }
+
+  @$pb.TagNumber(21)
+  $core.bool hasTemplateCount() => $_has(20);
+  @$pb.TagNumber(21)
+  void clearTemplateCount() => $_clearField(21);
+
+  @$pb.TagNumber(22)
+  $core.int get targetPlanCount => $_getIZ(21);
+  @$pb.TagNumber(22)
+  set targetPlanCount($core.int v) {
+    $_setUnsignedInt32(21, v);
+  }
+
+  @$pb.TagNumber(22)
+  $core.bool hasTargetPlanCount() => $_has(21);
+  @$pb.TagNumber(22)
+  void clearTargetPlanCount() => $_clearField(22);
+
+  @$pb.TagNumber(23)
+  $core.int get overlayPlanCount => $_getIZ(22);
+  @$pb.TagNumber(23)
+  set overlayPlanCount($core.int v) {
+    $_setUnsignedInt32(22, v);
+  }
+
+  @$pb.TagNumber(23)
+  $core.bool hasOverlayPlanCount() => $_has(22);
+  @$pb.TagNumber(23)
+  void clearOverlayPlanCount() => $_clearField(23);
+
+  @$pb.TagNumber(24)
+  $core.int get temporaryPlanCount => $_getIZ(23);
+  @$pb.TagNumber(24)
+  set temporaryPlanCount($core.int v) {
+    $_setUnsignedInt32(23, v);
+  }
+
+  @$pb.TagNumber(24)
+  $core.bool hasTemporaryPlanCount() => $_has(23);
+  @$pb.TagNumber(24)
+  void clearTemporaryPlanCount() => $_clearField(24);
+
+  @$pb.TagNumber(25)
+  $core.int get persistentPlanCount => $_getIZ(24);
+  @$pb.TagNumber(25)
+  set persistentPlanCount($core.int v) {
+    $_setUnsignedInt32(24, v);
+  }
+
+  @$pb.TagNumber(25)
+  $core.bool hasPersistentPlanCount() => $_has(24);
+  @$pb.TagNumber(25)
+  void clearPersistentPlanCount() => $_clearField(25);
+
+  @$pb.TagNumber(26)
+  $core.int get fixedOperationCount => $_getIZ(25);
+  @$pb.TagNumber(26)
+  set fixedOperationCount($core.int v) {
+    $_setUnsignedInt32(25, v);
+  }
+
+  @$pb.TagNumber(26)
+  $core.bool hasFixedOperationCount() => $_has(25);
+  @$pb.TagNumber(26)
+  void clearFixedOperationCount() => $_clearField(26);
 }
 
 /// Last observed data-plane winner for the installed RoutePlan generation. It
@@ -6137,6 +9698,301 @@ class DecisionCache extends $pb.GeneratedMessage {
   void clearExpiresUnixSeconds() => $_clearField(17);
 }
 
+/// Raw adapter-stream progress. These counters do not establish file goodput,
+/// application completion or permission to change routes. Retained-prefix gaps
+/// are unknown intervals; sequence numbers belong to one native connection.
+class RuntimeTransferWindow extends $pb.GeneratedMessage {
+  factory RuntimeTransferWindow({
+    $fixnum.Int64? sequence,
+    $fixnum.Int64? startedUnixNs,
+    $fixnum.Int64? observedUnixNs,
+    $fixnum.Int64? elapsedNs,
+    $fixnum.Int64? uploadStartBytes,
+    $fixnum.Int64? uploadEndBytes,
+    $fixnum.Int64? downloadStartBytes,
+    $fixnum.Int64? downloadEndBytes,
+    $core.bool? terminal,
+  }) {
+    final $result = create();
+    if (sequence != null) {
+      $result.sequence = sequence;
+    }
+    if (startedUnixNs != null) {
+      $result.startedUnixNs = startedUnixNs;
+    }
+    if (observedUnixNs != null) {
+      $result.observedUnixNs = observedUnixNs;
+    }
+    if (elapsedNs != null) {
+      $result.elapsedNs = elapsedNs;
+    }
+    if (uploadStartBytes != null) {
+      $result.uploadStartBytes = uploadStartBytes;
+    }
+    if (uploadEndBytes != null) {
+      $result.uploadEndBytes = uploadEndBytes;
+    }
+    if (downloadStartBytes != null) {
+      $result.downloadStartBytes = downloadStartBytes;
+    }
+    if (downloadEndBytes != null) {
+      $result.downloadEndBytes = downloadEndBytes;
+    }
+    if (terminal != null) {
+      $result.terminal = terminal;
+    }
+    return $result;
+  }
+  RuntimeTransferWindow._() : super();
+  factory RuntimeTransferWindow.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeTransferWindow.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeTransferWindow',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aInt64(1, _omitFieldNames ? '' : 'sequence')
+    ..aInt64(2, _omitFieldNames ? '' : 'startedUnixNs')
+    ..aInt64(3, _omitFieldNames ? '' : 'observedUnixNs')
+    ..aInt64(4, _omitFieldNames ? '' : 'elapsedNs')
+    ..aInt64(5, _omitFieldNames ? '' : 'uploadStartBytes')
+    ..aInt64(6, _omitFieldNames ? '' : 'uploadEndBytes')
+    ..aInt64(7, _omitFieldNames ? '' : 'downloadStartBytes')
+    ..aInt64(8, _omitFieldNames ? '' : 'downloadEndBytes')
+    ..aOB(9, _omitFieldNames ? '' : 'terminal')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeTransferWindow clone() =>
+      RuntimeTransferWindow()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeTransferWindow copyWith(
+          void Function(RuntimeTransferWindow) updates) =>
+      super.copyWith((message) => updates(message as RuntimeTransferWindow))
+          as RuntimeTransferWindow;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeTransferWindow create() => RuntimeTransferWindow._();
+  RuntimeTransferWindow createEmptyInstance() => create();
+  static $pb.PbList<RuntimeTransferWindow> createRepeated() =>
+      $pb.PbList<RuntimeTransferWindow>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeTransferWindow getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeTransferWindow>(create);
+  static RuntimeTransferWindow? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get sequence => $_getI64(0);
+  @$pb.TagNumber(1)
+  set sequence($fixnum.Int64 v) {
+    $_setInt64(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasSequence() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSequence() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $fixnum.Int64 get startedUnixNs => $_getI64(1);
+  @$pb.TagNumber(2)
+  set startedUnixNs($fixnum.Int64 v) {
+    $_setInt64(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasStartedUnixNs() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearStartedUnixNs() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get observedUnixNs => $_getI64(2);
+  @$pb.TagNumber(3)
+  set observedUnixNs($fixnum.Int64 v) {
+    $_setInt64(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasObservedUnixNs() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearObservedUnixNs() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $fixnum.Int64 get elapsedNs => $_getI64(3);
+  @$pb.TagNumber(4)
+  set elapsedNs($fixnum.Int64 v) {
+    $_setInt64(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasElapsedNs() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearElapsedNs() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $fixnum.Int64 get uploadStartBytes => $_getI64(4);
+  @$pb.TagNumber(5)
+  set uploadStartBytes($fixnum.Int64 v) {
+    $_setInt64(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasUploadStartBytes() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearUploadStartBytes() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $fixnum.Int64 get uploadEndBytes => $_getI64(5);
+  @$pb.TagNumber(6)
+  set uploadEndBytes($fixnum.Int64 v) {
+    $_setInt64(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasUploadEndBytes() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearUploadEndBytes() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $fixnum.Int64 get downloadStartBytes => $_getI64(6);
+  @$pb.TagNumber(7)
+  set downloadStartBytes($fixnum.Int64 v) {
+    $_setInt64(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasDownloadStartBytes() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearDownloadStartBytes() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $fixnum.Int64 get downloadEndBytes => $_getI64(7);
+  @$pb.TagNumber(8)
+  set downloadEndBytes($fixnum.Int64 v) {
+    $_setInt64(7, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasDownloadEndBytes() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearDownloadEndBytes() => $_clearField(8);
+
+  @$pb.TagNumber(9)
+  $core.bool get terminal => $_getBF(8);
+  @$pb.TagNumber(9)
+  set terminal($core.bool v) {
+    $_setBool(8, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasTerminal() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearTerminal() => $_clearField(9);
+}
+
+class RuntimeTransferObservation extends $pb.GeneratedMessage {
+  factory RuntimeTransferObservation({
+    $core.String? nativeOwnerEpoch,
+    $core.String? attemptId,
+    $core.Iterable<RuntimeTransferWindow>? windows,
+  }) {
+    final $result = create();
+    if (nativeOwnerEpoch != null) {
+      $result.nativeOwnerEpoch = nativeOwnerEpoch;
+    }
+    if (attemptId != null) {
+      $result.attemptId = attemptId;
+    }
+    if (windows != null) {
+      $result.windows.addAll(windows);
+    }
+    return $result;
+  }
+  RuntimeTransferObservation._() : super();
+  factory RuntimeTransferObservation.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeTransferObservation.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeTransferObservation',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'nativeOwnerEpoch')
+    ..aOS(2, _omitFieldNames ? '' : 'attemptId')
+    ..pc<RuntimeTransferWindow>(
+        3, _omitFieldNames ? '' : 'windows', $pb.PbFieldType.PM,
+        subBuilder: RuntimeTransferWindow.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeTransferObservation clone() =>
+      RuntimeTransferObservation()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeTransferObservation copyWith(
+          void Function(RuntimeTransferObservation) updates) =>
+      super.copyWith(
+              (message) => updates(message as RuntimeTransferObservation))
+          as RuntimeTransferObservation;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeTransferObservation create() => RuntimeTransferObservation._();
+  RuntimeTransferObservation createEmptyInstance() => create();
+  static $pb.PbList<RuntimeTransferObservation> createRepeated() =>
+      $pb.PbList<RuntimeTransferObservation>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeTransferObservation getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeTransferObservation>(create);
+  static RuntimeTransferObservation? _defaultInstance;
+
+  /// Exact native settled-attempt link. Independent target-event admission is
+  /// required before these raw records can contribute to target/path learning.
+  @$pb.TagNumber(1)
+  $core.String get nativeOwnerEpoch => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set nativeOwnerEpoch($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasNativeOwnerEpoch() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearNativeOwnerEpoch() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get attemptId => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set attemptId($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasAttemptId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearAttemptId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $pb.PbList<RuntimeTransferWindow> get windows => $_getList(2);
+}
+
 class RuntimeObservation extends $pb.GeneratedMessage {
   factory RuntimeObservation({
     $core.String? id,
@@ -6157,6 +10013,7 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     $core.String? reason,
     RuntimeEvidenceProvenance? provenance,
     $core.String? network,
+    RuntimeTransferObservation? transfer,
   }) {
     final $result = create();
     if (id != null) {
@@ -6213,6 +10070,9 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     if (network != null) {
       $result.network = network;
     }
+    if (transfer != null) {
+      $result.transfer = transfer;
+    }
     return $result;
   }
   RuntimeObservation._() : super();
@@ -6246,6 +10106,8 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     ..aOM<RuntimeEvidenceProvenance>(17, _omitFieldNames ? '' : 'provenance',
         subBuilder: RuntimeEvidenceProvenance.create)
     ..aOS(18, _omitFieldNames ? '' : 'network')
+    ..aOM<RuntimeTransferObservation>(19, _omitFieldNames ? '' : 'transfer',
+        subBuilder: RuntimeTransferObservation.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -6484,6 +10346,20 @@ class RuntimeObservation extends $pb.GeneratedMessage {
   $core.bool hasNetwork() => $_has(17);
   @$pb.TagNumber(18)
   void clearNetwork() => $_clearField(18);
+
+  @$pb.TagNumber(19)
+  RuntimeTransferObservation get transfer => $_getN(18);
+  @$pb.TagNumber(19)
+  set transfer(RuntimeTransferObservation v) {
+    $_setField(19, v);
+  }
+
+  @$pb.TagNumber(19)
+  $core.bool hasTransfer() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearTransfer() => $_clearField(19);
+  @$pb.TagNumber(19)
+  RuntimeTransferObservation ensureTransfer() => $_ensure(18);
 }
 
 class MetricSample extends $pb.GeneratedMessage {
@@ -7234,6 +11110,8 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
     RoutingPolicyBundle? routingPolicy,
     AdaptiveRoutingPolicySummary? adaptiveRoutingPolicy,
     AdaptiveRoutingMigrationPreview? adaptiveRoutingMigration,
+    $core.String? configurationRevision,
+    $core.String? profileContentSha256,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -7280,6 +11158,12 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
     }
     if (adaptiveRoutingMigration != null) {
       $result.adaptiveRoutingMigration = adaptiveRoutingMigration;
+    }
+    if (configurationRevision != null) {
+      $result.configurationRevision = configurationRevision;
+    }
+    if (profileContentSha256 != null) {
+      $result.profileContentSha256 = profileContentSha256;
     }
     return $result;
   }
@@ -7332,6 +11216,8 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
     ..aOM<AdaptiveRoutingMigrationPreview>(
         15, _omitFieldNames ? '' : 'adaptiveRoutingMigration',
         subBuilder: AdaptiveRoutingMigrationPreview.create)
+    ..aOS(16, _omitFieldNames ? '' : 'configurationRevision')
+    ..aOS(17, _omitFieldNames ? '' : 'profileContentSha256')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -7495,6 +11381,32 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
   @$pb.TagNumber(15)
   AdaptiveRoutingMigrationPreview ensureAdaptiveRoutingMigration() =>
       $_ensure(14);
+
+  /// Opaque desired-configuration digest; independent of telemetry generation.
+  @$pb.TagNumber(16)
+  $core.String get configurationRevision => $_getSZ(15);
+  @$pb.TagNumber(16)
+  set configurationRevision($core.String v) {
+    $_setString(15, v);
+  }
+
+  @$pb.TagNumber(16)
+  $core.bool hasConfigurationRevision() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearConfigurationRevision() => $_clearField(16);
+
+  /// Source Profile identity from the same frozen Core read; not compiled YAML.
+  @$pb.TagNumber(17)
+  $core.String get profileContentSha256 => $_getSZ(16);
+  @$pb.TagNumber(17)
+  set profileContentSha256($core.String v) {
+    $_setString(16, v);
+  }
+
+  @$pb.TagNumber(17)
+  $core.bool hasProfileContentSha256() => $_has(16);
+  @$pb.TagNumber(17)
+  void clearProfileContentSha256() => $_clearField(17);
 }
 
 /// MihomoExecutionSummary is projected by Core from the exact structured config
@@ -8174,6 +12086,9 @@ class PrepareTunnelArtifactResponse extends $pb.GeneratedMessage {
     $0.TunnelArtifactHostExecutionCapability? hostExecutionCapability,
     TunnelArtifactExecutionSummary? executionSummary,
     RoutingPolicyEvidence? routingPolicyEvidence,
+    AppVpnScope? appScope,
+    $core.String? profileContentSha256,
+    $core.String? configurationRevision,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -8208,6 +12123,15 @@ class PrepareTunnelArtifactResponse extends $pb.GeneratedMessage {
     }
     if (routingPolicyEvidence != null) {
       $result.routingPolicyEvidence = routingPolicyEvidence;
+    }
+    if (appScope != null) {
+      $result.appScope = appScope;
+    }
+    if (profileContentSha256 != null) {
+      $result.profileContentSha256 = profileContentSha256;
+    }
+    if (configurationRevision != null) {
+      $result.configurationRevision = configurationRevision;
     }
     return $result;
   }
@@ -8247,6 +12171,10 @@ class PrepareTunnelArtifactResponse extends $pb.GeneratedMessage {
     ..aOM<RoutingPolicyEvidence>(
         11, _omitFieldNames ? '' : 'routingPolicyEvidence',
         subBuilder: RoutingPolicyEvidence.create)
+    ..aOM<AppVpnScope>(12, _omitFieldNames ? '' : 'appScope',
+        subBuilder: AppVpnScope.create)
+    ..aOS(13, _omitFieldNames ? '' : 'profileContentSha256')
+    ..aOS(14, _omitFieldNames ? '' : 'configurationRevision')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -8404,6 +12332,46 @@ class PrepareTunnelArtifactResponse extends $pb.GeneratedMessage {
   void clearRoutingPolicyEvidence() => $_clearField(11);
   @$pb.TagNumber(11)
   RoutingPolicyEvidence ensureRoutingPolicyEvidence() => $_ensure(10);
+
+  @$pb.TagNumber(12)
+  AppVpnScope get appScope => $_getN(11);
+  @$pb.TagNumber(12)
+  set appScope(AppVpnScope v) {
+    $_setField(12, v);
+  }
+
+  @$pb.TagNumber(12)
+  $core.bool hasAppScope() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearAppScope() => $_clearField(12);
+  @$pb.TagNumber(12)
+  AppVpnScope ensureAppScope() => $_ensure(11);
+
+  /// Original source identity from the exact compilation snapshot, not a
+  /// later runtime read and not the compiled config_hash.
+  @$pb.TagNumber(13)
+  $core.String get profileContentSha256 => $_getSZ(12);
+  @$pb.TagNumber(13)
+  set profileContentSha256($core.String v) {
+    $_setString(12, v);
+  }
+
+  @$pb.TagNumber(13)
+  $core.bool hasProfileContentSha256() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearProfileContentSha256() => $_clearField(13);
+
+  @$pb.TagNumber(14)
+  $core.String get configurationRevision => $_getSZ(13);
+  @$pb.TagNumber(14)
+  set configurationRevision($core.String v) {
+    $_setString(13, v);
+  }
+
+  @$pb.TagNumber(14)
+  $core.bool hasConfigurationRevision() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearConfigurationRevision() => $_clearField(14);
 }
 
 /// PreviewProfileArtifact is a pure staged-draft projection. A new draft uses
@@ -10811,6 +14779,7 @@ class UpsertRuleOverlayRequest extends $pb.GeneratedMessage {
     $core.String? profileId,
     RuleOverlayCommand? create_2,
     UpdateRuleOverlayCommand? update,
+    $core.String? expectedConfigurationRevision,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -10821,6 +14790,9 @@ class UpsertRuleOverlayRequest extends $pb.GeneratedMessage {
     }
     if (update != null) {
       $result.update = update;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
     }
     return $result;
   }
@@ -10848,6 +14820,7 @@ class UpsertRuleOverlayRequest extends $pb.GeneratedMessage {
         subBuilder: RuleOverlayCommand.create)
     ..aOM<UpdateRuleOverlayCommand>(3, _omitFieldNames ? '' : 'update',
         subBuilder: UpdateRuleOverlayCommand.create)
+    ..aOS(4, _omitFieldNames ? '' : 'expectedConfigurationRevision')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -10918,12 +14891,25 @@ class UpsertRuleOverlayRequest extends $pb.GeneratedMessage {
   void clearUpdate() => $_clearField(3);
   @$pb.TagNumber(3)
   UpdateRuleOverlayCommand ensureUpdate() => $_ensure(2);
+
+  @$pb.TagNumber(4)
+  $core.String get expectedConfigurationRevision => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasExpectedConfigurationRevision() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearExpectedConfigurationRevision() => $_clearField(4);
 }
 
 class DeleteRuleOverlayRequest extends $pb.GeneratedMessage {
   factory DeleteRuleOverlayRequest({
     $core.String? profileId,
     $core.String? ruleId,
+    $core.String? expectedConfigurationRevision,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -10931,6 +14917,9 @@ class DeleteRuleOverlayRequest extends $pb.GeneratedMessage {
     }
     if (ruleId != null) {
       $result.ruleId = ruleId;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
     }
     return $result;
   }
@@ -10948,6 +14937,7 @@ class DeleteRuleOverlayRequest extends $pb.GeneratedMessage {
       createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'profileId')
     ..aOS(2, _omitFieldNames ? '' : 'ruleId')
+    ..aOS(3, _omitFieldNames ? '' : 'expectedConfigurationRevision')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -10998,6 +14988,18 @@ class DeleteRuleOverlayRequest extends $pb.GeneratedMessage {
   $core.bool hasRuleId() => $_has(1);
   @$pb.TagNumber(2)
   void clearRuleId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get expectedConfigurationRevision => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasExpectedConfigurationRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearExpectedConfigurationRevision() => $_clearField(3);
 }
 
 /// ClearAllDecisionCache is deliberately empty: its presence is the explicit
@@ -11727,6 +15729,8 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
     AdaptiveRoutePlanStatus? adaptiveRoutePlan,
     AdaptiveRoutePlanOutcome? adaptiveRoutePlanOutcome,
     AdaptiveRoutePlanRefreshState? adaptiveRoutePlanRefreshState,
+    ScopedEnhancementExecutionStatus? scopedEnhancement,
+    RouteAuthoritySource? routeAuthoritySource,
   }) {
     final $result = create();
     if (eventCount != null) {
@@ -11779,6 +15783,12 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
     }
     if (adaptiveRoutePlanRefreshState != null) {
       $result.adaptiveRoutePlanRefreshState = adaptiveRoutePlanRefreshState;
+    }
+    if (scopedEnhancement != null) {
+      $result.scopedEnhancement = scopedEnhancement;
+    }
+    if (routeAuthoritySource != null) {
+      $result.routeAuthoritySource = routeAuthoritySource;
     }
     return $result;
   }
@@ -11853,6 +15863,12 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
             .ADAPTIVE_ROUTE_PLAN_REFRESH_STATE_UNSPECIFIED,
         valueOf: AdaptiveRoutePlanRefreshState.valueOf,
         enumValues: AdaptiveRoutePlanRefreshState.values)
+    ..aOM<ScopedEnhancementExecutionStatus>(
+        20, _omitFieldNames ? '' : 'scopedEnhancement',
+        subBuilder: ScopedEnhancementExecutionStatus.create)
+    ..aOM<RouteAuthoritySource>(
+        21, _omitFieldNames ? '' : 'routeAuthoritySource',
+        subBuilder: RouteAuthoritySource.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -12086,6 +16102,451 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
   $core.bool hasAdaptiveRoutePlanRefreshState() => $_has(16);
   @$pb.TagNumber(19)
   void clearAdaptiveRoutePlanRefreshState() => $_clearField(19);
+
+  /// Independent scoped-collection metadata. Presence means observed, not
+  /// consent or a guarantee that this record/request used enhancement.
+  @$pb.TagNumber(20)
+  ScopedEnhancementExecutionStatus get scopedEnhancement => $_getN(17);
+  @$pb.TagNumber(20)
+  set scopedEnhancement(ScopedEnhancementExecutionStatus v) {
+    $_setField(20, v);
+  }
+
+  @$pb.TagNumber(20)
+  $core.bool hasScopedEnhancement() => $_has(17);
+  @$pb.TagNumber(20)
+  void clearScopedEnhancement() => $_clearField(20);
+  @$pb.TagNumber(20)
+  ScopedEnhancementExecutionStatus ensureScopedEnhancement() => $_ensure(17);
+
+  /// Actual still-current native-bound source, including before any grant.
+  /// No native runtime token or executable capability crosses this boundary.
+  @$pb.TagNumber(21)
+  RouteAuthoritySource get routeAuthoritySource => $_getN(18);
+  @$pb.TagNumber(21)
+  set routeAuthoritySource(RouteAuthoritySource v) {
+    $_setField(21, v);
+  }
+
+  @$pb.TagNumber(21)
+  $core.bool hasRouteAuthoritySource() => $_has(18);
+  @$pb.TagNumber(21)
+  void clearRouteAuthoritySource() => $_clearField(21);
+  @$pb.TagNumber(21)
+  RouteAuthoritySource ensureRouteAuthoritySource() => $_ensure(18);
+}
+
+class RouteAuthoritySource extends $pb.GeneratedMessage {
+  factory RouteAuthoritySource({
+    $core.String? ownerEpoch,
+    $core.String? artifactSha256,
+    $core.String? profileId,
+  }) {
+    final $result = create();
+    if (ownerEpoch != null) {
+      $result.ownerEpoch = ownerEpoch;
+    }
+    if (artifactSha256 != null) {
+      $result.artifactSha256 = artifactSha256;
+    }
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    return $result;
+  }
+  RouteAuthoritySource._() : super();
+  factory RouteAuthoritySource.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RouteAuthoritySource.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RouteAuthoritySource',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'ownerEpoch')
+    ..aOS(2, _omitFieldNames ? '' : 'artifactSha256')
+    ..aOS(3, _omitFieldNames ? '' : 'profileId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RouteAuthoritySource clone() =>
+      RouteAuthoritySource()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RouteAuthoritySource copyWith(void Function(RouteAuthoritySource) updates) =>
+      super.copyWith((message) => updates(message as RouteAuthoritySource))
+          as RouteAuthoritySource;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RouteAuthoritySource create() => RouteAuthoritySource._();
+  RouteAuthoritySource createEmptyInstance() => create();
+  static $pb.PbList<RouteAuthoritySource> createRepeated() =>
+      $pb.PbList<RouteAuthoritySource>();
+  @$core.pragma('dart2js:noInline')
+  static RouteAuthoritySource getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RouteAuthoritySource>(create);
+  static RouteAuthoritySource? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get ownerEpoch => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set ownerEpoch($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasOwnerEpoch() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearOwnerEpoch() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get artifactSha256 => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set artifactSha256($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasArtifactSha256() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearArtifactSha256() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get profileId => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set profileId($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasProfileId() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearProfileId() => $_clearField(3);
+}
+
+/// Display and maintenance only. Missing means unknown/unavailable, distinct
+/// from observed installed=false. Current describes the collection's source
+/// fence; actual rule/branch/target checks still decide each connection.
+class ScopedEnhancementExecutionStatus extends $pb.GeneratedMessage {
+  factory ScopedEnhancementExecutionStatus({
+    $core.bool? installed,
+    $core.bool? current,
+    $core.int? scopeCount,
+    $core.String? ownerEpoch,
+    $core.String? loadedArtifactSha256,
+    $fixnum.Int64? validUntilUnixMs,
+    $core.bool? tcpOnly,
+    $core.String? networkContextId,
+    $fixnum.Int64? androidNetworkGeneration,
+    $fixnum.Int64? networkGeneration,
+    $fixnum.Int64? dnsEpoch,
+    $fixnum.Int64? routeEpoch,
+    $fixnum.Int64? nativeEpoch,
+    $core.String? ruleRevision,
+    $core.String? proxyRevision,
+  }) {
+    final $result = create();
+    if (installed != null) {
+      $result.installed = installed;
+    }
+    if (current != null) {
+      $result.current = current;
+    }
+    if (scopeCount != null) {
+      $result.scopeCount = scopeCount;
+    }
+    if (ownerEpoch != null) {
+      $result.ownerEpoch = ownerEpoch;
+    }
+    if (loadedArtifactSha256 != null) {
+      $result.loadedArtifactSha256 = loadedArtifactSha256;
+    }
+    if (validUntilUnixMs != null) {
+      $result.validUntilUnixMs = validUntilUnixMs;
+    }
+    if (tcpOnly != null) {
+      $result.tcpOnly = tcpOnly;
+    }
+    if (networkContextId != null) {
+      $result.networkContextId = networkContextId;
+    }
+    if (androidNetworkGeneration != null) {
+      $result.androidNetworkGeneration = androidNetworkGeneration;
+    }
+    if (networkGeneration != null) {
+      $result.networkGeneration = networkGeneration;
+    }
+    if (dnsEpoch != null) {
+      $result.dnsEpoch = dnsEpoch;
+    }
+    if (routeEpoch != null) {
+      $result.routeEpoch = routeEpoch;
+    }
+    if (nativeEpoch != null) {
+      $result.nativeEpoch = nativeEpoch;
+    }
+    if (ruleRevision != null) {
+      $result.ruleRevision = ruleRevision;
+    }
+    if (proxyRevision != null) {
+      $result.proxyRevision = proxyRevision;
+    }
+    return $result;
+  }
+  ScopedEnhancementExecutionStatus._() : super();
+  factory ScopedEnhancementExecutionStatus.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ScopedEnhancementExecutionStatus.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ScopedEnhancementExecutionStatus',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOB(1, _omitFieldNames ? '' : 'installed')
+    ..aOB(2, _omitFieldNames ? '' : 'current')
+    ..a<$core.int>(3, _omitFieldNames ? '' : 'scopeCount', $pb.PbFieldType.OU3)
+    ..aOS(4, _omitFieldNames ? '' : 'ownerEpoch')
+    ..aOS(5, _omitFieldNames ? '' : 'loadedArtifactSha256')
+    ..aInt64(6, _omitFieldNames ? '' : 'validUntilUnixMs')
+    ..aOB(7, _omitFieldNames ? '' : 'tcpOnly')
+    ..aOS(8, _omitFieldNames ? '' : 'networkContextId')
+    ..a<$fixnum.Int64>(9, _omitFieldNames ? '' : 'androidNetworkGeneration',
+        $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        10, _omitFieldNames ? '' : 'networkGeneration', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        11, _omitFieldNames ? '' : 'dnsEpoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        12, _omitFieldNames ? '' : 'routeEpoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        13, _omitFieldNames ? '' : 'nativeEpoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOS(14, _omitFieldNames ? '' : 'ruleRevision')
+    ..aOS(15, _omitFieldNames ? '' : 'proxyRevision')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ScopedEnhancementExecutionStatus clone() =>
+      ScopedEnhancementExecutionStatus()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ScopedEnhancementExecutionStatus copyWith(
+          void Function(ScopedEnhancementExecutionStatus) updates) =>
+      super.copyWith(
+              (message) => updates(message as ScopedEnhancementExecutionStatus))
+          as ScopedEnhancementExecutionStatus;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ScopedEnhancementExecutionStatus create() =>
+      ScopedEnhancementExecutionStatus._();
+  ScopedEnhancementExecutionStatus createEmptyInstance() => create();
+  static $pb.PbList<ScopedEnhancementExecutionStatus> createRepeated() =>
+      $pb.PbList<ScopedEnhancementExecutionStatus>();
+  @$core.pragma('dart2js:noInline')
+  static ScopedEnhancementExecutionStatus getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ScopedEnhancementExecutionStatus>(
+          create);
+  static ScopedEnhancementExecutionStatus? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.bool get installed => $_getBF(0);
+  @$pb.TagNumber(1)
+  set installed($core.bool v) {
+    $_setBool(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasInstalled() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearInstalled() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.bool get current => $_getBF(1);
+  @$pb.TagNumber(2)
+  set current($core.bool v) {
+    $_setBool(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasCurrent() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearCurrent() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.int get scopeCount => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set scopeCount($core.int v) {
+    $_setUnsignedInt32(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasScopeCount() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearScopeCount() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get ownerEpoch => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set ownerEpoch($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasOwnerEpoch() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearOwnerEpoch() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.String get loadedArtifactSha256 => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set loadedArtifactSha256($core.String v) {
+    $_setString(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasLoadedArtifactSha256() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearLoadedArtifactSha256() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $fixnum.Int64 get validUntilUnixMs => $_getI64(5);
+  @$pb.TagNumber(6)
+  set validUntilUnixMs($fixnum.Int64 v) {
+    $_setInt64(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasValidUntilUnixMs() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearValidUntilUnixMs() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.bool get tcpOnly => $_getBF(6);
+  @$pb.TagNumber(7)
+  set tcpOnly($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasTcpOnly() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearTcpOnly() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $core.String get networkContextId => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set networkContextId($core.String v) {
+    $_setString(7, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasNetworkContextId() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearNetworkContextId() => $_clearField(8);
+
+  @$pb.TagNumber(9)
+  $fixnum.Int64 get androidNetworkGeneration => $_getI64(8);
+  @$pb.TagNumber(9)
+  set androidNetworkGeneration($fixnum.Int64 v) {
+    $_setInt64(8, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasAndroidNetworkGeneration() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearAndroidNetworkGeneration() => $_clearField(9);
+
+  @$pb.TagNumber(10)
+  $fixnum.Int64 get networkGeneration => $_getI64(9);
+  @$pb.TagNumber(10)
+  set networkGeneration($fixnum.Int64 v) {
+    $_setInt64(9, v);
+  }
+
+  @$pb.TagNumber(10)
+  $core.bool hasNetworkGeneration() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearNetworkGeneration() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $fixnum.Int64 get dnsEpoch => $_getI64(10);
+  @$pb.TagNumber(11)
+  set dnsEpoch($fixnum.Int64 v) {
+    $_setInt64(10, v);
+  }
+
+  @$pb.TagNumber(11)
+  $core.bool hasDnsEpoch() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearDnsEpoch() => $_clearField(11);
+
+  @$pb.TagNumber(12)
+  $fixnum.Int64 get routeEpoch => $_getI64(11);
+  @$pb.TagNumber(12)
+  set routeEpoch($fixnum.Int64 v) {
+    $_setInt64(11, v);
+  }
+
+  @$pb.TagNumber(12)
+  $core.bool hasRouteEpoch() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearRouteEpoch() => $_clearField(12);
+
+  @$pb.TagNumber(13)
+  $fixnum.Int64 get nativeEpoch => $_getI64(12);
+  @$pb.TagNumber(13)
+  set nativeEpoch($fixnum.Int64 v) {
+    $_setInt64(12, v);
+  }
+
+  @$pb.TagNumber(13)
+  $core.bool hasNativeEpoch() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearNativeEpoch() => $_clearField(13);
+
+  @$pb.TagNumber(14)
+  $core.String get ruleRevision => $_getSZ(13);
+  @$pb.TagNumber(14)
+  set ruleRevision($core.String v) {
+    $_setString(13, v);
+  }
+
+  @$pb.TagNumber(14)
+  $core.bool hasRuleRevision() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearRuleRevision() => $_clearField(14);
+
+  @$pb.TagNumber(15)
+  $core.String get proxyRevision => $_getSZ(14);
+  @$pb.TagNumber(15)
+  set proxyRevision($core.String v) {
+    $_setString(14, v);
+  }
+
+  @$pb.TagNumber(15)
+  $core.bool hasProxyRevision() => $_has(14);
+  @$pb.TagNumber(15)
+  void clearProxyRevision() => $_clearField(15);
 }
 
 /// TunnelSessionRef is a platform-neutral capability reference. Android maps
@@ -18015,6 +22476,7 @@ class UiPreferences extends $pb.GeneratedMessage {
     $fixnum.Int64? generation,
     ExperienceMode? experienceMode,
     $core.bool? quickSettingsHintAcknowledged,
+    $core.String? profileIntroductionSha256,
   }) {
     final $result = create();
     if (languageTag != null) {
@@ -18031,6 +22493,9 @@ class UiPreferences extends $pb.GeneratedMessage {
     }
     if (quickSettingsHintAcknowledged != null) {
       $result.quickSettingsHintAcknowledged = quickSettingsHintAcknowledged;
+    }
+    if (profileIntroductionSha256 != null) {
+      $result.profileIntroductionSha256 = profileIntroductionSha256;
     }
     return $result;
   }
@@ -18057,6 +22522,7 @@ class UiPreferences extends $pb.GeneratedMessage {
         valueOf: ExperienceMode.valueOf,
         enumValues: ExperienceMode.values)
     ..aOB(5, _omitFieldNames ? '' : 'quickSettingsHintAcknowledged')
+    ..aOS(6, _omitFieldNames ? '' : 'profileIntroductionSha256')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -18144,6 +22610,20 @@ class UiPreferences extends $pb.GeneratedMessage {
   $core.bool hasQuickSettingsHintAcknowledged() => $_has(4);
   @$pb.TagNumber(5)
   void clearQuickSettingsHintAcknowledged() => $_clearField(5);
+
+  /// UI-only checkpoint for the last unfinished import guide. An empty value
+  /// means there is no pending guide. No profile identifier or YAML is stored.
+  @$pb.TagNumber(6)
+  $core.String get profileIntroductionSha256 => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set profileIntroductionSha256($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasProfileIntroductionSha256() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearProfileIntroductionSha256() => $_clearField(6);
 }
 
 class LoadUiPreferencesResponse extends $pb.GeneratedMessage {
@@ -18445,6 +22925,7 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
     HostStateVersion? expectedHostStateVersion,
     ExperienceMode? experienceMode,
     $core.bool? quickSettingsHintAcknowledged,
+    $core.String? profileIntroductionSha256,
   }) {
     final $result = create();
     if (expectedGeneration != null) {
@@ -18461,6 +22942,9 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
     }
     if (quickSettingsHintAcknowledged != null) {
       $result.quickSettingsHintAcknowledged = quickSettingsHintAcknowledged;
+    }
+    if (profileIntroductionSha256 != null) {
+      $result.profileIntroductionSha256 = profileIntroductionSha256;
     }
     return $result;
   }
@@ -18489,6 +22973,7 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
         valueOf: ExperienceMode.valueOf,
         enumValues: ExperienceMode.values)
     ..aOB(5, _omitFieldNames ? '' : 'quickSettingsHintAcknowledged')
+    ..aOS(6, _omitFieldNames ? '' : 'profileIntroductionSha256')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -18578,6 +23063,19 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
   $core.bool hasQuickSettingsHintAcknowledged() => $_has(4);
   @$pb.TagNumber(5)
   void clearQuickSettingsHintAcknowledged() => $_clearField(5);
+
+  /// Omit to preserve the checkpoint, or set an empty string to clear it.
+  @$pb.TagNumber(6)
+  $core.String get profileIntroductionSha256 => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set profileIntroductionSha256($core.String v) {
+    $_setString(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasProfileIntroductionSha256() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearProfileIntroductionSha256() => $_clearField(6);
 }
 
 class UpdateUiPreferencesResponse extends $pb.GeneratedMessage {

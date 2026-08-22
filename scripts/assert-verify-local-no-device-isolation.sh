@@ -213,15 +213,17 @@ awk -v target="$gradle_ro_dep_cache" \
     /proc/self/mountinfo ||
     fail "Gradle's dependency snapshot is not a read-only bind mount"
 [[ "${GRADLE_OPTS:-}" == \
-   "-Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process -Dorg.gradle.projectcachedir=$gradle_project_cache" ]] ||
-    fail "Gradle daemon, Kotlin daemon, or project-cache isolation options are missing"
+   "-XX:ActiveProcessorCount=2 -Dorg.gradle.jvmargs=\"-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=256m -XX:ActiveProcessorCount=2\" -Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process -Dorg.gradle.projectcachedir=$gradle_project_cache" ]] ||
+    fail "Gradle resource budget, daemon, Kotlin daemon, or project-cache isolation options are missing"
 [[ "${KOTLIN_DAEMON_RUN_FILES_PATH:-}" == "$gradle_home/kotlin-daemon" &&
    "${TMPDIR:-}" == "$gradle_home/tmp" ]] ||
     fail "build daemon or temporary files can escape the invocation-local home"
 [[ "${GOPROXY:-}" == "off" && "${GOSUMDB:-}" == "off" ]] ||
     fail "Go dependency resolution is not offline inside the isolated gate"
 [[ "${GOENV:-}" == "off" &&
-   -z "${GOFLAGS:-}" &&
+   "${GOFLAGS:-}" == "-p=1" &&
+   "${GOMAXPROCS:-}" == "2" &&
+   "${GOMEMLIMIT:-}" == "4GiB" &&
    "${GOTOOLCHAIN:-}" == "local" &&
    "${GOWORK:-}" == "off" &&
    "${GO111MODULE:-}" == "on" &&
@@ -392,10 +394,18 @@ echo "verify_local_no_device_network_namespace=isolated"
 echo "verify_local_no_device_pid_namespace=isolated"
 echo "verify_local_no_device_ipc_namespace=isolated"
 echo "verify_local_no_device_environment=allowlisted"
+echo "verify_local_no_device_go_flags=$GOFLAGS"
+echo "verify_local_no_device_go_max_procs=$GOMAXPROCS"
+echo "verify_local_no_device_go_memory_limit=$GOMEMLIMIT"
 echo "verify_local_no_device_gradle_home=invocation_local"
 echo "verify_local_no_device_gradle_mutable_state=invocation_local"
 echo "verify_local_no_device_gradle_project_cache=invocation_local"
 echo "verify_local_no_device_gradle_dependency_cache=readonly_snapshot"
+echo "verify_local_no_device_gradle_jvm_heap=1536m"
+echo "verify_local_no_device_gradle_metaspace=512m"
+echo "verify_local_no_device_gradle_code_cache=256m"
+echo "verify_local_no_device_gradle_workers=1"
+echo "verify_local_no_device_gradle_active_processors=2"
 echo "verify_local_no_device_adb_blocked=true"
 echo "verify_local_no_device_emulator_blocked=true"
 echo "verify_local_no_device_adb_server_socket_blocked=true"

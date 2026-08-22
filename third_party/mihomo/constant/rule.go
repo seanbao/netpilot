@@ -153,9 +153,12 @@ type RuleWrapper interface {
 }
 
 type RuleMatchHelper struct {
-	ResolveIP     func()
-	FindProcess   func()
-	CheckPassRule func(adapterName string) bool
+	ResolveIP        func()
+	FindProcess      func()
+	FindProcessPath  func()
+	FindUID          func()
+	OwnerLookupError func() error
+	CheckPassRule    func(adapterName string) bool
 }
 
 type RuleGroup interface {

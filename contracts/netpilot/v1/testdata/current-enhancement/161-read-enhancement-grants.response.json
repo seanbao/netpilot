@@ -1,0 +1,65 @@
+{
+  "completedUnixMs": "1710000000001",
+  "execute": {
+    "readEnhancementGrants": {
+      "collectionRevision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "configurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "profileId": "profile_fixture",
+      "slots": [
+        {
+          "changedAtUnixMs": "1710000000004",
+          "desiredState": "revoked",
+          "profileId": "profile_fixture",
+          "reason": "user_revoked",
+          "record": {
+            "createdAtUnixMs": "1710000000002",
+            "identitySha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "origin": "explicit_review_confirm",
+            "permissions": {
+              "activeProbe": false,
+              "directToProxy": false,
+              "hedge": false,
+              "proxyToDirect": false,
+              "withinOriginalGroup": true
+            },
+            "recordId": "egr1:44444444444444444444444444444444",
+            "reviewSha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "revision": "1",
+            "schemaVersion": 1,
+            "scope": {
+              "rule": {
+                "bindingOrdinal": 2,
+                "kind": "Match",
+                "originalAdapter": "AUTO",
+                "originalAdapterSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "originalAdapterType": "group",
+                "originalGroup": {
+                  "memberSetSha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "name": "AUTO",
+                  "semanticSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "ruleFingerprint": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "ruleSpace": "main"
+              }
+            },
+            "source": {
+              "configurationRevision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "profileId": "profile_fixture"
+            }
+          },
+          "revision": "2",
+          "scopeSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "slotRevision": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ],
+      "sourceStateVersion": {
+        "generation": "14",
+        "lineage": "s1:11111111111111111111111111111111"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "current-grant-161",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

@@ -358,13 +358,21 @@ class UiPreferencesView {
     required this.smartRouting,
     required this.generation,
     this.quickSettingsHintAcknowledged = false,
+    this.profileIntroductionSha256 = '',
   });
 
   final String language;
   final bool smartRouting;
   final int generation;
   final bool quickSettingsHintAcknowledged;
+  final String profileIntroductionSha256;
 }
+
+final _profileIntroductionSha256Pattern = RegExp(r'^[0-9a-f]{64}$');
+
+bool validProfileIntroductionSha256(String value) =>
+    value.isEmpty ||
+    value.length == 64 && _profileIntroductionSha256Pattern.hasMatch(value);
 
 class NotificationPermissionView {
   NotificationPermissionView({

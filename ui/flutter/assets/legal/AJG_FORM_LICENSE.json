@@ -1,0 +1,19 @@
+{
+  "schema": "netpilot.exact-go-module-root-license.v1",
+  "component": {
+    "name": "github.com/ajg/form",
+    "version": "v1.7.1",
+    "bom-ref": "go:github.com/ajg/form@v1.7.1",
+    "purl": "pkg:golang/github.com/ajg/form@v1.7.1",
+    "module_sum_kind": "go-directory-checksum-not-file-sha256",
+    "module_sum": "h1:OsnBDzTkrWdrxvEnO68I72ZVGJGNaMwPhoAm0V+llgc="
+  },
+  "declared_expression": "BSD-3-Clause",
+  "original_license_member": "github.com/ajg/form@v1.7.1/LICENSE",
+  "original_text_sha256": "a66b5c17a29c5b28713fc55662593eb22fab1332d0060bdae5ff8c890e821c67",
+  "original_text_size_bytes": 1481,
+  "original_text_utf8": "Copyright (c) 2014 Alvaro J. Genial. All rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are\nmet:\n\n   * Redistributions of source code must retain the above copyright\nnotice, this list of conditions and the following disclaimer.\n   * Redistributions in binary form must reproduce the above\ncopyright notice, this list of conditions and the following disclaimer\nin the documentation and/or other materials provided with the\ndistribution.\n   * Neither the name of Google Inc. nor the names of its\ncontributors may be used to endorse or promote products derived from\nthis software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n\"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT\nLIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR\nA PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT\nOWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,\nSPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT\nLIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\nDATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY\nTHEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\nOF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n",
+  "scope": "Exact versioned module root LICENSE only. Embedded files, dependencies, corresponding source and legal review remain separate.",
+  "legal_review": "unknown",
+  "rights_or_compatibility_approval": false
+}

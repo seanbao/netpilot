@@ -131,6 +131,85 @@ RuntimeConfigView mergeExactRuntimeSnapshots({
       snapshot: changeSnapshot,
     );
 
+/// Assembles display data from independently retained owner snapshots.
+///
+/// This is deliberately not an exact OP110 merge. The configuration keeps its
+/// original StateVersion, while each evidence stream keeps its own coverage,
+/// version and capture time. Joint conclusions must separately require a common
+/// Core version; successful pagination alone does not provide that cohort.
+RuntimeConfigView assembleIndependentRuntimeEvidenceSnapshots({
+  required RuntimeConfigView config,
+  required RuntimeEvidenceOwner owner,
+  required RuntimeObservationSnapshotView observationSnapshot,
+  required RuntimeMetricSampleSnapshotView metricSampleSnapshot,
+}) {
+  if (config.profileId != owner.profileId ||
+      observationSnapshot.owner != owner ||
+      metricSampleSnapshot.owner != owner ||
+      observationSnapshot.coverage.owner != owner ||
+      metricSampleSnapshot.coverage.owner != owner ||
+      !observationSnapshot.coverage.exactOwnerRetainedWindowComplete ||
+      !metricSampleSnapshot.coverage.exactOwnerRetainedWindowComplete) {
+    throw const FormatException(
+      'independent runtime evidence requires complete snapshots of its exact owner',
+    );
+  }
+  _requireIndependentRuntimeStateVersion(
+    partition: 'OP127',
+    baseline: config.stateVersion,
+    snapshot: observationSnapshot.coverage.snapshotStateVersion,
+  );
+  _requireIndependentRuntimeStateVersion(
+    partition: 'OP128',
+    baseline: config.stateVersion,
+    snapshot: metricSampleSnapshot.coverage.snapshotStateVersion,
+  );
+  return config.copyWith(
+    observations: observationSnapshot.observations,
+    observationTotal: observationSnapshot.coverage.sourceTotal,
+    metricSamples: metricSampleSnapshot.samples,
+    metricSampleTotal: metricSampleSnapshot.coverage.sourceTotal,
+    observationCoverage: observationSnapshot.coverage,
+    metricSampleCoverage: metricSampleSnapshot.coverage,
+  );
+}
+
+/// Adds independently captured profile history without relabelling OP110.
+RuntimeConfigView assembleIndependentRuntimeChangeSnapshot({
+  required RuntimeConfigView config,
+  required RuntimeChangeSnapshotView snapshot,
+}) {
+  if (config.profileId != snapshot.profileId ||
+      snapshot.coverage.profileId != config.profileId ||
+      !snapshot.coverage.exactRetainedWindowComplete) {
+    throw const FormatException(
+      'independent runtime changes require a complete snapshot of its exact profile',
+    );
+  }
+  _requireIndependentRuntimeStateVersion(
+    partition: 'OP129',
+    baseline: config.stateVersion,
+    snapshot: snapshot.coverage.snapshotStateVersion,
+  );
+  return config.copyWith(
+    changeHistory: snapshot.changes,
+    changeHistoryTotal: snapshot.coverage.sourceTotal,
+    changeHistoryCoverage: snapshot.coverage,
+  );
+}
+
+void _requireIndependentRuntimeStateVersion({
+  required String partition,
+  required CoreStateVersionView baseline,
+  required CoreStateVersionView? snapshot,
+}) {
+  if (snapshot == null || !snapshot.covers(baseline)) {
+    throw FormatException(
+      'independent $partition snapshot is older than OP110 or belongs to another Core lineage',
+    );
+  }
+}
+
 void _requireExactRuntimeStateVersion({
   required String partition,
   required CoreStateVersionView baseline,

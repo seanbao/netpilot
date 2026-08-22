@@ -3,9 +3,36 @@ enum HomeRoute {
   advancedProfiles,
   advancedPolicy,
   advancedRules,
-  advancedDiagnostics;
+  advancedDiagnostics,
+  activity;
 
   bool get isAdvanced => this != HomeRoute.home;
+
+  HomeRoute get primaryDestination => switch (this) {
+        HomeRoute.home => HomeRoute.home,
+        HomeRoute.activity ||
+        HomeRoute.advancedDiagnostics =>
+          HomeRoute.activity,
+        _ => HomeRoute.advancedProfiles,
+      };
+
+  bool get isSecondary => this != primaryDestination;
+
+  int get primaryDestinationIndex => switch (primaryDestination) {
+        HomeRoute.home => 0,
+        HomeRoute.activity => 1,
+        _ => 2,
+      };
+
+  // Drill-down destinations follow their workspace for directional navigation.
+  int get navigationOrder => switch (this) {
+        HomeRoute.home => 0,
+        HomeRoute.activity => 1,
+        HomeRoute.advancedDiagnostics => 2,
+        HomeRoute.advancedProfiles => 3,
+        HomeRoute.advancedPolicy => 4,
+        HomeRoute.advancedRules => 5,
+      };
 
   int get advancedSectionIndex => switch (this) {
         HomeRoute.home => 0,
@@ -13,6 +40,7 @@ enum HomeRoute {
         HomeRoute.advancedPolicy => 1,
         HomeRoute.advancedRules => 2,
         HomeRoute.advancedDiagnostics => 3,
+        HomeRoute.activity => 4,
       };
 
   static HomeRoute fromIndex(int value) {
@@ -33,10 +61,11 @@ enum HomeRoute {
         1 => HomeRoute.advancedPolicy,
         2 => HomeRoute.advancedRules,
         3 => HomeRoute.advancedDiagnostics,
+        4 => HomeRoute.activity,
         _ => throw RangeError.range(
             value,
             0,
-            3,
+            4,
             'value',
             'invalid advanced workspace section index',
           ),

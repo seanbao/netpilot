@@ -1,8 +1,12 @@
 import 'app_strings.dart';
+import 'bridge/control_v1_errors.dart';
+import 'bridge/gen/netpilot/v1/common.pb.dart' as common;
 
 enum UiMessageKind {
   profileTextRequired,
   notificationPermissionDenied,
+  notificationPermissionInterrupted,
+  notificationPermissionTimedOut,
   routingReloaded,
   routingReloadNotApplied,
   runtimeApplyCommitted,
@@ -19,7 +23,14 @@ enum UiMessageKind {
   startupSettlementTimeout,
   sampleProfileLoaded,
   profileSwitchBlocked,
+  profileSwitchTargetUnavailable,
+  profileSwitchInterrupted,
+  profileSwitchConnected,
+  frameworkAlwaysOnStop,
   ruleReviewExpired,
+  ruleDraftCleanupFailed,
+  tunnelStatusReadWarning,
+  profileFileTooLarge,
   bridgeError,
   rawText,
 }
@@ -28,6 +39,24 @@ class UiMessage {
   const UiMessage(this.kind, [this.detail = '']);
 
   factory UiMessage.bridgeError(Object error) {
+    if (error is NotificationPermissionRequestCancelled) {
+      return const UiMessage(UiMessageKind.notificationPermissionInterrupted);
+    }
+    if (error is NotificationPermissionRequestTimedOut) {
+      return const UiMessage(UiMessageKind.notificationPermissionTimedOut);
+    }
+    if (error is NetPilotControlV1Exception &&
+        error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST &&
+        error.activityRequestBrokerCode == 'PROFILE_FILE_TOO_LARGE') {
+      return const UiMessage(UiMessageKind.profileFileTooLarge);
+    }
+    if (error is NetPilotControlV1Exception &&
+        error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST &&
+        error.code == common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION &&
+        error.fieldViolations
+            .containsKey('execute.stop_tunnel.android_always_on')) {
+      return const UiMessage(UiMessageKind.frameworkAlwaysOnStop);
+    }
     return UiMessage(UiMessageKind.bridgeError, error.toString());
   }
 
@@ -44,6 +73,10 @@ class UiMessage {
         return t.profileTextRequired;
       case UiMessageKind.notificationPermissionDenied:
         return t.notificationPermissionDenied;
+      case UiMessageKind.notificationPermissionInterrupted:
+        return t.notificationPermissionInterrupted;
+      case UiMessageKind.notificationPermissionTimedOut:
+        return t.notificationPermissionTimedOut;
       case UiMessageKind.routingReloaded:
         return t.routingReloaded;
       case UiMessageKind.routingReloadNotApplied:
@@ -76,14 +109,42 @@ class UiMessage {
         return t.sampleProfileLoaded;
       case UiMessageKind.profileSwitchBlocked:
         return t.profileSwitchBlocked;
+      case UiMessageKind.profileSwitchTargetUnavailable:
+        return t.isZh
+            ? '目标配置暂时无法连接。请检查配置或刷新后重试。'
+            : 'The destination profile is not ready to connect. Check the profile or refresh before trying again.';
+      case UiMessageKind.profileSwitchInterrupted:
+        return t.isZh
+            ? '切换未确认完成。请检查 VPN 状态，再选择配置并连接。'
+            : 'The switch did not reach a confirmed connection. Check the VPN status before selecting a profile and connecting.';
+      case UiMessageKind.profileSwitchConnected:
+        return t.isZh ? '已连接到所选配置。' : 'Connected using the selected profile.';
+      case UiMessageKind.frameworkAlwaysOnStop:
+        return t.isZh
+            ? 'Android 正在维持此 VPN 连接。请在 Android VPN 设置中关闭「始终开启 VPN」，然后断开或切换配置。'
+            : 'Android is keeping this VPN connected. Turn off Always-on VPN in Android VPN settings before disconnecting or switching profiles.';
+      case UiMessageKind.ruleDraftCleanupFailed:
+        return t.ruleDraftCleanupFailed;
       case UiMessageKind.ruleReviewExpired:
         return t.ruleReviewExpired;
+      case UiMessageKind.profileFileTooLarge:
+        return t.profileFileTooLarge;
       case UiMessageKind.bridgeError:
         return t.errorMessage(detail);
+      case UiMessageKind.tunnelStatusReadWarning:
+        return t.tunnelStatusReadWarning;
       case UiMessageKind.rawText:
         return detail;
     }
   }
+}
+
+/// Point-in-time read freshness only; never a mutation outcome or authority.
+class TunnelStatusReadWarning {
+  const TunnelStatusReadWarning({required this.generation});
+  final int generation;
+  UiMessage get message =>
+      const UiMessage(UiMessageKind.tunnelStatusReadWarning);
 }
 
 class UiOperationState {
@@ -92,18 +153,21 @@ class UiOperationState {
     required this.busyPhase,
     required this.error,
     required this.notice,
+    this.tunnelReadWarning,
   });
 
   const UiOperationState.idle()
       : busy = false,
         busyPhase = '',
         error = null,
-        notice = null;
+        notice = null,
+        tunnelReadWarning = null;
 
   final bool busy;
   final String busyPhase;
   final UiMessage? error;
   final UiMessage? notice;
+  final TunnelStatusReadWarning? tunnelReadWarning;
 
   UiOperationState begin({String busyPhase = 'action'}) {
     return UiOperationState(
@@ -111,6 +175,7 @@ class UiOperationState {
       busyPhase: busyPhase,
       error: null,
       notice: null,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
 
@@ -120,6 +185,7 @@ class UiOperationState {
       busyPhase: '',
       error: error,
       notice: notice,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
 
@@ -129,6 +195,7 @@ class UiOperationState {
       busyPhase: busyPhase,
       error: error,
       notice: null,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
 
@@ -142,6 +209,7 @@ class UiOperationState {
       busyPhase: busyPhase,
       error: null,
       notice: notice,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
 
@@ -151,6 +219,7 @@ class UiOperationState {
       busyPhase: busyPhase,
       error: null,
       notice: null,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
 
@@ -160,6 +229,15 @@ class UiOperationState {
       busyPhase: busyPhase,
       error: error,
       notice: null,
+      tunnelReadWarning: tunnelReadWarning,
     );
   }
+
+  UiOperationState withTunnelReadWarning(TunnelStatusReadWarning? warning) =>
+      UiOperationState(
+          busy: busy,
+          busyPhase: busyPhase,
+          error: error,
+          notice: notice,
+          tunnelReadWarning: warning);
 }

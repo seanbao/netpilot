@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/connection_choice_field.dart';
 import '../diagnostics/runtime_overview.dart';
 import '../widgets/presentation.dart';
 import 'path_order_editor.dart';
@@ -56,6 +59,8 @@ const runtimePolicyExpertParametersSemanticsIdentifier =
     'netpilot.policy.expert_parameters';
 const runtimePolicyEffectiveLayersSemanticsIdentifier =
     'netpilot.policy.effective_layers';
+const runtimePolicySwitchScopeSemanticsIdentifier =
+    'netpilot.policy.switch_scope';
 
 class RuntimePolicyPanel extends StatefulWidget {
   const RuntimePolicyPanel({
@@ -85,6 +90,17 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
     final t = context.t;
     final config = widget.config;
     final policy = config.runtimePolicy;
+    // Editable identity is stable across telemetry-only polling. Older Hosts
+    // without it retain their original full StateVersion fence.
+    final selectionAuthority = jsonEncode([
+      config.profileId,
+      config.stateVersion.lineage,
+      config.configurationRevision,
+      if (config.configurationRevision.isEmpty) config.stateVersion.generation,
+      widget.smartRouting,
+      policy.toJson(),
+      config.availablePaths.map((path) => path.key).toList(),
+    ]);
     final proxyPath = firstNonDirectPath(config.availablePaths);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,7 +110,15 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
           value: widget.smartRouting,
           onChanged: widget.busy ? null : widget.onSmartRoutingChanged,
           title: Text(t.smartRouting),
-          subtitle: Text(t.smartRoutingBody),
+          subtitle: Text(
+            widget.smartRouting
+                ? (t.isZh
+                    ? '原配置规则默认决定出口；仅已明确授权的范围可自动调整新连接。'
+                    : 'Original profile rules control routing by default; only explicitly authorized scopes may adapt new connections.')
+                : (t.isZh
+                    ? '仅使用导入配置的规则。'
+                    : 'Use only the imported profile rules.'),
+          ),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -103,18 +127,26 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
               ? null
               : (value) => _submitPolicy(policy.copyWith(enabled: value)),
           title: Text(t.netpilotOverride),
-          subtitle: Text(t.netpilotOverrideBody),
+          subtitle: Text(
+            !widget.smartRouting
+                ? (t.isZh
+                    ? '偏好已保存；开启选路后也仅在已明确授权的范围内生效。'
+                    : 'Preference saved; when routing is on, it still applies only within explicitly authorized scopes.')
+                : policy.enabled
+                    ? (t.isZh
+                        ? '仅在已明确授权的范围内，依据获准探测和真实连接样本调整顺序。'
+                        : 'Reorder only within explicitly authorized scopes, using authorized probes and real connection observations.')
+                    : (t.isZh
+                        ? '仅在已明确授权的范围内保持候选顺序；候选名单不是授权。'
+                        : 'Keep candidate order only within explicitly authorized scopes; a candidate list is not authorization.'),
+          ),
         ),
-        const SizedBox(height: NetPilotSpacing.sm),
-        RoutingInterventionPanel(
-          config: config,
-          smartRouting: widget.smartRouting,
-        ),
+        _PolicySwitchScope(),
         const SizedBox(height: NetPilotSpacing.md),
         Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            t.commonPolicies,
+            t.isZh ? '快速设置候选顺序' : 'Set candidate order',
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ),
@@ -140,8 +172,8 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
           ],
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          isExpanded: true,
+        ConnectionChoiceField<String>(
+          selectionAuthority: selectionAuthority,
           initialValue: runtimePolicyStrategyOptions.contains(policy.strategy)
               ? policy.strategy
               : 'balanced',
@@ -151,7 +183,7 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
           ),
           items: [
             for (final strategy in runtimePolicyStrategyOptions)
-              DropdownMenuItem(
+              ConnectionChoiceOption(
                 value: strategy,
                 child: Text(t.strategy(strategy)),
               ),
@@ -164,8 +196,8 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
                 },
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<int>(
-          isExpanded: true,
+        ConnectionChoiceField<int>(
+          selectionAuthority: selectionAuthority,
           initialValue: ruleCacheTtlOptions.contains(policy.cacheTtlSeconds)
               ? policy.cacheTtlSeconds
               : 604800,
@@ -175,7 +207,7 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
           ),
           items: [
             for (final seconds in ruleCacheTtlOptions)
-              DropdownMenuItem(
+              ConnectionChoiceOption(
                 value: seconds,
                 child: Text(t.cacheTtlLabel(seconds)),
               ),
@@ -189,12 +221,18 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
         ),
         const SizedBox(height: 8),
         PathOrderEditor(
+          selectionAuthority: selectionAuthority,
           paths: config.availablePaths,
           selectedPaths: policy.candidatePaths,
           enabled: !widget.busy,
           onChanged: (paths) => _submitPolicyPaths(policy, paths),
         ),
         const SizedBox(height: 12),
+        RoutingInterventionPanel(
+          config: config,
+          smartRouting: widget.smartRouting,
+        ),
+        const SizedBox(height: NetPilotSpacing.md),
         _EffectiveLayersDetails(
           layers: runtimeOverview(
             config: config,
@@ -203,6 +241,7 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
         ),
         const SizedBox(height: 12),
         _ExpertPolicyParameters(
+          selectionAuthority: selectionAuthority,
           policy: policy,
           busy: widget.busy,
           onChanged: _submitPolicy,
@@ -270,6 +309,43 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
   }
 }
 
+/// Keep the effect of each control beside it; expose the complete boundaries
+/// separately so large text does not turn each switch into an explanation page.
+class _PolicySwitchScope extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    return Semantics(
+      identifier: runtimePolicySwitchScopeSemanticsIdentifier,
+      container: true,
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: NetPilotSpacing.sm),
+        title: Text(t.isZh ? '开关作用与边界' : 'What these switches control'),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t.smartRouting,
+                    style: Theme.of(context).textTheme.labelLarge),
+                const SizedBox(height: NetPilotSpacing.xxs),
+                Text(t.smartRoutingBody),
+                const SizedBox(height: NetPilotSpacing.sm),
+                Text(t.netpilotOverride,
+                    style: Theme.of(context).textTheme.labelLarge),
+                const SizedBox(height: NetPilotSpacing.xxs),
+                Text(t.netpilotOverrideBody),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EffectiveLayersDetails extends StatelessWidget {
   const _EffectiveLayersDetails({required this.layers});
 
@@ -299,6 +375,7 @@ class _EffectiveLayersDetails extends StatelessWidget {
 
 class _ExpertPolicyParameters extends StatelessWidget {
   const _ExpertPolicyParameters({
+    required this.selectionAuthority,
     required this.policy,
     required this.busy,
     required this.onChanged,
@@ -307,6 +384,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
   final RuntimePolicyView policy;
   final bool busy;
   final ValueChanged<RuntimePolicyView> onChanged;
+  final Object selectionAuthority;
 
   @override
   Widget build(BuildContext context) {
@@ -322,8 +400,8 @@ class _ExpertPolicyParameters extends StatelessWidget {
           subtitle: Text(t.expertParametersBody),
           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           children: [
-            DropdownButtonFormField<String>(
-              isExpanded: true,
+            ConnectionChoiceField<String>(
+              selectionAuthority: selectionAuthority,
               initialValue:
                   runtimePolicyLogLevelOptions.contains(policy.logLevel)
                       ? policy.logLevel
@@ -334,7 +412,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
               ),
               items: [
                 for (final level in runtimePolicyLogLevelOptions)
-                  DropdownMenuItem(
+                  ConnectionChoiceOption(
                     value: level,
                     child: Text(
                       t.runtimeLogLevelLabel(level),
@@ -355,8 +433,8 @@ class _ExpertPolicyParameters extends StatelessWidget {
               builder: (context, constraints) {
                 final stacked = constraints.maxWidth < 520 ||
                     MediaQuery.textScalerOf(context).scale(1) > 1.3;
-                final threshold = DropdownButtonFormField<int>(
-                  isExpanded: true,
+                final threshold = ConnectionChoiceField<int>(
+                  selectionAuthority: selectionAuthority,
                   initialValue: runtimePolicySuspectThresholdOptions.contains(
                     policy.suspectThreshold,
                   )
@@ -368,7 +446,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
                   ),
                   items: [
                     for (final count in runtimePolicySuspectThresholdOptions)
-                      DropdownMenuItem(
+                      ConnectionChoiceOption(
                         value: count,
                         child: Text(t.suspectThresholdLabel(count)),
                       ),
@@ -380,8 +458,8 @@ class _ExpertPolicyParameters extends StatelessWidget {
                           onChanged(policy.copyWith(suspectThreshold: value));
                         },
                 );
-                final timeout = DropdownButtonFormField<int>(
-                  isExpanded: true,
+                final timeout = ConnectionChoiceField<int>(
+                  selectionAuthority: selectionAuthority,
                   initialValue: runtimePolicyProbeTimeoutOptions.contains(
                     policy.probeTimeoutMs,
                   )
@@ -393,7 +471,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
                   ),
                   items: [
                     for (final milliseconds in runtimePolicyProbeTimeoutOptions)
-                      DropdownMenuItem(
+                      ConnectionChoiceOption(
                         value: milliseconds,
                         child: Text(t.probeTimeoutLabel(milliseconds)),
                       ),
@@ -424,8 +502,8 @@ class _ExpertPolicyParameters extends StatelessWidget {
               },
             ),
             const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
+            ConnectionChoiceField<String>(
+              selectionAuthority: selectionAuthority,
               initialValue: runtimePolicyProbeExpectedOptions.contains(
                 policy.probeExpected,
               )
@@ -437,7 +515,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
               ),
               items: [
                 for (final expected in runtimePolicyProbeExpectedOptions)
-                  DropdownMenuItem(
+                  ConnectionChoiceOption(
                     value: expected,
                     child: Text(t.probeExpectedLabel(expected)),
                   ),
@@ -450,8 +528,8 @@ class _ExpertPolicyParameters extends StatelessWidget {
                     },
             ),
             const SizedBox(height: 8),
-            DropdownButtonFormField<int>(
-              isExpanded: true,
+            ConnectionChoiceField<int>(
+              selectionAuthority: selectionAuthority,
               initialValue: runtimePolicyBandwidthBytesOptions.contains(
                 policy.bandwidthBytes,
               )
@@ -463,7 +541,7 @@ class _ExpertPolicyParameters extends StatelessWidget {
               ),
               items: [
                 for (final bytes in runtimePolicyBandwidthBytesOptions)
-                  DropdownMenuItem(
+                  ConnectionChoiceOption(
                     value: bytes,
                     child: Text(t.bandwidthBytesLabel(bytes)),
                   ),

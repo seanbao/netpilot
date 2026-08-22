@@ -6,6 +6,7 @@ internal data class AndroidPlatformNativeServiceIntentShape(
     val componentPackage: String?,
     val componentClass: String?,
     val extras: Map<String, Any?>,
+    val targetPackage: String? = null,
 )
 
 /** A fully validated Service start. Raw Intent data must never cross this boundary. */
@@ -17,7 +18,12 @@ internal sealed interface AndroidPlatformNativeServiceValidatedStartEnvelope {
     data class DurableRecovery(
         /** Correlates one Worker request; it grants no effect or claim execution authority. */
         val takeoverRequestGeneration: Long?,
-    ) : AndroidPlatformNativeServiceValidatedStartEnvelope
+        val alwaysOnStartSource: AndroidFrameworkAlwaysOnStartSource? = null,
+    ) : AndroidPlatformNativeServiceValidatedStartEnvelope {
+        init {
+            require(takeoverRequestGeneration == null || alwaysOnStartSource == null)
+        }
+    }
 
     /**
      * Framework-owned START_STICKY restart.
@@ -40,6 +46,7 @@ internal object AndroidPlatformNativeServiceIntentContract {
     const val ACTION_NOTIFICATION_STOP =
         "app.netpilot.android.action.STOP_DURABLE_TUNNEL_FROM_NOTIFICATION"
     const val SYSTEM_VPN_SERVICE_ACTION = "android.net.VpnService"
+    const val ACTION_POST_UNLOCK_RECOVERY = "app.netpilot.android.action.RECOVER_ALWAYS_ON_AFTER_BOOT"
     const val EXTRA_EFFECT_ID = "app.netpilot.android.extra.NATIVE_EFFECT_ID"
     const val EXTRA_CLAIM_DISPATCH_TOKEN =
         "app.netpilot.android.extra.NATIVE_CLAIM_DISPATCH_TOKEN"
@@ -130,6 +137,19 @@ internal object AndroidPlatformNativeServiceIntentContract {
             requireRecoveryWake(shape)
             AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
                 takeoverRequestGeneration = null,
+                alwaysOnStartSource = AndroidFrameworkAlwaysOnStartSource.SystemVpnService,
+            )
+        }
+        ACTION_POST_UNLOCK_RECOVERY -> {
+            if (shape.componentPackage != SERVICE_PACKAGE || shape.componentClass != SERVICE_CLASS ||
+                (shape.targetPackage != null && shape.targetPackage != SERVICE_PACKAGE) ||
+                shape.extras.isNotEmpty()
+            ) {
+                fail("post-unlock recovery wake has an invalid explicit component or payload")
+            }
+            AndroidPlatformNativeServiceValidatedStartEnvelope.DurableRecovery(
+                takeoverRequestGeneration = null,
+                alwaysOnStartSource = AndroidFrameworkAlwaysOnStartSource.PostUnlockFallback,
             )
         }
         ACTION_NOTIFICATION_STOP -> AndroidPlatformNativeServiceValidatedStartEnvelope
@@ -164,7 +184,8 @@ internal object AndroidPlatformNativeServiceIntentContract {
      *
      * Neither shape may transport a durable ticket. The application wake carries exactly one
      * positive request-correlation generation. The system entry carries no extras and may omit its
-     * explicit component when delivered by the framework, but it may never name another component.
+     * explicit component when addressed to NetPilot's package by Android, but it may never name
+     * another package or component.
      */
     fun requireRecoveryWake(shape: AndroidPlatformNativeServiceIntentShape) {
         when (shape.action) {
@@ -191,12 +212,14 @@ internal object AndroidPlatformNativeServiceIntentContract {
                 if (shape.extras.isNotEmpty()) {
                     fail("system VPN recovery wake must not contain extras")
                 }
-                if (
-                    (shape.componentPackage != null || shape.componentClass != null) &&
-                    (shape.componentPackage != SERVICE_PACKAGE ||
-                        shape.componentClass != SERVICE_CLASS)
+                val componentMatches = shape.componentPackage == SERVICE_PACKAGE &&
+                    shape.componentClass == SERVICE_CLASS
+                val packageMatches = shape.componentPackage == null && shape.componentClass == null &&
+                    shape.targetPackage == SERVICE_PACKAGE
+                if ((!componentMatches && !packageMatches) ||
+                    (shape.targetPackage != null && shape.targetPackage != SERVICE_PACKAGE)
                 ) {
-                    fail("system VPN recovery wake names another component")
+                    fail("system VPN recovery wake does not address this service")
                 }
             }
             else -> fail("native Service recovery wake action is invalid")

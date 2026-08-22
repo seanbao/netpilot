@@ -5,12 +5,16 @@ internal data class AndroidRuntimeMonitorRequest(
     val clashPort: Int,
     val sessionRef: AndroidTunnelSessionRef? = null,
     val artifactOwner: AndroidTunnelArtifactOwner? = null,
+    val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
+    val observationOwnerEpoch: String = "",
 ) {
     val valid: Boolean
         get() = profileID.isNotBlank() &&
             clashPort > 0 &&
             artifactOwner != null &&
-            sessionRef == artifactOwner.sessionCursor.ref
+            sessionRef == artifactOwner.sessionCursor.ref &&
+            (appliedSourceReceipt == null || appliedSourceReceipt.matches(profileID, artifactOwner.artifact)) &&
+            (observationOwnerEpoch.isEmpty() || appliedSourceReceipt != null && AndroidPrestackObservationContext.validEpoch(observationOwnerEpoch))
 }
 
 /** Unique ownership proof for one monitor instance, even when a session ref is reused. */

@@ -26,6 +26,24 @@ import org.junit.Test
 
 class AndroidControlV1HostCommandCanonicalizerTest {
     @Test
+    fun `Start policy empty is legacy and a supplied hash binds mutation identity`() {
+        val legacy = startRequest(absentExpectation())
+        val empty = legacy.toBuilder().setStartTunnel(legacy.startTunnel.toBuilder().setExpectedRoutingPolicySha256("")).build()
+        val expected = "sha256:" + "7".repeat(64)
+        val fenced = legacy.toBuilder().setStartTunnel(legacy.startTunnel.toBuilder().setExpectedRoutingPolicySha256(expected)).build()
+        val first = AndroidControlV1HostCommandCanonicalizer.canonicalize(legacy)
+        assertEquals(first, AndroidControlV1HostCommandCanonicalizer.canonicalize(empty))
+        val bound = AndroidControlV1HostCommandCanonicalizer.canonicalize(fenced)
+        assertTrue(bound.canonicalJSON.contains("\"expected_routing_policy_sha256\":\"$expected\""))
+        assertTrue(first.fingerprint != bound.fingerprint)
+        AndroidControlV1HostCommandCanonicalizer.validateMutationAdmission(validEnvelope(fenced, Operation.OPERATION_START_TUNNEL))
+        for (bad in listOf("7".repeat(64), "sha256:" + "A".repeat(64), " ", "sha256:short")) {
+            val invalid = legacy.toBuilder().setStartTunnel(legacy.startTunnel.toBuilder().setExpectedRoutingPolicySha256(bad)).build()
+            assertViolation("execute.start_tunnel.expected_routing_policy_sha256", validEnvelope(invalid, Operation.OPERATION_START_TUNNEL))
+        }
+    }
+
+    @Test
     fun `all five host command fingerprints match shared canonical fixtures`() {
         goldenCommands().forEach { golden ->
             val actual = AndroidControlV1HostCommandCanonicalizer.canonicalize(golden.execute)
@@ -153,6 +171,38 @@ class AndroidControlV1HostCommandCanonicalizerTest {
             "execute.update_ui_preferences.language_tag",
             "execute.update_ui_preferences.expected_host_state_version",
         )
+    }
+
+    @Test
+    fun `profile guide patch binds set and clear without changing legacy preference identity`() {
+        val legacy = goldenCommands().first { it.fixture == "update_ui_preferences" }
+        val kind = Operation.OPERATION_UPDATE_UI_PREFERENCES
+        val unchanged = AndroidControlV1HostCommandCanonicalizer.canonicalize(legacy.execute)
+        assertEquals(fixtureFingerprint(legacy.fixture), unchanged.fingerprint)
+
+        fun request(value: String): ExecuteRequest = legacy.execute.toBuilder()
+            .setUpdateUiPreferences(
+                legacy.execute.updateUiPreferences.toBuilder()
+                    .setProfileIntroductionSha256(value),
+            ).build()
+
+        val checkpoint = "abcd0123".repeat(8)
+        val set = AndroidControlV1HostCommandCanonicalizer.validateMutationAdmission(
+            validEnvelope(request(checkpoint), kind),
+        ).canonicalPayload
+        val clear = AndroidControlV1HostCommandCanonicalizer.validateMutationAdmission(
+            validEnvelope(request(""), kind),
+        ).canonicalPayload
+        assertEquals(3, setOf(unchanged.fingerprint, set.fingerprint, clear.fingerprint).size)
+        assertEquals(checkpoint, JSONObject(set.canonicalJSON).getString("profile_introduction_sha256"))
+        assertEquals("", JSONObject(clear.canonicalJSON).getString("profile_introduction_sha256"))
+
+        for (invalid in listOf("sha256:$checkpoint", "A".repeat(64), "f".repeat(63), "$checkpoint\u0000")) {
+            assertViolation(
+                "execute.update_ui_preferences.profile_introduction_sha256",
+                validEnvelope(request(invalid), kind),
+            )
+        }
     }
 
     @Test

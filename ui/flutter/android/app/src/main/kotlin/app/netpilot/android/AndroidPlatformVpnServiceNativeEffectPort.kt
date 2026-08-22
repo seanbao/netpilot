@@ -7,6 +7,7 @@ internal sealed interface AndroidPlatformVpnServiceNativeCommand {
         val desiredArtifact: AndroidPlatformNativeArtifact,
         val profileID: String,
         val clashPort: Int,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformVpnServiceNativeCommand
 
     data class Reload(
@@ -17,6 +18,7 @@ internal sealed interface AndroidPlatformVpnServiceNativeCommand {
         val profileID: String,
         val clashPort: Int,
         val verifiedRecovery: AndroidPlatformNativeRuntimeVerifiedRecovery? = null,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformVpnServiceNativeCommand
 
     data class Rollback(
@@ -27,6 +29,7 @@ internal sealed interface AndroidPlatformVpnServiceNativeCommand {
         val profileID: String,
         val clashPort: Int,
         val verifiedRecovery: AndroidPlatformNativeRuntimeVerifiedRecovery? = null,
+        val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     ) : AndroidPlatformVpnServiceNativeCommand
 
     data class Stop(
@@ -110,8 +113,10 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
     override fun execute(
         request: AndroidPlatformNativeEffectRequest,
     ): AndroidPlatformNativeEffectOutcome {
-        val pre = observeEvidence("pre-dispatch")
-            ?: return uncertain("VpnService pre-dispatch evidence is unavailable")
+        val pre = when (val observation = observeEvidence(EvidenceStage.PreDispatch)) {
+            is EvidenceObservation.Available -> observation.evidence
+            is EvidenceObservation.Unavailable -> return uncertain(observation.detail)
+        }
         if (!pre.isCurrentServiceInstance ||
             pre.serviceOwnerGeneration != expectedServiceOwnerLease.generation
         ) {
@@ -166,8 +171,10 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
     private fun confirmAlreadyReleasedCleanup(
         pre: AndroidPlatformVpnServiceNativeRuntimeEvidence,
     ): AndroidPlatformNativeEffectOutcome {
-        val post = observeEvidence("already-released cleanup")
-            ?: return uncertain("VpnService already-released cleanup evidence is unavailable")
+        val post = when (val observation = observeEvidence(EvidenceStage.AlreadyReleasedCleanup)) {
+            is EvidenceObservation.Available -> observation.evidence
+            is EvidenceObservation.Unavailable -> return uncertain(observation.detail)
+        }
         if (
             !sameService(pre) ||
             !pre.foregroundReady ||
@@ -187,8 +194,10 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
     ): AndroidPlatformNativeEffectOutcome {
         val witness = canonicalWitness(outcome.externalWitnessID)
             ?: return uncertain("VpnService success witness is invalid")
-        val post = observeEvidence("post-success")
-            ?: return uncertain("VpnService post-success evidence is unavailable")
+        val post = when (val observation = observeEvidence(EvidenceStage.PostSuccess)) {
+            is EvidenceObservation.Available -> observation.evidence
+            is EvidenceObservation.Unavailable -> return uncertain(observation.detail)
+        }
         if (!sameService(post) ||
             !post.foregroundReady ||
             post.activeOwner != mapping.expectedOwnerAfterSuccess ||
@@ -207,8 +216,10 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
         val witness = canonicalWitness(outcome.externalWitnessID)
             ?: return uncertain("VpnService terminal witness is invalid")
         val detail = canonicalDetail(outcome.detail, "VpnService native runtime failed")
-        val post = observeEvidence("post-failure")
-            ?: return uncertain("VpnService post-failure evidence is unavailable")
+        val post = when (val observation = observeEvidence(EvidenceStage.PostFailure)) {
+            is EvidenceObservation.Available -> observation.evidence
+            is EvidenceObservation.Unavailable -> return uncertain(observation.detail)
+        }
         if (!sameService(post) ||
             post.activeOwner != mapping.expectedOwnerAfterFailure ||
             outcome.observedOwner != mapping.expectedOwnerAfterFailure
@@ -234,6 +245,7 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
                     request.desiredArtifact,
                     request.profileID,
                     request.clashPort,
+                    request.appliedSourceReceipt,
                 )
                 MappedRequest(
                     expectedOwnerBefore = null,
@@ -264,6 +276,7 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
                     request.verifiedRecovery.also { verified ->
                         requireRecoveryBinding(request, verified, applied, desired)
                     },
+                    request.appliedSourceReceipt,
                 )
                 val recovering = request.recoveryAuthorization != null
                 MappedRequest(
@@ -298,6 +311,7 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
                     request.verifiedRecovery.also { verified ->
                         requireRecoveryBinding(request, verified, failed, restored)
                     },
+                    request.appliedSourceReceipt,
                 )
                 val recovering = request.recoveryAuthorization != null
                 MappedRequest(
@@ -405,18 +419,59 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
         return AndroidPlatformNativeEffectOutcome.RetryableRejectedBeforeDispatch(witness, detail)
     }
 
-    private fun observeEvidence(stage: String): AndroidPlatformVpnServiceNativeRuntimeEvidence? =
-        try {
-            evidenceProvider.snapshot().also { evidence ->
-                if (evidence.serviceOwnerGeneration <= 0 ||
-                    canonicalWitness(evidence.observationWitnessID) == null
-                ) {
-                    fail("VpnService $stage evidence is invalid")
-                }
-            }
-        } catch (_: Throwable) {
-            null
+    private fun observeEvidence(stage: EvidenceStage): EvidenceObservation {
+        val evidence = try {
+            evidenceProvider.snapshot()
+        } catch (failure: Throwable) {
+            return evidenceUnavailable(stage, EvidenceFailureKind.ProviderThrow, failure)
         }
+        if (evidence.serviceOwnerGeneration <= 0) {
+            return evidenceUnavailable(stage, EvidenceFailureKind.InvalidServiceGeneration)
+        }
+        if (canonicalWitness(evidence.observationWitnessID) == null) {
+            return evidenceUnavailable(stage, EvidenceFailureKind.InvalidWitness)
+        }
+        return EvidenceObservation.Available(evidence)
+    }
+
+    /** Fixed metadata only: never include a provider message, cause, owner or resource value. */
+    private fun evidenceUnavailable(
+        stage: EvidenceStage,
+        kind: EvidenceFailureKind,
+        failure: Throwable? = null,
+    ): EvidenceObservation.Unavailable {
+        val exceptionClass = if (failure == null) {
+            "none"
+        } else {
+            runCatching { failure.javaClass.simpleName }.getOrDefault("")
+                .takeIf(SAFE_EXCEPTION_CLASS::matches)
+                ?: "Throwable"
+        }
+        return EvidenceObservation.Unavailable(
+            "VpnService evidence unavailable: stage=${stage.code}; " +
+                "failure_kind=${kind.code}; exception_class=$exceptionClass",
+        )
+    }
+
+    private sealed interface EvidenceObservation {
+        data class Available(val evidence: AndroidPlatformVpnServiceNativeRuntimeEvidence) :
+            EvidenceObservation
+
+        data class Unavailable(val detail: String) : EvidenceObservation
+    }
+
+    private enum class EvidenceStage(val code: String) {
+        PreDispatch("pre_dispatch"),
+        AlreadyReleasedCleanup("already_released_cleanup"),
+        PostSuccess("post_success"),
+        PostFailure("post_failure"),
+    }
+
+    private enum class EvidenceFailureKind(val code: String) {
+        ProviderThrow("provider_throw"),
+        InvalidServiceGeneration("invalid_service_generation"),
+        InvalidWitness("invalid_witness"),
+    }
 
     private fun sameService(evidence: AndroidPlatformVpnServiceNativeRuntimeEvidence): Boolean =
         evidence.isCurrentServiceInstance &&
@@ -453,5 +508,6 @@ internal class AndroidPlatformVpnServiceNativeEffectPort(
 
     private companion object {
         val WITNESS_PATTERN = Regex("[A-Za-z0-9._:/-]{1,256}")
+        val SAFE_EXCEPTION_CLASS = Regex("[A-Za-z][A-Za-z0-9_$]{0,95}")
     }
 }

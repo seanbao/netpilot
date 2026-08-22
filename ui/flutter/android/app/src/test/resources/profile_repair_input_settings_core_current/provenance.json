@@ -1,0 +1,51 @@
+{
+  "producer": "TestProfileRepairInputBinaryRestorePaginationDeleteAndSQLiteReopen",
+  "schema_fingerprint": "sha256:d52e035864bb0c552f618cf6a44ad10ecf9d175604fd9b46ed6c695c961241ad",
+  "scope": "Selected actual Core producer pairs for current Flutter lifecycle settings-preview repair-state fence; no network or Android VPN evidence.",
+  "labels": [
+    "initial-lifecycle",
+    "restore-preview",
+    "restore"
+  ],
+  "pair_count": 3,
+  "source_pair_count": 17,
+  "producer_provenance_file": "producer-provenance.json",
+  "producer_provenance_sha256": "82470cf319c91a9a1e59c21372b0bbe9b95bb7d0d142f844b351ce2b3b5ecd8a",
+  "files": [
+    {
+      "name": "initial-lifecycle.request.pb",
+      "bytes": 148,
+      "sha256": "e05bee3a69bcb9db4c09f8d1c8a5308ec3765006b01e5729113c6158f53e095c"
+    },
+    {
+      "name": "initial-lifecycle.response.pb",
+      "bytes": 296,
+      "sha256": "160a9ebf230547bbda18716383c0e159bf5f0bcabb19b8dd78a752a1a52a5631"
+    },
+    {
+      "name": "restore-preview.request.pb",
+      "bytes": 565,
+      "sha256": "7f49646dcda65479acaa41e0710fe1132c2cc9362a0e10c6265d9ea9606b708b"
+    },
+    {
+      "name": "restore-preview.response.pb",
+      "bytes": 940,
+      "sha256": "3caae978d6db27c24ad963bf4c0b3c05038c1906035b4ac77880e7f697d1071e"
+    },
+    {
+      "name": "restore.request.pb",
+      "bytes": 715,
+      "sha256": "a31131ffbf9dcd380a04616a7d434ce6d0e53ad2f9c9300b18d33b390b9b9efe"
+    },
+    {
+      "name": "restore.response.pb",
+      "bytes": 351,
+      "sha256": "f2a89b58a294e1d93b9d40ebb85c0edb983b92a5dac33f93cb96dce2e27fdace"
+    }
+  ],
+  "original_full_capture_manifest_sha256": "1e64e7a4d97efcef5c52db4f1e61b412d102cb5586ed7558ccf111fc8e39128b",
+  "producer_result_sha256": "f32788322082b1873f3c607b4e9ff5b1f2c2162916c4a0bffc2063f19a0ddfd4",
+  "producer_resource_release_sha256": "a6c2a85608be6bdb53d585200e39f8c6d0d6d0128755178966dbc86e0a2e8e7b",
+  "source_sha256": "c5800e31ae2670c647c866fcfb02ef71d8dbc9ed489803841b1e3b1b9c5e9f1c",
+  "selected_PB_bytes_unmodified": true
+}

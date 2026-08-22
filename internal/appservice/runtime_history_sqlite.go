@@ -30,7 +30,7 @@ const (
 	maxCoreStateDatabaseBytes            = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes
 	maxRuntimeHistoryRecordPayloadBytes  = 1024 * 1024
 	maxRuntimeHistoryProfilePayloadBytes = 32 * 1024 * 1024
-	runtimeHistoryDatabaseSchemaVersion  = 4
+	runtimeHistoryDatabaseSchemaVersion  = 6
 )
 
 type sqliteRuntimeHistoryStore struct {
@@ -110,6 +110,14 @@ func (store *sqliteRuntimeHistoryStore) initializeConnection() error {
 			schemaVersion,
 		)
 	}
+	// Version 5 extends observation JSON; version 6 adds exact Core GC witnesses.
+	// Validate the previous layout before any pragma/write; migration must not
+	// silently repair missing predecessor objects or rewrite business payloads.
+	if schemaVersion >= 4 {
+		if err := validateRuntimeHistorySQLiteSchema(store.db); err != nil {
+			return err
+		}
+	}
 	pragmas := []string{
 		"PRAGMA busy_timeout = 10000",
 		"PRAGMA foreign_keys = ON",
@@ -137,7 +145,7 @@ func (store *sqliteRuntimeHistoryStore) initializeConnection() error {
 	// Only a new or explicitly older database may receive CREATE IF NOT EXISTS
 	// migrations. A current/future database with missing objects is corruption,
 	// not an invitation for an older binary to mutate or silently repair it.
-	if schemaVersion < runtimeHistoryDatabaseSchemaVersion {
+	if schemaVersion < 4 {
 		if _, err := store.db.Exec(runtimeHistorySQLiteSchema); err != nil {
 			return fmt.Errorf("runtime history: initialize schema: %w", err)
 		}
@@ -198,6 +206,22 @@ CHECK (installed_generation > 0)`); err != nil {
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("runtime history: commit recovery schema migration: %w", err)
+		}
+		schemaVersion = runtimeHistoryDatabaseSchemaVersion
+	} else if schemaVersion == 4 || schemaVersion == 5 {
+		tx, err := store.beginWrite()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(coreMutationGCWitnessSchema); err != nil {
+			return fmt.Errorf("runtime history: add Core GC witness table: %w", err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion)); err != nil {
+			return fmt.Errorf("runtime history: migrate Core GC witness schema: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("runtime history: commit transfer payload migration: %w", err)
 		}
 		schemaVersion = runtimeHistoryDatabaseSchemaVersion
 	} else if schemaVersion == 0 {
@@ -270,6 +294,18 @@ func validateRuntimeHistorySQLiteSchema(db *sql.DB) error {
 		},
 	} {
 		if err := requireSQLiteTableColumns(db, table, columns); err != nil {
+			return err
+		}
+	}
+	var physicalVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&physicalVersion); err != nil {
+		return err
+	}
+	if physicalVersion >= 6 {
+		if err := requireSQLiteSchemaObject(db, "table", "core_mutation_gc_witnesses"); err != nil {
+			return err
+		}
+		if err := requireSQLiteTableColumns(db, "core_mutation_gc_witnesses", []string{"event_id", "format_version", "recorded_unix_ms", "retain_until_unix_ms", "lineage", "predecessor_generation", "candidate_generation", "payload_bytes", "payload_sha256", "payload"}); err != nil {
 			return err
 		}
 	}
@@ -466,7 +502,7 @@ CREATE TABLE IF NOT EXISTS core_mutation_journal_history (
     installed_generation INTEGER NOT NULL CHECK (installed_generation > 0),
     superseded_generation INTEGER NOT NULL CHECK (superseded_generation > installed_generation)
 ) WITHOUT ROWID;
-`
+` + coreMutationGCWitnessSchema
 
 func (store *sqliteRuntimeHistoryStore) Initialize(
 	reference runtimeHistoryReference,
@@ -1152,6 +1188,9 @@ func sqliteRuntimeObservationRecords(
 ) ([]runtimeHistorySQLiteRecord, error) {
 	records := make([]runtimeHistorySQLiteRecord, 0, len(observations))
 	for index, observation := range observations {
+		if err := model.ValidateRuntimeTransfer(observation); err != nil {
+			return nil, fmt.Errorf("runtime history: invalid observation transfer %q[%d]: %w", profileID, index, err)
+		}
 		payload, err := marshalRuntimeHistoryRecord(observation)
 		if err != nil {
 			return nil, fmt.Errorf("runtime history: encode observation %q[%d]: %w", profileID, index, err)
@@ -1530,6 +1569,9 @@ ORDER BY profile_id, ordinal`)
 		var observation model.RuntimeObservation
 		if err := decodeRuntimeHistoryRecord(payload, &observation); err != nil {
 			return fmt.Errorf("runtime history: decode observation: %w", err)
+		}
+		if err := model.ValidateRuntimeTransfer(observation); err != nil {
+			return fmt.Errorf("runtime history: invalid observation transfer: %w", err)
 		}
 		profile.Observations = append(profile.Observations, observation)
 		profiles[profileID] = profile

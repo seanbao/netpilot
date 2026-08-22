@@ -47,6 +47,10 @@ func rulesMrsParse(buf []byte, strategy ruleStrategy) (ruleStrategy, error) {
 			return nil, err
 		}
 
+		if count < 0 || uint64(count) > uint64(^uint(0)>>1) {
+			return nil, errors.New("rule count is invalid")
+		}
+
 		// extra (reserved for future using)
 		var length int64
 		err = binary.Read(reader, binary.BigEndian, &length)
@@ -57,8 +61,9 @@ func rulesMrsParse(buf []byte, strategy ruleStrategy) (ruleStrategy, error) {
 			return nil, errors.New("length is invalid")
 		}
 		if length > 0 {
-			extra := make([]byte, length)
-			_, err = io.ReadFull(reader, extra)
+			// Reserved bytes are not retained. A truncated length must return an
+			// input error instead of allocating from an untrusted MRS integer.
+			_, err = io.CopyN(io.Discard, reader, length)
 			if err != nil {
 				return nil, err
 			}

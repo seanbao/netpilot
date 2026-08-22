@@ -4,6 +4,7 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../control/control_widgets.dart';
+import '../design/experience_components.dart';
 import '../profile/profile_hydration_state.dart';
 import '../profile/profile_widgets.dart';
 import '../widgets/presentation.dart';
@@ -108,10 +109,13 @@ class DiagnosticsPage extends StatelessWidget {
     required this.onOpenAppSettings,
     required this.onOpenBatterySettings,
     this.onRetryProfileHydration,
+    this.onOpenDnsDiagnostics,
     this.showReadiness = true,
     this.showTunnelActions = true,
     super.key,
   });
+
+  final VoidCallback? onOpenDnsDiagnostics;
 
   final ProfileView? profile;
   final RuntimeConfigView? runtimeConfig;
@@ -149,6 +153,7 @@ class DiagnosticsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    String text(String zh, String en) => context.t.isZh ? zh : en;
     final sourceConfig = runtimeConfig;
     final evidenceScope = sourceConfig == null
         ? null
@@ -230,6 +235,26 @@ class DiagnosticsPage extends StatelessWidget {
               pathProbeResult: result,
             ),
             const SizedBox(height: 12),
+            if (onOpenDnsDiagnostics != null) ...[
+              Semantics(
+                identifier: 'netpilot.diagnostics.dns_records',
+                child: ExperienceSection(
+                  child: ListTile(
+                    key: const ValueKey('diagnostics-dns-records'),
+                    leading: const ExperienceIconTile(
+                      Icons.dns_outlined,
+                      tone: ExperienceTone.action,
+                    ),
+                    title: Text(text('DNS 解析记录', 'DNS records')),
+                    subtitle: Text(text('查看近期解析与失败，按当前配置有限重查',
+                        'Review recent lookups and failures; retry within the current configuration')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: busy ? null : onOpenDnsDiagnostics,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             RuntimeObservationsPanel(
               config: config,
               evidenceScope: evidenceScope,
@@ -291,16 +316,24 @@ class _CurrentConnectionCard extends StatelessWidget {
     return Semantics(
       identifier: diagnosticsCurrentConnectionSemanticsIdentifier,
       container: true,
-      child: Card(
-        margin: EdgeInsets.zero,
+      child: ExperienceSection(
         child: Padding(
           padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                context.t.connection,
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  const ExperienceIconTile(Icons.sensors_rounded),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(context.t.connection,
+                          style: Theme.of(context).textTheme.titleMedium),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               TunnelStatusPanel(
@@ -314,10 +347,16 @@ class _CurrentConnectionCard extends StatelessWidget {
               if (tunnelStatus.runtime.hasEvidence ||
                   hostDiagnostics?.hasDiagnostics == true) ...[
                 const SizedBox(height: 8),
-                TunnelDiagnosticsMetrics(
-                  status: tunnelStatus,
-                  hostDiagnostics: hostDiagnostics,
-                  profileName: profile?.sourceName ?? '',
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(context.t.diagnosticRuntimeDetails),
+                  children: [
+                    TunnelDiagnosticsMetrics(
+                      status: tunnelStatus,
+                      hostDiagnostics: hostDiagnostics,
+                      profileName: profile?.sourceName ?? '',
+                    )
+                  ],
                 ),
               ],
             ],
@@ -375,36 +414,57 @@ class DiagnosticsOverviewCard extends StatelessWidget {
         findings.where((item) => item.severity == DiagnosticSeverity.warning);
     final ok = findings.where((item) => item.severity == DiagnosticSeverity.ok);
     final presentation = diagnosticsOverviewPresentation(findings);
+    final nextAction = presentation.primary
+        .where((finding) => finding.action.isNotEmpty)
+        .firstOrNull
+        ?.action;
+    final scope = scopeRuntimeEvidenceToCurrentTunnelSession(
+        config: runtimeConfig, tunnelStatus: tunnelStatus);
+    final currentObservations = scope.hasCurrentTunnelOwner
+        ? scope.config.observations
+        : const <RuntimeObservationView>[];
+    final receiving = currentObservations
+        .where((observation) => observation.downloadBytes > 0)
+        .length;
     return Semantics(
       identifier: diagnosticsOverviewSemanticsIdentifier,
       container: true,
-      child: Card(
-        margin: EdgeInsets.zero,
+      child: ExperienceSection(
         child: Padding(
           padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                spacing: 8,
+                overflowSpacing: 8,
                 children: [
-                  Icon(
-                    errors.isNotEmpty
-                        ? Icons.error_outline
-                        : warnings.isNotEmpty
-                            ? Icons.notifications_none_outlined
-                            : Icons.health_and_safety_outlined,
-                    color: errors.isNotEmpty
-                        ? colors.error
-                        : warnings.isNotEmpty
-                            ? colors.secondary
-                            : colors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      t.diagnosticOverview,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ExperienceIconTile(
+                        errors.isNotEmpty
+                            ? Icons.error_outline
+                            : warnings.isNotEmpty
+                                ? Icons.notifications_none_outlined
+                                : Icons.health_and_safety_outlined,
+                        tone: errors.isNotEmpty
+                            ? ExperienceTone.error
+                            : warnings.isNotEmpty
+                                ? ExperienceTone.caution
+                                : ExperienceTone.action,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Semantics(
+                          header: true,
+                          child: Text(t.diagnosticOverview,
+                              style: Theme.of(context).textTheme.titleMedium),
+                        ),
+                      ),
+                    ],
                   ),
                   Semantics(
                     identifier: diagnosticsExportSemanticsIdentifier,
@@ -422,6 +482,38 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                        colors.primary.withValues(alpha: .1),
+                        colors.surfaceContainerLow),
+                    border: Border.all(color: colors.outlineVariant),
+                    borderRadius: BorderRadius.circular(NetPilotRadii.control)),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(t.diagnosticNext,
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelLarge
+                              ?.copyWith(color: colors.primary)),
+                      Text(nextAction ?? t.diagnosticNextTraffic),
+                    ]),
+              ),
+              const SizedBox(height: 10),
+              Text(t.diagnosticKnown,
+                  style: Theme.of(context).textTheme.labelLarge),
+              Text(currentObservations.isEmpty
+                  ? t.diagnosticNoCurrentEvidence
+                  : t.diagnosticCurrentEvidence(
+                      currentObservations.length, receiving)),
+              const SizedBox(height: 8),
+              Text(t.diagnosticUnknown,
+                  style: Theme.of(context).textTheme.labelLarge),
+              Text(t.diagnosticTrafficUnknown),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -473,9 +565,9 @@ class DiagnosticFindingTile extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final color = switch (finding.severity) {
       DiagnosticSeverity.error => colors.error,
-      DiagnosticSeverity.warning => colors.tertiary,
-      DiagnosticSeverity.ok => colors.primary,
-      DiagnosticSeverity.info => colors.outline,
+      DiagnosticSeverity.warning => ExperienceColors.caution,
+      DiagnosticSeverity.ok => ExperienceColors.positive,
+      DiagnosticSeverity.info => colors.onSurfaceVariant,
     };
     final icon = switch (finding.severity) {
       DiagnosticSeverity.error => Icons.error_outline,

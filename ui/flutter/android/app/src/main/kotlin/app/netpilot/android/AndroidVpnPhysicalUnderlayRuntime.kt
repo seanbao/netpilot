@@ -85,6 +85,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
     private val effects: AndroidUnderlayEffects<NetworkValue>,
     private val retryScheduler: AndroidUnderlayRetryScheduler,
     private val routingContextSink: (AndroidPhysicalUnderlaySourceUpdate<NetworkValue>) -> Unit = {},
+    private val allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAuthority::next,
     private val createSocketProtector: (
         AndroidAppliedRouteLeaseGate<Any, NetworkValue>,
         Any,
@@ -172,7 +173,13 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
             }
             val generation = serviceGeneration()
             check(generation > 0L) { "VpnService generation is unavailable" }
-            val nextMonitorGeneration = nextGeneration(monitorGeneration)
+            val nextMonitorGeneration = allocateMonitorGeneration()
+            check(nextMonitorGeneration > monitorGeneration) {
+                "physical underlay monitor generation must advance"
+            }
+            // Consume the identity before any adapter or TUN reservation. Failed starts may leave
+            // gaps, but neither this runtime nor a replacement Service can reuse a published ID.
+            monitorGeneration = nextMonitorGeneration
             val routeOwner = Any()
             val routeGate = AndroidAppliedRouteLeaseGate<Any, NetworkValue>()
             // Construct every potentially user-supplied adapter before consuming a TUN generation.
@@ -202,7 +209,6 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 socketRouteTelemetry =
                     protectSocket as? AndroidExactSocketRouteTelemetrySource,
             ).also {
-                monitorGeneration = nextMonitorGeneration
                 active = it
             }
         }
@@ -808,26 +814,6 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         synchronized(lifecycleLock) {
             active === expected && expected.tunOpenPhase == TunOpenPhase.OPENING
         }
-
-    private fun AndroidVpnTunResourceSnapshot.hasClosingReceipt(): Boolean =
-        closingOwner != null ||
-            closingTunGeneration != null ||
-            closeAttemptInProgress
-
-    private fun AndroidVpnTunResourceSnapshot.isFullyReleased(): Boolean =
-        isDescriptorReleased() &&
-            pendingTunGeneration == null
-
-    private fun AndroidVpnTunResourceSnapshot.isDescriptorReleased(): Boolean =
-        !open &&
-            owner == null &&
-            tunGeneration == null &&
-            !hasClosingReceipt()
-
-    private fun nextGeneration(current: Long): Long {
-        check(current != Long.MAX_VALUE) { "physical underlay monitor generation exhausted" }
-        return current + 1L
-    }
 
     private data class RouteCopy(
         val key: AndroidUnderlayKey,

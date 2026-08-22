@@ -4,7 +4,7 @@
 # target into a successful no-op. Reject those modes at parse time for the
 # public gate and its internal target; the isolation wrapper also starts the
 # inner Make with a clean flag environment.
-_netpilot_verify_goals := $(filter test verify-local verify-local-inner,$(MAKECMDGOALS))
+_netpilot_verify_goals := $(filter test verify-local verify-local-inner verify-local-android-inner,$(MAKECMDGOALS))
 ifeq ($(strip $(MAKECMDGOALS)),)
 _netpilot_verify_goals := test
 endif
@@ -23,8 +23,22 @@ ifneq ($(strip $(or \
 $(error verify-local forbids dry-run, touch, question, and ignore-errors Make modes)
 endif
 endif
-.PHONY: test-go
+
+# Ignoring a failed reset-scope check must not continue to a later device recipe.
+_netpilot_reset_goals := $(filter \
+	android-connected-reset android-connected-test android-connected-test-x64 \
+	android-connected-test-api24-arm64 android-notification-stop-process-death-gate \
+	android-vpn-permission-e2e-x64 android-vpn-permission-e2e-arm64 \
+	android-vpn-takeover-e2e-arm64 android-live-yaml-smoke-x64,$(MAKECMDGOALS))
+ifneq ($(strip $(_netpilot_reset_goals)),)
+ifneq ($(strip $(or $(findstring i,$(filter-out -%,$(firstword $(MAKEFLAGS)))),$(filter --ignore-errors,$(MAKEFLAGS)))),)
+$(error Android reset targets forbid Make ignore-errors mode)
+endif
+endif
+
+.PHONY: test-go test-native-composition test-native-composition-race
 .PHONY: android-inspect-apk
+.PHONY: build-preview-bundle-arm64 preview-bundle-arm64
 
 override SHELL := /usr/bin/bash
 override .SHELLFLAGS := -p -c
@@ -49,8 +63,13 @@ ANDROID_DEBUG_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-debug.apk
 ANDROID_DEBUG_X64_GRADLE_APK ?= ui/flutter/build/app/outputs/apk/debug/app-debug.apk
 ANDROID_DEBUG_ARM64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ANDROID_DEBUG_ARM64_GRADLE_APK ?= ui/flutter/build/app/outputs/apk/debug/app-arm64-v8a-debug.apk
+# Distribution is explicit and additive: never reuse an existing output directory.
+ANDROID_PREVIEW_BUILD_EVIDENCE ?=
+ANDROID_PREVIEW_OUT ?=
+override ANDROID_PREVIEW_OUT := $(value ANDROID_PREVIEW_OUT)
+export ANDROID_PREVIEW_OUT
 # Zipflinger updates existing APKs in place and can retain large holes when the
-# nondeterministic gomobile library changes. Keep cleanup fixed to known build
+# rebuilt gomobile library changes. Keep cleanup fixed to known build
 # outputs instead of the overridable verification paths above.
 override ANDROID_DEBUG_X64_BUILD_OUTPUTS := \
 	ui/flutter/build/app/outputs/flutter-apk/app-debug.apk \
@@ -67,6 +86,9 @@ ANDROID_VPN_PERMISSION_E2E_EVIDENCE ?= $(ANDROID_CONNECTED_RESULTS)/vpn-permissi
 ANDROID_VPN_PERMISSION_E2E_ARM64_EVIDENCE ?= tmp/android-vpn-permission-e2e-arm64/$(shell date +%Y%m%d-%H%M%S)
 ANDROID_VPN_TAKEOVER_E2E_ARM64_EVIDENCE ?= tmp/android-vpn-takeover-e2e-arm64/$(shell date +%Y%m%d-%H%M%S)
 ANDROID_LIVE_YAML_X64_EVIDENCE ?= tmp/android-live-yaml-x64/$(shell date +%Y%m%d-%H%M%S)
+# Destructive gates require an explicit command-line acknowledgement on each invocation.
+ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET ?= 0
+ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET ?= 0
 ANDROID_LIVE_YAML_ARM64_EVIDENCE ?= tmp/android-live-yaml-arm64/$(shell date +%Y%m%d-%H%M%S)
 ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_EVIDENCE ?= tmp/android-physical-arm64-runtime-suite/$(shell date +%Y%m%d-%H%M%S)
 ANDROID_PHYSICAL_ARM64_FULL_UI_JOURNEY_EVIDENCE ?= tmp/android-physical-arm64-full-ui-journey/$(shell date +%Y%m%d-%H%M%S)
@@ -86,33 +108,59 @@ ANDROID_API24_ARM64_DEVICE_EVIDENCE ?= $(ANDROID_API24_ARM64_EVIDENCE)/device-be
 test: verify-local
 
 test-go:
-	go test ./...
+	go test -timeout=30m ./...
+	$(MAKE) test-native-composition
 	$(MAKE) test-mihomo-patch
+
+# This host-only fixture tag must never be added to Android/AAR bind tags.
+# Run the complete package, including its ordinary tests, without selection.
+test-native-composition:
+	$(ENV) && GOFLAGS= GOENV=off go test -tags=netpilot_native_composition -count=1 -timeout=30m ./mobile/netpilot
+
+test-native-composition-race:
+	$(ENV) && GOFLAGS= GOENV=off CGO_ENABLED=1 go test -race -tags=netpilot_native_composition -count=1 -timeout=30m ./mobile/netpilot
 
 test-mihomo-patch:
 	@test "$$(go list -m -f '{{with .Replace}}{{.Dir}}{{end}}' github.com/metacubex/mihomo)" = "$$(pwd)/third_party/mihomo" || { echo "Mihomo local patch replacement is not active" >&2; exit 1; }
+	cd third_party/mihomo && go test -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
 	cd third_party/mihomo && go test -count=1 ./adapter/provider -run '^TestHealthCheckClose'
 	cd third_party/mihomo && go test -count=1 ./component/resource -run '^TestFetcherClose'
-	cd third_party/mihomo && go test -count=1 ./dns -run '^TestSystemResolverStore'
+	cd third_party/mihomo && go test -count=1 ./rules/provider ./component/trie ./component/cidr
+	cd third_party/mihomo && go test -count=1 ./component/mmdb
+	cd third_party/mihomo && go test -count=1 ./dns
 	cd third_party/mihomo && go test -count=1 ./hub
 	cd third_party/mihomo && go test -count=1 ./hub/executor
 	cd third_party/mihomo && go test -count=1 ./tunnel/statistic
 	cd third_party/mihomo && go test -count=1 ./tunnel
+	go test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
+
+.PHONY: test-transfer-native
+test-transfer-native:
+	bash scripts/verify_default_transfer_native.sh
+
+.PHONY: test-datagram-native
+test-datagram-native:
+	bash scripts/verify_datagram_native.sh
 
 test-mihomo-patch-race:
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./adapter/provider -run '^TestHealthCheckClose'
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/resource -run '^TestFetcherClose'
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns -run '^TestSystemResolverStore'
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./rules/provider ./component/trie ./component/cidr
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/mmdb
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub/executor
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel/statistic
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel
+	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
 
 test-go-portability:
 	scripts/check-go-portability.sh
 
 test-race:
-	CGO_ENABLED=1 go test -race -count=1 ./...
+	CGO_ENABLED=1 go test -race -count=1 -timeout=30m ./...
+	$(MAKE) test-native-composition-race
 	$(MAKE) test-mihomo-patch-race
 
 test-coverage:
@@ -136,6 +184,7 @@ test-scripts:
 
 test-contract:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_bridge_contract.py
+	$(ENV) && go test -count=1 ./internal/contractschema
 
 bridge-bindings:
 	$(ENV) && cd ui/flutter && dart pub get --enforce-lockfile $(FLUTTER_PUB_OFFLINE_ARG)
@@ -150,11 +199,17 @@ verify-local:
 
 verify-local-inner:
 	@scripts/assert-verify-local-no-device-isolation.sh
-	$(ENV) && go test ./...
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_architecture_boundaries.py
+# The real-socket Native package includes multiple natural expiry windows.
+# This is a package watchdog, not a product dial/planning
+# budget: keep every case and its original business deadlines unchanged.
+	$(ENV) && go test -timeout=30m ./...
+	$(MAKE) test-native-composition
 	$(MAKE) test-mihomo-patch
 	$(MAKE) test-go-portability
 	$(ENV) && go vet ./...
-	$(ENV) && CGO_ENABLED=1 go test -race -count=1 ./...
+	$(ENV) && CGO_ENABLED=1 go test -race -count=1 -timeout=30m ./...
+	$(MAKE) test-native-composition-race
 	$(MAKE) test-mihomo-patch-race
 	$(MAKE) test-coverage
 	$(MAKE) benchmark-routing
@@ -165,18 +220,43 @@ verify-local-inner:
 	$(ENV) && dart format --output=none --set-exit-if-changed ui/flutter/lib ui/flutter/test ui/flutter/tool
 	$(ENV) && cd ui/flutter && flutter analyze $(FLUTTER_NO_PUB_ARG) lib test tool
 	$(ENV) && cd ui/flutter && flutter test $(FLUTTER_NO_PUB_ARG)
+	$(ENV) && scripts/with-android-sdk-resource-lock.sh $(MAKE) verify-local-android-inner
+	find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -r -n 1 bash -n
+	@scripts/assert-verify-local-no-device-isolation.sh --complete gate
+
+# The public gate remains one run. Wait only at its SDK boundary, holding the
+# same resource lock through AAR, JVM/Kotlin and lint without releasing it.
+.PHONY: verify-local-android-inner
+verify-local-android-inner:
+	@scripts/assert-verify-local-no-device-isolation.sh
+	@echo verify_local_android_sdk_resource=acquired
 	$(MAKE) android-aar-x64
 	$(ENV) && cd ui/flutter/android && ./gradlew --no-daemon $(GRADLE_OFFLINE_ARG) \
 		-PnetpilotAarAbi=x86_64 \
 		-PnetpilotAarVariant=standard \
 		:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 	$(MAKE) android-lint
-	find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -r bash -n
-	@scripts/assert-verify-local-no-device-isolation.sh --complete gate
 
 build:
 	mkdir -p bin
 	go build -buildvcs=false -o bin/netpilot ./cmd/netpilot
+
+# Build and package an exact App/AAR/Test candidate without an Android device.
+build-preview-bundle-arm64:
+	@test -n "$$ANDROID_PREVIEW_OUT" || { echo "Set ANDROID_PREVIEW_OUT to a fresh absolute directory outside the repository" >&2; exit 1; }
+	$(ENV) && PYTHONDONTWRITEBYTECODE=1 scripts/with-android-sdk-resource-lock.sh \
+		python3 scripts/build_preview_bundle_arm64.py --out "$$ANDROID_PREVIEW_OUT"
+
+# Run after building and recording one exact App/AAR/Test candidate. The packager
+# verifies the existing evidence; it cannot mint a new identity for stale inputs.
+preview-bundle-arm64:
+	@test -n "$(strip $(ANDROID_PREVIEW_BUILD_EVIDENCE))" || { echo "Set ANDROID_PREVIEW_BUILD_EVIDENCE to the candidate's existing v2 evidence" >&2; exit 1; }
+	@test -n "$$ANDROID_PREVIEW_OUT" || { echo "Set ANDROID_PREVIEW_OUT to a fresh absolute directory outside the repository" >&2; exit 1; }
+	$(ENV) && scripts/with-android-sdk-resource-lock.sh bash -c 'cd ui/flutter/android && ./gradlew --offline --no-daemon -PnetpilotAarAbi=arm64-v8a -PnetpilotAarVariant=standard -Ptarget-platform=android-arm64 -PnetpilotInventoryApk="$(abspath $(ANDROID_DEBUG_ARM64_APK))" :app:exportDebugRuntimeInventory'
+	$(ENV) && PYTHONDONTWRITEBYTECODE=1 python3 scripts/package_preview_candidate.py \
+		--repo-root "$(CURDIR)" --evidence "$(ANDROID_PREVIEW_BUILD_EVIDENCE)" \
+		--gradle-inventory ui/flutter/build/app/outputs/netpilot/debug-runtime-inventory.json \
+		--out "$$ANDROID_PREVIEW_OUT"
 
 import-fixture:
 	go run ./cmd/netpilot import fixtures/mihomo/basic.yaml --pretty
@@ -228,7 +308,7 @@ verify-debug-apk-arm64:
 release-apk: release-apk-arm64
 
 release-signing-env:
-	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_release_signing_environment.py
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_release_signing_environment.py --verify-key
 
 verify-release-apk:
 	$(ENV) && python3 scripts/assert_android_release.py \
@@ -298,21 +378,34 @@ android-startup-diagnostics:
 android-app-diagnostics:
 	$(ENV) && test -n "$$APP_DIAGNOSTICS" && scripts/android-startup-diagnostics.sh --app-diagnostics-only "$$APP_DIAGNOSTICS"
 
+define require-android-reset-scope
+	@[[ "$(origin ANDROID_SERIAL)" == "command line" && \
+		"$(origin ANDROID_DESTRUCTIVE_TEST_DEVICE)" == "command line" && \
+		"$$ANDROID_SERIAL" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$$ && \
+		"$$ANDROID_SERIAL" == "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" ]] || { \
+		echo "Pass matching ANDROID_SERIAL and ANDROID_DESTRUCTIVE_TEST_DEVICE on the Make command line for one dedicated disposable test device." >&2; \
+		exit 2; \
+	}
+endef
+
 android-connected-reset:
-	$(ENV) && adb shell pm clear app.netpilot.android
-	$(ENV) && adb shell pm clear app.netpilot.android.test
+	$(require-android-reset-scope)
+	$(ENV) && adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android
+	$(ENV) && adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android.test
 
 android-connected-test: android-connected-test-x64
 
 android-connected-test-x64:
+	$(require-android-reset-scope)
 	$(MAKE) android-aar-x64
 	rm -rf "$(ANDROID_CONNECTED_RESULTS)"
 	$(ENV) && scripts/android-install-debug-test.sh \
+		--serial "$$ANDROID_SERIAL" \
 		--aar-abi x86_64 \
 		--target-platform android-x64
 	$(MAKE) verify-debug-gradle-apk-x64
 	$(MAKE) android-connected-reset
-	-$(ENV) && adb shell appops set app.netpilot.android ACTIVATE_VPN allow
+	-$(ENV) && adb -s "$$ANDROID_SERIAL" shell appops set app.netpilot.android ACTIVATE_VPN allow
 	mkdir -p "$(dir $(ANDROID_CONNECTED_RUN_MARKER))"
 	touch "$(ANDROID_CONNECTED_RUN_MARKER)"
 	$(ENV) && cd ui/flutter/android && ./gradlew \
@@ -322,19 +415,24 @@ android-connected-test-x64:
 		connectedDebugAndroidTest
 	$(MAKE) android-connected-contract
 	$(ENV) && scripts/android-install-debug-test.sh \
+		--serial "$$ANDROID_SERIAL" \
 		--aar-abi x86_64 \
 		--target-platform android-x64 \
 		--reuse-built-apks
 	$(ENV) && scripts/android-notification-stop-process-death-gate.sh \
+		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--skip-build \
 		--already-reinstalled \
 		--out "$(ANDROID_NOTIFICATION_STOP_PROCESS_DEATH_EVIDENCE)"
 	$(ENV) && scripts/android-vpn-permission-e2e-gate.sh \
+		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--skip-build \
 		--out "$(ANDROID_VPN_PERMISSION_E2E_EVIDENCE)"
 
 android-connected-test-api24-arm64:
-	@test -n "$$ANDROID_SERIAL" || { echo "ANDROID_SERIAL must select one API 24 arm64 device" >&2; exit 2; }
+	$(require-android-reset-scope)
 	mkdir -p "$(ANDROID_API24_ARM64_EVIDENCE)"
 	$(ENV) && scripts/assert_android_device_contract.sh \
 		--serial "$$ANDROID_SERIAL" \
@@ -378,11 +476,13 @@ android-connected-test-api24-arm64:
 		--reuse-built-apks
 	$(ENV) && scripts/android-notification-stop-process-death-gate.sh \
 		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--skip-build \
 		--already-reinstalled \
 		--out "$(ANDROID_NOTIFICATION_STOP_PROCESS_DEATH_EVIDENCE)"
 	$(ENV) && scripts/android-vpn-permission-e2e-gate.sh \
 		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--expected-abi arm64-v8a \
 		--require-physical \
 		--skip-build \
@@ -413,52 +513,62 @@ android-connected-contract-api24:
 		--run-marker "$(ANDROID_CONNECTED_RUN_MARKER)"
 
 android-notification-stop-process-death-gate:
-	$(ENV) && scripts/android-notification-stop-process-death-gate.sh
+	$(require-android-reset-scope)
+	$(ENV) && scripts/android-notification-stop-process-death-gate.sh \
+		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE"
 
 android-vpn-permission-e2e-x64:
+	$(require-android-reset-scope)
 	$(ENV) && scripts/android-vpn-permission-e2e-gate.sh \
+		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--expected-abi x86_64 \
 		--out "$(ANDROID_VPN_PERMISSION_E2E_EVIDENCE)"
 
 android-vpn-permission-e2e-arm64:
-	@test -n "$$ANDROID_SERIAL" || { echo "ANDROID_SERIAL must explicitly select one physical arm64 Android device" >&2; exit 2; }
+	$(require-android-reset-scope)
 	$(ENV) && scripts/android-vpn-permission-e2e-gate.sh \
 		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--expected-abi arm64-v8a \
 		--require-physical \
 		--out "$(ANDROID_VPN_PERMISSION_E2E_ARM64_EVIDENCE)"
 
 android-vpn-takeover-e2e-arm64:
-	@test -n "$$ANDROID_SERIAL" || { echo "ANDROID_SERIAL must explicitly select one physical arm64 Android device" >&2; exit 2; }
+	$(require-android-reset-scope)
 	$(ENV) && scripts/android-vpn-takeover-e2e-gate.sh \
 		--serial "$$ANDROID_SERIAL" \
+		--destructive-test-device "$$ANDROID_DESTRUCTIVE_TEST_DEVICE" \
 		--expected-abi arm64-v8a \
 		--require-physical \
 		--out "$(ANDROID_VPN_TAKEOVER_E2E_ARM64_EVIDENCE)"
 
 android-live-yaml-smoke-x64:
+	$(require-android-reset-scope)
 	@echo "android_live_yaml_smoke_x64=developer_only_not_physical_acceptance"
 	$(ENV) && test -f "$(NETPILOT_PRIVATE_YAML)"
 	$(MAKE) android-aar-x64
 	$(ENV) && NETPILOT_PRIVATE_YAML="$(NETPILOT_PRIVATE_YAML)" scripts/android-install-debug-test.sh \
+		--serial "$$ANDROID_SERIAL" \
 		--aar-abi x86_64 \
 		--target-platform android-x64
 	$(MAKE) verify-debug-gradle-apk-x64
-	$(ENV) && adb shell pm clear app.netpilot.android
-	$(ENV) && adb shell pm clear app.netpilot.android.test
-	$(ENV) && if adb get-serialno | grep -q '^emulator-'; then \
-		adb shell svc wifi enable; \
-		adb shell cmd wifi connect-network AndroidWifi open || true; \
+	$(ENV) && adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android
+	$(ENV) && adb -s "$$ANDROID_SERIAL" shell pm clear app.netpilot.android.test
+	$(ENV) && if [[ "$$ANDROID_SERIAL" == emulator-* ]]; then \
+		adb -s "$$ANDROID_SERIAL" shell svc wifi enable; \
+		adb -s "$$ANDROID_SERIAL" shell cmd wifi connect-network AndroidWifi open || true; \
 		sleep 5; \
 	fi
-	$(ENV) && adb shell appops set app.netpilot.android ACTIVATE_VPN allow
+	$(ENV) && adb -s "$$ANDROID_SERIAL" shell appops set app.netpilot.android ACTIVATE_VPN allow
 	mkdir -p "$(ANDROID_LIVE_YAML_X64_EVIDENCE)"
 	rm -f "$(ANDROID_LIVE_YAML_X64_EVIDENCE)/run-marker.txt" "$(ANDROID_LIVE_YAML_X64_EVIDENCE)/instrumentation.txt"
 	@printf 'android_live_yaml_smoke_x64_started_at=%s\n' "$$(date -Is)" >"$(ANDROID_LIVE_YAML_X64_EVIDENCE)/run-marker.txt"
 	$(ENV) && set -euo pipefail; \
 		private_yaml_sha256="$$(sha256sum "$(NETPILOT_PRIVATE_YAML)" | awk '{print $$1}')"; \
 		private_yaml_bytes="$$(wc -c <"$(NETPILOT_PRIVATE_YAML)" | tr -d '[:space:]')"; \
-		adb shell am instrument -w -r \
+		adb -s "$$ANDROID_SERIAL" shell am instrument -w -r \
 			-e netpilotLiveYamlSmoke true \
 			-e netpilotLiveYamlSha256 "$$private_yaml_sha256" \
 			-e netpilotLiveYamlBytes "$$private_yaml_bytes" \
@@ -482,15 +592,29 @@ android-live-yaml-smoke-x64:
 		| tee "$(ANDROID_LIVE_YAML_X64_EVIDENCE)/instrumentation-contract.txt"
 
 android-live-yaml-smoke-arm64:
+	@test "$(ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET)" = "1" && python3 scripts/assert_make_app_data_reset_ack.py ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET || { \
+		echo "Disposable test devices only: deletes ALL NetPilot app/test data, including profiles, settings, and history. Pass ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1 explicitly to this make invocation to allow --allow-app-data-reset." >&2; \
+		exit 2; \
+	}
 	@test -n "$$ANDROID_SERIAL" || { echo "ANDROID_SERIAL must explicitly select one physical arm64 Android device" >&2; exit 2; }
-	$(ENV) && NETPILOT_PRIVATE_YAML="$(NETPILOT_PRIVATE_YAML)" scripts/android-live-yaml-smoke-arm64.sh \
+	@test "$(ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET)" = "1" && \
+		python3 scripts/assert_make_app_data_reset_ack.py ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET && \
+		$(ENV) && NETPILOT_PRIVATE_YAML="$(NETPILOT_PRIVATE_YAML)" scripts/android-live-yaml-smoke-arm64.sh \
+		--allow-app-data-reset \
 		--serial "$$ANDROID_SERIAL" \
 		--out "$(ANDROID_LIVE_YAML_ARM64_EVIDENCE)"
 
 android-physical-arm64-runtime-suite:
+	@test "$(ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET)" = "1" && python3 scripts/assert_make_app_data_reset_ack.py ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET || { \
+		echo "Disposable test devices only: deletes ALL NetPilot app/test data, including profiles, settings, and history. Pass ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET=1 explicitly to this make invocation to allow --allow-app-data-reset." >&2; \
+		exit 2; \
+	}
 	@test -n "$$ANDROID_SERIAL" || { echo "ANDROID_SERIAL must explicitly select one physical arm64 Android device" >&2; exit 2; }
 	@python3 -c 'import os,re,sys; value=os.environ.get("ANDROID_PHYSICAL_ARM64_PRIVATE_YAML_DEVICE_PATH", ""); sys.exit(0 if re.fullmatch(r"/sdcard/Documents/clash/[A-Za-z0-9][A-Za-z0-9._-]{0,199}[.](?:yaml|yml)", value) else 2)' || { echo "ANDROID_PHYSICAL_ARM64_PRIVATE_YAML_DEVICE_PATH must select one safe .yaml/.yml file under /sdcard/Documents/clash" >&2; exit 2; }
-	$(ENV) && NETPILOT_PRIVATE_YAML="$(NETPILOT_PRIVATE_YAML)" scripts/android-physical-arm64-runtime-suite.sh \
+	@test "$(ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET)" = "1" && \
+		python3 scripts/assert_make_app_data_reset_ack.py ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_ALLOW_APP_DATA_RESET && \
+		$(ENV) && NETPILOT_PRIVATE_YAML="$(NETPILOT_PRIVATE_YAML)" scripts/android-physical-arm64-runtime-suite.sh \
+		--allow-app-data-reset \
 		--serial "$$ANDROID_SERIAL" \
 		--private-yaml-device-path "$(ANDROID_PHYSICAL_ARM64_PRIVATE_YAML_DEVICE_PATH)" \
 		--out "$(ANDROID_PHYSICAL_ARM64_RUNTIME_SUITE_EVIDENCE)"
@@ -515,7 +639,7 @@ android-physical-arm64-full-ui-journey:
 android-live-yaml-smoke-arm64-status:
 	@echo "android_live_yaml_smoke_arm64=not_run_by_host_gate"
 	@echo "android_live_yaml_smoke_arm64_reason=requires_explicit_physical_arm64_device_and_private_yaml"
-	@echo "android_live_yaml_smoke_arm64_command=ANDROID_SERIAL=<physical-serial> make android-live-yaml-smoke-arm64"
+	@echo "android_live_yaml_smoke_arm64_command=ANDROID_SERIAL=<physical-serial> make android-live-yaml-smoke-arm64 ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1"
 	@echo "android_live_yaml_browser_interactive_acceptance=not_run_required_separately"
 
 android-verify-x64:
@@ -533,8 +657,15 @@ android-aar-full-arm64:
 android-aar-full-x64:
 	$(MAKE) android-aar ANDROID_AAR_ABI=x86_64 ANDROID_AAR_VARIANT=full
 
+.PHONY: android-go-toolchain
+android-go-toolchain:
+	$(ENV) && python3 scripts/android_go_toolchain.py --install
+
 android-aar:
 	$(ENV) && set -euo pipefail; \
+		android_go_root="$$(python3 scripts/android_go_toolchain.py)"; \
+		export GOROOT="$$android_go_root" GOTOOLCHAIN=local; \
+		export PATH="$$GOROOT/bin:$$PATH"; \
 		case "$(ANDROID_AAR_ABI)" in \
 			arm64-v8a) bind_target=android/arm64 ;; \
 			x86_64) bind_target=android/amd64 ;; \
@@ -550,6 +681,7 @@ android-aar:
 		trap 'rm -rf "$$tmp_dir"' EXIT; \
 		tmp_aar="$$tmp_dir/$$(basename "$(ANDROID_AAR_PATH)")"; \
 		GOFLAGS=-buildvcs=false gomobile bind \
+			-trimpath \
 			-target="$$bind_target" \
 			-androidapi=23 \
 			-javapkg=io.nekohasekai \
@@ -559,6 +691,8 @@ android-aar:
 			./mobile/netpilot ./mobile/mihomo; \
 		PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_aar_contract.py \
 			--aar "$$tmp_aar" --expected-abi "$(ANDROID_AAR_ABI)"; \
+		PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_go_toolchain.py \
+			--verify-aar "$$tmp_aar"; \
 		mv -f "$$tmp_aar" "$(ANDROID_AAR_PATH)"; \
 		tmp_sources="$${tmp_aar%.aar}-sources.jar"; \
 		if [[ -f "$$tmp_sources" ]]; then \
@@ -575,6 +709,8 @@ verify-android-aar:
 	@test -n "$(ANDROID_AAR_VARIANT)" || { echo "ANDROID_AAR_VARIANT is required" >&2; exit 2; }
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_aar_contract.py \
 		--aar "$(ANDROID_AAR_PATH)" --expected-abi "$(ANDROID_AAR_ABI)"
+	$(ENV) && PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_go_toolchain.py \
+		--verify-aar "$(ANDROID_AAR_PATH)"
 
 android-lint:
 	$(MAKE) verify-android-aar ANDROID_AAR_ABI=x86_64 ANDROID_AAR_VARIANT=standard

@@ -1,0 +1,1207 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/target_verification_page.dart';
+import 'package:netpilot/activity/verification_path_result.dart';
+import 'package:netpilot/activity/target_evidence_page.dart';
+import 'package:netpilot/activity/target_details_page.dart';
+import 'package:netpilot/activity/target_operation_coordinator.dart';
+import 'package:netpilot/activity/target_operation_pending_card.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/bridge/control_v1_target_verification.dart';
+import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/bridge/target_verification_models.dart';
+import 'package:netpilot/bridge/temporary_target_route_models.dart';
+import 'package:netpilot/bridge/target_operation_intent_models.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'support/target_evidence_fixtures.dart';
+import 'support/product_test_fonts.dart';
+import 'support/tunnel_status_fixtures.dart';
+
+class PageStore extends TargetIntentFixtureStore {
+  void Function()? afterCreate;
+  int creates = 0, deletes = 0;
+  bool failBeforeCreate = false, failDelete = false;
+  @override
+  Future<TargetOperationIntentSnapshotView> create(
+      String revision, PendingTargetOperationView intent) async {
+    creates++;
+    if (failBeforeCreate) throw StateError('storage write unavailable');
+    final out = await super.create(revision, intent);
+    afterCreate?.call();
+    return out;
+  }
+
+  @override
+  Future<TargetOperationIntentSnapshotView> delete(
+      TargetOperationIntentSnapshotView snapshot) async {
+    deletes++;
+    if (failDelete) throw StateError('storage delete unavailable');
+    return super.delete(snapshot);
+  }
+}
+
+class _UnusedComparisonRoutes extends Fake
+    implements TemporaryTargetRouteClientPort {
+  int reads = 0;
+  @override
+  Future<TemporaryTargetRoutesView> readTarget(
+      String profileId, TargetIdentityView target) async {
+    reads++;
+    throw StateError('comparison observation unavailable');
+  }
+}
+
+class PageHost {
+  final store = PageStore();
+  final calls = <pb.VerifyRuntimeTargetRequest>[];
+  int now = 1735689600000, begins = 0, cancels = 0;
+  bool current = true;
+  bool operationsDisposed = false, expireBeforeBegin = false;
+  int clockReads = 0;
+  String queryStatus = 'completed';
+  bool comparison = false;
+  Completer<pb.VerifyRuntimeTargetResponse>? beginReply;
+  pb.RuntimeTargetVerificationBegin? original;
+  late final client = ControlV1TargetVerificationClient(execute, nowMs: () {
+    clockReads++;
+    return expireBeforeBegin && clockReads >= 3 ? now + 16000 : now;
+  });
+  late final operations = TargetOperationCoordinator(
+      store: store, clearClient: null, verificationClient: client);
+  final authority = ChangeNotifier();
+  ProfileView get profile => comparison
+      ? ProfileView.fromJson({
+          'id': 'profile-home',
+          'source_name': 'Comparison fixture.yaml',
+          'content_sha256': targetFixtureHash,
+          'proxy_groups': [
+            {
+              'name': 'AUTO',
+              'type': 'url-test',
+              'proxies': ['DIRECT']
+            }
+          ],
+        })
+      : targetFixtureProfile('profile-home');
+  pb.VerifyRuntimeTargetResponse result(String status,
+      [pb.RuntimeTargetVerificationTicket? query]) {
+    final command = original;
+    return pb.VerifyRuntimeTargetResponse(
+        ticket: query ?? command!.ticket,
+        profileId: status == 'not_found' ? '' : command!.profileId,
+        target: status == 'not_found' ? null : command!.target,
+        fixedDestinationIp:
+            status == 'not_found' ? '' : command!.fixedDestinationIp,
+        disposition: status,
+        originalAdapter: comparison ? 'AUTO' : 'DIRECT',
+        planIdentitySha256: targetFixtureHash,
+        comparisonIdentitySha256:
+            comparison && status == 'completed' ? 'sha256:${'e' * 64}' : '',
+        reasonCode: status == 'completed'
+            ? 'checks_finished'
+            : status == 'cancelled'
+                ? 'canceled'
+                : status == 'not_found'
+                    ? 'receipt_unavailable'
+                    : 'admitted',
+        manualScope: 'manual_target_no_app_identity',
+        startedUnixNs: Int64(1735689600000000000),
+        endedUnixNs: status == 'completed' || status == 'cancelled'
+            ? Int64(1735689600100000000)
+            : Int64.ZERO,
+        results: status == 'completed'
+            ? [
+                if (comparison)
+                  pb.RuntimeTargetVerificationResult(
+                      path: 'AUTO',
+                      actualAdapter: 'AUTO',
+                      target: command!.target,
+                      contextValid: true,
+                      layers: [
+                        pb.RuntimeTargetVerificationLayer(
+                            name: 'adapter',
+                            outcome: 'failed',
+                            failure: 'transport_failed')
+                      ]),
+                pb.RuntimeTargetVerificationResult(
+                    path: 'DIRECT',
+                    target: command!.target,
+                    actualAdapter: 'DIRECT',
+                    actualChain: ['DIRECT'],
+                    contextValid: true,
+                    elapsedMs: Int64(100),
+                    layers: [
+                      pb.RuntimeTargetVerificationLayer(
+                          name: 'adapter', outcome: 'returned_connection'),
+                      pb.RuntimeTargetVerificationLayer(
+                          name: 'tls', outcome: 'verified')
+                    ],
+                    certificateSha256: 'f' * 64)
+              ]
+            : []);
+  }
+
+  Future<pb.ExecuteResponse> execute(common.Operation op,
+      pb.ExecuteRequest execute, pb.ExecuteResponse_Result resultType,
+      {bool mutation = false,
+      Duration? timeout,
+      NetPilotMutationHandle? resumeHandle,
+      ProfileContentLeaseView? profileContentLease,
+      void Function(pb.ExecuteResponse)? validateMutationResult}) async {
+    final request = execute.verifyRuntimeTarget;
+    calls.add(request.deepCopy());
+    if (request.hasContext()) {
+      final fixture = pb.ResponseEnvelope()
+        ..mergeFromProto3Json(jsonDecode(File(
+                '../../contracts/netpilot/v1/testdata/verify_runtime_target/context.response.json')
+            .readAsStringSync()));
+      return fixture.execute;
+    }
+    if (request.hasBegin()) {
+      expect(store.value.intent?.verificationCommand.facts, request.begin);
+      original = request.begin.deepCopy();
+      begins++;
+      return pb.ExecuteResponse(
+          verifyRuntimeTarget: beginReply == null
+              ? result('running')
+              : await beginReply!.future);
+    }
+    if (request.hasCancel()) {
+      cancels++;
+      return pb.ExecuteResponse(
+          verifyRuntimeTarget: result('cancelled', request.cancel));
+    }
+    return pb.ExecuteResponse(
+        verifyRuntimeTarget: result(queryStatus, request.query));
+  }
+
+  Future<void> pending() async {
+    final request = pb.RequestEnvelope()
+      ..mergeFromProto3Json(jsonDecode(File(
+              '../../contracts/netpilot/v1/testdata/verify_runtime_target/begin.request.json')
+          .readAsStringSync()));
+    original = request.execute.verifyRuntimeTarget.begin;
+    await operations.refresh();
+    await operations.persistVerificationBeforeBegin(
+        TargetVerificationCommandView(original!),
+        profileDisplayName: 'Previous profile');
+  }
+
+  void dispose() {
+    if (!operationsDisposed) operations.dispose();
+    authority.dispose();
+  }
+}
+
+Widget controls(BuildContext context,
+        {required bool localOperationInProgress, required bool compact}) =>
+    SizedBox(
+        height: 52,
+        child: TextButton(
+            key: const Key('verification-live-stop'),
+            onPressed: () {},
+            child: const Text('Stop VPN')));
+Widget app(Widget child,
+        {double scale = 1, AppLanguage language = AppLanguage.en}) =>
+    AppStringsScope(
+        language: language,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(
+                    key: const Key('verification-preview'), child: child!)),
+            home: child));
+Widget page(PageHost host,
+        {TargetIdentityView? target, TargetVerificationCommandView? command}) =>
+    TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        authority: host.authority,
+        initialTarget: target,
+        initialCommand: command);
+Future<void> fill(WidgetTester tester) async {
+  await tester.enterText(
+      find.byKey(const Key('verification-host')), 'example.com');
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(const Key('verification-start')));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('unavailable scoped choices show the reason beside reload',
+      (tester) async {
+    final host = PageHost();
+    final comparison = _UnusedComparisonRoutes();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        initialTarget: targetFixtureIdentity,
+        allowComparisonReview: true,
+        temporaryClient: comparison,
+        loadTemporaryAuthoritySource: () async =>
+            throw StateError('no diagnostic source read is authorized'))));
+    final compare = find.byKey(const Key('verification-compare-paths'));
+    await tester.ensureVisible(compare);
+    await tester.tap(compare);
+    await tester.pumpAndSettle();
+    final card = find.byKey(const Key('verification-scoped-path-picker'));
+    final reason = find.byKey(const Key('verification-context-reason'));
+    final reload = find.byKey(const Key('verification-reload-scoped'));
+    expect(find.descendant(of: card, matching: reason), findsOneWidget);
+    expect(find.descendant(of: card, matching: reload), findsOneWidget);
+    expect(reason, findsOneWidget);
+    await tester.ensureVisible(reason);
+    await tester.pumpAndSettle();
+    expect(reason.hitTestable(), findsOneWidget);
+    expect(find.text('Verification is unavailable'), findsOneWidget);
+    expect(comparison.reads, 0);
+    expect(host.begins, 0);
+    expect(host.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('comparison-capable entry defaults to an ordinary rule check',
+      (tester) async {
+    final host = PageHost();
+    final comparison = _UnusedComparisonRoutes();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        initialTarget: targetFixtureIdentity,
+        allowComparisonReview: true,
+        temporaryClient: comparison,
+        loadTemporaryAuthoritySource: () async =>
+            throw StateError('comparison authority unavailable'))));
+    await tester.pumpAndSettle();
+    expect(host.calls, isEmpty);
+    expect(comparison.reads, 0);
+    expect(find.byKey(const Key('verification-compare-paths')), findsOneWidget);
+    expect(find.text('Use current routing rules'), findsOneWidget);
+    expect(find.byKey(const Key('verification-choose-paths')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('verification-start')));
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pump();
+    expect(host.begins, 1);
+    expect(host.original!.useRulePaths, isTrue);
+    expect(TargetVerificationCommandView(host.original!).isScoped, isFalse);
+    expect(host.original!.candidateTags, isEmpty);
+    expect(host.original!.target.value, targetFixtureIdentity.value);
+    expect(host.store.value.intent!.verificationCommand.facts, host.original);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(find.text('Check complete'), findsOneWidget);
+    expect(host.begins, 1);
+    expect(comparison.reads, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('ordinary current-path summary cannot open global path choices',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host, target: targetFixtureIdentity)));
+    await tester.pumpAndSettle();
+    final summary = find.byKey(const Key('verification-current-path'));
+    expect(tester.widget<ListTile>(summary).onTap, isNull);
+    expect(find.byKey(const Key('verification-choose-paths')), findsNothing);
+    expect(find.byKey(const Key('verification-path-list')), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.text('Use current routing rules'), findsOneWidget);
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a pasted URL checks only its endpoint after explicit Start',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host)));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('verification-host'));
+    const address = 'https://EXAMPLE.TEST.:8443/report?view=saved#latest';
+    await tester.enterText(field, address);
+    await tester.pumpAndSettle();
+    expect(find.text('Endpoint: example.test:8443'), findsOneWidget);
+    expect(find.text('Port 8443 · Connection and certificate'), findsOneWidget);
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+
+    final start = find.byKey(const Key('verification-start'));
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    final sent = host.original!;
+    expect(host.begins, 1);
+    expect(sent.target.value, 'example.test');
+    expect(sent.target.port, 8443);
+    expect(sent.useRulePaths, isTrue);
+    expect(sent.hasHttpContract(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  setUpAll(loadProductTestFonts);
+  for (final incoming in [null, targetFixtureIdentity]) {
+    testWidgets(
+        'new check entry preserves requested target with saved pending operation $incoming',
+        (tester) async {
+      final host = PageHost()..queryStatus = 'not_found';
+      addTearDown(host.dispose);
+      await host.pending();
+      final saved = host.operations.pending!.facts.deepCopy();
+      final readsBefore = host.calls.length;
+      await tester.pumpWidget(app(page(host, target: incoming)));
+      await tester.pumpAndSettle();
+      final field = tester
+          .widget<TextFormField>(find.byKey(const Key('verification-host')));
+      expect(field.controller!.text, incoming?.value ?? '');
+      expect(find.text('Check access'), findsOneWidget);
+      expect(find.byKey(const Key('verification-query')), findsNothing);
+      expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('verification-start')))
+              .onPressed,
+          isNull);
+      expect(host.calls.length, readsBefore,
+          reason:
+              'A new check entry does not silently query a different saved request');
+      expect(host.operations.pending!.facts, saved);
+      expect(host.store.deletes, 0);
+      expect(host.begins, 0);
+      expect(find.text('Review the previous operation first'), findsOneWidget);
+      expect(
+          find.textContaining('before starting a new check'), findsOneWidget);
+      await tester.ensureVisible(find.text('Review operation'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review operation'));
+      await tester.pumpAndSettle();
+      final resume = find.byKey(const Key('pending-open-verification'));
+      await tester.ensureVisible(resume);
+      await tester.pumpAndSettle();
+      await tester.tap(resume);
+      await tester.pumpAndSettle();
+      expect(find.text('Check results'), findsOneWidget);
+      expect(host.calls.last.query, host.original!.ticket);
+      expect(host.operations.pending!.facts, saved);
+      expect(host.store.deletes, 0);
+      expect(host.begins, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets('compact ordinary form keeps live Stop without global choices',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host, target: targetFixtureIdentity)));
+    await tester.pumpAndSettle();
+    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.byKey(const Key('verification-start')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-choose-paths')), findsNothing);
+    expect(find.byKey(const Key('verification-path-DIRECT')), findsNothing);
+    expect(find.text('Use current routing rules'), findsOneWidget);
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'editing and expanding options keep VPN controls above the keyboard',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host), scale: 2));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const Key('verification-start'));
+    final stop = find.byKey(const Key('verification-live-stop'));
+    final address = find.byKey(const Key('verification-host'));
+    await tester.ensureVisible(address);
+    await tester.enterText(address, 'https://example.test:8443/dashboard');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<TextFormField>(address).controller!.text, 'example.test');
+    expect(start.hitTestable(), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.getRect(stop).bottom, lessThanOrEqualTo(420));
+    final startRect = tester.getRect(start);
+
+    final options = find.byKey(const Key('verification-settings'));
+    await tester.ensureVisible(options);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check options'));
+    await tester.pumpAndSettle();
+    final port = find.byKey(const Key('verification-port'));
+    expect(tester.widget<TextFormField>(port).controller!.text, '8443');
+    expect(tester.getRect(start), startRect);
+
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pumpAndSettle();
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.getRect(stop).bottom, lessThanOrEqualTo(170));
+    expect(
+        tester
+            .getSize(find.byKey(const Key('target-verification-scroll')))
+            .height,
+        greaterThan(0));
+    expect(tester.widget<TextFormField>(port).controller!.text, '8443');
+    expect(host.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('ordinary check refuses Start when its owner changes',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host)));
+    await tester.pumpAndSettle();
+    host.current = false;
+    host.authority.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('verification-start')))
+            .onPressed,
+        isNull);
+    expect(find.textContaining('configuration or connection changed'),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-choose-paths')), findsNothing);
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  for (final language in [AppLanguage.zh, AppLanguage.en]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+          'ordinary check shows only the original path $language $scale',
+          (tester) async {
+        tester.view.physicalSize = const Size(393, 873);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final host = PageHost();
+        addTearDown(host.dispose);
+        await host.operations.refresh();
+        await tester.pumpWidget(app(
+            TargetVerificationPage(
+              client: host.client,
+              profile: host.profile,
+              targetOperations: host.operations,
+              connectionControlsBuilder: (context,
+                      {required localOperationInProgress, required compact}) =>
+                  ConnectionControlBar(
+                key: const Key('verification-live-stop'),
+                profile: host.profile,
+                tunnelStatus: tunnelStatusFixture(
+                    state: TunnelLifecycleStateView.running),
+                busy: localOperationInProgress,
+                stopInProgress: false,
+                failureResolutionInProgress: false,
+                onStartTunnel: () {},
+                onRunSecondaryTunnelAction: () {},
+                compact: compact,
+              ),
+              isCurrentOwner: () => host.current,
+              authority: host.authority,
+              initialTarget: targetFixtureIdentity,
+              initialOriginalPath: 'AUTO',
+              initialFixedDestinationIP: '8.8.8.8',
+              allowComparisonReview: true,
+            ),
+            language: language,
+            scale: scale));
+        await tester.pumpAndSettle();
+        expect(host.begins, 0);
+        await previewCheckFlow(tester, 'input-${language.name}-$scale');
+        expect(
+            find.byKey(const Key('verification-choose-paths')), findsNothing);
+        final start = find.byKey(const Key('verification-start'));
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        await previewCheckFlow(tester, 'input-action-${language.name}-$scale');
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        final resultScroll = tester.state<ScrollableState>(find
+            .descendant(
+                of: find.byKey(const Key('target-verification-scroll')),
+                matching: find.byType(Scrollable))
+            .first);
+        expect(resultScroll.position.pixels, 0,
+            reason:
+                'The result starts with its target and status, not the form scroll position');
+        await previewCheckFlow(tester, 'result-top-${language.name}-$scale');
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(host.begins, 1);
+        expect(host.original!.useRulePaths, isTrue);
+        expect(host.original!.candidateTags, isEmpty);
+        expect(find.byType(VerificationPathResultCard), findsOneWidget);
+        final results = find.byType(VerificationPathResultCard);
+        await tester.ensureVisible(results.first);
+        await tester.pumpAndSettle();
+        await previewCheckFlow(tester, 'results-${language.name}-$scale');
+        final review = find.byKey(const Key('verification-review-repair'));
+        expect(review, findsNothing,
+            reason: 'An ordinary check provides no cross-path comparison');
+        await tester.ensureVisible(find.byKey(const Key('verification-query')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('verification-query')).hitTestable(),
+            findsOneWidget);
+        expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+            findsOneWidget);
+        await previewCheckFlow(tester, 'next-step-${language.name}-$scale');
+        final previousOffset = resultScroll.position.pixels;
+        await tester.tap(find.byKey(const Key('verification-query')));
+        await tester.pumpAndSettle();
+        expect(resultScroll.position.pixels, previousOffset,
+            reason: 'Reading the same results does not move the page');
+        expect(host.begins, 1,
+            reason: 'Reload reads the original check without running another');
+        expect(host.calls.last.hasQuery(), isTrue);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  testWidgets(
+      'review repair settles only the exact completed verification intent',
+      (tester) async {
+    final host = PageHost()..comparison = true;
+    addTearDown(host.dispose);
+    final begin = pb.RequestEnvelope()
+      ..mergeFromProto3Json(jsonDecode(File(
+              '../../contracts/netpilot/v1/testdata/verify_runtime_target/begin.request.json')
+          .readAsStringSync()));
+    host.original = begin.execute.verifyRuntimeTarget.begin
+      ..fixedDestinationIp = '8.8.8.8'
+      ..candidateTags.add('AUTO');
+    final command = TargetVerificationCommandView(host.original!);
+    await host.operations.refresh();
+    await host.operations.persistVerificationBeforeBegin(command,
+        profileDisplayName: 'Comparison fixture');
+    TargetVerificationReceiptView? reviewed;
+    await tester.pumpWidget(app(Builder(
+        builder: (context) => Scaffold(
+            body: TextButton(
+                onPressed: () async {
+                  reviewed = await Navigator.of(context)
+                      .push<TargetVerificationReceiptView>(MaterialPageRoute(
+                          builder: (_) => TargetVerificationPage(
+                              client: host.client,
+                              profile: host.profile,
+                              targetOperations: host.operations,
+                              connectionControlsBuilder: controls,
+                              isCurrentOwner: () => host.current,
+                              authority: host.authority,
+                              initialTarget: command.target,
+                              initialCommand: command,
+                              initialFixedDestinationIP: '8.8.8.8',
+                              allowComparisonReview: true)));
+                },
+                child: const Text('Open comparison'))))));
+    await tester.tap(find.text('Open comparison'));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('verification-review-repair'));
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(reviewed?.facts.comparisonIdentitySha256, 'sha256:${'e' * 64}');
+    expect(host.store.deletes, 1);
+    expect(host.operations.canCreate, isTrue);
+    expect(host.begins, 0);
+    expect(host.cancels, 0);
+    expect(host.calls.every((call) => call.hasQuery()), isTrue);
+  });
+  for (final invalidOption in ['port', 'address', 'http']) {
+    testWidgets('folded invalid $invalidOption is revealed before any request',
+        (tester) async {
+      final host = PageHost();
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(page(host)));
+      await fill(tester);
+      final options = find.text('Check options');
+      await tester.ensureVisible(options);
+      await tester.pumpAndSettle();
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      if (invalidOption == 'http') {
+        final toggle = find.text('Also verify known HTTP content');
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+      } else {
+        final field = find.byKey(Key(invalidOption == 'port'
+            ? 'verification-port'
+            : 'verification-fixed-address'));
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+            field, invalidOption == 'port' ? '65536' : 'bad IP');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      }
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(options);
+      await tester.pumpAndSettle();
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('verification-port')), findsNothing);
+      final start = find.byKey(const Key('verification-start'));
+      await tester.ensureVisible(start);
+      await tester.pumpAndSettle();
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(host.calls, isEmpty);
+      expect(host.store.creates, 0);
+      expect(host.operations.pending, isNull);
+      expect(find.byKey(const Key('verification-port')), findsOneWidget);
+      final invalidField = find.byKey(Key(switch (invalidOption) {
+        'port' => 'verification-port',
+        'address' => 'verification-fixed-address',
+        _ => 'verification-http-path',
+      }));
+      expect(invalidField.hitTestable(), findsOneWidget,
+          reason: 'The first invalid field is visible after reopening options');
+      expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets('folded HTTP hash error scrolls into view at 2x', (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host), scale: 2));
+    await fill(tester);
+    final options = find.text('Check options');
+    await tester.ensureVisible(options);
+    await tester.pumpAndSettle();
+    expect(options.hitTestable(), findsOneWidget);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+    final toggle = find.text('Also verify known HTTP content');
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final path = find.byKey(const Key('verification-http-path'));
+    await tester.ensureVisible(path);
+    await tester.pumpAndSettle();
+    await tester.enterText(path, '/health');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(options);
+    await tester.pumpAndSettle();
+    expect(options.hitTestable(), findsOneWidget);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('verification-http-sha')), findsNothing,
+        reason: 'Known content options are folded before validating');
+    final start = find.byKey(const Key('verification-start'));
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    expect(find.byKey(const Key('verification-http-sha')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('folded options show and preserve a recorded nondefault port',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        initialTarget: const TargetIdentityView(
+            kind: 'domain',
+            value: 'example.com',
+            port: 8443,
+            protocol: 'tcp',
+            family: 'any'),
+        initialOriginalPath: 'DIRECT',
+        initialFixedDestinationIP: '8.8.8.8')));
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Port 8443 · Connection and certificate\nFixed address: 8.8.8.8'),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-port')), findsNothing);
+    final start = find.byKey(const Key('verification-start'));
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(host.begins, 1);
+    expect(host.original!.target.port, 8443);
+    expect(host.original!.fixedDestinationIp, '8.8.8.8');
+    expect(host.original!.candidateTags, isEmpty);
+    expect(host.original!.useRulePaths, isTrue);
+    expect(host.original!.hasHttpContract(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'fixed address is reviewed, persisted and shown with original domain',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host), language: AppLanguage.zh));
+    await tester.enterText(
+        find.byKey(const Key('verification-host')), 'example.com');
+    await tester.ensureVisible(find.text('检查选项'));
+    await tester.tap(find.text('检查选项'));
+    await tester.pumpAndSettle();
+    await tester
+        .ensureVisible(find.byKey(const Key('verification-fixed-address')));
+    await tester.enterText(
+        find.byKey(const Key('verification-fixed-address')), '8.8.8.8');
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 1);
+    expect(host.original!.fixedDestinationIp, '8.8.8.8');
+    expect(
+        host.operations.pending!.verificationCommand.facts.fixedDestinationIp,
+        '8.8.8.8');
+    expect(find.text('固定地址：8.8.8.8'), findsOneWidget);
+    expect(find.text('固定目标：8.8.8.8；证书身份：example.com'), findsNothing);
+    final details = find.byKey(const Key('verification-check-details'));
+    await tester.ensureVisible(details);
+    await tester.tap(find.descendant(of: details, matching: find.text('检查说明')));
+    await tester.pumpAndSettle();
+    expect(find.text('固定目标：8.8.8.8；证书身份：example.com'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'manual check persists before Begin and displays separate adapter and TLS evidence',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host)));
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 1);
+    expect(host.store.creates, 1);
+    expect(host.original!.hasHttpContract(), isFalse);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(find.text('Check complete'), findsOneWidget);
+    expect(find.text('Certificate identity verified'), findsOneWidget);
+    expect(find.textContaining('Connection object returned'), findsNothing);
+    final details = find.byKey(const ValueKey('verification-evidence-DIRECT'));
+    await tester.ensureVisible(details);
+    await tester.tap(
+        find.descendant(of: details, matching: find.text('Check details')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Connection object returned'), findsOneWidget);
+    expect(find.textContaining('TLS identity · This check passed'),
+        findsOneWidget);
+    expect(host.begins, 1);
+    expect(host.operations.verificationReceipt!.terminal, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'expired local preparation with an empty slot can be edited without a nonexistent dismissal',
+      (tester) async {
+    final host = PageHost()..expireBeforeBegin = true;
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host)));
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 0);
+    expect(host.store.creates, 0);
+    expect(host.operations.pending, isNull);
+    expect(find.text('Check was not sent'), findsOneWidget);
+    await tester
+        .ensureVisible(find.byKey(const Key('verification-review-again')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('verification-review-again')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('verification-host')), findsOneWidget);
+    expect(find.byKey(const Key('pending-target-dismiss')), findsNothing);
+    expect(host.begins, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'uncertain storage never claims the request is saved and reload restores local editing',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    host.store.failBeforeCreate = true;
+    await tester.pumpWidget(app(page(host)));
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 0);
+    expect(host.operations.pending, isNull);
+    expect(host.operations.storageError, isNotNull);
+    expect(
+        find.textContaining('recovery storage is unconfirmed'), findsOneWidget);
+    expect(
+        find.textContaining('The saved request can be queried'), findsNothing);
+    expect(find.byKey(const Key('verification-review-again')), findsNothing);
+    host.store.failBeforeCreate = false;
+    await host.operations.refresh();
+    await tester.pumpAndSettle();
+    await tester
+        .ensureVisible(find.byKey(const Key('verification-review-again')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('verification-review-again')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('verification-host')), findsOneWidget);
+    expect(host.begins, 0);
+    expect(host.cancels, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'activity manual entry and recent target details open verification without starting a request',
+      (tester) async {
+    final host = PageHost();
+    final evidence = TargetEvidenceFixtureClient()
+      ..profile = targetFixtureProfile('profile-home');
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(Scaffold(
+        body: TargetEvidencePage(
+      client: evidence,
+      profile: host.profile,
+      onOpenDiagnostics: () {},
+      onOpenConfiguration: () {},
+      connectionControlsBuilder: controls,
+      targetOperations: host.operations,
+      verificationClient: host.client,
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('target-open-verification')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TargetVerificationPage), findsOneWidget);
+    expect(host.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app(TargetDetailsPage(
+      client: evidence,
+      profile: host.profile,
+      target: targetFixtureIdentity,
+      connectionControlsBuilder: controls,
+      onOpenDiagnostics: () {},
+      onChanged: (_) {},
+      isCurrentOwner: () => true,
+      targetOperations: host.operations,
+      verificationClient: host.client,
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('target-details-verify')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TargetVerificationPage), findsOneWidget);
+    expect(
+        tester
+            .widget<TextFormField>(find.byKey(const Key('verification-host')))
+            .controller!
+            .text,
+        targetFixtureIdentity.value);
+    expect(host.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'owner change after durable write prevents invocation and enables exact not-sent dismissal',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    host.store.afterCreate = () {
+      host.current = false;
+      host.authority.notifyListeners();
+    };
+    await tester.pumpWidget(app(page(host)));
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 0);
+    expect(host.store.creates, 1);
+    expect(host.operations.locallyUnsent, isTrue);
+    expect(host.operations.canDismiss, isTrue);
+    expect(find.text('Check was not sent'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'cancel while Begin reply is delayed cannot regress to running when late reply arrives',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 650);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final host = PageHost()
+      ..beginReply = Completer<pb.VerifyRuntimeTargetResponse>();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host), scale: 2));
+    await fill(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 1);
+    await tester
+        .ensureVisible(find.byKey(const Key('verification-check-details')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('verification-cancel')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    expect(find.byKey(const Key('verification-query')).hitTestable(),
+        findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('verification-cancel')));
+    await tester.tap(find.byKey(const Key('verification-cancel')));
+    await tester.pumpAndSettle();
+    expect(host.cancels, 1);
+    expect(host.operations.verificationReceipt!.facts.disposition, 'cancelled');
+    host.beginReply!.complete(host.result('running'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check cancelled'), findsOneWidget);
+    expect(host.operations.verificationReceipt!.facts.disposition, 'cancelled');
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+      'restored verification queries exact old command and explicit unknown dismissal never retries',
+      (tester) async {
+    final host = PageHost()..queryStatus = 'not_found';
+    addTearDown(host.dispose);
+    await host.pending();
+    final saved = host.operations.pending!;
+    host.operations.dispose();
+    host.operationsDisposed = true;
+    final restored = TargetOperationCoordinator(
+        store: host.store, clearClient: null, verificationClient: host.client);
+    addTearDown(restored.dispose);
+    await restored.refresh();
+    await tester.pumpWidget(app(Scaffold(
+        body: TargetOperationPendingCard(
+            coordinator: restored, connectionControlsBuilder: controls))));
+    expect(restored.pending!.facts, saved.facts);
+    expect(host.begins, 0);
+    expect(restored.canEndUnconfirmed, isTrue);
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pending-end-unconfirmed')));
+    await tester.pumpAndSettle();
+    expect(host.store.deletes, 0);
+    expect(find.textContaining('earlier operation may already have run'),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('pending-confirm-end-unconfirmed')));
+    await tester.pumpAndSettle();
+    expect(host.store.deletes, 1);
+    expect(restored.canCreate, isTrue);
+    expect(host.begins, 0);
+    expect(host.cancels, 0);
+  });
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'unknown confirmation remains scrollable with independent Stop at 2x and keyboard ${language.name}',
+        (tester) async {
+      final host = PageHost()..queryStatus = 'not_found';
+      addTearDown(host.dispose);
+      await host.pending();
+      await host.operations.refresh();
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpWidget(app(
+          Scaffold(
+              body: TargetOperationPendingCard(
+                  coordinator: host.operations,
+                  connectionControlsBuilder: controls)),
+          scale: 2,
+          language: language));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(language == AppLanguage.en ? 'Review' : '查看'));
+      await tester.pumpAndSettle();
+      await tester
+          .ensureVisible(find.byKey(const Key('pending-end-unconfirmed')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pending-end-unconfirmed')));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final stop =
+          find.byKey(const Key('verification-live-stop')).hitTestable();
+      expect(stop, findsOneWidget);
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(420));
+      await tester.tap(stop);
+      await tester.ensureVisible(
+          find.byKey(const Key('pending-confirm-end-unconfirmed')));
+      await tester.pumpAndSettle();
+      expect(
+          find
+              .byKey(const Key('pending-confirm-end-unconfirmed'))
+              .hitTestable(),
+          findsOneWidget);
+      expect(host.store.deletes, 0);
+      expect(host.begins, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets(
+      'global saved verification entry opens detailed original results with live Stop',
+      (tester) async {
+    final host = PageHost()..queryStatus = 'not_found';
+    addTearDown(host.dispose);
+    await host.pending();
+    await host.operations.refresh();
+    await tester.pumpWidget(app(Scaffold(
+        body: TargetOperationPendingCard(
+            coordinator: host.operations,
+            connectionControlsBuilder: controls))));
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pending-open-verification')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TargetVerificationPage), findsOneWidget);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    expect(host.calls.last.query, host.original!.ticket);
+    expect(host.begins, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('invalid URL and UDP records do not invoke context or Begin',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host)));
+    await fill(tester);
+    await tester.enterText(find.byKey(const Key('verification-host')),
+        'https://example.com:65536/path');
+    await tester.ensureVisible(find.byKey(const Key('verification-start')));
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app(page(host,
+        target: const TargetIdentityView(
+            kind: 'domain',
+            value: 'example.com',
+            port: 443,
+            protocol: 'udp',
+            family: 'any'))));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('verification-start')))
+            .onPressed,
+        isNull);
+    expect(host.begins, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('large text on a narrow phone keeps controls and form readable',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(app(page(host), scale: 2));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
+        findsOneWidget);
+    await tester.scrollUntilVisible(
+        find.byKey(const Key('verification-start')), 200,
+        scrollable: find
+            .descendant(
+                of: find.byKey(const Key('target-verification-scroll')),
+                matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+Future<void> previewCheckFlow(WidgetTester tester, String name) async {
+  final dir = Platform.environment['NETPILOT_VISUAL_REVIEW_DIR'];
+  if (dir == null) return;
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const Key('verification-preview')));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await Directory(dir).create(recursive: true);
+    await File('$dir/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
+    image.dispose();
+  });
+}

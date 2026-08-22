@@ -95,6 +95,17 @@ type RuleProvider interface {
 	Strategy() any
 }
 
+// RuleProviderContentIdentityReader is an optional trusted-native inspection
+// facet. The digest covers the complete successfully parsed source, behavior
+// and format, and is read atomically with its actual strategy generation.
+// Empty means unavailable; names, generations and bounded rule projections
+// cannot substitute for this proof. The value is metadata, not authority.
+// Implementations must decline custom parsing or external semantic dependencies
+// which their complete source cannot identify.
+type RuleProviderContentIdentityReader interface {
+	RuleProviderContentIdentity() (contentSHA256 string, generation uint64)
+}
+
 // Rule Behavior
 const (
 	Domain RuleBehavior = iota

@@ -1,0 +1,17 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46",
+  "requestId":  "scoped-temporary-query",
+  "deadlineUnixMs":  "1791362558034",
+  "execute":  {
+    "queryMutation":  {
+      "ref":  {
+        "logicalId":  "m1:1791362438030:1791366098030:000000000000000000000000000efbf2",
+        "operation":  "OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE",
+        "payloadFingerprint":  "sha256:02770928b343bba6e17f0ffa2aeff1621ea83a275e1720b66199e7d19161b555",
+        "createdUnixMs":  "1791362438030",
+        "expiresUnixMs":  "1791366098030"
+      }
+    }
+  }
+}

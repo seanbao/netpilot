@@ -1,0 +1,13 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "verifyRuntimeTarget": {
+      "context": {
+        "profileId": "profile-home"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "target-verification-context",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

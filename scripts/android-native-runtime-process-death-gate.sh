@@ -1,6 +1,77 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    cat <<'EOF'
+Usage: scripts/android-native-runtime-process-death-gate.sh [options]
+
+Run a destructive API-level Android contract for the durable native-runtime ledger. The gate
+starts and reloads a real VPN through typed Host mutations, freezes the old process after its
+terminal native receipt but before the Host CAS, kills that still-live PID, and proves attempt+1 cold
+recovery in a fresh process without launching MainActivity.
+
+Physical acceptance supports Android API 29 or newer. Newer Android compatibility remains covered
+by the same source, targetSdk/compileSdk build, API-branch tests, and the external release matrix.
+
+Options:
+  --destructive-test-device SERIAL
+                   Required reset opt-in for the same explicit --serial dedicated test device.
+                   Skip-build/already-installed do not authorize data clearing.
+  --serial SERIAL  Required explicit dedicated-device serial matching --destructive-test-device.
+  --out DIR             Evidence directory.
+  --skip-build          Reuse installed debug app and androidTest APKs only when both
+                        exactly match the local Gradle outputs by SHA-256.
+  --arm-timeout SEC     Wait for the old-process terminal receipt. Default: 180.
+  --recovery-timeout SEC
+                        Wait for pre-expiry cold recovery. Default: 180.
+  --workmanager-fallback
+                        Isolated fallback: attribute the fresh process to the frozen persistent
+                        WorkManager request after quiescing direct deadline jobs and suppressing
+                        START_STICKY restart.
+  --force-deadline-watchdog
+                        Isolated fallback: suppress START_STICKY, isolate WorkManager, freeze the
+                        old process, then require a direct deadline JobService wake.
+  --sticky-authority-recovery
+                        Explicitly select the default release gate: isolate WorkManager and direct
+                        deadline jobs, then require Android START_STICKY Authority recovery.
+  --keep-running        Leave the recovered VPN running after success.
+  -h, --help            Show this help.
+EOF
+}
+
+# Reset-only gate: authorization is per invocation and exact dedicated device.
+# Neither environment serials nor skip-build/already-installed authorize reset.
+_np_reset_args=("$@")
+_np_reset_scope=""; _np_reset_serial=""; _np_reset_scope_count=0; _np_reset_serial_count=0
+for ((_np_reset_i=0; _np_reset_i<${#_np_reset_args[@]}; _np_reset_i++)); do
+    case "${_np_reset_args[_np_reset_i]}" in
+        -h|--help) usage; exit 0;;
+        --serial|--destructive-test-device)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing explicit destructive device scope value.' >&2; exit 2; }
+            if [[ "${_np_reset_args[_np_reset_i]}" == '--serial' ]]; then
+                _np_reset_serial="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_serial_count=$((_np_reset_serial_count + 1))
+            else
+                _np_reset_scope="${_np_reset_args[_np_reset_i + 1]}"
+                _np_reset_scope_count=$((_np_reset_scope_count + 1))
+            fi
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+        --out|--expected-abi|--arm-timeout|--recovery-timeout)
+            [[ $((_np_reset_i + 1)) -lt ${#_np_reset_args[@]} ]] || { echo 'Missing gate option value.' >&2; exit 2; }
+            _np_reset_i=$((_np_reset_i + 1))
+            ;;
+    esac
+done
+if [[ "$_np_reset_scope_count" -ne 1 || "$_np_reset_serial_count" -ne 1 ||
+      ! "$_np_reset_scope" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ||
+      "$_np_reset_scope" != "$_np_reset_serial" ]]; then
+    echo 'Reset-only gate refused: pass --serial SERIAL --destructive-test-device SERIAL for one dedicated disposable test device.' >&2
+    exit 2
+fi
+unset _np_reset_args _np_reset_scope _np_reset_serial _np_reset_scope_count _np_reset_serial_count _np_reset_i
+
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -96,43 +167,12 @@ OEM_AUTOSTART_BASELINE_CONFIRMED=0
 QUICK_SETTINGS_TILE_ORIGINAL_STATE=""
 QUICK_SETTINGS_TILE_MUTATED=0
 
-usage() {
-    cat <<'EOF'
-Usage: scripts/android-native-runtime-process-death-gate.sh [options]
-
-Run a destructive API-level Android contract for the durable native-runtime ledger. The gate
-starts and reloads a real VPN through typed Host mutations, freezes the old process after its
-terminal native receipt but before the Host CAS, kills that still-live PID, and proves attempt+1 cold
-recovery in a fresh process without launching MainActivity.
-
-Physical acceptance supports Android API 29 or newer. Newer Android compatibility remains covered
-by the same source, targetSdk/compileSdk build, API-branch tests, and the external release matrix.
-
-Options:
-  --serial SERIAL       adb device/emulator to use. Auto-selects one online device.
-  --out DIR             Evidence directory.
-  --skip-build          Reuse installed debug app and androidTest APKs only when both
-                        exactly match the local Gradle outputs by SHA-256.
-  --arm-timeout SEC     Wait for the old-process terminal receipt. Default: 180.
-  --recovery-timeout SEC
-                        Wait for pre-expiry cold recovery. Default: 180.
-  --workmanager-fallback
-                        Isolated fallback: attribute the fresh process to the frozen persistent
-                        WorkManager request after quiescing direct deadline jobs and suppressing
-                        START_STICKY restart.
-  --force-deadline-watchdog
-                        Isolated fallback: suppress START_STICKY, isolate WorkManager, freeze the
-                        old process, then require a direct deadline JobService wake.
-  --sticky-authority-recovery
-                        Explicitly select the default release gate: isolate WorkManager and direct
-                        deadline jobs, then require Android START_STICKY Authority recovery.
-  --keep-running        Leave the recovered VPN running after success.
-  -h, --help            Show this help.
-EOF
-}
 
 while (($#)); do
     case "$1" in
+        --destructive-test-device)
+            shift 2
+            ;;
         --serial)
             ADB_SERIAL="$2"
             shift 2

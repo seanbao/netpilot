@@ -29,7 +29,7 @@ TRACESTATE_KEY_PATTERN = re.compile(
 )
 REQUEST_KINDS = frozenset(("negotiate", "execute", "cancel"))
 RESPONSE_KINDS = frozenset(("negotiate", "execute", "cancel", "error"))
-EXPECTED_FIXTURE_COUNT = 143
+EXPECTED_FIXTURE_COUNT = 207
 EXPECTED_TYPED_OPERATIONS = frozenset(
     (
         "importProfile",
@@ -60,6 +60,15 @@ EXPECTED_TYPED_OPERATIONS = frozenset(
         "reconcileExpiredDecisionCaches",
         "reportMetricSamples",
         "reportRuntimeObservations",
+        "reportRuntimeDnsEvidence",
+        "readRuntimeDnsEvidence",
+        "recoverRuntimeDns",
+        "verifyRuntimeTarget",
+        "targetOperationIntent",
+        "reportRuntimeTargetEvidence",
+        "readRuntimeTargetEvidence",
+        "clearRuntimeTargetEvidence",
+        "setRuntimeTargetTransferPaused",
         "planRuntimePaths",
         "initializeCore",
         "flushCore",
@@ -84,6 +93,14 @@ EXPECTED_TYPED_OPERATIONS = frozenset(
         "openAppSettings",
         "exportDiagnostics",
         "pickProfileFile",
+        "readEnhancementGrantChoices",
+        "previewEnhancementGrant",
+        "confirmEnhancementGrant",
+        "revokeEnhancementGrant",
+        "readEnhancementGrants",
+        "readRuntimeEnhancementTargetCache",
+        "clearRuntimeEnhancementTargetCache",
+        "restoreRuntimeEnhancementTargetCache",
     )
 )
 STRICT_CORE_UTILITY_PAIR_OPERATIONS = frozenset(
@@ -100,7 +117,15 @@ MUTATION_OPERATIONS = {
     "clearDecisionCache": "OPERATION_CLEAR_DECISION_CACHE",
     "restoreDecisionCache": "OPERATION_RESTORE_DECISION_CACHE",
     "clearRuntimeDiagnostics": "OPERATION_CLEAR_RUNTIME_DIAGNOSTICS",
+    "clearRuntimeTargetEvidence": "OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE",
     "adoptLegacyRoutingPolicyAuthority": "OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY",
+    "confirmEnhancementGrant": "OPERATION_CONFIRM_ENHANCEMENT_GRANT",
+    "revokeEnhancementGrant": "OPERATION_REVOKE_ENHANCEMENT_GRANT",
+    "clearRuntimeEnhancementTargetCache": "OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE",
+    "restoreRuntimeEnhancementTargetCache": "OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE",
+    "setRuntimeTargetTransferPaused": "OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED",
+    "applyRuntimeTemporaryTargetRoute": "OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE",
+    "revokeRuntimeTemporaryTargetRoute": "OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE",
 }
 HOST_COMMAND_OPERATIONS = {
     "updateUiPreferences": "OPERATION_UPDATE_UI_PREFERENCES",
@@ -1720,12 +1745,515 @@ def _validate_runtime_mutation_request(
     )
 
 
+def _validate_target_identity(value: Any, path: Path) -> None:
+    value = _require_exact_object_keys(value, path, "target", frozenset(("kind", "value", "port", "protocol", "family")))
+    if (value["kind"] not in {"domain", "ipv4", "ipv6"} or
+            value["protocol"] not in {"tcp", "udp"} or value["family"] not in {"any", "ipv4", "ipv6"} or
+            not isinstance(value["value"], str) or not 1 <= len(value["value"]) <= 253 or
+            not 1 <= _integer(value["port"], "target.port", path) <= 65535):
+        raise BridgeContractVerificationError(f"{path} invalid target identity")
+
+
+def _validate_target_intent_document(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or set(value) - {"intentId", "createdUnixMs", "profileDisplayName", "clear", "verification", "enhancementCacheClear", "enhancementCacheRestore", "enhancementGrantConfirm", "enhancementGrantRevoke", "temporaryRouteApply", "temporaryRouteRevoke"}:
+        raise BridgeContractVerificationError(f"{path} target intent has unknown fields")
+    if not re.fullmatch(r"toi1_[0-9a-f]{32}", value.get("intentId", "")):
+        raise BridgeContractVerificationError(f"{path} invalid target intent identity")
+    created = _integer(value.get("createdUnixMs"), "intent.createdUnixMs", path, positive=True)
+    label = value.get("profileDisplayName", "")
+    if not isinstance(label, str) or label != label.strip() or len(label.encode()) > 160 or any(ord(c) < 32 or ord(c) == 127 for c in label):
+        raise BridgeContractVerificationError(f"{path} invalid target intent display metadata")
+    budget_kib = 36 if "temporaryRouteApply" in value or "temporaryRouteRevoke" in value else (32 if "enhancementGrantConfirm" in value or "enhancementGrantRevoke" in value else 16)
+    if len(json.dumps(value, ensure_ascii=False).encode()) > budget_kib * 1024:
+        raise BridgeContractVerificationError(f"{path} target intent exceeds storage budget")
+    action = _envelope_kind(value, frozenset(("clear", "verification", "enhancementCacheClear", "enhancementCacheRestore", "enhancementGrantConfirm", "enhancementGrantRevoke", "temporaryRouteApply", "temporaryRouteRevoke")), path)
+    if action == "verification":
+        _validate_target_verification_request({"begin": value[action]}, path)
+        return
+    if action in {"temporaryRouteApply", "temporaryRouteRevoke"}:
+        # A frozen display is not a lease, even after storage or expiration.
+        # The retained command/ref alone is queried/replayed; never remint a
+        # current grant or fill a legacy PathRef from this display.
+        try:
+            from scripts.scoped_temporary_target_contract import (ScopedTemporaryTargetContractError,
+                validate_scoped_temporary_context, validate_scoped_temporary_target_request)
+        except ModuleNotFoundError:
+            from scoped_temporary_target_contract import (ScopedTemporaryTargetContractError,
+                validate_scoped_temporary_context, validate_scoped_temporary_target_request)
+        applying = action == "temporaryRouteApply"
+        keys = {"command", "mutationRef", "reviewedScopedContext"}
+        if applying:
+            keys.add("reviewedDurationSeconds")
+        pending = _require_exact_object_keys(value[action], path, "intent.temporary", frozenset(keys))
+        operation = "applyRuntimeTemporaryTargetRoute" if applying else "revokeRuntimeTemporaryTargetRoute"
+        try:
+            validate_scoped_temporary_target_request(operation, pending["command"])
+            display_value = pending["reviewedScopedContext"]
+            # New apply intents compact only the selected display branch; old
+            # full reviewed displays remain readable, not executable authority.
+            compact = isinstance(display_value, dict) and isinstance(display_value.get("candidates"), list) and len(display_value["candidates"]) == 1 and "selectedCandidate" in display_value
+            display = validate_scoped_temporary_context(display_value, narrowed=not applying or compact)
+        except ScopedTemporaryTargetContractError as error:
+            raise BridgeContractVerificationError(f"{path} invalid scoped temporary intent: {error}") from error
+        command = pending["command"]
+        if display["grant"]["profileId"] != command["profileId"] or "selectedCandidate" not in display:
+            raise BridgeContractVerificationError(f"{path} pending scoped display changed the selected profile/branch")
+        if applying and _integer(pending["reviewedDurationSeconds"], "intent.temporary.duration", path) not in {300, 900, 1800}:
+            raise BridgeContractVerificationError(f"{path} invalid scoped temporary intent duration")
+        expected = "OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE" if applying else "OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE"
+        ref = _validate_mutation_ref(pending["mutationRef"], path, "intent.temporary.mutationRef", expected_operation=expected)
+        canonical = {re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower():
+            (_integer(item, key, path) if key == "expectedRecordRevision" else item) for key, item in command.items()}
+        fingerprint = _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
+        if int(ref["createdUnixMs"]) != created or ref["payloadFingerprint"] != fingerprint:
+            raise BridgeContractVerificationError(f"{path} scoped temporary intent changed the original command/ref")
+        return
+    if action in {"enhancementGrantConfirm", "enhancementGrantRevoke"}:
+        confirming = action == "enhancementGrantConfirm"
+        display_key = "reviewed" if confirming else "reviewedRecord"
+        pending = _require_exact_object_keys(value[action], path, "intent.grant", frozenset(("command", "mutationRef", display_key)))
+        operation = "confirmEnhancementGrant" if confirming else "revokeEnhancementGrant"
+        command = pending["command"]
+        _validate_enhancement_grant_request(operation, command, path)
+        ref = _validate_mutation_ref(pending["mutationRef"], path, "intent.grant.mutationRef", expected_operation=MUTATION_OPERATIONS[operation])
+        canonical = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): (_integer(v, k, path) if k == "expectedRecordRevision" else v) for k, v in command.items()}
+        if int(ref["createdUnixMs"]) != created or ref["payloadFingerprint"] != _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()):
+            raise BridgeContractVerificationError(f"{path} grant intent changed its frozen command or reference")
+        display = pending[display_key]
+        _validate_frozen_grant_display(display, confirming, path)
+        if confirming:
+            pairs = {"profileId": "profileId", "reviewId": "reviewId", "reviewSha256": "reviewSha256", "collectionRevision": "expectedCollectionRevision", "slotRevision": "expectedSlotRevision"}
+            if any(display.get(a) != command.get(b) for a, b in pairs.items()):
+                raise BridgeContractVerificationError(f"{path} saved review differs from original confirmation")
+        elif display["source"].get("profileId") != command["profileId"] or display.get("recordId") != command["recordId"] or _integer(display.get("revision"), "record.revision", path) != _integer(command["expectedRecordRevision"], "record.expectedRevision", path) or display.get("identitySha256") != command["expectedRecordSha256"]:
+            raise BridgeContractVerificationError(f"{path} saved record differs from original revocation")
+        return
+    if action in {"enhancementCacheClear", "enhancementCacheRestore"}:
+        pending = _require_exact_object_keys(value[action], path, "intent.cache", frozenset(("command", "mutationRef")))
+        operation = "clearRuntimeEnhancementTargetCache" if action == "enhancementCacheClear" else "restoreRuntimeEnhancementTargetCache"
+        _validate_scoped_cache_request(operation, pending["command"], path)
+        ref = _validate_mutation_ref(pending["mutationRef"], path, "intent.cache.mutationRef", expected_operation=MUTATION_OPERATIONS[operation])
+        canonical = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in pending["command"].items()}
+        if int(ref["createdUnixMs"]) != created or ref["payloadFingerprint"] != _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()):
+            raise BridgeContractVerificationError(f"{path} cache intent does not bind its exact command")
+        return
+    clear = _require_exact_object_keys(value[action], path, "intent.clear", frozenset(("command", "mutationRef")))
+    command = clear["command"]
+    _validate_target_clear_request(command, path)
+    ref = _validate_mutation_ref(clear["mutationRef"], path, "intent.clear.mutationRef", expected_operation="OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE")
+    canonical = {
+        "expected_configuration_revision": command["expectedConfigurationRevision"],
+        "expected_scope_epoch": int(command["expectedScopeEpoch"]),
+        "expected_scope_identity_sha256": command["expectedScopeIdentitySha256"],
+        "expected_target_epoch": int(command["expectedTargetEpoch"]),
+        "profile_id": command["profileId"],
+        "target": command["target"],
+    }
+    if int(ref["createdUnixMs"]) != created or ref["payloadFingerprint"] != _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()):
+        raise BridgeContractVerificationError(f"{path} target clear intent does not bind its exact command")
+
+
+def _validate_frozen_grant_display(value: Any, confirming: bool, path: Path) -> None:
+    # Historical metadata is deliberately accepted after expiry, but never
+    # normalized into a new request or treated as execution authority.
+    allowed = ({"profileId", "reviewId", "reviewSha256", "configurationRevision", "collectionRevision", "slotRevision", "scopeSha256", "validUntilUnixMs", "scope", "permissions", "originalGroup", "replacesRecordId", "replacesRecordRevision", "replacesState"} if confirming else
+               {"schemaVersion", "recordId", "revision", "identitySha256", "source", "scope", "permissions", "origin", "reviewSha256", "createdAtUnixMs", "expiresAtUnixMs"})
+    if not isinstance(value, dict) or set(value) - allowed:
+        raise BridgeContractVerificationError(f"{path} reviewed display includes unknown authority fields")
+    p = value.get("permissions")
+    required = {"withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"}
+    if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroups"} or any(type(p[k]) is not bool for k in required):
+        raise BridgeContractVerificationError(f"{path} reviewed independent permissions are incomplete")
+    groups = p.get("otherGroups", [])
+    if not isinstance(groups, list) or len(groups) > 16:
+        raise BridgeContractVerificationError(f"{path} reviewed groups exceed budget")
+    def group(g):
+        if not isinstance(g, dict) or set(g) != {"name", "semanticSha256", "memberSetSha256"} or not isinstance(g.get("name"), str) or not g["name"] or any(FINGERPRINT_PATTERN.fullmatch(str(g[k])) is None for k in ("semanticSha256", "memberSetSha256")):
+            raise BridgeContractVerificationError(f"{path} reviewed group binding is invalid")
+    for g in groups:
+        group(g)
+    if len({g["name"] for g in groups}) != len(groups):
+        raise BridgeContractVerificationError(f"{path} reviewed groups are repeated")
+    scope = value.get("scope")
+    if not isinstance(scope, dict) or len(scope) != 1 or not set(scope) <= {"group", "rule", "target"}:
+        raise BridgeContractVerificationError(f"{path} reviewed scope is not exact")
+    if "group" in scope:
+        group(scope["group"])
+    else:
+        r = scope["rule"] if "rule" in scope else None
+        if "target" in scope:
+            t = scope["target"]
+            if not isinstance(t, dict) or set(t) != {"kind", "value", "port", "protocol", "family", "rule"}:
+                raise BridgeContractVerificationError(f"{path} reviewed target is invalid")
+            _validate_target_identity({k: t[k] for k in ("kind", "value", "port", "protocol", "family")}, path)
+            r = t["rule"]
+        if not isinstance(r, dict) or set(r) - {"ruleSpace", "bindingOrdinal", "ruleFingerprint", "kind", "value", "originalAdapterType", "originalAdapter", "originalAdapterSha256", "originalGroup"} or not r.get("ruleSpace") or not r.get("kind") or not r.get("originalAdapter") or r.get("originalAdapterType") not in {"direct", "node", "group"} or any(FINGERPRINT_PATTERN.fullmatch(str(r.get(k, ""))) is None for k in ("ruleFingerprint", "originalAdapterSha256")):
+            raise BridgeContractVerificationError(f"{path} reviewed actual rule binding is invalid")
+        if "originalGroup" in r:
+            group(r["originalGroup"])
+    if confirming:
+        for k in ("reviewSha256", "configurationRevision", "collectionRevision", "slotRevision", "scopeSha256"):
+            if FINGERPRINT_PATTERN.fullmatch(str(value.get(k, ""))) is None:
+                raise BridgeContractVerificationError(f"{path} saved review lacks {k}")
+        _integer(value.get("validUntilUnixMs"), "review.validUntil", path, positive=True)
+    else:
+        s = value.get("source")
+        if _integer(value.get("schemaVersion", 0), "record.schema", path) != 1 or _integer(value.get("revision", 0), "record.revision", path) <= 0 or not isinstance(s, dict) or set(s) != {"profileId", "contentSha256", "configurationRevision"} or not s["profileId"] or any(FINGERPRINT_PATTERN.fullmatch(str(s[k])) is None for k in ("contentSha256", "configurationRevision")) or FINGERPRINT_PATTERN.fullmatch(str(value.get("identitySha256", ""))) is None:
+            raise BridgeContractVerificationError(f"{path} saved record identity is invalid")
+
+
+def _target_intent_revision(value: Any) -> bool:
+    return isinstance(value, str) and (value == "pti1_empty" or re.fullmatch(r"pti1_[0-9a-f]{32}", value) is not None)
+
+
+def _validate_target_intent_request(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or len(value) != 1:
+        raise BridgeContractVerificationError(f"{path} target intent requires one action")
+    action = _envelope_kind(value, frozenset(("read", "create", "delete")), path)
+    if action == "read":
+        if value[action] is not True:
+            raise BridgeContractVerificationError(f"{path} target intent read must be true")
+        return
+    required = {"expectedRevision", "intent"} if action == "create" else {"expectedRevision", "expectedIntentId", "expectedIntentSha256"}
+    body = _require_exact_object_keys(value[action], path, "targetIntent." + action, frozenset(required))
+    if not _target_intent_revision(body["expectedRevision"]):
+        raise BridgeContractVerificationError(f"{path} target intent requires an observed revision")
+    if action == "create":
+        _validate_target_intent_document(body["intent"], path)
+    elif (body["expectedRevision"] == "pti1_empty" or not re.fullmatch(r"toi1_[0-9a-f]{32}", body["expectedIntentId"]) or not FINGERPRINT_PATTERN.fullmatch(body["expectedIntentSha256"])):
+        raise BridgeContractVerificationError(f"{path} target intent delete requires exact identity and bytes")
+
+
+def _validate_target_intent_pair(request: Any, response: Any, path: Path) -> None:
+    _validate_target_intent_request(request, path)
+    response = _require_exact_object_keys(response, path, "targetIntent.response", frozenset(("snapshot",)))
+    snapshot = response["snapshot"]
+    if not isinstance(snapshot, dict) or set(snapshot) - {"revision", "intent"} or not _target_intent_revision(snapshot.get("revision")):
+        raise BridgeContractVerificationError(f"{path} target intent response has no valid snapshot")
+    if "intent" in snapshot:
+        if snapshot["revision"] == "pti1_empty":
+            raise BridgeContractVerificationError(f"{path} empty revision cannot contain an intent")
+        _validate_target_intent_document(snapshot["intent"], path)
+    if "create" in request and (snapshot.get("intent") != request["create"]["intent"] or snapshot["revision"] == request["create"]["expectedRevision"]):
+        raise BridgeContractVerificationError(f"{path} target intent create changed its frozen input")
+    if "delete" in request and ("intent" in snapshot or snapshot["revision"] == request["delete"]["expectedRevision"]):
+        raise BridgeContractVerificationError(f"{path} target intent delete is not confirmed")
+
+
+def _validate_target_clear_request(value: Any, path: Path) -> None:
+    value = _require_exact_object_keys(value, path, "target.clear", frozenset(("profileId", "expectedConfigurationRevision", "expectedScopeIdentitySha256", "expectedScopeEpoch", "target", "expectedTargetEpoch")))
+    _require_nonempty_string(value["profileId"], path, "target.profileId")
+    for key in ("expectedConfigurationRevision", "expectedScopeIdentitySha256"):
+        if not isinstance(value[key], str) or FINGERPRINT_PATTERN.fullmatch(value[key]) is None:
+            raise BridgeContractVerificationError(f"{path} target clear requires exact {key}")
+    for key in ("expectedScopeEpoch", "expectedTargetEpoch"):
+        _integer(value[key], key, path, positive=True)
+    _validate_target_identity(value["target"], path)
+
+
+def _validate_target_clear_result(command: Any, result: Any, path: Path) -> None:
+    result = _require_exact_object_keys(result, path, "target.clear.result", frozenset(("configurationRevision", "scopeIdentitySha256", "scopeEpoch", "target", "previousTargetEpoch", "targetEpoch", "appliesToNewConnections")))
+    for actual, expected in (("configurationRevision", "expectedConfigurationRevision"), ("scopeIdentitySha256", "expectedScopeIdentitySha256"), ("scopeEpoch", "expectedScopeEpoch"), ("previousTargetEpoch", "expectedTargetEpoch"), ("target", "target")):
+        if result[actual] != command[expected]:
+            raise BridgeContractVerificationError(f"{path} clear result changed {actual}")
+    if not result["appliesToNewConnections"] or _integer(result["targetEpoch"], "targetEpoch", path) <= _integer(result["previousTargetEpoch"], "previousTargetEpoch", path):
+        raise BridgeContractVerificationError(f"{path} clear result did not advance only the target epoch")
+
+
+def _validate_target_read_request(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or len(value) != 1 or not set(value) <= {"firstPage", "pageToken"}:
+        raise BridgeContractVerificationError(f"{path} target read requires exactly one selector")
+    if "pageToken" in value:
+        _require_nonempty_string(value["pageToken"], path, "target.pageToken")
+        return
+    first = value["firstPage"]
+    if not isinstance(first, dict) or "profileId" not in first or set(first) - {"profileId", "target", "pageSize", "minimumStateVersion", "networkContext"}:
+        raise BridgeContractVerificationError(f"{path} invalid target first page")
+    _require_nonempty_string(first["profileId"], path, "target.profileId")
+    if "target" in first:
+        _validate_target_identity(first["target"], path)
+    if not 0 <= _integer(first.get("pageSize", 0), "target.pageSize", path) <= (2 if "target" in first else 8):
+        raise BridgeContractVerificationError(f"{path} target page exceeds the bounded response budget")
+    if "minimumStateVersion" in first:
+        _validate_state_version(first["minimumStateVersion"], path, "target.minimumStateVersion")
+
+
+def _validate_target_read_pair(request: Any, response: Any, path: Path) -> None:
+    if not isinstance(response, dict):
+        raise BridgeContractVerificationError(f"{path} missing target response")
+    _validate_state_version(response.get("sourceStateVersion"), path, "target.sourceStateVersion")
+    status = response.get("scopeStatus")
+    if status not in {"uninitialized", "disabled", "stale_configuration", "retained", "current", "network_changed"} or bool(response.get("currentNetworkVerified")) != (status == "current"):
+        raise BridgeContractVerificationError(f"{path} target retained scope was presented as current")
+    if not response.get("retention", {}).get("retainedScopeOnly"):
+        raise BridgeContractVerificationError(f"{path} target retention boundary missing")
+    selected = response.get("selectedTarget")
+    control = response.get("transferControl")
+    if selected and selected.get("protocol") == "tcp":
+        if not isinstance(control, dict) or set(control) != {"revision", "paused"} or not isinstance(control["paused"], bool):
+            raise BridgeContractVerificationError(f"{path} exact TCP target requires independent explicit transfer control")
+        revision = control["revision"]
+        if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]*", revision) is None or int(revision) > (1 << 64) - 1:
+            raise BridgeContractVerificationError(f"{path} transfer control revision is invalid")
+    elif control is not None:
+        raise BridgeContractVerificationError(f"{path} list/UDP page cannot supply TCP transfer control")
+    items = response.get("items", [])
+    offset = _integer(response.get("offset", 0), "target.offset", path)
+    total = _integer(response.get("totalRetainedItems", 0), "target.totalRetainedItems", path)
+    if not isinstance(items, list) or len(items) > (2 if selected else 8) or not 0 <= offset <= offset+len(items) <= total <= 4096 or bool(response.get("complete")) != (offset+len(items) == total) or bool(response.get("complete")) == bool(response.get("nextPageToken")):
+        raise BridgeContractVerificationError(f"{path} target page range or completion is inconsistent")
+    first = request.get("firstPage")
+    if first and (offset != 0 or response.get("profileId") != first.get("profileId") or selected != first.get("target")):
+        raise BridgeContractVerificationError(f"{path} target first-page owner changed")
+    for item in items:
+        target = item.get("target", {})
+        _validate_target_identity(target.get("target"), path)
+        _integer(target.get("epoch"), "target.epoch", path, positive=True)
+        if ("detail" in item) != bool(selected) or selected and target["target"] != selected:
+            raise BridgeContractVerificationError(f"{path} target detail identity changed")
+        if "recentResult" in target:
+            recent = target["recentResult"]
+            recent_path = recent.get("path", {})
+            level, source = recent.get("level"), recent.get("source")
+            outcome = recent.get("outcome")
+            snapshot = _integer(response.get("snapshotUnixMs"), "target.snapshotUnixMs", path, positive=True)
+            observed = _integer(recent.get("observedAtUnixMs"), "target.recent.observed", path, positive=True)
+            until = _integer(recent.get("validUntilUnixMs"), "target.recent.until", path, positive=True)
+            count = _integer(recent.get("sameTimeCount"), "target.recent.count", path, positive=True)
+            generation = _integer(recent_path.get("graphGeneration"), "target.recent.graphGeneration", path, positive=True)
+            name, code, verification = recent_path.get("name", ""), recent.get("failureCode", ""), recent.get("verificationId", "")
+            valid = (recent_path.get("type") in {"direct", "proxy_group", "node"}
+                     and isinstance(name, str) and (not name if recent_path["type"] == "direct" else 0 < len(name) <= 1024)
+                     and generation <= (1 << 64)-1
+                     and level in {"dns", "dial", "bidirectional", "tls", "http", "application"}
+                     and source in {"passive", "active_probe", "application_feedback"}
+                     and (source != "passive" or level in {"dns", "dial", "bidirectional"})
+                     and (source != "active_probe" or level != "application")
+                     and outcome in {"success", "failure", "unknown", "cancelled"}
+                     and isinstance(code, str) and (bool(re.fullmatch(r"[a-z][a-z0-9_]{0,255}", code)) if outcome == "failure" else not code)
+                     and observed <= snapshot < until <= (1 << 53)-1
+                     and count <= min(4096, _integer(target.get("retainedEventCount", 0), "target.retainedEventCount", path))
+                     and isinstance(verification, str) and (not verification if level in {"dial", "bidirectional"} else bool(re.fullmatch(r"[A-Za-z0-9:_.-]{1,256}", verification))))
+            if not valid:
+                raise BridgeContractVerificationError(f"{path} target recent result is not a bounded admitted observation")
+        detail = item.get("detail", {})
+        if "rawEvent" in detail and "observation" in detail and detail["rawEvent"].get("attemptId") != detail["observation"].get("attemptId"):
+            raise BridgeContractVerificationError(f"{path} target raw fact differs from admitted observation")
+
+
+def _validate_dns_capture(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or set(value) != {"captureId", "ownerEpoch", "artifactSha256", "androidNetworkGeneration", "networkGeneration", "dnsEpoch", "networkContextId", "dnsContextId"}:
+        raise BridgeContractVerificationError(f"{path} DNS capture fields missing")
+    if not re.fullmatch(r"[0-9a-f]{32}", value["captureId"]) or value["captureId"] == "0"*32 or not re.fullmatch(r"rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}", value["ownerEpoch"]) or FINGERPRINT_PATTERN.fullmatch(value["artifactSha256"]) is None:
+        raise BridgeContractVerificationError(f"{path} DNS capture source is not canonical")
+    generations = [_integer(value[k], k, path, positive=True) for k in ("androidNetworkGeneration", "networkGeneration", "dnsEpoch")]
+    if any(g > (1 << 63)-1 for g in generations):
+        raise BridgeContractVerificationError(f"{path} DNS generation out of range")
+    network = f"dns-network-v1:{generations[0]}:{generations[1]}"
+    if value["networkContextId"] != network or value["dnsContextId"] != f"{network}:dns:{generations[2]}":
+        raise BridgeContractVerificationError(f"{path} DNS context was relabeled")
+
+
+def _validate_dns_buffer(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or value.get("evidenceKind") != "native_dns_and_pre_match_facts_only":
+        raise BridgeContractVerificationError(f"{path} DNS loss boundary missing")
+    epoch = value.get("bufferEpoch", "")
+    if not re.fullmatch(r"[0-9a-f]{32}", epoch) or epoch == "0"*32:
+        raise BridgeContractVerificationError(f"{path} invalid DNS buffer epoch")
+    n = lambda key: _integer(value.get(key, 0), key, path)
+    first, last, retained = n("firstSequence"), n("lastSequence"), n("retained")
+    drops = sum(n(k) for k in ("droppedCapacity", "droppedContended", "droppedInvalid", "droppedSequenceExhausted"))
+    if not 0 < n("capacity") <= 512 or retained > n("capacity") or n("maxBatchBytes") != 262144 or n("acknowledgedThrough") > n("bufferLastSequence") or drops+n("bufferLastSequence") > n("offered"):
+        raise BridgeContractVerificationError(f"{path} DNS buffer counters or capacity invalid")
+    if first == 0 or last == 0:
+        if first != 0 or last != 0 or retained != 0 or value.get("batchToken") or value.get("pendingBatch"):
+            raise BridgeContractVerificationError(f"{path} empty DNS batch hid retained entries")
+    elif not first <= last < first+128 or last > n("bufferLastSequence") or n("acknowledgedThrough") >= first or retained < last-first+1 or not value.get("pendingBatch") or value.get("batchToken") != f"{epoch}:{first}:{last}":
+        raise BridgeContractVerificationError(f"{path} DNS batch identity invalid")
+
+
+def _validate_target_verification_request(value: Any, path: Path) -> None:
+    def check(ok, reason):
+        if not ok: raise BridgeContractVerificationError(f"{path} target verification {reason}")
+    check(isinstance(value, dict) and len(value) == 1 and set(value) <= {"context", "begin", "query", "cancel"}, "action missing")
+    action = next(iter(value)); body = value[action]
+    if action == "context":
+        check(isinstance(body, dict) and set(body) == {"profileId"} and bool(body["profileId"]), "context must be read only")
+        return
+    ticket = body.get("ticket", {}) if action == "begin" else body
+    check({"verificationId", "source"} <= set(ticket) <= {"verificationId", "source", "routeSnapshotSha256", "routeSnapshotGeneration"}, "ticket incomplete")
+    _validate_dns_capture(ticket.get("source"), path)
+    snapshot = ticket.get("routeSnapshotSha256", "")
+    generation = _integer(ticket.get("routeSnapshotGeneration", 0), "routeSnapshotGeneration", path)
+    empty_snapshot = snapshot == "" and generation == 0
+    check(re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", ticket.get("verificationId", "")) and
+          (empty_snapshot or FINGERPRINT_PATTERN.fullmatch(snapshot) and 0 < generation <= (1 << 64)-1), "ticket invalid")
+    if action == "begin":
+        check(set(body) <= {"ticket", "profileId", "target", "candidateTags", "timeoutMs", "deadlineUnixMs", "httpContract", "fixedDestinationIp", "useRulePaths", "scopedCaptureReference", "scopedSelectedCandidateReference"}, "unexpected authority or credential")
+        refs = (body.get("scopedCaptureReference", ""), body.get("scopedSelectedCandidateReference", ""))
+        scoped = any(refs)
+        if scoped:
+            check(all(isinstance(ref, str) and ref and ref == ref.strip() and len(ref.encode()) <= 256 and not any(ord(c) < 32 for c in ref) for ref in refs) and
+                  empty_snapshot and not body.get("candidateTags") and not body.get("useRulePaths") and not body.get("fixedDestinationIp"), "scoped references borrow legacy authority")
+        else:
+            check(not empty_snapshot, "legacy Begin requires its actual snapshot")
+        target = body.get("target", {})
+        fixed = body.get("fixedDestinationIp", "")
+        check(isinstance(fixed, str) and (not fixed or target.get("kind") == "domain" and len(fixed) <= 45 and re.fullmatch(r"[0-9a-f:.]+", fixed) and (":" in fixed or "." in fixed)), "fixed address syntax invalid")
+        check(target.get("kind") in {"domain", "ipv4", "ipv6"} and target.get("protocol") == "tcp" and 0 < int(target.get("port", 0)) <= 65535, "target invalid")
+        paths = body.get("candidateTags", [])
+        check(isinstance(body.get("useRulePaths", False), bool) and isinstance(paths, list) and (len(paths) == 0 if scoped or body.get("useRulePaths") else 1 <= len(paths) <= 8) and len(set(paths)) == len(paths) and all(isinstance(p,str) and p and len(p.encode()) <= 512 for p in paths), "candidate budget invalid")
+        check(100 <= int(body.get("timeoutMs", 0)) <= 15000 and int(body.get("deadlineUnixMs", 0)) > 0, "deadline budget invalid")
+        if "httpContract" in body:
+            http = body["httpContract"]
+            check(set(http) <= {"path", "statusCode", "bodySha256", "bodyLimit"} and http.get("path", "").startswith("/") and not http.get("path", "").startswith("//") and not any(c in http["path"] for c in "?#%") and 200 <= int(http.get("statusCode", 0)) <= 299 and re.fullmatch(r"[0-9a-f]{64}",http.get("bodySha256", "")) and 0 <= int(http.get("bodyLimit",0)) <= 65536, "HTTP contract invalid")
+
+
+def _validate_target_verification_pair(request: Any, response: Any, path: Path) -> None:
+    def check(ok, reason):
+        if not ok: raise BridgeContractVerificationError(f"{path} target verification {reason}")
+    action = next(iter(request)); body = request[action]
+    if action == "context":
+        check(response.get("manualScope") == "manual_target_no_app_identity", "manual scope missing")
+        check(response.get("profileId") == body["profileId"] and response.get("disposition") in {"ready", "unavailable"} and bool(response.get("context")) == (response.get("disposition") == "ready") and not response.get("ticket") and not response.get("results"), "context read invalid")
+        if response.get("context"):
+            ctx = response["context"]; _validate_dns_capture(ctx.get("source"), path)
+            check(ctx.get("profileId") == body["profileId"] and
+                  ((ctx.get("routeSnapshotSha256", "") == "" and int(ctx.get("routeSnapshotGeneration",0)) == 0) or
+                   FINGERPRINT_PATTERN.fullmatch(ctx.get("routeSnapshotSha256", "")) and int(ctx.get("routeSnapshotGeneration",0)) > 0) and
+                  int(ctx.get("validUntilUnixMs",0)) > 0, "context identity invalid")
+        return
+    ticket = body["ticket"] if action == "begin" else body
+    disposition = response.get("disposition")
+    check(response.get("ticket") == ticket and disposition in {"running", "completed", "cancelled", "rejected", "not_found", "unknown"}, "ticket or outcome changed")
+    before = disposition == "cancelled" and response.get("reasonCode") == "cancelled_before_admission"
+    scoped = not ticket.get("routeSnapshotSha256") and int(ticket.get("routeSnapshotGeneration", 0)) == 0
+    rejected_before = disposition == "rejected" and int(response.get("startedUnixNs", 0)) == 0 and int(response.get("endedUnixNs", 0)) == 0 and not response.get("results") and not response.get("fixedDestinationIp") and not response.get("comparisonIdentitySha256")
+    expected_scope = "manual_target_observed_native_context" if scoped and not before and not rejected_before and disposition not in {"not_found", "unknown"} else "manual_target_no_app_identity"
+    check(response.get("manualScope") == expected_scope or scoped and disposition == "unknown" and response.get("manualScope") == "manual_target_observed_native_context", "manual scope missing")
+    if action == "begin" and not before:
+        check(response.get("profileId") == body.get("profileId") and response.get("target") == body.get("target") and (scoped or response.get("fixedDestinationIp", "") == body.get("fixedDestinationIp", "")), "origin changed")
+    check(not response.get("nativeCallsPending") or disposition == "running" and response.get("reasonCode") == "cleanup_pending", "cleanup falsely completed")
+    check(0 <= int(response.get("dnsExchanges", 0)) <= 4 and len(response.get("results", [])) <= 8, "budget exceeded")
+    if action == "begin" and body.get("useRulePaths"):
+        selected = response.get("results", [])
+        check(len(selected) <= 2 and (not selected or selected[0].get("path") == response.get("originalAdapter") and FINGERPRINT_PATTERN.fullmatch(response.get("planIdentitySha256", ""))), "rule selection invalid")
+    if scoped:
+        check(len(response.get("results", [])) <= 2 and int(response.get("dnsExchanges", 0)) == 0, "scoped comparison exceeded fixed actor budget")
+        if action == "begin" and response.get("comparisonIdentitySha256"):
+            check(any(row.get("path") == body.get("scopedSelectedCandidateReference") for row in response.get("results", [])), "scoped selected branch changed")
+    paths = set()
+    for row in response.get("results", []):
+        check(row.get("path") not in paths and isinstance(row.get("path"), str) and bool(row.get("path")) and
+              (bool(row.get("actualAdapter")) if scoped else row.get("path") == row.get("actualAdapter")) and row.get("target") == response.get("target"), "path or target relabeled"); paths.add(row.get("path"))
+        check(0 <= int(row.get("readBytes",0)) <= 131072 and 0 <= int(row.get("writtenBytes",0)) <= 32768 and 0 <= int(row.get("bodyBytes",0)) <= 65537, "stream budget exceeded")
+        layers = row.get("layers", [])
+        if scoped and any(l.get("name") == "adapter" and l.get("outcome") == "returned_connection" for l in layers):
+            chain = row.get("actualChain", [])
+            check(isinstance(chain, list) and 1 <= len(chain) <= 8 and all(isinstance(x, str) and x and len(x.encode()) <= 512 for x in chain) and chain[-1] == row.get("actualAdapter"), "scoped actual chain missing")
+        check(1 <= len(layers) <= 4, "layers missing")
+        for layer in layers:
+            check(layer.get("name") in {"check", "adapter", "tls", "http"} and layer.get("outcome") in {"returned_connection", "verified", "unknown", "failed"}, "unsupported layer")
+            check(layer.get("outcome") != "verified" or layer.get("name") in {"tls", "http"}, "adapter promoted to success")
+        tls = any(l.get("name") == "tls" and l.get("outcome") == "verified" for l in layers)
+        if tls: check(re.fullmatch(r"[0-9a-f]{64}", row.get("certificateSha256", "")), "TLS identity missing")
+        http = any(l.get("name") == "http" and l.get("outcome") == "verified" for l in layers)
+        if http: check(tls and row.get("bodyComplete") and re.fullmatch(r"[0-9a-f]{64}",row.get("httpContractId", "")) and re.fullmatch(r"[0-9a-f]{64}",row.get("bodySha256", "")) and 200 <= int(row.get("httpStatus",0)) <= 299, "HTTP proof incomplete")
+        if action == "begin": check((scoped or body.get("useRulePaths") or row.get("path") in body["candidateTags"]) and (body.get("httpContract") or not row.get("httpContractId") and all(l.get("name") != "http" for l in layers)), "request authority expanded")
+
+
+def _validate_dns_request(operation: str, value: Any, path: Path) -> None:
+    if operation == "readRuntimeDnsEvidence":
+        if not isinstance(value, dict) or len(value) != 1 or not set(value) <= {"firstPage", "pageToken"}:
+            raise BridgeContractVerificationError(f"{path} DNS page selector missing")
+        if "pageToken" in value:
+            _require_nonempty_string(value["pageToken"], path, "dns.pageToken")
+        else:
+            first = value["firstPage"]
+            _require_nonempty_string(first.get("profileId"), path, "dns.profileId")
+            if not 0 <= _integer(first.get("pageSize", 0), "dns.pageSize", path) <= 8:
+                raise BridgeContractVerificationError(f"{path} DNS page exceeds budget")
+        return
+    if operation == "recoverRuntimeDns":
+        if not isinstance(value, dict) or len(value) != 1 or not set(value) <= {"begin", "query", "cancel"}:
+            raise BridgeContractVerificationError(f"{path} DNS recovery action missing")
+        action = next(iter(value)); body = value[action]; ticket = body.get("ticket") if action == "begin" else body
+        _validate_dns_capture(ticket.get("source"), path)
+        _require_nonempty_string(ticket.get("recoveryId"), path, "dns.recoveryId")
+        if action == "begin" and (body.get("candidateId") != "configured_default" or not 1 <= _integer(body.get("maxExchanges", 0), "maxExchanges", path) <= 4 or _integer(body.get("queryType", 0), "queryType", path) not in {1, 28}):
+            raise BridgeContractVerificationError(f"{path} DNS recovery exceeded configured candidate budget")
+        return
+    scope = value.get("reportScope", {}); capture = scope.get("currentCaptureSource")
+    _validate_dns_capture(capture, path)
+    provenance = value.get("provenance", {}); producer = provenance.get("producer", {})
+    if capture["ownerEpoch"] != f'{producer.get("opaqueId")}:{producer.get("generation")}' or capture["artifactSha256"] != "sha256:"+provenance.get("tunnelArtifact", {}).get("configSha256", "") or scope.get("profileId") != provenance.get("profileId"):
+        raise BridgeContractVerificationError(f"{path} DNS prepared capture differs from reporter")
+    buffer = value.get("bufferSnapshot"); _validate_dns_buffer(buffer, path)
+    entries = value.get("entries", [])
+    first = int(buffer.get("firstSequence", 0)); last = int(buffer.get("lastSequence", 0))
+    if not isinstance(entries, list) or len(entries) > 8 or bool(entries) != bool(first):
+        raise BridgeContractVerificationError(f"{path} DNS report row budget differs")
+    for i, entry in enumerate(entries):
+        sequence = _integer(entry.get("sequence"), "dns.sequence", path, positive=True)
+        if not first <= sequence <= last or i and sequence != int(entries[i-1]["sequence"])+1:
+            raise BridgeContractVerificationError(f"{path} DNS sequence not in exact native batch")
+        _validate_dns_capture(entry.get("event", {}).get("source"), path)
+
+
+def _validate_dns_pair(operation: str, request: Any, response: Any, path: Path) -> None:
+    if operation == "recoverRuntimeDns":
+        action = next(iter(request)); ticket = request[action]["ticket"] if action == "begin" else request[action]
+        if response.get("ticket") != ticket or response.get("disposition") not in {"running", "applied", "not_applied", "rejected", "cancelled", "not_found", "unknown"} or response.get("cacheApplied", False) != (response.get("disposition") == "applied"):
+            raise BridgeContractVerificationError(f"{path} DNS recovery changed ticket or outcome semantics")
+        return
+    _validate_state_version(response.get("sourceStateVersion"), path, "dns.sourceStateVersion")
+    if FINGERPRINT_PATTERN.fullmatch(response.get("configurationRevision", "")) is None:
+        raise BridgeContractVerificationError(f"{path} missing actual DNS commit revision")
+    if operation == "reportRuntimeDnsEvidence":
+        for field in ("reportScope", "provenance", "evidenceBatchId", "bufferSnapshot"):
+            if response.get(field) != request.get(field):
+                raise BridgeContractVerificationError(f"{path} DNS response relabeled {field}")
+        receipts = response.get("receipts", []); entries = request.get("entries", [])
+        if len(receipts) != len(entries):
+            raise BridgeContractVerificationError(f"{path} DNS receipt count differs")
+        counts = {key: 0 for key in ("accepted", "duplicate", "ignored", "rejected")}
+        for receipt, entry in zip(receipts, entries):
+            event = entry["event"]
+            if receipt.get("sequence") != entry.get("sequence") or receipt.get("operationId") != event.get("operationId") or receipt.get("stage") != event.get("stage") or receipt.get("disposition") not in counts:
+                raise BridgeContractVerificationError(f"{path} DNS receipt changed event identity")
+            counts[receipt["disposition"]] += 1
+        if any(_integer(response.get(key+"Count", 0), key, path) != count for key, count in counts.items()):
+            raise BridgeContractVerificationError(f"{path} DNS disposition counts differ from receipts")
+        return
+    records = response.get("records", []); buffers = response.get("bufferSnapshots", [])
+    offset = _integer(response.get("offset", 0), "offset", path); total = _integer(response.get("totalRetainedRecords", 0), "total", path)
+    if len(records) > 8 or len(buffers) > 4 or not 0 <= offset <= offset+len(records) <= total <= 256 or bool(response.get("complete")) != (offset+len(records) == total) or bool(response.get("complete")) == bool(response.get("nextPageToken")) or not response.get("historicalScopeOnly") or response.get("recordLimit") != 256 or int(response.get("retentionMs", 0)) != 300000:
+        raise BridgeContractVerificationError(f"{path} DNS page range or historical boundary differs")
+    first = request.get("firstPage")
+    if first and (offset != 0 or first.get("profileId") != response.get("profileId")):
+        raise BridgeContractVerificationError(f"{path} DNS first-page owner changed")
+    for record in records:
+        scope = record.get("reportScope", {}); event = record.get("event", {})
+        if scope.get("profileId") != response.get("profileId") or scope.get("currentCaptureSource") != event.get("source"):
+            raise BridgeContractVerificationError(f"{path} DNS retained fact lost original capture")
+        _validate_dns_capture(event.get("source"), path)
+    for buffer in buffers:
+        _validate_dns_buffer(buffer.get("snapshot"), path)
+
+
 def _validate_runtime_evidence_request(
     operation: str, value: Any, path: Path
 ) -> None:
     items_field = "samples" if operation == "reportMetricSamples" else "observations"
+    if not isinstance(value, dict):
+        raise BridgeContractVerificationError(f"{path} execute.{operation} must be an object")
+    request_value = value
+    if operation == "reportRuntimeObservations" and "receiptOnly" in value:
+        if not isinstance(value["receiptOnly"], bool):
+            raise BridgeContractVerificationError(f"{path} execute.{operation}.receiptOnly must be boolean")
+        request_value = {key: item for key, item in value.items() if key != "receiptOnly"}
     request = _require_exact_object_keys(
-        value,
+        request_value,
         path,
         f"execute.{operation}",
         frozenset(
@@ -3589,6 +4117,364 @@ def _validate_adopt_routing_policy_authority_request(value: Any, path: Path) -> 
         )
 
 
+def _validate_enhancement_grant_request(operation: str, value: Any, path: Path) -> None:
+    fields = {
+        "readEnhancementGrantChoices": {"profileId", "expectedStateVersion", "expectedConfigurationRevision", "expectedArtifactSha256", "expectedOwnerEpoch", "kind", "offset", "limit", "target", "expectedChoicesRevision"},
+        "previewEnhancementGrant": {"profileId", "expectedStateVersion", "expectedConfigurationRevision", "catalogIdentitySha256", "permissions", "group", "rule", "target"},
+        "confirmEnhancementGrant": {"profileId", "reviewId", "reviewSha256", "expectedSlotRevision", "expectedCollectionRevision"},
+        "revokeEnhancementGrant": {"profileId", "recordId", "expectedRecordRevision", "expectedRecordSha256", "expectedSlotRevision", "expectedCollectionRevision"},
+        "readEnhancementGrants": {"profileId"},
+    }[operation]
+    if not isinstance(value, dict) or set(value) - fields:
+        raise BridgeContractVerificationError(f"{path} {operation} has unknown authority fields")
+    _require_nonempty_string(value.get("profileId"), path, "enhancement.profileId")
+    if operation == "readEnhancementGrants":
+        return
+    for key in fields & {"expectedConfigurationRevision", "expectedArtifactSha256", "catalogIdentitySha256", "reviewSha256", "expectedRecordSha256", "expectedSlotRevision", "expectedCollectionRevision"}:
+        if FINGERPRINT_PATTERN.fullmatch(str(value.get(key, ""))) is None:
+            raise BridgeContractVerificationError(f"{path} enhancement requires exact {key}")
+    if "expectedStateVersion" in fields:
+        _validate_state_version(value.get("expectedStateVersion"), path, "enhancement.expectedStateVersion")
+    if operation == "readEnhancementGrantChoices":
+        _require_nonempty_string(value.get("expectedOwnerEpoch"), path, "enhancement.owner")
+        kind = value.get("kind")
+        offset = _integer(value.get("offset", 0), "enhancement.offset", path)
+        if kind not in {"ENHANCEMENT_GRANT_CHOICE_KIND_GROUP", "ENHANCEMENT_GRANT_CHOICE_KIND_RULE", "ENHANCEMENT_GRANT_CHOICE_KIND_TARGET"} or not 1 <= _integer(value.get("limit", 0), "enhancement.limit", path) <= 128 or not 0 <= offset <= (256 if kind == "ENHANCEMENT_GRANT_CHOICE_KIND_TARGET" else 8192 if kind == "ENHANCEMENT_GRANT_CHOICE_KIND_GROUP" else 32768):
+            raise BridgeContractVerificationError(f"{path} enhancement choices require a bounded current page")
+        if kind == "ENHANCEMENT_GRANT_CHOICE_KIND_TARGET":
+            if "target" in value:
+                _validate_target_identity(value["target"], path)
+            if offset and "expectedChoicesRevision" not in value or "expectedChoicesRevision" in value and FINGERPRINT_PATTERN.fullmatch(str(value["expectedChoicesRevision"])) is None:
+                raise BridgeContractVerificationError(f"{path} target choices continuation has no exact visible-list revision")
+        elif {"target", "expectedChoicesRevision"} & set(value):
+            raise BridgeContractVerificationError(f"{path} target filters cannot change group/rule choices")
+    elif operation == "previewEnhancementGrant":
+        scopes = set(value) & {"group", "rule", "target"}
+        if len(scopes) != 1:
+            raise BridgeContractVerificationError(f"{path} enhancement requires one current group/rule/actual-match target reference")
+        p = value.get("permissions")
+        required = {"withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"}
+        if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroupNames"} or any(type(p[k]) is not bool for k in required):
+            raise BridgeContractVerificationError(f"{path} every independent permission must be explicit, including false")
+        names = p.get("otherGroupNames", [])
+        if not isinstance(names, list) or len(names) > 16 or any(not isinstance(n, str) or not n for n in names) or len(set(names)) != len(names):
+            raise BridgeContractVerificationError(f"{path} invalid explicit other-group list")
+        scope = next(iter(scopes))
+        if scope == "group":
+            g = _require_exact_object_keys(value[scope], path, "enhancement.group", frozenset(("groupName",)))
+            _require_nonempty_string(g["groupName"], path, "enhancement.groupName")
+        elif scope == "rule":
+            r = _require_exact_object_keys(value[scope], path, "enhancement.rule", frozenset(("bindingOrdinal",)))
+            if not 0 <= _integer(r["bindingOrdinal"], "enhancement.ordinal", path) < 32768:
+                raise BridgeContractVerificationError(f"{path} actual occurrence ordinal is invalid")
+        else:
+            t = _require_exact_object_keys(value[scope], path, "enhancement.target", frozenset(("observationRef", "target")))
+            if not isinstance(t["observationRef"], str) or not t["observationRef"] or t["observationRef"] != t["observationRef"].strip() or len(t["observationRef"].encode()) > 256:
+                raise BridgeContractVerificationError(f"{path} an actual native observed-match reference is required")
+            _validate_target_identity(t["target"], path)
+    elif operation == "confirmEnhancementGrant":
+        if re.fullmatch(r"egrp1:[0-9a-f]{32}", str(value.get("reviewId", ""))) is None:
+            raise BridgeContractVerificationError(f"{path} confirmation must reference a private current review")
+    elif re.fullmatch(r"egr1:[0-9a-f]{32}", str(value.get("recordId", ""))) is None or _integer(value.get("expectedRecordRevision", 0), "enhancement.recordRevision", path) <= 0:
+        raise BridgeContractVerificationError(f"{path} revocation must use the exact record ID/revision")
+
+
+def _validate_enhancement_grant_pair(operation: str, request: dict[str, Any], response: dict[str, Any], request_path: Path, response_path: Path) -> None:
+    q, r = request["execute"][operation], response["execute"][operation]
+    _validate_enhancement_grant_request(operation, q, request_path)
+    if not isinstance(r, dict):
+        raise BridgeContractVerificationError(f"{response_path} enhancement response is not typed")
+    if operation in {"confirmEnhancementGrant", "revokeEnhancementGrant"}:
+        _require_exact_object_keys(r, response_path, "enhancement.mutation", frozenset(("mutation", "result")))
+        receipt = _validate_mutation_receipt(r["mutation"], response_path, "enhancement.receipt", expected_ref=request["mutationRef"])
+        if receipt["state"] != "MUTATION_STATE_COMMITTED":
+            raise BridgeContractVerificationError(f"{response_path} enhancement fixture needs a normal terminal commit")
+        v = r["result"]
+        expected_state = "active" if operation == "confirmEnhancementGrant" else "revoked"
+        if v.get("profileId") != q["profileId"] or v.get("desiredState") != expected_state or re.fullmatch(r"egr1:[0-9a-f]{32}", str(v.get("recordId", ""))) is None or "executionCurrent" in v:
+            raise BridgeContractVerificationError(f"{response_path} desired receipt claims execution or changes scope owner")
+        for key in ("recordSha256", "slotRevision"):
+            if FINGERPRINT_PATTERN.fullmatch(str(v.get(key, ""))) is None:
+                raise BridgeContractVerificationError(f"{response_path} enhancement receipt omitted exact {key}")
+        for key in ("revision", "collectionEpoch"):
+            _integer(v.get(key), key, response_path, positive=True)
+        if operation == "revokeEnhancementGrant" and v["recordId"] != q["recordId"]:
+            raise BridgeContractVerificationError(f"{response_path} revoke changed exact record ID")
+        canonical = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): (_integer(v, k, request_path) if k == "expectedRecordRevision" else v) for k, v in q.items()}
+        if request["mutationRef"]["payloadFingerprint"] != _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()):
+            raise BridgeContractVerificationError(f"{request_path} enhancement mutation fingerprint differs from Core reference-only payload")
+    elif operation == "previewEnhancementGrant":
+        v = _require_exact_object_keys(r, response_path, "enhancement.preview", frozenset(("review",)))["review"]
+        if v.get("profileId") != q["profileId"] or v.get("configurationRevision") != q["expectedConfigurationRevision"] or re.fullmatch(r"egrp1:[0-9a-f]{32}", str(v.get("reviewId", ""))) is None:
+            raise BridgeContractVerificationError(f"{response_path} review source changed")
+        for key in ("reviewSha256", "slotRevision", "collectionRevision", "scopeSha256"):
+            if FINGERPRINT_PATTERN.fullmatch(str(v.get(key, ""))) is None:
+                raise BridgeContractVerificationError(f"{response_path} review omitted exact {key}")
+        completed = _integer(response["completedUnixMs"], "completed", response_path)
+        until = _integer(v.get("validUntilUnixMs"), "reviewUntil", response_path)
+        if not completed < until <= completed + 30_000:
+            raise BridgeContractVerificationError(f"{response_path} review renewed or exceeded native lifetime")
+        scope = "group" if "group" in q else "rule" if "rule" in q else "target"
+        if set(v.get("scope", {})) != {scope}:
+            raise BridgeContractVerificationError(f"{response_path} review widened requested scope")
+        if scope == "rule" and _integer(v["scope"][scope].get("bindingOrdinal", 0), "ordinal", response_path) != _integer(q[scope]["bindingOrdinal"], "ordinal", request_path):
+            raise BridgeContractVerificationError(f"{response_path} review changed actual occurrence")
+        if scope == "target":
+            t = v["scope"][scope]
+            if not isinstance(t, dict) or set(t) != {"kind", "value", "port", "protocol", "family", "rule"}:
+                raise BridgeContractVerificationError(f"{response_path} target review lacks its actual matched rule")
+            identity = {k: t[k] for k in ("kind", "value", "port", "protocol", "family")}
+            _validate_target_identity(identity, response_path)
+            if identity != q[scope]["target"] or not isinstance(t["rule"], dict) or FINGERPRINT_PATTERN.fullmatch(str(t["rule"].get("ruleFingerprint", ""))) is None:
+                raise BridgeContractVerificationError(f"{response_path} target review changes exact identity or invents matching")
+        p = v.get("permissions", {})
+        for key in ("withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"):
+            if p.get(key) is not q["permissions"][key]:
+                raise BridgeContractVerificationError(f"{response_path} review inferred independent permission")
+    else:
+        if r.get("profileId") != q["profileId"] or "executionCurrent" in r or "lease" in r:
+            raise BridgeContractVerificationError(f"{response_path} metadata read claims execution or changes owner")
+        _validate_state_version(r.get("sourceStateVersion"), response_path, "enhancement.sourceStateVersion")
+        if operation == "readEnhancementGrantChoices":
+            if r.get("kind") != q["kind"] or type(r.get("targetReviewSupported", False)) is not bool or FINGERPRINT_PATTERN.fullmatch(str(r.get("catalogIdentitySha256", ""))) is None:
+                raise BridgeContractVerificationError(f"{response_path} invalid capability or missing native catalog")
+            row_key = "groups" if q["kind"] == "ENHANCEMENT_GRANT_CHOICE_KIND_GROUP" else "rules" if q["kind"] == "ENHANCEMENT_GRANT_CHOICE_KIND_RULE" else "targets"
+            if any(r.get(k, []) for k in ("groups", "rules", "targets") if k != row_key):
+                raise BridgeContractVerificationError(f"{response_path} native choices widened its requested kind")
+            rows = r.get(row_key, [])
+            total, next_offset = _integer(r.get("totalChoices", 0), "total", response_path), _integer(r.get("nextOffset", 0), "next", response_path)
+            offset, limit = _integer(q.get("offset", 0), "offset", request_path), _integer(q["limit"], "limit", request_path)
+            if not isinstance(rows, list) or len(rows) > limit or next_offset != offset + len(rows) or next_offset > total or next_offset < total and not rows:
+                raise BridgeContractVerificationError(f"{response_path} native choices page is not bounded/continuous")
+            if row_key == "targets":
+                if total > 256 or r.get("targetReviewSupported") is not True or FINGERPRINT_PATTERN.fullmatch(str(r.get("choicesRevision", ""))) is None or "expectedChoicesRevision" in q and q["expectedChoicesRevision"] != r["choicesRevision"]:
+                    raise BridgeContractVerificationError(f"{response_path} target choices changed its read fence or claims unavailable support")
+                refs = set()
+                for t in rows:
+                    if not isinstance(t, dict) or set(t) != {"observationRef", "target", "rule", "issuedAtUnixMs", "validUntilUnixMs"} or not isinstance(t["observationRef"], str) or not t["observationRef"] or t["observationRef"] in refs:
+                        raise BridgeContractVerificationError(f"{response_path} target choices reference missing or repeated")
+                    refs.add(t["observationRef"])
+                    _validate_target_identity(t["target"], response_path)
+                    if "target" in q and t["target"] != q["target"] or not isinstance(t["rule"], dict) or FINGERPRINT_PATTERN.fullmatch(str(t["rule"].get("ruleFingerprint", ""))) is None:
+                        raise BridgeContractVerificationError(f"{response_path} target choice loses exact target or actual rule")
+                    issued, until = _integer(t["issuedAtUnixMs"], "target.issued", response_path), _integer(t["validUntilUnixMs"], "target.until", response_path)
+                    if not 0 < issued <= _integer(response["completedUnixMs"], "completed", response_path) < until:
+                        raise BridgeContractVerificationError(f"{response_path} target observation reference expired")
+            elif r.get("choicesRevision", ""):
+                raise BridgeContractVerificationError(f"{response_path} group/rule choices claim a target-list fence")
+
+
+SCOPED_CACHE_OPERATIONS = frozenset(("readRuntimeEnhancementTargetCache", "clearRuntimeEnhancementTargetCache", "restoreRuntimeEnhancementTargetCache"))
+
+
+def _validate_scoped_cache_request(operation: str, value: Any, path: Path) -> None:
+    if operation == "readRuntimeEnhancementTargetCache":
+        if not isinstance(value, dict) or len(value) != 1 or not set(value) <= {"first", "pageToken"}:
+            raise BridgeContractVerificationError(f"{path} scoped cache read needs one first/cursor selector")
+        if "pageToken" in value:
+            if re.fullmatch(r"recpc1_[A-Za-z0-9_-]{32}", str(value["pageToken"])) is None:
+                raise BridgeContractVerificationError(f"{path} scoped cache cursor is invalid")
+            return
+        first = value["first"]
+        if not isinstance(first, dict) or set(first) - {"profileId", "target", "pageSize", "minimumStateVersion"} or not _scoped_f8_text(first.get("profileId")):
+            raise BridgeContractVerificationError(f"{path} scoped cache first page identity is invalid")
+        if "target" in first:
+            _validate_target_identity(first["target"], path)
+        if not 1 <= _integer(first.get("pageSize", 0), "cache.pageSize", path) <= (2 if "target" in first else 8):
+            raise BridgeContractVerificationError(f"{path} scoped cache first page exceeds its bound")
+        if "minimumStateVersion" in first:
+            _validate_state_version(first["minimumStateVersion"], path, "cache.minimumStateVersion")
+        return
+    allowed = {
+        "clearRuntimeEnhancementTargetCache": {"profileId", "expectedCacheRevision", "target", "all"},
+        "restoreRuntimeEnhancementTargetCache": {"profileId", "expectedCacheRevision", "snapshotId"},
+    }[operation]
+    if not isinstance(value, dict) or set(value) - allowed or not isinstance(value.get("profileId"), str) or not value["profileId"] or value["profileId"] != value["profileId"].strip() or len(value["profileId"]) > 256:
+        raise BridgeContractVerificationError(f"{path} scoped cache command has invalid identity or executable fields")
+    if "target" in value:
+        _validate_target_identity(value["target"], path)
+    if operation == "clearRuntimeEnhancementTargetCache":
+        if len(set(value) & {"target", "all"}) != 1 or "all" in value and value["all"] != {}:
+            raise BridgeContractVerificationError(f"{path} scoped cache clear needs one explicit scope")
+    for key in (("expectedCacheRevision", "snapshotId") if operation == "restoreRuntimeEnhancementTargetCache" else ("expectedCacheRevision",)):
+        if FINGERPRINT_PATTERN.fullmatch(str(value.get(key, ""))) is None:
+            raise BridgeContractVerificationError(f"{path} scoped cache omitted exact {key}")
+
+
+def _scoped_f8_object(value: Any, allowed: set[str], path: Path, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) - allowed:
+        raise BridgeContractVerificationError(f"{path} {field} has unknown/executable fields or is not an object")
+    return value
+
+
+def _scoped_f8_check(condition: bool, path: Path, field: str) -> None:
+    if not condition:
+        raise BridgeContractVerificationError(f"{path} scoped transfer {field} is malformed or misleading")
+
+
+def _scoped_f8_text(value: Any, limit: int = 256) -> bool:
+    return isinstance(value, str) and bool(value) and value == value.strip() and len(value.encode("utf-8")) <= limit and not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)
+
+
+def _validate_scoped_f8_source(value: Any, path: Path) -> None:
+    v = _scoped_f8_object(value, {"configurationRevision", "catalogIdentitySha256", "recordSha256", "scopeSha256", "ruleSpace", "bindingOrdinal", "ruleFingerprint", "originalAdapter", "networkContextId", "dnsContextId", "publication"}, path, "source")
+    _scoped_f8_check(all(_scoped_f8_text(v.get(k)) for k in ("configurationRevision", "ruleSpace", "ruleFingerprint", "originalAdapter", "networkContextId", "dnsContextId")) and all(FINGERPRINT_PATTERN.fullmatch(str(v.get(k, ""))) for k in ("catalogIdentitySha256", "recordSha256", "scopeSha256")), path, "source.identity")
+    _scoped_f8_check(0 <= _integer(v.get("bindingOrdinal", 0), "bindingOrdinal", path) <= 2**32 - 1, path, "source.ordinal")
+    p = _scoped_f8_object(v.get("publication"), {"ownerEpoch", "artifactSha256", "nativeEpoch", "ruleRevision", "proxyRevision"}, path, "publication")
+    _scoped_f8_check(all(_scoped_f8_text(p.get(k)) for k in ("ownerEpoch", "ruleRevision", "proxyRevision")) and FINGERPRINT_PATTERN.fullmatch(str(p.get("artifactSha256", ""))) is not None and 0 < _integer(p.get("nativeEpoch", 0), "nativeEpoch", path) <= 2**64 - 1, path, "publication")
+
+
+def _validate_scoped_f8_path(value: Any, path: Path) -> None:
+    v = _scoped_f8_object(value, {"identityKind", "candidateIdentity", "direction", "sampleCount", "trialSampleCount", "lowerBytesPerSecond", "upperBytesPerSecond", "firstObservedUnixMs", "lastObservedUnixMs", "minSampleDurationMs", "maxSampleDurationMs", "consistentIdentity", "adapterChain", "requestedAddress", "destinationIsFakeIp"}, path, "path")
+    count = _integer(v.get("sampleCount", 0), "sampleCount", path)
+    lower, upper = (_integer(v.get(k, 0), k, path) for k in ("lowerBytesPerSecond", "upperBytesPerSecond"))
+    first, last = (_integer(v.get(k, 0), k, path) for k in ("firstObservedUnixMs", "lastObservedUnixMs"))
+    minimum, maximum = (_integer(v.get(k, 0), k, path) for k in ("minSampleDurationMs", "maxSampleDurationMs"))
+    chain = v.get("adapterChain", [])
+    _scoped_f8_check(v.get("identityKind") == "scoped_branch" and _scoped_f8_text(v.get("candidateIdentity")) and v.get("direction") in ("direct", "proxy") and 1 <= count <= 24 and 0 <= _integer(v.get("trialSampleCount", 0), "trialSampleCount", path) <= count and 0 < lower <= upper <= 2**64 - 1 and 0 < first <= last <= 8640000000000000 and 0 < minimum <= maximum <= 2**64 - 1 and isinstance(chain, list) and len(chain) <= 8 and all(_scoped_f8_text(c) for c in chain) and (not v.get("requestedAddress") or _scoped_f8_text(v["requestedAddress"], 64)) and all(type(v.get(k, False)) is bool for k in ("consistentIdentity", "destinationIsFakeIp")), path, "path")
+
+
+def _validate_scoped_f8_transfer(value: Any, path: Path) -> None:
+    v = _scoped_f8_object(value, {"state", "createdAtUnixMs", "validUntilUnixMs", "comparisonIdentitySha256", "historicalOnly", "paths", "trial", "withdrawal", "reviewContinuation", "current", "requestedDestinationRelation", "reviewPaths", "adoptions"}, path, "history")
+    states = {"no_qualified_samples", "collecting", "trial_issued", "trial_expired", "trial_stopped", "incomparable", "comparison_ready", "preference_retired", "expired"}
+    valid_hash = lambda x: x is None or isinstance(x, str) and (not x or FINGERPRINT_PATTERN.fullmatch(x) is not None)
+    _scoped_f8_check(v.get("historicalOnly") is True and v.get("state") in states and 0 < _integer(v.get("createdAtUnixMs", 0), "createdAt", path) < _integer(v.get("validUntilUnixMs", 0), "validUntil", path) <= 8640000000000000 and valid_hash(v.get("comparisonIdentitySha256")) and v.get("requestedDestinationRelation", "") in ("", "same", "changed", "unobserved"), path, "history")
+    for key, cap in (("paths", 8), ("reviewPaths", 2)):
+        rows = v.get(key, [])
+        _scoped_f8_check(isinstance(rows, list) and len(rows) <= cap, path, key)
+        for p in rows:
+            _validate_scoped_f8_path(p, path)
+        _scoped_f8_check(len({p["candidateIdentity"] for p in rows}) == len(rows), path, key + ".unique")
+    trial = v.get("trial")
+    if trial is not None:
+        trial = _scoped_f8_object(trial, {"identitySha256", "decisionTrialIdentitySha256", "baselineIdentity", "candidateIdentity", "issuedAtUnixMs", "validUntilUnixMs", "maxNewConnections", "maxConcurrentConnections", "dialTimeoutMs"}, path, "trial")
+        _scoped_f8_check(all(FINGERPRINT_PATTERN.fullmatch(str(trial.get(k, ""))) for k in ("identitySha256", "decisionTrialIdentitySha256")) and all(_scoped_f8_text(trial.get(k)) for k in ("baselineIdentity", "candidateIdentity")) and trial["baselineIdentity"] != trial["candidateIdentity"] and 0 < _integer(trial.get("issuedAtUnixMs", 0), "issuedAt", path) < _integer(trial.get("validUntilUnixMs", 0), "trialUntil", path) <= 8640000000000000 and 1 <= _integer(trial.get("maxNewConnections", 0), "issuedCeiling", path) <= 3 and _integer(trial.get("maxConcurrentConnections", 0), "concurrent", path) == 1 and 1 <= _integer(trial.get("dialTimeoutMs", 0), "dialBudget", path) <= 2000, path, "trial")
+    if "withdrawal" in v:
+        w = _scoped_f8_object(v["withdrawal"], {"reasonCode", "attemptId", "comparisonIdentitySha256", "observedAtUnixMs"}, path, "withdrawal")
+        _scoped_f8_check(_scoped_f8_text(w.get("reasonCode")) and 0 < _integer(w.get("observedAtUnixMs", 0), "withdrawalAt", path) <= 8640000000000000 and (not w.get("attemptId") or _scoped_f8_text(w["attemptId"])) and valid_hash(w.get("comparisonIdentitySha256")), path, "withdrawal")
+    if "reviewContinuation" in v:
+        c = _scoped_f8_object(v["reviewContinuation"], {"generation", "phase", "currentComparisonIdentitySha256", "requestedDestinationRelation", "firstRetiredAtUnixMs", "validUntilUnixMs", "comparisonValidUntilUnixMs", "latest", "pending", "lastWithdrawalIdentitySha256", "lastWithdrawalGeneration", "lastWithdrawalAtUnixMs"}, path, "continuation")
+        _scoped_f8_check(0 < _integer(c.get("generation", 0), "generation", path) <= 2**32 - 1 and c.get("phase") in ("collecting", "comparison_ready", "incomparable", "expired") and valid_hash(c.get("currentComparisonIdentitySha256")) and valid_hash(c.get("lastWithdrawalIdentitySha256")) and c.get("requestedDestinationRelation", "") in ("", "same", "changed", "unobserved"), path, "continuation")
+        for k in ("firstRetiredAtUnixMs", "validUntilUnixMs", "comparisonValidUntilUnixMs", "lastWithdrawalAtUnixMs"):
+            _scoped_f8_check(0 <= _integer(c.get(k, 0), k, path) <= 8640000000000000, path, "continuation.time")
+        for key, cap in (("latest", 2), ("pending", 8)):
+            rows = c.get(key, [])
+            _scoped_f8_check(isinstance(rows, list) and len(rows) <= cap, path, "continuation." + key)
+            for p in rows:
+                if key == "latest":
+                    p = _scoped_f8_object(p, {"source", "sealedGeneration", "path"}, path, "cohort")
+                    _scoped_f8_check(p.get("source") in ("initial_baseline", "initial_trial", "first_review", "ordinary_review"), path, "cohort")
+                    p = p.get("path")
+                _validate_scoped_f8_path(p, path)
+    adoptions = v.get("adoptions", [])
+    _scoped_f8_check(isinstance(adoptions, list) and len(adoptions) <= 16, path, "adoptions")
+    bases = {"fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred", "target_transfer_preferred", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended"}
+    ids = set()
+    for a in adoptions:
+        a = _scoped_f8_object(a, {"attemptId", "stage", "candidateIdentity", "observedAtUnixMs", "selection", "adapterChain", "uploadBytes", "downloadBytes"}, path, "adoption")
+        s = _scoped_f8_object(a.get("selection"), {"rankBasis", "actualAttemptLane", "selectedCandidateIdentity", "comparisonIdentitySha256", "trialIdentitySha256"}, path, "selection")
+        chain = a.get("adapterChain", [])
+        _scoped_f8_check(_scoped_f8_text(a.get("attemptId")) and a["attemptId"] not in ids and _scoped_f8_text(a.get("candidateIdentity")) and a.get("stage") in ("adapter_error", "adapter_return", "transport_opened", "transport_progress", "transport_closed") and 0 < _integer(a.get("observedAtUnixMs", 0), "useAt", path) <= 8640000000000000 and isinstance(chain, list) and len(chain) <= 8 and all(_scoped_f8_text(x) for x in chain) and s.get("rankBasis") in bases and s.get("actualAttemptLane") in ("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline") and _scoped_f8_text(s.get("selectedCandidateIdentity")) and valid_hash(s.get("comparisonIdentitySha256")) and valid_hash(s.get("trialIdentitySha256")), path, "adoption")
+        ids.add(a["attemptId"])
+        _scoped_f8_check(s["actualAttemptLane"] != "rank_selected" or s["selectedCandidateIdentity"] == a["candidateIdentity"], path, "actual_rank_actor")
+        _scoped_f8_check(not s.get("comparisonIdentitySha256") or s["rankBasis"] == "target_transfer_preferred" and s["actualAttemptLane"] == "rank_selected" and s["selectedCandidateIdentity"] == a["candidateIdentity"], path, "comparison_actor")
+        _scoped_f8_check(s["actualAttemptLane"] not in ("trial_candidate", "trial_restore_baseline") or bool(s.get("trialIdentitySha256")), path, "trial_actor")
+        for k in ("uploadBytes", "downloadBytes"):
+            n = _integer(a.get(k, 0), k, path)
+            _scoped_f8_check(0 <= n <= 2**64 - 1 and (a["stage"] not in ("adapter_error", "adapter_return", "transport_opened") or n == 0), path, "byte_layer")
+    _scoped_f8_check(v["state"] != "no_qualified_samples" or not v.get("paths") and trial is None and not v.get("comparisonIdentitySha256") and bool(adoptions), path, "no_samples")
+    _scoped_f8_check(v["state"] != "comparison_ready" or bool(v.get("comparisonIdentitySha256")) and bool(v.get("requestedDestinationRelation")), path, "comparison")
+    if "current" in v:
+        c = _scoped_f8_object(v["current"], {"sourceCurrent", "permissionCurrent", "receiptCustodyCurrent", "observedAtUnixMs", "trial"}, path, "current")
+        _scoped_f8_check(all(type(c[k]) is bool for k in ("sourceCurrent", "permissionCurrent", "receiptCustodyCurrent") if k in c) and 0 < _integer(c.get("observedAtUnixMs", 0), "readAt", path) <= 8640000000000000, path, "current")
+        if "trial" in c:
+            b = _scoped_f8_object(c["trial"], {"identitySha256", "observedAtUnixMs", "usedConnections", "activeConnections", "remainingConnections", "retired"}, path, "budget")
+            _scoped_f8_check(trial is not None and b.get("identitySha256") == trial["identitySha256"] and 0 < _integer(b.get("observedAtUnixMs", 0), "budgetAt", path) <= 8640000000000000 and ("retired" not in b or type(b["retired"]) is bool), path, "budget.identity")
+            keys = ("usedConnections", "activeConnections", "remainingConnections")
+            _scoped_f8_check(not any(k in b for k in keys) or all(k in b for k in keys), path, "budget.presence")
+            if all(k in b for k in keys):
+                used, active, remaining = (_integer(b[k], k, path) for k in keys)
+                ceiling = _integer(trial["maxNewConnections"], "ceiling", path)
+                _scoped_f8_check("retired" in b and 0 <= used <= ceiling and 0 <= active <= min(used, 1) and 0 <= remaining <= ceiling - used and (not b["retired"] or remaining == 0), path, "budget")
+
+
+def _validate_scoped_cache_pair(operation: str, request: dict[str, Any], response: dict[str, Any], request_path: Path, response_path: Path) -> None:
+    q, r = request["execute"][operation], response["execute"][operation]
+    _validate_scoped_cache_request(operation, q, request_path)
+    if operation == "readRuntimeEnhancementTargetCache":
+        first = q.get("first")
+        if not isinstance(r, dict) or set(r) - {"profileId", "sourceStateVersion", "cacheRevision", "entries", "totalEntries", "nextOffset", "savedSnapshotId", "restoreValidUntilUnixMs", "readRevision", "savedTargets", "snapshotId", "snapshotUnixMs", "offset", "nextPageToken", "complete", "selectedTarget"} or not _scoped_f8_text(r.get("profileId")) or first is not None and r.get("profileId") != first["profileId"] or any(FINGERPRINT_PATTERN.fullmatch(str(r.get(k, ""))) is None for k in ("cacheRevision", "readRevision")):
+            raise BridgeContractVerificationError(f"{response_path} scoped cache read changed identity or claims authority")
+        _validate_state_version(r.get("sourceStateVersion"), response_path, "cache.sourceStateVersion")
+        captured = _integer(r.get("snapshotUnixMs", 0), "cache.snapshotUnixMs", response_path, positive=True)
+        completed = _integer(response["completedUnixMs"], "cache.completed", response_path, positive=True)
+        if re.fullmatch(r"recps1_[A-Za-z0-9_-]{32}", str(r.get("snapshotId", ""))) is None or captured > completed:
+            raise BridgeContractVerificationError(f"{response_path} scoped snapshot identity/time invalid")
+        rows = r.get("entries", [])
+        offset, total, next_offset = _integer(r.get("offset", 0), "cache.offset", response_path), _integer(r.get("totalEntries", 0), "cache.total", response_path), _integer(r.get("nextOffset", 0), "cache.next", response_path)
+        limit = _integer(first["pageSize"], "cache.pageSize", request_path) if first is not None else (2 if "selectedTarget" in r else 8)
+        cursor = r.get("nextPageToken", "")
+        if not isinstance(rows, list) or len(rows) > limit or not 0 <= offset <= next_offset <= total <= 256 or next_offset != offset + len(rows) or first is not None and offset != 0 or r.get("complete", False) != (next_offset == total) or bool(cursor) == r.get("complete", False) or cursor and re.fullmatch(r"recpc1_[A-Za-z0-9_-]{32}", cursor) is None:
+            raise BridgeContractVerificationError(f"{response_path} scoped cache page is not bounded/continuous")
+        if first is not None and first.get("target") != r.get("selectedTarget"):
+            raise BridgeContractVerificationError(f"{response_path} scoped page changed selected target")
+        if "selectedTarget" in r:
+            _validate_target_identity(r["selectedTarget"], response_path)
+        if len({row.get("id") for row in rows if isinstance(row, dict)}) != len(rows):
+            raise BridgeContractVerificationError(f"{response_path} scoped page repeats an entry")
+        for row in rows:
+            if not isinstance(row, dict) or set(row) - {"id", "recordId", "target", "observedAtUnixMs", "validUntilUnixMs", "paths", "source", "transfer"} or FINGERPRINT_PATTERN.fullmatch(str(row.get("id", ""))) is None or re.fullmatch(r"egr1:[0-9a-f]{32}", str(row.get("recordId", ""))) is None:
+                raise BridgeContractVerificationError(f"{response_path} scoped cache row has invalid identities or authority")
+            _validate_target_identity(row.get("target"), response_path)
+            if "selectedTarget" in r and row.get("target") != r["selectedTarget"]:
+                raise BridgeContractVerificationError(f"{response_path} scoped row changed selected target")
+            _validate_scoped_f8_source(row.get("source"), response_path)
+            if "transfer" in row:
+                _validate_scoped_f8_transfer(row["transfer"], response_path)
+                transfer = row["transfer"]
+                if _integer(transfer.get("createdAtUnixMs", 0), "cache.transfer.created", response_path) > captured or any(_integer(a.get("observedAtUnixMs", 0), "cache.adoption.observed", response_path) > captured for a in transfer.get("adoptions", [])):
+                    raise BridgeContractVerificationError(f"{response_path} scoped transfer has future facts")
+                current = transfer.get("current")
+                if current is not None:
+                    if _integer(current.get("observedAtUnixMs", 0), "cache.current.observed", response_path) != captured:
+                        raise BridgeContractVerificationError(f"{response_path} scoped current facet is not the captured read")
+                    if "trial" in current and abs(_integer(current["trial"].get("observedAtUnixMs", 0), "cache.current.trial.observed", response_path) - captured) > 1000:
+                        raise BridgeContractVerificationError(f"{response_path} scoped budget is not from captured read")
+            paths = row.get("paths", [])
+            _scoped_f8_check(isinstance(paths, list) and 1 <= len(paths) <= 48, response_path, "cache.paths")
+            pairs, candidates = set(), set()
+            for item in paths:
+                item = _scoped_f8_object(item, {"path", "level", "summary", "retainedEventCount", "identityKind", "candidateIdentity"}, response_path, "cache.path")
+                key = (item.get("candidateIdentity"), item.get("level"))
+                _scoped_f8_check(item.get("identityKind") == "scoped_branch" and _scoped_f8_text(item.get("candidateIdentity")) and key not in pairs and item.get("level") in ("dns", "dial", "bidirectional", "tls", "http", "application"), response_path, "cache.path.identity")
+                pairs.add(key)
+                candidates.add(item["candidateIdentity"])
+            _scoped_f8_check(len(candidates) <= 8, response_path, "cache.candidates")
+            observed, until = _integer(row.get("observedAtUnixMs"), "cache.observed", response_path, positive=True), _integer(row.get("validUntilUnixMs"), "cache.until", response_path, positive=True)
+            if not observed <= captured < until:
+                raise BridgeContractVerificationError(f"{response_path} scoped cache publishes expired evidence")
+        saved, until = r.get("savedSnapshotId", ""), _integer(r.get("restoreValidUntilUnixMs", 0), "cache.restoreUntil", response_path)
+        if bool(saved) != bool(until) or saved and (FINGERPRINT_PATTERN.fullmatch(saved) is None or until <= captured):
+            raise BridgeContractVerificationError(f"{response_path} scoped cache undo reference is malformed/expired")
+        targets = r.get("savedTargets", [])
+        if not isinstance(targets, list) or len(targets) > 256 or bool(saved) != bool(targets) or len({json.dumps(t, sort_keys=True) for t in targets}) != len(targets):
+            raise BridgeContractVerificationError(f"{response_path} scoped cache saved scope is missing, duplicated or unbounded")
+        for target in targets:
+            _validate_target_identity(target, response_path)
+        return
+    _require_exact_object_keys(r, response_path, "cache.mutation", frozenset(("mutation", "result")))
+    receipt = _validate_mutation_receipt(r["mutation"], response_path, "cache.receipt", expected_ref=request["mutationRef"])
+    result = r["result"]
+    if receipt["state"] != "MUTATION_STATE_COMMITTED" or not isinstance(result, dict) or set(result) - {"profileId", "snapshotId", "affectedTargets"} or result.get("profileId") != q["profileId"] or not 0 <= _integer(result.get("affectedTargets", 0), "cache.affected", response_path) <= 256:
+        raise BridgeContractVerificationError(f"{response_path} scoped cache receipt is invalid or claims authority")
+    snapshot = result.get("snapshotId", "")
+    if snapshot and FINGERPRINT_PATTERN.fullmatch(snapshot) is None or operation == "restoreRuntimeEnhancementTargetCache" and snapshot != q["snapshotId"]:
+        raise BridgeContractVerificationError(f"{response_path} scoped cache changed its recorded undo reference")
+    canonical = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in q.items()}
+    if request["mutationRef"]["payloadFingerprint"] != _sha256_fingerprint(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()):
+        raise BridgeContractVerificationError(f"{request_path} scoped cache fingerprint differs from exact Core payload")
+
+
 def _validate_execute_request_semantics(
     payload: dict[str, Any], execute: dict[str, Any], operation: str, path: Path
 ) -> None:
@@ -3622,7 +4508,11 @@ def _validate_execute_request_semantics(
             f"{path} RequestEnvelope.profileContentLease is only valid for OP103/104/126"
         )
 
-    if operation == "queryMutation":
+    if operation in SCOPED_CACHE_OPERATIONS:
+        _validate_scoped_cache_request(operation, execute[operation], path)
+    elif operation in {"readEnhancementGrantChoices", "previewEnhancementGrant", "confirmEnhancementGrant", "revokeEnhancementGrant", "readEnhancementGrants"}:
+        _validate_enhancement_grant_request(operation, execute[operation], path)
+    elif operation == "queryMutation":
         request = execute[operation]
         if not isinstance(request, dict) or "ref" not in request:
             raise BridgeContractVerificationError(
@@ -3656,6 +4546,25 @@ def _validate_execute_request_semantics(
         _validate_runtime_change_page_request(execute[operation], path)
     elif operation == "planRuntimePaths":
         _validate_plan_runtime_paths_request(execute[operation], path)
+    elif operation == "verifyRuntimeTarget":
+        _validate_target_verification_request(execute[operation], path)
+    elif operation == "targetOperationIntent":
+        _validate_target_intent_request(execute[operation], path)
+    elif operation in {"reportRuntimeDnsEvidence", "readRuntimeDnsEvidence", "recoverRuntimeDns"}:
+        _validate_dns_request(operation, execute[operation], path)
+    elif operation == "readRuntimeTargetEvidence":
+        _validate_target_read_request(execute[operation], path)
+    elif operation == "clearRuntimeTargetEvidence":
+        _validate_target_clear_request(execute[operation], path)
+    elif operation == "setRuntimeTargetTransferPaused":
+        q = execute[operation]
+        q = _require_exact_object_keys(q, path, "execute.setRuntimeTargetTransferPaused", frozenset(("profileId", "target", "expectedConfigurationRevision", "expectedControlRevision", "paused")))
+        _validate_target_identity(q["target"], path)
+        if q["target"]["protocol"] != "tcp" or not isinstance(q["paused"], bool) or FINGERPRINT_PATTERN.fullmatch(q["expectedConfigurationRevision"]) is None or not q["profileId"]:
+            raise BridgeContractVerificationError(f"{path} transfer control requires exact TCP target/configuration/explicit paused")
+        revision = q["expectedControlRevision"]
+        if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]*", revision) is None or int(revision) > (1 << 64) - 1:
+            raise BridgeContractVerificationError(f"{path} expectedControlRevision is not canonical uint64")
     elif operation == "getProfileContent":
         _validate_get_profile_content_request(execute[operation], path)
     elif operation == "getProfileDetail":
@@ -3953,7 +4862,11 @@ def _validate_runtime_evidence_pair(
             "committedUnixSeconds",
             "nextDecisionExpiryUnixSeconds",
         }
-    required = {"evidenceBatchId", "runtimeConfig", "acceptedCount", "provenance"}
+    receipt_only = operation == "reportRuntimeObservations" and request.get("receiptOnly", False)
+    if receipt_only:
+        allowed = (allowed - {"runtimeConfig"}) | {"receipt"}
+    projection_field = "receipt" if receipt_only else "runtimeConfig"
+    required = {"evidenceBatchId", projection_field, "acceptedCount", "provenance"}
     if operation == "reportMetricSamples":
         required |= {"executableRouteChanged", "committedStateVersion"}
     if not required.issubset(response) or set(response) - allowed:
@@ -3983,15 +4896,18 @@ def _validate_runtime_evidence_pair(
         raise BridgeContractVerificationError(
             f"{response_path} execute.{operation} count sum does not match item count"
         )
-    runtime = response["runtimeConfig"]
+    runtime = response[projection_field]
     if not isinstance(runtime, dict) or runtime.get("profileId") != request["profileId"]:
         raise BridgeContractVerificationError(
-            f"{response_path} execute.{operation} runtimeConfig profile does not match"
+            f"{response_path} execute.{operation} {projection_field} profile does not match"
         )
+    if receipt_only and set(runtime) != {"profileId", "committedStateVersion"}:
+        raise BridgeContractVerificationError(f"{response_path} observation receipt fields differ")
+    version_field = "committedStateVersion" if receipt_only else "stateVersion"
     runtime_state = _validate_state_version(
-        runtime.get("stateVersion"),
+        runtime.get(version_field),
         response_path,
-        f"execute.{operation}.runtimeConfig.stateVersion",
+        f"execute.{operation}.{projection_field}.{version_field}",
     )
     source_state = request["provenance"]["tunnelArtifact"]["sourceStateVersion"]
     if (
@@ -4012,6 +4928,8 @@ def _validate_runtime_evidence_pair(
         raise BridgeContractVerificationError(
             f"{response_path} execute.{operation} provenance is outside the Core snapshot"
         )
+    if receipt_only:
+        return
     policy = runtime.get("runtimePolicy")
     if not isinstance(policy, dict) or policy.get("profileId") != request["profileId"]:
         raise BridgeContractVerificationError(
@@ -4599,6 +5517,13 @@ def _validate_execute_pair(
             request_path,
         )
 
+    if request_operation in SCOPED_CACHE_OPERATIONS:
+        _validate_scoped_cache_pair(request_operation, request, response, request_path, response_path)
+        return
+    if request_operation in {"readEnhancementGrantChoices", "previewEnhancementGrant", "confirmEnhancementGrant", "revokeEnhancementGrant", "readEnhancementGrants"}:
+        _validate_enhancement_grant_pair(request_operation, request, response, request_path, response_path)
+        return
+
     if request_operation in {"initializeCore", "flushCore", "closeCore"}:
         _validate_core_lifecycle_pair(
             request_operation,
@@ -5102,6 +6027,22 @@ def _validate_execute_pair(
             )
         return
 
+    if request_operation == "verifyRuntimeTarget":
+        _validate_target_verification_pair(request_execute[request_operation], response_execute[response_operation], response_path)
+        return
+
+    if request_operation == "targetOperationIntent":
+        _validate_target_intent_pair(request_execute[request_operation], response_execute[response_operation], response_path)
+        return
+
+    if request_operation in {"reportRuntimeDnsEvidence", "readRuntimeDnsEvidence", "recoverRuntimeDns"}:
+        _validate_dns_pair(request_operation, request_execute[request_operation], response_execute[response_operation], response_path)
+        return
+
+    if request_operation == "readRuntimeTargetEvidence":
+        _validate_target_read_pair(request_execute[request_operation], response_execute[response_operation], response_path)
+        return
+
     expected_mutation_operation = MUTATION_OPERATIONS.get(request_operation)
     if expected_mutation_operation is not None:
         request_ref = _validate_mutation_ref(
@@ -5111,11 +6052,19 @@ def _validate_execute_pair(
             expected_operation=expected_mutation_operation,
         )
         body = response_execute[response_operation]
-        if not isinstance(body, dict) or set(body) != {"profileId", "mutation"}:
+        expected_fields = {"profileId", "mutation", "result"} if request_operation in {"clearRuntimeTargetEvidence", "setRuntimeTargetTransferPaused"} else {"profileId", "mutation"}
+        if not isinstance(body, dict) or set(body) != expected_fields:
             raise BridgeContractVerificationError(
                 f"{response_path} committed mutation response must contain only "
                 "profileId and mutation"
             )
+        if request_operation == "clearRuntimeTargetEvidence":
+            _validate_target_clear_result(request_execute[request_operation], body["result"], response_path)
+        if request_operation == "setRuntimeTargetTransferPaused":
+            q = request_execute[request_operation]
+            r = body["result"]
+            if set(r) != {"configurationRevision", "previousControlRevision", "controlRevision", "target", "paused", "appliesToNewConnections"} or r["configurationRevision"] != q["expectedConfigurationRevision"] or r["previousControlRevision"] != q["expectedControlRevision"] or int(r["controlRevision"]) != int(q["expectedControlRevision"])+1 or r["target"] != q["target"] or r["paused"] != q["paused"] or r["appliesToNewConnections"] is not True:
+                raise BridgeContractVerificationError(f"{response_path} transfer control result differs from exact command")
         profile_id = body["profileId"]
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise BridgeContractVerificationError(
@@ -5202,7 +6151,7 @@ def _validate_execute_pair(
             raise BridgeContractVerificationError(
                 f"{response_path} queryMutation response has no receipt"
             )
-        if set(response_body) - {"receipt", "committedProfileId", "terminalError"}:
+        if set(response_body) - {"receipt", "committedProfileId", "terminalError", "targetClear", "enhancementTargetCache"}:
             raise BridgeContractVerificationError(
                 f"{response_path} queryMutation response may contain only receipt "
                 "committedProfileId and terminalError"
@@ -5214,6 +6163,18 @@ def _validate_execute_pair(
             expected_ref=request_ref,
         )
         state = receipt["state"]
+        expects_scoped_cache = request_ref["operation"] in {"OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE", "OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE"} and state == "MUTATION_STATE_COMMITTED"
+        if ("enhancementTargetCache" in response_body) != expects_scoped_cache:
+            raise BridgeContractVerificationError(f"{response_path} query scoped cache receipt is inconsistent")
+        if expects_scoped_cache:
+            result = response_body["enhancementTargetCache"]
+            if not isinstance(result, dict) or set(result) - {"profileId", "snapshotId", "affectedTargets"} or result.get("profileId") != response_body.get("committedProfileId") or not 0 <= _integer(result.get("affectedTargets", 0), "cache.affected", response_path) <= 256:
+                raise BridgeContractVerificationError(f"{response_path} query scoped cache identity/count differs from its terminal result")
+            if result.get("snapshotId") and FINGERPRINT_PATTERN.fullmatch(str(result["snapshotId"])) is None:
+                raise BridgeContractVerificationError(f"{response_path} query scoped cache has invalid undo reference")
+        expects_target_clear = request_ref["operation"] == "OPERATION_CLEAR_RUNTIME_TARGET_EVIDENCE" and state == "MUTATION_STATE_COMMITTED"
+        if ("targetClear" in response_body) != expects_target_clear:
+            raise BridgeContractVerificationError(f"{response_path} query target-clear receipt is inconsistent")
         committed_profile_id = response_body.get("committedProfileId")
         if state == "MUTATION_STATE_COMMITTED":
             if (
@@ -6732,7 +7693,65 @@ def _replace_nested_values(value: Any, key: str, replacement: Any) -> None:
             _replace_nested_values(nested_value, key, replacement)
 
 
+def validate_route_plan_schema_sync(repository: Path) -> None:
+    """Check pinned source declarations; this is not native integration evidence."""
+    def code(relative: str) -> str:
+        source = (repository / relative).read_text(encoding="utf-8")
+        # Mask literals before comments so raw-string decoys and URL text cannot
+        # manufacture declarations or change the named helper's boundaries.
+        return re.sub(
+            r'""".*?"""|`[^`]*`|"(?:\\.|[^"\\])*"|/\*.*?\*/|//[^\n]*',
+            lambda match: re.sub(r"[^\n]", " ", match[0]), source, flags=re.S,
+        )
+
+    def literal(source: str, reference: str, pattern: str, label: str) -> int:
+        matches = re.findall(pattern, source, flags=re.M)
+        if len(re.findall(reference, source, flags=re.M)) != 1 or len(matches) != 1:
+            raise BridgeContractVerificationError(
+                f"RoutePlanSnapshot schema sync: {label} requires one positive decimal literal"
+            )
+        return int(matches[0])
+
+    core = literal(
+        code("internal/routing/route_plan_snapshot.go"),
+        r"^[ \t]*RoutePlanSnapshotSchemaVersion\b",
+        r"^[ \t]*RoutePlanSnapshotSchemaVersion[ \t]+uint32[ \t]*=[ \t]*([1-9][0-9]*)[ \t]*$",
+        "Core declaration",
+    )
+    android = literal(
+        code("ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidHostInternalRuntimeCore.kt"),
+        r"\bresponse\.schemaVersion\b",
+        r"^[ \t]*require\([ \t]*response\.schemaVersion[ \t]*==[ \t]*([1-9][0-9]*)[ \t]*\)[ \t]*$",
+        "Android response guard",
+    )
+    mock = code("ui/flutter/android/app/src/test/kotlin/app/netpilot/android/AndroidHostInternalRuntimeCoreTest.kt")
+    definitions = list(re.finditer(
+        r"^([ \t]*)private[ \t]+fun[ \t]+snapshotResponse\(request:[ \t]*RequestEnvelope\):[ \t]*BuildRoutePlanSnapshotResponse[ \t]*\{[ \t]*$",
+        mock, flags=re.M,
+    ))
+    if len(re.findall(r"\bfun[ \t]+snapshotResponse[ \t]*\(", mock)) != 1 or len(definitions) != 1:
+        raise BridgeContractVerificationError("RoutePlanSnapshot schema sync: ambiguous or missing snapshotResponse helper")
+    definition = definitions[0]
+    tail = mock[definition.end():]
+    end = re.search(rf"(?m)^{re.escape(definition[1])}\}}[ \t]*$", tail)
+    if end is None:
+        raise BridgeContractVerificationError("RoutePlanSnapshot schema sync: missing snapshotResponse boundary")
+    body = tail[:end.start()]
+    if re.search(rf"(?m)^{re.escape(definition[1])}(?:private[ \t]+)?fun\b", body):
+        raise BridgeContractVerificationError("RoutePlanSnapshot schema sync: ambiguous snapshotResponse boundary")
+    fixture = literal(
+        body, r"\.setSchemaVersion[ \t]*\(",
+        r"^[ \t]*\.setSchemaVersion\([ \t]*([1-9][0-9]*)[ \t]*\)[ \t]*$",
+        "snapshotResponse mock",
+    )
+    if core > 0xFFFFFFFF or android != core or fixture != core:
+        raise BridgeContractVerificationError(
+            f"RoutePlanSnapshot schema sync: Core={core}, Android={android}, mock={fixture}"
+        )
+
+
 def verify_bridge_contract(repository: Path, protoc: str = "protoc", update: bool = False) -> ContractVerification:
+    validate_route_plan_schema_sync(repository)
     paths = ContractPaths(repository.resolve())
     proto_files = discover_proto_files(paths.contracts)
     expected_version = expected_protoc_version(paths.toolchain)

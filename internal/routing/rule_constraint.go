@@ -26,6 +26,10 @@ type AdaptiveScope string
 const (
 	AdaptiveScopeFallbackOnly  AdaptiveScope = "fallback_only"
 	AdaptiveScopeSelectedRules AdaptiveScope = "selected_rules"
+	// AllRules treats ordinary imported rules as the baseline preference.
+	// The Core must still bind the actual match and path graph; it is not a
+	// wildcard grant for a data-plane selector to invent candidates.
+	AdaptiveScopeAllRules AdaptiveScope = "all_rules"
 )
 
 type RouteEnforcementMode string
@@ -213,7 +217,7 @@ func resolveRuleConstraintMetadata(
 		if len(candidates) == 0 {
 			return "", "", nil, nil, fmt.Errorf("%w: selected rule has no fixed or candidate path", ErrNoCandidateScope)
 		}
-		if input.Policy.AdaptiveScope == AdaptiveScopeSelectedRules {
+		if input.Policy.AdaptiveScope == AdaptiveScopeSelectedRules || input.Policy.AdaptiveScope == AdaptiveScopeAllRules {
 			return RuleConstraintAdaptive, RuleConstraintSourceSelectedRule, candidates, forbidden, nil
 		}
 		return RuleConstraintFixed, RuleConstraintSourceSelectedRule, nil, nil, nil
@@ -223,6 +227,10 @@ func resolveRuleConstraintMetadata(
 	case RuleResolutionProfileFallback, RuleResolutionUnmatched:
 		return RuleConstraintFallback, RuleConstraintSourceProfileFallback, nil, nil, nil
 	case RuleResolutionConcreteRule:
+		if input.Policy.AdaptiveScope == AdaptiveScopeAllRules {
+			return RuleConstraintAdaptive, RuleConstraintSourceImportedRule,
+				append([]BoundPathRef(nil), input.Policy.AllowedPaths...), nil, nil
+		}
 		return RuleConstraintFixed, RuleConstraintSourceImportedRule, nil, nil, nil
 	case RuleResolutionEngineMode, RuleResolutionSpecialProxy:
 		return RuleConstraintFixed, RuleConstraintSourceEngineMode, nil, nil, nil
@@ -306,7 +314,8 @@ func ValidateRuleConstraint(graph PathGraph, policy CanonicalPolicySpec, constra
 		return fmt.Errorf("%w: constraint identity differs from graph", ErrRuleConstraintFence)
 	}
 	if constraint.EnforcementMode != policy.EnforcementMode ||
-		(constraint.Class == RuleConstraintAdaptive && policy.AdaptiveScope != AdaptiveScopeSelectedRules) {
+		(constraint.Class == RuleConstraintAdaptive && policy.AdaptiveScope != AdaptiveScopeSelectedRules && policy.AdaptiveScope != AdaptiveScopeAllRules) ||
+		(constraint.Class == RuleConstraintAdaptive && constraint.Source == RuleConstraintSourceImportedRule && policy.AdaptiveScope != AdaptiveScopeAllRules) {
 		return fmt.Errorf("%w: constraint differs from policy scope or enforcement", ErrRuleConstraintFence)
 	}
 	if err := validateRuleConstraintShape(constraint); err != nil {
@@ -349,6 +358,10 @@ func ValidateRuleConstraint(graph PathGraph, policy CanonicalPolicySpec, constra
 		!sameBoundPathCollection(constraint.AllowedPaths, policy.AllowedPaths) {
 		return fmt.Errorf("%w: fallback candidates differ from policy", ErrRuleConstraintFence)
 	}
+	if constraint.Class == RuleConstraintAdaptive && constraint.Source == RuleConstraintSourceImportedRule &&
+		(!sameBoundPathCollection(constraint.AllowedPaths, policy.AllowedPaths) || len(constraint.ForbiddenPaths) != 0) {
+		return fmt.Errorf("%w: imported rule candidates differ from all-rules policy", ErrRuleConstraintFence)
+	}
 	return nil
 }
 
@@ -376,8 +389,8 @@ func validateRuleConstraintShape(constraint RuleConstraint) error {
 			return fmt.Errorf("%w: fixed constraint contradicts its source or original path", ErrInvalidRuleConstraint)
 		}
 	case RuleConstraintAdaptive:
-		if constraint.Source != RuleConstraintSourceSelectedRule {
-			return fmt.Errorf("%w: only a selected rule may be adaptive", ErrInvalidRuleConstraint)
+		if constraint.Source != RuleConstraintSourceSelectedRule && constraint.Source != RuleConstraintSourceImportedRule {
+			return fmt.Errorf("%w: only selected or imported rules may be adaptive", ErrInvalidRuleConstraint)
 		}
 	case RuleConstraintFallback:
 		if constraint.Source != RuleConstraintSourceProfileFallback {
@@ -431,7 +444,7 @@ func validateRuleEvidencePath(graph PathGraph, path BoundPathRef) error {
 }
 
 func validAdaptiveScope(value AdaptiveScope) bool {
-	return value == AdaptiveScopeFallbackOnly || value == AdaptiveScopeSelectedRules
+	return value == AdaptiveScopeFallbackOnly || value == AdaptiveScopeSelectedRules || value == AdaptiveScopeAllRules
 }
 
 func validRuleResolutionKind(value RuleResolutionKind) bool {

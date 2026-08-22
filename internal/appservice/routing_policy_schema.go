@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/seanbao/netpilot/internal/model"
@@ -17,13 +18,20 @@ const routingPolicyAuthorityVersion uint32 = 1
 // only as an in-memory compatibility projection while Phase B consumers move;
 // it is never encoded.
 type coreBusinessStateFileV13 struct {
-	LastProfileID          string                               `json:"last_profile_id,omitempty"`
-	Profiles               map[string]storedProfile             `json:"profiles,omitempty"`
-	RoutingPolicy          map[string]model.RoutingPolicyBundle `json:"routing_policy"`
-	RoutingPolicyAuthority model.RoutingPolicyAuthority         `json:"routing_policy_authority"`
-	RuleOverlays           map[string][]model.RuleOverlay       `json:"rule_overlays,omitempty"`
-	DecisionCache          map[string][]model.DecisionCache     `json:"decision_cache,omitempty"`
-	RuntimePolicy          map[string]model.RuntimePolicy       `json:"-"`
+	EnhancementGrants            *model.EnhancementGrantCollection    `json:"enhancement_grants,omitempty"`
+	RuntimeScopedTargetCache     *runtimeEnhancementTargetCacheState  `json:"runtime_scoped_target_cache,omitempty"`
+	RuntimePersistentRepairs     *runtimePersistentRepairState        `json:"runtime_persistent_repairs,omitempty"`
+	RuntimeTemporaryTargetRoutes *runtimeTemporaryTargetRouteState    `json:"runtime_temporary_target_routes,omitempty"`
+	RuntimeDNSEvidence           *runtimeDNSEvidenceState             `json:"runtime_dns_evidence,omitempty"`
+	RuntimeTargetLearning        *runtimeTargetLearningState          `json:"runtime_target_learning,omitempty"`
+	LastProfileID                string                               `json:"last_profile_id,omitempty"`
+	Profiles                     map[string]storedProfile             `json:"profiles,omitempty"`
+	RoutingPolicy                map[string]model.RoutingPolicyBundle `json:"routing_policy"`
+	RoutingPolicyAuthority       model.RoutingPolicyAuthority         `json:"routing_policy_authority"`
+	RuleOverlays                 map[string][]model.RuleOverlay       `json:"rule_overlays,omitempty"`
+	AppVpnScopes                 map[string]model.AppVpnScope         `json:"app_vpn_scopes,omitempty"`
+	DecisionCache                map[string][]model.DecisionCache     `json:"decision_cache,omitempty"`
+	RuntimePolicy                map[string]model.RuntimePolicy       `json:"-"`
 }
 
 func migrateCoreBusinessState12To13(
@@ -114,6 +122,9 @@ func decodeCoreBusinessStateV13(payload []byte) (coreBusinessStateFileV13, error
 		)
 	}
 	var state coreBusinessStateFileV13
+	if err := validateProfileBackupJSON(payload); err != nil {
+		return coreBusinessStateFileV13{}, errors.New("core state: ambiguous business projection JSON")
+	}
 	if err := decodeStrictJSON(payload, &state); err != nil {
 		return coreBusinessStateFileV13{}, fmt.Errorf(
 			"core state: decode schema-13 business projection: %w",
@@ -127,6 +138,22 @@ func decodeCoreBusinessStateV13(payload []byte) (coreBusinessStateFileV13, error
 }
 
 func validateCoreBusinessStateV13(state coreBusinessStateFileV13) error {
+	// Nil is permitted only for the explicit pre28 projection decoder. Current
+	// production loads/candidates separately require a complete collection.
+	if state.EnhancementGrants != nil {
+		if err := validateEnhancementGrantState(&stateFile{EnhancementGrants: state.EnhancementGrants, Profiles: state.Profiles}); err != nil {
+			return err
+		}
+	}
+	if err := validateProfileRepairInputs(&stateFile{Profiles: state.Profiles, RuntimePersistentRepairs: state.RuntimePersistentRepairs}); err != nil {
+		return err
+	}
+	if err := validateRuntimePersistentRepairs(&stateFile{RuntimePersistentRepairs: state.RuntimePersistentRepairs, Profiles: state.Profiles}); err != nil {
+		return err
+	}
+	if err := validateRuntimeTemporaryTargetRoutes(&stateFile{RuntimeTemporaryTargetRoutes: state.RuntimeTemporaryTargetRoutes, Profiles: state.Profiles}); err != nil {
+		return err
+	}
 	if state.RuntimePolicy != nil {
 		return errors.New("core state: schema-13 projection contains a legacy runtime-policy writer")
 	}
@@ -202,6 +229,9 @@ func validateCoreBusinessStateV13(state coreBusinessStateFileV13) error {
 
 func validateRoutingPolicyState(state *stateFile, version model.StateVersion) error {
 	business := coreBusinessStateV13FromState(*state)
+	// Configuration candidates are reconciled centrally before persistence.
+	// This validator concerns only routing-policy ownership, not grant state.
+	business.EnhancementGrants = nil
 	if err := validateCoreBusinessStateV13(business); err != nil {
 		return err
 	}
@@ -253,6 +283,49 @@ func equalRuntimePolicyExact(left, right model.RuntimePolicy) bool {
 		}
 	}
 	return true
+}
+
+// Older defaults copied the entire catalogue into CandidatePaths. Only repair
+// that exact, deterministic list. An explicit selection can use any outlet.
+func boundPreviousDefaultPolicy(bundle *model.RoutingPolicyBundle, profile *model.Profile) (bool, error) {
+	paths := bundle.RuntimePolicy.CandidatePaths
+	if len(paths) <= model.MaxRuntimePolicyPaths || !slices.Equal(paths, availablePaths(profile)) {
+		return false, nil
+	}
+	bundle.RuntimePolicy.CandidatePaths = model.DefaultPolicyPaths(paths)
+	if bundle.PolicySHA256 != "" {
+		hash, err := policycatalog.CanonicalPolicySHA256(*bundle)
+		if err != nil {
+			return false, err
+		}
+		bundle.PolicySHA256 = hash
+	}
+	return true, nil
+}
+
+func (s *stateStore) migrateOversizedDefaultPoliciesLocked() error {
+	changed := make(map[string]model.RoutingPolicyBundle)
+	for id, bundle := range s.state.RoutingPolicy {
+		bounded, err := boundPreviousDefaultPolicy(&bundle, s.state.Profiles[id].Profile)
+		if err != nil {
+			return err
+		}
+		if bounded {
+			changed[id] = bundle
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	// Advance the normal state revision and reconcile grants bound to the old
+	// policy, just as for a user-confirmed change.
+	return s.mutateAndSaveIfChangedLocked(func() bool {
+		for id, bundle := range changed {
+			s.state.RoutingPolicy[id] = bundle
+			s.state.RuntimePolicy[id] = cloneRuntimePolicy(bundle.RuntimePolicy)
+		}
+		return true
+	})
 }
 
 func materializeRoutingPolicyState(state *stateFile) error {
@@ -325,12 +398,19 @@ func coreBusinessStateV13FromState(state stateFile) coreBusinessStateFileV13 {
 		authority.AdoptedCoreStateVersion = &version
 	}
 	return coreBusinessStateFileV13{
-		LastProfileID:          state.LastProfileID,
-		Profiles:               state.Profiles,
-		RoutingPolicy:          routing,
-		RoutingPolicyAuthority: authority,
-		RuleOverlays:           state.RuleOverlays,
-		DecisionCache:          state.DecisionCache,
+		EnhancementGrants:            cloneEnhancementGrants(state.EnhancementGrants),
+		RuntimeScopedTargetCache:     cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache),
+		RuntimePersistentRepairs:     cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs),
+		RuntimeTargetLearning:        cloneRuntimeTargetLearning(state.RuntimeTargetLearning),
+		RuntimeTemporaryTargetRoutes: cloneRuntimeTemporaryTargetRoutes(state.RuntimeTemporaryTargetRoutes),
+		RuntimeDNSEvidence:           cloneRuntimeDNSEvidence(state.RuntimeDNSEvidence),
+		LastProfileID:                state.LastProfileID,
+		Profiles:                     state.Profiles,
+		RoutingPolicy:                routing,
+		RoutingPolicyAuthority:       authority,
+		AppVpnScopes:                 state.AppVpnScopes,
+		RuleOverlays:                 state.RuleOverlays,
+		DecisionCache:                state.DecisionCache,
 	}
 }
 
@@ -352,12 +432,19 @@ func stateFromCoreBusinessStateV13(
 	metadata coreStateDatabaseMetadata,
 ) stateFile {
 	state := emptyState()
+	state.EnhancementGrants = cloneEnhancementGrants(business.EnhancementGrants)
+	state.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(business.RuntimeScopedTargetCache)
+	state.RuntimePersistentRepairs = cloneRuntimePersistentRepairs(business.RuntimePersistentRepairs)
+	state.RuntimeTargetLearning = cloneRuntimeTargetLearning(business.RuntimeTargetLearning)
+	state.RuntimeTemporaryTargetRoutes = cloneRuntimeTemporaryTargetRoutes(business.RuntimeTemporaryTargetRoutes)
+	state.RuntimeDNSEvidence = cloneRuntimeDNSEvidence(business.RuntimeDNSEvidence)
 	state.RuntimeHistoryRef = metadata.reference
 	state.LastProfileID = business.LastProfileID
 	state.Profiles = business.Profiles
 	state.RoutingPolicy = business.RoutingPolicy
 	state.RoutingPolicyAuthority = business.RoutingPolicyAuthority
 	state.RuleOverlays = business.RuleOverlays
+	state.AppVpnScopes = business.AppVpnScopes
 	state.DecisionCache = business.DecisionCache
 	state.MutationJournalGeneration = metadata.mutationJournalGeneration
 	state.MutationDedupeFloorUnixMS = metadata.mutationDedupeFloorUnixMS

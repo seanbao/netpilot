@@ -1,0 +1,70 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "readRuntimeTargetEvidence": {
+      "complete": true,
+      "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "items": [
+        {
+          "target": {
+            "epoch": "3",
+            "issuedAtUnixMs": "1735689600000",
+            "lastUsedUnixMs": "1735689600006",
+            "recentResult": {
+              "level": "dial",
+              "observedAtUnixMs": "1735689600006",
+              "outcome": "unknown",
+              "path": {
+                "graphGeneration": "14",
+                "type": "direct"
+              },
+              "sameTimeCount": 1,
+              "source": "passive",
+              "validUntilUnixMs": "1735689900006"
+            },
+            "retainedEventCount": 1,
+            "retainedRecordCount": 1,
+            "target": {
+              "family": "any",
+              "kind": "domain",
+              "port": 443,
+              "protocol": "tcp",
+              "value": "example.test"
+            }
+          }
+        }
+      ],
+      "profileId": "profile-home",
+      "retention": {
+        "eventsPerTargetPathLimit": 16,
+        "rawEventLimit": 256,
+        "retainedScopeOnly": true,
+        "targetLimit": 256,
+        "targetPathLimit": 256
+      },
+      "scope": {
+        "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dnsContextId": "dns-test",
+        "epoch": "2",
+        "identitySha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "networkContextId": "network-test",
+        "observedAtUnixMs": "1735689600000",
+        "pathGraphSha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "policySha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "profileContentSha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "profileId": "profile-home"
+      },
+      "scopeStatus": "retained",
+      "snapshotId": "rts1_11111111111111111111111111111111",
+      "snapshotUnixMs": "1735689600016",
+      "sourceStateVersion": {
+        "generation": "14",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "totalRetainedItems": 1
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "target-read_runtime_target_evidence-list",
+  "schemaFingerprint": "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+}

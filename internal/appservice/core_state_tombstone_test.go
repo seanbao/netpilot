@@ -3,6 +3,7 @@ package appservice
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -84,7 +85,7 @@ func TestInspectCoreStateTombstoneClassifiesWitnessInputs(t *testing.T) {
 		{name: "missing schema", raw: `{"storage":"core_sqlite"}`, wantNil: true},
 		{name: "legacy schema", raw: `{"schema_version":11}`, wantNil: true},
 		{name: "schema 12 migration witness", raw: `{"schema_version":12}`, wantNil: true},
-		{name: "future schema", raw: `{"schema_version":14}`, wantError: "unsupported future schema"},
+		{name: "future schema", raw: fmt.Sprintf(`{"schema_version":%d}`, coreStateSQLiteStorageSchema+1), wantError: "unsupported future schema"},
 		{
 			name:      "unknown field",
 			raw:       `{"schema_version":13,"storage":"core_sqlite","database_id":"` + validDatabaseID + `","extra":true}`,

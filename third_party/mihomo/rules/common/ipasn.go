@@ -2,7 +2,6 @@ package common
 
 import (
 	"github.com/metacubex/mihomo/component/geodata"
-	"github.com/metacubex/mihomo/component/mmdb"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 )
@@ -13,6 +12,7 @@ type ASN struct {
 	adapter     string
 	noResolveIP bool
 	isSourceIP  bool
+	geodata     *geodata.Context
 }
 
 func (a *ASN) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, string) {
@@ -28,7 +28,7 @@ func (a *ASN) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, strin
 		return false, ""
 	}
 
-	asn, aso := mmdb.ASNInstance().LookupASN(ip.AsSlice())
+	asn, aso := a.geodata.LookupASN(ip.AsSlice())
 	if a.isSourceIP {
 		metadata.SrcIPASN = asn + " " + aso
 	} else {
@@ -58,7 +58,11 @@ func (a *ASN) GetASN() string {
 }
 
 func NewIPASN(asn string, adapter string, isSrc, noResolveIP bool) (*ASN, error) {
-	if err := geodata.InitASN(); err != nil {
+	return NewIPASNWithContext(asn, adapter, isSrc, noResolveIP, nil)
+}
+
+func NewIPASNWithContext(asn string, adapter string, isSrc, noResolveIP bool, resources *geodata.Context) (*ASN, error) {
+	if err := resources.InitASN(); err != nil {
 		log.Errorln("can't initial ASN: %s", err)
 		return nil, err
 	}
@@ -69,6 +73,7 @@ func NewIPASN(asn string, adapter string, isSrc, noResolveIP bool) (*ASN, error)
 		adapter:     adapter,
 		noResolveIP: noResolveIP,
 		isSourceIP:  isSrc,
+		geodata:     resources,
 	}, nil
 }
 

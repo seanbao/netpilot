@@ -709,7 +709,7 @@ class AndroidPhysicalUnderlayCoordinatorTest {
             return dnsFailure?.let(Result.Companion::failure) ?: Result.success(Unit)
         }
 
-        override fun clearAppliedRoute(): Result<Unit> {
+        override fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch): Result<Unit> {
             beforeClear?.invoke()
             synchronized(this) {
                 events += "clear"

@@ -13,11 +13,74 @@ import app.netpilot.contract.v1.StartTunnelResponse
 import app.netpilot.contract.v1.StateVersion
 import app.netpilot.contract.v1.TunnelLifecycleState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQuickSettingsTileControlTest {
+    @Test
+    fun `framework bootstrap never uses a new Core selection or rebases its Host baseline`() {
+        val old = offSnapshot(hostGeneration = 7, stopped = cursor(3))
+        val newer = offSnapshot(hostGeneration = 8, stopped = cursor(3))
+        val exact = requireNotNull(old.startBaseline)
+        val version = AndroidCoreStateVersion.fromProto(coreVersion(), "fixture")
+        val original = AndroidSavedCoreProfile("profile-a", "sha256:${"b".repeat(64)}", version)
+        val requests = mutableListOf<RequestEnvelope>()
+        var selected = original
+        var reselectDuringCompile = false
+        var readCount = 0
+        val bootstrap = AndroidFrameworkAlwaysOnStart(
+            ownerFree = { true },
+            activeProfile = { selected.also { readCount++ } },
+            prepare = {
+                if (reselectDuringCompile) selected = original.copy(id = "profile-b")
+                alwaysOnArtifact(original)
+            },
+            starter = startCoordinator(listOf(newer), requests),
+        )
+
+        assertEquals(null, bootstrap.stage(exact) { false })
+        assertEquals(0, readCount)
+        assertEquals(null, bootstrap.stage(exact) { true })
+        reselectDuringCompile = true
+        assertEquals(null, bootstrap.stage(exact) { true })
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `framework bootstrap submits one validated saved profile with its real policy`() {
+        val stopped = offSnapshot(hostGeneration = 7, stopped = cursor(3))
+        val original = AndroidSavedCoreProfile("profile-a", "sha256:${"b".repeat(64)}",
+            AndroidCoreStateVersion.fromProto(coreVersion(), "fixture"))
+        val requests = mutableListOf<RequestEnvelope>()
+        val prepared = alwaysOnArtifact(original)
+        val bootstrap = AndroidFrameworkAlwaysOnStart(
+            ownerFree = { true },
+            activeProfile = { original },
+            prepare = { prepared },
+            starter = startCoordinator(listOf(stopped), requests),
+        )
+
+        assertTrue(bootstrap.stage(requireNotNull(stopped.startBaseline)) { true } != null)
+        val submitted = requests.single().execute.startTunnel
+        assertEquals(original.id, submitted.profileId)
+        assertEquals(7L, submitted.expectedHostStateVersion.generation)
+        assertEquals(prepared.routingPolicySHA256, submitted.expectedRoutingPolicySha256)
+        assertFalse(submitted.smartRouting)
+    }
+
+    private fun alwaysOnArtifact(profile: AndroidSavedCoreProfile) = AndroidPreparedTunnelArtifact(
+        profileID = profile.id,
+        sourceStateVersion = profile.stateVersion,
+        config = "rules: [MATCH,DIRECT]",
+        configHash = "a".repeat(64),
+        effectiveSmartRouting = false,
+        routingPolicySHA256 = "sha256:${"c".repeat(64)}",
+        profileContentSHA256 = profile.contentSHA256,
+        configurationRevision = "sha256:${"d".repeat(64)}",
+    )
+
     @Test
     fun `tile projector covers stable transition and failure states`() {
         val projector = AndroidQuickSettingsTileStateProjector
@@ -164,12 +227,13 @@ class AndroidQuickSettingsTileControlTest {
     fun `Start from stopped successor stages one exact typed Host command`() {
         val requests = mutableListOf<RequestEnvelope>()
         val stopped = cursor(4)
+        val snapshot = offSnapshot(3, stopped)
         val coordinator = startCoordinator(
-            snapshots = listOf(offSnapshot(3, stopped)),
+            snapshots = listOf(snapshot),
             requests = requests,
         )
 
-        val result = coordinator.start()
+        val result = coordinator.start(checkNotNull(snapshot.startBaseline))
 
         assertTrue(result is AndroidQuickSettingsTileStartResult.Accepted)
         val request = requests.single()
@@ -192,10 +256,11 @@ class AndroidQuickSettingsTileControlTest {
     @Test
     fun `Start with no previous session uses an exact absent expectation`() {
         val requests = mutableListOf<RequestEnvelope>()
+        val snapshot = offSnapshot(1, null)
         val result = startCoordinator(
-            snapshots = listOf(offSnapshot(1, null)),
+            snapshots = listOf(snapshot),
             requests = requests,
-        ).start()
+        ).start(checkNotNull(snapshot.startBaseline))
 
         assertTrue(result is AndroidQuickSettingsTileStartResult.Accepted)
         assertTrue(requests.single().execute.startTunnel.expectedTunnel.absent)
@@ -205,8 +270,9 @@ class AndroidQuickSettingsTileControlTest {
     fun `Host admission race refreshes baseline without reusing mutation identity`() {
         val requests = mutableListOf<RequestEnvelope>()
         var calls = 0
+        val snapshot = offSnapshot(7, cursor(1))
         val coordinator = startCoordinator(
-            snapshots = listOf(offSnapshot(7, cursor(1)), offSnapshot(8, cursor(2))),
+            snapshots = listOf(snapshot, offSnapshot(8, cursor(1))),
             requests = requests,
             execute = {
                 calls += 1
@@ -215,7 +281,9 @@ class AndroidQuickSettingsTileControlTest {
             },
         )
 
-        assertTrue(coordinator.start() is AndroidQuickSettingsTileStartResult.Accepted)
+        assertTrue(
+            coordinator.start(checkNotNull(snapshot.startBaseline)) is AndroidQuickSettingsTileStartResult.Accepted,
+        )
         assertEquals(
             listOf(7L, 8L),
             requests.map { request -> request.execute.startTunnel.expectedHostStateVersion.generation },
@@ -226,13 +294,14 @@ class AndroidQuickSettingsTileControlTest {
     @Test
     fun `durable wake replay keeps the same Start mutation identity`() {
         val requests = mutableListOf<RequestEnvelope>()
+        val snapshot = offSnapshot(7, null)
         val coordinator = startCoordinator(
-            snapshots = listOf(offSnapshot(7, null)),
+            snapshots = listOf(snapshot),
             requests = requests,
             execute = { throw unavailable() },
         )
 
-        val result = coordinator.start()
+        val result = coordinator.start(checkNotNull(snapshot.startBaseline))
 
         assertTrue(result is AndroidQuickSettingsTileStartResult.Accepted)
         assertEquals(2, requests.size)
@@ -242,8 +311,9 @@ class AndroidQuickSettingsTileControlTest {
     @Test
     fun `missing active Profile never submits a Host Start`() {
         val requests = mutableListOf<RequestEnvelope>()
+        val snapshot = offSnapshot(1, null)
         val coordinator = AndroidQuickSettingsTileStartCoordinator(
-            snapshots = AndroidQuickSettingsTileActionSnapshotSource { offSnapshot(1, null) },
+            snapshots = AndroidQuickSettingsTileActionSnapshotSource { snapshot },
             activeProfile = AndroidQuickSettingsActiveProfileSource { null },
             mutations = AndroidControlV1PlatformHostMutationOperations { request ->
                 requests += request
@@ -254,7 +324,10 @@ class AndroidQuickSettingsTileControlTest {
             retryWait = {},
         )
 
-        assertEquals(AndroidQuickSettingsTileStartResult.NoActiveProfile, coordinator.start())
+        assertEquals(
+            AndroidQuickSettingsTileStartResult.NoActiveProfile,
+            coordinator.start(checkNotNull(snapshot.startBaseline)),
+        )
         assertTrue(requests.isEmpty())
     }
 
@@ -270,7 +343,7 @@ class AndroidQuickSettingsTileControlTest {
             },
         )
 
-        val result = coordinator.toggle()
+        val result = coordinator.toggle(onSnapshot(target))
 
         assertEquals(listOf(target), stopped)
         assertEquals(
@@ -298,7 +371,7 @@ class AndroidQuickSettingsTileControlTest {
             AndroidQuickSettingsTileToggleResult.OpenApp(
                 AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired,
             ),
-            coordinator.toggle(),
+            coordinator.toggle(offSnapshot(1, null)),
         )
         assertEquals(0, starts)
     }
@@ -319,7 +392,7 @@ class AndroidQuickSettingsTileControlTest {
             AndroidQuickSettingsTileToggleResult.OpenApp(
                 AndroidQuickSettingsTileOpenAppReason.NotificationPermissionRequired,
             ),
-            coordinator.toggle(),
+            coordinator.toggle(offSnapshot(1, null)),
         )
         assertEquals(0, starts)
     }
@@ -335,7 +408,7 @@ class AndroidQuickSettingsTileControlTest {
             AndroidQuickSettingsTileToggleResult.OpenApp(
                 AndroidQuickSettingsTileOpenAppReason.NoActiveProfile,
             ),
-            coordinator.toggle(),
+            coordinator.toggle(offSnapshot(1, null)),
         )
     }
 
@@ -356,7 +429,7 @@ class AndroidQuickSettingsTileControlTest {
                 AndroidQuickSettingsTileOpenAppReason.ActionFailed,
                 failure,
             ),
-            coordinator.toggle(),
+            coordinator.toggle(offSnapshot(1, null)),
         )
         assertEquals(1, starts)
     }
@@ -384,7 +457,7 @@ class AndroidQuickSettingsTileControlTest {
             AndroidQuickSettingsTileToggleResult.NoChange(
                 AndroidQuickSettingsTilePhase.Starting,
             ),
-            coordinator.toggle(),
+            coordinator.toggle(snapshot),
         )
         assertEquals(0, starts)
         assertEquals(0, stops)
@@ -409,8 +482,56 @@ class AndroidQuickSettingsTileControlTest {
             },
         )
 
-        assertTrue(coordinator.toggle() is AndroidQuickSettingsTileToggleResult.Accepted)
+        assertTrue(coordinator.toggle(baseline) is AndroidQuickSettingsTileToggleResult.Accepted)
         assertTrue(recovered)
+    }
+
+    @Test
+    fun `stale tile tap cannot reverse the visible direction or stop a replacement session`() {
+        val oldOn = onSnapshot(stopTarget(4))
+        val newOn = onSnapshot(stopTarget(5))
+        val oldOff = offSnapshot(4, cursor(4))
+        val newOff = offSnapshot(5, cursor(5))
+        for ((shown, current) in listOf(
+            oldOn to newOff,
+            oldOff to newOn,
+            oldOn to newOn,
+            oldOff to newOff,
+        )) {
+            var starts = 0
+            var stops = 0
+            val coordinator = toggleCoordinator(
+                snapshot = current,
+                start = {
+                    starts += 1
+                    AndroidQuickSettingsTileStartResult.Accepted("unexpected-start", false)
+                },
+                stop = {
+                    stops += 1
+                    AndroidVpnNotificationStopResult.Staged("unexpected-stop")
+                },
+            )
+            assertEquals(
+                AndroidQuickSettingsTileToggleResult.NoChange(current.phase),
+                coordinator.toggle(shown),
+            )
+            assertEquals(0, starts)
+            assertEquals(0, stops)
+        }
+    }
+
+    @Test
+    fun `Start retry stops when the visible stopped owner was replaced`() {
+        val shown = offSnapshot(7, cursor(1))
+        val requests = mutableListOf<RequestEnvelope>()
+        val coordinator = startCoordinator(
+            snapshots = listOf(shown, offSnapshot(8, cursor(2))),
+            requests = requests,
+            execute = { throw hostRace() },
+        )
+        val result = coordinator.start(checkNotNull(shown.startBaseline))
+        assertEquals(1, requests.size)
+        assertEquals(AndroidQuickSettingsTileStartResult.NotStartable(AndroidQuickSettingsTilePhase.Off), result)
     }
 
     private fun startCoordinator(
@@ -454,7 +575,7 @@ class AndroidQuickSettingsTileControlTest {
         recoverAuthority = {},
         snapshots = AndroidQuickSettingsTileActionSnapshotSource { snapshot },
         readiness = AndroidQuickSettingsTileStartReadinessSource { readiness },
-        startAction = start,
+        startAction = { start() },
         stopAction = AndroidQuickSettingsTileStopAction(stop),
     )
 

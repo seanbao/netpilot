@@ -390,7 +390,7 @@ internal class AndroidActivityRequestBroker(
 
     fun onRequestPermissionsResult(
         callbackFence: AndroidActivityCallbackFence,
-        granted: Boolean,
+        granted: Boolean?,
         permanentlyDenied: Boolean = false,
     ): AndroidActivityRequestCallbackResult {
         val now = now()
@@ -404,8 +404,9 @@ internal class AndroidActivityRequestBroker(
             ) {
                 is CallbackMatch.Rejected -> callbackRejected(matched.reason)
                 is CallbackMatch.Record -> {
-                    terminalizeOutcomeLocked(
-                        matched.record,
+                    val outcome = if (granted == null) {
+                        AndroidActivityRequestTerminalOutcome.Cancelled("permission_request_interrupted")
+                    } else {
                         AndroidActivityRequestTerminalOutcome.NotificationPermission(
                             AndroidNotificationPermissionActivityResult(
                                 granted = granted,
@@ -413,9 +414,9 @@ internal class AndroidActivityRequestBroker(
                                 requested = true,
                                 permanentlyDenied = permanentlyDenied,
                             ),
-                        ),
-                        now,
-                    )
+                        )
+                    }
+                    terminalizeOutcomeLocked(matched.record, outcome, now)
                     AndroidActivityRequestCallbackResult.Applied(
                         matched.record.receipt(replayed = false),
                     )
@@ -1199,8 +1200,8 @@ internal class AndroidActivityRequestBroker(
     private fun kindTtlLimitMs(kind: AndroidActivityRequestKind): Long = when (kind) {
         AndroidActivityRequestKind.NotificationPermission,
         AndroidActivityRequestKind.PlatformSettings,
-        AndroidActivityRequestKind.DiagnosticsExport,
         -> INTERACTIVE_REQUEST_TTL_MS
+        AndroidActivityRequestKind.DiagnosticsExport -> AndroidActivityRequestLimits.DIAGNOSTICS_EXPORT_TTL_MS
         AndroidActivityRequestKind.ProfileFilePicker -> FILE_PICKER_REQUEST_TTL_MS
     }
 

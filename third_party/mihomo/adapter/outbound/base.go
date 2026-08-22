@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/metacubex/mihomo/common/dnspublication"
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/dialer"
@@ -86,6 +87,19 @@ func (b *Base) Id() string {
 // Type implements C.ProxyAdapter
 func (b *Base) Type() C.AdapterType {
 	return b.tp
+}
+
+// RouteNativeBaseInspection only copies immutable constructor scalars. It does
+// not consult resolver/global state, a dialer, or an adapter's virtual methods.
+func (b *Base) RouteNativeBaseInspection() (BaseOption, bool) {
+	if b == nil {
+		return BaseOption{}, false
+	}
+	return BaseOption{
+		Name: b.name, Addr: b.addr, Type: b.tp, ProviderName: b.pdName,
+		UDP: b.udp, XUDP: b.xudp, TFO: b.tfo, MPTCP: b.mpTcp,
+		Interface: b.iface, RoutingMark: b.rmark, Prefer: b.prefer,
+	}, true
 }
 
 func (b *Base) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
@@ -357,6 +371,13 @@ type autoCloseProxyAdapter struct {
 	ProxyAdapter
 	closeOnce sync.Once
 	closeErr  error
+}
+
+func (p *autoCloseProxyAdapter) DNSPublicationParticipant() *dnspublication.Participant {
+	if adapter, ok := p.ProxyAdapter.(dnspublication.Adapter); ok {
+		return adapter.DNSPublicationParticipant()
+	}
+	return nil
 }
 
 func (p *autoCloseProxyAdapter) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {

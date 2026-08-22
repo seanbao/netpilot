@@ -10,6 +10,7 @@ enum AdaptiveRoutingConclusion {
   usingAvailablePath,
   noEligiblePath,
   retainedPlan,
+  ruleRouting,
 }
 
 String adaptiveRoutingConclusionTitle(
@@ -27,6 +28,8 @@ String adaptiveRoutingConclusionTitle(
       AdaptiveRoutingConclusion.noEligiblePath =>
         t.adaptiveRoutingNoEligiblePath,
       AdaptiveRoutingConclusion.retainedPlan => t.adaptiveRoutingRetainedPlan,
+      AdaptiveRoutingConclusion.ruleRouting =>
+        t.isZh ? '按规则择路' : 'Routing by rule',
     };
 
 String adaptiveRoutingConclusionBody(
@@ -36,8 +39,12 @@ String adaptiveRoutingConclusionBody(
     switch (conclusion) {
       AdaptiveRoutingConclusion.disabled => t.adaptiveRoutingDisabledBody,
       AdaptiveRoutingConclusion.unavailable => t.adaptiveRoutingUnavailableBody,
-      AdaptiveRoutingConclusion.inactive => t.adaptiveRoutingInactiveBody,
-      AdaptiveRoutingConclusion.learning => t.adaptiveRoutingLearningBody,
+      AdaptiveRoutingConclusion.inactive => t.isZh
+          ? '连接后默认按原配置规则执行；自动调整仅限已明确授权的范围，拒绝和固定路径仍受保护。'
+          : 'After connecting, original profile rules control routing by default. Automatic adaptation is limited to explicitly authorized scopes; rejection and fixed paths remain protected.',
+      AdaptiveRoutingConclusion.learning => t.isZh
+          ? '当前证据不足以比较路径；未获明确授权的流量仍按原配置规则执行，仅在已授权范围内更新后续连接的判断。'
+          : 'There is not enough evidence to compare paths. Traffic without explicit authorization still follows the original profile rules; only authorized scopes may update decisions for subsequent connections.',
       AdaptiveRoutingConclusion.optimized => t.adaptiveRoutingOptimizedBody,
       AdaptiveRoutingConclusion.usingAvailablePath =>
         t.adaptiveRoutingUsingAvailablePathBody,
@@ -45,6 +52,9 @@ String adaptiveRoutingConclusionBody(
         t.adaptiveRoutingNoEligiblePathBody,
       AdaptiveRoutingConclusion.retainedPlan =>
         t.adaptiveRoutingRetainedPlanBody,
+      AdaptiveRoutingConclusion.ruleRouting => t.isZh
+          ? '默认按原配置规则执行；自动调整仅限已明确授权的范围。'
+          : 'Original profile rules control routing by default; automatic adaptation is limited to explicitly authorized scopes.',
     };
 
 final class AdaptiveRoutingPresentation {
@@ -83,6 +93,30 @@ AdaptiveRoutingRouteSummary? adaptiveRoutingRouteSummary(
   AdaptiveRoutingPresentation presentation,
 ) {
   final plan = presentation.routePlan;
+  if (presentation.desiredMatchesInstalled &&
+      plan?.installed == true &&
+      plan!.defaultEntryAbsent) {
+    // An absent global entry proves neither scoped authorization nor a
+    // target-specific change. Keep separately correlated actual outlet facts.
+    final outcome =
+        presentation.conclusion == AdaptiveRoutingConclusion.ruleRouting ||
+                presentation.conclusion ==
+                    AdaptiveRoutingConclusion.usingAvailablePath
+            ? presentation.lastOutcome
+            : null;
+    return AdaptiveRoutingRouteSummary(
+      routeLine: t.isZh
+          ? '默认出口由原配置规则决定'
+          : 'Original profile rules determine the default route',
+      reasonLine: outcome != null
+          ? (t.isZh
+              ? '最近一次新连接实际出口：${_ordinaryAdapterLabel(t, outcome.winnerAdapter)}'
+              : 'Latest new connection actually used ${_ordinaryAdapterLabel(t, outcome.winnerAdapter)}')
+          : (t.isZh
+              ? '自动调整仅限已明确授权的范围；拒绝和固定路径限制仍有效'
+              : 'Automatic adaptation is limited to explicitly authorized scopes; rejection and fixed-path restrictions remain enforced'),
+    );
+  }
   if (!presentation.desiredMatchesInstalled ||
       plan?.installed != true ||
       plan?.primary == null) {
@@ -133,6 +167,9 @@ String _ordinaryRouteReason(
       AdaptiveRoutePlanReasonView.preferenceTieBreak => t.routeReasonPreference,
       AdaptiveRoutePlanReasonView.previousPlanHysteresis =>
         t.routeReasonStablePrevious,
+      AdaptiveRoutePlanReasonView.targetTransferPreferred => t.isZh
+          ? '根据持续传输表现，为后续连接选择路径'
+          : 'Selected a path for subsequent connections using transfer observations',
     };
 
 AdaptiveRoutingPresentation adaptiveRoutingPresentation({
@@ -225,6 +262,18 @@ AdaptiveRoutingPresentation adaptiveRoutingPresentation({
   final usedFallback = currentOutcome != null &&
       (currentOutcome.failedCandidateCount > 0 ||
           currentOutcome.winnerAdapter != currentOutcome.recommendedAdapter);
+  if (routePlan.defaultEntryAbsent) {
+    return AdaptiveRoutingPresentation(
+      conclusion: usedFallback
+          ? AdaptiveRoutingConclusion.usingAvailablePath
+          : AdaptiveRoutingConclusion.ruleRouting,
+      policy: policy,
+      migration: migration,
+      routePlan: routePlan,
+      lastOutcome: currentOutcome,
+      desiredMatchesInstalled: true,
+    );
+  }
   return AdaptiveRoutingPresentation(
     conclusion: usedFallback
         ? AdaptiveRoutingConclusion.usingAvailablePath

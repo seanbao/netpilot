@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart';
@@ -9,8 +11,9 @@ void main() {
   test(
     'Dart bindings preserve fingerprint, optional, enum, and oneof semantics',
     () {
-      const expectedFingerprint =
-          'sha256:7b8e3edda83a4b735ff0242dea49198dd0ce33102a007871a8bb845849825c4f';
+      final descriptor =
+          File('../../contracts/netpilot/v1/schema.pb').readAsBytesSync();
+      final expectedFingerprint = 'sha256:${sha256.convert(descriptor)}';
       expect(netPilotSchemaFingerprint, expectedFingerprint);
       expect(netPilotProtocolVersion, 1);
       final save = SaveProfileRequest(

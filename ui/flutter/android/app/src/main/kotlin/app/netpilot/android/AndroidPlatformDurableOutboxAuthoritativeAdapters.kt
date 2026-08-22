@@ -544,10 +544,7 @@ internal class AndroidPlatformPolicyOutboxAuthoritativeResolver(
                 projectRuntimeLost(request, candidate)
             }
             AndroidHostCommandEffectProofOutcome.FailedTerminal -> {
-                if (
-                    request.effect.kind != AndroidHostCommandEffectKind.StartNativeTunnel ||
-                    request.effect.commandRef.operation != AndroidHostCommandOperation.StartTunnel
-                ) {
+                if (!request.proof.confirmsInterruptedStart()) {
                     fail("superseded-process terminal failure belongs to a non-user Start")
                 }
                 resolveNativeStart(request)
@@ -955,11 +952,7 @@ internal class AndroidPlatformPolicyOutboxAuthoritativeResolver(
             }
         }
         if (request.reason == AndroidPlatformOutboxObservationReason.SupersededProcessClaim) {
-            return if (
-                request.proof.outcome == AndroidHostCommandEffectProofOutcome.FailedTerminal &&
-                effect.kind == AndroidHostCommandEffectKind.StartNativeTunnel &&
-                effect.commandRef.operation == AndroidHostCommandOperation.StartTunnel
-            ) {
+            return if (request.proof.confirmsInterruptedStart()) {
                 listOf(desired())
             } else {
                 emptyList()

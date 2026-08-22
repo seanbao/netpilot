@@ -16,6 +16,25 @@ import (
 )
 
 func (h *ListenerHandler) PrepareConnection(network string, source M.Socksaddr, destination M.Socksaddr, routeContext tun.DirectRouteContext, timeout time.Duration) (tun.DirectRouteDestination, error) {
+	if h.startupGate != nil {
+		ctx := context.Background()
+		cancel := func() {}
+		started := time.Now()
+		if timeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+		}
+		err := h.startupGate.Wait(ctx)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if timeout > 0 {
+			timeout -= time.Since(started) // Startup waiting never resets the original budget.
+			if timeout <= 0 {
+				return nil, context.DeadlineExceeded
+			}
+		}
+	}
 	switch network {
 	case N.NetworkICMP: // our fork only send those type to PrepareConnection now
 		if h.DisableICMPForwarding || h.skipPingForwardingByAddr(destination.Addr) { // skip if ICMP handling is disabled or other condition

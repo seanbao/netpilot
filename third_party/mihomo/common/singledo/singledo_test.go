@@ -1,6 +1,7 @@
 package singledo
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +10,40 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestTryDoContextSharesOrdinaryCacheAndDeclinesInFlight(t *testing.T) {
+	s := NewSingle[int](time.Second)
+	entered, release := make(chan struct{}), make(chan struct{})
+	completed := make(chan int, 1)
+	go func() {
+		v, _, _ := s.Do(func() (int, error) { close(entered); <-release; return 41, nil })
+		completed <- v
+	}()
+	<-entered
+	called := false
+	if _, _, _, known := s.TryDoContext(context.Background(), func() (int, error) { called = true; return 99, nil }); known || called {
+		close(release)
+		t.Fatal("bounded read entered or waited on ordinary in-flight call")
+	}
+	close(release)
+	if <-completed != 41 {
+		t.Fatal("ordinary result changed")
+	}
+	v, err, shared, known := s.TryDoContext(context.Background(), func() (int, error) { called = true; return 99, nil })
+	if err != nil || !shared || !known || v != 41 || called {
+		t.Fatal("bounded lane replaced ordinary cached result")
+	}
+	s.mux.Lock()
+	if _, _, _, known := s.TryDoContext(context.Background(), func() (int, error) { called = true; return 99, nil }); known || called {
+		t.Fatal("contended cache guessed a selection")
+	}
+	s.mux.Unlock()
+	s.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, _, _, known := s.TryDoContext(ctx, func() (int, error) { cancel(); return 99, nil }); known || s.result != nil {
+		t.Fatal("cancelled CPU callback published a cache result")
+	}
+}
 
 func TestBasic(t *testing.T) {
 	t.Parallel()

@@ -15,6 +15,55 @@ import org.junit.Test
 
 class AndroidPlatformVpnServiceResourceControllerTest {
     @Test
+    fun `resource start allocates source context before engine and forwards same epoch to monitor`() {
+        val command = startCommand()
+        val material = AndroidPlatformTunnelSessionMaterialization(OWNER_A.sessionCursor, OWNER_A.artifact, CONFIG_A, command.profileID, command.clashPort)
+        val source = requireNotNull(AndroidAppliedArtifactSourceReceipt.fromCompilation(AndroidCoreExecutableArtifactSnapshot(
+            command.profileID, OWNER_A.artifact.sourceStateVersion, OWNER_A.artifact.sha256, OWNER_A.artifact.smartRouting,
+            "sha256:" + "a".repeat(64), "sha256:" + "b".repeat(64)), material))
+        val fixture = Fixture(sourceAwareStart = true)
+        fixture.controller.start(command.copy(appliedSourceReceipt = source), CONFIG_A)
+        val context = requireNotNull(fixture.startedContext)
+        val monitor = fixture.monitorRequests.single()
+        assertTrue(AndroidPrestackObservationContext.validEpoch(context.ownerEpoch))
+        assertTrue(context.source === source)
+        assertEquals(context.ownerEpoch, monitor.observationOwnerEpoch)
+        assertTrue(monitor.appliedSourceReceipt === source)
+        assertTrue(monitor.valid)
+        assertTrue(fixture.events.indexOf("source-aware-start") < fixture.events.indexOf("monitor:start:${REF.generation}"))
+        assertEquals(OWNER_A, fixture.controller.snapshot().requireCompleteOwner())
+    }
+    @Test
+    fun `application selection change establishes a new tunnel only after exact old release`() {
+        val fixture = Fixture(restartForApplicationSelection = true)
+        fixture.controller.start(startCommand(), CONFIG_A)
+        fixture.events.clear()
+        fixture.controller.reload(reloadCommand(), CONFIG_B)
+        assertEquals(OWNER_B, fixture.controller.snapshot().requireCompleteOwner())
+        assertEquals(listOf(
+            "monitor:stop", "command:stop", "tun:close", "command:start:$CONFIG_B",
+            "tun:claim:${REF.generation}", "monitor:start:${REF.generation}",
+        ), fixture.events)
+        fixture.events.clear()
+        fixture.controller.rollback(rollbackCommand(), CONFIG_A)
+        assertEquals(OWNER_A, fixture.controller.snapshot().requireCompleteOwner())
+        assertTrue(fixture.events.contains("command:start:$CONFIG_A"))
+        assertFalse(fixture.events.any { it.startsWith("command:reload:") })
+    }
+
+    @Test
+    fun `failed old tunnel release cannot start a wider application selection`() {
+        val fixture = Fixture(restartForApplicationSelection = true, tunCloseSucceeds = false)
+        fixture.controller.start(startCommand(), CONFIG_A)
+        fixture.events.clear()
+        assertThrows(IllegalStateException::class.java) {
+            fixture.controller.reload(reloadCommand(), CONFIG_B)
+        }
+        assertFalse(fixture.events.contains("command:start:$CONFIG_B"))
+        assertFalse(fixture.events.any { it.startsWith("command:reload:") })
+    }
+
+    @Test
     fun `owner proof rejects empty resources that retain a pending tun generation`() {
         val evidence = AndroidPlatformVpnServiceResourceEvidence(
             resourceRevision = 0L,
@@ -728,8 +777,12 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         private val abandonFails: Boolean = false,
         private val abandonLeavesResources: Boolean = false,
         private val reloadFails: Boolean = false,
+        private val restartForApplicationSelection: Boolean = false,
+        private val sourceAwareStart: Boolean = false,
     ) {
         val events = mutableListOf<String>()
+        var startedContext: AndroidPrestackObservationContext? = null
+        val monitorRequests = mutableListOf<AndroidRuntimeMonitorRequest>()
         var abandons = 0
         private val handle = object : AndroidEngineRuntimeHandle {
             override fun start(config: String) = Unit
@@ -769,6 +822,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         var duringTunOperation: (() -> Unit)? = null
 
         val controller = AndroidPlatformVpnServiceResourceController(
+            requiresTunRestart = { restartForApplicationSelection },
             startCommandServer = { config ->
                 events += "command:start:$config"
                 currentHandle = handle
@@ -780,6 +834,16 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                     tunGeneration = 1L,
                     lastTunGeneration = 1L,
                 )
+                handle
+            },
+            startCommandServerWithObservation = if (!sourceAwareStart) null else { config, context ->
+                events += "source-aware-start"
+                startedContext = requireNotNull(context)
+                events += "command:start:$config"
+                currentHandle = handle
+                network = true
+                tun = AndroidVpnTunResourceSnapshot(open = true, owner = checkNotNull(operationRef), selfExcluded = false,
+                    tunGeneration = 1L, lastTunGeneration = 1L)
                 handle
             },
             reloadCommandServer = { config ->
@@ -797,6 +861,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                 owned && commandStopSucceeds
             },
             startRuntimeMonitor = { request ->
+                monitorRequests += request
                 events += "monitor:start:${request.sessionRef?.generation}"
                 monitorStartCalls += 1
                 if (

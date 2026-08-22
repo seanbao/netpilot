@@ -2,37 +2,68 @@ import 'package:flutter/material.dart';
 
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/connection_controls.dart';
 
 const appSettingsSemanticsIdentifier = 'netpilot.settings';
 const appSettingsCloseSemanticsIdentifier = 'netpilot.settings.close';
 const appSettingsQuickSettingsSemanticsIdentifier =
     'netpilot.settings.quick_settings';
 const appSettingsPrivacySemanticsIdentifier = 'netpilot.settings.privacy';
+const appSettingsOpenDiagnosticsSemanticsIdentifier =
+    'netpilot.settings.diagnostics.open';
 const appSettingsVersionSemanticsIdentifier = 'netpilot.settings.version';
 const appSettingsLicensesSemanticsIdentifier = 'netpilot.settings.licenses';
+
+enum _SettingsSheetAction { acknowledgeQuickSettings, openDiagnostics }
 
 Future<void> showNetPilotSettingsSheet(
   BuildContext context, {
   HostApplicationDiagnosticsView? appDiagnostics,
-}) {
-  return showModalBottomSheet<void>(
+  bool openQuickSettingsGuide = false,
+  Future<void> Function()? onQuickSettingsAcknowledged,
+  VoidCallback? onOpenDiagnostics,
+}) async {
+  final controls = ConnectionControlsScope.maybeOf(context);
+  final action = await showModalBottomSheet<_SettingsSheetAction>(
     context: context,
     barrierLabel: context.t.closeSettings,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (sheetContext) => AppSettingsSheet(
-      appDiagnostics: appDiagnostics,
+    builder: (sheetContext) => connectionAwareBottomSheet(
+      sheetContext,
+      controlsBuilder: controls,
+      child: AppSettingsSheet(
+        appDiagnostics: appDiagnostics,
+        openQuickSettingsGuide: openQuickSettingsGuide,
+        onOpenDiagnostics: onOpenDiagnostics == null
+            ? null
+            : () => Navigator.of(sheetContext)
+                .pop(_SettingsSheetAction.openDiagnostics),
+      ),
     ),
   );
+  if (!context.mounted) return;
+  switch (action) {
+    case _SettingsSheetAction.acknowledgeQuickSettings:
+      await onQuickSettingsAcknowledged?.call();
+    case _SettingsSheetAction.openDiagnostics:
+      onOpenDiagnostics?.call();
+    case null:
+      break;
+  }
 }
 
 class AppSettingsSheet extends StatelessWidget {
   const AppSettingsSheet({
     super.key,
     this.appDiagnostics,
+    this.openQuickSettingsGuide = false,
+    this.onOpenDiagnostics,
   });
 
   final HostApplicationDiagnosticsView? appDiagnostics;
+  final bool openQuickSettingsGuide;
+  final VoidCallback? onOpenDiagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -83,11 +114,22 @@ class AppSettingsSheet extends StatelessWidget {
                             icon: Icons.dashboard_customize_outlined,
                             title: t.quickSettings,
                             summary: t.quickSettingsSummary,
+                            initiallyExpanded: openQuickSettingsGuide,
                             paragraphs: [
                               t.quickSettingsSettingsBenefit,
                               t.quickSettingsSettingsSteps,
                               t.quickSettingsSettingsBoundary,
                             ],
+                            action: openQuickSettingsGuide
+                                ? FilledButton(
+                                    key: const Key(
+                                        'quick-settings-guide-acknowledge'),
+                                    onPressed: () => Navigator.of(context).pop(
+                                        _SettingsSheetAction
+                                            .acknowledgeQuickSettings),
+                                    child: Text(t.quickSettingsAcknowledge),
+                                  )
+                                : null,
                           ),
                         ),
                         const Divider(),
@@ -111,6 +153,17 @@ class AppSettingsSheet extends StatelessWidget {
                           title: t.diagnosticsData,
                           summary: t.diagnosticsDataSummary,
                           paragraphs: [t.diagnosticsDataSettingsBody],
+                          action: onOpenDiagnostics == null
+                              ? null
+                              : Semantics(
+                                  identifier:
+                                      appSettingsOpenDiagnosticsSemanticsIdentifier,
+                                  child: TextButton.icon(
+                                    onPressed: onOpenDiagnostics,
+                                    icon: const Icon(Icons.arrow_forward),
+                                    label: Text(t.openConnectionDiagnostics),
+                                  ),
+                                ),
                         ),
                         const Divider(),
                         Semantics(
@@ -121,12 +174,7 @@ class AppSettingsSheet extends StatelessWidget {
                             title: Text(t.openSourceLicenses),
                             subtitle: Text(t.openSourceLicensesBody),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => showLicensePage(
-                              context: context,
-                              applicationName: 'NetPilot Preview',
-                              applicationVersion: _versionValue(t),
-                              applicationLegalese: t.licenseNoWarranty,
-                            ),
+                            onTap: () => _showLicenses(context),
                           ),
                         ),
                         const Divider(),
@@ -156,6 +204,36 @@ class AppSettingsSheet extends StatelessWidget {
     );
   }
 
+  void _showLicenses(BuildContext context) {
+    final t = context.t;
+    final controls = ConnectionControlsScope.maybeOf(context);
+    final licenses = LicensePage(
+      applicationName: 'NetPilot Preview',
+      applicationVersion: _versionValue(t),
+      applicationLegalese: t.licenseNoWarranty,
+    );
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (context) => controls == null
+          ? licenses
+          : Scaffold(
+              body: SafeArea(
+                child: ConnectionPageBody(
+                  controlsBuilder: controls,
+                  localOperationInProgress: true,
+                  // LicensePage uses BlockSemantics in its nested navigator.
+                  // Keep that local to its content so the sibling session
+                  // control remains exposed to assistive technology.
+                  child: Semantics(
+                    container: true,
+                    explicitChildNodes: true,
+                    child: licenses,
+                  ),
+                ),
+              ),
+            ),
+    ));
+  }
+
   String _versionLabel(AppStrings t) {
     final value = _versionValue(t);
     if (value == null) return t.versionInformationUnavailable;
@@ -176,16 +254,21 @@ class _SettingsDisclosureTile extends StatelessWidget {
     required this.title,
     required this.summary,
     required this.paragraphs,
+    this.initiallyExpanded = false,
+    this.action,
   });
 
   final IconData icon;
   final String title;
   final String summary;
   final List<String> paragraphs;
+  final bool initiallyExpanded;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     return ExpansionTile(
+      initiallyExpanded: initiallyExpanded,
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(summary),
@@ -197,6 +280,10 @@ class _SettingsDisclosureTile extends StatelessWidget {
         for (var index = 0; index < paragraphs.length; index += 1) ...[
           Text(paragraphs[index]),
           if (index + 1 < paragraphs.length) const SizedBox(height: 10),
+        ],
+        if (action != null) ...[
+          const SizedBox(height: 12),
+          Align(alignment: AlignmentDirectional.centerEnd, child: action),
         ],
       ],
     );
@@ -217,6 +304,12 @@ class _LanguageSettingsTile extends StatelessWidget {
 
     final selector = SegmentedButton<AppLanguage>(
       showSelectedIcon: false,
+      style: const ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+        padding: WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+      ),
       segments: const [
         ButtonSegment(value: AppLanguage.zh, label: Text('中文')),
         ButtonSegment(value: AppLanguage.en, label: Text('English')),
@@ -225,43 +318,34 @@ class _LanguageSettingsTile extends StatelessWidget {
       onSelectionChanged: selectLanguage,
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final textScale = MediaQuery.textScalerOf(context).scale(1);
-        final stacked = constraints.maxWidth < 340 || textScale > 1.3;
-        if (!stacked) {
-          return ListTile(
-            leading: const Icon(Icons.language),
-            title: Text(t.languageSetting),
-            trailing: selector,
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.language),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      t.languageSetting,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 16,
+          runSpacing: 8,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.language,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+                const SizedBox(width: 16),
+                Flexible(
+                  child: Text(
+                    t.languageSetting,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: selector,
-              ),
-            ],
-          ),
-        );
-      },
+                ),
+              ],
+            ),
+            selector,
+          ],
+        ),
+      ),
     );
   }
 }

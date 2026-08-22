@@ -54,6 +54,72 @@ public interface QueryMutationResponseOrBuilder extends
       getCommittedProfileIdBytes();
 
   /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   * @return Whether the targetClear field is set.
+   */
+  boolean hasTargetClear();
+  /**
+   * <code>.netpilot.v1.RuntimeTargetClearResult target_clear = 3;</code>
+   * @return The targetClear.
+   */
+  app.netpilot.contract.v1.RuntimeTargetClearResult getTargetClear();
+
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   * @return Whether the temporaryTargetRoute field is set.
+   */
+  boolean hasTemporaryTargetRoute();
+  /**
+   * <code>.netpilot.v1.RuntimeTemporaryTargetRouteMutationResult temporary_target_route = 4;</code>
+   * @return The temporaryTargetRoute.
+   */
+  app.netpilot.contract.v1.RuntimeTemporaryTargetRouteMutationResult getTemporaryTargetRoute();
+
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   * @return Whether the persistentRepair field is set.
+   */
+  boolean hasPersistentRepair();
+  /**
+   * <code>.netpilot.v1.RuntimePersistentRepairMutationResult persistent_repair = 5;</code>
+   * @return The persistentRepair.
+   */
+  app.netpilot.contract.v1.RuntimePersistentRepairMutationResult getPersistentRepair();
+
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   * @return Whether the enhancementGrant field is set.
+   */
+  boolean hasEnhancementGrant();
+  /**
+   * <code>.netpilot.v1.EnhancementGrantMutationResult enhancement_grant = 6;</code>
+   * @return The enhancementGrant.
+   */
+  app.netpilot.contract.v1.EnhancementGrantMutationResult getEnhancementGrant();
+
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   * @return Whether the enhancementTargetCache field is set.
+   */
+  boolean hasEnhancementTargetCache();
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTargetCacheMutationResult enhancement_target_cache = 7;</code>
+   * @return The enhancementTargetCache.
+   */
+  app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResult getEnhancementTargetCache();
+
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   * @return Whether the targetTransferControl field is set.
+   */
+  boolean hasTargetTransferControl();
+  /**
+   * <code>.netpilot.v1.RuntimeTargetTransferControlMutationResult target_transfer_control = 8;</code>
+   * @return The targetTransferControl.
+   */
+  app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResult getTargetTransferControl();
+
+  /**
    * <code>.netpilot.v1.StructuredError terminal_error = 13;</code>
    * @return Whether the terminalError field is set.
    */

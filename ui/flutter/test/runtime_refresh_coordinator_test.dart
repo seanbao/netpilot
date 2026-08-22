@@ -147,6 +147,76 @@ void main() {
     expect(timers.single.isActive, isFalse);
     expect(refreshes, 0);
   });
+
+  test('background suspends UI polling and resume rejects old callbacks', () {
+    final timers = <_FakeTimer>[];
+    final coordinator = RuntimeRefreshCoordinator(
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    var refreshes = 0;
+    coordinator.startPeriodic(onRefresh: () => refreshes++);
+    timers.single.fire();
+    expect(refreshes, 1);
+
+    for (final state in ['inactive', 'hidden', 'paused', 'detached']) {
+      coordinator.handleLifecycle(state);
+      expect(coordinator.isPeriodicActive, isFalse);
+      expect(timers.single.isActive, isFalse);
+      timers.single.fireAlreadyQueued();
+    }
+    expect(refreshes, 1);
+
+    coordinator.handleLifecycle('resumed');
+    coordinator.handleLifecycle('resumed');
+    expect(timers, hasLength(2));
+    timers.first.fireAlreadyQueued();
+    expect(refreshes, 1);
+    timers.last.fire();
+    expect(refreshes, 2);
+
+    coordinator.dispose();
+    timers.last.fireAlreadyQueued();
+    coordinator.handleLifecycle('resumed');
+    coordinator.startPeriodic(onRefresh: () => refreshes++);
+    expect(coordinator.isPeriodicActive, isFalse);
+    expect(timers, hasLength(2));
+    expect(refreshes, 2);
+  });
+
+  test('start while background waits for resume without cancelling work', () {
+    final timers = <_FakeTimer>[];
+    final coordinator = RuntimeRefreshCoordinator(
+      periodicTimerFactory: (_, callback) {
+        final timer = _FakeTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+    coordinator.begin(
+      hasProfile: true,
+      force: true,
+      full: true,
+      lifecycleState: 'resumed',
+      tabIndex: 2,
+      tunnelState: TunnelLifecycleStateView.running,
+    );
+    coordinator.handleLifecycle('paused');
+    coordinator.startPeriodic(onRefresh: () {});
+    expect(timers, isEmpty);
+    expect(coordinator.inProgress, isTrue);
+    expect(coordinator.activeFull, isTrue);
+    expect(coordinator.shouldApplyResult(full: true), isTrue);
+
+    coordinator.finish(force: true);
+    coordinator.handleLifecycle('resumed');
+    expect(timers, hasLength(1));
+    expect(coordinator.inProgress, isFalse);
+    coordinator.dispose();
+  });
 }
 
 class _FakeTimer implements Timer {
@@ -161,6 +231,8 @@ class _FakeTimer implements Timer {
     }
     _callback();
   }
+
+  void fireAlreadyQueued() => _callback();
 
   @override
   void cancel() {

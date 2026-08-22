@@ -252,6 +252,42 @@ class AndroidPhysicalNetworkSourceTest {
         assertSame(stopped, reducer.snapshot())
     }
 
+    @Test
+    fun stableProofRequiresCompleteFreshCurrentUnderlayAndNeverAProcessCounter() {
+        val reducer = reducer()
+        reducer.onAvailable("wifi", 101)
+        reducer.onCapabilitiesChanged(101, usable())
+        val proof = "sha256:" + "a".repeat(64)
+        val ready = reducer.onLinkPropertiesChanged(
+            101, link(listOf("192.0.2.53")).copy(stableUnderlaySHA256 = proof),
+        ) as AndroidPhysicalNetworkReady
+        assertTrue(ready.stableUnderlaySHA256.startsWith("sha256:"))
+        assertFalse(ready.stableUnderlaySHA256 == proof)
+
+        val sameNetworkNewProcess = AndroidPhysicalNetworkReducer<String>(
+            ownerGeneration = 1,
+            callbackEvidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+        )
+        sameNetworkNewProcess.onAvailable("wifi", 101)
+        sameNetworkNewProcess.onCapabilitiesChanged(101, usable())
+        val restarted = sameNetworkNewProcess.onLinkPropertiesChanged(
+            101, link(listOf("192.0.2.53")).copy(stableUnderlaySHA256 = proof),
+        ) as AndroidPhysicalNetworkReady
+        assertEquals(ready.stableUnderlaySHA256, restarted.stableUnderlaySHA256)
+
+        val changed = reducer.onCapabilitiesChanged(101, usable(notCongested = false)) as AndroidPhysicalNetworkReady
+        assertFalse(ready.stableUnderlaySHA256 == changed.stableUnderlaySHA256)
+        reducer.onAvailable("replacement", 102)
+        assertNull(reducer.onLinkPropertiesChanged(101, link(listOf("192.0.2.53")).copy(stableUnderlaySHA256 = proof)))
+        assertTrue(reducer.snapshot() is AndroidPhysicalNetworkInvalidated)
+    }
+
+    @Test
+    fun normalConnectionWithUnknownStableProofRemainsReadyButCannotSupplyReuseProof() {
+        val ready = makeReady(reducer(), "wifi", 101)
+        assertEquals("", ready.stableUnderlaySHA256)
+    }
+
     private fun reducer(
         evidence: AndroidPhysicalNetworkEvidence =
             AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,

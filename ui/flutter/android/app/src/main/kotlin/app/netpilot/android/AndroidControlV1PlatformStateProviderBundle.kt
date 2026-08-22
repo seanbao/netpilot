@@ -34,6 +34,8 @@ internal data class AndroidControlV1PlatformStateProviderBundle(
             nativeRuntimeConfirmed: (AndroidTunnelSessionRef) -> Boolean,
             clock: () -> Long = System::currentTimeMillis,
             initialSmartRouting: Boolean = true,
+            nativeRuntimeTopology: AndroidPlatformNativeRuntimeTopologyObservationPort? = null,
+            exactAdmissionGuard: AndroidExactHostAdmissionGuard? = null,
         ): AndroidControlV1PlatformStateProviderBundle =
             AndroidControlV1PlatformStateProviderBundle(
                 reads = AndroidRepositoryControlV1PlatformStateReadProviders(
@@ -48,6 +50,8 @@ internal data class AndroidControlV1PlatformStateProviderBundle(
                     nativeRuntimeConfirmed = nativeRuntimeConfirmed,
                     clock = clock,
                     initialSmartRouting = initialSmartRouting,
+                    nativeRuntimeTopology = nativeRuntimeTopology,
+                    exactAdmissionGuard = exactAdmissionGuard,
                 ),
                 queries = AndroidRepositoryControlV1HostCommandQueries(
                     repository = repository,

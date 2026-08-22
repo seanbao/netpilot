@@ -48,6 +48,24 @@ func TestRuntimeChangeHistoryRecordsMutationsAndCapsExport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report metric sample: %v", err)
 	}
+	historical := seedHistoricalDecisionCachesForLifecycleTest(t, svc, profile.ID,
+		model.DecisionCache{MatchKind: "DOMAIN", MatchValue: "history.example", SelectedPath: model.PathRef{Type: "direct"}},
+	)
+	// The exported learn entry is an explicit historical receipt fixture, not
+	// evidence that today's ManualProbe report is authorized to learn a route.
+	store := svc.stateStore()
+	store.mu.Lock()
+	err = store.mutateAndSaveLocked(func() {
+		appendRuntimeChangeLocked(store, profile.ID, model.RuntimeChange{
+			Kind: "decision_cache", Action: "learn", TargetID: historical.DecisionCache[0].ID,
+			MatchKind: "DOMAIN", MatchValue: "history.example", SelectedPath: "DIRECT",
+			Summary: "historical cache history fixture", RollbackAction: "clear_cache",
+		})
+	})
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	clearDecisionCacheMatchForTest(t, svc, profile.ID, "DOMAIN", "history.example")
 	config := deleteRuleOverlayForTest(t, svc, profile.ID, ruleID)
 	for _, want := range []struct {
@@ -82,7 +100,6 @@ func TestRuntimeChangeHistoryRecordsMutationsAndCapsExport(t *testing.T) {
 		t.Fatalf("learn change selected path = %q, want DIRECT", learnChange.SelectedPath)
 	}
 
-	store := svc.stateStore()
 	store.mu.Lock()
 	for index := 0; index < maxRuntimeChanges+10; index++ {
 		appendRuntimeChangeLocked(store, profile.ID, model.RuntimeChange{

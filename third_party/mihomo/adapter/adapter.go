@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
+	"github.com/metacubex/mihomo/common/dnspublication"
 	"github.com/metacubex/mihomo/common/queue"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/common/xsync"
@@ -33,14 +34,26 @@ type internalProxyState struct {
 
 type Proxy struct {
 	C.ProxyAdapter
-	alive   atomic.Bool
-	history *queue.Queue[C.DelayHistory]
-	extra   xsync.Map[string, *internalProxyState]
+	alive               atomic.Bool
+	history             *queue.Queue[C.DelayHistory]
+	extra               xsync.Map[string, *internalProxyState]
+	routeNodeInspection C.RouteNativeNodeInspection
+	routeNodeAdapter    C.ProxyAdapter
+	routeNodeValidator  func() bool
 }
 
 // Adapter implements C.Proxy
 func (p *Proxy) Adapter() C.ProxyAdapter {
 	return p.ProxyAdapter
+}
+
+func (p *Proxy) DNSPublicationParticipant() *dnspublication.Participant {
+	if p != nil {
+		if adapter, ok := p.ProxyAdapter.(dnspublication.Adapter); ok {
+			return adapter.DNSPublicationParticipant()
+		}
+	}
+	return nil
 }
 
 // AliveForTestUrl implements C.Proxy
@@ -54,12 +67,31 @@ func (p *Proxy) AliveForTestUrl(url string) bool {
 
 // DialContext implements C.ProxyAdapter
 func (p *Proxy) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+	var err error
+	ctx, err = C.GuardScopedExecutionAdapterDial(ctx, metadata, p, C.TCP)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = C.GuardTransferAdapterDial(ctx, metadata, p)
+	if err != nil {
+		return nil, err
+	}
+	ctx = C.ObserveNativeRouteAdapter(ctx, metadata, p)
 	conn, err := p.ProxyAdapter.DialContext(ctx, metadata)
 	return conn, err
 }
 
 // ListenPacketContext implements C.ProxyAdapter
 func (p *Proxy) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
+	var err error
+	ctx, err = C.GuardScopedExecutionAdapterDial(ctx, metadata, p, C.UDP)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = C.GuardTransferAdapterDial(ctx, metadata, p)
+	if err != nil {
+		return nil, err
+	}
 	pc, err := p.ProxyAdapter.ListenPacketContext(ctx, metadata)
 	return pc, err
 }
@@ -130,6 +162,27 @@ func (p *Proxy) LastDelayForTestUrl(url string) (delay uint16) {
 		return maxDelay
 	}
 	return history.Delay
+}
+
+// ReadNativeSelectionHealth uses the same alive/default/max-delay semantics
+// as the ordinary group algorithm, but never waits on a history writer.
+func (p *Proxy) ReadNativeSelectionHealth(url string) (alive bool, delay uint16, known bool) {
+	if p == nil {
+		return false, 0, false
+	}
+	delay = 0xffff
+	if state, ok := p.extra.Load(url); ok {
+		alive = state.alive.Load()
+		history, read := state.history.TryLast()
+		if !read {
+			return false, 0, false
+		}
+		if alive && history.Delay != 0 {
+			delay = history.Delay
+		}
+		return alive, delay, true
+	}
+	return p.alive.Load(), delay, true
 }
 
 // MarshalJSON implements C.ProxyAdapter
@@ -279,11 +332,16 @@ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.In
 }
 
 func NewProxy(adapter C.ProxyAdapter) *Proxy {
-	return &Proxy{
+	p := &Proxy{
 		ProxyAdapter: adapter,
 		history:      queue.New[C.DelayHistory](defaultHistoriesNum),
 		alive:        atomic.NewBool(true),
 	}
+	p.freezeRouteNativeNodeInspection(routeNativeBuiltinInspection(adapter))
+	if p.routeNodeInspection.Complete {
+		p.routeNodeValidator = routeNativeLeafValidator(adapter)
+	}
+	return p
 }
 
 func urlToMetadata(rawURL string) (addr C.Metadata, err error) {

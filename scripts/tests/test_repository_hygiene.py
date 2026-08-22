@@ -17,13 +17,15 @@ class RepositoryHygieneTest(unittest.TestCase):
         mutations = (
             ("values/styles.xml", '<style name="LaunchTheme" parent="@style/BaseLaunchTheme" />',
              '<style name="LaunchTheme" parent="@style/BaseLaunchTheme"><item name="android:windowLightNavigationBar">true</item></style>'),
-            ("values/styles.xml", "@color/netpilot_brand_deep", "@color/netpilot_canvas"),
+            ("values/styles.xml", 'android:navigationBarColor">@color/netpilot_brand_deep',
+             'android:navigationBarColor">@color/netpilot_canvas'),
+            ("values/styles.xml", 'android:windowLightStatusBar">true', 'android:windowLightStatusBar">false'),
             ("values-v27/styles.xml", '<item name="android:windowLightNavigationBar">true</item>',
              '<item name="android:windowLightNavigationBar">false</item>'),
             ("values-v27/styles.xml", 'parent="@style/BaseLaunchTheme"',
              'parent="@android:style/Theme.Light.NoTitleBar"'),
             ("values-v27/styles.xml", "@color/netpilot_canvas", "@color/netpilot_brand_deep"),
-            ("values/colors.xml", "#FF4B5D3B", "#FFF7F8F1"),
+            ("values/colors.xml", "#FFF7F8FB", "#FF203149"),
         )
         for filename, old, new in mutations:
             with self.subTest(filename=filename, old=old), tempfile.TemporaryDirectory() as directory:

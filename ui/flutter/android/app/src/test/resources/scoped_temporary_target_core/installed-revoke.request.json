@@ -1,0 +1,22 @@
+{
+  "protocolVersion":  1,
+  "schemaFingerprint":  "sha256:33a398b29719a4b98ca58eaefd7d9ec942b556b6c963023c3952a0114b72b80a",
+  "requestId":  "scoped-temporary-mutation",
+  "deadlineUnixMs":  "1790963709781",
+  "mutationRef":  {
+    "logicalId":  "m1:1790963589781:1790967249781:000000000000000000000000000efc56",
+    "operation":  "OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE",
+    "payloadFingerprint":  "sha256:9c100cba2cf59530b5032d48d3b8db738f958e7c33ffa66fdfbe9e0a85196364",
+    "createdUnixMs":  "1790963589781",
+    "expiresUnixMs":  "1790967249781"
+  },
+  "execute":  {
+    "revokeRuntimeTemporaryTargetRoute":  {
+      "profileId":  "profile_a82e7ca8e8f7b705f029f92fbc35a753",
+      "recordId":  "ttr1:20c90a05be84db2ab01c018d9dc74c2d",
+      "expectedRecordRevision":  "2",
+      "expectedRecordSha256":  "sha256:be60cbf82c51b94ad96fcdb0f7f17f500170730c7f964fa001053468a51c630d",
+      "expectedSlotRevision":  "sha256:275ffb6d4e37af96393fdaac3a6986ee5e6f62ffd3e6fe8a638f93a73d8d6489"
+    }
+  }
+}

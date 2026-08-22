@@ -182,18 +182,23 @@ class AndroidPlatformDurableOutboxAuthoritativeAdaptersTest {
 
     @Test
     fun `production user Start process loss terminates stopped instead of replaying forever`() {
-        val scenario = unknownNativeStart()
+        val oldEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"c".repeat(64)}")
+        val currentEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"d".repeat(64)}")
+        val scenario = unknownNativeStart(oldEpoch.leaseOwner())
+        val witness = "native-ledger:user-start-process-lost"
+        val fence = supersededProcessFence(scenario, oldEpoch, currentEpoch, witness)
         val store = FakeStore(scenario.authority)
         val scheduled = mutableListOf<AndroidPlatformStatePostCommitWorkTicket>()
         val runtimeObserver = AndroidPlatformNativeRuntimeStoreAuthoritativeObservationPort {
             AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
-                externalWitnessID = "native-ledger:user-start-process-lost",
+                externalWitnessID = witness,
                 detail = "native Start did not settle before its process was replaced",
                 expectedOwnerBefore = null,
                 desiredOwner = AndroidTunnelArtifactOwner(
                     scenario.desired.cursor,
                     scenario.desired.descriptor,
                 ),
+                commitFence = fence,
             )
         }
 
@@ -216,6 +221,7 @@ class AndroidPlatformDurableOutboxAuthoritativeAdaptersTest {
         assertEquals(AndroidTunnelSessionPhase.Stopped, store.current.tunnelSession?.phase)
         assertEquals(AndroidRuntimeApplyState.Failed, store.current.tunnelSession?.runtimeApply?.state)
         assertFalse(store.current.tunnelSession?.runtimeApply?.recoveryRequired ?: true)
+        assertEquals(fence, store.transactions.single().nativeRuntimeFence)
         assertTrue(scheduled.isEmpty())
         assertEquals(
             listOf(AndroidPlatformOutboxReconciliationDisposition.ResolvedFailedTerminal),

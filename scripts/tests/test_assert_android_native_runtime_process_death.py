@@ -3654,25 +3654,50 @@ Concurrency:
         root = Path(__file__).resolve().parents[2]
         script = root / "scripts/android-native-runtime-process-death-gate.sh"
         with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            sdk = temporary / "synthetic-sdk"
+            platform_tools = sdk / "platform-tools"
+            platform_tools.mkdir(parents=True)
+            marker = temporary / "adb-was-called"
+            fake_adb = platform_tools / "adb"
+            fake_adb.write_text(
+                '#!/bin/sh\nprintf called >> "$NETPILOT_TEST_ADB_MARKER"\nexit 97\n',
+                encoding="utf-8",
+            )
+            fake_adb.chmod(0o755)
+            evidence = temporary / "evidence"
             result = subprocess.run(
                 [
                     "bash",
                     str(script),
                     "--serial",
                     "must-not-be-contacted",
+                    "--destructive-test-device",
+                    "must-not-be-contacted",
                     "--out",
-                    str(Path(directory) / "evidence"),
+                    str(evidence),
                     "--skip-build",
                     "--sticky-authority-recovery",
                     "--recovery-timeout",
                     "179",
                 ],
                 cwd=root,
+                env={
+                    **os.environ,
+                    "ANDROID_HOME": str(sdk),
+                    "ANDROID_SDK_ROOT": str(sdk),
+                    "ANDROID_NDK_HOME": str(temporary / "no-ndk"),
+                    "FLUTTER_HOME": str(temporary / "no-flutter"),
+                    "NETPILOT_TOOLCHAINS": str(temporary / "no-toolchains"),
+                    "NETPILOT_TEST_ADB_MARKER": str(marker),
+                },
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
             )
+            self.assertFalse(marker.exists(), "invalid timeout must not invoke even synthetic adb")
+            self.assertFalse(evidence.exists(), "invalid timeout must fail before creating evidence")
         self.assertEqual(2, result.returncode)
         self.assertIn(
             "requires a recovery timeout of at least 180s",

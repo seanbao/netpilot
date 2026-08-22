@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.widget.Toast
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ExecuteRequest
 import app.netpilot.contract.v1.HostStateVersion
@@ -476,8 +477,9 @@ private object AndroidVpnNotificationStopNonce {
 /** Non-exported manifest receiver for the target-bound notification Stop PendingIntent. */
 class AndroidVpnNotificationStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        val exactTarget = AndroidVpnNotificationStopIntentCodec.decode(intent)
         val handoff = handOffAndroidVpnNotificationStopToForegroundService(
-            target = AndroidVpnNotificationStopIntentCodec.decode(intent),
+            target = exactTarget,
             reportIngress = { target ->
                 AndroidVpnNotificationStopDiagnostics.receiverIngress(
                     target = target,
@@ -500,12 +502,29 @@ class AndroidVpnNotificationStopReceiver : BroadcastReceiver() {
                 NetpilotLog.w(TAG, "notification Stop broadcast rejected")
             AndroidVpnNotificationStopForegroundHandoff.Launched ->
                 NetpilotLog.i(TAG, "notification Stop handed to foreground Service")
-            is AndroidVpnNotificationStopForegroundHandoff.Failed ->
+            is AndroidVpnNotificationStopForegroundHandoff.Failed -> {
                 NetpilotLog.e(
                     TAG,
                     "notification Stop foreground Service handoff failed",
                     handoff.failure,
                 )
+                // The ONE_SHOT broadcast has already been consumed. Only an existing,
+                // still-current Service may restore that same target's action; never
+                // create a Service or adopt a different tunnel to repair presentation.
+                runCatching {
+                    AndroidVpnProcessController.activeService
+                        ?.rearmFailedNotificationStop(checkNotNull(exactTarget))
+                }.onFailure { failure ->
+                    NetpilotLog.w(TAG, "notification Stop rearm could not be scheduled", failure)
+                }
+                runCatching {
+                    Toast.makeText(
+                        context.applicationContext,
+                        R.string.quick_settings_tile_attention_message,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }
     }
 

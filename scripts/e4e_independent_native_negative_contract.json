@@ -1,0 +1,52 @@
+{
+  "schema_version": 3,
+  "scope": "L2 isolated Linux independent equivalent-path and non-path bottleneck controls; not Android or full E4e",
+  "seed": 20260927,
+  "paired_blocks": 20,
+  "arms": [
+    "raw_direct",
+    "original_yaml",
+    "native_fallback",
+    "default_netpilot",
+    "native_direct"
+  ],
+  "request_deadline_seconds": 24,
+  "arm_deadline_seconds": 95,
+  "run_deadline_minutes": 50,
+  "body_bytes": 1081344,
+  "body_sha256": "a6e806e7b04f7d732128fb6ada106a98e149f92fada3c89c089b36942bc6c962",
+  "default_policy_id": "smart-balanced-v1",
+  "default_policy_version": 2,
+  "maximum_learning_downloads": 6,
+  "maximum_trial_downloads": 3,
+  "minimum_warm_median_reduction_percent": 0,
+  "minimum_valid_samples_per_arm_phase": 20,
+  "sample_definition": "One independent namespace/process per arm and block. Cold is its first complete resource; warm is a later request in the same arm after documented learning, never an internal baseline relabeled as another arm.",
+  "calibration": "Same complete resource and exact source/client pacing in every independent engine arm. Cold and warm medians must each stay within 10 percent of raw-direct reference. No fabricated positive gain threshold. Every planned block remains in the report; any failed transfer invalidates the batch.",
+  "health_condition": "All native fallback candidates pass actual isolated HTTP health requests; source pacing affects business bodies only. Both candidate paths remain TCP/TLS/HTTP usable.",
+  "request_budgets": "raw_direct: 2 complete business GETs. Other controls: 2 main GETs, 2 proxy-only GETs, 1 held GET. NetPilot: 7 main GETs (6 learning incl cold, 1 warm), 2 proxy-only GETs, 1 held GET. Exactly one origin receipt per GET, no replay. Fallback health checks are separate and bounded to two.",
+  "timing": "Exactly one scenario per invocation. Sequential independently isolated arms in seeded order, never concurrent with host builds/gates or another timing experiment. Source pacing between 16KiB writes and client pacing between 16KiB reads are separately frozen; real application read pause count/duration is recorded, not added after completion. Costs include race-instrumented client/native/Core/source and are not Android costs.",
+  "acceptance": "Actual atomically imported built-in v2. Original route before and after finite candidate trials, no target_transfer preference. Equal/origin conditions require three actual DIRECT trial downloads; application-limited condition permits up to three, including zero when no qualifying native transfer evidence exists. No trial budget reopening, warm trial credit, replay, interrupted held stream or proxy-only failures. Default warm median may regress at most 10 percent against either independent original/native-fallback baseline. At least 20 independent arms per engine and phase; smoke does not count as acceptance.",
+  "remaining": "Unreachable/unauthorized candidates, proxy locks, shared-IP/metered/protocol controls; controlled IPv6/QUIC, actual Android default speed/off-on comparison, natural/public network and J6b still required.",
+  "default_policy_provisioning": "staged_profile_import_initial_policy",
+  "policy_identity_note": "Current new-Profile default: smart-balanced-v1 model version 2, selected atomically through staged content and the production save_profile journal. No post-import preset or custom parameter changes. Historical version-1 batches retain their own frozen contracts and do not validate this version.",
+  "maximum_matched_median_deviation_percent": 10,
+  "maximum_warm_regression_percent": 10,
+  "negative_scenarios": {
+    "equal_paths": {
+      "source_chunk_delay_us": 62500,
+      "client_chunk_delay_us": 0,
+      "require_three_trials": true
+    },
+    "origin_limited": {
+      "source_chunk_delay_us": 125000,
+      "client_chunk_delay_us": 0,
+      "require_three_trials": true
+    },
+    "application_limited": {
+      "source_chunk_delay_us": 0,
+      "client_chunk_delay_us": 125000,
+      "require_three_trials": false
+    }
+  }
+}

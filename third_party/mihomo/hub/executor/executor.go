@@ -11,11 +11,11 @@ import (
 	"strconv"
 	"sync"
 	"time"
-	_ "unsafe"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/component/auth"
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
@@ -134,20 +134,94 @@ func ApplyConfig(cfg *config.Config, force bool) error {
 	); err != nil {
 		return err
 	}
+	geoPublication, err := cfg.Geodata.PreparePublish()
+	if err != nil {
+		return errors.Join(err,
+			closeProviders(providersWithoutOwners(cfg.RuleProviders, previousRuleProviders)),
+			closeProviders(providersWithoutOwners(cfg.Providers, previousProxyProviders)),
+		)
+	}
+	defer geoPublication.Close()
+	for _, provider := range cfg.Providers {
+		if err = geoPublication.PrepareProviderEffects(provider); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		for _, provider := range cfg.RuleProviders {
+			if err = geoPublication.PrepareProviderEffects(provider); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return errors.Join(err, closeProviders(providersWithoutOwners(cfg.RuleProviders, previousRuleProviders)), closeProviders(providersWithoutOwners(cfg.Providers, previousProxyProviders)))
+	}
 
-	tunnel.OnSuspend()
-
+	// Keep the independently published tables/mode under one unstable epoch.
+	var endAuthorityChange func()
+	defer func() {
+		if endAuthorityChange != nil {
+			endAuthorityChange()
+		}
+	}()
+	ruleauthority.ControlWriter.Lock()
+	err = geoPublication.CommitWithHooksLocked(resource.PublicationHooks{
+		BeforeVisible: func() (func(), error) {
+			endAuthorityChange = ruleauthority.Begin(ruleauthority.Configuration)
+			// Files/KV/owner serialization ends before native Close/setup work.
+			// The clock itself holds no lock and stays unstable until that setup
+			// has really completed, rather than issuing an early ready source.
+			return nil, nil
+		},
+		Finalize: func() {
+			tunnel.OnSuspend()
+			tunnel.SetAndroidOwnerRulesEnabled(cfg.General.AndroidOwnerRules)
+			updateExperimental(cfg.Experimental)
+			updateUsers(cfg.Users)
+			tunnel.UpdateProxiesLocked(cfg.Proxies, cfg.Providers)
+			tunnel.UpdateRulesLocked(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+			updateSniffer(cfg.Sniffer)
+			updateHosts(cfg.Hosts)
+			updateGeneral(cfg.General, true)
+		},
+	})
+	ruleauthority.ControlWriter.Unlock()
+	if err != nil {
+		if endAuthorityChange != nil {
+			endAuthorityChange()
+		}
+		// Visible file publication began under a new epoch. Rollback restores
+		// the files/tables, but cannot resurrect the withdrawn old authority.
+		return errors.Join(err,
+			closeProviders(providersWithoutOwners(cfg.RuleProviders, previousRuleProviders)),
+			closeProviders(providersWithoutOwners(cfg.Providers, previousProxyProviders)),
+		)
+	}
+	// Listener/Tun/DNS/NTP setup may close native services or perform I/O. The
+	// resource writer is released before that work; its source remains unstable
+	// new admission remains suspended until setup is complete.
 	ca.ResetCertificate()
 	for _, c := range cfg.TLS.CustomTrustCert {
 		if err := ca.AddCertificate(c); err != nil {
 			log.Warnln("%s\nadd error: %s", c, err.Error())
 		}
 	}
-
-	updateExperimental(cfg.Experimental)
-	updateUsers(cfg.Users)
-	updateProxies(cfg.Proxies, cfg.Providers)
-	updateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+	updateNTP(cfg.NTP)
+	updateDNS(cfg.DNS, cfg.General.IPv6)
+	updateListeners(cfg.General, cfg.Listeners, force)
+	updateTun(cfg.General)
+	updateIPTables(cfg)
+	updateTunnels(cfg.Tunnels)
+	tunnel.OnInnerLoading()
+	initInnerTcp()
+	updateProfile(cfg)
+	resolver.ResetConnection()
+	tunnel.OnRunning()
+	if endAuthorityChange != nil {
+		endAuthorityChange()
+	}
+	updateUpdater(cfg)
 	// The replacement owns reused provider instances. Every other previous
 	// owner must synchronously stop its fetch and health-check producers before
 	// ApplyConfig can report completion to an embedding shutdown sequence.
@@ -155,26 +229,24 @@ func ApplyConfig(cfg *config.Config, force bool) error {
 		closeRetiredProviders(previousRuleProviders, cfg.RuleProviders),
 		closeRetiredProviders(previousProxyProviders, cfg.Providers),
 	)
-	updateSniffer(cfg.Sniffer)
-	updateHosts(cfg.Hosts)
-	updateGeneral(cfg.General, true)
-	updateNTP(cfg.NTP)
-	updateDNS(cfg.DNS, cfg.General.IPv6)
-	updateListeners(cfg.General, cfg.Listeners, force)
-	updateTun(cfg.General) // tun should not care "force"
-	updateIPTables(cfg)
-	updateTunnels(cfg.Tunnels)
-
-	tunnel.OnInnerLoading()
-
-	initInnerTcp()
-	updateProfile(cfg)
+	retirementErr = errors.Join(retirementErr,
+		startPublishedProviders(providersWithoutOwners(cfg.Providers, previousProxyProviders)),
+		startPublishedProviders(providersWithoutOwners(cfg.RuleProviders, previousRuleProviders)),
+	)
 	runtime.GC()
-	tunnel.OnRunning()
-	updateUpdater(cfg)
-
-	resolver.ResetConnection()
 	return NewPostPublishError(retirementErr)
+}
+
+func startPublishedProviders[T P.Provider](providers map[string]T) error {
+	var failures []error
+	for _, provider := range providers {
+		if starter, ok := any(provider).(interface{ StartPublished() error }); ok {
+			if err := starter.StartPublished(); err != nil {
+				failures = append(failures, fmt.Errorf("start published provider %q: %w", provider.Name(), err))
+			}
+		}
+	}
+	return errors.Join(failures...)
 }
 
 func initInnerTcp() {
@@ -593,15 +665,6 @@ func updateUpdater(cfg *config.Config) {
 	updater.DefaultUiUpdater.AutoDownloadUI()
 }
 
-//go:linkname temporaryUpdateGeneral github.com/metacubex/mihomo/config.temporaryUpdateGeneral
-func temporaryUpdateGeneral(general *config.General) func() {
-	oldGeneral := GetGeneral()
-	updateGeneral(general, false)
-	return func() {
-		updateGeneral(oldGeneral, false)
-	}
-}
-
 func updateGeneral(general *config.General, logging bool) {
 	tunnel.SetMode(general.Mode)
 	tunnel.SetFindProcessMode(general.FindProcessMode)
@@ -628,7 +691,11 @@ func updateGeneral(general *config.General, logging bool) {
 	}
 
 	iface.FlushCache()
+	updateGeneralParsingResources(general)
+}
 
+// Called only by actual general application, never candidate parsing.
+func updateGeneralParsingResources(general *config.General) {
 	geodata.SetGeodataMode(general.GeodataMode)
 	geodata.SetLoader(general.GeodataLoader)
 	geodata.SetSiteMatcher(general.GeositeMatcher)
@@ -636,6 +703,10 @@ func updateGeneral(general *config.General, logging bool) {
 	geodata.SetGeoSiteUrl(general.GeoXUrl.GeoSite)
 	geodata.SetMmdbUrl(general.GeoXUrl.Mmdb)
 	geodata.SetASNUrl(general.GeoXUrl.ASN)
+	updateGeneralHTTPResources(general)
+}
+
+func updateGeneralHTTPResources(general *config.General) {
 	mihomoHttp.SetUA(general.GlobalUA)
 	resource.SetETag(general.ETagSupport)
 }

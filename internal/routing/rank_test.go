@@ -101,8 +101,8 @@ func TestRankAppliesFlowNetworkCircuitAndMinimumHealthBeforeScoring(t *testing.T
 
 	input.Network.IPv4Available = false
 	input.Flow.RequireIPv4 = true
-	if _, err := Rank(input); !errors.Is(err, ErrNoEligiblePath) {
-		t.Fatalf("network incompatibility error = %v", err)
+	if plan, err := Rank(input); err != nil || plan.Primary.Name != "node-a" {
+		t.Fatalf("proxy destination family must not require that underlay family: plan=%#v err=%v", plan, err)
 	}
 
 	input.Network.IPv4Available = true
