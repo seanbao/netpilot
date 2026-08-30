@@ -36,14 +36,15 @@ const (
 )
 
 type storedProfile struct {
-	TransferControls *storedTargetTransferControls      `json:"transfer_controls,omitempty"`
-	RepairInputs     *storedProfileRepairInputs         `json:"repair_inputs,omitempty"`
-	Profile          *model.Profile                     `json:"profile"`
-	ContentRef       model.ProfileContentDescriptor     `json:"content_ref"`
-	Content          string                             `json:"-"`
-	UpdatedAt        int64                              `json:"updated_at"`
-	Subscription     *model.ProfileSubscriptionMetadata `json:"subscription,omitempty"`
-	History          []storedProfileRevision            `json:"history,omitempty"`
+	TransferControls  *storedTargetTransferControls      `json:"transfer_controls,omitempty"`
+	SelectorOverrides *storedSelectorOverrides           `json:"selector_overrides,omitempty"`
+	RepairInputs      *storedProfileRepairInputs         `json:"repair_inputs,omitempty"`
+	Profile           *model.Profile                     `json:"profile"`
+	ContentRef        model.ProfileContentDescriptor     `json:"content_ref"`
+	Content           string                             `json:"-"`
+	UpdatedAt         int64                              `json:"updated_at"`
+	Subscription      *model.ProfileSubscriptionMetadata `json:"subscription,omitempty"`
+	History           []storedProfileRevision            `json:"history,omitempty"`
 }
 
 type stateFile struct {

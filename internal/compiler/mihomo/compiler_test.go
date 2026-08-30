@@ -38,6 +38,44 @@ func TestCompileRejectsMissingInputs(t *testing.T) {
 	}
 }
 
+func TestCompiledMihomoDisablesSharedSelectorCache(t *testing.T) {
+	for _, input := range []string{"rules: ['MATCH,DIRECT']\n", "profile: {store-selected: true, store-fake-ip: true}\n"} {
+		profile, cfg, err := clash.ImportProfile("test.yaml", []byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := copyMap(cfg.Raw)
+		for _, compileConfig := range []func() (*model.CompileResult, error){
+			func() (*model.CompileResult, error) { return Compile(profile, cfg) },
+			func() (*model.CompileResult, error) {
+				return CompileTunnel(profile, cfg, Options{
+					EvaluationUnixSeconds: 1_700_000_000, HostExecutionCapability: tunnelCapabilityForTest(),
+				})
+			},
+		} {
+			result, err := compileConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var compiled struct {
+				Profile map[string]bool `yaml:"profile"`
+			}
+			if err := yaml.Unmarshal([]byte(result.ConfigYAML), &compiled); err != nil {
+				t.Fatal(err)
+			}
+			if selected, exists := compiled.Profile["store-selected"]; !exists || selected {
+				t.Fatalf("compiled profile permits or defaults to cached selectors: %v", compiled.Profile)
+			}
+			if strings.Contains(input, "store-fake-ip") && !compiled.Profile["store-fake-ip"] {
+				t.Fatal("compiler dropped an independent profile option")
+			}
+			if !reflect.DeepEqual(cfg.Raw, original) {
+				t.Fatal("compiler modified imported configuration")
+			}
+		}
+	}
+}
+
 func TestCompileAppliesDefaultsWithoutOverridingPorts(t *testing.T) {
 	t.Parallel()
 

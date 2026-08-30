@@ -731,6 +731,39 @@ message RuntimeTargetTransferControlMutationResponse {
   MutationReceipt mutation = 2;
   RuntimeTargetTransferControlMutationResult result = 3;
 }
+
+message SelectGroupMember {
+  string group_name = 1;
+  string member_name = 2;
+}
+
+message ResetGroupSelection {
+  string group_name = 1;
+}
+
+message ResetAllGroupSelections {}
+
+message SetSelectorGroupSelectionRequest {
+  string profile_id = 1;
+  string expected_configuration_revision = 2;
+  optional uint64 expected_control_revision = 3;
+  oneof action {
+    SelectGroupMember select = 4;
+    ResetGroupSelection reset_group = 5;
+    ResetAllGroupSelections reset_all = 6;
+  }
+  optional bool close_existing_connections = 7;
+}
+
+// The receipt and flags describe committed intent. Native application is separate.
+message SetSelectorGroupSelectionResponse {
+  string profile_id = 1;
+  MutationReceipt mutation = 2;
+  uint64 control_revision = 3;
+  bool applies_to_new_connections = 4;
+  bool close_existing_connections = 5;
+}
+
 // User mutation: the Core journal commits this CAS and its result atomically.
 message ClearRuntimeTargetEvidenceRequest {
   string profile_id = 1;
@@ -2291,6 +2324,8 @@ message RuntimeEnhancementDatagramAttempt {
   int64 observed_at_unix_ms = 10;
   int64 valid_until_unix_ms = 11;
   repeated string adapter_chain = 12;
+  uint32 first_reply_elapsed_ms = 13;
+  string quic_initial_state = 14;
 }
 message RuntimeEnhancementTargetCacheEntry {
   string id = 1;
@@ -2413,6 +2448,7 @@ message ExecuteRequest {
     ClearRuntimeEnhancementTargetCacheRequest clear_runtime_enhancement_target_cache = 163;
     RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;
     SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;
+    SetSelectorGroupSelectionRequest set_selector_group_selection = 166;
     RecoverRuntimeDNSRequest recover_runtime_dns = 225;
     VerifyRuntimeTargetRequest verify_runtime_target = 226;
     TargetOperationIntentRequest target_operation_intent = 227;
@@ -2514,6 +2550,7 @@ message ExecuteResponse {
     RuntimeEnhancementTargetCacheMutationResponse clear_runtime_enhancement_target_cache = 163;
     RuntimeEnhancementTargetCacheMutationResponse restore_runtime_enhancement_target_cache = 164;
     RuntimeTargetTransferControlMutationResponse set_runtime_target_transfer_paused = 165;
+    SetSelectorGroupSelectionResponse set_selector_group_selection = 166;
     RecoverRuntimeDNSResponse recover_runtime_dns = 225;
     VerifyRuntimeTargetResponse verify_runtime_target = 226;
     TargetOperationIntentResponse target_operation_intent = 227;

@@ -166,6 +166,11 @@ func validateCoreBusinessStateV13(state coreBusinessStateFileV13) error {
 		return errors.New("core state: schema-13 routing-policy migration state is inconsistent")
 	}
 	for profileID, stored := range state.Profiles {
+		if stored.SelectorOverrides != nil {
+			if err := stored.SelectorOverrides.validate(); err != nil {
+				return err
+			}
+		}
 		bundle, exists := state.RoutingPolicy[profileID]
 		if !exists || stored.Profile == nil || stored.Profile.ID != profileID ||
 			bundle.ProfileID != profileID || bundle.RuntimePolicy.ProfileID != profileID ||

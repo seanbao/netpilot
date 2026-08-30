@@ -16,9 +16,10 @@ type Node struct {
 }
 
 type ProxyGroup struct {
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	Proxies []string `json:"proxies,omitempty"`
+	Name            string   `json:"name"`
+	Type            string   `json:"type"`
+	Proxies         []string `json:"proxies,omitempty"`
+	DefaultSelected string   `json:"default_selected,omitempty"`
 }
 
 type RouteRule struct {
@@ -475,10 +476,21 @@ type CompiledRuntimeRule struct {
 	Reason     string  `json:"reason,omitempty"`
 }
 
+type SelectorGroupSelection struct {
+	GroupName      string `json:"group_name"`
+	SelectedMember string `json:"selected_member"`
+}
+
+type SelectorGroupOverridesSnapshot struct {
+	ControlRevision uint64                   `json:"control_revision"`
+	Selections      []SelectorGroupSelection `json:"selections,omitempty"`
+}
+
 type RuntimeConfig struct {
 	ProfileID                string                           `json:"profile_id"`
 	StateVersion             StateVersion                     `json:"state_version"`
 	ConfigurationRevision    string                           `json:"configuration_revision"`
+	SelectorOverrides        *SelectorGroupOverridesSnapshot  `json:"selector_overrides,omitempty"`
 	Profile                  *Profile                         `json:"profile,omitempty"`
 	RuntimePolicy            RuntimePolicy                    `json:"runtime_policy"`
 	RoutingPolicy            *RoutingPolicyBundle             `json:"routing_policy,omitempty"`

@@ -215,4 +215,15 @@ public interface RuntimeConfigResponseOrBuilder extends
    */
   com.google.protobuf.ByteString
       getProfileContentSha256Bytes();
+
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   * @return Whether the selectorOverrides field is set.
+   */
+  boolean hasSelectorOverrides();
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   * @return The selectorOverrides.
+   */
+  app.netpilot.contract.v1.SelectorGroupOverridesSnapshot getSelectorOverrides();
 }

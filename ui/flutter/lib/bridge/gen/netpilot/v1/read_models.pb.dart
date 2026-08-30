@@ -556,6 +556,8 @@ class ProfileProxyGroup extends $pb.GeneratedMessage {
   factory ProfileProxyGroup({
     $core.String? name,
     $core.String? type,
+    $core.Iterable<$core.String>? proxies,
+    $core.String? defaultSelected,
   }) {
     final $result = create();
     if (name != null) {
@@ -563,6 +565,12 @@ class ProfileProxyGroup extends $pb.GeneratedMessage {
     }
     if (type != null) {
       $result.type = type;
+    }
+    if (proxies != null) {
+      $result.proxies.addAll(proxies);
+    }
+    if (defaultSelected != null) {
+      $result.defaultSelected = defaultSelected;
     }
     return $result;
   }
@@ -580,6 +588,8 @@ class ProfileProxyGroup extends $pb.GeneratedMessage {
       createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'name')
     ..aOS(2, _omitFieldNames ? '' : 'type')
+    ..pPS(3, _omitFieldNames ? '' : 'proxies')
+    ..aOS(4, _omitFieldNames ? '' : 'defaultSelected')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -628,6 +638,21 @@ class ProfileProxyGroup extends $pb.GeneratedMessage {
   $core.bool hasType() => $_has(1);
   @$pb.TagNumber(2)
   void clearType() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $pb.PbList<$core.String> get proxies => $_getList(2);
+
+  @$pb.TagNumber(4)
+  $core.String get defaultSelected => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set defaultSelected($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasDefaultSelected() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearDefaultSelected() => $_clearField(4);
 }
 
 class ProfileRouteRule extends $pb.GeneratedMessage {
@@ -11256,6 +11281,163 @@ class RuntimeConfigRequest extends $pb.GeneratedMessage {
   void clearChangeHistoryLimit() => $_clearField(4);
 }
 
+class SelectorGroupSelection extends $pb.GeneratedMessage {
+  factory SelectorGroupSelection({
+    $core.String? groupName,
+    $core.String? selectedMember,
+  }) {
+    final $result = create();
+    if (groupName != null) {
+      $result.groupName = groupName;
+    }
+    if (selectedMember != null) {
+      $result.selectedMember = selectedMember;
+    }
+    return $result;
+  }
+  SelectorGroupSelection._() : super();
+  factory SelectorGroupSelection.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory SelectorGroupSelection.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SelectorGroupSelection',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'groupName')
+    ..aOS(2, _omitFieldNames ? '' : 'selectedMember')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  SelectorGroupSelection clone() =>
+      SelectorGroupSelection()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  SelectorGroupSelection copyWith(
+          void Function(SelectorGroupSelection) updates) =>
+      super.copyWith((message) => updates(message as SelectorGroupSelection))
+          as SelectorGroupSelection;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SelectorGroupSelection create() => SelectorGroupSelection._();
+  SelectorGroupSelection createEmptyInstance() => create();
+  static $pb.PbList<SelectorGroupSelection> createRepeated() =>
+      $pb.PbList<SelectorGroupSelection>();
+  @$core.pragma('dart2js:noInline')
+  static SelectorGroupSelection getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SelectorGroupSelection>(create);
+  static SelectorGroupSelection? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get groupName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set groupName($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasGroupName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearGroupName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get selectedMember => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set selectedMember($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasSelectedMember() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSelectedMember() => $_clearField(2);
+}
+
+class SelectorGroupOverridesSnapshot extends $pb.GeneratedMessage {
+  factory SelectorGroupOverridesSnapshot({
+    $fixnum.Int64? controlRevision,
+    $core.Iterable<SelectorGroupSelection>? selections,
+  }) {
+    final $result = create();
+    if (controlRevision != null) {
+      $result.controlRevision = controlRevision;
+    }
+    if (selections != null) {
+      $result.selections.addAll(selections);
+    }
+    return $result;
+  }
+  SelectorGroupOverridesSnapshot._() : super();
+  factory SelectorGroupOverridesSnapshot.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory SelectorGroupOverridesSnapshot.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SelectorGroupOverridesSnapshot',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..a<$fixnum.Int64>(
+        1, _omitFieldNames ? '' : 'controlRevision', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..pc<SelectorGroupSelection>(
+        2, _omitFieldNames ? '' : 'selections', $pb.PbFieldType.PM,
+        subBuilder: SelectorGroupSelection.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  SelectorGroupOverridesSnapshot clone() =>
+      SelectorGroupOverridesSnapshot()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  SelectorGroupOverridesSnapshot copyWith(
+          void Function(SelectorGroupOverridesSnapshot) updates) =>
+      super.copyWith(
+              (message) => updates(message as SelectorGroupOverridesSnapshot))
+          as SelectorGroupOverridesSnapshot;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SelectorGroupOverridesSnapshot create() =>
+      SelectorGroupOverridesSnapshot._();
+  SelectorGroupOverridesSnapshot createEmptyInstance() => create();
+  static $pb.PbList<SelectorGroupOverridesSnapshot> createRepeated() =>
+      $pb.PbList<SelectorGroupOverridesSnapshot>();
+  @$core.pragma('dart2js:noInline')
+  static SelectorGroupOverridesSnapshot getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SelectorGroupOverridesSnapshot>(create);
+  static SelectorGroupOverridesSnapshot? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get controlRevision => $_getI64(0);
+  @$pb.TagNumber(1)
+  set controlRevision($fixnum.Int64 v) {
+    $_setInt64(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasControlRevision() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearControlRevision() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $pb.PbList<SelectorGroupSelection> get selections => $_getList(1);
+}
+
 class RuntimeConfigResponse extends $pb.GeneratedMessage {
   factory RuntimeConfigResponse({
     $core.String? profileId,
@@ -11275,6 +11457,7 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
     AdaptiveRoutingMigrationPreview? adaptiveRoutingMigration,
     $core.String? configurationRevision,
     $core.String? profileContentSha256,
+    SelectorGroupOverridesSnapshot? selectorOverrides,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -11327,6 +11510,9 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
     }
     if (profileContentSha256 != null) {
       $result.profileContentSha256 = profileContentSha256;
+    }
+    if (selectorOverrides != null) {
+      $result.selectorOverrides = selectorOverrides;
     }
     return $result;
   }
@@ -11381,6 +11567,9 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
         subBuilder: AdaptiveRoutingMigrationPreview.create)
     ..aOS(16, _omitFieldNames ? '' : 'configurationRevision')
     ..aOS(17, _omitFieldNames ? '' : 'profileContentSha256')
+    ..aOM<SelectorGroupOverridesSnapshot>(
+        18, _omitFieldNames ? '' : 'selectorOverrides',
+        subBuilder: SelectorGroupOverridesSnapshot.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -11570,6 +11759,20 @@ class RuntimeConfigResponse extends $pb.GeneratedMessage {
   $core.bool hasProfileContentSha256() => $_has(16);
   @$pb.TagNumber(17)
   void clearProfileContentSha256() => $_clearField(17);
+
+  @$pb.TagNumber(18)
+  SelectorGroupOverridesSnapshot get selectorOverrides => $_getN(17);
+  @$pb.TagNumber(18)
+  set selectorOverrides(SelectorGroupOverridesSnapshot v) {
+    $_setField(18, v);
+  }
+
+  @$pb.TagNumber(18)
+  $core.bool hasSelectorOverrides() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearSelectorOverrides() => $_clearField(18);
+  @$pb.TagNumber(18)
+  SelectorGroupOverridesSnapshot ensureSelectorOverrides() => $_ensure(17);
 }
 
 /// MihomoExecutionSummary is projected by Core from the exact structured config
@@ -16579,6 +16782,8 @@ class ScopedEnhancementExecutionStatus extends $pb.GeneratedMessage {
     $fixnum.Int64? nativeEpoch,
     $core.String? ruleRevision,
     $core.String? proxyRevision,
+    $core.bool? udpEnabled,
+    $core.bool? udpSniffBlocked,
   }) {
     final $result = create();
     if (installed != null) {
@@ -16626,6 +16831,12 @@ class ScopedEnhancementExecutionStatus extends $pb.GeneratedMessage {
     if (proxyRevision != null) {
       $result.proxyRevision = proxyRevision;
     }
+    if (udpEnabled != null) {
+      $result.udpEnabled = udpEnabled;
+    }
+    if (udpSniffBlocked != null) {
+      $result.udpSniffBlocked = udpSniffBlocked;
+    }
     return $result;
   }
   ScopedEnhancementExecutionStatus._() : super();
@@ -16665,6 +16876,8 @@ class ScopedEnhancementExecutionStatus extends $pb.GeneratedMessage {
         defaultOrMaker: $fixnum.Int64.ZERO)
     ..aOS(14, _omitFieldNames ? '' : 'ruleRevision')
     ..aOS(15, _omitFieldNames ? '' : 'proxyRevision')
+    ..aOB(16, _omitFieldNames ? '' : 'udpEnabled')
+    ..aOB(17, _omitFieldNames ? '' : 'udpSniffBlocked')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -16874,6 +17087,30 @@ class ScopedEnhancementExecutionStatus extends $pb.GeneratedMessage {
   $core.bool hasProxyRevision() => $_has(14);
   @$pb.TagNumber(15)
   void clearProxyRevision() => $_clearField(15);
+
+  @$pb.TagNumber(16)
+  $core.bool get udpEnabled => $_getBF(15);
+  @$pb.TagNumber(16)
+  set udpEnabled($core.bool v) {
+    $_setBool(15, v);
+  }
+
+  @$pb.TagNumber(16)
+  $core.bool hasUdpEnabled() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearUdpEnabled() => $_clearField(16);
+
+  @$pb.TagNumber(17)
+  $core.bool get udpSniffBlocked => $_getBF(16);
+  @$pb.TagNumber(17)
+  set udpSniffBlocked($core.bool v) {
+    $_setBool(16, v);
+  }
+
+  @$pb.TagNumber(17)
+  $core.bool hasUdpSniffBlocked() => $_has(16);
+  @$pb.TagNumber(17)
+  void clearUdpSniffBlocked() => $_clearField(17);
 }
 
 /// TunnelSessionRef is a platform-neutral capability reference. Android maps

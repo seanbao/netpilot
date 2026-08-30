@@ -718,6 +718,9 @@ func (e *Executor) executeMutation(
 	if protoOperation == contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED {
 		return targetTransferControlMutationResponse(ref, outcome, profileID)
 	}
+	if protoOperation == contractv1.Operation_OPERATION_SET_SELECTOR_GROUP_SELECTION {
+		return selectorGroupSelectionMutationResponse(ref, outcome, request.GetSetSelectorGroupSelection())
+	}
 	committedProfileID, err := compactMutationProfileID(outcome.Result)
 	if err != nil {
 		return nil, fmt.Errorf("decode compact mutation result: %w", err)
@@ -790,6 +793,12 @@ func typedMutationRequest(
 		return "", 0, nil, "", executionError{code: contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, message: "execute request is missing", field: "execute"}
 	}
 	switch operation := request.GetOperation().(type) {
+	case *contractv1.ExecuteRequest_SetSelectorGroupSelection:
+		q := operation.SetSelectorGroupSelection
+		if err := validateSelectorGroupSelection(q); err != nil {
+			return "", 0, nil, "", err
+		}
+		return appservice.CoreMutationSetSelectorGroupSelection, contractv1.Operation_OPERATION_SET_SELECTOR_GROUP_SELECTION, q, q.ProfileId, nil
 	case *contractv1.ExecuteRequest_SetRuntimeTargetTransferPaused:
 		q := operation.SetRuntimeTargetTransferPaused
 		if err := validateTargetTransferControl(q); err != nil {
@@ -984,6 +993,7 @@ func compactMutationProfileID(raw json.RawMessage) (string, error) {
 		ObservationOnly               bool    `json:"observation_only,omitempty"`
 		ObservationSourceSHA256       string  `json:"observation_source_sha256,omitempty"`
 		ProfileID                     string  `json:"profile_id"`
+		SelectorControlRevision       *uint64 `json:"selector_control_revision,omitempty"`
 		TargetClearEpoch              *uint64 `json:"target_clear_epoch,omitempty"`
 		TargetTransferControlRevision *uint64 `json:"target_transfer_control_revision,omitempty"`
 	}

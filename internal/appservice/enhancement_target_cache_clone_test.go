@@ -73,7 +73,7 @@ func TestScopedCacheCloneReviewedJSONTypeGraph(t *testing.T) {
 	sort.Strings(graph)
 	digest := sha256.Sum256([]byte(strings.Join(graph, "\n")))
 	actual := hex.EncodeToString(digest[:])
-	const expected = "566b2293e0b88493562ba719aaeeee45e9aa068f476c8c91751f52473b15af6e"
+	const expected = "25a2291622c1169b8b2c6ab8a6d8b7aed0521e9c359a03ae8c3ce55ac846e29d"
 	if actual != expected {
 		t.Fatalf("stored cache JSON type graph changed: got %s (%d types, %d graph rows); review every new field before updating", actual, len(seen), len(graph))
 	}

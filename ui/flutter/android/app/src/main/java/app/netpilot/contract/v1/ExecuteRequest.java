@@ -74,6 +74,7 @@ public  final class ExecuteRequest extends
     CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE(163),
     RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE(164),
     SET_RUNTIME_TARGET_TRANSFER_PAUSED(165),
+    SET_SELECTOR_GROUP_SELECTION(166),
     RECOVER_RUNTIME_DNS(225),
     VERIFY_RUNTIME_TARGET(226),
     TARGET_OPERATION_INTENT(227),
@@ -184,6 +185,7 @@ public  final class ExecuteRequest extends
         case 163: return CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE;
         case 164: return RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE;
         case 165: return SET_RUNTIME_TARGET_TRANSFER_PAUSED;
+        case 166: return SET_SELECTOR_GROUP_SELECTION;
         case 225: return RECOVER_RUNTIME_DNS;
         case 226: return VERIFY_RUNTIME_TARGET;
         case 227: return TARGET_OPERATION_INTENT;
@@ -3137,6 +3139,56 @@ public  final class ExecuteRequest extends
    */
   private void clearSetRuntimeTargetTransferPaused() {
     if (operationCase_ == 165) {
+      operationCase_ = 0;
+      operation_ = null;
+    }
+  }
+
+  public static final int SET_SELECTOR_GROUP_SELECTION_FIELD_NUMBER = 166;
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+   */
+  @java.lang.Override
+  public boolean hasSetSelectorGroupSelection() {
+    return operationCase_ == 166;
+  }
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.SetSelectorGroupSelectionRequest getSetSelectorGroupSelection() {
+    if (operationCase_ == 166) {
+       return (app.netpilot.contract.v1.SetSelectorGroupSelectionRequest) operation_;
+    }
+    return app.netpilot.contract.v1.SetSelectorGroupSelectionRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+   */
+  private void setSetSelectorGroupSelection(app.netpilot.contract.v1.SetSelectorGroupSelectionRequest value) {
+    value.getClass();
+  operation_ = value;
+    operationCase_ = 166;
+  }
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+   */
+  private void mergeSetSelectorGroupSelection(app.netpilot.contract.v1.SetSelectorGroupSelectionRequest value) {
+    value.getClass();
+  if (operationCase_ == 166 &&
+        operation_ != app.netpilot.contract.v1.SetSelectorGroupSelectionRequest.getDefaultInstance()) {
+      operation_ = app.netpilot.contract.v1.SetSelectorGroupSelectionRequest.newBuilder((app.netpilot.contract.v1.SetSelectorGroupSelectionRequest) operation_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      operation_ = value;
+    }
+    operationCase_ = 166;
+  }
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+   */
+  private void clearSetSelectorGroupSelection() {
+    if (operationCase_ == 166) {
       operationCase_ = 0;
       operation_ = null;
     }
@@ -7884,6 +7936,54 @@ public  final class ExecuteRequest extends
     }
 
     /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    @java.lang.Override
+    public boolean hasSetSelectorGroupSelection() {
+      return instance.hasSetSelectorGroupSelection();
+    }
+    /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.SetSelectorGroupSelectionRequest getSetSelectorGroupSelection() {
+      return instance.getSetSelectorGroupSelection();
+    }
+    /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    public Builder setSetSelectorGroupSelection(app.netpilot.contract.v1.SetSelectorGroupSelectionRequest value) {
+      copyOnWrite();
+      instance.setSetSelectorGroupSelection(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    public Builder setSetSelectorGroupSelection(
+        app.netpilot.contract.v1.SetSelectorGroupSelectionRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetSelectorGroupSelection(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    public Builder mergeSetSelectorGroupSelection(app.netpilot.contract.v1.SetSelectorGroupSelectionRequest value) {
+      copyOnWrite();
+      instance.mergeSetSelectorGroupSelection(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SetSelectorGroupSelectionRequest set_selector_group_selection = 166;</code>
+     */
+    public Builder clearSetSelectorGroupSelection() {
+      copyOnWrite();
+      instance.clearSetSelectorGroupSelection();
+      return this;
+    }
+
+    /**
      * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
      */
     @java.lang.Override
@@ -9743,6 +9843,7 @@ public  final class ExecuteRequest extends
             app.netpilot.contract.v1.ClearRuntimeEnhancementTargetCacheRequest.class,
             app.netpilot.contract.v1.RestoreRuntimeEnhancementTargetCacheRequest.class,
             app.netpilot.contract.v1.SetRuntimeTargetTransferPausedRequest.class,
+            app.netpilot.contract.v1.SetSelectorGroupSelectionRequest.class,
             app.netpilot.contract.v1.ReportUiHeartbeatRequest.class,
             app.netpilot.contract.v1.ReportUiSessionEndRequest.class,
             app.netpilot.contract.v1.ProbePathsRequest.class,
@@ -9774,7 +9875,7 @@ public  final class ExecuteRequest extends
             app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsRequest.class,
           };
           java.lang.String info =
-              "\u0000_\u0001\u0000d\u00e4_\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
+              "\u0000`\u0001\u0000d\u00e4`\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
               "i<\u0000j<\u0000k<\u0000l<\u0000m<\u0000n<\u0000o<\u0000p<\u0000q<\u0000r<\u0000" +
               "s<\u0000t<\u0000u<\u0000v<\u0000w<\u0000x<\u0000y<\u0000z<\u0000{<\u0000|<\u0000" +
               "}<\u0000~<\u0000<\u0000\u0080<\u0000\u0081<\u0000\u0082<\u0000\u0083<\u0000\u0084" +
@@ -9783,11 +9884,11 @@ public  final class ExecuteRequest extends
               "<\u0000\u0092<\u0000\u0093<\u0000\u0094<\u0000\u0095<\u0000\u0096<\u0000\u0097<\u0000" +
               "\u0098<\u0000\u0099<\u0000\u009a<\u0000\u009b<\u0000\u009c<\u0000\u009d<\u0000\u009e" +
               "<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000\u00a4<\u0000" +
-              "\u00a5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00cc<\u0000\u00cd" +
-              "<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000" +
-              "\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9<\u0000\u00da" +
-              "<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000\u00de<\u0000\u00df<\u0000\u00e0<\u0000" +
-              "\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4<\u0000";
+              "\u00a5<\u0000\u00a6<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00cc" +
+              "<\u0000\u00cd<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000" +
+              "\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9" +
+              "<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000\u00de<\u0000\u00df<\u0000" +
+              "\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

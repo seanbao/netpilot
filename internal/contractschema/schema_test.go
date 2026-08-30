@@ -29,7 +29,7 @@ const (
 	schemaRoot            = contractRoot + "/netpilot/v1"
 	contractPackage       = "netpilot.v1."
 	protocolVersion       = 1
-	canonicalFixtureCount = 207
+	canonicalFixtureCount = 213
 )
 
 var fixtureMutationOperations = map[protoreflect.Name]protoreflect.EnumNumber{
@@ -50,6 +50,7 @@ var fixtureMutationOperations = map[protoreflect.Name]protoreflect.EnumNumber{
 	"clear_runtime_enhancement_target_cache":   163,
 	"restore_runtime_enhancement_target_cache": 164,
 	"set_runtime_target_transfer_paused":       165,
+	"set_selector_group_selection":             166,
 }
 
 var fixtureHostCommandOperations = map[protoreflect.Name]protoreflect.EnumNumber{
@@ -78,6 +79,7 @@ var fixtureMutationOperationNumbers = map[protoreflect.EnumNumber]protoreflect.N
 	163: "clear_runtime_enhancement_target_cache",
 	164: "restore_runtime_enhancement_target_cache",
 	165: "set_runtime_target_transfer_paused",
+	166: "set_selector_group_selection",
 	204: "update_ui_preferences",
 	205: "apply_tunnel_preferences",
 	212: "start_tunnel",
@@ -327,6 +329,7 @@ func TestOperationInventoryMatchesBothExecuteOneofs(t *testing.T) {
 		"OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE":   163,
 		"OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE": 164,
 		"OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED":       165,
+		"OPERATION_SET_SELECTOR_GROUP_SELECTION":             166,
 		"OPERATION_RECOVER_RUNTIME_DNS":                      225,
 		"OPERATION_VERIFY_RUNTIME_TARGET":                    226,
 		"OPERATION_TARGET_OPERATION_INTENT":                  227,
@@ -2369,6 +2372,7 @@ func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 		"adaptive_routing_migration": 15,
 		"configuration_revision":     16,
 		"profile_content_sha256":     17,
+		"selector_overrides":         18,
 	})
 	assertExactFields(t, messageDescriptor(t, files, "RuntimeChange"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"id":                      1,

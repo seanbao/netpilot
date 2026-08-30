@@ -1,0 +1,25 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "setSelectorGroupSelection": {
+      "closeExistingConnections": false,
+      "expectedConfigurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedControlRevision": "0",
+      "profileId": "profile-home",
+      "select": {
+        "groupName": "\u81ea\u52a8 <&>",
+        "memberName": "\u9999\u6e2f-A"
+      }
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:00000000000000000000000000000001",
+    "operation": "OPERATION_SET_SELECTOR_GROUP_SELECTION",
+    "payloadFingerprint": "sha256:0b083401dbda451c8007783661da1f72ba39bb8d05c989af80129b8d8d377456"
+  },
+  "protocolVersion": 1,
+  "requestId": "selector-overrides-select",
+  "schemaFingerprint": "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
+}

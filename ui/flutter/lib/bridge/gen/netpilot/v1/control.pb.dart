@@ -10600,6 +10600,525 @@ class RuntimeTargetTransferControlMutationResponse
   RuntimeTargetTransferControlMutationResult ensureResult() => $_ensure(2);
 }
 
+class SelectGroupMember extends $pb.GeneratedMessage {
+  factory SelectGroupMember({
+    $core.String? groupName,
+    $core.String? memberName,
+  }) {
+    final $result = create();
+    if (groupName != null) {
+      $result.groupName = groupName;
+    }
+    if (memberName != null) {
+      $result.memberName = memberName;
+    }
+    return $result;
+  }
+  SelectGroupMember._() : super();
+  factory SelectGroupMember.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory SelectGroupMember.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SelectGroupMember',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'groupName')
+    ..aOS(2, _omitFieldNames ? '' : 'memberName')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  SelectGroupMember clone() => SelectGroupMember()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  SelectGroupMember copyWith(void Function(SelectGroupMember) updates) =>
+      super.copyWith((message) => updates(message as SelectGroupMember))
+          as SelectGroupMember;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SelectGroupMember create() => SelectGroupMember._();
+  SelectGroupMember createEmptyInstance() => create();
+  static $pb.PbList<SelectGroupMember> createRepeated() =>
+      $pb.PbList<SelectGroupMember>();
+  @$core.pragma('dart2js:noInline')
+  static SelectGroupMember getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SelectGroupMember>(create);
+  static SelectGroupMember? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get groupName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set groupName($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasGroupName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearGroupName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get memberName => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set memberName($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasMemberName() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearMemberName() => $_clearField(2);
+}
+
+class ResetGroupSelection extends $pb.GeneratedMessage {
+  factory ResetGroupSelection({
+    $core.String? groupName,
+  }) {
+    final $result = create();
+    if (groupName != null) {
+      $result.groupName = groupName;
+    }
+    return $result;
+  }
+  ResetGroupSelection._() : super();
+  factory ResetGroupSelection.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ResetGroupSelection.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ResetGroupSelection',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'groupName')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ResetGroupSelection clone() => ResetGroupSelection()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ResetGroupSelection copyWith(void Function(ResetGroupSelection) updates) =>
+      super.copyWith((message) => updates(message as ResetGroupSelection))
+          as ResetGroupSelection;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ResetGroupSelection create() => ResetGroupSelection._();
+  ResetGroupSelection createEmptyInstance() => create();
+  static $pb.PbList<ResetGroupSelection> createRepeated() =>
+      $pb.PbList<ResetGroupSelection>();
+  @$core.pragma('dart2js:noInline')
+  static ResetGroupSelection getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ResetGroupSelection>(create);
+  static ResetGroupSelection? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get groupName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set groupName($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasGroupName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearGroupName() => $_clearField(1);
+}
+
+class ResetAllGroupSelections extends $pb.GeneratedMessage {
+  factory ResetAllGroupSelections() => create();
+  ResetAllGroupSelections._() : super();
+  factory ResetAllGroupSelections.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory ResetAllGroupSelections.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ResetAllGroupSelections',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  ResetAllGroupSelections clone() =>
+      ResetAllGroupSelections()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  ResetAllGroupSelections copyWith(
+          void Function(ResetAllGroupSelections) updates) =>
+      super.copyWith((message) => updates(message as ResetAllGroupSelections))
+          as ResetAllGroupSelections;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static ResetAllGroupSelections create() => ResetAllGroupSelections._();
+  ResetAllGroupSelections createEmptyInstance() => create();
+  static $pb.PbList<ResetAllGroupSelections> createRepeated() =>
+      $pb.PbList<ResetAllGroupSelections>();
+  @$core.pragma('dart2js:noInline')
+  static ResetAllGroupSelections getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ResetAllGroupSelections>(create);
+  static ResetAllGroupSelections? _defaultInstance;
+}
+
+enum SetSelectorGroupSelectionRequest_Action {
+  select,
+  resetGroup,
+  resetAll,
+  notSet
+}
+
+class SetSelectorGroupSelectionRequest extends $pb.GeneratedMessage {
+  factory SetSelectorGroupSelectionRequest({
+    $core.String? profileId,
+    $core.String? expectedConfigurationRevision,
+    $fixnum.Int64? expectedControlRevision,
+    SelectGroupMember? select,
+    ResetGroupSelection? resetGroup,
+    ResetAllGroupSelections? resetAll,
+    $core.bool? closeExistingConnections,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (expectedConfigurationRevision != null) {
+      $result.expectedConfigurationRevision = expectedConfigurationRevision;
+    }
+    if (expectedControlRevision != null) {
+      $result.expectedControlRevision = expectedControlRevision;
+    }
+    if (select != null) {
+      $result.select = select;
+    }
+    if (resetGroup != null) {
+      $result.resetGroup = resetGroup;
+    }
+    if (resetAll != null) {
+      $result.resetAll = resetAll;
+    }
+    if (closeExistingConnections != null) {
+      $result.closeExistingConnections = closeExistingConnections;
+    }
+    return $result;
+  }
+  SetSelectorGroupSelectionRequest._() : super();
+  factory SetSelectorGroupSelectionRequest.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory SetSelectorGroupSelectionRequest.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static const $core.Map<$core.int, SetSelectorGroupSelectionRequest_Action>
+      _SetSelectorGroupSelectionRequest_ActionByTag = {
+    4: SetSelectorGroupSelectionRequest_Action.select,
+    5: SetSelectorGroupSelectionRequest_Action.resetGroup,
+    6: SetSelectorGroupSelectionRequest_Action.resetAll,
+    0: SetSelectorGroupSelectionRequest_Action.notSet
+  };
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SetSelectorGroupSelectionRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..oo(0, [4, 5, 6])
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOS(2, _omitFieldNames ? '' : 'expectedConfigurationRevision')
+    ..a<$fixnum.Int64>(3, _omitFieldNames ? '' : 'expectedControlRevision',
+        $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOM<SelectGroupMember>(4, _omitFieldNames ? '' : 'select',
+        subBuilder: SelectGroupMember.create)
+    ..aOM<ResetGroupSelection>(5, _omitFieldNames ? '' : 'resetGroup',
+        subBuilder: ResetGroupSelection.create)
+    ..aOM<ResetAllGroupSelections>(6, _omitFieldNames ? '' : 'resetAll',
+        subBuilder: ResetAllGroupSelections.create)
+    ..aOB(7, _omitFieldNames ? '' : 'closeExistingConnections')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  SetSelectorGroupSelectionRequest clone() =>
+      SetSelectorGroupSelectionRequest()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  SetSelectorGroupSelectionRequest copyWith(
+          void Function(SetSelectorGroupSelectionRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as SetSelectorGroupSelectionRequest))
+          as SetSelectorGroupSelectionRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SetSelectorGroupSelectionRequest create() =>
+      SetSelectorGroupSelectionRequest._();
+  SetSelectorGroupSelectionRequest createEmptyInstance() => create();
+  static $pb.PbList<SetSelectorGroupSelectionRequest> createRepeated() =>
+      $pb.PbList<SetSelectorGroupSelectionRequest>();
+  @$core.pragma('dart2js:noInline')
+  static SetSelectorGroupSelectionRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SetSelectorGroupSelectionRequest>(
+          create);
+  static SetSelectorGroupSelectionRequest? _defaultInstance;
+
+  SetSelectorGroupSelectionRequest_Action whichAction() =>
+      _SetSelectorGroupSelectionRequest_ActionByTag[$_whichOneof(0)]!;
+  void clearAction() => $_clearField($_whichOneof(0));
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get expectedConfigurationRevision => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set expectedConfigurationRevision($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasExpectedConfigurationRevision() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearExpectedConfigurationRevision() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get expectedControlRevision => $_getI64(2);
+  @$pb.TagNumber(3)
+  set expectedControlRevision($fixnum.Int64 v) {
+    $_setInt64(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasExpectedControlRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearExpectedControlRevision() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  SelectGroupMember get select => $_getN(3);
+  @$pb.TagNumber(4)
+  set select(SelectGroupMember v) {
+    $_setField(4, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasSelect() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSelect() => $_clearField(4);
+  @$pb.TagNumber(4)
+  SelectGroupMember ensureSelect() => $_ensure(3);
+
+  @$pb.TagNumber(5)
+  ResetGroupSelection get resetGroup => $_getN(4);
+  @$pb.TagNumber(5)
+  set resetGroup(ResetGroupSelection v) {
+    $_setField(5, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasResetGroup() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearResetGroup() => $_clearField(5);
+  @$pb.TagNumber(5)
+  ResetGroupSelection ensureResetGroup() => $_ensure(4);
+
+  @$pb.TagNumber(6)
+  ResetAllGroupSelections get resetAll => $_getN(5);
+  @$pb.TagNumber(6)
+  set resetAll(ResetAllGroupSelections v) {
+    $_setField(6, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasResetAll() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearResetAll() => $_clearField(6);
+  @$pb.TagNumber(6)
+  ResetAllGroupSelections ensureResetAll() => $_ensure(5);
+
+  @$pb.TagNumber(7)
+  $core.bool get closeExistingConnections => $_getBF(6);
+  @$pb.TagNumber(7)
+  set closeExistingConnections($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasCloseExistingConnections() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearCloseExistingConnections() => $_clearField(7);
+}
+
+/// The receipt and flags describe committed intent. Native application is separate.
+class SetSelectorGroupSelectionResponse extends $pb.GeneratedMessage {
+  factory SetSelectorGroupSelectionResponse({
+    $core.String? profileId,
+    $0.MutationReceipt? mutation,
+    $fixnum.Int64? controlRevision,
+    $core.bool? appliesToNewConnections,
+    $core.bool? closeExistingConnections,
+  }) {
+    final $result = create();
+    if (profileId != null) {
+      $result.profileId = profileId;
+    }
+    if (mutation != null) {
+      $result.mutation = mutation;
+    }
+    if (controlRevision != null) {
+      $result.controlRevision = controlRevision;
+    }
+    if (appliesToNewConnections != null) {
+      $result.appliesToNewConnections = appliesToNewConnections;
+    }
+    if (closeExistingConnections != null) {
+      $result.closeExistingConnections = closeExistingConnections;
+    }
+    return $result;
+  }
+  SetSelectorGroupSelectionResponse._() : super();
+  factory SetSelectorGroupSelectionResponse.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory SetSelectorGroupSelectionResponse.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SetSelectorGroupSelectionResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'profileId')
+    ..aOM<$0.MutationReceipt>(2, _omitFieldNames ? '' : 'mutation',
+        subBuilder: $0.MutationReceipt.create)
+    ..a<$fixnum.Int64>(
+        3, _omitFieldNames ? '' : 'controlRevision', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOB(4, _omitFieldNames ? '' : 'appliesToNewConnections')
+    ..aOB(5, _omitFieldNames ? '' : 'closeExistingConnections')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  SetSelectorGroupSelectionResponse clone() =>
+      SetSelectorGroupSelectionResponse()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  SetSelectorGroupSelectionResponse copyWith(
+          void Function(SetSelectorGroupSelectionResponse) updates) =>
+      super.copyWith((message) =>
+              updates(message as SetSelectorGroupSelectionResponse))
+          as SetSelectorGroupSelectionResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SetSelectorGroupSelectionResponse create() =>
+      SetSelectorGroupSelectionResponse._();
+  SetSelectorGroupSelectionResponse createEmptyInstance() => create();
+  static $pb.PbList<SetSelectorGroupSelectionResponse> createRepeated() =>
+      $pb.PbList<SetSelectorGroupSelectionResponse>();
+  @$core.pragma('dart2js:noInline')
+  static SetSelectorGroupSelectionResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SetSelectorGroupSelectionResponse>(
+          create);
+  static SetSelectorGroupSelectionResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get profileId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set profileId($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasProfileId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearProfileId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $0.MutationReceipt get mutation => $_getN(1);
+  @$pb.TagNumber(2)
+  set mutation($0.MutationReceipt v) {
+    $_setField(2, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasMutation() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearMutation() => $_clearField(2);
+  @$pb.TagNumber(2)
+  $0.MutationReceipt ensureMutation() => $_ensure(1);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get controlRevision => $_getI64(2);
+  @$pb.TagNumber(3)
+  set controlRevision($fixnum.Int64 v) {
+    $_setInt64(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasControlRevision() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearControlRevision() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.bool get appliesToNewConnections => $_getBF(3);
+  @$pb.TagNumber(4)
+  set appliesToNewConnections($core.bool v) {
+    $_setBool(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasAppliesToNewConnections() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearAppliesToNewConnections() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.bool get closeExistingConnections => $_getBF(4);
+  @$pb.TagNumber(5)
+  set closeExistingConnections($core.bool v) {
+    $_setBool(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasCloseExistingConnections() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearCloseExistingConnections() => $_clearField(5);
+}
+
 /// User mutation: the Core journal commits this CAS and its result atomically.
 class ClearRuntimeTargetEvidenceRequest extends $pb.GeneratedMessage {
   factory ClearRuntimeTargetEvidenceRequest({
@@ -37406,6 +37925,8 @@ class RuntimeEnhancementDatagramAttempt extends $pb.GeneratedMessage {
     $fixnum.Int64? observedAtUnixMs,
     $fixnum.Int64? validUntilUnixMs,
     $core.Iterable<$core.String>? adapterChain,
+    $core.int? firstReplyElapsedMs,
+    $core.String? quicInitialState,
   }) {
     final $result = create();
     if (identityKind != null) {
@@ -37444,6 +37965,12 @@ class RuntimeEnhancementDatagramAttempt extends $pb.GeneratedMessage {
     if (adapterChain != null) {
       $result.adapterChain.addAll(adapterChain);
     }
+    if (firstReplyElapsedMs != null) {
+      $result.firstReplyElapsedMs = firstReplyElapsedMs;
+    }
+    if (quicInitialState != null) {
+      $result.quicInitialState = quicInitialState;
+    }
     return $result;
   }
   RuntimeEnhancementDatagramAttempt._() : super();
@@ -37474,6 +38001,9 @@ class RuntimeEnhancementDatagramAttempt extends $pb.GeneratedMessage {
     ..aInt64(10, _omitFieldNames ? '' : 'observedAtUnixMs')
     ..aInt64(11, _omitFieldNames ? '' : 'validUntilUnixMs')
     ..pPS(12, _omitFieldNames ? '' : 'adapterChain')
+    ..a<$core.int>(
+        13, _omitFieldNames ? '' : 'firstReplyElapsedMs', $pb.PbFieldType.OU3)
+    ..aOS(14, _omitFieldNames ? '' : 'quicInitialState')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -37638,6 +38168,30 @@ class RuntimeEnhancementDatagramAttempt extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(12)
   $pb.PbList<$core.String> get adapterChain => $_getList(11);
+
+  @$pb.TagNumber(13)
+  $core.int get firstReplyElapsedMs => $_getIZ(12);
+  @$pb.TagNumber(13)
+  set firstReplyElapsedMs($core.int v) {
+    $_setUnsignedInt32(12, v);
+  }
+
+  @$pb.TagNumber(13)
+  $core.bool hasFirstReplyElapsedMs() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearFirstReplyElapsedMs() => $_clearField(13);
+
+  @$pb.TagNumber(14)
+  $core.String get quicInitialState => $_getSZ(13);
+  @$pb.TagNumber(14)
+  set quicInitialState($core.String v) {
+    $_setString(13, v);
+  }
+
+  @$pb.TagNumber(14)
+  $core.bool hasQuicInitialState() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearQuicInitialState() => $_clearField(14);
 }
 
 class RuntimeEnhancementTargetCacheEntry extends $pb.GeneratedMessage {
@@ -38787,6 +39341,7 @@ enum ExecuteRequest_Operation {
   clearRuntimeEnhancementTargetCache,
   restoreRuntimeEnhancementTargetCache,
   setRuntimeTargetTransferPaused,
+  setSelectorGroupSelection,
   reportUiHeartbeat,
   reportUiSessionEnd,
   probePaths,
@@ -38891,6 +39446,7 @@ class ExecuteRequest extends $pb.GeneratedMessage {
     RestoreRuntimeEnhancementTargetCacheRequest?
         restoreRuntimeEnhancementTargetCache,
     SetRuntimeTargetTransferPausedRequest? setRuntimeTargetTransferPaused,
+    SetSelectorGroupSelectionRequest? setSelectorGroupSelection,
     $1.ReportUiHeartbeatRequest? reportUiHeartbeat,
     $1.ReportUiSessionEndRequest? reportUiSessionEnd,
     $1.ProbePathsRequest? probePaths,
@@ -39129,6 +39685,9 @@ class ExecuteRequest extends $pb.GeneratedMessage {
     if (setRuntimeTargetTransferPaused != null) {
       $result.setRuntimeTargetTransferPaused = setRuntimeTargetTransferPaused;
     }
+    if (setSelectorGroupSelection != null) {
+      $result.setSelectorGroupSelection = setSelectorGroupSelection;
+    }
     if (reportUiHeartbeat != null) {
       $result.reportUiHeartbeat = reportUiHeartbeat;
     }
@@ -39295,6 +39854,7 @@ class ExecuteRequest extends $pb.GeneratedMessage {
     163: ExecuteRequest_Operation.clearRuntimeEnhancementTargetCache,
     164: ExecuteRequest_Operation.restoreRuntimeEnhancementTargetCache,
     165: ExecuteRequest_Operation.setRuntimeTargetTransferPaused,
+    166: ExecuteRequest_Operation.setSelectorGroupSelection,
     200: ExecuteRequest_Operation.reportUiHeartbeat,
     201: ExecuteRequest_Operation.reportUiSessionEnd,
     202: ExecuteRequest_Operation.probePaths,
@@ -39397,6 +39957,7 @@ class ExecuteRequest extends $pb.GeneratedMessage {
       163,
       164,
       165,
+      166,
       200,
       201,
       202,
@@ -39614,6 +40175,9 @@ class ExecuteRequest extends $pb.GeneratedMessage {
     ..aOM<SetRuntimeTargetTransferPausedRequest>(
         165, _omitFieldNames ? '' : 'setRuntimeTargetTransferPaused',
         subBuilder: SetRuntimeTargetTransferPausedRequest.create)
+    ..aOM<SetSelectorGroupSelectionRequest>(
+        166, _omitFieldNames ? '' : 'setSelectorGroupSelection',
+        subBuilder: SetSelectorGroupSelectionRequest.create)
     ..aOM<$1.ReportUiHeartbeatRequest>(
         200, _omitFieldNames ? '' : 'reportUiHeartbeat',
         subBuilder: $1.ReportUiHeartbeatRequest.create)
@@ -40706,94 +41270,109 @@ class ExecuteRequest extends $pb.GeneratedMessage {
   SetRuntimeTargetTransferPausedRequest
       ensureSetRuntimeTargetTransferPaused() => $_ensure(65);
 
+  @$pb.TagNumber(166)
+  SetSelectorGroupSelectionRequest get setSelectorGroupSelection => $_getN(66);
+  @$pb.TagNumber(166)
+  set setSelectorGroupSelection(SetSelectorGroupSelectionRequest v) {
+    $_setField(166, v);
+  }
+
+  @$pb.TagNumber(166)
+  $core.bool hasSetSelectorGroupSelection() => $_has(66);
+  @$pb.TagNumber(166)
+  void clearSetSelectorGroupSelection() => $_clearField(166);
+  @$pb.TagNumber(166)
+  SetSelectorGroupSelectionRequest ensureSetSelectorGroupSelection() =>
+      $_ensure(66);
+
   @$pb.TagNumber(200)
-  $1.ReportUiHeartbeatRequest get reportUiHeartbeat => $_getN(66);
+  $1.ReportUiHeartbeatRequest get reportUiHeartbeat => $_getN(67);
   @$pb.TagNumber(200)
   set reportUiHeartbeat($1.ReportUiHeartbeatRequest v) {
     $_setField(200, v);
   }
 
   @$pb.TagNumber(200)
-  $core.bool hasReportUiHeartbeat() => $_has(66);
+  $core.bool hasReportUiHeartbeat() => $_has(67);
   @$pb.TagNumber(200)
   void clearReportUiHeartbeat() => $_clearField(200);
   @$pb.TagNumber(200)
-  $1.ReportUiHeartbeatRequest ensureReportUiHeartbeat() => $_ensure(66);
+  $1.ReportUiHeartbeatRequest ensureReportUiHeartbeat() => $_ensure(67);
 
   @$pb.TagNumber(201)
-  $1.ReportUiSessionEndRequest get reportUiSessionEnd => $_getN(67);
+  $1.ReportUiSessionEndRequest get reportUiSessionEnd => $_getN(68);
   @$pb.TagNumber(201)
   set reportUiSessionEnd($1.ReportUiSessionEndRequest v) {
     $_setField(201, v);
   }
 
   @$pb.TagNumber(201)
-  $core.bool hasReportUiSessionEnd() => $_has(67);
+  $core.bool hasReportUiSessionEnd() => $_has(68);
   @$pb.TagNumber(201)
   void clearReportUiSessionEnd() => $_clearField(201);
   @$pb.TagNumber(201)
-  $1.ReportUiSessionEndRequest ensureReportUiSessionEnd() => $_ensure(67);
+  $1.ReportUiSessionEndRequest ensureReportUiSessionEnd() => $_ensure(68);
 
   @$pb.TagNumber(202)
-  $1.ProbePathsRequest get probePaths => $_getN(68);
+  $1.ProbePathsRequest get probePaths => $_getN(69);
   @$pb.TagNumber(202)
   set probePaths($1.ProbePathsRequest v) {
     $_setField(202, v);
   }
 
   @$pb.TagNumber(202)
-  $core.bool hasProbePaths() => $_has(68);
+  $core.bool hasProbePaths() => $_has(69);
   @$pb.TagNumber(202)
   void clearProbePaths() => $_clearField(202);
   @$pb.TagNumber(202)
-  $1.ProbePathsRequest ensureProbePaths() => $_ensure(68);
+  $1.ProbePathsRequest ensureProbePaths() => $_ensure(69);
 
   @$pb.TagNumber(203)
-  $1.LoadUiPreferencesRequest get loadUiPreferences => $_getN(69);
+  $1.LoadUiPreferencesRequest get loadUiPreferences => $_getN(70);
   @$pb.TagNumber(203)
   set loadUiPreferences($1.LoadUiPreferencesRequest v) {
     $_setField(203, v);
   }
 
   @$pb.TagNumber(203)
-  $core.bool hasLoadUiPreferences() => $_has(69);
+  $core.bool hasLoadUiPreferences() => $_has(70);
   @$pb.TagNumber(203)
   void clearLoadUiPreferences() => $_clearField(203);
   @$pb.TagNumber(203)
-  $1.LoadUiPreferencesRequest ensureLoadUiPreferences() => $_ensure(69);
+  $1.LoadUiPreferencesRequest ensureLoadUiPreferences() => $_ensure(70);
 
   @$pb.TagNumber(204)
-  $1.UpdateUiPreferencesRequest get updateUiPreferences => $_getN(70);
+  $1.UpdateUiPreferencesRequest get updateUiPreferences => $_getN(71);
   @$pb.TagNumber(204)
   set updateUiPreferences($1.UpdateUiPreferencesRequest v) {
     $_setField(204, v);
   }
 
   @$pb.TagNumber(204)
-  $core.bool hasUpdateUiPreferences() => $_has(70);
+  $core.bool hasUpdateUiPreferences() => $_has(71);
   @$pb.TagNumber(204)
   void clearUpdateUiPreferences() => $_clearField(204);
   @$pb.TagNumber(204)
-  $1.UpdateUiPreferencesRequest ensureUpdateUiPreferences() => $_ensure(70);
+  $1.UpdateUiPreferencesRequest ensureUpdateUiPreferences() => $_ensure(71);
 
   @$pb.TagNumber(205)
-  $1.ApplyTunnelPreferencesRequest get applyTunnelPreferences => $_getN(71);
+  $1.ApplyTunnelPreferencesRequest get applyTunnelPreferences => $_getN(72);
   @$pb.TagNumber(205)
   set applyTunnelPreferences($1.ApplyTunnelPreferencesRequest v) {
     $_setField(205, v);
   }
 
   @$pb.TagNumber(205)
-  $core.bool hasApplyTunnelPreferences() => $_has(71);
+  $core.bool hasApplyTunnelPreferences() => $_has(72);
   @$pb.TagNumber(205)
   void clearApplyTunnelPreferences() => $_clearField(205);
   @$pb.TagNumber(205)
   $1.ApplyTunnelPreferencesRequest ensureApplyTunnelPreferences() =>
-      $_ensure(71);
+      $_ensure(72);
 
   @$pb.TagNumber(206)
   $1.NotificationPermissionStatusRequest get getNotificationPermissionStatus =>
-      $_getN(72);
+      $_getN(73);
   @$pb.TagNumber(206)
   set getNotificationPermissionStatus(
       $1.NotificationPermissionStatusRequest v) {
@@ -40801,314 +41380,314 @@ class ExecuteRequest extends $pb.GeneratedMessage {
   }
 
   @$pb.TagNumber(206)
-  $core.bool hasGetNotificationPermissionStatus() => $_has(72);
+  $core.bool hasGetNotificationPermissionStatus() => $_has(73);
   @$pb.TagNumber(206)
   void clearGetNotificationPermissionStatus() => $_clearField(206);
   @$pb.TagNumber(206)
   $1.NotificationPermissionStatusRequest
-      ensureGetNotificationPermissionStatus() => $_ensure(72);
+      ensureGetNotificationPermissionStatus() => $_ensure(73);
 
   @$pb.TagNumber(207)
   $1.EnsureNotificationPermissionRequest get ensureNotificationPermission =>
-      $_getN(73);
+      $_getN(74);
   @$pb.TagNumber(207)
   set ensureNotificationPermission($1.EnsureNotificationPermissionRequest v) {
     $_setField(207, v);
   }
 
   @$pb.TagNumber(207)
-  $core.bool hasEnsureNotificationPermission() => $_has(73);
+  $core.bool hasEnsureNotificationPermission() => $_has(74);
   @$pb.TagNumber(207)
   void clearEnsureNotificationPermission() => $_clearField(207);
   @$pb.TagNumber(207)
   $1.EnsureNotificationPermissionRequest ensureEnsureNotificationPermission() =>
-      $_ensure(73);
+      $_ensure(74);
 
   @$pb.TagNumber(208)
-  $1.OpenSettingsRequest get openAppSettings => $_getN(74);
+  $1.OpenSettingsRequest get openAppSettings => $_getN(75);
   @$pb.TagNumber(208)
   set openAppSettings($1.OpenSettingsRequest v) {
     $_setField(208, v);
   }
 
   @$pb.TagNumber(208)
-  $core.bool hasOpenAppSettings() => $_has(74);
+  $core.bool hasOpenAppSettings() => $_has(75);
   @$pb.TagNumber(208)
   void clearOpenAppSettings() => $_clearField(208);
   @$pb.TagNumber(208)
-  $1.OpenSettingsRequest ensureOpenAppSettings() => $_ensure(74);
+  $1.OpenSettingsRequest ensureOpenAppSettings() => $_ensure(75);
 
   @$pb.TagNumber(209)
-  DeferredOperationRequest get openBatteryOptimizationSettings => $_getN(75);
+  DeferredOperationRequest get openBatteryOptimizationSettings => $_getN(76);
   @$pb.TagNumber(209)
   set openBatteryOptimizationSettings(DeferredOperationRequest v) {
     $_setField(209, v);
   }
 
   @$pb.TagNumber(209)
-  $core.bool hasOpenBatteryOptimizationSettings() => $_has(75);
+  $core.bool hasOpenBatteryOptimizationSettings() => $_has(76);
   @$pb.TagNumber(209)
   void clearOpenBatteryOptimizationSettings() => $_clearField(209);
   @$pb.TagNumber(209)
   DeferredOperationRequest ensureOpenBatteryOptimizationSettings() =>
-      $_ensure(75);
+      $_ensure(76);
 
   @$pb.TagNumber(210)
-  $1.ExportDiagnosticsRequest get exportDiagnostics => $_getN(76);
+  $1.ExportDiagnosticsRequest get exportDiagnostics => $_getN(77);
   @$pb.TagNumber(210)
   set exportDiagnostics($1.ExportDiagnosticsRequest v) {
     $_setField(210, v);
   }
 
   @$pb.TagNumber(210)
-  $core.bool hasExportDiagnostics() => $_has(76);
+  $core.bool hasExportDiagnostics() => $_has(77);
   @$pb.TagNumber(210)
   void clearExportDiagnostics() => $_clearField(210);
   @$pb.TagNumber(210)
-  $1.ExportDiagnosticsRequest ensureExportDiagnostics() => $_ensure(76);
+  $1.ExportDiagnosticsRequest ensureExportDiagnostics() => $_ensure(77);
 
   @$pb.TagNumber(211)
-  $1.PickProfileFileRequest get pickProfileFile => $_getN(77);
+  $1.PickProfileFileRequest get pickProfileFile => $_getN(78);
   @$pb.TagNumber(211)
   set pickProfileFile($1.PickProfileFileRequest v) {
     $_setField(211, v);
   }
 
   @$pb.TagNumber(211)
-  $core.bool hasPickProfileFile() => $_has(77);
+  $core.bool hasPickProfileFile() => $_has(78);
   @$pb.TagNumber(211)
   void clearPickProfileFile() => $_clearField(211);
   @$pb.TagNumber(211)
-  $1.PickProfileFileRequest ensurePickProfileFile() => $_ensure(77);
+  $1.PickProfileFileRequest ensurePickProfileFile() => $_ensure(78);
 
   @$pb.TagNumber(212)
-  $1.StartTunnelRequest get startTunnel => $_getN(78);
+  $1.StartTunnelRequest get startTunnel => $_getN(79);
   @$pb.TagNumber(212)
   set startTunnel($1.StartTunnelRequest v) {
     $_setField(212, v);
   }
 
   @$pb.TagNumber(212)
-  $core.bool hasStartTunnel() => $_has(78);
+  $core.bool hasStartTunnel() => $_has(79);
   @$pb.TagNumber(212)
   void clearStartTunnel() => $_clearField(212);
   @$pb.TagNumber(212)
-  $1.StartTunnelRequest ensureStartTunnel() => $_ensure(78);
+  $1.StartTunnelRequest ensureStartTunnel() => $_ensure(79);
 
   @$pb.TagNumber(213)
-  $1.StopTunnelRequest get stopTunnel => $_getN(79);
+  $1.StopTunnelRequest get stopTunnel => $_getN(80);
   @$pb.TagNumber(213)
   set stopTunnel($1.StopTunnelRequest v) {
     $_setField(213, v);
   }
 
   @$pb.TagNumber(213)
-  $core.bool hasStopTunnel() => $_has(79);
+  $core.bool hasStopTunnel() => $_has(80);
   @$pb.TagNumber(213)
   void clearStopTunnel() => $_clearField(213);
   @$pb.TagNumber(213)
-  $1.StopTunnelRequest ensureStopTunnel() => $_ensure(79);
+  $1.StopTunnelRequest ensureStopTunnel() => $_ensure(80);
 
   @$pb.TagNumber(214)
-  $1.TunnelStatusRequest get getTunnelStatus => $_getN(80);
+  $1.TunnelStatusRequest get getTunnelStatus => $_getN(81);
   @$pb.TagNumber(214)
   set getTunnelStatus($1.TunnelStatusRequest v) {
     $_setField(214, v);
   }
 
   @$pb.TagNumber(214)
-  $core.bool hasGetTunnelStatus() => $_has(80);
+  $core.bool hasGetTunnelStatus() => $_has(81);
   @$pb.TagNumber(214)
   void clearGetTunnelStatus() => $_clearField(214);
   @$pb.TagNumber(214)
-  $1.TunnelStatusRequest ensureGetTunnelStatus() => $_ensure(80);
+  $1.TunnelStatusRequest ensureGetTunnelStatus() => $_ensure(81);
 
   @$pb.TagNumber(215)
-  $1.RecoverTunnelSessionRequest get recoverTunnelSession => $_getN(81);
+  $1.RecoverTunnelSessionRequest get recoverTunnelSession => $_getN(82);
   @$pb.TagNumber(215)
   set recoverTunnelSession($1.RecoverTunnelSessionRequest v) {
     $_setField(215, v);
   }
 
   @$pb.TagNumber(215)
-  $core.bool hasRecoverTunnelSession() => $_has(81);
+  $core.bool hasRecoverTunnelSession() => $_has(82);
   @$pb.TagNumber(215)
   void clearRecoverTunnelSession() => $_clearField(215);
   @$pb.TagNumber(215)
-  $1.RecoverTunnelSessionRequest ensureRecoverTunnelSession() => $_ensure(81);
+  $1.RecoverTunnelSessionRequest ensureRecoverTunnelSession() => $_ensure(82);
 
   @$pb.TagNumber(216)
-  $1.QueryHostCommandRequest get queryHostCommand => $_getN(82);
+  $1.QueryHostCommandRequest get queryHostCommand => $_getN(83);
   @$pb.TagNumber(216)
   set queryHostCommand($1.QueryHostCommandRequest v) {
     $_setField(216, v);
   }
 
   @$pb.TagNumber(216)
-  $core.bool hasQueryHostCommand() => $_has(82);
+  $core.bool hasQueryHostCommand() => $_has(83);
   @$pb.TagNumber(216)
   void clearQueryHostCommand() => $_clearField(216);
   @$pb.TagNumber(216)
-  $1.QueryHostCommandRequest ensureQueryHostCommand() => $_ensure(82);
+  $1.QueryHostCommandRequest ensureQueryHostCommand() => $_ensure(83);
 
   @$pb.TagNumber(217)
-  $1.ListHostCommandsRequest get listHostCommands => $_getN(83);
+  $1.ListHostCommandsRequest get listHostCommands => $_getN(84);
   @$pb.TagNumber(217)
   set listHostCommands($1.ListHostCommandsRequest v) {
     $_setField(217, v);
   }
 
   @$pb.TagNumber(217)
-  $core.bool hasListHostCommands() => $_has(83);
+  $core.bool hasListHostCommands() => $_has(84);
   @$pb.TagNumber(217)
   void clearListHostCommands() => $_clearField(217);
   @$pb.TagNumber(217)
-  $1.ListHostCommandsRequest ensureListHostCommands() => $_ensure(83);
+  $1.ListHostCommandsRequest ensureListHostCommands() => $_ensure(84);
 
   @$pb.TagNumber(218)
-  $1.HostDiagnosticsRequest get getHostDiagnostics => $_getN(84);
+  $1.HostDiagnosticsRequest get getHostDiagnostics => $_getN(85);
   @$pb.TagNumber(218)
   set getHostDiagnostics($1.HostDiagnosticsRequest v) {
     $_setField(218, v);
   }
 
   @$pb.TagNumber(218)
-  $core.bool hasGetHostDiagnostics() => $_has(84);
+  $core.bool hasGetHostDiagnostics() => $_has(85);
   @$pb.TagNumber(218)
   void clearGetHostDiagnostics() => $_clearField(218);
   @$pb.TagNumber(218)
-  $1.HostDiagnosticsRequest ensureGetHostDiagnostics() => $_ensure(84);
+  $1.HostDiagnosticsRequest ensureGetHostDiagnostics() => $_ensure(85);
 
   @$pb.TagNumber(219)
-  $1.HostSnapshotRequest get getHostSnapshot => $_getN(85);
+  $1.HostSnapshotRequest get getHostSnapshot => $_getN(86);
   @$pb.TagNumber(219)
   set getHostSnapshot($1.HostSnapshotRequest v) {
     $_setField(219, v);
   }
 
   @$pb.TagNumber(219)
-  $core.bool hasGetHostSnapshot() => $_has(85);
+  $core.bool hasGetHostSnapshot() => $_has(86);
   @$pb.TagNumber(219)
   void clearGetHostSnapshot() => $_clearField(219);
   @$pb.TagNumber(219)
-  $1.HostSnapshotRequest ensureGetHostSnapshot() => $_ensure(85);
+  $1.HostSnapshotRequest ensureGetHostSnapshot() => $_ensure(86);
 
   @$pb.TagNumber(220)
-  $1.ListInstalledAppsRequest get listInstalledApps => $_getN(86);
+  $1.ListInstalledAppsRequest get listInstalledApps => $_getN(87);
   @$pb.TagNumber(220)
   set listInstalledApps($1.ListInstalledAppsRequest v) {
     $_setField(220, v);
   }
 
   @$pb.TagNumber(220)
-  $core.bool hasListInstalledApps() => $_has(86);
+  $core.bool hasListInstalledApps() => $_has(87);
   @$pb.TagNumber(220)
   void clearListInstalledApps() => $_clearField(220);
   @$pb.TagNumber(220)
-  $1.ListInstalledAppsRequest ensureListInstalledApps() => $_ensure(86);
+  $1.ListInstalledAppsRequest ensureListInstalledApps() => $_ensure(87);
 
   @$pb.TagNumber(221)
-  $1.ReadRuleDraftRequest get readRuleDraft => $_getN(87);
+  $1.ReadRuleDraftRequest get readRuleDraft => $_getN(88);
   @$pb.TagNumber(221)
   set readRuleDraft($1.ReadRuleDraftRequest v) {
     $_setField(221, v);
   }
 
   @$pb.TagNumber(221)
-  $core.bool hasReadRuleDraft() => $_has(87);
+  $core.bool hasReadRuleDraft() => $_has(88);
   @$pb.TagNumber(221)
   void clearReadRuleDraft() => $_clearField(221);
   @$pb.TagNumber(221)
-  $1.ReadRuleDraftRequest ensureReadRuleDraft() => $_ensure(87);
+  $1.ReadRuleDraftRequest ensureReadRuleDraft() => $_ensure(88);
 
   @$pb.TagNumber(222)
-  $1.WriteRuleDraftRequest get writeRuleDraft => $_getN(88);
+  $1.WriteRuleDraftRequest get writeRuleDraft => $_getN(89);
   @$pb.TagNumber(222)
   set writeRuleDraft($1.WriteRuleDraftRequest v) {
     $_setField(222, v);
   }
 
   @$pb.TagNumber(222)
-  $core.bool hasWriteRuleDraft() => $_has(88);
+  $core.bool hasWriteRuleDraft() => $_has(89);
   @$pb.TagNumber(222)
   void clearWriteRuleDraft() => $_clearField(222);
   @$pb.TagNumber(222)
-  $1.WriteRuleDraftRequest ensureWriteRuleDraft() => $_ensure(88);
+  $1.WriteRuleDraftRequest ensureWriteRuleDraft() => $_ensure(89);
 
   @$pb.TagNumber(223)
-  $1.DeleteRuleDraftRequest get deleteRuleDraft => $_getN(89);
+  $1.DeleteRuleDraftRequest get deleteRuleDraft => $_getN(90);
   @$pb.TagNumber(223)
   set deleteRuleDraft($1.DeleteRuleDraftRequest v) {
     $_setField(223, v);
   }
 
   @$pb.TagNumber(223)
-  $core.bool hasDeleteRuleDraft() => $_has(89);
+  $core.bool hasDeleteRuleDraft() => $_has(90);
   @$pb.TagNumber(223)
   void clearDeleteRuleDraft() => $_clearField(223);
   @$pb.TagNumber(223)
-  $1.DeleteRuleDraftRequest ensureDeleteRuleDraft() => $_ensure(89);
+  $1.DeleteRuleDraftRequest ensureDeleteRuleDraft() => $_ensure(90);
 
   @$pb.TagNumber(224)
-  $1.FetchProfileSubscriptionRequest get fetchProfileSubscription => $_getN(90);
+  $1.FetchProfileSubscriptionRequest get fetchProfileSubscription => $_getN(91);
   @$pb.TagNumber(224)
   set fetchProfileSubscription($1.FetchProfileSubscriptionRequest v) {
     $_setField(224, v);
   }
 
   @$pb.TagNumber(224)
-  $core.bool hasFetchProfileSubscription() => $_has(90);
+  $core.bool hasFetchProfileSubscription() => $_has(91);
   @$pb.TagNumber(224)
   void clearFetchProfileSubscription() => $_clearField(224);
   @$pb.TagNumber(224)
   $1.FetchProfileSubscriptionRequest ensureFetchProfileSubscription() =>
-      $_ensure(90);
+      $_ensure(91);
 
   @$pb.TagNumber(225)
-  RecoverRuntimeDNSRequest get recoverRuntimeDns => $_getN(91);
+  RecoverRuntimeDNSRequest get recoverRuntimeDns => $_getN(92);
   @$pb.TagNumber(225)
   set recoverRuntimeDns(RecoverRuntimeDNSRequest v) {
     $_setField(225, v);
   }
 
   @$pb.TagNumber(225)
-  $core.bool hasRecoverRuntimeDns() => $_has(91);
+  $core.bool hasRecoverRuntimeDns() => $_has(92);
   @$pb.TagNumber(225)
   void clearRecoverRuntimeDns() => $_clearField(225);
   @$pb.TagNumber(225)
-  RecoverRuntimeDNSRequest ensureRecoverRuntimeDns() => $_ensure(91);
+  RecoverRuntimeDNSRequest ensureRecoverRuntimeDns() => $_ensure(92);
 
   @$pb.TagNumber(226)
-  VerifyRuntimeTargetRequest get verifyRuntimeTarget => $_getN(92);
+  VerifyRuntimeTargetRequest get verifyRuntimeTarget => $_getN(93);
   @$pb.TagNumber(226)
   set verifyRuntimeTarget(VerifyRuntimeTargetRequest v) {
     $_setField(226, v);
   }
 
   @$pb.TagNumber(226)
-  $core.bool hasVerifyRuntimeTarget() => $_has(92);
+  $core.bool hasVerifyRuntimeTarget() => $_has(93);
   @$pb.TagNumber(226)
   void clearVerifyRuntimeTarget() => $_clearField(226);
   @$pb.TagNumber(226)
-  VerifyRuntimeTargetRequest ensureVerifyRuntimeTarget() => $_ensure(92);
+  VerifyRuntimeTargetRequest ensureVerifyRuntimeTarget() => $_ensure(93);
 
   @$pb.TagNumber(227)
-  TargetOperationIntentRequest get targetOperationIntent => $_getN(93);
+  TargetOperationIntentRequest get targetOperationIntent => $_getN(94);
   @$pb.TagNumber(227)
   set targetOperationIntent(TargetOperationIntentRequest v) {
     $_setField(227, v);
   }
 
   @$pb.TagNumber(227)
-  $core.bool hasTargetOperationIntent() => $_has(93);
+  $core.bool hasTargetOperationIntent() => $_has(94);
   @$pb.TagNumber(227)
   void clearTargetOperationIntent() => $_clearField(227);
   @$pb.TagNumber(227)
-  TargetOperationIntentRequest ensureTargetOperationIntent() => $_ensure(93);
+  TargetOperationIntentRequest ensureTargetOperationIntent() => $_ensure(94);
 
   @$pb.TagNumber(228)
   $1.ProfileSubscriptionCheckSettingsRequest
-      get profileSubscriptionCheckSettings => $_getN(94);
+      get profileSubscriptionCheckSettings => $_getN(95);
   @$pb.TagNumber(228)
   set profileSubscriptionCheckSettings(
       $1.ProfileSubscriptionCheckSettingsRequest v) {
@@ -41116,12 +41695,12 @@ class ExecuteRequest extends $pb.GeneratedMessage {
   }
 
   @$pb.TagNumber(228)
-  $core.bool hasProfileSubscriptionCheckSettings() => $_has(94);
+  $core.bool hasProfileSubscriptionCheckSettings() => $_has(95);
   @$pb.TagNumber(228)
   void clearProfileSubscriptionCheckSettings() => $_clearField(228);
   @$pb.TagNumber(228)
   $1.ProfileSubscriptionCheckSettingsRequest
-      ensureProfileSubscriptionCheckSettings() => $_ensure(94);
+      ensureProfileSubscriptionCheckSettings() => $_ensure(95);
 }
 
 enum ExecuteResponse_Result {
@@ -41191,6 +41770,7 @@ enum ExecuteResponse_Result {
   clearRuntimeEnhancementTargetCache,
   restoreRuntimeEnhancementTargetCache,
   setRuntimeTargetTransferPaused,
+  setSelectorGroupSelection,
   reportUiHeartbeat,
   reportUiSessionEnd,
   probePaths,
@@ -41299,6 +41879,7 @@ class ExecuteResponse extends $pb.GeneratedMessage {
         restoreRuntimeEnhancementTargetCache,
     RuntimeTargetTransferControlMutationResponse?
         setRuntimeTargetTransferPaused,
+    SetSelectorGroupSelectionResponse? setSelectorGroupSelection,
     $1.ReportUiHeartbeatResponse? reportUiHeartbeat,
     $1.ReportUiSessionEndResponse? reportUiSessionEnd,
     $1.ProbePathsResponse? probePaths,
@@ -41537,6 +42118,9 @@ class ExecuteResponse extends $pb.GeneratedMessage {
     if (setRuntimeTargetTransferPaused != null) {
       $result.setRuntimeTargetTransferPaused = setRuntimeTargetTransferPaused;
     }
+    if (setSelectorGroupSelection != null) {
+      $result.setSelectorGroupSelection = setSelectorGroupSelection;
+    }
     if (reportUiHeartbeat != null) {
       $result.reportUiHeartbeat = reportUiHeartbeat;
     }
@@ -41703,6 +42287,7 @@ class ExecuteResponse extends $pb.GeneratedMessage {
     163: ExecuteResponse_Result.clearRuntimeEnhancementTargetCache,
     164: ExecuteResponse_Result.restoreRuntimeEnhancementTargetCache,
     165: ExecuteResponse_Result.setRuntimeTargetTransferPaused,
+    166: ExecuteResponse_Result.setSelectorGroupSelection,
     200: ExecuteResponse_Result.reportUiHeartbeat,
     201: ExecuteResponse_Result.reportUiSessionEnd,
     202: ExecuteResponse_Result.probePaths,
@@ -41805,6 +42390,7 @@ class ExecuteResponse extends $pb.GeneratedMessage {
       163,
       164,
       165,
+      166,
       200,
       201,
       202,
@@ -42022,6 +42608,9 @@ class ExecuteResponse extends $pb.GeneratedMessage {
     ..aOM<RuntimeTargetTransferControlMutationResponse>(
         165, _omitFieldNames ? '' : 'setRuntimeTargetTransferPaused',
         subBuilder: RuntimeTargetTransferControlMutationResponse.create)
+    ..aOM<SetSelectorGroupSelectionResponse>(
+        166, _omitFieldNames ? '' : 'setSelectorGroupSelection',
+        subBuilder: SetSelectorGroupSelectionResponse.create)
     ..aOM<$1.ReportUiHeartbeatResponse>(
         200, _omitFieldNames ? '' : 'reportUiHeartbeat',
         subBuilder: $1.ReportUiHeartbeatResponse.create)
@@ -43115,94 +43704,109 @@ class ExecuteResponse extends $pb.GeneratedMessage {
   RuntimeTargetTransferControlMutationResponse
       ensureSetRuntimeTargetTransferPaused() => $_ensure(65);
 
+  @$pb.TagNumber(166)
+  SetSelectorGroupSelectionResponse get setSelectorGroupSelection => $_getN(66);
+  @$pb.TagNumber(166)
+  set setSelectorGroupSelection(SetSelectorGroupSelectionResponse v) {
+    $_setField(166, v);
+  }
+
+  @$pb.TagNumber(166)
+  $core.bool hasSetSelectorGroupSelection() => $_has(66);
+  @$pb.TagNumber(166)
+  void clearSetSelectorGroupSelection() => $_clearField(166);
+  @$pb.TagNumber(166)
+  SetSelectorGroupSelectionResponse ensureSetSelectorGroupSelection() =>
+      $_ensure(66);
+
   @$pb.TagNumber(200)
-  $1.ReportUiHeartbeatResponse get reportUiHeartbeat => $_getN(66);
+  $1.ReportUiHeartbeatResponse get reportUiHeartbeat => $_getN(67);
   @$pb.TagNumber(200)
   set reportUiHeartbeat($1.ReportUiHeartbeatResponse v) {
     $_setField(200, v);
   }
 
   @$pb.TagNumber(200)
-  $core.bool hasReportUiHeartbeat() => $_has(66);
+  $core.bool hasReportUiHeartbeat() => $_has(67);
   @$pb.TagNumber(200)
   void clearReportUiHeartbeat() => $_clearField(200);
   @$pb.TagNumber(200)
-  $1.ReportUiHeartbeatResponse ensureReportUiHeartbeat() => $_ensure(66);
+  $1.ReportUiHeartbeatResponse ensureReportUiHeartbeat() => $_ensure(67);
 
   @$pb.TagNumber(201)
-  $1.ReportUiSessionEndResponse get reportUiSessionEnd => $_getN(67);
+  $1.ReportUiSessionEndResponse get reportUiSessionEnd => $_getN(68);
   @$pb.TagNumber(201)
   set reportUiSessionEnd($1.ReportUiSessionEndResponse v) {
     $_setField(201, v);
   }
 
   @$pb.TagNumber(201)
-  $core.bool hasReportUiSessionEnd() => $_has(67);
+  $core.bool hasReportUiSessionEnd() => $_has(68);
   @$pb.TagNumber(201)
   void clearReportUiSessionEnd() => $_clearField(201);
   @$pb.TagNumber(201)
-  $1.ReportUiSessionEndResponse ensureReportUiSessionEnd() => $_ensure(67);
+  $1.ReportUiSessionEndResponse ensureReportUiSessionEnd() => $_ensure(68);
 
   @$pb.TagNumber(202)
-  $1.ProbePathsResponse get probePaths => $_getN(68);
+  $1.ProbePathsResponse get probePaths => $_getN(69);
   @$pb.TagNumber(202)
   set probePaths($1.ProbePathsResponse v) {
     $_setField(202, v);
   }
 
   @$pb.TagNumber(202)
-  $core.bool hasProbePaths() => $_has(68);
+  $core.bool hasProbePaths() => $_has(69);
   @$pb.TagNumber(202)
   void clearProbePaths() => $_clearField(202);
   @$pb.TagNumber(202)
-  $1.ProbePathsResponse ensureProbePaths() => $_ensure(68);
+  $1.ProbePathsResponse ensureProbePaths() => $_ensure(69);
 
   @$pb.TagNumber(203)
-  $1.LoadUiPreferencesResponse get loadUiPreferences => $_getN(69);
+  $1.LoadUiPreferencesResponse get loadUiPreferences => $_getN(70);
   @$pb.TagNumber(203)
   set loadUiPreferences($1.LoadUiPreferencesResponse v) {
     $_setField(203, v);
   }
 
   @$pb.TagNumber(203)
-  $core.bool hasLoadUiPreferences() => $_has(69);
+  $core.bool hasLoadUiPreferences() => $_has(70);
   @$pb.TagNumber(203)
   void clearLoadUiPreferences() => $_clearField(203);
   @$pb.TagNumber(203)
-  $1.LoadUiPreferencesResponse ensureLoadUiPreferences() => $_ensure(69);
+  $1.LoadUiPreferencesResponse ensureLoadUiPreferences() => $_ensure(70);
 
   @$pb.TagNumber(204)
-  $1.UpdateUiPreferencesResponse get updateUiPreferences => $_getN(70);
+  $1.UpdateUiPreferencesResponse get updateUiPreferences => $_getN(71);
   @$pb.TagNumber(204)
   set updateUiPreferences($1.UpdateUiPreferencesResponse v) {
     $_setField(204, v);
   }
 
   @$pb.TagNumber(204)
-  $core.bool hasUpdateUiPreferences() => $_has(70);
+  $core.bool hasUpdateUiPreferences() => $_has(71);
   @$pb.TagNumber(204)
   void clearUpdateUiPreferences() => $_clearField(204);
   @$pb.TagNumber(204)
-  $1.UpdateUiPreferencesResponse ensureUpdateUiPreferences() => $_ensure(70);
+  $1.UpdateUiPreferencesResponse ensureUpdateUiPreferences() => $_ensure(71);
 
   @$pb.TagNumber(205)
-  $1.ApplyTunnelPreferencesResponse get applyTunnelPreferences => $_getN(71);
+  $1.ApplyTunnelPreferencesResponse get applyTunnelPreferences => $_getN(72);
   @$pb.TagNumber(205)
   set applyTunnelPreferences($1.ApplyTunnelPreferencesResponse v) {
     $_setField(205, v);
   }
 
   @$pb.TagNumber(205)
-  $core.bool hasApplyTunnelPreferences() => $_has(71);
+  $core.bool hasApplyTunnelPreferences() => $_has(72);
   @$pb.TagNumber(205)
   void clearApplyTunnelPreferences() => $_clearField(205);
   @$pb.TagNumber(205)
   $1.ApplyTunnelPreferencesResponse ensureApplyTunnelPreferences() =>
-      $_ensure(71);
+      $_ensure(72);
 
   @$pb.TagNumber(206)
   $1.NotificationPermissionStatusResponse get getNotificationPermissionStatus =>
-      $_getN(72);
+      $_getN(73);
   @$pb.TagNumber(206)
   set getNotificationPermissionStatus(
       $1.NotificationPermissionStatusResponse v) {
@@ -43210,315 +43814,315 @@ class ExecuteResponse extends $pb.GeneratedMessage {
   }
 
   @$pb.TagNumber(206)
-  $core.bool hasGetNotificationPermissionStatus() => $_has(72);
+  $core.bool hasGetNotificationPermissionStatus() => $_has(73);
   @$pb.TagNumber(206)
   void clearGetNotificationPermissionStatus() => $_clearField(206);
   @$pb.TagNumber(206)
   $1.NotificationPermissionStatusResponse
-      ensureGetNotificationPermissionStatus() => $_ensure(72);
+      ensureGetNotificationPermissionStatus() => $_ensure(73);
 
   @$pb.TagNumber(207)
   $1.EnsureNotificationPermissionResponse get ensureNotificationPermission =>
-      $_getN(73);
+      $_getN(74);
   @$pb.TagNumber(207)
   set ensureNotificationPermission($1.EnsureNotificationPermissionResponse v) {
     $_setField(207, v);
   }
 
   @$pb.TagNumber(207)
-  $core.bool hasEnsureNotificationPermission() => $_has(73);
+  $core.bool hasEnsureNotificationPermission() => $_has(74);
   @$pb.TagNumber(207)
   void clearEnsureNotificationPermission() => $_clearField(207);
   @$pb.TagNumber(207)
   $1.EnsureNotificationPermissionResponse
-      ensureEnsureNotificationPermission() => $_ensure(73);
+      ensureEnsureNotificationPermission() => $_ensure(74);
 
   @$pb.TagNumber(208)
-  $1.OpenSettingsResponse get openAppSettings => $_getN(74);
+  $1.OpenSettingsResponse get openAppSettings => $_getN(75);
   @$pb.TagNumber(208)
   set openAppSettings($1.OpenSettingsResponse v) {
     $_setField(208, v);
   }
 
   @$pb.TagNumber(208)
-  $core.bool hasOpenAppSettings() => $_has(74);
+  $core.bool hasOpenAppSettings() => $_has(75);
   @$pb.TagNumber(208)
   void clearOpenAppSettings() => $_clearField(208);
   @$pb.TagNumber(208)
-  $1.OpenSettingsResponse ensureOpenAppSettings() => $_ensure(74);
+  $1.OpenSettingsResponse ensureOpenAppSettings() => $_ensure(75);
 
   @$pb.TagNumber(209)
-  DeferredOperationResponse get openBatteryOptimizationSettings => $_getN(75);
+  DeferredOperationResponse get openBatteryOptimizationSettings => $_getN(76);
   @$pb.TagNumber(209)
   set openBatteryOptimizationSettings(DeferredOperationResponse v) {
     $_setField(209, v);
   }
 
   @$pb.TagNumber(209)
-  $core.bool hasOpenBatteryOptimizationSettings() => $_has(75);
+  $core.bool hasOpenBatteryOptimizationSettings() => $_has(76);
   @$pb.TagNumber(209)
   void clearOpenBatteryOptimizationSettings() => $_clearField(209);
   @$pb.TagNumber(209)
   DeferredOperationResponse ensureOpenBatteryOptimizationSettings() =>
-      $_ensure(75);
+      $_ensure(76);
 
   @$pb.TagNumber(210)
-  $1.ExportDiagnosticsResponse get exportDiagnostics => $_getN(76);
+  $1.ExportDiagnosticsResponse get exportDiagnostics => $_getN(77);
   @$pb.TagNumber(210)
   set exportDiagnostics($1.ExportDiagnosticsResponse v) {
     $_setField(210, v);
   }
 
   @$pb.TagNumber(210)
-  $core.bool hasExportDiagnostics() => $_has(76);
+  $core.bool hasExportDiagnostics() => $_has(77);
   @$pb.TagNumber(210)
   void clearExportDiagnostics() => $_clearField(210);
   @$pb.TagNumber(210)
-  $1.ExportDiagnosticsResponse ensureExportDiagnostics() => $_ensure(76);
+  $1.ExportDiagnosticsResponse ensureExportDiagnostics() => $_ensure(77);
 
   @$pb.TagNumber(211)
-  $1.PickProfileFileResponse get pickProfileFile => $_getN(77);
+  $1.PickProfileFileResponse get pickProfileFile => $_getN(78);
   @$pb.TagNumber(211)
   set pickProfileFile($1.PickProfileFileResponse v) {
     $_setField(211, v);
   }
 
   @$pb.TagNumber(211)
-  $core.bool hasPickProfileFile() => $_has(77);
+  $core.bool hasPickProfileFile() => $_has(78);
   @$pb.TagNumber(211)
   void clearPickProfileFile() => $_clearField(211);
   @$pb.TagNumber(211)
-  $1.PickProfileFileResponse ensurePickProfileFile() => $_ensure(77);
+  $1.PickProfileFileResponse ensurePickProfileFile() => $_ensure(78);
 
   @$pb.TagNumber(212)
-  $1.StartTunnelResponse get startTunnel => $_getN(78);
+  $1.StartTunnelResponse get startTunnel => $_getN(79);
   @$pb.TagNumber(212)
   set startTunnel($1.StartTunnelResponse v) {
     $_setField(212, v);
   }
 
   @$pb.TagNumber(212)
-  $core.bool hasStartTunnel() => $_has(78);
+  $core.bool hasStartTunnel() => $_has(79);
   @$pb.TagNumber(212)
   void clearStartTunnel() => $_clearField(212);
   @$pb.TagNumber(212)
-  $1.StartTunnelResponse ensureStartTunnel() => $_ensure(78);
+  $1.StartTunnelResponse ensureStartTunnel() => $_ensure(79);
 
   @$pb.TagNumber(213)
-  $1.StopTunnelResponse get stopTunnel => $_getN(79);
+  $1.StopTunnelResponse get stopTunnel => $_getN(80);
   @$pb.TagNumber(213)
   set stopTunnel($1.StopTunnelResponse v) {
     $_setField(213, v);
   }
 
   @$pb.TagNumber(213)
-  $core.bool hasStopTunnel() => $_has(79);
+  $core.bool hasStopTunnel() => $_has(80);
   @$pb.TagNumber(213)
   void clearStopTunnel() => $_clearField(213);
   @$pb.TagNumber(213)
-  $1.StopTunnelResponse ensureStopTunnel() => $_ensure(79);
+  $1.StopTunnelResponse ensureStopTunnel() => $_ensure(80);
 
   @$pb.TagNumber(214)
-  $1.TunnelStatusResponse get getTunnelStatus => $_getN(80);
+  $1.TunnelStatusResponse get getTunnelStatus => $_getN(81);
   @$pb.TagNumber(214)
   set getTunnelStatus($1.TunnelStatusResponse v) {
     $_setField(214, v);
   }
 
   @$pb.TagNumber(214)
-  $core.bool hasGetTunnelStatus() => $_has(80);
+  $core.bool hasGetTunnelStatus() => $_has(81);
   @$pb.TagNumber(214)
   void clearGetTunnelStatus() => $_clearField(214);
   @$pb.TagNumber(214)
-  $1.TunnelStatusResponse ensureGetTunnelStatus() => $_ensure(80);
+  $1.TunnelStatusResponse ensureGetTunnelStatus() => $_ensure(81);
 
   @$pb.TagNumber(215)
-  $1.RecoverTunnelSessionResponse get recoverTunnelSession => $_getN(81);
+  $1.RecoverTunnelSessionResponse get recoverTunnelSession => $_getN(82);
   @$pb.TagNumber(215)
   set recoverTunnelSession($1.RecoverTunnelSessionResponse v) {
     $_setField(215, v);
   }
 
   @$pb.TagNumber(215)
-  $core.bool hasRecoverTunnelSession() => $_has(81);
+  $core.bool hasRecoverTunnelSession() => $_has(82);
   @$pb.TagNumber(215)
   void clearRecoverTunnelSession() => $_clearField(215);
   @$pb.TagNumber(215)
-  $1.RecoverTunnelSessionResponse ensureRecoverTunnelSession() => $_ensure(81);
+  $1.RecoverTunnelSessionResponse ensureRecoverTunnelSession() => $_ensure(82);
 
   @$pb.TagNumber(216)
-  $1.QueryHostCommandResponse get queryHostCommand => $_getN(82);
+  $1.QueryHostCommandResponse get queryHostCommand => $_getN(83);
   @$pb.TagNumber(216)
   set queryHostCommand($1.QueryHostCommandResponse v) {
     $_setField(216, v);
   }
 
   @$pb.TagNumber(216)
-  $core.bool hasQueryHostCommand() => $_has(82);
+  $core.bool hasQueryHostCommand() => $_has(83);
   @$pb.TagNumber(216)
   void clearQueryHostCommand() => $_clearField(216);
   @$pb.TagNumber(216)
-  $1.QueryHostCommandResponse ensureQueryHostCommand() => $_ensure(82);
+  $1.QueryHostCommandResponse ensureQueryHostCommand() => $_ensure(83);
 
   @$pb.TagNumber(217)
-  $1.ListHostCommandsResponse get listHostCommands => $_getN(83);
+  $1.ListHostCommandsResponse get listHostCommands => $_getN(84);
   @$pb.TagNumber(217)
   set listHostCommands($1.ListHostCommandsResponse v) {
     $_setField(217, v);
   }
 
   @$pb.TagNumber(217)
-  $core.bool hasListHostCommands() => $_has(83);
+  $core.bool hasListHostCommands() => $_has(84);
   @$pb.TagNumber(217)
   void clearListHostCommands() => $_clearField(217);
   @$pb.TagNumber(217)
-  $1.ListHostCommandsResponse ensureListHostCommands() => $_ensure(83);
+  $1.ListHostCommandsResponse ensureListHostCommands() => $_ensure(84);
 
   @$pb.TagNumber(218)
-  $1.HostDiagnosticsResponse get getHostDiagnostics => $_getN(84);
+  $1.HostDiagnosticsResponse get getHostDiagnostics => $_getN(85);
   @$pb.TagNumber(218)
   set getHostDiagnostics($1.HostDiagnosticsResponse v) {
     $_setField(218, v);
   }
 
   @$pb.TagNumber(218)
-  $core.bool hasGetHostDiagnostics() => $_has(84);
+  $core.bool hasGetHostDiagnostics() => $_has(85);
   @$pb.TagNumber(218)
   void clearGetHostDiagnostics() => $_clearField(218);
   @$pb.TagNumber(218)
-  $1.HostDiagnosticsResponse ensureGetHostDiagnostics() => $_ensure(84);
+  $1.HostDiagnosticsResponse ensureGetHostDiagnostics() => $_ensure(85);
 
   @$pb.TagNumber(219)
-  $1.HostSnapshotResponse get getHostSnapshot => $_getN(85);
+  $1.HostSnapshotResponse get getHostSnapshot => $_getN(86);
   @$pb.TagNumber(219)
   set getHostSnapshot($1.HostSnapshotResponse v) {
     $_setField(219, v);
   }
 
   @$pb.TagNumber(219)
-  $core.bool hasGetHostSnapshot() => $_has(85);
+  $core.bool hasGetHostSnapshot() => $_has(86);
   @$pb.TagNumber(219)
   void clearGetHostSnapshot() => $_clearField(219);
   @$pb.TagNumber(219)
-  $1.HostSnapshotResponse ensureGetHostSnapshot() => $_ensure(85);
+  $1.HostSnapshotResponse ensureGetHostSnapshot() => $_ensure(86);
 
   @$pb.TagNumber(220)
-  $1.ListInstalledAppsResponse get listInstalledApps => $_getN(86);
+  $1.ListInstalledAppsResponse get listInstalledApps => $_getN(87);
   @$pb.TagNumber(220)
   set listInstalledApps($1.ListInstalledAppsResponse v) {
     $_setField(220, v);
   }
 
   @$pb.TagNumber(220)
-  $core.bool hasListInstalledApps() => $_has(86);
+  $core.bool hasListInstalledApps() => $_has(87);
   @$pb.TagNumber(220)
   void clearListInstalledApps() => $_clearField(220);
   @$pb.TagNumber(220)
-  $1.ListInstalledAppsResponse ensureListInstalledApps() => $_ensure(86);
+  $1.ListInstalledAppsResponse ensureListInstalledApps() => $_ensure(87);
 
   @$pb.TagNumber(221)
-  $1.ReadRuleDraftResponse get readRuleDraft => $_getN(87);
+  $1.ReadRuleDraftResponse get readRuleDraft => $_getN(88);
   @$pb.TagNumber(221)
   set readRuleDraft($1.ReadRuleDraftResponse v) {
     $_setField(221, v);
   }
 
   @$pb.TagNumber(221)
-  $core.bool hasReadRuleDraft() => $_has(87);
+  $core.bool hasReadRuleDraft() => $_has(88);
   @$pb.TagNumber(221)
   void clearReadRuleDraft() => $_clearField(221);
   @$pb.TagNumber(221)
-  $1.ReadRuleDraftResponse ensureReadRuleDraft() => $_ensure(87);
+  $1.ReadRuleDraftResponse ensureReadRuleDraft() => $_ensure(88);
 
   @$pb.TagNumber(222)
-  $1.WriteRuleDraftResponse get writeRuleDraft => $_getN(88);
+  $1.WriteRuleDraftResponse get writeRuleDraft => $_getN(89);
   @$pb.TagNumber(222)
   set writeRuleDraft($1.WriteRuleDraftResponse v) {
     $_setField(222, v);
   }
 
   @$pb.TagNumber(222)
-  $core.bool hasWriteRuleDraft() => $_has(88);
+  $core.bool hasWriteRuleDraft() => $_has(89);
   @$pb.TagNumber(222)
   void clearWriteRuleDraft() => $_clearField(222);
   @$pb.TagNumber(222)
-  $1.WriteRuleDraftResponse ensureWriteRuleDraft() => $_ensure(88);
+  $1.WriteRuleDraftResponse ensureWriteRuleDraft() => $_ensure(89);
 
   @$pb.TagNumber(223)
-  $1.DeleteRuleDraftResponse get deleteRuleDraft => $_getN(89);
+  $1.DeleteRuleDraftResponse get deleteRuleDraft => $_getN(90);
   @$pb.TagNumber(223)
   set deleteRuleDraft($1.DeleteRuleDraftResponse v) {
     $_setField(223, v);
   }
 
   @$pb.TagNumber(223)
-  $core.bool hasDeleteRuleDraft() => $_has(89);
+  $core.bool hasDeleteRuleDraft() => $_has(90);
   @$pb.TagNumber(223)
   void clearDeleteRuleDraft() => $_clearField(223);
   @$pb.TagNumber(223)
-  $1.DeleteRuleDraftResponse ensureDeleteRuleDraft() => $_ensure(89);
+  $1.DeleteRuleDraftResponse ensureDeleteRuleDraft() => $_ensure(90);
 
   @$pb.TagNumber(224)
   $1.FetchProfileSubscriptionResponse get fetchProfileSubscription =>
-      $_getN(90);
+      $_getN(91);
   @$pb.TagNumber(224)
   set fetchProfileSubscription($1.FetchProfileSubscriptionResponse v) {
     $_setField(224, v);
   }
 
   @$pb.TagNumber(224)
-  $core.bool hasFetchProfileSubscription() => $_has(90);
+  $core.bool hasFetchProfileSubscription() => $_has(91);
   @$pb.TagNumber(224)
   void clearFetchProfileSubscription() => $_clearField(224);
   @$pb.TagNumber(224)
   $1.FetchProfileSubscriptionResponse ensureFetchProfileSubscription() =>
-      $_ensure(90);
+      $_ensure(91);
 
   @$pb.TagNumber(225)
-  RecoverRuntimeDNSResponse get recoverRuntimeDns => $_getN(91);
+  RecoverRuntimeDNSResponse get recoverRuntimeDns => $_getN(92);
   @$pb.TagNumber(225)
   set recoverRuntimeDns(RecoverRuntimeDNSResponse v) {
     $_setField(225, v);
   }
 
   @$pb.TagNumber(225)
-  $core.bool hasRecoverRuntimeDns() => $_has(91);
+  $core.bool hasRecoverRuntimeDns() => $_has(92);
   @$pb.TagNumber(225)
   void clearRecoverRuntimeDns() => $_clearField(225);
   @$pb.TagNumber(225)
-  RecoverRuntimeDNSResponse ensureRecoverRuntimeDns() => $_ensure(91);
+  RecoverRuntimeDNSResponse ensureRecoverRuntimeDns() => $_ensure(92);
 
   @$pb.TagNumber(226)
-  VerifyRuntimeTargetResponse get verifyRuntimeTarget => $_getN(92);
+  VerifyRuntimeTargetResponse get verifyRuntimeTarget => $_getN(93);
   @$pb.TagNumber(226)
   set verifyRuntimeTarget(VerifyRuntimeTargetResponse v) {
     $_setField(226, v);
   }
 
   @$pb.TagNumber(226)
-  $core.bool hasVerifyRuntimeTarget() => $_has(92);
+  $core.bool hasVerifyRuntimeTarget() => $_has(93);
   @$pb.TagNumber(226)
   void clearVerifyRuntimeTarget() => $_clearField(226);
   @$pb.TagNumber(226)
-  VerifyRuntimeTargetResponse ensureVerifyRuntimeTarget() => $_ensure(92);
+  VerifyRuntimeTargetResponse ensureVerifyRuntimeTarget() => $_ensure(93);
 
   @$pb.TagNumber(227)
-  TargetOperationIntentResponse get targetOperationIntent => $_getN(93);
+  TargetOperationIntentResponse get targetOperationIntent => $_getN(94);
   @$pb.TagNumber(227)
   set targetOperationIntent(TargetOperationIntentResponse v) {
     $_setField(227, v);
   }
 
   @$pb.TagNumber(227)
-  $core.bool hasTargetOperationIntent() => $_has(93);
+  $core.bool hasTargetOperationIntent() => $_has(94);
   @$pb.TagNumber(227)
   void clearTargetOperationIntent() => $_clearField(227);
   @$pb.TagNumber(227)
-  TargetOperationIntentResponse ensureTargetOperationIntent() => $_ensure(93);
+  TargetOperationIntentResponse ensureTargetOperationIntent() => $_ensure(94);
 
   @$pb.TagNumber(228)
   $1.ProfileSubscriptionCheckSettingsResponse
-      get profileSubscriptionCheckSettings => $_getN(94);
+      get profileSubscriptionCheckSettings => $_getN(95);
   @$pb.TagNumber(228)
   set profileSubscriptionCheckSettings(
       $1.ProfileSubscriptionCheckSettingsResponse v) {
@@ -43526,12 +44130,12 @@ class ExecuteResponse extends $pb.GeneratedMessage {
   }
 
   @$pb.TagNumber(228)
-  $core.bool hasProfileSubscriptionCheckSettings() => $_has(94);
+  $core.bool hasProfileSubscriptionCheckSettings() => $_has(95);
   @$pb.TagNumber(228)
   void clearProfileSubscriptionCheckSettings() => $_clearField(228);
   @$pb.TagNumber(228)
   $1.ProfileSubscriptionCheckSettingsResponse
-      ensureProfileSubscriptionCheckSettings() => $_ensure(94);
+      ensureProfileSubscriptionCheckSettings() => $_ensure(95);
 }
 
 enum RequestEnvelope_Request { negotiate, execute, cancel, notSet }

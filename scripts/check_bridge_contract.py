@@ -29,7 +29,7 @@ TRACESTATE_KEY_PATTERN = re.compile(
 )
 REQUEST_KINDS = frozenset(("negotiate", "execute", "cancel"))
 RESPONSE_KINDS = frozenset(("negotiate", "execute", "cancel", "error"))
-EXPECTED_FIXTURE_COUNT = 207
+EXPECTED_FIXTURE_COUNT = 213
 EXPECTED_TYPED_OPERATIONS = frozenset(
     (
         "importProfile",
@@ -69,6 +69,7 @@ EXPECTED_TYPED_OPERATIONS = frozenset(
         "readRuntimeTargetEvidence",
         "clearRuntimeTargetEvidence",
         "setRuntimeTargetTransferPaused",
+        "setSelectorGroupSelection",
         "planRuntimePaths",
         "initializeCore",
         "flushCore",
@@ -124,6 +125,7 @@ MUTATION_OPERATIONS = {
     "clearRuntimeEnhancementTargetCache": "OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE",
     "restoreRuntimeEnhancementTargetCache": "OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE",
     "setRuntimeTargetTransferPaused": "OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED",
+    "setSelectorGroupSelection": "OPERATION_SET_SELECTOR_GROUP_SELECTION",
     "applyRuntimeTemporaryTargetRoute": "OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE",
     "revokeRuntimeTemporaryTargetRoute": "OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE",
 }
@@ -4502,6 +4504,43 @@ def _validate_scoped_cache_pair(operation: str, request: dict[str, Any], respons
         raise BridgeContractVerificationError(f"{request_path} scoped cache fingerprint differs from exact Core payload")
 
 
+def _validate_selector_override_request(value: Any, ref: dict[str, Any], path: Path) -> None:
+    actions = {"select", "resetGroup", "resetAll"}
+    required = {"profileId", "expectedConfigurationRevision", "expectedControlRevision"}
+    optional = {"closeExistingConnections"}
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - (required | optional | actions):
+        raise BridgeContractVerificationError(f"{path} selector override fields are invalid")
+    selected = actions & value.keys()
+    if len(selected) != 1:
+        raise BridgeContractVerificationError(f"{path} selector override requires exactly one action")
+    action = selected.pop()
+    names = {"select": {"groupName", "memberName"}, "resetGroup": {"groupName"}, "resetAll": set()}[action]
+    argument = _require_exact_object_keys(value[action], path, action, frozenset(names))
+    for name in names:
+        _require_nonempty_string(argument[name], path, f"{action}.{name}")
+    _validate_runtime_profile_id(value["profileId"], path, "profileId")
+    configuration = value["expectedConfigurationRevision"]
+    revision = value["expectedControlRevision"]
+    if not isinstance(configuration, str) or FINGERPRINT_PATTERN.fullmatch(configuration) is None:
+        raise BridgeContractVerificationError(f"{path} selector override requires a configuration fingerprint")
+    if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]{0,19}", revision) is None or int(revision) > (1 << 64) - 1:
+        raise BridgeContractVerificationError(f"{path} selector override requires an explicit uint64 revision")
+    if "closeExistingConnections" in value and not isinstance(value["closeExistingConnections"], bool):
+        raise BridgeContractVerificationError(f"{path} closeExistingConnections must be boolean")
+
+    def snake_case(key: str) -> str:
+        return re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()
+
+    canonical = {snake_case(key): item for key, item in value.items()}
+    canonical["expected_control_revision"] = int(revision)
+    canonical[snake_case(action)] = {snake_case(key): item for key, item in argument.items()}
+    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    for character in "<>&\u2028\u2029":
+        encoded = encoded.replace(character, f"\\u{ord(character):04x}")
+    if ref["payloadFingerprint"] != _sha256_fingerprint(encoded.encode("utf-8")):
+        raise BridgeContractVerificationError(f"{path} selector override fingerprint differs from canonical payload")
+
+
 def _validate_execute_request_semantics(
     payload: dict[str, Any], execute: dict[str, Any], operation: str, path: Path
 ) -> None:
@@ -4592,6 +4631,8 @@ def _validate_execute_request_semantics(
         revision = q["expectedControlRevision"]
         if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]*", revision) is None or int(revision) > (1 << 64) - 1:
             raise BridgeContractVerificationError(f"{path} expectedControlRevision is not canonical uint64")
+    elif operation == "setSelectorGroupSelection":
+        _validate_selector_override_request(execute[operation], payload["mutationRef"], path)
     elif operation == "getProfileContent":
         _validate_get_profile_content_request(execute[operation], path)
     elif operation == "getProfileDetail":
@@ -6080,10 +6121,19 @@ def _validate_execute_pair(
         )
         body = response_execute[response_operation]
         expected_fields = {"profileId", "mutation", "result"} if request_operation in {"clearRuntimeTargetEvidence", "setRuntimeTargetTransferPaused"} else {"profileId", "mutation"}
+        if request_operation == "setSelectorGroupSelection":
+            q = request_execute[request_operation]
+            expected_fields |= {"controlRevision", "appliesToNewConnections"}
+            if q.get("closeExistingConnections"):
+                expected_fields.add("closeExistingConnections")
         if not isinstance(body, dict) or set(body) != expected_fields:
-            raise BridgeContractVerificationError(
-                f"{response_path} committed mutation response must contain only "
+            expected_label = (
                 "profileId and mutation"
+                if expected_fields == {"profileId", "mutation"}
+                else str(sorted(expected_fields))
+            )
+            raise BridgeContractVerificationError(
+                f"{response_path} committed mutation response must contain only {expected_label}"
             )
         if request_operation == "clearRuntimeTargetEvidence":
             _validate_target_clear_result(request_execute[request_operation], body["result"], response_path)
@@ -6092,6 +6142,11 @@ def _validate_execute_pair(
             r = body["result"]
             if set(r) != {"configurationRevision", "previousControlRevision", "controlRevision", "target", "paused", "appliesToNewConnections"} or r["configurationRevision"] != q["expectedConfigurationRevision"] or r["previousControlRevision"] != q["expectedControlRevision"] or int(r["controlRevision"]) != int(q["expectedControlRevision"])+1 or r["target"] != q["target"] or r["paused"] != q["paused"] or r["appliesToNewConnections"] is not True:
                 raise BridgeContractVerificationError(f"{response_path} transfer control result differs from exact command")
+        if request_operation == "setSelectorGroupSelection":
+            if (body["controlRevision"] != str(int(q["expectedControlRevision"]) + 1)
+                or body["appliesToNewConnections"] is not True
+                or body.get("closeExistingConnections", False) is not q.get("closeExistingConnections", False)):
+                raise BridgeContractVerificationError(f"{response_path} selector override result differs from committed intent")
         profile_id = body["profileId"]
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise BridgeContractVerificationError(

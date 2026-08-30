@@ -4988,7 +4988,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             persistence.write_text(persistence_source, encoding="utf-8")
             core = appservice / "core_state_sqlite.go"
             core_source = (
-                "const coreStateSQLiteStorageSchema         = 29\n"
+                "const coreStateSQLiteStorageSchema         = 30\n"
                 "type coreBusinessStateFile struct { Last string }\n"
                 "type sqliteCoreStateStore struct {\n"
                 "  history *sqliteRuntimeHistoryStore\n"
@@ -5071,7 +5071,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
             retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
             retention_test.parent.mkdir(parents=True, exist_ok=True)
-            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 29\n"
+            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 30\n"
             retention_test.write_text(retention_source, encoding="utf-8")
 
             self.assertEqual([], check_core_state_sqlite_boundary(repository))
@@ -5079,7 +5079,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             mutations = {
                 "stale_android_upgrade_schema": (
                     retention_test,
-                    retention_source.replace("= 29", "= 28"),
+                    retention_source.replace("= 30", "= 29"),
                     "Android retained-upgrade schema expectation must match Core storage schema",
                 ),
                 "missing_android_upgrade_schema": (
@@ -5089,13 +5089,13 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 ),
                 "previous_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*29", "coreStateSQLiteStorageSchema = 28", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 29",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*30", "coreStateSQLiteStorageSchema = 29", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 30",
                 ),
                 "unreviewed_future_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*29", "coreStateSQLiteStorageSchema = 30", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 29",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*30", "coreStateSQLiteStorageSchema = 31", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 30",
                 ),
                 "legacy_json_authority": (
                     persistence,

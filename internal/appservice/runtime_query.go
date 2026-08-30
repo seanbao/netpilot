@@ -15,8 +15,9 @@ import (
 var ErrProfileNotFound = errors.New("profile not found")
 
 type runtimeConfigSnapshot struct {
-	static       *runtimeConfigStaticProjection
-	stateVersion model.StateVersion
+	static            *runtimeConfigStaticProjection
+	stateVersion      model.StateVersion
+	selectorOverrides *model.SelectorGroupOverridesSnapshot
 	// Evidence is captured at query linearization. StateVersion covers the
 	// durable state; live observations may advance at that same version.
 	observations      []model.RuntimeObservation
@@ -101,6 +102,7 @@ func captureRuntimeConfigSnapshotAtLocked(
 	return runtimeConfigSnapshot{
 		static:                        static,
 		stateVersion:                  static.key.stateVersion,
+		selectorOverrides:             stored.SelectorOverrides.snapshot(),
 		observations:                  observations,
 		observationTotal:              observationTotal,
 		metricSamples:                 samples,
@@ -122,6 +124,7 @@ func projectRuntimeConfigSnapshot(snapshot runtimeConfigSnapshot) *model.Runtime
 		ProfileID:             profileID,
 		StateVersion:          snapshot.stateVersion,
 		ConfigurationRevision: static.configurationRevision,
+		SelectorOverrides:     snapshot.selectorOverrides,
 		Profile:               cloneProfile(static.profile),
 		RuntimePolicy:         cloneRuntimePolicy(static.policy),
 		RoutingPolicy:         &bundle,

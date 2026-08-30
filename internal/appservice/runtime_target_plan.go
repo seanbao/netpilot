@@ -81,13 +81,20 @@ func runtimeTargetSnapshotEntries(req model.RuntimePathPlanRequest, graph routin
 // Global health and other targets retain their original evidence. Neither
 // transport layer becomes TLS, HTTP, or application success.
 func runtimeTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {
+	return runtimeTargetRankHealthAtLevel(base, evidence, target, runtimeTargetAvailabilityLevel(target), now)
+}
+
+func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, level routing.TargetEvidenceLevel, now int64) routing.PathHealthSnapshot {
 	result := base
 	result.Paths = append([]routing.PathHealth(nil), base.Paths...)
 	for _, record := range evidence.Records {
-		if record.Key.Target != target || record.Key.Level != runtimeTargetAvailabilityLevel(target) || record.Key.VerificationID != "" {
+		if record.Key.Target != target || record.Key.Level != level || record.Key.VerificationID != "" {
 			continue
 		}
 		summary := record.Summary
+		if target.Protocol == routing.TargetUDP && level == routing.TargetEvidenceDial && summary.State != routing.TargetEvidenceCooling {
+			continue // UDP setup can supply cooldown, never target reachability.
+		}
 		if summary.ValidUntilUnixMS <= now || summary.LastObservedUnixMS > now ||
 			(summary.State != routing.TargetEvidenceCooling && summary.State != routing.TargetEvidenceAvailable) {
 			continue

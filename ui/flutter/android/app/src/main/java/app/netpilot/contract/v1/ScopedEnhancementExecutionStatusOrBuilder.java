@@ -141,4 +141,26 @@ public interface ScopedEnhancementExecutionStatusOrBuilder extends
    */
   com.google.protobuf.ByteString
       getProxyRevisionBytes();
+
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   * @return Whether the udpEnabled field is set.
+   */
+  boolean hasUdpEnabled();
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   * @return The udpEnabled.
+   */
+  boolean getUdpEnabled();
+
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   * @return Whether the udpSniffBlocked field is set.
+   */
+  boolean hasUdpSniffBlocked();
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   * @return The udpSniffBlocked.
+   */
+  boolean getUdpSniffBlocked();
 }

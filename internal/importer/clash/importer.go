@@ -299,10 +299,12 @@ func nodeFromProxy(sourceName string, proxy map[string]any) model.Node {
 }
 
 func groupFromMap(group map[string]any) model.ProxyGroup {
+	defaultSelected, _ := group["default-selected"].(string)
 	return model.ProxyGroup{
-		Name:    redaction.DisplayValue(group["name"]),
-		Type:    redaction.DisplayValue(group["type"]),
-		Proxies: stringSlice(group["proxies"]),
+		Name:            redaction.DisplayValue(group["name"]),
+		Type:            redaction.DisplayValue(group["type"]),
+		Proxies:         stringSlice(group["proxies"]),
+		DefaultSelected: redaction.String(strings.TrimSpace(defaultSelected)),
 	}
 }
 

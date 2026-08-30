@@ -1,0 +1,28 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "setSelectorGroupSelection": {
+      "appliesToNewConnections": true,
+      "controlRevision": "1",
+      "mutation": {
+        "ref": {
+          "createdUnixMs": "1735689600000",
+          "expiresUnixMs": "1738281600000",
+          "logicalId": "m1:1735689600000:1738281600000:00000000000000000000000000000001",
+          "operation": "OPERATION_SET_SELECTOR_GROUP_SELECTION",
+          "payloadFingerprint": "sha256:0b083401dbda451c8007783661da1f72ba39bb8d05c989af80129b8d8d377456"
+        },
+        "state": "MUTATION_STATE_COMMITTED",
+        "stateVersion": {
+          "generation": "14",
+          "lineage": "s1:11111111111111111111111111111111"
+        },
+        "terminalUnixMs": "1735689600016"
+      },
+      "profileId": "profile-home"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "selector-overrides-select",
+  "schemaFingerprint": "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
+}

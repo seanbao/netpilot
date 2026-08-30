@@ -11,8 +11,8 @@ import (
 
 // profileConfigurationRevision identifies the exact editable configuration in
 // one Core lineage. Unlike StateVersion it excludes observations, health,
-// caches, mutation receipts and other profiles. It is an opaque content
-// revision, not a monotonically increasing clock; restoring identical content
+// caches, transfer controls, selector overrides, receipts and other profiles.
+// It is an opaque content revision, not a monotonically increasing clock; restoring identical content
 // deliberately restores an equivalent editing baseline.
 func profileConfigurationRevision(state stateFile, profileID, lineage string) (string, error) {
 	stored, ok := state.Profiles[profileID]

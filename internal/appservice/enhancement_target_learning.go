@@ -117,6 +117,11 @@ func scopedNonFlowEventRetained(entry runtimeEnhancementTargetLearningEntry, eve
 	if !found {
 		return false
 	}
+	if facts.Query.Target.Identity.Protocol == routing.TargetUDP {
+		attempt, ok := lookupScopedDatagramAttempt(entry, facts.AttemptID)
+		return ok && attempt.Stage == "adapter_error" && attempt.CandidateIdentity == facts.CandidateIdentity &&
+			attempt.StartedAtUnixMS == facts.StartedAtUnixMS && attempt.ObservedAtUnixMS == facts.ObservedAtUnixMS
+	}
 	if facts.Selection != nil && validScopedSelection(*facts.Selection) {
 		for _, adoption := range entry.adoptions {
 			if adoption.AttemptID == facts.AttemptID && adoption.Stage == facts.Kind && adoption.CandidateIdentity == facts.CandidateIdentity &&
@@ -514,7 +519,9 @@ func sameEnhancementLearningCandidates(a, b []routing.ScopedNativeRankCandidate)
 // into existing Rank; connection lifetime is never connect latency or HTTP/TLS
 // success. Existing concrete dial failures still supply scoped cooldowns.
 func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {
-	result := runtimeTargetRankHealth(base, evidence, target, now)
+	// A newer UDP setup cooldown must survive a reply from a held socket.
+	// UDP availability comes from the matched bidirectional rows below.
+	result := runtimeTargetRankHealthAtLevel(base, evidence, target, routing.TargetEvidenceDial, now)
 	for _, record := range evidence.Records {
 		if record.Key.Target != target || record.Key.Level != routing.TargetEvidenceBidirectional || record.Key.VerificationID != "" {
 			continue
@@ -552,6 +559,9 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 		// A close frame proves only two-way bytes. It must not erase an
 		// independently admitted real DIRECT connect measurement, nor invent
 		// one from stream duration when that measurement is absent.
+	}
+	if target.Protocol == routing.TargetUDP {
+		return result
 	}
 	for _, record := range evidence.Records {
 		if record.Key.Target != target || record.Key.Level != routing.TargetEvidenceDial || record.Key.VerificationID != "" ||
@@ -715,10 +725,12 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		protocol := facts.Query.Target.Identity.Protocol
 		var datagram RuntimeEnhancementTargetDatagramExchange
 		datagramValid := false
+		udpSetupFailure := false
 		if protocol == routing.TargetUDP {
 			datagram, datagramValid = scopedDatagramExchange(w, facts)
+			udpSetupFailure = scopedDatagramSetupFailure(w, facts)
 		}
-		if !ok || protocol != routing.TargetTCP && protocol != routing.TargetUDP || protocol == routing.TargetUDP && !datagramValid || facts.Kind == "datagram_bidirectional" && protocol != routing.TargetUDP || facts.StartedAtUnixMS < lease.private.binding.IssuedAtUnixMS || facts.ObservedAtUnixMS < facts.StartedAtUnixMS || facts.ObservedAtUnixMS > now ||
+		if !ok || protocol != routing.TargetTCP && protocol != routing.TargetUDP || protocol == routing.TargetUDP && !datagramValid && !udpSetupFailure || facts.Kind == "datagram_bidirectional" && protocol != routing.TargetUDP || facts.StartedAtUnixMS < lease.private.binding.IssuedAtUnixMS || facts.ObservedAtUnixMS < facts.StartedAtUnixMS || facts.ObservedAtUnixMS > now ||
 			facts.ObservedAtUnixMS >= lease.private.binding.ValidUntilUnixMS || facts.ObservedAtUnixMS <= next.discardThrough || facts.ElapsedMS < 0 || facts.ElapsedMS > 120000 {
 			result.Ignored++
 			continue
@@ -757,9 +769,9 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			result.Ignored++
 			continue
 		}
-		if protocol == routing.TargetUDP {
+		if datagramValid {
 			retained, exact := scopedDatagramAttemptRetained(entry, datagram, facts.AdapterChain)
-			if retained || scopedDatagramExchangeRetained(entry, facts) {
+			if retained || scopedDatagramObservationRetained(entry, facts) {
 				// Only a previously durable exact diagnostic can ACK a duplicate.
 				// A duplicate of a newly staged row in this batch waits for the
 				// original transaction's post-commit settlement below.
@@ -800,11 +812,17 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			continue
 		}
 		_, canSettle := w.(interface{ AcknowledgeCommittedTargetObservation() })
-		ordinaryFailure := canSettle && protocol == routing.TargetTCP && facts.Kind == "adapter_error" && facts.Flow == nil && facts.Trial == nil
+		ordinaryFailure := canSettle && facts.Kind == "adapter_error" && facts.Flow == nil && facts.Trial == nil
 		if ordinaryFailure && previous != nil && scopedNonFlowEventRetained(previous.entries[key], event, facts) {
 			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{witness: w, key: key, event: event, facts: facts, prior: true})
 			result.Ignored++
 			continue
+		}
+		if udpSetupFailure {
+			if _, found := lookupScopedDatagramAttempt(entry, facts.AttemptID); found || scopedDatagramObservationRetained(entry, facts) {
+				result.Ignored++
+				continue
+			}
 		}
 		updated, err := routing.AdmitColdTargetEvidence(routing.ColdTargetEvidenceInput{Previous: entry.snapshot, Scope: entry.snapshot.Scope, ScopeEpoch: entry.snapshot.ScopeEpoch,
 			Target: key.Target, SourcePlanIdentitySHA256: event.PlanIdentitySHA256, SourcePlanGeneration: event.PlanGeneration, MinimumPlanGeneration: 1, NowUnixMS: now, Events: []routing.TargetObservation{event}})
@@ -812,7 +830,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			result.Ignored++
 			continue
 		}
-		if protocol == routing.TargetUDP && !scopedDatagramExchangeRetained(runtimeEnhancementTargetLearningEntry{candidates: entry.candidates, paths: entry.paths, snapshot: updated}, facts) {
+		if protocol == routing.TargetUDP && !scopedDatagramObservationRetained(runtimeEnhancementTargetLearningEntry{candidates: entry.candidates, paths: entry.paths, snapshot: updated}, facts) {
 			// The canonical bounded reducer can decline a late older event
 			// when its target/path history is full. Do not persist an orphan
 			// diagnostic or ACK a receipt that was not retained by that ledger.
@@ -830,8 +848,13 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		if protocol == routing.TargetTCP {
 			entry.adoptions = scopedTransferAdoptions(entry.adoptions, facts)
+		} else if udpSetupFailure {
+			entry = retainScopedDatagramAttempt(entry, RuntimeEnhancementDatagramAttempt{
+				AttemptID: facts.AttemptID, CandidateIdentity: facts.CandidateIdentity, Stage: "adapter_error",
+				StartedAtUnixMS: facts.StartedAtUnixMS, ObservedAtUnixMS: facts.ObservedAtUnixMS, ValidUntilUnixMS: event.ValidUntilUnixMS,
+			})
 		} else {
-			entry = retainScopedDatagramAttempt(entry, datagram, event.ValidUntilUnixMS, facts.AdapterChain)
+			entry = retainScopedDatagramAttempt(entry, scopedDatagramAttemptFromExchange(datagram, event.ValidUntilUnixMS, facts.AdapterChain))
 		}
 		next.entries[key] = entry
 		result.Accepted++
@@ -840,7 +863,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			collectPassiveQualificationEvent(qualificationEvents, key, entry.snapshot, event)
 			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{witness: w, key: key, event: event, facts: facts})
 		}
-		if protocol == routing.TargetUDP {
+		if datagramValid {
 			collectPassiveQualificationEvent(qualificationEvents, key, entry.snapshot, event)
 			settledDatagrams = append(settledDatagrams, struct {
 				w     RuntimeEnhancementTargetOutcomeWitness
@@ -1398,6 +1421,10 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 			// allowlisted CONNECT rejection. This is target/path dial evidence,
 			// never TLS/HTTP/business failure or global proxy health.
 			outcome, code, confidence = routing.TargetEvidenceFailure, "proxy_connect_rejected", 10000
+		} else if facts.Query.Target.Identity.Protocol == routing.TargetUDP {
+			// The private setup witness confirms an actual failed allocation
+			// before a socket was returned. It only informs this path's dial health.
+			outcome, code, confidence = routing.TargetEvidenceFailure, "dial_error", 10000
 		}
 	case "transport_closed":
 		level = routing.TargetEvidenceBidirectional

@@ -54,6 +54,14 @@ func runtimeConfigResponse(config *model.RuntimeConfig) (*contractv1.RuntimeConf
 		StateVersion:          stateVersion,
 		ConfigurationRevision: config.ConfigurationRevision,
 	}
+	if overrides := config.SelectorOverrides; overrides != nil {
+		response.SelectorOverrides = &contractv1.SelectorGroupOverridesSnapshot{ControlRevision: overrides.ControlRevision}
+		for _, selection := range overrides.Selections {
+			response.SelectorOverrides.Selections = append(response.SelectorOverrides.Selections, &contractv1.SelectorGroupSelection{
+				GroupName: selection.GroupName, SelectedMember: selection.SelectedMember,
+			})
+		}
+	}
 	if config.Profile != nil {
 		if config.Profile.ID != profileID || !contentSHA256Pattern.MatchString(config.Profile.ContentSHA256) {
 			return nil, fmt.Errorf("runtime config source profile identity is invalid")

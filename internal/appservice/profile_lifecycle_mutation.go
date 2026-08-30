@@ -271,7 +271,7 @@ func (s *Service) applyProfileUpdateCandidate(ctx context.Context, state *stateF
 		return nil, nil, err
 	}
 	oldBundle := model.CloneRoutingPolicyBundle(state.RoutingPolicy[profileIDOrEmpty(command.ProfileID)])
-	profile, err = s.applyImportedProfileSave(state, request, profile, now)
+	profile, err = s.applyImportedProfileSave(state, request, profile, cfg, now)
 	if err != nil {
 		return nil, nil, err
 	}

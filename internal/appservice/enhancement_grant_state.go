@@ -458,12 +458,19 @@ func suspendEnhancementGrantsForRecovery(state *stateFile) error {
 // restored configuration revisions are identical. Keep the record identity
 // and terminal history; advance only the destination's active slots.
 func suspendProfileEnhancementGrantsForRestore(state *stateFile, id string, nowUnixMS int64) (bool, error) {
+	return suspendProfileEnhancementGrants(state, id, "profile_restored", nowUnixMS, nil)
+}
+
+func suspendProfileEnhancementGrants(state *stateFile, id, reason string, nowUnixMS int64, scopeMatches func(model.EnhancementGrantScope) bool) (bool, error) {
 	if state.EnhancementGrants == nil {
 		return false, nil
 	}
 	var updated *model.EnhancementGrantCollection
 	for i, slot := range state.EnhancementGrants.Slots {
 		if slot.ProfileID != id || slot.State != model.EnhancementGrantActive {
+			continue
+		}
+		if scopeMatches != nil && (slot.Record == nil || !scopeMatches(slot.Record.Scope)) {
 			continue
 		}
 		if updated == nil {
@@ -478,7 +485,7 @@ func suspendProfileEnhancementGrantsForRestore(state *stateFile, id string, nowU
 		}
 		suspended := &updated.Slots[i]
 		suspended.State = model.EnhancementGrantNeedsReview
-		suspended.Reason = "profile_restored"
+		suspended.Reason = reason
 		suspended.Revision = epoch
 		suspended.ChangedAtUnixMS = nowUnixMS
 	}

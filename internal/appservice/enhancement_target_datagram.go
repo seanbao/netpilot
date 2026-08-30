@@ -15,6 +15,12 @@ type RuntimeEnhancementTargetDatagramExchangeWitness interface {
 	TargetDatagramExchange() (RuntimeEnhancementTargetDatagramExchange, bool)
 }
 
+// This facet requires an actual scoped proxy/socket setup failure before any
+// association was returned. Close and idle observations cannot supply it.
+type RuntimeEnhancementTargetDatagramSetupFailureWitness interface {
+	TargetDatagramSetupFailed() bool
+}
+
 // Core invokes this only for the exact current privately authenticated event
 // retained by the durable committed view. An ignored row/nilerror is not ACK.
 type RuntimeEnhancementTargetDatagramSettlementWitness interface {
@@ -34,12 +40,13 @@ type RuntimeEnhancementTargetDatagramExchange struct {
 	SentBytes, ReceivedBytes          uint64
 	PeerIP                            string
 	PeerPort                          uint16
+	FirstReplyElapsedMS               uint32
+	QUICInitialState                  string
 }
 
 const RuntimeEnhancementDatagramAttemptLimit uint32 = 16
 
-// Detached diagnostic facts from an accepted private matched exchange. These
-// values contain no lease, native custody, source-current bit or permission.
+// Detached diagnostic facts from a matched exchange or a concrete setup failure.
 // Loading or displaying them cannot recreate an association or warm Rank.
 type RuntimeEnhancementDatagramAttempt struct {
 	AttemptID, CandidateIdentity                        string
@@ -48,6 +55,21 @@ type RuntimeEnhancementDatagramAttempt struct {
 	SentBytes, ReceivedBytes                            uint64
 	StartedAtUnixMS, ObservedAtUnixMS, ValidUntilUnixMS int64
 	AdapterChain                                        []string
+	Stage                                               string `json:",omitempty"` // Empty denotes a matched exchange, including older histories.
+	FirstReplyElapsedMS                                 uint32 `json:",omitempty"`
+	QUICInitialState                                    string `json:",omitempty"`
+}
+
+func scopedDatagramSetupFailure(w RuntimeEnhancementTargetOutcomeWitness, facts RuntimeEnhancementTargetOutcome) (valid bool) {
+	defer func() {
+		if recover() != nil {
+			valid = false
+		}
+	}()
+	typed, ok := w.(RuntimeEnhancementTargetDatagramSetupFailureWitness)
+	return ok && facts.Kind == "adapter_error" && facts.Query.Target.Identity.Protocol == routing.TargetUDP &&
+		facts.Flow == nil && facts.Trial == nil && len(facts.Windows) == 0 && facts.UploadBytes == 0 && facts.DownloadBytes == 0 &&
+		facts.ElapsedMS == 0 && len(facts.AdapterChain) == 0 && typed.TargetDatagramSetupFailed() && enhancementLearningWitnessCurrent(w)
 }
 
 func scopedDatagramExchange(w RuntimeEnhancementTargetOutcomeWitness, facts RuntimeEnhancementTargetOutcome) (exchange RuntimeEnhancementTargetDatagramExchange, valid bool) {
@@ -68,7 +90,8 @@ func scopedDatagramExchange(w RuntimeEnhancementTargetOutcomeWitness, facts Runt
 		exchange.PeerPort != facts.Query.Target.Identity.Port || exchange.PeerPort == 0 ||
 		exchange.AttemptID != facts.AttemptID || exchange.CandidateIdentity != facts.CandidateIdentity ||
 		exchange.StartedAtUnixMS != facts.StartedAtUnixMS || exchange.ObservedAtUnixMS != facts.ObservedAtUnixMS ||
-		exchange.SentBytes == 0 || exchange.ReceivedBytes == 0 || exchange.SentBytes != facts.UploadBytes || exchange.ReceivedBytes != facts.DownloadBytes {
+		exchange.SentBytes == 0 || exchange.ReceivedBytes == 0 || exchange.SentBytes != facts.UploadBytes || exchange.ReceivedBytes != facts.DownloadBytes ||
+		!validScopedDatagramTiming(exchange.FirstReplyElapsedMS, exchange.QUICInitialState) {
 		return exchange, false
 	}
 	target := facts.Query.Target.Identity
@@ -79,6 +102,15 @@ func scopedDatagramExchange(w RuntimeEnhancementTargetOutcomeWitness, facts Runt
 		return exchange, false
 	}
 	return exchange, enhancementLearningWitnessCurrent(w)
+}
+
+func validScopedDatagramTiming(elapsed uint32, initialState string) bool {
+	switch initialState {
+	case "", "quic_v1_initial", "quic_v2_initial", "non_quic":
+		return elapsed <= 120000
+	default:
+		return false
+	}
 }
 
 func scopedDatagramExchangeCurrent(w RuntimeEnhancementTargetOutcomeWitness, facts RuntimeEnhancementTargetOutcome) bool {
@@ -141,24 +173,36 @@ func scopedDatagramAttemptFromExchange(exact RuntimeEnhancementTargetDatagramExc
 	return RuntimeEnhancementDatagramAttempt{AttemptID: exact.AttemptID, CandidateIdentity: exact.CandidateIdentity,
 		PeerIP: exact.PeerIP, PeerPort: exact.PeerPort, SentBytes: exact.SentBytes, ReceivedBytes: exact.ReceivedBytes,
 		StartedAtUnixMS: exact.StartedAtUnixMS, ObservedAtUnixMS: exact.ObservedAtUnixMS, ValidUntilUnixMS: until,
-		AdapterChain: slices.Clone(chain)}
+		AdapterChain: slices.Clone(chain), FirstReplyElapsedMS: exact.FirstReplyElapsedMS, QUICInitialState: exact.QUICInitialState}
 }
 
 func scopedDatagramAttemptRetained(entry runtimeEnhancementTargetLearningEntry, exact RuntimeEnhancementTargetDatagramExchange, chain []string) (found, matches bool) {
-	for _, value := range entry.datagramAttempts {
-		if value.AttemptID == exact.AttemptID {
-			want := scopedDatagramAttemptFromExchange(exact, value.ValidUntilUnixMS, chain)
-			return true, value.CandidateIdentity == want.CandidateIdentity && value.PeerIP == want.PeerIP && value.PeerPort == want.PeerPort &&
-				value.SentBytes == want.SentBytes && value.ReceivedBytes == want.ReceivedBytes && value.StartedAtUnixMS == want.StartedAtUnixMS &&
-				value.ObservedAtUnixMS == want.ObservedAtUnixMS && slices.Equal(value.AdapterChain, want.AdapterChain)
-		}
+	value, found := lookupScopedDatagramAttempt(entry, exact.AttemptID)
+	if !found {
+		return false, false
 	}
-	return false, false
+	want := scopedDatagramAttemptFromExchange(exact, value.ValidUntilUnixMS, chain)
+	if !slices.Equal(value.AdapterChain, want.AdapterChain) {
+		return true, false
+	}
+	// Compare the scalar facts without aliasing the persisted chain.
+	return true, value.Stage == want.Stage && value.CandidateIdentity == want.CandidateIdentity && value.PeerIP == want.PeerIP && value.PeerPort == want.PeerPort &&
+		value.SentBytes == want.SentBytes && value.ReceivedBytes == want.ReceivedBytes && value.StartedAtUnixMS == want.StartedAtUnixMS &&
+		value.ObservedAtUnixMS == want.ObservedAtUnixMS && value.FirstReplyElapsedMS == want.FirstReplyElapsedMS && value.QUICInitialState == want.QUICInitialState
 }
 
-func retainScopedDatagramAttempt(entry runtimeEnhancementTargetLearningEntry, exact RuntimeEnhancementTargetDatagramExchange, until int64, chain []string) runtimeEnhancementTargetLearningEntry {
+func lookupScopedDatagramAttempt(entry runtimeEnhancementTargetLearningEntry, attemptID string) (RuntimeEnhancementDatagramAttempt, bool) {
+	for _, value := range entry.datagramAttempts {
+		if value.AttemptID == attemptID {
+			return value, true
+		}
+	}
+	return RuntimeEnhancementDatagramAttempt{}, false
+}
+
+func retainScopedDatagramAttempt(entry runtimeEnhancementTargetLearningEntry, attempt RuntimeEnhancementDatagramAttempt) runtimeEnhancementTargetLearningEntry {
 	next := cloneScopedDatagramAttempts(entry.datagramAttempts)
-	next = append(next, scopedDatagramAttemptFromExchange(exact, until, chain))
+	next = append(next, attempt)
 	if len(next) > int(RuntimeEnhancementDatagramAttemptLimit) {
 		next = next[len(next)-int(RuntimeEnhancementDatagramAttemptLimit):]
 		entry.datagramAttemptsTruncated = true
@@ -173,13 +217,28 @@ func validateScopedDatagramAttempts(entry runtimeEnhancementTargetCacheStoredEnt
 	}
 	seen := map[string]bool{}
 	for _, value := range entry.DatagramAttempts {
-		peer, err := netip.ParseAddr(value.PeerIP)
 		target := entry.Key.Target
+		level, outcome := routing.TargetEvidenceBidirectional, routing.TargetEvidenceSuccess
+		switch value.Stage {
+		case "":
+			peer, err := netip.ParseAddr(value.PeerIP)
+			if err != nil || peer.Zone() != "" || peer.String() != value.PeerIP || !peer.IsGlobalUnicast() || peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast() ||
+				value.PeerPort == 0 || value.PeerPort != target.Port || target.Kind != routing.TargetDomain && target.Value != peer.String() ||
+				target.Family == routing.TargetFamilyIPv4 && !peer.Is4() || target.Family == routing.TargetFamilyIPv6 && !peer.Is6() ||
+				value.SentBytes == 0 || value.ReceivedBytes == 0 || !validScopedDatagramTiming(value.FirstReplyElapsedMS, value.QUICInitialState) {
+				return ErrRuntimeEnhancementTargetLearning
+			}
+		case "adapter_error":
+			level, outcome = routing.TargetEvidenceDial, routing.TargetEvidenceFailure
+			if value.PeerIP != "" || value.PeerPort != 0 || value.SentBytes != 0 || value.ReceivedBytes != 0 ||
+				value.FirstReplyElapsedMS != 0 || value.QUICInitialState != "" || len(value.AdapterChain) != 0 {
+				return ErrRuntimeEnhancementTargetLearning
+			}
+		default:
+			return ErrRuntimeEnhancementTargetLearning
+		}
 		if seen[value.AttemptID] || !runtimeCatalogBoundedText(value.AttemptID, 256) || !runtimeCatalogBoundedText(value.CandidateIdentity, 256) ||
-			err != nil || peer.Zone() != "" || peer.String() != value.PeerIP || !peer.IsGlobalUnicast() || peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast() ||
-			value.PeerPort == 0 || value.PeerPort != target.Port || target.Kind != routing.TargetDomain && target.Value != peer.String() ||
-			target.Family == routing.TargetFamilyIPv4 && !peer.Is4() || target.Family == routing.TargetFamilyIPv6 && !peer.Is6() ||
-			value.SentBytes == 0 || value.ReceivedBytes == 0 || value.StartedAtUnixMS <= 0 || value.ObservedAtUnixMS < value.StartedAtUnixMS ||
+			value.StartedAtUnixMS <= 0 || value.ObservedAtUnixMS < value.StartedAtUnixMS ||
 			value.ObservedAtUnixMS > entry.LastUsedUnixMS || value.ValidUntilUnixMS <= value.ObservedAtUnixMS || !validScopedDatagramChain(value.AdapterChain) {
 			return ErrRuntimeEnhancementTargetLearning
 		}
@@ -196,7 +255,7 @@ func validateScopedDatagramAttempts(entry runtimeEnhancementTargetCacheStoredEnt
 			for _, record := range entry.Snapshot.Records {
 				for _, event := range record.Events {
 					if event.AttemptID == value.AttemptID && event.Key.Target == target && event.Key.Path == entry.Snapshot.Paths[index] &&
-						event.Key.Level == routing.TargetEvidenceBidirectional && event.Outcome == routing.TargetEvidenceSuccess && event.LatencyMS == 0 &&
+						event.Key.Level == level && event.Outcome == outcome && event.LatencyMS == 0 &&
 						event.StartedAtUnixMS == value.StartedAtUnixMS && event.ObservedAtUnixMS == value.ObservedAtUnixMS && event.ValidUntilUnixMS == value.ValidUntilUnixMS {
 						joined = true
 					}
@@ -210,7 +269,11 @@ func validateScopedDatagramAttempts(entry runtimeEnhancementTargetCacheStoredEnt
 	return nil
 }
 
-func scopedDatagramExchangeRetained(entry runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome) bool {
+func scopedDatagramObservationRetained(entry runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome) bool {
+	level, outcome := routing.TargetEvidenceBidirectional, routing.TargetEvidenceSuccess
+	if facts.Kind == "adapter_error" {
+		level, outcome = routing.TargetEvidenceDial, routing.TargetEvidenceFailure
+	}
 	var selected routing.BoundPathRef
 	for i, candidate := range entry.candidates {
 		if candidate.Identity == facts.CandidateIdentity && i < len(entry.paths) {
@@ -223,7 +286,7 @@ func scopedDatagramExchangeRetained(entry runtimeEnhancementTargetLearningEntry,
 	}
 	for _, record := range entry.snapshot.Records {
 		for _, event := range record.Events {
-			if event.AttemptID == facts.AttemptID && event.Key.Level == routing.TargetEvidenceBidirectional && event.Outcome == routing.TargetEvidenceSuccess && event.Key.Path == selected && event.Key.Target == facts.Query.Target.Identity && event.ObservedAtUnixMS == facts.ObservedAtUnixMS && event.StartedAtUnixMS == facts.StartedAtUnixMS {
+			if event.AttemptID == facts.AttemptID && event.Key.Level == level && event.Outcome == outcome && event.Key.Path == selected && event.Key.Target == facts.Query.Target.Identity && event.ObservedAtUnixMS == facts.ObservedAtUnixMS && event.StartedAtUnixMS == facts.StartedAtUnixMS {
 				return true
 			}
 		}

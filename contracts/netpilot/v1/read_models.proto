@@ -177,6 +177,8 @@ message ProfileNode {
 message ProfileProxyGroup {
   string name = 1;
   string type = 2;
+  repeated string proxies = 3;
+  string default_selected = 4;
 }
 
 message ProfileRouteRule {
@@ -912,6 +914,16 @@ message RuntimeConfigRequest {
   uint32 change_history_limit = 4;
 }
 
+message SelectorGroupSelection {
+  string group_name = 1;
+  string selected_member = 2;
+}
+
+message SelectorGroupOverridesSnapshot {
+  uint64 control_revision = 1;
+  repeated SelectorGroupSelection selections = 2;
+}
+
 message RuntimeConfigResponse {
   string profile_id = 1;
   RuntimePolicy runtime_policy = 2;
@@ -932,6 +944,7 @@ message RuntimeConfigResponse {
   string configuration_revision = 16;
   // Source Profile identity from the same frozen Core read; not compiled YAML.
   string profile_content_sha256 = 17;
+  SelectorGroupOverridesSnapshot selector_overrides = 18;
 }
 
 enum TunnelArtifactTarget {
@@ -1335,6 +1348,8 @@ message ScopedEnhancementExecutionStatus {
   uint64 native_epoch = 13;
   string rule_revision = 14;
   string proxy_revision = 15;
+  optional bool udp_enabled = 16;
+  optional bool udp_sniff_blocked = 17;
 }
 
 // TunnelArtifactApplyState describes the Host-owned stage after a Core state

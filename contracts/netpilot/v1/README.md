@@ -65,6 +65,22 @@ Disabled settings and enabled sources that have not been checked report zero
 time and `SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED`. Check outcomes contain a
 timestamp and an enum; URL credentials and downloaded YAML are excluded.
 
+## Selector group overrides (OP166)
+
+OP130 exposes declared group members and the source default. OP110 returns
+profile-local overrides in group-name order. An absent snapshot represents
+revision zero. Every committed selection or reset advances the control
+revision, including a reset of an empty collection. OP166 requires the
+editable configuration revision, an explicit control revision, one action,
+and a durable `MutationRef`. An exact execute replay returns the original
+selector revision and intent flags. Query and list use the durable receipt,
+and OP110 reads the current overrides independently.
+
+The flags describe future connection handling. Wave V2-1 stages a route-plan
+refresh after commit, with live selection and connection closure scheduled
+for Wave V2-2. The overlay is stored in Core SQLite. Tunnel compilation uses
+the saved profile and forces `profile.store-selected: false`.
+
 ## Contract invariants
 
 - Every request and response uses `RequestEnvelope` or `ResponseEnvelope`.
@@ -171,11 +187,8 @@ protobuf wire bytes because protobuf field ordering is not a cross-language
 canonical encoding. The envelope and `MutationRef` are excluded so a transport
 retry retains the same payload identity.
 
-One recursive algorithm covers all ten Core mutations: `save_profile`,
-`activate_profile`, `rename_profile`, `delete_profile`,
-`upsert_runtime_policy`, `upsert_rule_overlay`, `delete_rule_overlay`,
-`clear_decision_cache`, `restore_decision_cache`, and
-`clear_runtime_diagnostics`.
+One recursive algorithm covers typed Core mutations, including selector
+selection and reset.
 
 - Object keys use protobuf source field names and are sorted lexically at every
   nesting level.
@@ -272,11 +285,10 @@ so a non-cooperative provider cannot block the Flutter platform queue or a
 deadline response. Late provider completion still reaches the Core journal;
 only one reply can cross the channel.
 
-The Android Flutter binding currently negotiates 40 required operations and 3
-optional operations. The optional set is Update UI Preferences, Apply Tunnel
-Preferences, and List Host Commands. The authoritative inventory is
-`ui/flutter/lib/platform/android/android_control_v1_host_binding.dart`, rather
-than a duplicate list in this document. `OPERATION_GET_HOST_DIAGNOSTICS`
+The Android Flutter binding defines its required and optional operations in
+`ui/flutter/lib/platform/android/android_control_v1_host_binding.dart`.
+`OPERATION_SET_SELECTOR_GROUP_SELECTION` is optional.
+`OPERATION_GET_HOST_DIAGNOSTICS`
 (OP218) is required. The dispatcher enables an advertised operation only when
 its production provider is installed and its metadata can be reported
 truthfully; tombstones, Host-internal operations, deferred operations, and
@@ -287,14 +299,12 @@ cancellation metadata. No enabled operation is cooperatively cancellable.
 `CancelResponse` therefore reports only the observed `already_completed`,
 `not_found`, or `not_cancellable` state.
 
-All ten profile and runtime writes reserve and commit through Core's single
+Profile and runtime writes reserve and commit through Core's single
 durable mutation journal. `QUERY_MUTATION` resumes a safe reserved/running
-Core-only mutation; `LIST_MUTATIONS` pages a snapshot bound to the filter,
+Core-only mutation. `LIST_MUTATIONS` pages a snapshot bound to the filter,
 actual Core `StateVersion`, dedupe floor, and snapshot time. Any Core write
-invalidates an older page token. Business state is not
-duplicated into public journal results: every write result contains only
-`profile_id` plus the mutation receipt, while a query contains only the receipt
-and optional terminal error. A normal write always creates a new intent; only
+invalidates an older page token. Public journal results carry durable receipts
+and compact, operation-specific metadata. A normal write creates a new intent. Only
 an explicit resume handle, or a transport retry inside the same call, may reuse
 its mutation ref. Equal payloads do not imply equal user intent.
 

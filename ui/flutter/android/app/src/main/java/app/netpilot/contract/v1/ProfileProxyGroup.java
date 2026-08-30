@@ -14,6 +14,8 @@ public  final class ProfileProxyGroup extends
   private ProfileProxyGroup() {
     name_ = "";
     type_ = "";
+    proxies_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
+    defaultSelected_ = "";
   }
   public static final int NAME_FIELD_NUMBER = 1;
   private java.lang.String name_;
@@ -106,6 +108,146 @@ public  final class ProfileProxyGroup extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     type_ = value.toStringUtf8();
+    
+  }
+
+  public static final int PROXIES_FIELD_NUMBER = 3;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> proxies_;
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @return A list containing the proxies.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getProxiesList() {
+    return proxies_;
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @return The count of proxies.
+   */
+  @java.lang.Override
+  public int getProxiesCount() {
+    return proxies_.size();
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param index The index of the element to return.
+   * @return The proxies at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getProxies(int index) {
+    return proxies_.get(index);
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the proxies at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProxiesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        proxies_.get(index));
+  }
+  private void ensureProxiesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        proxies_;  if (!tmp.isModifiable()) {
+      proxies_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param index The index to set the value at.
+   * @param value The proxies to set.
+   */
+  private void setProxies(
+      int index, java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  ensureProxiesIsMutable();
+    proxies_.set(index, value);
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param value The proxies to add.
+   */
+  private void addProxies(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  ensureProxiesIsMutable();
+    proxies_.add(value);
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param values The proxies to add.
+   */
+  private void addAllProxies(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureProxiesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, proxies_);
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   */
+  private void clearProxies() {
+    proxies_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
+  }
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param value The bytes of the proxies to add.
+   */
+  private void addProxiesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureProxiesIsMutable();
+    proxies_.add(value.toStringUtf8());
+  }
+
+  public static final int DEFAULT_SELECTED_FIELD_NUMBER = 4;
+  private java.lang.String defaultSelected_;
+  /**
+   * <code>string default_selected = 4;</code>
+   * @return The defaultSelected.
+   */
+  @java.lang.Override
+  public java.lang.String getDefaultSelected() {
+    return defaultSelected_;
+  }
+  /**
+   * <code>string default_selected = 4;</code>
+   * @return The bytes for defaultSelected.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDefaultSelectedBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(defaultSelected_);
+  }
+  /**
+   * <code>string default_selected = 4;</code>
+   * @param value The defaultSelected to set.
+   */
+  private void setDefaultSelected(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    defaultSelected_ = value;
+  }
+  /**
+   * <code>string default_selected = 4;</code>
+   */
+  private void clearDefaultSelected() {
+    
+    defaultSelected_ = getDefaultInstance().getDefaultSelected();
+  }
+  /**
+   * <code>string default_selected = 4;</code>
+   * @param value The bytes for defaultSelected to set.
+   */
+  private void setDefaultSelectedBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    defaultSelected_ = value.toStringUtf8();
     
   }
 
@@ -302,6 +444,147 @@ public  final class ProfileProxyGroup extends
       return this;
     }
 
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @return A list containing the proxies.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getProxiesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getProxiesList());
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @return The count of proxies.
+     */
+    @java.lang.Override
+    public int getProxiesCount() {
+      return instance.getProxiesCount();
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param index The index of the element to return.
+     * @return The proxies at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getProxies(int index) {
+      return instance.getProxies(index);
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the proxies at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProxiesBytes(int index) {
+      return instance.getProxiesBytes(index);
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param index The index to set the value at.
+     * @param value The proxies to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProxies(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setProxies(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param value The proxies to add.
+     * @return This builder for chaining.
+     */
+    public Builder addProxies(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addProxies(value);
+      return this;
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param values The proxies to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllProxies(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllProxies(values);
+      return this;
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProxies() {
+      copyOnWrite();
+      instance.clearProxies();
+      return this;
+    }
+    /**
+     * <code>repeated string proxies = 3;</code>
+     * @param value The bytes of the proxies to add.
+     * @return This builder for chaining.
+     */
+    public Builder addProxiesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addProxiesBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string default_selected = 4;</code>
+     * @return The defaultSelected.
+     */
+    @java.lang.Override
+    public java.lang.String getDefaultSelected() {
+      return instance.getDefaultSelected();
+    }
+    /**
+     * <code>string default_selected = 4;</code>
+     * @return The bytes for defaultSelected.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDefaultSelectedBytes() {
+      return instance.getDefaultSelectedBytes();
+    }
+    /**
+     * <code>string default_selected = 4;</code>
+     * @param value The defaultSelected to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDefaultSelected(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDefaultSelected(value);
+      return this;
+    }
+    /**
+     * <code>string default_selected = 4;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDefaultSelected() {
+      copyOnWrite();
+      instance.clearDefaultSelected();
+      return this;
+    }
+    /**
+     * <code>string default_selected = 4;</code>
+     * @param value The bytes for defaultSelected to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDefaultSelectedBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDefaultSelectedBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.ProfileProxyGroup)
   }
   @java.lang.Override
@@ -320,10 +603,12 @@ public  final class ProfileProxyGroup extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "name_",
             "type_",
+            "proxies_",
+            "defaultSelected_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u021a\u0004\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

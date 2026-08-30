@@ -2,6 +2,7 @@ package clash
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/metacubex/mihomo/common/structure"
 )
@@ -16,6 +17,39 @@ func (e *ProxyGroupConfigError) Error() string {
 }
 
 func (e *ProxyGroupConfigError) FieldLocation() string { return e.location }
+
+type proxyGroupMembers struct {
+	Proxies             []string `group:"proxies,omitempty"`
+	Use                 []string `group:"use,omitempty"`
+	EmptyFallback       string   `group:"empty-fallback,omitempty"`
+	IncludeAll          bool     `group:"include-all,omitempty"`
+	IncludeAllProviders bool     `group:"include-all-providers,omitempty"`
+	IncludeAllProxies   bool     `group:"include-all-proxies,omitempty"`
+}
+
+// SelectorGroupMembers indexes exact source names. A nil member list leaves
+// membership to the engine, for example when a provider supplies the proxies.
+func (cfg *Config) SelectorGroupMembers() map[string][]string {
+	groups := make(map[string][]string)
+	decoder := structure.NewDecoder(structure.Option{TagName: "group", WeaklyTypedInput: true})
+	for _, group := range cfg.ProxyGroups {
+		groupType, _ := group["type"].(string)
+		if !strings.EqualFold(groupType, "select") || group["name"] == nil {
+			continue
+		}
+		var options proxyGroupMembers
+		if err := decoder.Decode(group, &options); err != nil {
+			continue
+		}
+		name := fmt.Sprint(group["name"])
+		if len(options.Use) != 0 || options.IncludeAll || options.IncludeAllProviders || options.IncludeAllProxies {
+			groups[name] = nil
+		} else {
+			groups[name] = options.Proxies
+		}
+	}
+	return groups
+}
 
 // ValidateProxyGroupTargets checks explicit group members using the same
 // weak decoding and include-all-providers precedence as Mihomo. Provider
@@ -41,13 +75,7 @@ func (cfg *Config) ValidateProxyGroupTargets() error {
 		if !ok {
 			return &ProxyGroupConfigError{location, "must be a mapping"}
 		}
-		var options struct {
-			Proxies             []string `group:"proxies,omitempty"`
-			Use                 []string `group:"use,omitempty"`
-			EmptyFallback       string   `group:"empty-fallback,omitempty"`
-			IncludeAll          bool     `group:"include-all,omitempty"`
-			IncludeAllProviders bool     `group:"include-all-providers,omitempty"`
-		}
+		var options proxyGroupMembers
 		if err := decoder.Decode(group, &options); err != nil {
 			return &ProxyGroupConfigError{location, "has invalid proxy group options"}
 		}

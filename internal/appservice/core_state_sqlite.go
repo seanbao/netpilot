@@ -59,7 +59,9 @@ const (
 	previousScopedTargetCacheSQLiteStorageSchema = 28
 	// Schema29 retains inert bounded raw scoped evidence/clear barriers. No
 	// native lease, private confirmation anchor or authenticated RAM flag is stored.
-	coreStateSQLiteStorageSchema     = 29
+	previousSelectorOverridesSQLiteStorageSchema = 29
+	// Schema 30 persists profile-owned selector overrides independently of source YAML.
+	coreStateSQLiteStorageSchema     = 30
 	maxCoreBusinessStatePayloadBytes = maxStateSnapshotBytes - defaultMutationJournalBytes
 	maxSQLiteIntegerGeneration       = uint64(1<<63 - 1)
 )
@@ -814,6 +816,7 @@ func validateCoreStateMetadataForLoad(metadata coreStateDatabaseMetadata) error 
 		metadata.stateSchema != previousTransferCohortInvalidationSQLiteStorageSchema &&
 		metadata.stateSchema != previousEnhancementGrantSQLiteStorageSchema &&
 		metadata.stateSchema != previousScopedTargetCacheSQLiteStorageSchema &&
+		metadata.stateSchema != previousSelectorOverridesSQLiteStorageSchema &&
 		metadata.stateSchema != coreStateSQLiteStorageSchema {
 		if metadata.stateSchema > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", metadata.stateSchema)
@@ -1007,6 +1010,7 @@ func coreBusinessStateEqual(left, right stateFile) bool {
 			!reflect.DeepEqual(leftProfile.Subscription, rightProfile.Subscription) ||
 			!reflect.DeepEqual(leftProfile.RepairInputs, rightProfile.RepairInputs) ||
 			!reflect.DeepEqual(leftProfile.TransferControls, rightProfile.TransferControls) ||
+			!reflect.DeepEqual(leftProfile.SelectorOverrides, rightProfile.SelectorOverrides) ||
 			!reflect.DeepEqual(leftProfile.History, rightProfile.History) {
 			return false
 		}

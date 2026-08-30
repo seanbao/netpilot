@@ -299,6 +299,7 @@ func cloneStateFileWithObservations(state stateFile, observations map[string][]m
 func cloneStoredProfile(stored storedProfile) storedProfile {
 	clone := stored
 	clone.TransferControls = cloneTargetTransferControls(stored.TransferControls)
+	clone.SelectorOverrides = cloneSelectorOverrides(stored.SelectorOverrides)
 	clone.RepairInputs = cloneProfileRepairInputs(stored.RepairInputs)
 	clone.Profile = cloneProfile(stored.Profile)
 	clone.History = append([]storedProfileRevision(nil), stored.History...)

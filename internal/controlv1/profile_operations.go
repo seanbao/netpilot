@@ -478,8 +478,10 @@ func profileMessage(source *model.Profile) (*contractv1.Profile, error) {
 			return nil, fmt.Errorf("profile proxy-group projection is invalid")
 		}
 		result.ProxyGroups = append(result.ProxyGroups, &contractv1.ProfileProxyGroup{
-			Name: group.Name,
-			Type: group.Type,
+			Name:            group.Name,
+			Type:            group.Type,
+			Proxies:         append([]string(nil), group.Proxies...),
+			DefaultSelected: group.DefaultSelected,
 		})
 	}
 	for _, rule := range source.Rules {

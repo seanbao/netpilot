@@ -1,0 +1,24 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "setSelectorGroupSelection": {
+      "closeExistingConnections": true,
+      "expectedConfigurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedControlRevision": "9223372036854775808",
+      "profileId": "profile-home",
+      "resetGroup": {
+        "groupName": "Auto"
+      }
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:00000000000000000000000000000002",
+    "operation": "OPERATION_SET_SELECTOR_GROUP_SELECTION",
+    "payloadFingerprint": "sha256:af9a436022974f1880db3e5a6901038a58d36eadae1f697f931885e6f441e2ee"
+  },
+  "protocolVersion": 1,
+  "requestId": "selector-overrides-reset_group",
+  "schemaFingerprint": "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
+}

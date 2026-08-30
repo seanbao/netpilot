@@ -48,7 +48,7 @@ func cloneScopedCacheEntry(x runtimeEnhancementTargetCacheStoredEntry) runtimeEn
 		}),
 		DatagramAttempts: scopedCacheSlice(x.DatagramAttempts, true, func(a RuntimeEnhancementDatagramAttempt) RuntimeEnhancementDatagramAttempt {
 			a.AdapterChain = scopedCacheSlice(a.AdapterChain, false, cloneScopedCacheText)
-			return scopedCacheJSONLeaf(a, a.AttemptID, a.CandidateIdentity, a.PeerIP)
+			return scopedCacheJSONLeaf(a, a.AttemptID, a.CandidateIdentity, a.PeerIP, a.Stage, a.QUICInitialState)
 		}), DatagramAttemptsTruncated: x.DatagramAttemptsTruncated,
 	}
 }

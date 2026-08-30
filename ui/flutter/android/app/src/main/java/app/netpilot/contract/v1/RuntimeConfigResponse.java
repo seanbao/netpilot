@@ -1075,6 +1075,52 @@ public  final class RuntimeConfigResponse extends
     
   }
 
+  public static final int SELECTOR_OVERRIDES_FIELD_NUMBER = 18;
+  private app.netpilot.contract.v1.SelectorGroupOverridesSnapshot selectorOverrides_;
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   */
+  @java.lang.Override
+  public boolean hasSelectorOverrides() {
+    return selectorOverrides_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.SelectorGroupOverridesSnapshot getSelectorOverrides() {
+    return selectorOverrides_ == null ? app.netpilot.contract.v1.SelectorGroupOverridesSnapshot.getDefaultInstance() : selectorOverrides_;
+  }
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   */
+  private void setSelectorOverrides(app.netpilot.contract.v1.SelectorGroupOverridesSnapshot value) {
+    value.getClass();
+  selectorOverrides_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeSelectorOverrides(app.netpilot.contract.v1.SelectorGroupOverridesSnapshot value) {
+    value.getClass();
+  if (selectorOverrides_ != null &&
+        selectorOverrides_ != app.netpilot.contract.v1.SelectorGroupOverridesSnapshot.getDefaultInstance()) {
+      selectorOverrides_ =
+        app.netpilot.contract.v1.SelectorGroupOverridesSnapshot.newBuilder(selectorOverrides_).mergeFrom(value).buildPartial();
+    } else {
+      selectorOverrides_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+   */
+  private void clearSelectorOverrides() {  selectorOverrides_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeConfigResponse parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2288,6 +2334,53 @@ public  final class RuntimeConfigResponse extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    @java.lang.Override
+    public boolean hasSelectorOverrides() {
+      return instance.hasSelectorOverrides();
+    }
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.SelectorGroupOverridesSnapshot getSelectorOverrides() {
+      return instance.getSelectorOverrides();
+    }
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    public Builder setSelectorOverrides(app.netpilot.contract.v1.SelectorGroupOverridesSnapshot value) {
+      copyOnWrite();
+      instance.setSelectorOverrides(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    public Builder setSelectorOverrides(
+        app.netpilot.contract.v1.SelectorGroupOverridesSnapshot.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSelectorOverrides(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    public Builder mergeSelectorOverrides(app.netpilot.contract.v1.SelectorGroupOverridesSnapshot value) {
+      copyOnWrite();
+      instance.mergeSelectorOverrides(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.SelectorGroupOverridesSnapshot selector_overrides = 18;</code>
+     */
+    public Builder clearSelectorOverrides() {  copyOnWrite();
+      instance.clearSelectorOverrides();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeConfigResponse)
   }
   @java.lang.Override
@@ -2327,11 +2420,12 @@ public  final class RuntimeConfigResponse extends
             "adaptiveRoutingMigration_",
             "configurationRevision_",
             "profileContentSha256_",
+            "selectorOverrides_",
           };
           java.lang.String info =
-              "\u0000\u0011\u0000\u0000\u0001\u0011\u0011\u0000\u0006\u0000\u0001\u0208\u0002\t" +
+              "\u0000\u0012\u0000\u0000\u0001\u0012\u0012\u0000\u0006\u0000\u0001\u0208\u0002\t" +
               "\u0003\u001b\u0004\u001b\u0005\u001b\u0006\u001b\u0007\u000b\b\u001b\t\u000b\n\u001b" +
-              "\u000b\t\f\u000b\r\t\u000e\t\u000f\t\u0010\u0208\u0011\u0208";
+              "\u000b\t\f\u000b\r\t\u000e\t\u000f\t\u0010\u0208\u0011\u0208\u0012\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

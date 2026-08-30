@@ -544,6 +544,74 @@ public  final class ScopedEnhancementExecutionStatus extends
     
   }
 
+  public static final int UDP_ENABLED_FIELD_NUMBER = 16;
+  private boolean udpEnabled_;
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   * @return Whether the udpEnabled field is set.
+   */
+  @java.lang.Override
+  public boolean hasUdpEnabled() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   * @return The udpEnabled.
+   */
+  @java.lang.Override
+  public boolean getUdpEnabled() {
+    return udpEnabled_;
+  }
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   * @param value The udpEnabled to set.
+   */
+  private void setUdpEnabled(boolean value) {
+    bitField0_ |= 0x00000008;
+    udpEnabled_ = value;
+  }
+  /**
+   * <code>optional bool udp_enabled = 16;</code>
+   */
+  private void clearUdpEnabled() {
+    bitField0_ = (bitField0_ & ~0x00000008);
+    udpEnabled_ = false;
+  }
+
+  public static final int UDP_SNIFF_BLOCKED_FIELD_NUMBER = 17;
+  private boolean udpSniffBlocked_;
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   * @return Whether the udpSniffBlocked field is set.
+   */
+  @java.lang.Override
+  public boolean hasUdpSniffBlocked() {
+    return ((bitField0_ & 0x00000010) != 0);
+  }
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   * @return The udpSniffBlocked.
+   */
+  @java.lang.Override
+  public boolean getUdpSniffBlocked() {
+    return udpSniffBlocked_;
+  }
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   * @param value The udpSniffBlocked to set.
+   */
+  private void setUdpSniffBlocked(boolean value) {
+    bitField0_ |= 0x00000010;
+    udpSniffBlocked_ = value;
+  }
+  /**
+   * <code>optional bool udp_sniff_blocked = 17;</code>
+   */
+  private void clearUdpSniffBlocked() {
+    bitField0_ = (bitField0_ & ~0x00000010);
+    udpSniffBlocked_ = false;
+  }
+
   public static app.netpilot.contract.v1.ScopedEnhancementExecutionStatus parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1194,6 +1262,78 @@ public  final class ScopedEnhancementExecutionStatus extends
       return this;
     }
 
+    /**
+     * <code>optional bool udp_enabled = 16;</code>
+     * @return Whether the udpEnabled field is set.
+     */
+    @java.lang.Override
+    public boolean hasUdpEnabled() {
+      return instance.hasUdpEnabled();
+    }
+    /**
+     * <code>optional bool udp_enabled = 16;</code>
+     * @return The udpEnabled.
+     */
+    @java.lang.Override
+    public boolean getUdpEnabled() {
+      return instance.getUdpEnabled();
+    }
+    /**
+     * <code>optional bool udp_enabled = 16;</code>
+     * @param value The udpEnabled to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUdpEnabled(boolean value) {
+      copyOnWrite();
+      instance.setUdpEnabled(value);
+      return this;
+    }
+    /**
+     * <code>optional bool udp_enabled = 16;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUdpEnabled() {
+      copyOnWrite();
+      instance.clearUdpEnabled();
+      return this;
+    }
+
+    /**
+     * <code>optional bool udp_sniff_blocked = 17;</code>
+     * @return Whether the udpSniffBlocked field is set.
+     */
+    @java.lang.Override
+    public boolean hasUdpSniffBlocked() {
+      return instance.hasUdpSniffBlocked();
+    }
+    /**
+     * <code>optional bool udp_sniff_blocked = 17;</code>
+     * @return The udpSniffBlocked.
+     */
+    @java.lang.Override
+    public boolean getUdpSniffBlocked() {
+      return instance.getUdpSniffBlocked();
+    }
+    /**
+     * <code>optional bool udp_sniff_blocked = 17;</code>
+     * @param value The udpSniffBlocked to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUdpSniffBlocked(boolean value) {
+      copyOnWrite();
+      instance.setUdpSniffBlocked(value);
+      return this;
+    }
+    /**
+     * <code>optional bool udp_sniff_blocked = 17;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUdpSniffBlocked() {
+      copyOnWrite();
+      instance.clearUdpSniffBlocked();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.ScopedEnhancementExecutionStatus)
   }
   @java.lang.Override
@@ -1226,11 +1366,14 @@ public  final class ScopedEnhancementExecutionStatus extends
             "nativeEpoch_",
             "ruleRevision_",
             "proxyRevision_",
+            "udpEnabled_",
+            "udpSniffBlocked_",
           };
           java.lang.String info =
-              "\u0000\u000f\u0000\u0001\u0001\u000f\u000f\u0000\u0000\u0000\u0001\u1007\u0000\u0002" +
+              "\u0000\u0011\u0000\u0001\u0001\u0011\u0011\u0000\u0000\u0000\u0001\u1007\u0000\u0002" +
               "\u1007\u0001\u0003\u000b\u0004\u0208\u0005\u0208\u0006\u0002\u0007\u1007\u0002\b" +
-              "\u0208\t\u0003\n\u0003\u000b\u0003\f\u0003\r\u0003\u000e\u0208\u000f\u0208";
+              "\u0208\t\u0003\n\u0003\u000b\u0003\f\u0003\r\u0003\u000e\u0208\u000f\u0208\u0010" +
+              "\u1007\u0003\u0011\u1007\u0004";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

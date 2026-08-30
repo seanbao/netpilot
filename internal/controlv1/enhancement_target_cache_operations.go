@@ -183,12 +183,16 @@ func enhancementTargetCacheEntryMessage(entry appservice.RuntimeEnhancementTarge
 		Source: enhancementTargetCacheSourceMessage(entry.Source), Transfer: enhancementTargetTransferMessage(entry.Transfer),
 		DatagramAttemptLimit: entry.DatagramAttemptLimit, DatagramAttemptsTruncated: entry.DatagramAttemptsTruncated}
 	for _, fact := range entry.DatagramAttempts {
+		stage := fact.Stage
+		if stage == "" {
+			stage = "matched_bidirectional"
+		}
 		item.DatagramAttempts = append(item.DatagramAttempts, &pb.RuntimeEnhancementDatagramAttempt{
 			IdentityKind: "scoped_branch", AttemptId: fact.AttemptID, CandidateIdentity: fact.CandidateIdentity,
-			Stage: "matched_bidirectional", PeerIp: fact.PeerIP, PeerPort: uint32(fact.PeerPort),
+			Stage: stage, PeerIp: fact.PeerIP, PeerPort: uint32(fact.PeerPort),
 			SentBytes: fact.SentBytes, ReceivedBytes: fact.ReceivedBytes, StartedAtUnixMs: fact.StartedAtUnixMS,
 			ObservedAtUnixMs: fact.ObservedAtUnixMS, ValidUntilUnixMs: fact.ValidUntilUnixMS,
-			AdapterChain: append([]string(nil), fact.AdapterChain...),
+			AdapterChain: append([]string(nil), fact.AdapterChain...), FirstReplyElapsedMs: fact.FirstReplyElapsedMS, QuicInitialState: fact.QUICInitialState,
 		})
 	}
 	for _, record := range entry.Evidence.Records {

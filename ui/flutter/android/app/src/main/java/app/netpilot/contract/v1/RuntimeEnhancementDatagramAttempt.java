@@ -24,6 +24,7 @@ public  final class RuntimeEnhancementDatagramAttempt extends
     stage_ = "";
     peerIp_ = "";
     adapterChain_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
+    quicInitialState_ = "";
   }
   public static final int IDENTITY_KIND_FIELD_NUMBER = 1;
   private java.lang.String identityKind_;
@@ -507,6 +508,79 @@ public  final class RuntimeEnhancementDatagramAttempt extends
     checkByteStringIsUtf8(value);
     ensureAdapterChainIsMutable();
     adapterChain_.add(value.toStringUtf8());
+  }
+
+  public static final int FIRST_REPLY_ELAPSED_MS_FIELD_NUMBER = 13;
+  private int firstReplyElapsedMs_;
+  /**
+   * <code>uint32 first_reply_elapsed_ms = 13;</code>
+   * @return The firstReplyElapsedMs.
+   */
+  @java.lang.Override
+  public int getFirstReplyElapsedMs() {
+    return firstReplyElapsedMs_;
+  }
+  /**
+   * <code>uint32 first_reply_elapsed_ms = 13;</code>
+   * @param value The firstReplyElapsedMs to set.
+   */
+  private void setFirstReplyElapsedMs(int value) {
+    
+    firstReplyElapsedMs_ = value;
+  }
+  /**
+   * <code>uint32 first_reply_elapsed_ms = 13;</code>
+   */
+  private void clearFirstReplyElapsedMs() {
+    
+    firstReplyElapsedMs_ = 0;
+  }
+
+  public static final int QUIC_INITIAL_STATE_FIELD_NUMBER = 14;
+  private java.lang.String quicInitialState_;
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @return The quicInitialState.
+   */
+  @java.lang.Override
+  public java.lang.String getQuicInitialState() {
+    return quicInitialState_;
+  }
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @return The bytes for quicInitialState.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getQuicInitialStateBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(quicInitialState_);
+  }
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @param value The quicInitialState to set.
+   */
+  private void setQuicInitialState(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    quicInitialState_ = value;
+  }
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   */
+  private void clearQuicInitialState() {
+    
+    quicInitialState_ = getDefaultInstance().getQuicInitialState();
+  }
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @param value The bytes for quicInitialState to set.
+   */
+  private void setQuicInitialStateBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    quicInitialState_ = value.toStringUtf8();
+    
   }
 
   public static app.netpilot.contract.v1.RuntimeEnhancementDatagramAttempt parseFrom(
@@ -1115,6 +1189,83 @@ public  final class RuntimeEnhancementDatagramAttempt extends
       return this;
     }
 
+    /**
+     * <code>uint32 first_reply_elapsed_ms = 13;</code>
+     * @return The firstReplyElapsedMs.
+     */
+    @java.lang.Override
+    public int getFirstReplyElapsedMs() {
+      return instance.getFirstReplyElapsedMs();
+    }
+    /**
+     * <code>uint32 first_reply_elapsed_ms = 13;</code>
+     * @param value The firstReplyElapsedMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFirstReplyElapsedMs(int value) {
+      copyOnWrite();
+      instance.setFirstReplyElapsedMs(value);
+      return this;
+    }
+    /**
+     * <code>uint32 first_reply_elapsed_ms = 13;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearFirstReplyElapsedMs() {
+      copyOnWrite();
+      instance.clearFirstReplyElapsedMs();
+      return this;
+    }
+
+    /**
+     * <code>string quic_initial_state = 14;</code>
+     * @return The quicInitialState.
+     */
+    @java.lang.Override
+    public java.lang.String getQuicInitialState() {
+      return instance.getQuicInitialState();
+    }
+    /**
+     * <code>string quic_initial_state = 14;</code>
+     * @return The bytes for quicInitialState.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getQuicInitialStateBytes() {
+      return instance.getQuicInitialStateBytes();
+    }
+    /**
+     * <code>string quic_initial_state = 14;</code>
+     * @param value The quicInitialState to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuicInitialState(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setQuicInitialState(value);
+      return this;
+    }
+    /**
+     * <code>string quic_initial_state = 14;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQuicInitialState() {
+      copyOnWrite();
+      instance.clearQuicInitialState();
+      return this;
+    }
+    /**
+     * <code>string quic_initial_state = 14;</code>
+     * @param value The bytes for quicInitialState to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuicInitialStateBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setQuicInitialStateBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeEnhancementDatagramAttempt)
   }
   @java.lang.Override
@@ -1143,11 +1294,13 @@ public  final class RuntimeEnhancementDatagramAttempt extends
             "observedAtUnixMs_",
             "validUntilUnixMs_",
             "adapterChain_",
+            "firstReplyElapsedMs_",
+            "quicInitialState_",
           };
           java.lang.String info =
-              "\u0000\f\u0000\u0000\u0001\f\f\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u000b\u0007\u0003\b\u0003\t\u0002\n\u0002\u000b\u0002" +
-              "\f\u021a";
+              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u000b\u0007\u0003\b\u0003\t\u0002\n\u0002" +
+              "\u000b\u0002\f\u021a\r\u000b\u000e\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

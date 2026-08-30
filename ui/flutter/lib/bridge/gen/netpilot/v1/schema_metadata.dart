@@ -2,6 +2,6 @@
 
 const int netPilotProtocolVersion = 1;
 const String netPilotSchemaFingerprint =
-    'sha256:fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee';
+    'sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa';
 const String netPilotSchemaSourceSha256 =
-    '8360b5ee9ee31ede1816df579d9a44c3d3a679ca35dfb6ce427c12a268776e5b';
+    'de6b80b074df401d04e52da3fdf66944203a8d3cc65fc022c71d1699a97c43fc';

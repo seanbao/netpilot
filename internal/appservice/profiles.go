@@ -24,14 +24,19 @@ var (
 )
 
 func (s *Service) ImportProfile(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, error) {
+	profile, _, err := parseValidatedProfileRequest(ctx, req)
+	return profile, err
+}
+
+func parseValidatedProfileRequest(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, *clash.Config, error) {
 	profile, cfg, err := parseProfileRequest(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := cfg.ValidateProxyGroupTargets(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return profile, nil
+	return profile, cfg, nil
 }
 
 func parseProfileRequest(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, *clash.Config, error) {
@@ -68,7 +73,7 @@ func (s *Service) ImportProfileFile(ctx context.Context, path string) (*model.Pr
 }
 
 func (s *Service) SaveProfile(ctx context.Context, req model.ImportProfileRequest) (*model.Profile, error) {
-	profile, err := s.ImportProfile(ctx, req)
+	profile, cfg, err := parseValidatedProfileRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +85,7 @@ func (s *Service) SaveProfile(ctx context.Context, req model.ImportProfileReques
 	}
 	candidate := cloneStateFile(store.state)
 	explicitUpdate := req.ProfileID != nil
-	profile, err = s.applyImportedProfileSave(&candidate, req, profile, time.Now())
+	profile, err = s.applyImportedProfileSave(&candidate, req, profile, cfg, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +102,7 @@ func (s *Service) applyImportedProfileSave(
 	state *stateFile,
 	req model.ImportProfileRequest,
 	imported *model.Profile,
+	cfg *clash.Config,
 	now time.Time,
 ) (*model.Profile, error) {
 	if state == nil || imported == nil {
@@ -158,14 +164,15 @@ func (s *Service) applyImportedProfileSave(
 		delete(state.RuntimeChangeSequence, profileID)
 	}
 	state.Profiles[profileID] = storedProfile{
-		TransferControls: cloneTargetTransferControls(existing.TransferControls),
-		RepairInputs:     cloneProfileRepairInputs(existing.RepairInputs),
-		Profile:          cloneProfile(profile),
-		ContentRef:       profileContentDescriptor(req.Content),
-		Content:          req.Content,
-		UpdatedAt:        now.Unix(),
-		Subscription:     existing.Subscription,
-		History:          existing.History,
+		SelectorOverrides: pruneSelectorOverrides(existing.SelectorOverrides, cfg),
+		TransferControls:  cloneTargetTransferControls(existing.TransferControls),
+		RepairInputs:      cloneProfileRepairInputs(existing.RepairInputs),
+		Profile:           cloneProfile(profile),
+		ContentRef:        profileContentDescriptor(req.Content),
+		Content:           req.Content,
+		UpdatedAt:         now.Unix(),
+		Subscription:      existing.Subscription,
+		History:           existing.History,
 	}
 	if creating {
 		state.LastProfileID = profileID

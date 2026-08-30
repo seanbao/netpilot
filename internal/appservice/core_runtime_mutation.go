@@ -270,6 +270,15 @@ func canonicalRuntimeMutationPayload(
 			return nil, nil, true, err
 		}
 		return marshalCanonicalRuntimePayload(payload, operation)
+	case CoreMutationSetSelectorGroupSelection:
+		var payload setSelectorGroupSelectionPayload
+		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
+			return nil, nil, true, err
+		}
+		if err := validateSetSelectorGroupSelection(payload); err != nil {
+			return nil, nil, true, err
+		}
+		return marshalCanonicalRuntimePayload(payload, operation)
 	case CoreMutationClearRuntimeDiagnostics:
 		var payload clearRuntimeDiagnosticsMutationPayload
 		if err := decodeRuntimeMutationPayload(raw, operation, &payload); err != nil {
@@ -647,6 +656,9 @@ func applyRuntimeMutationToState(
 	}
 
 	switch payload := validated.typedPayload.(type) {
+	case setSelectorGroupSelectionPayload:
+		result, rejection := applySetSelectorGroupSelection(state, payload, currentVersion, now)
+		return result, rejection, true
 	case setRuntimeTargetTransferPausedPayload:
 		result, rejection := applySetRuntimeTargetTransferPaused(state, payload, currentVersion)
 		return result, rejection, true

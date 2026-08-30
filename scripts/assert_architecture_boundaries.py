@@ -7129,8 +7129,8 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
     core = repository / "internal/appservice/core_state_sqlite.go"
     if core.exists():
         source = core.read_text(encoding="utf-8")
-        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*29\s*$", source):
-            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 29"))
+        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*30\s*$", source):
+            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 30"))
         retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
         if retention_test.exists():
             core_schema = re.search(r"coreStateSQLiteStorageSchema\s*=\s*(\d+)\b", source)

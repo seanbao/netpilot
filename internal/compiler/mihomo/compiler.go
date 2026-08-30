@@ -97,6 +97,16 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 	}
 
 	out := copyMap(cfg.Raw)
+	profileOptions, err := mapValue(out["profile"], "profile")
+	if err != nil {
+		return nil, fmt.Errorf("compile mihomo: %w", err)
+	}
+	if profileOptions == nil {
+		profileOptions = make(map[string]any)
+	}
+	// Core owns selections per profile. Mihomo's cache is shared by group name.
+	profileOptions["store-selected"] = false
+	out["profile"] = profileOptions
 	// This flag is owned by the compiler, never by imported YAML. It keeps
 	// owner-aware UDP associations separate without touching ordinary profiles.
 	delete(out, "netpilot-android-owner-rules")
@@ -130,7 +140,6 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 
 	appliedRuntimeRules := make([]model.CompiledRuntimeRule, 0)
 	var executionSummary *model.MihomoExecutionSummary
-	var err error
 	generatedAt := time.Now().Unix()
 	if options != nil {
 		generatedAt = options.EvaluationUnixSeconds

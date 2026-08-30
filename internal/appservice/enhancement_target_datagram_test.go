@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -17,6 +18,16 @@ type scopedDatagramTestWitness struct {
 	reads     int
 	stopAfter int
 	ack       *RuntimeEnhancementTargetDatagramExchange
+}
+
+type scopedDatagramSetupFailureTestWitness struct {
+	*enhancementLearningTestWitness
+	settled bool
+}
+
+func (*scopedDatagramSetupFailureTestWitness) TargetDatagramSetupFailed() bool { return true }
+func (w *scopedDatagramSetupFailureTestWitness) AcknowledgeCommittedTargetObservation() {
+	w.settled = true
 }
 
 func (w *scopedDatagramTestWitness) SettleTargetDatagramExchange(exact RuntimeEnhancementTargetDatagramExchange) {
@@ -46,7 +57,8 @@ func scopedDatagramTestWithStore(t *testing.T, ipv6 bool, store *stateStore) (*d
 		StartedAtUnixMS: at - 5, ObservedAtUnixMS: at, UploadBytes: 7, DownloadBytes: 11, ElapsedMS: 70}
 	w := &scopedDatagramTestWitness{enhancementLearningTestWitness: &enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}, matched: true,
 		exchange: RuntimeEnhancementTargetDatagramExchange{AttemptID: facts.AttemptID, CandidateIdentity: facts.CandidateIdentity,
-			StartedAtUnixMS: facts.StartedAtUnixMS, ObservedAtUnixMS: facts.ObservedAtUnixMS, SentBytes: 7, ReceivedBytes: 11, PeerIP: peer, PeerPort: q.Target.Identity.Port}}
+			StartedAtUnixMS: facts.StartedAtUnixMS, ObservedAtUnixMS: facts.ObservedAtUnixMS, SentBytes: 7, ReceivedBytes: 11, PeerIP: peer, PeerPort: q.Target.Identity.Port,
+			FirstReplyElapsedMS: 4, QUICInitialState: "quic_v2_initial"}}
 	return f, w
 }
 
@@ -93,6 +105,10 @@ func TestScopedDatagramMatchedPrivateExchangeFeedsOnlyUDPBidirectionalRank(t *te
 			if w.ack == nil || *w.ack != w.exchange {
 				t.Fatal("durable exact accepted datagram wasn't acknowledged")
 			}
+			attempt := datagramReceiptRead(t, f).DatagramAttempts[0]
+			if attempt.FirstReplyElapsedMS != w.exchange.FirstReplyElapsedMS || attempt.QUICInitialState != w.exchange.QUICInitialState {
+				t.Fatal("UDP timing or QUIC version was dropped from the persisted diagnostic", attempt)
+			}
 			entry := f.entry(t)
 			if len(entry.snapshot.Records) != 1 || entry.snapshot.Records[0].Key.Level != routing.TargetEvidenceBidirectional || entry.snapshot.Records[0].Key.Target.Protocol != routing.TargetUDP ||
 				entry.snapshot.Records[0].Summary.State != routing.TargetEvidenceAvailable || entry.snapshot.Records[0].Summary.LatencyP50MS != 0 || entry.transfer != nil || len(entry.adoptions) != 0 {
@@ -119,6 +135,52 @@ func TestScopedDatagramMatchedPrivateExchangeFeedsOnlyUDPBidirectionalRank(t *te
 				t.Fatal("exact durable duplicate lost original ACK")
 			}
 		})
+	}
+}
+
+func TestScopedDatagramConcreteSetupFailureFeedsOnlyScopedDialCooldown(t *testing.T) {
+	f, matched := scopedDatagramTest(t, false)
+	facts := matched.facts
+	facts.UploadBytes, facts.DownloadBytes, facts.ElapsedMS = 0, 0, 0
+	facts.Kind, facts.ErrorKind = "adapter_error", "connection_refused"
+	inert := &enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}
+	if result, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{inert}); err != nil || result.Accepted != 0 || result.Ignored != 1 {
+		t.Fatal("plain failure DTO recorded UDP health", result, err)
+	}
+	for i, kind := range []string{"connection_refused", "dial_error"} {
+		facts.ObservedAtUnixMS = f.clock.Add(10)
+		facts.StartedAtUnixMS = facts.ObservedAtUnixMS - 2
+		facts.AttemptID, facts.ErrorKind = fmt.Sprintf("actual-udp-setup:%d", i), kind
+		witness := &scopedDatagramSetupFailureTestWitness{
+			enhancementLearningTestWitness: &enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts},
+		}
+		result, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{witness})
+		if err != nil || result.Accepted != 1 || result.Ignored != 0 || !witness.settled {
+			t.Fatal("setup error was not recorded and settled", result, err)
+		}
+		witness.settled = false
+		result, err = f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{witness})
+		if err != nil || result.Accepted != 0 || result.Ignored != 1 || !witness.settled {
+			t.Fatal("setup retry duplicated evidence or did not settle", result, err)
+		}
+	}
+	row := datagramReceiptRead(t, f)
+	if len(row.DatagramAttempts) != 2 || len(row.Evidence.Records) != 1 {
+		t.Fatal("setup attempts were not retained with a single dial record", row)
+	}
+	for _, attempt := range row.DatagramAttempts {
+		if attempt.Stage != "adapter_error" || attempt.FirstReplyElapsedMS != 0 || attempt.QUICInitialState != "" || attempt.PeerIP != "" {
+			t.Fatal("setup failure fabricated an exchange", attempt)
+		}
+	}
+	dial := row.Evidence.Records[0]
+	if dial.Key.Level != routing.TargetEvidenceDial || dial.Summary.FailureCount != 2 || dial.Summary.CooldownUntilUnixMS <= f.clock.Load() || dial.Summary.LatencyP50MS != 0 {
+		t.Fatal("setup failures did not yield scoped, zero-latency dial cooldown", dial)
+	}
+	health := f.health(t)
+	if len(health.Health) != 1 || health.Health[0].Health.CircuitOpenUntilUnixMS != dial.Summary.CooldownUntilUnixMS ||
+		health.Health[0].Health.ConnectLatencyP50MS != 0 {
+		t.Fatal("datagram failure cooldown did not reach scoped rank", health)
 	}
 }
 

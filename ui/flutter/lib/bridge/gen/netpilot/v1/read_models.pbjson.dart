@@ -997,13 +997,16 @@ const ProfileProxyGroup$json = {
   '2': [
     {'1': 'name', '3': 1, '4': 1, '5': 9, '10': 'name'},
     {'1': 'type', '3': 2, '4': 1, '5': 9, '10': 'type'},
+    {'1': 'proxies', '3': 3, '4': 3, '5': 9, '10': 'proxies'},
+    {'1': 'default_selected', '3': 4, '4': 1, '5': 9, '10': 'defaultSelected'},
   ],
 };
 
 /// Descriptor for `ProfileProxyGroup`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List profileProxyGroupDescriptor = $convert.base64Decode(
     'ChFQcm9maWxlUHJveHlHcm91cBISCgRuYW1lGAEgASgJUgRuYW1lEhIKBHR5cGUYAiABKAlSBH'
-    'R5cGU=');
+    'R5cGUSGAoHcHJveGllcxgDIAMoCVIHcHJveGllcxIpChBkZWZhdWx0X3NlbGVjdGVkGAQgASgJ'
+    'Ug9kZWZhdWx0U2VsZWN0ZWQ=');
 
 @$core.Deprecated('Use profileRouteRuleDescriptor instead')
 const ProfileRouteRule$json = {
@@ -4186,6 +4189,44 @@ final $typed_data.Uint8List runtimeConfigRequestDescriptor = $convert.base64Deco
     'bXBsZV9saW1pdBgDIAEoDVIRbWV0cmljU2FtcGxlTGltaXQSMAoUY2hhbmdlX2hpc3RvcnlfbG'
     'ltaXQYBCABKA1SEmNoYW5nZUhpc3RvcnlMaW1pdA==');
 
+@$core.Deprecated('Use selectorGroupSelectionDescriptor instead')
+const SelectorGroupSelection$json = {
+  '1': 'SelectorGroupSelection',
+  '2': [
+    {'1': 'group_name', '3': 1, '4': 1, '5': 9, '10': 'groupName'},
+    {'1': 'selected_member', '3': 2, '4': 1, '5': 9, '10': 'selectedMember'},
+  ],
+};
+
+/// Descriptor for `SelectorGroupSelection`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List selectorGroupSelectionDescriptor =
+    $convert.base64Decode(
+        'ChZTZWxlY3Rvckdyb3VwU2VsZWN0aW9uEh0KCmdyb3VwX25hbWUYASABKAlSCWdyb3VwTmFtZR'
+        'InCg9zZWxlY3RlZF9tZW1iZXIYAiABKAlSDnNlbGVjdGVkTWVtYmVy');
+
+@$core.Deprecated('Use selectorGroupOverridesSnapshotDescriptor instead')
+const SelectorGroupOverridesSnapshot$json = {
+  '1': 'SelectorGroupOverridesSnapshot',
+  '2': [
+    {'1': 'control_revision', '3': 1, '4': 1, '5': 4, '10': 'controlRevision'},
+    {
+      '1': 'selections',
+      '3': 2,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.SelectorGroupSelection',
+      '10': 'selections'
+    },
+  ],
+};
+
+/// Descriptor for `SelectorGroupOverridesSnapshot`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List selectorGroupOverridesSnapshotDescriptor =
+    $convert.base64Decode(
+        'Ch5TZWxlY3Rvckdyb3VwT3ZlcnJpZGVzU25hcHNob3QSKQoQY29udHJvbF9yZXZpc2lvbhgBIA'
+        'EoBFIPY29udHJvbFJldmlzaW9uEkMKCnNlbGVjdGlvbnMYAiADKAsyIy5uZXRwaWxvdC52MS5T'
+        'ZWxlY3Rvckdyb3VwU2VsZWN0aW9uUgpzZWxlY3Rpb25z');
+
 @$core.Deprecated('Use runtimeConfigResponseDescriptor instead')
 const RuntimeConfigResponse$json = {
   '1': 'RuntimeConfigResponse',
@@ -4314,6 +4355,14 @@ const RuntimeConfigResponse$json = {
       '5': 9,
       '10': 'profileContentSha256'
     },
+    {
+      '1': 'selector_overrides',
+      '3': 18,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.SelectorGroupOverridesSnapshot',
+      '10': 'selectorOverrides'
+    },
   ],
 };
 
@@ -4339,7 +4388,8 @@ final $typed_data.Uint8List runtimeConfigResponseDescriptor = $convert.base64Dec
     'YxLkFkYXB0aXZlUm91dGluZ01pZ3JhdGlvblByZXZpZXdSGGFkYXB0aXZlUm91dGluZ01pZ3Jh'
     'dGlvbhI1ChZjb25maWd1cmF0aW9uX3JldmlzaW9uGBAgASgJUhVjb25maWd1cmF0aW9uUmV2aX'
     'Npb24SNAoWcHJvZmlsZV9jb250ZW50X3NoYTI1NhgRIAEoCVIUcHJvZmlsZUNvbnRlbnRTaGEy'
-    'NTY=');
+    'NTYSWgoSc2VsZWN0b3Jfb3ZlcnJpZGVzGBIgASgLMisubmV0cGlsb3QudjEuU2VsZWN0b3JHcm'
+    '91cE92ZXJyaWRlc1NuYXBzaG90UhFzZWxlY3Rvck92ZXJyaWRlcw==');
 
 @$core.Deprecated('Use mihomoExecutionSummaryDescriptor instead')
 const MihomoExecutionSummary$json = {
@@ -6079,11 +6129,31 @@ const ScopedEnhancementExecutionStatus$json = {
     {'1': 'native_epoch', '3': 13, '4': 1, '5': 4, '10': 'nativeEpoch'},
     {'1': 'rule_revision', '3': 14, '4': 1, '5': 9, '10': 'ruleRevision'},
     {'1': 'proxy_revision', '3': 15, '4': 1, '5': 9, '10': 'proxyRevision'},
+    {
+      '1': 'udp_enabled',
+      '3': 16,
+      '4': 1,
+      '5': 8,
+      '9': 3,
+      '10': 'udpEnabled',
+      '17': true
+    },
+    {
+      '1': 'udp_sniff_blocked',
+      '3': 17,
+      '4': 1,
+      '5': 8,
+      '9': 4,
+      '10': 'udpSniffBlocked',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_installed'},
     {'1': '_current'},
     {'1': '_tcp_only'},
+    {'1': '_udp_enabled'},
+    {'1': '_udp_sniff_blocked'},
   ],
 };
 
@@ -6100,7 +6170,10 @@ final $typed_data.Uint8List scopedEnhancementExecutionStatusDescriptor = $conver
     'R2VuZXJhdGlvbhIbCglkbnNfZXBvY2gYCyABKARSCGRuc0Vwb2NoEh8KC3JvdXRlX2Vwb2NoGA'
     'wgASgEUgpyb3V0ZUVwb2NoEiEKDG5hdGl2ZV9lcG9jaBgNIAEoBFILbmF0aXZlRXBvY2gSIwoN'
     'cnVsZV9yZXZpc2lvbhgOIAEoCVIMcnVsZVJldmlzaW9uEiUKDnByb3h5X3JldmlzaW9uGA8gAS'
-    'gJUg1wcm94eVJldmlzaW9uQgwKCl9pbnN0YWxsZWRCCgoIX2N1cnJlbnRCCwoJX3RjcF9vbmx5');
+    'gJUg1wcm94eVJldmlzaW9uEiQKC3VkcF9lbmFibGVkGBAgASgISANSCnVkcEVuYWJsZWSIAQES'
+    'LwoRdWRwX3NuaWZmX2Jsb2NrZWQYESABKAhIBFIPdWRwU25pZmZCbG9ja2VkiAEBQgwKCl9pbn'
+    'N0YWxsZWRCCgoIX2N1cnJlbnRCCwoJX3RjcF9vbmx5Qg4KDF91ZHBfZW5hYmxlZEIUChJfdWRw'
+    'X3NuaWZmX2Jsb2NrZWQ=');
 
 @$core.Deprecated('Use tunnelSessionRefDescriptor instead')
 const TunnelSessionRef$json = {

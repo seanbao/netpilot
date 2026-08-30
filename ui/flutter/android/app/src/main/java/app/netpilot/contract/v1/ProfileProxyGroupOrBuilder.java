@@ -30,4 +30,41 @@ public interface ProfileProxyGroupOrBuilder extends
    */
   com.google.protobuf.ByteString
       getTypeBytes();
+
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @return A list containing the proxies.
+   */
+  java.util.List<java.lang.String>
+      getProxiesList();
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @return The count of proxies.
+   */
+  int getProxiesCount();
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param index The index of the element to return.
+   * @return The proxies at the given index.
+   */
+  java.lang.String getProxies(int index);
+  /**
+   * <code>repeated string proxies = 3;</code>
+   * @param index The index of the element to return.
+   * @return The proxies at the given index.
+   */
+  com.google.protobuf.ByteString
+      getProxiesBytes(int index);
+
+  /**
+   * <code>string default_selected = 4;</code>
+   * @return The defaultSelected.
+   */
+  java.lang.String getDefaultSelected();
+  /**
+   * <code>string default_selected = 4;</code>
+   * @return The bytes for defaultSelected.
+   */
+  com.google.protobuf.ByteString
+      getDefaultSelectedBytes();
 }

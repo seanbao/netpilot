@@ -43,6 +43,7 @@ const (
 	CoreMutationClearRuntimeDiagnostics           CoreMutationOperation = "clear_runtime_diagnostics"
 	CoreMutationClearRuntimeTargetEvidence        CoreMutationOperation = "clear_runtime_target_evidence"
 	CoreMutationSetRuntimeTargetTransferPaused    CoreMutationOperation = "set_runtime_target_transfer_paused"
+	CoreMutationSetSelectorGroupSelection         CoreMutationOperation = "set_selector_group_selection"
 	CoreMutationApplyRuntimePersistentRepair      CoreMutationOperation = "apply_runtime_persistent_repair"
 	CoreMutationRevokeRuntimePersistentRepair     CoreMutationOperation = "revoke_runtime_persistent_repair"
 	CoreMutationSetRuntimePersistentRepairEnabled CoreMutationOperation = "set_runtime_persistent_repair_enabled"
@@ -106,27 +107,28 @@ type CoreMutationListRequest struct {
 }
 
 type CoreMutationOutcome struct {
-	EnhancementGrant      *EnhancementGrantMutationResult             `json:"enhancement_grant,omitempty"`
-	TargetTransferControl *RuntimeTargetTransferControlMutationResult `json:"target_transfer_control,omitempty"`
-	PersistentRepair      *RuntimePersistentRepairMutationResult      `json:"persistent_repair,omitempty"`
-	TemporaryTargetRoute  *RuntimeTemporaryTargetRouteMutationResult  `json:"temporary_target_route,omitempty"`
-	TargetClear           *RuntimeTargetClearMutationResult           `json:"target_clear,omitempty"`
-	LogicalID             string                                      `json:"logical_id"`
-	Operation             CoreMutationOperation                       `json:"operation,omitempty"`
-	Fingerprint           string                                      `json:"fingerprint,omitempty"`
-	PayloadSHA256         string                                      `json:"payload_sha256,omitempty"`
-	State                 string                                      `json:"state"`
-	CreatedUnixMS         int64                                       `json:"created_unix_ms,omitempty"`
-	ExpiresUnixMS         int64                                       `json:"expires_unix_ms,omitempty"`
-	DedupeUntilUnixMS     int64                                       `json:"dedupe_until_unix_ms,omitempty"`
-	CompletedUnixMS       int64                                       `json:"completed_unix_ms,omitempty"`
-	StateVersion          model.StateVersion                          `json:"state_version"`
-	Terminal              bool                                        `json:"terminal"`
-	Replayed              bool                                        `json:"replayed,omitempty"`
-	DurabilityUncertain   bool                                        `json:"durability_uncertain,omitempty"`
-	ErrorCode             string                                      `json:"error_code,omitempty"`
-	Error                 string                                      `json:"error,omitempty"`
-	Result                json.RawMessage                             `json:"result,omitempty"`
+	EnhancementGrant       *EnhancementGrantMutationResult             `json:"enhancement_grant,omitempty"`
+	TargetTransferControl  *RuntimeTargetTransferControlMutationResult `json:"target_transfer_control,omitempty"`
+	SelectorGroupSelection *SelectorGroupSelectionMutationResult       `json:"selector_group_selection,omitempty"`
+	PersistentRepair       *RuntimePersistentRepairMutationResult      `json:"persistent_repair,omitempty"`
+	TemporaryTargetRoute   *RuntimeTemporaryTargetRouteMutationResult  `json:"temporary_target_route,omitempty"`
+	TargetClear            *RuntimeTargetClearMutationResult           `json:"target_clear,omitempty"`
+	LogicalID              string                                      `json:"logical_id"`
+	Operation              CoreMutationOperation                       `json:"operation,omitempty"`
+	Fingerprint            string                                      `json:"fingerprint,omitempty"`
+	PayloadSHA256          string                                      `json:"payload_sha256,omitempty"`
+	State                  string                                      `json:"state"`
+	CreatedUnixMS          int64                                       `json:"created_unix_ms,omitempty"`
+	ExpiresUnixMS          int64                                       `json:"expires_unix_ms,omitempty"`
+	DedupeUntilUnixMS      int64                                       `json:"dedupe_until_unix_ms,omitempty"`
+	CompletedUnixMS        int64                                       `json:"completed_unix_ms,omitempty"`
+	StateVersion           model.StateVersion                          `json:"state_version"`
+	Terminal               bool                                        `json:"terminal"`
+	Replayed               bool                                        `json:"replayed,omitempty"`
+	DurabilityUncertain    bool                                        `json:"durability_uncertain,omitempty"`
+	ErrorCode              string                                      `json:"error_code,omitempty"`
+	Error                  string                                      `json:"error,omitempty"`
+	Result                 json.RawMessage                             `json:"result,omitempty"`
 }
 
 type CoreMutationListItem struct {
@@ -176,6 +178,7 @@ type coreMutationResult struct {
 	ObservationOnly               bool    `json:"observation_only,omitempty"`
 	ObservationSourceSHA256       string  `json:"observation_source_sha256,omitempty"`
 	ProfileID                     string  `json:"profile_id"`
+	SelectorControlRevision       *uint64 `json:"selector_control_revision,omitempty"`
 	TargetClearEpoch              *uint64 `json:"target_clear_epoch,omitempty"`
 	TargetTransferControlRevision *uint64 `json:"target_transfer_control_revision,omitempty"`
 }
@@ -1012,11 +1015,11 @@ func (s *Service) applyCoreMutation(
 			Content:                      string(content),
 			ExpectedProfileContentSHA256: payload.ExpectedProfileContentSHA256,
 		}
-		profile, err := s.ImportProfile(ctx, saveRequest)
+		profile, cfg, err := parseValidatedProfileRequest(ctx, saveRequest)
 		if err != nil {
 			return nil, &mutationRejection{code: "invalid_payload", message: err.Error()}
 		}
-		profile, err = s.applyImportedProfileSave(state, saveRequest, profile, now)
+		profile, err = s.applyImportedProfileSave(state, saveRequest, profile, cfg, now)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrProfileNotFound):
@@ -1511,37 +1514,40 @@ func mutationOutcome(
 	}
 	var targetClear *RuntimeTargetClearMutationResult
 	var transferControl *RuntimeTargetTransferControlMutationResult
+	var selectorSelection *SelectorGroupSelectionMutationResult
 	var temporaryRoute *RuntimeTemporaryTargetRouteMutationResult
 	var persistentRepair *RuntimePersistentRepairMutationResult
 	var enhancementGrant *EnhancementGrantMutationResult
 	if state == MutationStateCommitted {
 		transferControl = runtimeTargetTransferControlOutcome(record)
+		selectorSelection = selectorGroupSelectionOutcome(record)
 		targetClear = runtimeTargetClearOutcome(record)
 		temporaryRoute = runtimeTemporaryTargetMutationOutcome(record)
 		persistentRepair = runtimePersistentRepairMutationOutcome(record)
 		enhancementGrant = enhancementGrantMutationOutcome(record)
 	}
 	return CoreMutationOutcome{
-		EnhancementGrant:      enhancementGrant,
-		TargetTransferControl: transferControl,
-		PersistentRepair:      persistentRepair,
-		TemporaryTargetRoute:  temporaryRoute,
-		TargetClear:           targetClear,
-		LogicalID:             logicalID,
-		Operation:             record.Operation,
-		Fingerprint:           record.Fingerprint,
-		PayloadSHA256:         record.PayloadSHA256,
-		State:                 state,
-		CreatedUnixMS:         record.CreatedUnixMS,
-		ExpiresUnixMS:         record.ExpiresUnixMS,
-		DedupeUntilUnixMS:     record.DedupeUntilUnixMS,
-		CompletedUnixMS:       record.CompletedUnixMS,
-		StateVersion:          version,
-		Terminal:              terminal,
-		Replayed:              replayed && terminal,
-		ErrorCode:             record.ErrorCode,
-		Error:                 record.Error,
-		Result:                result,
+		EnhancementGrant:       enhancementGrant,
+		TargetTransferControl:  transferControl,
+		SelectorGroupSelection: selectorSelection,
+		PersistentRepair:       persistentRepair,
+		TemporaryTargetRoute:   temporaryRoute,
+		TargetClear:            targetClear,
+		LogicalID:              logicalID,
+		Operation:              record.Operation,
+		Fingerprint:            record.Fingerprint,
+		PayloadSHA256:          record.PayloadSHA256,
+		State:                  state,
+		CreatedUnixMS:          record.CreatedUnixMS,
+		ExpiresUnixMS:          record.ExpiresUnixMS,
+		DedupeUntilUnixMS:      record.DedupeUntilUnixMS,
+		CompletedUnixMS:        record.CompletedUnixMS,
+		StateVersion:           version,
+		Terminal:               terminal,
+		Replayed:               replayed && terminal,
+		ErrorCode:              record.ErrorCode,
+		Error:                  record.Error,
+		Result:                 result,
 	}
 }
 
@@ -1781,6 +1787,9 @@ func validateAndNormalizeMutationJournalWithPayload(
 			if record.Operation == CoreMutationSetRuntimeTargetTransferPaused && runtimeTargetTransferControlOutcome(record) == nil {
 				return false, errors.New("target transfer control result does not match its command")
 			}
+			if record.Operation == CoreMutationSetSelectorGroupSelection && selectorGroupSelectionOutcome(record) == nil {
+				return false, errors.New("selector override result does not match its command")
+			}
 			if (record.Operation == CoreMutationApplyRuntimePersistentRepair || record.Operation == CoreMutationRevokeRuntimePersistentRepair || record.Operation == CoreMutationSetRuntimePersistentRepairEnabled) && runtimePersistentRepairMutationOutcome(record) == nil {
 				return false, errors.New("persistent repair mutation receipt is invalid")
 			}
@@ -1826,6 +1835,7 @@ func validateStoredCoreMutationPayload(record storedMutationRecord) error {
 		CoreMutationClearRuntimeDiagnostics,
 		CoreMutationClearRuntimeTargetEvidence,
 		CoreMutationSetRuntimeTargetTransferPaused,
+		CoreMutationSetSelectorGroupSelection,
 		CoreMutationApplyRuntimePersistentRepair,
 		CoreMutationRevokeRuntimePersistentRepair,
 		CoreMutationSetRuntimePersistentRepairEnabled,
@@ -2016,6 +2026,13 @@ func validateCoreMutationResult(operation CoreMutationOperation, raw json.RawMes
 		}
 	} else if result.TargetTransferControlRevision != nil {
 		return errors.New("transfer control result belongs to another operation")
+	}
+	if operation == CoreMutationSetSelectorGroupSelection {
+		if result.SelectorControlRevision == nil || *result.SelectorControlRevision == 0 {
+			return errors.New("selector override result revision is missing")
+		}
+	} else if result.SelectorControlRevision != nil {
+		return errors.New("selector override result belongs to another operation")
 	}
 	return nil
 }

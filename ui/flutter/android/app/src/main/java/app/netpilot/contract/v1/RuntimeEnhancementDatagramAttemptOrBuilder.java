@@ -127,4 +127,22 @@ public interface RuntimeEnhancementDatagramAttemptOrBuilder extends
    */
   com.google.protobuf.ByteString
       getAdapterChainBytes(int index);
+
+  /**
+   * <code>uint32 first_reply_elapsed_ms = 13;</code>
+   * @return The firstReplyElapsedMs.
+   */
+  int getFirstReplyElapsedMs();
+
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @return The quicInitialState.
+   */
+  java.lang.String getQuicInitialState();
+  /**
+   * <code>string quic_initial_state = 14;</code>
+   * @return The bytes for quicInitialState.
+   */
+  com.google.protobuf.ByteString
+      getQuicInitialStateBytes();
 }

@@ -57,6 +57,10 @@ func (e *Executor) executeQueryMutation(
 		}
 		result.TargetTransferControl = mapped
 	}
+	expectsSelectorSelection := ref.GetOperation() == contractv1.Operation_OPERATION_SET_SELECTOR_GROUP_SELECTION && outcome.State == appservice.MutationStateCommitted
+	if (outcome.SelectorGroupSelection != nil) != expectsSelectorSelection {
+		return nil, fmt.Errorf("Core mutation query selector result presence differs from operation/state")
+	}
 	if outcome.State == appservice.MutationStateCommitted {
 		if ref.Operation == contractv1.Operation_OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE || ref.Operation == contractv1.Operation_OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE {
 			cacheResult, decodeErr := enhancementTargetCacheMutationMessage(outcome.Result)
@@ -217,6 +221,8 @@ func mutationOutcomeReceipt(
 
 func mutationOperationProto(operation appservice.CoreMutationOperation) (contractv1.Operation, bool) {
 	switch operation {
+	case appservice.CoreMutationSetSelectorGroupSelection:
+		return contractv1.Operation_OPERATION_SET_SELECTOR_GROUP_SELECTION, true
 	case appservice.CoreMutationSetRuntimeTargetTransferPaused:
 		return contractv1.Operation_OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED, true
 	case appservice.CoreMutationClearEnhancementTargetCache:

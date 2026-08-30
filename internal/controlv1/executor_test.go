@@ -2349,6 +2349,8 @@ func executeRequestForPayload(t *testing.T, payload proto.Message) *contractv1.E
 	t.Helper()
 	request := &contractv1.ExecuteRequest{}
 	switch typed := payload.(type) {
+	case *contractv1.SetSelectorGroupSelectionRequest:
+		request.Operation = &contractv1.ExecuteRequest_SetSelectorGroupSelection{SetSelectorGroupSelection: typed}
 	case *contractv1.SetRuntimeTargetTransferPausedRequest:
 		request.Operation = &contractv1.ExecuteRequest_SetRuntimeTargetTransferPaused{SetRuntimeTargetTransferPaused: typed}
 	case *contractv1.ClearRuntimeEnhancementTargetCacheRequest:

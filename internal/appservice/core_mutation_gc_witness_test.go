@@ -87,7 +87,7 @@ func TestSQLiteCoreExpiredTerminalGCAtomicWitness(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM core_mutation_journal WHERE logical_id=?", request.LogicalID).Scan(&count); err != nil || count != 0 {
 		t.Fatal("current receipt survived GC", err, count)
 	}
-	if err := db.QueryRow("SELECT state_schema FROM core_state_meta").Scan(&schema); err != nil || schema != 29 {
+	if err := db.QueryRow("SELECT state_schema FROM core_state_meta").Scan(&schema); err != nil || schema != coreStateSQLiteStorageSchema {
 		t.Fatal("business schema changed", schema, err)
 	}
 	if err := db.QueryRow("PRAGMA user_version").Scan(&physical); err != nil || physical != 6 {

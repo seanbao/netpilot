@@ -646,6 +646,17 @@ public interface ExecuteResponseOrBuilder extends
   app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResponse getSetRuntimeTargetTransferPaused();
 
   /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionResponse set_selector_group_selection = 166;</code>
+   * @return Whether the setSelectorGroupSelection field is set.
+   */
+  boolean hasSetSelectorGroupSelection();
+  /**
+   * <code>.netpilot.v1.SetSelectorGroupSelectionResponse set_selector_group_selection = 166;</code>
+   * @return The setSelectorGroupSelection.
+   */
+  app.netpilot.contract.v1.SetSelectorGroupSelectionResponse getSetSelectorGroupSelection();
+
+  /**
    * <code>.netpilot.v1.RecoverRuntimeDNSResponse recover_runtime_dns = 225;</code>
    * @return Whether the recoverRuntimeDns field is set.
    */

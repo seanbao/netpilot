@@ -5,7 +5,7 @@
   "targets": {
     "mihomo": {
       "format": "yaml",
-      "output_sha256": "8e8f98082bf3c45b64f42974bd335a289228135095ea42525521b0ef853797d9",
+      "output_sha256": "fa3a54fe1f2995a6c63fa0a667a78be813e00ea47960cc68eccba584f870dc4f",
       "warning_count": 0
     }
   }
