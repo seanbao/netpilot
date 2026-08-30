@@ -287,7 +287,11 @@ PathProbeItemView _pathProbeItem(
   }
   final path = _pathRef(result.path);
   final expectedTag = path.type == 'direct' ? 'direct' : path.name;
-  if (result.tag != expectedTag ||
+  // Android reports Mihomo's built-in DIRECT tag over Control V1.
+  final tag = path.type == 'direct' && result.tag == 'DIRECT'
+      ? expectedTag
+      : result.tag;
+  if (tag != expectedTag ||
       result.expected != responseExpected ||
       result.elapsedMs.isNegative) {
     throw const FormatException(
@@ -315,7 +319,7 @@ PathProbeItemView _pathProbeItem(
   }
   return PathProbeItemView(
     path: path,
-    tag: result.tag,
+    tag: tag,
     ok: result.ok,
     delayMs: result.hasDelayMs() ? result.delayMs.toInt() : -1,
     statusCode: result.hasStatusCode() ? result.statusCode : 0,

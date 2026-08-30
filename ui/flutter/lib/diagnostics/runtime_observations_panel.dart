@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../design/experience_components.dart';
 import '../bridge/models.dart';
 import '../widgets/presentation.dart';
 import 'domain_insight.dart';
@@ -63,7 +64,8 @@ class RuntimeObservationsPanel extends StatefulWidget {
       _RuntimeObservationsPanelState();
 }
 
-class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
+class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
+    with AutomaticKeepAliveClientMixin<RuntimeObservationsPanel> {
   final _filterController = TextEditingController();
   String _filterMode = 'all';
   String _filterText = '';
@@ -83,7 +85,11 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
   }
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final t = context.t;
     final config = widget.config;
     final panelData = _panelData(config);
@@ -101,8 +107,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
         _runtimeObservationHostsSemanticsLabel(observations);
     return Semantics(
       identifier: runtimeObservationsPanelSemanticsIdentifier,
-      child: Card(
-        margin: EdgeInsets.zero,
+      child: ExperienceSection(
         child: Padding(
           padding: const EdgeInsets.all(NetPilotSpacing.md),
           child: Column(
@@ -111,10 +116,8 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      t.runtimeConnections,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                    child: ExperienceSectionHeading(t.runtimeConnections,
+                        compact: true),
                   ),
                   Semantics(
                     identifier: runtimeObservationsRefreshSemanticsIdentifier,

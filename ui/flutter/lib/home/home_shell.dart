@@ -39,6 +39,9 @@ class HomeShell extends StatelessWidget {
     this.onPointerCancel,
     this.appDiagnostics,
     this.pendingTargetOperation,
+    this.connectionIdentity,
+    this.connectionAction,
+    this.onShowConnectionEvidence,
     this.onBack,
   });
 
@@ -56,6 +59,9 @@ class HomeShell extends StatelessWidget {
   final VoidCallback? onPointerCancel;
   final HostApplicationDiagnosticsView? appDiagnostics;
   final Widget? pendingTargetOperation;
+  final Widget Function(Widget previewBadge)? connectionIdentity;
+  final Widget? connectionAction;
+  final VoidCallback? onShowConnectionEvidence;
   final VoidCallback? onBack;
 
   @override
@@ -82,10 +88,48 @@ class HomeShell extends StatelessWidget {
             _ => t.profilesWorkspace,
           }
         : 'NetPilot';
+    final previewBadge = Semantics(
+      identifier: homePreviewBadgeSemanticsIdentifier,
+      label: t.previewStageNotice,
+      child: Tooltip(
+        message: t.previewStageNotice,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compactReleaseBadge ? 5 : 7,
+            vertical: 2,
+          ),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer,
+            border: Border.all(
+              color: colors.primary.withValues(alpha: .20),
+            ),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: compactReleaseBadge
+              ? Icon(
+                  Icons.science_outlined,
+                  size: 15,
+                  color: colors.onPrimaryContainer,
+                )
+              : Text(
+                  t.previewLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onPrimaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+        ),
+      ),
+    );
     final shell = Scaffold(
       appBar: AppBar(
-        toolbarHeight: 56,
-        backgroundColor: route.isSecondary ? null : colors.surface,
+        key: connectionIdentity == null
+            ? null
+            : const ValueKey('home-connection-ribbon'),
+        toolbarHeight: connectionIdentity == null ? 50 : 52,
+        titleSpacing: connectionIdentity == null ? null : 10,
+        backgroundColor: colors.surfaceContainerLowest,
+        shape: Border(bottom: BorderSide(color: colors.outlineVariant)),
         leading: route.isSecondary && onBack != null
             ? Semantics(
                 identifier: homeBackSemanticsIdentifier,
@@ -104,56 +148,31 @@ class HomeShell extends StatelessWidget {
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!compactReleaseBadge && !paired) ...[
-                    const NetPilotMark(size: 29),
-                    const SizedBox(width: 10),
+                  if (!largeText &&
+                      !paired &&
+                      (!compactReleaseBadge || connectionIdentity != null)) ...[
+                    const NetPilotMark(size: 26),
+                    const SizedBox(width: 9),
                   ],
                   Flexible(
-                    child: Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontSize: 20,
-                          letterSpacing: -1,
-                          fontWeight: FontWeight.w700,
-                        )),
+                    child: connectionIdentity?.call(previewBadge) ??
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontSize: 18,
+                              letterSpacing: -0.5,
+                              fontWeight: FontWeight.w800,
+                            )),
                   ),
-                  const SizedBox(width: 8),
-                  Semantics(
-                    identifier: homePreviewBadgeSemanticsIdentifier,
-                    label: t.previewStageNotice,
-                    child: Tooltip(
-                      message: t.previewStageNotice,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: compactReleaseBadge ? 5 : 6,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainer,
-                          borderRadius:
-                              BorderRadius.circular(NetPilotRadii.pill),
-                        ),
-                        child: compactReleaseBadge
-                            ? Icon(
-                                Icons.science_outlined,
-                                size: 18,
-                                color: colors.onSurfaceVariant,
-                              )
-                            : Text(
-                                t.previewLabel,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
+                  if (connectionIdentity == null) ...[
+                    const SizedBox(width: 8),
+                    previewBadge,
+                  ],
                 ],
               ),
         actions: [
-          if (compactBusy)
+          if (compactBusy && connectionIdentity == null)
             Semantics(
               label: t.operationInProgress,
               liveRegion: true,
@@ -165,13 +184,44 @@ class HomeShell extends StatelessWidget {
                 ),
               ),
             ),
+          if (onShowConnectionEvidence != null && width >= 600 && !largeText)
+            Semantics(
+              identifier: 'netpilot.home.status.explain',
+              child: Center(
+                widthFactor: 1,
+                child: Tooltip(
+                  message: t.isZh ? '依据与边界' : 'Evidence and limits',
+                  child: TextButton(
+                    onPressed: onShowConnectionEvidence,
+                    style: TextButton.styleFrom(
+                      foregroundColor: NetPilotTheme.graphMuted,
+                      side: BorderSide(
+                        color: NetPilotTheme.graphMuted.withValues(alpha: .17),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      minimumSize: const Size(48, 30),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      textStyle: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Text(t.isZh ? '依据与边界' : 'Evidence'),
+                  ),
+                ),
+              ),
+            ),
           Semantics(
             identifier: homeHelpSemanticsIdentifier,
             button: true,
             child: IconButton(
               tooltip: t.helpCenter,
               onPressed: () => showNetPilotHelpCenter(context),
-              icon: const Icon(Icons.help_outline),
+              icon: const Icon(Icons.help_outline_rounded),
             ),
           ),
           Semantics(
@@ -187,6 +237,12 @@ class HomeShell extends StatelessWidget {
               icon: const Icon(Icons.settings_outlined),
             ),
           ),
+          if (connectionAction case final action?)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: action,
+            ),
+          const SizedBox(width: 4),
         ],
       ),
       body: SafeArea(
@@ -198,7 +254,7 @@ class HomeShell extends StatelessWidget {
                 route: route,
                 onSelected: onRouteSelected,
                 rail: true,
-                extended: width >= NetPilotLayout.extendedRailMinWidth,
+                extended: false,
               ),
             Expanded(
                 key: const ValueKey('home-workspace-body'),
@@ -344,7 +400,7 @@ class HomeShell extends StatelessWidget {
                                                       t.operationInProgress),
                                                 )
                                               : const LinearProgressIndicator(
-                                                  minHeight: 2),
+                                                  minHeight: 2.5),
                                       ]),
                                 ),
                               ),

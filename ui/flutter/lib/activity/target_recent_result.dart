@@ -156,10 +156,12 @@ class TargetRecentResultSummary extends StatelessWidget {
       required this.value,
       required this.snapshotUnixMs,
       required this.currentNetworkVerified,
+      this.padding = const EdgeInsets.only(top: 20, bottom: 4),
       this.nowUnixMs});
   final TargetRecentResultView? value;
   final int snapshotUnixMs;
   final bool currentNetworkVerified;
+  final EdgeInsetsGeometry padding;
   final int? nowUnixMs;
 
   @override
@@ -174,7 +176,7 @@ class TargetRecentResultSummary extends StatelessWidget {
         final color = targetRecentColor(context, result.category);
         return Padding(
           key: const Key('target-recent-result'),
-          padding: const EdgeInsets.only(top: 20, bottom: 4),
+          padding: padding,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(targetText(context, '最近一次观察', 'Latest observation'),

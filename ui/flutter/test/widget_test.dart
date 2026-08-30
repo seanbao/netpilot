@@ -205,6 +205,7 @@ void main() {
   }
 
   Future<void> revealHome(WidgetTester tester, Finder target) async {
+    if (target.hitTestable().evaluate().isNotEmpty) return;
     final homeScroll = find.byWidgetPredicate(
       (widget) =>
           widget is Scrollable &&
@@ -560,7 +561,11 @@ void main() {
     final runtime = await policyBridge.runtimeConfig(listed.activeProfileId);
     expect(runtime.routingPolicy?.builtIn?.id, 'smart-balanced-v1');
 
-    expect(find.text('智能均衡'), findsNothing);
+    final ribbonPolicy = find.descendant(
+      of: find.byKey(const ValueKey('home-connection-ribbon')),
+      matching: find.text('智能均衡'),
+    );
+    expect(ribbonPolicy, findsOneWidget);
     final ordinaryRouting =
         find.bySemanticsIdentifier('netpilot.home.daily_routing');
     expect(ordinaryRouting, findsNothing);
@@ -570,7 +575,7 @@ void main() {
     await openAdvancedRules(tester);
     expect(find.textContaining('当前策略'), findsNothing);
     await openHome(tester);
-    expect(find.text('智能均衡'), findsNothing);
+    expect(ribbonPolicy, findsOneWidget);
     await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
     expect(find.text('选路与分流'), findsOneWidget);
     await tester.tap(
@@ -862,6 +867,53 @@ void main() {
     expect(find.text('尚未连接'), findsOneWidget);
     expect(find.text('mock-profile.yaml'), findsNothing);
   });
+
+  testWidgets('YAML preview and save fit a 720dp foldable viewport',
+      (tester) async {
+    tester.view.physicalSize = const Size(720, 510);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+
+    await tapPickProfileFileButton(tester);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('导入预览'), findsOneWidget);
+    final save = find.bySemanticsIdentifier(
+      importProfilePreviewConfirmSemanticsIdentifier,
+    );
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect((await bridge.listProfiles()).profiles, hasLength(1));
+  });
+
+  for (final size in [const Size(400, 880), const Size(1100, 780)]) {
+    testWidgets('YAML import shows file read failure at width ${size.width}',
+        (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final importBridge =
+          testNetPilotBridge(controlV1Client: _ProfileFileReadFailureClient());
+      await tester.pumpWidget(NetPilotApp(bridge: importBridge));
+      await tester.pumpAndSettle();
+
+      await tapPickProfileFileButton(tester);
+      await tester.pumpAndSettle();
+
+      const strings = AppStrings(AppLanguage.zh);
+      expect(find.text(strings.profileFileReadFailed), findsOneWidget);
+      expect(find.text(strings.operationFailedWithDiagnostics), findsNothing);
+      expect(find.textContaining('private-provider'), findsNothing);
+      expect(find.text('导入预览'), findsNothing);
+      expect((await importBridge.listProfiles()).profiles, isEmpty);
+    });
+  }
 
   testWidgets('NetPilot imports bound editor text as an explicit copy', (
     WidgetTester tester,
@@ -1345,8 +1397,8 @@ void main() {
     expect(find.text('mock-profile.yaml'), findsNothing);
   });
 
-  testWidgets(
-      'NetPilot keeps general profile edits blocked while VPN is active', (
+  testWidgets('NetPilot previews the active profile while VPN stays connected',
+      (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 3200);
@@ -1385,6 +1437,9 @@ void main() {
     await openHome(tester);
     await tester.tap(find.widgetWithText(FilledButton, '连接'));
     await tester.pumpAndSettle();
+    final running = (await bridge.tunnelStatus()).lifecycle;
+    final catalog = await bridge.listProfiles();
+    expect(running.state, TunnelLifecycleStateView.running);
 
     await openAdvancedProfiles(tester);
     await revealConfig(tester, find.byType(TextField).first);
@@ -1395,31 +1450,47 @@ void main() {
       find.widgetWithText(FilledButton, '添加配置'),
     );
     final sourceButton = find.widgetWithText(FilledButton, '添加配置');
-    expect(find.text('断开 VPN 后可添加或预览配置。'), findsOneWidget);
-    if (tester.widget<FilledButton>(sourceButton).onPressed != null) {
-      await tester.tap(sourceButton);
-      await tester.pumpAndSettle();
-      final fileOption = find.descendant(
-        of: find
-            .bySemanticsIdentifier(configPickProfileFileSemanticsIdentifier),
-        matching: find.byType(ListTile),
-      );
-      expect(tester.widget<ListTile>(fileOption).onTap, isNull);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-    }
+    expect(find.text('断开 VPN 后可添加或修改配置。当前仍可预览配置。'), findsOneWidget);
+    expect(tester.widget<FilledButton>(sourceButton).onPressed, isNull);
 
     expect(find.text('已保存'), findsNothing);
-    for (final label in ['载入示例', '预览配置']) {
-      expect(
+    expect(
         tester
-            .widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, label),
-            )
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '载入示例'))
             .onPressed,
-        isNull,
-      );
-    }
+        isNull);
+
+    final preview = find
+        .bySemanticsIdentifier(configPreviewProfileArtifactSemanticsIdentifier);
+    await revealConfig(tester, preview);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '预览配置'))
+            .onPressed,
+        isNotNull);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    final artifact = find
+        .bySemanticsIdentifier(configProfileArtifactPreviewSemanticsIdentifier);
+    await revealConfig(tester, artifact);
+    expect(find.bySemanticsIdentifier(configPreviewResultSemanticsIdentifier),
+        findsOneWidget);
+    final compiled = find.text('查看运行配置');
+    await tester.tap(compiled);
+    await tester.pumpAndSettle();
+    final yaml =
+        find.descendant(of: artifact, matching: find.byType(SelectableText));
+    expect(tester.widget<SelectableText>(yaml).data,
+        contains('second-vmess-node'));
+
+    final after = (await bridge.tunnelStatus()).lifecycle;
+    expect(after.state, TunnelLifecycleStateView.running);
+    expect(after.sessionCursor, running.sessionCursor);
+    expect(MockBridge.lastStopReason, isNull);
+    final saved = await bridge.listProfiles();
+    expect(saved.activeProfileId, catalog.activeProfileId);
+    expect(saved.profiles, catalog.profiles);
+    expect(saved.stateVersion, catalog.stateVersion);
 
     await revealConfig(tester, find.byTooltip('切换配置'));
     expect(find.text('选择其他配置可切换并重新连接 VPN。'), findsOneWidget);
@@ -4737,6 +4808,20 @@ class _DelayedStartMetadataBridge extends NetPilotBridge {
     }
     return super.listProfiles(minimumStateVersion: minimumStateVersion);
   }
+}
+
+final class _ProfileFileReadFailureClient extends MockNetPilotControlV1Client {
+  _ProfileFileReadFailureClient()
+      : super(hostBinding: testControlV1HostBinding());
+
+  @override
+  Future<PickedProfileView?> pickProfileFile() async =>
+      throw const NetPilotControlV1Exception(
+        'content://private-provider/secret',
+        code: common.ErrorCode.ERROR_CODE_UNAVAILABLE,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+        activityRequestBrokerCode: 'PROFILE_FILE_READ_FAILED',
+      );
 }
 
 final class _WidgetRoutingPolicyClient extends MockNetPilotControlV1Client {

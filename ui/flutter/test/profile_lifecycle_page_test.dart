@@ -336,7 +336,7 @@ void main() {
     expect(h.client.applies.single.$1, same(command));
   });
   testWidgets(
-      'production maintenance refreshes workspace and routing opens scope for the current profile with live controls',
+      'connected maintenance previews updates and enables Apply only after Stop settles',
       (tester) async {
     MockBridge.reset();
     final client = _Client();
@@ -351,9 +351,6 @@ void main() {
     final content =
         sampleConfig.replaceFirst('demo-vmess-1', 'route-restored-vmess');
     client.applyCommit = () async {
-      // The focused DailyUse Host fixture models its artifact replacement;
-      // UI code must only consume the commit and the resulting Host status.
-      MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
       final saved =
           await bridge.saveProfile(content, sourceName: 'restored.yaml');
       final commit = await bridge.upsertRuleOverlay(
@@ -365,7 +362,6 @@ void main() {
               strategy: 'manual_order',
               candidatePaths: [PathRefView(type: 'direct', name: '')],
               fixedPath: PathRefView(type: 'direct', name: '')));
-      MockBridge.startTunnelSnapshot(saved.profileId);
       return commit;
     };
     await tester.pumpWidget(TestControllerOwner(
@@ -391,13 +387,41 @@ void main() {
     await _frame(tester);
     expect(find.byType(ProfileLifecyclePage), findsOneWidget);
     final h = _Harness();
+    final edit = find.widgetWithText(TextButton, 'Edit URL');
+    await h.reveal(tester, edit);
+    expect(tester.widget<TextButton>(edit).onPressed, isNull);
+    await h.openTask(tester, 'backups');
+    final restore = find.widgetWithText(OutlinedButton, 'Restore backup');
+    await h.reveal(tester, restore);
+    expect(tester.widget<OutlinedButton>(restore).onPressed, isNull);
+    await h.openTask(tester, 'updates');
     final check = find.text('Check for updates');
     await h.reveal(tester, check);
     await tester.tap(check);
     await _frame(tester);
-    expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
-        findsOneWidget);
-    await tester.tap(find.text('Apply'));
+    final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+    final apply = find.widgetWithText(FilledButton, 'Apply');
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(client.downloads, hasLength(1));
+    expect(client.previews.single.profileId, old.profileId);
+    expect(client.applies, isEmpty);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    expect(controller.state.workspace.profile!.id, old.profileId);
+    expect(MockBridge.lastStopReason, isNull);
+
+    await tester.tap(stop.hitTestable());
+    await _frame(tester);
+    expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.stopping);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    expect(client.applies, isEmpty);
+    MockBridge.setTunnelStatus(state: TunnelLifecycleStateView.stopped);
+    await controller.syncTunnelStatus();
+    await _frame(tester);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    expect(client.applies, isEmpty);
+    await tester.tap(apply);
     await _frame(tester);
     expect(client.applies, hasLength(1));
     expect(controller.state.workspace.profile!.id, isNot(old.profileId));
@@ -411,6 +435,9 @@ void main() {
     expect(find.text('Applications using VPN'), findsNothing);
     await tester.tap(find.byTooltip('Back').hitTestable());
     await _frame(tester);
+    MockBridge.startTunnelSnapshot(restoredId);
+    await controller.syncTunnelStatus(ensureFreshAfterActive: true);
+    await _frame(tester);
     controller.selectRoute(HomeRoute.advancedPolicy);
     await _frame(tester);
     final scopeEntry = find.byKey(const Key('routing-app-scope'));
@@ -420,12 +447,7 @@ void main() {
     expect(
         tester.widget<AppVpnScopePage>(find.byType(AppVpnScopePage)).profileId,
         restoredId);
-    await tester
-        .tap(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable());
-    await _frame(tester);
-    expect(MockBridge.lastStopReason, TunnelStopReasonView.user);
-    expect(controller.state.tunnelStatus.lifecycle.state,
-        TunnelLifecycleStateView.stopping);
+    expect(stop.hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Back').hitTestable());
     await _frame(tester);
     expect(find.byType(ProfileLifecyclePage), findsNothing);
@@ -1855,6 +1877,8 @@ void main() {
     expect(client.changes, [true]);
     expect(client.downloads, isEmpty);
     expect(client.applies, isEmpty);
+    expect(
+        find.byKey(const Key('profile-subscription-update')), findsOneWidget);
 
     final review = find.text('Review subscription update');
     await h.reveal(tester, review);
@@ -1868,6 +1892,108 @@ void main() {
     expect(h.released, [_lease]);
     expect(client.applies, isEmpty);
   });
+
+  testWidgets('Config badge enters preview only for the same confirmed source',
+      (tester) async {
+    MockBridge.reset();
+    final client = _BackgroundCheckClient()..enabled = true;
+    final bridge =
+        testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
+    final controller = HomeController(bridge: bridge);
+    await controller.start();
+    client
+      ..expectedProfileId = saved.profileId
+      ..configurationRevision =
+          controller.state.runtimeConfig?.configurationRevision;
+    controller.selectRoute(HomeRoute.advancedProfiles);
+    await tester.pumpWidget(TestControllerOwner(
+        controller: controller,
+        child: AppStringsScope(
+            language: AppLanguage.en,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                theme: NetPilotTheme.data(),
+                home: Scaffold(
+                    body: ListenableBuilder(
+                        listenable: controller,
+                        builder: (context, _) => HomePagePresenter(
+                                controller: controller,
+                                dialogs: HomeDialogs(context))
+                            .build(context)))))));
+    await _frame(tester);
+    final maintenance =
+        find.bySemanticsIdentifier(configMaintainProfileSemanticsIdentifier);
+    await tester.ensureVisible(maintenance);
+    await _frame(tester);
+    final badge = find.byKey(const Key('config-subscription-update'));
+    expect(badge, findsOneWidget);
+    final statusReads = client.reads;
+    await tester.pump(const Duration(minutes: 1));
+    expect(client.reads, statusReads);
+    expect(client.downloads, isEmpty);
+
+    await tester.ensureVisible(badge);
+    client.source = 'sha256:${'c' * 64}';
+    await tester.tap(badge);
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsOneWidget);
+    expect(
+        find.byKey(const Key('profile-subscription-update')), findsOneWidget);
+    expect(client.downloads, isEmpty);
+    expect(client.applies, isEmpty);
+
+    await tester.pageBack();
+    await _frame(tester);
+    expect(client.reads, greaterThan(statusReads));
+    await tester.ensureVisible(badge);
+    await tester.tap(badge);
+    await _frame(tester);
+    await _frame(tester);
+    expect(client.downloads, hasLength(1));
+    expect(client.previews.single.expectedSubscriptionSourceId, client.source);
+    expect(client.applies, isEmpty);
+    expect(find.text('Apply').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(client.applies, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets(
+          'subscription update status and review stay usable at $size $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final h = _Harness();
+        final client = _BackgroundCheckClient()..enabled = true;
+        h.client = client;
+        await h.mount(tester, scale: scale);
+        final badge = find.byKey(const Key('profile-subscription-update'));
+        await h.reveal(tester, badge);
+        expect(badge.hitTestable(), findsOneWidget);
+        expect(
+            find.descendant(of: badge, matching: find.text('Update available')),
+            findsOneWidget);
+        final review = find.text('Review subscription update');
+        await h.reveal(tester, review);
+        expect(review.hitTestable(), findsOneWidget);
+        expect(client.downloads, isEmpty);
+        expect(client.applies, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   testWidgets('lost background-check write reply is recovered by one read',
       (tester) async {
@@ -2083,7 +2209,9 @@ class _BackgroundCheckClient extends _Client
   bool loseWriteReply = false;
   bool failReads = false;
   bool enabled = false;
-  static final _source = 'sha256:${'b' * 64}';
+  String source = 'sha256:${'b' * 64}';
+  String expectedProfileId = 'profile-a';
+  String? configurationRevision;
 
   @override
   Future<ProfileLifecycleView> profileLifecycle(String id) async {
@@ -2091,7 +2219,8 @@ class _BackgroundCheckClient extends _Client
     final subscription = lifecycle.subscription!;
     return ProfileLifecycleView(
       profileId: lifecycle.profileId,
-      configurationRevision: lifecycle.configurationRevision,
+      configurationRevision:
+          configurationRevision ?? lifecycle.configurationRevision,
       repairStateRevision: lifecycle.repairStateRevision,
       revisions: lifecycle.revisions,
       subscription: ProfileSubscriptionView(
@@ -2099,7 +2228,7 @@ class _BackgroundCheckClient extends _Client
         displayUrl: subscription.displayUrl,
         urlSha256: subscription.urlSha256,
         lastAppliedAt: subscription.lastAppliedAt,
-        sourceId: _source,
+        sourceId: source,
       ),
     );
   }
@@ -2108,9 +2237,9 @@ class _BackgroundCheckClient extends _Client
   Future<ProfileSubscriptionCheckSettingsView?> subscriptionCheckSettings(
       String profileId, String urlSha256, String sourceId,
       {bool? enabled}) async {
-    expect(profileId, 'profile-a');
-    expect(urlSha256, 'url-profile-a');
-    expect(sourceId, _source);
+    expect(profileId, expectedProfileId);
+    expect(urlSha256, 'url-$expectedProfileId');
+    expect(sourceId, source);
     if (enabled != null) {
       changes.add(enabled);
       await saveGate;

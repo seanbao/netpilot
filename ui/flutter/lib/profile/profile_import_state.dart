@@ -2,7 +2,6 @@ import '../app_operation_state.dart';
 import '../bridge/models.dart';
 
 const configTabIndex = 3;
-const profileFilePickerBusyPhase = 'profile_file_picker';
 const profileImportPreviewBusyPhase = 'profile_import_preview';
 const profileImportSaveBusyPhase = 'profile_import_save';
 const profileImportUseExistingBusyPhase = 'profile_import_use_existing';

@@ -27,10 +27,12 @@ class NetPilotApp extends StatefulWidget {
     super.key,
     required this.bridge,
     this.enableDevelopmentSampleProfile = false,
+    this.enableUiHeartbeat = false,
   });
 
   final NetPilotBridge bridge;
   final bool enableDevelopmentSampleProfile;
+  final bool enableUiHeartbeat;
 
   @override
   State<NetPilotApp> createState() => _NetPilotAppState();
@@ -45,7 +47,10 @@ class _NetPilotAppState extends State<NetPilotApp> {
   void initState() {
     super.initState();
     _bridge = widget.bridge;
-    _home = HomeController(bridge: _bridge);
+    _home = HomeController(
+      bridge: _bridge,
+      enableUiHeartbeat: widget.enableUiHeartbeat,
+    );
     _language = AppLanguageController(
       loadLanguage: () async => (await _bridge.loadUiPreferences()).language,
       saveLanguage: (languageCode) async {

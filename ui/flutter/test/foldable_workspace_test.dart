@@ -38,13 +38,14 @@ void main() {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
     final homeState = tester.state(find.byType(HomeScreen));
-    for (final (size, rail, columns) in [
-      (const Size(320, 760), false, false),
-      (const Size(480, 720), false, false),
-      (const Size(660, 840), true, false),
-      (const Size(780, 828), true, true),
-      (const Size(960, 660), true, true),
-      (const Size(1200, 800), true, true),
+    for (final (size, rail) in [
+      (const Size(320, 760), false),
+      (const Size(480, 720), false),
+      (const Size(600, 840), true),
+      (const Size(660, 840), true),
+      (const Size(780, 828), true),
+      (const Size(960, 660), true),
+      (const Size(1200, 800), true),
     ]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
@@ -53,21 +54,21 @@ void main() {
           tester.getRect(find.byKey(const ValueKey('home-workspace-body')));
       if (rail) {
         expect(navigation.right, lessThanOrEqualTo(body.left));
-        expect(navigation.width, size.width >= 1040 ? 184 : 80);
+        expect(navigation.width, 68);
       } else {
         expect(navigation.top, greaterThanOrEqualTo(body.bottom));
       }
-      final summary =
-          tester.getRect(find.byKey(const ValueKey('home-connection-summary')));
+      final ribbon =
+          tester.getRect(find.byKey(const ValueKey('home-connection-ribbon')));
       final details =
           tester.getRect(find.byKey(const ValueKey('simple-home-page')));
+      expect(ribbon.bottom, lessThanOrEqualTo(details.top));
       expect(
-          columns
-              ? summary.right <= details.left
-              : summary.bottom <= details.top,
-          isTrue);
-      expect(find.bySemanticsIdentifier('netpilot.start_tunnel').hitTestable(),
-          findsOneWidget);
+          find.byKey(const ValueKey('home-connection-summary')), findsNothing);
+      final start =
+          find.bySemanticsIdentifier('netpilot.start_tunnel').hitTestable();
+      expect(start, findsOneWidget);
+      expect(ribbon.contains(tester.getCenter(start)), isTrue);
       expect(tester.state(find.byType(HomeScreen)), same(homeState));
       expect(tester.takeException(), isNull);
     }

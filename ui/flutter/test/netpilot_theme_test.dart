@@ -15,8 +15,13 @@ void main() {
 
     expect(theme.brightness, Brightness.light);
     expect(theme.colorScheme.primary, NetPilotTheme.brand);
-    expect(theme.colorScheme.primaryContainer, const Color(0xffeaf1fb));
+    expect(theme.colorScheme.primaryContainer, const Color(0xffeff4ff));
     expect(theme.scaffoldBackgroundColor, NetPilotTheme.canvas);
+    expect(theme.appBarTheme.toolbarHeight, 54);
+    expect(theme.appBarTheme.shape,
+        const Border(bottom: BorderSide(color: NetPilotTheme.hairline)));
+    expect(theme.appBarTheme.titleTextStyle?.fontSize, 16.5);
+    expect(theme.inputDecorationTheme.fillColor, NetPilotTheme.fieldSurface);
     expect(theme.cardTheme.elevation, 0);
     expect(theme.cardTheme.surfaceTintColor, Colors.transparent);
     expect(
@@ -48,6 +53,9 @@ void main() {
       (colors.surfaceContainerHighest, colors.onSurfaceVariant),
       (NetPilotTheme.graphDeep, NetPilotTheme.graphInk),
       (NetPilotTheme.graphBlue, NetPilotTheme.graphMuted),
+      (NetPilotTheme.graphBlue, NetPilotTheme.engineNavy),
+      (NetPilotTheme.fieldSurface, NetPilotTheme.graphMuted),
+      (NetPilotTheme.obsidian, Colors.white),
       (colors.surfaceContainerHighest, NetPilotTheme.healthy),
       (colors.surfaceContainerHighest, NetPilotTheme.caution),
       (colors.surfaceContainerHighest, NetPilotTheme.problem),
@@ -99,8 +107,7 @@ void main() {
     }
   });
 
-  test('Android launch surface and launcher icon use the same brand system',
-      () {
+  test('Android splash uses the startup palette and launcher drawable', () {
     final launcher = File(
       'android/app/src/main/res/drawable/ic_launcher.xml',
     ).readAsStringSync();
@@ -116,7 +123,6 @@ void main() {
       isFalse,
     );
     expect(launcher, isNot(contains('@color/netpilot_accent')));
-    expect(launcher, contains('@color/netpilot_brand_deep'));
     expect(launchBackground, contains('@color/netpilot_canvas'));
     expect(launchBackground, contains('@drawable/ic_launcher'));
     for (final (name, expected) in [

@@ -432,8 +432,28 @@ extension HomeProfileActions on HomeController {
     return result;
   }
 
+  bool get _profileAccessBlockedByTunnel =>
+      !isActive ||
+      !_statusRefresh.hasAuthority ||
+      _operation.tunnelReadWarning != null ||
+      _profileSwitchInProgress ||
+      _tunnelStartOperationId != null ||
+      _tunnelStopInProgress ||
+      _tunnelFailureResolutionInProgress ||
+      _tunnelStatus.preparingStart != null ||
+      _tunnelStatus.lifecycle.session is CorruptTunnelSessionIdentityView ||
+      isTransientTunnelState(_tunnelStatus.lifecycle.state);
+
+  bool get canPreviewProfile =>
+      !_operation.busy &&
+      !_profileAccessBlockedByTunnel &&
+      _profileEditor.canPreview;
+
+  bool get canChangeProfiles =>
+      !_profileAccessBlockedByTunnel && !_profileMutationBlocked;
+
   Future<void> previewProfileArtifact() async {
-    if (!_guardProfileMutation()) {
+    if (!canPreviewProfile) {
       return;
     }
     if (!ensureProfileText()) {
@@ -443,15 +463,15 @@ extension HomeProfileActions on HomeController {
     if (snapshot == null) {
       return;
     }
-    _beginProfileAction();
     await runOperation(() async {
       await _profileCompileAction.preview(
         snapshot: snapshot,
-        isCurrent: _isCurrentProfileCompileSnapshot,
+        isCurrent: (owner) =>
+            !_profileAccessBlockedByTunnel &&
+            _isCurrentProfileCompileSnapshot(owner),
         applyPreview: _applyProfileArtifactPreview,
       );
     }, busyPhase: 'preview_profile_artifact');
-    await _recoverInvalidatedProfileHydration();
   }
 
   Future<void> saveProfileChanges({

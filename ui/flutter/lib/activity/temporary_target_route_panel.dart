@@ -351,34 +351,60 @@ class _TemporaryTargetRoutePanelState extends State<TemporaryTargetRoutePanel>
                 ? text('未设置临时线路 · 生效状态待核对',
                     'No saved temporary route · runtime status unconfirmed')
                 : text('未设置临时线路', 'No temporary route set');
-    return Padding(
+    final chooseButton = widget.loadAuthoritySource == null
+        ? null
+        : TextButton.icon(
+            key: const Key('temporary-route-choose'),
+            onPressed: _canChoose ? _choose : null,
+            icon: const Icon(Icons.route_outlined, size: 16),
+            label: Text(text('临时换线', 'Use a temporary route')),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.padded,
+              minimumSize: const Size(48, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              textStyle: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ));
+    return ExperienceSection(
         key: const Key('temporary-route-empty'),
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(Icons.alt_route,
-                size: 18,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Text(status,
-                    key: const Key('temporary-route-status'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color:
-                            Theme.of(context).colorScheme.onSurfaceVariant))),
-            IconButton(
-                key: const Key('temporary-route-refresh'),
-                tooltip: text('刷新线路状态', 'Refresh routing status'),
-                onPressed: _loading || _sending ? null : _load,
-                icon: const Icon(Icons.refresh, size: 18)),
-          ]),
-          if (widget.loadAuthoritySource != null)
-            TextButton.icon(
-                key: const Key('temporary-route-choose'),
-                onPressed: _canChoose ? _choose : null,
-                icon: const Icon(Icons.route_outlined, size: 18),
-                label: Text(text('临时换线', 'Use a temporary route'))),
-        ]));
+        child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final inline = chooseButton != null &&
+                  constraints.maxWidth >= 400 &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Icon(Icons.alt_route,
+                          size: 17,
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(status,
+                              key: const Key('temporary-route-status'),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant))),
+                      if (inline) chooseButton,
+                      IconButton(
+                          key: const Key('temporary-route-refresh'),
+                          tooltip: text('刷新线路状态', 'Refresh routing status'),
+                          onPressed: _loading || _sending ? null : _load,
+                          icon: const Icon(Icons.refresh, size: 18)),
+                    ]),
+                    if (!inline && chooseButton != null) chooseButton,
+                  ]);
+            })));
   }
 
   @override

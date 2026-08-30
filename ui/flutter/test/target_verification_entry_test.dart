@@ -368,15 +368,19 @@ void main() {
         await tester.pumpAndSettle();
         if (historical) {
           final observations = find.byKey(const Key('target-observations'));
-          await tester.scrollUntilVisible(observations, 180);
-          await tester.tap(observations);
-          await tester.pumpAndSettle();
-          final section = find.text('Adapter dial · Direct');
           final scrollable = find
               .descendant(
                   of: find.byKey(const Key('target-details-scroll')),
                   matching: find.byType(Scrollable))
               .first;
+          await tester.scrollUntilVisible(observations, 180,
+              scrollable: scrollable);
+          await Scrollable.ensureVisible(tester.element(observations),
+              alignment: 0.2);
+          await tester.pumpAndSettle();
+          await tester.tap(observations.hitTestable());
+          await tester.pumpAndSettle();
+          final section = find.text('Adapter dial · Direct');
           await tester.scrollUntilVisible(section, 250, scrollable: scrollable);
           await Scrollable.ensureVisible(tester.element(section),
               alignment: 0.3);
@@ -388,10 +392,10 @@ void main() {
               findsWidgets);
           expect(find.textContaining('does not establish current availability'),
               findsOneWidget);
-          await tester.scrollUntilVisible(
-              find.byKey(const Key('target-details-verify')), -250,
-              scrollable: scrollable);
+          tester.state<ScrollableState>(scrollable).position.jumpTo(0);
           await tester.pumpAndSettle();
+          expect(find.byKey(const Key('target-details-verify')).hitTestable(),
+              findsOneWidget);
         }
         await tester.tap(find.byKey(const Key('target-details-verify')));
         await tester.pumpAndSettle();

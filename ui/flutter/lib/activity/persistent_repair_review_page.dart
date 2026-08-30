@@ -12,12 +12,14 @@ import '../bridge/persistent_repair_models.dart';
 import '../bridge/scoped_persistent_repair_validation.dart';
 import '../bridge/target_operation_intent_models.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
 import '../rules/persistent_repairs_panel.dart';
 import '../rules/persistent_repair_draft_store.dart';
 import '../rules/persistent_repair_draft_session.dart';
 import 'target_evidence_presentation.dart';
 import 'target_operation_coordinator.dart';
 import 'target_operation_pending_card.dart';
+import 'verification_path_result.dart';
 
 /// Saving starts from a completed, fixed-address comparison. Editing a scope
 /// invalidates the lease and acknowledgements; recovery never resubmits it.
@@ -504,19 +506,23 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(text('匹配以下任一域名', 'Match any of these domains'),
             style: Theme.of(context).textTheme.labelLarge),
-        SelectableText([
-          ...scope.domains,
-          ...scope.domainSuffixes
-              .map((v) => text('$v（含子域名）', '$v (including subdomains)'))
-        ].join('、')),
+        SelectableText(
+            [
+              ...scope.domains,
+              ...scope.domainSuffixes
+                  .map((v) => text('$v（含子域名）', '$v (including subdomains)'))
+            ].join('、'),
+            style: const TextStyle(fontFamily: 'monospace')),
         const SizedBox(height: 12),
         Text(text('并且匹配以下任一地址', 'And match any of these addresses'),
             style: Theme.of(context).textTheme.labelLarge),
-        SelectableText([
-          ...scope.addressPrefixes,
-          ...scope.addressProviders
-              .map((v) => text('地址集：$v', 'Address set: $v'))
-        ].join('、')),
+        SelectableText(
+            [
+              ...scope.addressPrefixes,
+              ...scope.addressProviders
+                  .map((v) => text('地址集：$v', 'Address set: $v'))
+            ].join('、'),
+            style: const TextStyle(fontFamily: 'monospace')),
       ]);
 
   @override
@@ -527,6 +533,36 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
         : widget.selectedPath!.type == reads.PathType.PATH_TYPE_DIRECT
             ? text('直连', 'Direct')
             : widget.selectedPath!.name;
+    final original = widget.scopedContext?.originalAdapter;
+    final action = !_submitted
+        ? FilledButton(
+            key: const Key('persistent-save'),
+            onPressed: _canSave ? _save : null,
+            child: Text(text('保存长期修复', 'Save persistent repair')))
+        : _completed != null
+            ? FilledButton(
+                key: const Key('persistent-done'),
+                onPressed: _busy ? null : _done,
+                child: Text(text('完成', 'Done')))
+            : null;
+    final comparison = RouteComparisonStrip(
+      original: VerificationRouteLane(
+        role: text('原路径', 'Original route'),
+        path: original ?? text('未记录', 'Not recorded'),
+        status: original == null
+            ? text('此记录未提供原线路', 'Original path unavailable in this record')
+            : text('来自原配置', 'From the original configuration'),
+        tone: original == null ? ExperienceTone.neutral : ExperienceTone.action,
+        comparison: true,
+      ),
+      selected: VerificationRouteLane(
+        role: text('新路径', 'New route'),
+        path: path,
+        status: text('仅后续新连接', 'New connections only'),
+        tone: ExperienceTone.positive,
+        comparison: true,
+      ),
+    );
     return PopScope<void>(
         canPop: _allowPop || _draft == null,
         onPopInvokedWithResult: (didPop, _) {
@@ -534,27 +570,39 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
         },
         child: Scaffold(
           appBar: AppBar(title: Text(text('保存访问修复', 'Save access repair'))),
-          bottomNavigationBar: SafeArea(
-              top: false,
-              child: widget.connectionControlsBuilder(context,
+          bottomNavigationBar: ConnectionActionDock(
+              action: action,
+              controls: widget.connectionControlsBuilder(context,
                   localOperationInProgress: _busy || _closing, compact: true)),
-          body: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: ListView(
-                      key: const Key('persistent-review-scroll'),
-                      padding: NetPilotLayout.pagePadding,
+          body: ExperiencePageContent(
+              child: SingleChildScrollView(
+                  key: const Key('persistent-review-scroll'),
+                  padding: NetPilotLayout.pagePadding,
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(_target.value,
-                            style: Theme.of(context).textTheme.headlineSmall),
+                        ExperienceSection(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            spacing: 6,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(_target.value,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleLarge
+                                      ?.copyWith(fontFamily: 'monospace')),
+                              Text(
+                                  '$path · ${_target.protocol.toUpperCase()} ${_target.port}',
+                                  style:
+                                      const TextStyle(fontFamily: 'monospace')),
+                              Text(text('为已验证的访问范围保留这条线路。原订阅继续作为基础，修复仅影响后续新连接。',
+                                  'Keep this route for the verified scope. Original subscription rules remain the baseline; only new connections use the repair.')),
+                              if (_draftReady) comparison,
+                            ],
+                          ),
+                        ),
                         const SizedBox(height: 8),
-                        Text(
-                            '$path · ${_target.protocol.toUpperCase()} ${_target.port}'),
-                        const SizedBox(height: 12),
-                        Text(text('为已验证的访问范围保留这条线路。原订阅继续作为基础，修复仅影响后续新连接。',
-                            'Keep this route for the verified scope. Original subscription rules remain the baseline; only new connections use the repair.')),
-                        const SizedBox(height: 12),
                         if (_scoped && !_submitted) ...[
                           CheckboxListTile(
                               key: const Key('persistent-required-permission'),
@@ -659,25 +707,25 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
                                               : text(
                                                   '本次操作结果未能确认。请查询上方操作记录，查询不会再次提交。',
                                                   'This operation’s outcome could not be confirmed. Check the record above; checking does not resubmit.'))),
+                        if (!_draftReady)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: comparison,
+                          ),
                         if (!_submitted) ...[
                           const SizedBox(height: 16),
                           if (review != null)
-                            Card(
-                                semanticContainer: false,
-                                child: Padding(
-                                    padding: const EdgeInsets.all(16),
+                            ExperienceSection(
+                                padding: const EdgeInsets.all(16),
+                                child: Semantics(
+                                    explicitChildNodes: true,
                                     child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Semantics(
-                                              header: true,
-                                              child: Text(
-                                                  text(
-                                                      '审阅生效范围', 'Review scope'),
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .titleMedium)),
+                                          ExperienceSectionHeading(
+                                              text('审阅生效范围', 'Review scope'),
+                                              compact: true),
                                           const SizedBox(height: 16),
                                           _scopeSummary(_review!.scope),
                                           if (_review!.isScoped) ...[
@@ -837,11 +885,6 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
                                 child: Text(_busy
                                     ? text('正在读取…', 'Reading…')
                                     : text('刷新方案', 'Refresh proposal'))),
-                            FilledButton(
-                                key: const Key('persistent-save'),
-                                onPressed: _canSave ? _save : null,
-                                child: Text(
-                                    text('保存长期修复', 'Save persistent repair'))),
                           ]),
                         ],
                         if (_submitted) ...[
@@ -861,13 +904,6 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
                                 recordId: _recordId,
                                 minimumVersion: _committedVersion,
                                 minimumResult: _committedResult),
-                          if (_completed != null)
-                            Align(
-                                alignment: Alignment.centerRight,
-                                child: FilledButton(
-                                    key: const Key('persistent-done'),
-                                    onPressed: _busy ? null : _done,
-                                    child: Text(text('完成', 'Done')))),
                         ],
                       ]))),
         ));

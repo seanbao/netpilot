@@ -426,6 +426,65 @@ void main() {
     expect(current.pathProbeResult, isNull);
   });
 
+  test(
+      'manual probe survives concurrent observations on the same configuration',
+      () async {
+    const revision = 'sha256:unchanged';
+    var current = _workspace(
+      'profile-a',
+      strategy: 'balanced',
+      configurationRevision: revision,
+      generation: 7,
+    );
+    final coordinator = _coordinator(
+      current: () => current,
+      probePaths: (
+        profileId, {
+        required url,
+        required timeoutMs,
+        required expected,
+        required recordSamples,
+        required maxPaths,
+      }) async =>
+          _probeResult(url, profileId: profileId, samplesRecorded: true),
+      loadRuntimeConfig: (profileId, {bool preview = false}) async =>
+          _runtimeConfig(
+        strategy: 'balanced',
+        configurationRevision: revision,
+        generation: 10,
+        profileId: profileId,
+      ),
+    );
+
+    final update = await coordinator.run(
+      profile: _profile('profile-a'),
+      plan: const PathProbeRequestPlan(
+        url: 'https://example.com',
+        timeoutMs: 1000,
+        expected: 'auto',
+        recordSamples: true,
+      ),
+    );
+    current = _workspace(
+      'profile-a',
+      strategy: 'balanced',
+      configurationRevision: revision,
+      generation: 12,
+    );
+
+    final applied = coordinator.apply(update);
+    expect(applied.runtimeConfig, same(current.runtimeConfig));
+    expect(applied.pathProbeResult?.url, 'https://example.com');
+
+    current = _workspace(
+      'profile-a',
+      strategy: 'balanced',
+      configurationRevision: 'sha256:edited',
+      generation: 13,
+    );
+    expect(coordinator.apply(update).pathProbeResult, isNull);
+  });
+
   test('startup probe discards evidence when Core changes during the probe',
       () async {
     var current = _workspace(
@@ -698,6 +757,7 @@ PathProbeCoordinator _coordinator({
 ProfileWorkspaceSnapshot _workspace(
   String profileId, {
   required String strategy,
+  String configurationRevision = '',
   int generation = 1,
   PathProbeResultView? pathProbeResult,
 }) {
@@ -725,6 +785,7 @@ ProfileWorkspaceSnapshot _workspace(
     catalog: catalog,
     runtimeConfig: _runtimeConfig(
       strategy: strategy,
+      configurationRevision: configurationRevision,
       generation: generation,
       profileId: profileId,
     ),
@@ -743,6 +804,7 @@ ProfileView _profile(String id) {
 
 RuntimeConfigView _runtimeConfig({
   required String strategy,
+  String configurationRevision = '',
   int timeoutMs = 5000,
   String expected = 'auto',
   int generation = 1,
@@ -761,7 +823,7 @@ RuntimeConfigView _runtimeConfig({
       'probe_timeout_ms': timeoutMs,
       'probe_expected': expected,
     },
-  });
+  }).copyWith(configurationRevision: configurationRevision);
 }
 
 PathProbeResultView _probeResult(

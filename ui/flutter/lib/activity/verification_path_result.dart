@@ -101,6 +101,7 @@ class VerificationRouteLane extends StatelessWidget {
     this.selected,
     this.actionLabel,
     this.onTap,
+    this.comparison = false,
   });
 
   final String role, path, status;
@@ -109,6 +110,7 @@ class VerificationRouteLane extends StatelessWidget {
   final bool? selected;
   final String? actionLabel;
   final VoidCallback? onTap;
+  final bool comparison;
 
   @override
   Widget build(BuildContext context) {
@@ -135,27 +137,42 @@ class VerificationRouteLane extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [
-                  Expanded(
-                    child: Text(role,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium),
-                  ),
-                  if (active)
-                    Icon(Icons.check_circle_outline,
-                        color: colors.primary, size: 17),
-                ]),
+                if (comparison)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: ExperienceStatusPill(
+                      label: role,
+                      tone: tone,
+                      maxLines: 3,
+                    ),
+                  )
+                else
+                  Row(children: [
+                    Expanded(
+                      child: Text(role,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium),
+                    ),
+                    if (active)
+                      Icon(Icons.check_circle_outline,
+                          color: colors.primary, size: 17),
+                  ]),
                 const SizedBox(height: 4),
                 Tooltip(
                   message: path,
                   child: Text(path,
                       maxLines: actionLabel == null ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontFamily: comparison ? 'monospace' : null,
+                      )),
                 ),
-                VerificationRouteStroke(
-                    tone: tone, recorded: recorded, viaNode: viaNode),
+                if (comparison)
+                  const SizedBox(height: 4)
+                else
+                  VerificationRouteStroke(
+                      tone: tone, recorded: recorded, viaNode: viaNode),
                 Text(status,
                     maxLines: actionLabel == null ? null : 2,
                     overflow:
@@ -182,6 +199,51 @@ class VerificationRouteLane extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class RouteComparisonStrip extends StatelessWidget {
+  const RouteComparisonStrip({
+    super.key,
+    required this.original,
+    required this.selected,
+  });
+
+  final Widget original, selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final sideBySide = constraints.maxWidth >= 520 &&
+          MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+      final arrow = ExcludeSemantics(
+        child: Icon(
+          sideBySide
+              ? Icons.arrow_forward_rounded
+              : Icons.arrow_downward_rounded,
+          size: 18,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          textDirection: Directionality.of(context),
+        ),
+      );
+      return sideBySide
+          ? IntrinsicHeight(
+              child: Row(
+                spacing: 8,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: original),
+                  Center(child: arrow),
+                  Expanded(child: selected),
+                ],
+              ),
+            )
+          : Column(
+              spacing: 4,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [original, arrow, selected],
+            );
+    });
   }
 }
 
@@ -311,26 +373,34 @@ class VerificationPathResultCard extends StatelessWidget {
         : conclusion.failed
             ? colors.error
             : colors.onSurfaceVariant;
+    const telemetry = TextStyle(fontFamily: 'monospace');
     final metrics = [
       if (result.elapsedMs > 0)
-        text('本次检查耗时 ${result.elapsedMs} ms',
-            'This check took ${result.elapsedMs} ms'),
-      if (result.readBytes > 0 || result.writtenBytes > 0)
-        '${text('本次检查流量', 'Traffic from this check')} ↓ ${result.readBytes} B · ↑ ${result.writtenBytes} B',
+        TextSpan(children: [
+          TextSpan(text: text('本次检查耗时 ', 'This check took ')),
+          TextSpan(text: '${result.elapsedMs} ms', style: telemetry),
+        ]),
+      if (result.readBytes > 0 || result.writtenBytes > 0) ...[
+        if (result.elapsedMs > 0) const TextSpan(text: ' · '),
+        TextSpan(text: text('本次检查流量 ', 'Traffic from this check ')),
+        TextSpan(
+            text: '↓ ${result.readBytes} B · ↑ ${result.writtenBytes} B',
+            style: telemetry),
+      ],
     ];
     final recordedPath = result.actualChain.isEmpty
         ? null
         : '${text('本次检查记录的路径', 'Path recorded by this check')}\n${result.actualChain.join(' → ')}';
 
     final content = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             ExperienceIconTile(conclusion.icon,
-                tone: conclusion.tone, size: 34),
-            const SizedBox(width: 12),
+                tone: conclusion.tone, size: 32),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,17 +409,35 @@ class VerificationPathResultCard extends StatelessWidget {
                       pathRole == null
                           ? pathLabel ?? result.path
                           : '$pathRole · ${pathLabel ?? result.path}',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(title,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(color: color)),
+                      style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 2),
+                  ExperienceStatusPill(
+                    label: title,
+                    tone: conclusion.tone,
+                    maxLines: 2,
+                  ),
                 ],
               ),
             ),
+            if (result.elapsedMs > 0)
+              ExcludeSemantics(
+                child: ExperienceStatusPill(
+                  label: '${result.elapsedMs} ms',
+                  tone: conclusion.tone,
+                  monospace: true,
+                ),
+              ),
           ]),
+          if (result.elapsedMs > 0 || conclusion.failed) ...[
+            const SizedBox(height: 8),
+            ExcludeSemantics(
+              child: _ProbeLatencyBar(
+                elapsedMs: result.elapsedMs.toInt(),
+                failed: conclusion.failed,
+                color: color,
+              ),
+            ),
+          ],
           if (showRoute)
             VerificationRouteStroke(
                 tone: conclusion.tone,
@@ -357,21 +445,21 @@ class VerificationPathResultCard extends StatelessWidget {
                 viaNode: verificationChainUsesNode(result.actualChain)),
           if (metrics.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                metrics.join(' · '),
+              padding: const EdgeInsets.only(top: 3),
+              child: Text.rich(
+                TextSpan(children: metrics),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
           if (!showRoute && recordedPath != null)
             Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: 6),
               child: SelectableText(recordedPath,
                   style: Theme.of(context).textTheme.bodySmall),
             ),
           if (conclusion == VerificationPathConclusion.identityVerified)
             Padding(
-              padding: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 6),
               child: Text(
                 text('本次未验证页面或下载内容。',
                     'Page or download content was not checked.'),
@@ -380,15 +468,18 @@ class VerificationPathResultCard extends StatelessWidget {
             ),
           ExpansionTile(
             key: ValueKey('verification-evidence-${result.path}'),
+            expansionAnimationStyle: AnimationStyle(
+              duration: ExperienceMotion.transition(context),
+            ),
             tilePadding: EdgeInsets.zero,
             title: Text(text('检查详情', 'Check details'),
                 style: Theme.of(context).textTheme.labelLarge),
-            childrenPadding: const EdgeInsets.only(bottom: 12),
+            childrenPadding: const EdgeInsets.only(bottom: 10),
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final layer in result.layers)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: 6),
                   child: Text(
                       '${layerLabel(layer.name)} · ${outcomeLabel(layer.outcome)}${layer.failure.isEmpty ? '' : '\n${reasonLabel(layer.failure)}'}'),
                 ),
@@ -399,7 +490,8 @@ class VerificationPathResultCard extends StatelessWidget {
               if (showRoute && recordedPath != null)
                 SelectableText(recordedPath),
               if (result.certificateSha256.isNotEmpty)
-                SelectableText('TLS SHA-256: ${result.certificateSha256}'),
+                SelectableText('TLS SHA-256: ${result.certificateSha256}',
+                    style: telemetry),
               if (result.httpContractId.isNotEmpty)
                 SelectableText(
                     'HTTP ${result.httpStatus} · ${result.bodyBytes} B\n${text('内容完整', 'Body complete')}: ${result.bodyComplete}\nSHA-256: ${result.bodySha256}'),
@@ -408,6 +500,51 @@ class VerificationPathResultCard extends StatelessWidget {
         ],
       ),
     );
-    return grouped ? content : ExperienceSection(child: content);
+    return grouped
+        ? content
+        : ExperienceSection(radius: NetPilotRadii.hero, child: content);
+  }
+}
+
+class _ProbeLatencyBar extends StatelessWidget {
+  const _ProbeLatencyBar({
+    required this.elapsedMs,
+    required this.failed,
+    required this.color,
+  });
+
+  final int elapsedMs;
+  final bool failed;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final targetFactor =
+        failed ? 1.0 : (1.0 - (elapsedMs / 1600.0)).clamp(0.18, 0.94);
+    final duration = ExperienceMotion.inspection(context);
+    Widget bar(double factor) => ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            height: 6,
+            child: ColoredBox(
+              color: colors.surfaceContainerHighest,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FractionallySizedBox(
+                  widthFactor: factor,
+                  child: ColoredBox(color: color),
+                ),
+              ),
+            ),
+          ),
+        );
+    if (duration == Duration.zero) return bar(targetFactor);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.08, end: targetFactor),
+      duration: duration,
+      curve: ExperienceMotion.curve,
+      builder: (context, value, _) => bar(value),
+    );
   }
 }

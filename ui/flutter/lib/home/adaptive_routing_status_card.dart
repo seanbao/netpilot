@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/experience_components.dart';
 import 'adaptive_routing_presentation.dart';
 
 const adaptiveRoutingStatusSemanticsIdentifier = 'netpilot.routing.status';
@@ -43,8 +44,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
       identifier: adaptiveRoutingStatusSemanticsIdentifier,
       container: true,
       label: '${t.adaptiveRouting}，$title，$body',
-      child: Card(
-        margin: EdgeInsets.zero,
+      child: ExperienceSection(
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -53,8 +53,22 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(_conclusionIcon(presentation.conclusion), size: 24),
-                  const SizedBox(width: 10),
+                  ExperienceIconTile(
+                    _conclusionIcon(presentation.conclusion),
+                    tone: switch (presentation.conclusion) {
+                      AdaptiveRoutingConclusion.optimized =>
+                        ExperienceTone.positive,
+                      AdaptiveRoutingConclusion.unavailable ||
+                      AdaptiveRoutingConclusion.noEligiblePath ||
+                      AdaptiveRoutingConclusion.retainedPlan =>
+                        ExperienceTone.caution,
+                      AdaptiveRoutingConclusion.disabled =>
+                        ExperienceTone.neutral,
+                      _ => ExperienceTone.action,
+                    },
+                    size: 36,
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,8 +77,16 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
                           title,
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
-                        const SizedBox(height: 2),
-                        Text(body),
+                        const SizedBox(height: 3),
+                        Text(
+                          body,
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                        ),
                       ],
                     ),
                   ),
@@ -154,7 +176,7 @@ class AdaptiveRoutingStatusCard extends StatelessWidget {
         AdaptiveRoutingConclusion.disabled => Icons.route_outlined,
         AdaptiveRoutingConclusion.unavailable => Icons.sync_problem,
         AdaptiveRoutingConclusion.inactive => Icons.route_outlined,
-        AdaptiveRoutingConclusion.learning => Icons.radar,
+        AdaptiveRoutingConclusion.learning => Icons.insights_rounded,
         AdaptiveRoutingConclusion.optimized => Icons.auto_awesome,
         AdaptiveRoutingConclusion.usingAvailablePath => Icons.alt_route,
         AdaptiveRoutingConclusion.noEligiblePath => Icons.signal_wifi_bad,

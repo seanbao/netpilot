@@ -28,12 +28,20 @@ enum ExperienceTone {
         caution => (ExperienceColors.cautionSurface, ExperienceColors.caution),
         error => (colors.errorContainer, colors.error),
       };
+
+  Color border(ColorScheme colors) => switch (this) {
+        neutral => colors.outlineVariant,
+        action => colors.primary.withValues(alpha: .24),
+        positive => NetPilotTheme.healthyBorder,
+        caution => NetPilotTheme.cautionBorder,
+        error => NetPilotTheme.problemBorder,
+      };
 }
 
-/// A small icon surface shared by task entry points and their result states.
+/// Crisp geometric icon badge for high-density rows and instrument headers.
 class ExperienceIconTile extends StatelessWidget {
   const ExperienceIconTile(this.icon,
-      {super.key, this.tone = ExperienceTone.neutral, this.size = 36});
+      {super.key, this.tone = ExperienceTone.neutral, this.size = 32});
 
   final IconData icon;
   final ExperienceTone tone;
@@ -43,16 +51,160 @@ class ExperienceIconTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final (background, foreground) = tone.palette(colors);
+    final radius = BorderRadius.circular((size * .28).clamp(8.0, 11.0));
     return ExcludeSemantics(
       child: Container(
         width: size,
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(10),
+          color: Color.lerp(Colors.white, background, .86),
+          borderRadius: radius,
+          border: Border.all(
+            color: foreground.withValues(alpha: .16),
+          ),
         ),
-        child: Icon(icon, size: size * .53, color: foreground),
+        child: Icon(icon, size: size * .54, color: foreground),
+      ),
+    );
+  }
+}
+
+/// Compact semantic pill badge used to highlight state categories cleanly.
+class ExperienceStatusPill extends StatelessWidget {
+  const ExperienceStatusPill({
+    super.key,
+    required this.label,
+    this.icon,
+    this.tone = ExperienceTone.neutral,
+    this.dot = false,
+    this.monospace = false,
+    this.maxLines = 1,
+  });
+
+  final String label;
+  final IconData? icon;
+  final ExperienceTone tone;
+  final bool dot;
+  final bool monospace;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (surface, foreground) = tone.palette(colors);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+        border: Border.all(color: tone.border(colors)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dot) ...[
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: foreground,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 5),
+            ] else if (icon != null) ...[
+              Icon(icon, size: 12.5, color: foreground),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w700,
+                  fontFamily: monospace ? 'monospace' : null,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Architectural 1px-divided telemetry strip for dense numerical readouts.
+class AeroGridStatStrip extends StatelessWidget {
+  const AeroGridStatStrip({
+    super.key,
+    required this.items,
+  });
+
+  final List<({String label, String value, ExperienceTone tone})> items;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (index, item) in items.indexed) ...[
+              if (index > 0)
+                VerticalDivider(width: 1, color: colors.outlineVariant),
+              Expanded(
+                child: Semantics(
+                  label: item.label,
+                  value: item.value,
+                  excludeSemantics: true,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          item.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: item.tone == ExperienceTone.neutral
+                                ? colors.onSurface
+                                : item.tone.palette(colors).$2,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -60,9 +212,10 @@ class ExperienceIconTile extends StatelessWidget {
 
 abstract final class ExperienceMotion {
   static const curve = Curves.easeOutCubic;
+  static const springCurve = Curves.easeOutBack;
 
   static Duration transition(BuildContext context) =>
-      _duration(context, const Duration(milliseconds: 160));
+      _duration(context, const Duration(milliseconds: 170));
 
   static Duration inspection(BuildContext context) =>
       _duration(context, const Duration(milliseconds: 220));
@@ -72,6 +225,58 @@ abstract final class ExperienceMotion {
               MediaQuery.accessibleNavigationOf(context)
           ? Duration.zero
           : duration;
+}
+
+/// Subtle physical scale response on pointer contact without intercepting gestures.
+class ExperienceTactile extends StatefulWidget {
+  const ExperienceTactile({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.pressedScale = 0.985,
+  });
+
+  final Widget child;
+  final bool enabled;
+  final double pressedScale;
+
+  @override
+  State<ExperienceTactile> createState() => _ExperienceTactileState();
+}
+
+class _ExperienceTactileState extends State<ExperienceTactile> {
+  int? _pointer;
+
+  void _release(PointerEvent event) {
+    if (event.pointer == _pointer) setState(() => _pointer = null);
+  }
+
+  @override
+  void didUpdateWidget(ExperienceTactile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _pointer = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ExperienceMotion.transition(context);
+    if (!widget.enabled || duration == Duration.zero) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (_pointer == null) setState(() => _pointer = event.pointer);
+      },
+      onPointerUp: _release,
+      onPointerCancel: _release,
+      child: AnimatedScale(
+        scale: _pointer == null ? 1.0 : widget.pressedScale,
+        duration:
+            _pointer == null ? duration : const Duration(milliseconds: 80),
+        curve: ExperienceMotion.curve,
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 /// Keeps the live page's semantics and touch targets mounted during navigation.
@@ -128,7 +333,8 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
           animation: _progress,
           child: widget.child,
           builder: (context, child) {
-            final distance = _travel * (1 - _progress.value);
+            final remaining = 1 - _progress.value;
+            final distance = _travel * remaining;
             final rtl = Directionality.of(context) == TextDirection.rtl;
             return Transform.translate(
               offset: widget.axis == Axis.vertical
@@ -147,59 +353,294 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
   }
 }
 
-/// A quiet surface with a consistent shape and a clipped ink response.
+/// Choreographed Bento entrance: crisp upward glide + fade + micro-scale.
+/// Immediately settles to identity when reduced motion is active.
+class AeroGridEntrance extends StatelessWidget {
+  const AeroGridEntrance({
+    super.key,
+    required this.child,
+    this.order = 0,
+    this.offsetY = 10,
+  });
+
+  final Widget child;
+  final int order;
+  final double offsetY;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = ExperienceMotion.inspection(context);
+    if (base == Duration.zero) return child;
+    final clampedOrder = order.clamp(0, 6);
+    final delayFraction = (clampedOrder * 0.10).clamp(0.0, 0.45);
+    final total = Duration(
+      milliseconds: base.inMilliseconds + clampedOrder * 45,
+    );
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: total,
+      curve: Interval(delayFraction, 1, curve: ExperienceMotion.curve),
+      child: child,
+      builder: (context, t, child) {
+        final dy = offsetY * (1 - t);
+        final scale = 0.988 + 0.012 * t;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, dy),
+            child: Transform.scale(scale: scale, child: child),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Crisp 1px-framed architectural bento panel with refined subtle elevation.
 class ExperienceSection extends StatelessWidget {
   const ExperienceSection(
-      {super.key, this.tone = ExperienceTone.neutral, required this.child});
+      {super.key,
+      this.tone = ExperienceTone.neutral,
+      this.radius = NetPilotRadii.card,
+      this.padding = EdgeInsets.zero,
+      this.borderColor,
+      required this.child});
 
   final ExperienceTone tone;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+  final Color? borderColor;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final (surface, accent) = tone.palette(colors);
+    final (surface, _) = tone.palette(colors);
     final needsAttention =
         tone == ExperienceTone.caution || tone == ExperienceTone.error;
-    return Material(
-      color: needsAttention
-          ? Color.lerp(colors.surfaceContainerLowest, surface, .38)
-          : colors.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(NetPilotRadii.card),
-        side: BorderSide(
-          color: needsAttention
-              ? Color.lerp(surface, accent, .17)!
-              : colors.outlineVariant.withValues(alpha: .62),
-        ),
+    final isAccent = tone == ExperienceTone.action ||
+        tone == ExperienceTone.positive ||
+        needsAttention;
+    final fill = needsAttention
+        ? Color.lerp(colors.surfaceContainerLowest, surface, .38)!
+        : isAccent
+            ? Color.lerp(colors.surfaceContainerLowest, surface, .14)!
+            : colors.surfaceContainerLowest;
+    final borderRadius = BorderRadius.circular(radius);
+    return AnimatedContainer(
+      duration: ExperienceMotion.transition(context),
+      curve: ExperienceMotion.curve,
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: .048),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: .02),
+            blurRadius: 2,
+            offset: const Offset(0, 1),
+          ),
+        ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
+      child: Material(
+        color: fill,
+        animateColor: true,
+        animationDuration: ExperienceMotion.transition(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: borderRadius,
+          side: BorderSide(color: borderColor ?? tone.border(colors)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: padding == EdgeInsets.zero
+            ? child
+            : Padding(padding: padding, child: child),
+      ),
+    );
+  }
+}
+
+/// A neutral section frame that lets its scrollable rows stay viewport-lazy.
+class ExperienceSliverSection extends StatelessWidget {
+  const ExperienceSliverSection({super.key, required this.sliver});
+
+  final Widget sliver;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedSliver(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(NetPilotRadii.card),
+        border: Border.all(color: colors.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: .048),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: .02),
+            blurRadius: 2,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      sliver: SliverPadding(
+        padding: const EdgeInsets.all(1),
+        sliver: sliver,
+      ),
     );
   }
 }
 
 class ExperienceSectionHeading extends StatelessWidget {
-  const ExperienceSectionHeading(this.label, {super.key});
+  const ExperienceSectionHeading(this.label,
+      {super.key, this.trailing, this.compact = false});
 
   final String label;
+  final Widget? trailing;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        header: true,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 16, bottom: 8),
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: EdgeInsets.only(
+            top: compact ? 2 : 10, bottom: compact ? 2 : 6, left: 2, right: 2),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontSize: compact ? 13 : 13.5,
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                    ),
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ExperiencePageContent extends StatelessWidget {
+  const ExperiencePageContent({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: NetPilotLayout.maximumContentWidth,
           ),
+          child: child,
         ),
       );
 }
 
-/// A message can grow with font size; its action never steals text width.
+class ExperienceSheetHeader extends StatelessWidget {
+  const ExperienceSheetHeader({
+    super.key,
+    required this.title,
+    this.icon,
+    this.leading,
+    this.trailing,
+  }) : assert(icon != null || leading != null);
+
+  final Widget title;
+  final IconData? icon;
+  final Widget? leading;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          const ExcludeSemantics(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color(0xffcbd5e1),
+                borderRadius: BorderRadius.all(Radius.circular(4)),
+              ),
+              child: SizedBox(width: 36, height: 4),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(
+              children: [
+                leading ??
+                    ExperienceIconTile(icon!, tone: ExperienceTone.action),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.titleLarge,
+                      child: title,
+                    ),
+                  ),
+                ),
+                if (trailing != null) trailing!,
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+/// Secondary information that wraps alongside a decorative icon.
+class ExperienceInfoStrip extends StatelessWidget {
+  const ExperienceInfoStrip({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (fill, ink) = ExperienceTone.neutral.palette(theme.colorScheme);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            ExcludeSemantics(
+              child: Icon(Icons.info_outline_rounded, color: ink, size: 16),
+            ),
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: theme.textTheme.bodySmall!.copyWith(color: ink),
+                child: child,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact instrument message banner; its action never steals text width.
 class ExperienceMessage extends StatelessWidget {
   const ExperienceMessage({
     super.key,
@@ -220,27 +661,27 @@ class ExperienceMessage extends StatelessWidget {
   Widget build(BuildContext context) => ExperienceSection(
         tone: tone,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ExperienceIconTile(icon, tone: tone, size: 36),
-                  const SizedBox(width: 12),
+                  ExperienceIconTile(icon, tone: tone, size: 32),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(title,
-                            style: Theme.of(context).textTheme.titleMedium),
+                            style: Theme.of(context).textTheme.titleSmall),
                         if (body != null) ...[
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 2),
                           Text(body!,
                               style: Theme.of(context)
                                   .textTheme
-                                  .bodyMedium
+                                  .bodySmall
                                   ?.copyWith(
                                       color: Theme.of(context)
                                           .colorScheme
@@ -253,7 +694,7 @@ class ExperienceMessage extends StatelessWidget {
               ),
               if (action != null) ...[
                 const SizedBox(height: 8),
-                Align(alignment: Alignment.centerRight, child: action),
+                Align(alignment: AlignmentDirectional.centerEnd, child: action),
               ],
             ],
           ),

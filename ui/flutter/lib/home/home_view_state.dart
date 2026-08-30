@@ -21,6 +21,7 @@ class HomeViewState {
     required this.notificationPermission,
     required this.route,
     required this.startupSelfTestInProgress,
+    this.pathProbeInProgress = false,
     this.startupSelfTestOutcome = StartupSelfTestOutcome.notRun,
     this.startupSelfTestError = '',
     this.startupSelfTestAttemptCount = 0,
@@ -49,6 +50,7 @@ class HomeViewState {
   final NotificationPermissionView? notificationPermission;
   final HomeRoute route;
   final bool startupSelfTestInProgress;
+  final bool pathProbeInProgress;
   final StartupSelfTestOutcome startupSelfTestOutcome;
   final String startupSelfTestError;
   final int startupSelfTestAttemptCount;

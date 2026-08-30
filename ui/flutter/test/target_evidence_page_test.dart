@@ -17,10 +17,12 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/bridge/target_verification_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/diagnostics/diagnostics_page.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/home/home_controller.dart';
@@ -30,9 +32,149 @@ import 'support/control_v1_test_support.dart';
 import 'support/controller_owner.dart';
 import 'support/product_test_fonts.dart';
 import 'support/target_evidence_fixtures.dart';
+import 'target_operation_coordinator_test.dart' show VerificationClient;
 
 void main() {
   setUpAll(loadProductTestFonts);
+  for (final size in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets('target paging keeps viewport-lazy rows at $size $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final client = TargetEvidenceFixtureClient();
+        addTearDown(client.targetOperations.dispose);
+        String host(int index) =>
+            'target-${index.toString().padLeft(2, '0')}.example';
+        final items = [
+          for (var i = 0; i < 48; i++)
+            TargetEvidenceItemView(
+              target: targetFixtureSummary(TargetIdentityView(
+                kind: 'domain',
+                value: host(i),
+                port: 443,
+                protocol: 'tcp',
+                family: 'any',
+              )),
+            ),
+        ];
+        client.firstList = targetFixturePage(
+            profile: client.profile,
+            items: items.take(40).toList(),
+            total: items.length,
+            complete: false);
+        client.continuation = targetFixturePage(
+            profile: client.profile,
+            items: items.skip(40).toList(),
+            total: items.length,
+            offset: 40);
+        await tester
+            .pumpWidget(_app(client, scale: scale, preferRecentProblems: true));
+        await tester.pumpAndSettle();
+        final records = find.byKey(const Key('target-list-scroll'));
+        final scrollable = find
+            .descendant(of: records, matching: find.byType(Scrollable))
+            .first;
+        Finder row(int index) =>
+            find.byKey(ValueKey('target-domain-${host(index)}:443-tcp-any'));
+        expect(find.bySemanticsIdentifier('netpilot.activity.records'),
+            findsOneWidget);
+        final note = find.byKey(const Key('target-recent-problems-fallback'));
+        await tester.scrollUntilVisible(note, 160, scrollable: scrollable);
+        expect(note.hitTestable(), findsOneWidget);
+        expect(
+            find.ancestor(of: note, matching: find.byType(ExperienceInfoStrip)),
+            findsOneWidget);
+        await tester.scrollUntilVisible(row(0), 180, scrollable: scrollable);
+        expect(row(0), findsOneWidget);
+        expect(row(39), findsNothing);
+        if (size.width >= 1070 && scale == 1.0) {
+          expect(tester.getTopLeft(row(0)).dy, tester.getTopLeft(row(1)).dy);
+          expect(tester.getTopLeft(row(0)).dx,
+              lessThan(tester.getTopLeft(row(1)).dx));
+        }
+        final more = find.byKey(const Key('target-load-more'));
+        await tester.scrollUntilVisible(more.hitTestable(), 240,
+            maxScrolls: 80, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(row(0), findsNothing);
+        final position = tester.state<ScrollableState>(scrollable).position;
+        final seen = position.pixels;
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(client.nextCalls, hasLength(1));
+        expect(position.pixels, closeTo(seen, 1));
+        await tester.scrollUntilVisible(row(47).hitTestable(), 220,
+            scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(row(47).hitTestable(), findsOneWidget);
+        expect(row(0), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+  testWidgets('AeroGrid access selects evidence in the same wide workspace',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 760);
+    addTearDown(tester.view.reset);
+    final client = TargetEvidenceFixtureClient();
+    const second = TargetIdentityView(
+      kind: 'domain',
+      value: 'docs.example',
+      port: 443,
+      protocol: 'tcp',
+      family: 'any',
+    );
+    client.firstList = targetFixturePage(profile: client.profile, items: [
+      for (final target in [targetFixtureIdentity, second])
+        TargetEvidenceItemView(target: targetFixtureSummary(target)),
+    ]);
+    const preview = Key('aerogrid-access-preview');
+    await tester.pumpWidget(RepaintBoundary(
+      key: preview,
+      child: _app(client,
+          inlineDetails: true,
+          verificationClient: VerificationClient(),
+          onOpenDnsDiagnostics: () {},
+          language: AppLanguage.zh),
+    ));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const Key('target-list-scroll'));
+    final detail = find.byType(TargetDetailsPage);
+    expect(detail, findsOneWidget);
+    expect(tester.widget<TargetDetailsPage>(detail).embedded, isTrue);
+    expect(tester.getRect(list).right, lessThan(tester.getRect(detail).left));
+    expect(
+        find.widgetWithText(TextButton, 'DNS').hitTestable(), findsOneWidget);
+    await _tap(
+        tester,
+        find.descendant(
+            of: list, matching: targetAddressFinder('docs.example:443')));
+    expect(tester.widget<TargetDetailsPage>(detail).target, second);
+    expect(client.listReads, 1);
+    expect(client.clearCalls, isEmpty);
+    final first =
+        tester.getRect(find.byKey(const ValueKey('target-evidence-hop-1')));
+    for (final index in [2, 3, 4]) {
+      final cell =
+          tester.getRect(find.byKey(ValueKey('target-evidence-hop-$index')));
+      expect(cell.top, first.top);
+      expect(cell.height, first.height);
+    }
+    expect(find.byKey(const Key('target-details-verify')).hitTestable(),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await expectLater(find.byKey(preview),
+        matchesGoldenFile('goldens/aerogrid_access_wide.png'));
+  });
   testWidgets('folded visit keeps the same open details and selection',
       (t) async {
     t.view.devicePixelRatio = 1;
@@ -67,6 +209,7 @@ void main() {
       (const Size(393, 873), 1.0),
       (const Size(360, 640), 2.0),
       (const Size(844, 390), 1.0),
+      (const Size(1070, 760), 1.0),
     ]) {
       testWidgets(
           'access workspace keeps records, pending review and Stop usable ${language.name} $size $scale',
@@ -89,7 +232,9 @@ void main() {
             command: command,
             handle: client.prepareClear(command),
             profileDisplayName: 'Prior configuration');
-        final host = _TargetHost()..fixture = client;
+        final host = _TargetHost(
+          scopedReadUnixMs: size.width >= 1000 ? 1700000000000 : null,
+        )..fixture = client;
         await host.intentStore.create('pti1_empty', intent);
         final bridge = testNetPilotBridge(controlV1Client: host);
         final saved =
@@ -153,9 +298,18 @@ void main() {
                   'Three actual records must be visible with the full shell and unresolved operation.');
           await expectLater(
               find.byKey(const Key('access-workspace-preview')),
-              matchesGoldenFile(
-                  'goldens/access_workspace_${language.name}.png'));
+              matchesGoldenFile(size.width >= 600
+                  ? 'goldens/access_workspace_fold_${language.name}.png'
+                  : 'goldens/access_workspace_${language.name}.png'));
         }
+        final master = find
+            .descendant(
+              of: find.byKey(const Key('target-list-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        tester.state<ScrollableState>(master).position.jumpTo(0);
+        await tester.pumpAndSettle();
         await _tap(tester, find.byKey(const Key('target-list-filters')));
         expect(stop.hitTestable(), findsOneWidget);
         await _tap(tester, find.text('UDP'));
@@ -309,6 +463,9 @@ void main() {
   testWidgets(
       'production home access entry opens targets, retains pending clear on Back, and keeps diagnostics direct',
       (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     MockBridge.reset();
     final host = _TargetHost();
     final bridge = testNetPilotBridge(controlV1Client: host);
@@ -1382,7 +1539,10 @@ class _AddressFixtureClient extends TargetEvidenceFixtureClient
 
 Widget _app(TargetEvidenceFixtureClient client,
     {bool details = false,
+    bool inlineDetails = false,
+    TargetVerificationClientPort? verificationClient,
     bool useHomeShell = false,
+    bool preferRecentProblems = false,
     AppLanguage language = AppLanguage.en,
     double scale = 1,
     String revision = '',
@@ -1392,6 +1552,7 @@ Widget _app(TargetEvidenceFixtureClient client,
     HomeController? controller,
     TargetOperationCoordinator? operations,
     ValueChanged<CoreStateVersionView>? onChanged,
+    VoidCallback? onOpenDnsDiagnostics,
     VoidCallback? onStop}) {
   Widget controls(BuildContext context,
           {required bool localOperationInProgress, required bool compact}) =>
@@ -1414,6 +1575,9 @@ Widget _app(TargetEvidenceFixtureClient client,
               compact: compact);
   final recordsPage = TargetEvidencePage(
       client: client,
+      inlineDetails: inlineDetails,
+      preferRecentProblems: preferRecentProblems,
+      verificationClient: verificationClient,
       browseStorage: browseStorage,
       initialSearch: initialSearch,
       targetOperations: operations ?? client.targetOperations,
@@ -1421,6 +1585,7 @@ Widget _app(TargetEvidenceFixtureClient client,
       configurationRevision: revision,
       connectionControlsBuilder: controls,
       onOpenDiagnostics: () {},
+      onOpenDnsDiagnostics: onOpenDnsDiagnostics,
       onOpenConfiguration: () {});
   return TestControllerOwner(
       controller: controller,
@@ -1428,6 +1593,7 @@ Widget _app(TargetEvidenceFixtureClient client,
           language: language,
           onLanguageChanged: (_) {},
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: NetPilotTheme.data(),
             builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context).copyWith(
@@ -1492,9 +1658,11 @@ Future<void> _reviewClear(WidgetTester tester) async {
 
 class _TargetHost extends MockNetPilotControlV1Client
     implements TargetOperationIntentClientProvider {
-  _TargetHost() : super(hostBinding: testControlV1HostBinding());
+  _TargetHost({int? scopedReadUnixMs})
+      : _emptyScoped = _EmptyScopedHistory(snapshotUnixMs: scopedReadUnixMs),
+        super(hostBinding: testControlV1HostBinding());
   TargetEvidenceClientPort? fixture;
-  final _emptyScoped = _EmptyScopedHistory();
+  final _EmptyScopedHistory _emptyScoped;
   @override
   EnhancementTargetCacheClientPort get enhancementTargetCache => _emptyScoped;
   final intentStore = TargetIntentFixtureStore();
@@ -1508,6 +1676,10 @@ class _TargetHost extends MockNetPilotControlV1Client
 // This focused Host has no scoped history. It advertises a valid detached
 // empty read instead of inheriting the legacy Mock service's unsupported162.
 class _EmptyScopedHistory extends CacheFixtureClient {
+  _EmptyScopedHistory({this.snapshotUnixMs});
+
+  final int? snapshotUnixMs;
+
   @override
   Future<EnhancementTargetCachePage> read(String profileId,
       {TargetIdentityView? target,
@@ -1515,7 +1687,7 @@ class _EmptyScopedHistory extends CacheFixtureClient {
       CoreStateVersionView? minimumStateVersion}) async {
     reads++;
     readTargets.add(target);
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = snapshotUnixMs ?? DateTime.now().millisecondsSinceEpoch;
     final version = minimumStateVersion ?? targetFixtureVersion;
     final result =
         cacheRead(entries: [], selectedTarget: target, snapshotUnixMs: now)

@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
 import '../profile/profile_name_presentation.dart';
 import 'persistent_repair_draft_store.dart';
 import 'rule_draft_store.dart';
@@ -98,13 +100,18 @@ class _LocalDraftsPageState extends State<LocalDraftsPage> {
             onPressed: _loading ? null : _load,
             icon: const Icon(Icons.refresh)),
       ]),
-      bottomNavigationBar: SafeArea(
-          top: false,
-          child: widget.connectionControlsBuilder(context,
+      bottomNavigationBar: ConnectionActionDock(
+          controls: widget.connectionControlsBuilder(context,
               localOperationInProgress: false, compact: true)),
-      body: ListView(padding: const EdgeInsets.all(20), children: [
-        Text(text('草稿只保存编辑内容。删除配置不会删除草稿；你可以在这里查看、复制或明确丢弃。要应用规则，请回到原配置重新审阅。',
-            'Drafts save edits only. Deleting a profile keeps its drafts. Read, copy or explicitly discard them here. To apply a rule, return to its original profile and review it again.')),
+      body: ExperiencePageContent(
+          child: ListView(padding: NetPilotLayout.pagePadding, children: [
+        ExperienceSection(
+          tone: ExperienceTone.action,
+          padding: const EdgeInsets.all(12),
+          child: Text(text(
+              '草稿只保存编辑内容。删除配置不会删除草稿；你可以在这里查看、复制或明确丢弃。要应用规则，请回到原配置重新审阅。',
+              'Drafts save edits only. Deleting a profile keeps its drafts. Read, copy or explicitly discard them here. To apply a rule, return to its original profile and review it again.')),
+        ),
         const SizedBox(height: 16),
         if (_loading) Text(text('正在读取草稿…', 'Loading drafts…')),
         if (_failed) ...[
@@ -119,20 +126,23 @@ class _LocalDraftsPageState extends State<LocalDraftsPage> {
               '${_entries!.length} drafts (capacity: 256)')),
           const SizedBox(height: 8),
           for (final entry in _entries!)
-            Card(
-                child: ListTile(
-                    key: ValueKey((entry.profileId, entry.ruleId)),
-                    leading: Icon(isPersistentRepairDraftKey(entry.ruleId)
-                        ? Icons.healing_outlined
-                        : Icons.rule_outlined),
-                    title: Text(_ownerName(entry.profileId)),
-                    subtitle: Text(
-                        '${isPersistentRepairDraftKey(entry.ruleId) ? text('修复草稿', 'Repair draft') : text('规则草稿', 'Rule draft')} · '
-                        '${_savedTime(entry.updatedAtMs)}'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _open(entry))),
+            Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: ExperienceSection(
+                    child: ListTile(
+                        key: ValueKey((entry.profileId, entry.ruleId)),
+                        leading: ExperienceIconTile(
+                            isPersistentRepairDraftKey(entry.ruleId)
+                                ? Icons.healing_outlined
+                                : Icons.rule_outlined),
+                        title: Text(_ownerName(entry.profileId)),
+                        subtitle: Text(
+                            '${isPersistentRepairDraftKey(entry.ruleId) ? text('修复草稿', 'Repair draft') : text('规则草稿', 'Rule draft')} · '
+                            '${_savedTime(entry.updatedAtMs)}'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(entry)))),
         ],
-      ]));
+      ])));
 }
 
 class _LocalDraftDetailPage extends StatefulWidget {
@@ -333,7 +343,8 @@ class _LocalDraftDetailPageState extends State<_LocalDraftDetailPage> {
         for (final line in lines)
           Padding(
               padding: const EdgeInsets.only(bottom: 16),
-              child: SelectableText(line))
+              child: SelectableText(line,
+                  style: const TextStyle(fontFamily: 'monospace')))
       ];
     } catch (_) {
       return [
@@ -348,29 +359,41 @@ class _LocalDraftDetailPageState extends State<_LocalDraftDetailPage> {
       canPop: !_deleting,
       child: Scaffold(
           appBar: AppBar(title: Text(text('查看本机草稿', 'Read local draft'))),
-          bottomNavigationBar: SafeArea(
-              top: false,
-              child: widget.connectionControlsBuilder(context,
+          bottomNavigationBar: ConnectionActionDock(
+              controls: widget.connectionControlsBuilder(context,
                   localOperationInProgress: _deleting, compact: true)),
-          body: ListView(padding: const EdgeInsets.all(20), children: [
-            Text(widget.ownerName,
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Text(text('这里只查看已保存的编辑内容，不会应用规则。原配置不可用时，请复制需要保留的内容。',
-                'This page only reads saved edits and cannot apply rules. If the original profile is unavailable, copy any content you need to keep.')),
+          body: ExperiencePageContent(
+              child: ListView(padding: NetPilotLayout.pagePadding, children: [
+            ExperienceMessage(
+              icon: Icons.description_outlined,
+              tone: ExperienceTone.action,
+              title: widget.ownerName,
+              body: text('这里只查看已保存的编辑内容，不会应用规则。原配置不可用时，请复制需要保留的内容。',
+                  'This page only reads saved edits and cannot apply rules. If the original profile is unavailable, copy any content you need to keep.'),
+            ),
             const SizedBox(height: 20),
             if (_loading) Text(text('正在读取内容…', 'Loading content…')),
             if (_failed && _message != null) Text(_message!),
             if (!_loading && _document != null) ...[
-              ..._readableContent(),
-              ExpansionTile(
-                  title: Text(
-                      text('完整保存内容（只读）', 'Complete saved content (read only)')),
+              ExperienceSection(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: SelectableText(_content!))
-                  ]),
+                    ..._readableContent(),
+                    ExpansionTile(
+                        title: Text(text('完整保存内容（只读）',
+                            'Complete saved content (read only)')),
+                        children: [
+                          Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SelectableText(_content!,
+                                  style:
+                                      const TextStyle(fontFamily: 'monospace')))
+                        ]),
+                  ],
+                ),
+              ),
               if (_message != null)
                 Semantics(liveRegion: true, child: Text(_message!)),
               const SizedBox(height: 12),
@@ -386,5 +409,5 @@ class _LocalDraftDetailPageState extends State<_LocalDraftDetailPage> {
                     child: Text(text('丢弃草稿', 'Discard draft'))),
               ]),
             ],
-          ])));
+          ]))));
 }

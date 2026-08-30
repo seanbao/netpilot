@@ -92,8 +92,8 @@ class PathProbeCoordinator {
         _currentOwner(profile.id) != startOwner ||
         !_runtimeConfigMatchesProfile(runtimeConfig, profile.id) ||
         !_pathProbeVersionTransitionAllowed(
-          start: startStateVersion,
-          loaded: runtimeConfig.stateVersion,
+          start: startRuntimeConfig,
+          loaded: runtimeConfig,
           recordSamples: plan.recordSamples,
           result: result,
         ) ||
@@ -101,7 +101,7 @@ class PathProbeCoordinator {
           current: current,
           profileId: profile.id,
           start: startStateVersion,
-          loaded: runtimeConfig.stateVersion,
+          loaded: runtimeConfig,
         )) {
       return discardPathProbeUpdate;
     }
@@ -152,29 +152,40 @@ bool _runtimeConfigMatchesProfile(
     runtimeConfig.profileId.isEmpty || runtimeConfig.profileId == profileId;
 
 bool _pathProbeVersionTransitionAllowed({
-  required CoreStateVersionView start,
-  required CoreStateVersionView loaded,
+  required RuntimeConfigView start,
+  required RuntimeConfigView loaded,
   required bool recordSamples,
   required PathProbeResultView result,
 }) {
-  if (result.recordSamples != recordSamples || !start.sameLineage(loaded)) {
+  if (result.recordSamples != recordSamples ||
+      (result.samplesRecorded && !recordSamples) ||
+      !loaded.stateVersion.covers(start.stateVersion)) {
     return false;
   }
-  if (!result.samplesRecorded) {
-    return start == loaded;
+  // Live observations can commit during a probe. The editable configuration
+  // revision and exact tunnel owner keep the measured paths bound to the run.
+  if (start.configurationRevision.isNotEmpty ||
+      loaded.configurationRevision.isNotEmpty) {
+    return start.hasSameConfiguration(loaded);
   }
-  return recordSamples && loaded.generation == start.generation + 1;
+  if (!result.samplesRecorded) {
+    return start.stateVersion == loaded.stateVersion;
+  }
+  return loaded.stateVersion.generation == start.stateVersion.generation + 1;
 }
 
 bool _workspaceCanAcceptProbeResult({
   required ProfileWorkspaceSnapshot current,
   required String profileId,
   required CoreStateVersionView start,
-  required CoreStateVersionView loaded,
+  required RuntimeConfigView loaded,
 }) {
-  if (!_workspaceMatchesProbeProfile(current, profileId)) {
-    return false;
-  }
-  final currentVersion = current.runtimeConfig?.stateVersion;
-  return currentVersion == start || currentVersion == loaded;
+  final currentConfig = current.runtimeConfig;
+  return _workspaceMatchesProbeProfile(current, profileId) &&
+      currentConfig != null &&
+      pathProbeWorkspaceVersionMatches(
+        start: start,
+        loaded: loaded,
+        current: currentConfig,
+      );
 }

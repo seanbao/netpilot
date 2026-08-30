@@ -1,0 +1,945 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/access_path_map.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/design/experience_components.dart';
+import 'package:netpilot/home/home_network_inspector.dart';
+import 'package:netpilot/home/home_traffic_overview.dart';
+import 'package:netpilot/home/simple_home_page.dart';
+
+import 'home_traffic_overview_test.dart'
+    show disableMotion, trafficOwner, trafficSnapshot;
+import 'support/product_test_fonts.dart';
+import 'support/target_evidence_fixtures.dart';
+import 'support/tunnel_status_fixtures.dart';
+
+const _impactAction = Key('live-connections-impact-report');
+
+void main() {
+  setUpAll(loadProductTestFonts);
+
+  const preview = Key('aerogrid-live-preview');
+  for (final (posture, size) in [
+    ('slab', const Size(393, 873)),
+    ('book', const Size(780, 840)),
+    ('wide', const Size(1140, 760)),
+  ]) {
+    testWidgets('live observations and filters use the $posture grid',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      disableMotion(tester);
+      final owner = trafficOwner('8');
+      final profile = ProfileView(
+        id: owner.profileId,
+        sourceName: 'Daily.yaml',
+        configHash: 'preview',
+        engine: 'mihomo',
+        nodes: [
+          NodeView(
+              displayName: 'Edge Japan', type: 'hysteria2', endpointHash: 'jp'),
+          NodeView(
+              displayName: 'Edge West', type: 'vless', endpointHash: 'west'),
+          NodeView(
+              displayName: 'Edge East', type: 'anytls', endpointHash: 'east'),
+          NodeView(
+              displayName: 'Edge EU', type: 'hysteria2', endpointHash: 'eu'),
+        ],
+        proxyGroups: [
+          ProxyGroupView(name: 'Gateway', type: 'select'),
+          ProxyGroupView(name: 'Backup', type: 'fallback'),
+        ],
+        rules: const [],
+        warnings: const [],
+      );
+      final snapshot = trafficSnapshot(
+        owner,
+        const [
+          (
+            host: 'docs.example',
+            exit: 'Edge Japan',
+            sent: 497,
+            received: 82193,
+            concern: false,
+            probe: false
+          ),
+          (
+            host: 'cdn.example',
+            exit: 'DIRECT',
+            sent: 203,
+            received: 75290,
+            concern: false,
+            probe: false
+          ),
+          (
+            host: 'api.example',
+            exit: 'Edge West',
+            sent: 180,
+            received: 0,
+            concern: true,
+            probe: false
+          ),
+        ],
+        routeSource: RuntimeRouteSource.yaml,
+        rerouted: {
+          'cdn.example': RuntimeRouteDecisionView(
+            originalAdapter: 'Gateway',
+            originalLeaf: 'Edge Japan',
+            reason: RuntimeRouteChangeReason.fallback,
+            grantSha256: 'sha256:${'b' * 64}',
+          ),
+        },
+        observedNodes: {'Edge Japan', 'Edge West'},
+      );
+      final sample = _probe(owner, [
+        ('node', 'Edge Japan', 34, ''),
+        ('node', 'Edge West', 118, ''),
+        ('node', 'Edge East', 248, ''),
+        ('node', 'Edge EU', -1, 'context deadline exceeded'),
+        ('proxy_group', 'Gateway', -1, 'connection refused'),
+      ]);
+      final opened = <TargetIdentityView>[];
+      await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: NetPilotTheme.data(),
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: preview,
+              child: ColoredBox(
+                color: NetPilotTheme.canvas,
+                child: ListView(
+                  padding: const EdgeInsets.all(10),
+                  children: [
+                    HomeTrafficOverview(
+                      owner: owner,
+                      profile: profile,
+                      minimumStateVersion: targetFixtureVersion,
+                      liveWorkspace: true,
+                      sessionNodeTraffic: const {
+                        'Edge Japan': (upload: 488, download: 183424),
+                        'Edge West': (upload: 536, download: 2048),
+                      },
+                      pathProbeResult: sample,
+                      onProbePaths: () {},
+                      read: (_) async => snapshot,
+                      onOpen: opened.add,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final map = tester.getRect(find.byType(AccessPathCircuit));
+      final nodes = tester.getTopLeft(find.text('出口与策略组'));
+      final stream = tester.getTopLeft(find.text('实时连接证据流'));
+      if (posture == 'wide') {
+        expect(nodes.dx, greaterThan(map.right));
+        expect(stream.dy, greaterThan(map.bottom));
+        final left = find
+            .ancestor(
+              of: find.byType(AccessPathCircuit),
+              matching: find.byType(ExperienceSection),
+            )
+            .first;
+        final right = find
+            .ancestor(
+              of: find.text('出口与策略组'),
+              matching: find.byType(ExperienceSection),
+            )
+            .first;
+        expect(tester.getRect(left).bottom, tester.getRect(right).bottom);
+      } else {
+        expect(nodes.dy, greaterThan(map.bottom));
+        if (posture == 'book') {
+          expect(stream.dx, greaterThan(nodes.dx));
+        } else {
+          expect(stream.dy, greaterThan(nodes.dy));
+        }
+      }
+      expect(tester.takeException(), isNull);
+      expect(find.text('发现 1 条异常/降速 · 已换线 1 条'), findsOneWidget);
+      expect(find.text('3 活跃 · 1 已换线'), findsOneWidget);
+      expect(find.text('首包回退'), findsOneWidget);
+      expect(find.text('HY2'), findsWidgets);
+      expect(find.text('策略组'), findsWidgets);
+      expect(find.byKey(const Key('live-connections-probe')), findsOneWidget);
+      final telemetry =
+          find.byKey(const Key('live-connections-session-traffic'));
+      if (posture == 'slab') {
+        expect(telemetry, findsNothing);
+      } else {
+        expect(
+            find.descendant(
+                of: telemetry, matching: find.text('↑1.0 KB  ↓181.1 KB')),
+            findsOneWidget);
+      }
+      for (final (label, ink) in [
+        ('34 ms', NetPilotTheme.healthy),
+        ('118 ms', NetPilotTheme.brand),
+        ('248 ms', NetPilotTheme.caution),
+        ('超时', NetPilotTheme.problem),
+        ('失败', NetPilotTheme.problem),
+      ]) {
+        final pill = find.text(label);
+        final text = tester.widget<Text>(pill);
+        expect(text.style?.color, ink);
+        expect(text.style?.fontFamily, 'monospace');
+        final frame = tester.widget<DecoratedBox>(
+            find.ancestor(of: pill, matching: find.byType(DecoratedBox)).first);
+        final surface = (frame.decoration as BoxDecoration).color!;
+        final a = surface.computeLuminance(), b = ink.computeLuminance();
+        expect((a + .05) / (b + .05), greaterThanOrEqualTo(4.5));
+      }
+      await expectLater(find.byKey(preview),
+          matchesGoldenFile('goldens/aerogrid_live_$posture.png'));
+
+      await tester.tap(find.text('立即筛选'));
+      await tester.pumpAndSettle();
+      expect(find.text('首包回退'), findsNothing);
+      final filter =
+          find.byKey(const ValueKey('live-connections-filter-rerouted'));
+      await tester.ensureVisible(filter);
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      final rerouted = find.descendant(
+        of: find.byWidgetPredicate(
+            (widget) => widget is InkWell && widget.key is ValueKey<String>),
+        matching: find.text('cdn.example:443'),
+      );
+      await tester.ensureVisible(rerouted);
+      await tester.tap(rerouted);
+      expect(opened.single.value, 'cdn.example');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('connected routing guide owns the CTA until dismissed',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 873);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final profile = _impactProfile(owner);
+    final snapshot = _impactSnapshot(owner, includeReroutes: false);
+    var showGuide = true;
+    var opens = 0;
+    void noop() {}
+
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.zh,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: StatefulBuilder(builder: (context, setState) {
+          return SimpleHomePage(
+            profile: profile,
+            profiles: const [],
+            runtimeConfig: snapshot,
+            tunnelStatus: _impactTunnel(profile),
+            notificationPermission: null,
+            busy: false,
+            stopInProgress: false,
+            failureResolutionInProgress: false,
+            onImport: noop,
+            onSelectProfile: (_) {},
+            onOpenPolicy: noop,
+            onOpenProfiles: noop,
+            onOpenDiagnostics: noop,
+            onStart: noop,
+            onStop: noop,
+            onOpenSystemSettings: noop,
+            connectionInHeader: true,
+            networkWorkspaceActive: true,
+            introduceProfile: showGuide,
+            introducedProfileRoutingAvailable: true,
+            onConfigureIntroducedProfileRouting: noop,
+            onDismissProfileIntroduction: () =>
+                setState(() => showGuide = false),
+            trafficOverview: HomeTrafficOverview(
+              owner: owner,
+              profile: profile,
+              liveWorkspace: true,
+              minimumStateVersion: targetFixtureVersion,
+              read: (_) async => snapshot,
+              onConfigureAdaptiveRouting: () => opens++,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final guide = find.byKey(const Key('home-first-connection-next-step'));
+    final adaptive = find.byKey(const Key('live-connections-enable-adaptive'));
+    final workspace = tester.state(find.byType(HomeTrafficOverview));
+    expect(guide.hitTestable(), findsOneWidget);
+    expect(find.text('选择规则').hitTestable(), findsOneWidget);
+    expect(adaptive, findsNothing);
+    expect(find.text('查看拓扑'), findsOneWidget);
+    expect(find.byKey(_impactAction), findsNothing);
+
+    await tester.tap(find.text('暂按原配置'));
+    await tester.pumpAndSettle();
+    expect(guide, findsNothing);
+    expect(tester.state(find.byType(HomeTrafficOverview)), same(workspace));
+    expect(adaptive.hitTestable(), findsOneWidget);
+    await tester.tap(adaptive);
+    expect(opens, 1);
+    expect(find.byKey(_impactAction), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      for (final language in AppLanguage.values) {
+        testWidgets(
+            'autopilot impact shows runtime evidence in ${language.name} at $size ${scale}x',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          disableMotion(tester);
+          final owner = trafficOwner('8');
+          final profile = _impactProfile(owner);
+          final snapshot = _impactSnapshot(owner);
+          final opened = <TargetIdentityView>[];
+          final opensTarget = scale < 2;
+          String text(String zh, String en) =>
+              language == AppLanguage.zh ? zh : en;
+          Widget app({bool confirmed = true}) => AppStringsScope(
+                language: language,
+                onLanguageChanged: (_) {},
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: NetPilotTheme.data(),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: RepaintBoundary(key: preview, child: child!),
+                  ),
+                  home: Scaffold(
+                    body: ConnectionControlsScope(
+                      controlsBuilder: (context,
+                              {required compact,
+                              required localOperationInProgress}) =>
+                          ConnectionControlBar(
+                        compact: compact,
+                        profile: profile,
+                        tunnelStatus: _impactTunnel(profile),
+                        busy: localOperationInProgress,
+                        stopInProgress: false,
+                        failureResolutionInProgress: false,
+                        onStartTunnel: () {},
+                        onRunSecondaryTunnelAction: () {},
+                      ),
+                      child: ListView(
+                        padding: const EdgeInsets.all(10),
+                        children: [
+                          HomeTrafficOverview(
+                            owner: owner,
+                            profile: profile,
+                            minimumStateVersion: targetFixtureVersion,
+                            snapshotAuthorityConfirmed: confirmed,
+                            liveWorkspace: true,
+                            read: (_) async => snapshot,
+                            onOpen: opensTarget ? opened.add : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+          await tester.pumpWidget(app());
+          await tester.pumpAndSettle();
+          final action = find.byKey(_impactAction);
+          expect(find.text(text('已拦截 2 次首包回退', 'First-packet fallbacks: 2')),
+              findsOneWidget);
+          expect(find.text(text('已优化 1 条传输线路', 'Transfer optimizations: 1')),
+              findsOneWidget);
+          expect(find.text(text('获准试用 1 条', 'Approved trials: 1')),
+              findsOneWidget);
+          expect(find.text(text('查看换线', 'View reroutes')), findsOneWidget);
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+
+          final sheet = find.byType(BottomSheet);
+          Finder inSheet(Finder matching) =>
+              find.descendant(of: sheet, matching: matching);
+          Finder connection(String target) => find
+              .ancestor(
+                of: inSheet(find.text(target)),
+                matching: find.byType(ExperienceSection),
+              )
+              .first;
+          final close = inSheet(find.bySemanticsIdentifier(
+              homeNetworkInspectionCloseSemanticsIdentifier));
+          final stop =
+              inSheet(find.bySemanticsIdentifier('netpilot.stop_tunnel'));
+          final scroll = inSheet(find.byType(Scrollable));
+          expect(
+              find
+                  .text(text('本次领航战报', 'Session autopilot impact'))
+                  .hitTestable(),
+              findsOneWidget);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(stop.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          if (size == const Size(1070, 760) &&
+              scale == 1 &&
+              language == AppLanguage.zh) {
+            await expectLater(
+                find.byKey(preview),
+                matchesGoldenFile(
+                    'goldens/aerogrid_autopilot_impact_sheet.png'));
+            final targets = [
+              'download.example:443',
+              'fallback.example:443',
+              'trial.example:443',
+              'backup.example:443',
+            ];
+            final offsets = [
+              for (final target in targets)
+                tester.getTopLeft(inSheet(find.text(target))).dy,
+            ];
+            for (var i = 1; i < offsets.length; i++) {
+              expect(offsets[i], greaterThan(offsets[i - 1]));
+            }
+            final fallback = connection('fallback.example:443');
+            expect(find.descendant(of: fallback, matching: find.text('首包回退')),
+                findsOneWidget);
+            expect(find.descendant(of: fallback, matching: find.text('平均下载')),
+                findsNothing);
+            expect(
+                find.descendant(
+                    of: connection('trial.example:443'),
+                    matching: find.text('获准试用')),
+                findsOneWidget);
+          }
+
+          for (final (label, value) in [
+            (text('已智能换线', 'Smart reroutes'), '4'),
+            (text('首包回退保护', 'First-packet fallbacks'), '2'),
+            (text('传输择优', 'Transfer optimizations'), '1'),
+          ]) {
+            final title = inSheet(find.text(label));
+            await tester.scrollUntilVisible(title, 90, scrollable: scroll);
+            final tile = find
+                .ancestor(of: title, matching: find.byType(ExperienceSection))
+                .first;
+            final number =
+                find.descendant(of: tile, matching: find.text(value));
+            expect(number, findsOneWidget);
+            expect(tester.widget<Text>(number).style!.fontFamily, 'monospace');
+          }
+
+          final download = inSheet(find.text('download.example:443'));
+          await tester.scrollUntilVisible(download, 100, scrollable: scroll);
+          await tester.pumpAndSettle();
+          final card = connection('download.example:443');
+          Finder fact(String value) =>
+              find.descendant(of: card, matching: find.text(value));
+          for (final value in [
+            text('测速择优', 'Transfer-based selection'),
+            text('原配置出口', 'Original route'),
+            'Gateway → Edge West',
+            text('实际出口', 'Actual exit'),
+            'Gateway → Edge Japan',
+            text('平均下载', 'Average download'),
+            '4.0 Mbps',
+            text('峰值下载', 'Peak download'),
+            '6.0 Mbps',
+          ]) {
+            expect(fact(value), findsOneWidget);
+          }
+          expect(inSheet(find.text('configured.example:443')), findsNothing);
+          expect(inSheet(find.text('unconfirmed.example:443')), findsNothing);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(stop.hitTestable(), findsOneWidget);
+          expect(download.hitTestable(), findsOneWidget);
+          await tester.tap(download);
+          await tester.pumpAndSettle();
+          expect(find.text(text('本次领航战报', 'Session autopilot impact')),
+              findsNothing);
+          if (opensTarget) {
+            expect(opened.single.value, 'download.example');
+            expect(sheet, findsNothing);
+          } else {
+            expect(
+                find.text(text('线路详情', 'Connection details')), findsOneWidget);
+            expect(inSheet(find.text('download.example:443')), findsOneWidget);
+            expect(stop.hitTestable(), findsOneWidget);
+            await tester.tap(close);
+            await tester.pumpAndSettle();
+          }
+          if (language == AppLanguage.zh && scale == 1) {
+            await tester.pumpWidget(app(confirmed: false));
+            await tester.pumpAndSettle();
+            expect(action, findsNothing);
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      testWidgets(
+          'current probe and routing action stay usable at $size $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        disableMotion(tester);
+        final owner = trafficOwner('7');
+        final profile = ProfileView(
+          id: owner.profileId,
+          sourceName: 'Daily.yaml',
+          configHash: 'preview',
+          engine: 'mihomo',
+          nodes: [
+            NodeView(displayName: 'Edge', type: 'vless', endpointHash: 'edge')
+          ],
+          proxyGroups: const [],
+          rules: const [],
+          warnings: const [],
+        );
+        var snapshot = trafficSnapshot(
+            owner,
+            const [
+              (
+                host: 'example.test',
+                exit: 'Edge',
+                sent: 64,
+                received: 1024,
+                concern: false,
+                probe: false
+              ),
+            ],
+            routeSource: RuntimeRouteSource.yaml,
+            observedNodes: {'Edge'});
+        final sample = _probe(owner, [('node', 'Edge', 100, '')]);
+        var probes = 0, opens = 0;
+        Widget app(PathProbeResultView? result,
+                {bool probing = false, bool confirmed = true}) =>
+            AppStringsScope(
+              language: AppLanguage.zh,
+              onLanguageChanged: (_) {},
+              child: MaterialApp(
+                theme: NetPilotTheme.data(),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                    body: ListView(
+                  padding: const EdgeInsets.all(10),
+                  children: [
+                    HomeTrafficOverview(
+                      profile: profile,
+                      owner: owner,
+                      minimumStateVersion: targetFixtureVersion,
+                      snapshotAuthorityConfirmed: confirmed,
+                      liveWorkspace: true,
+                      read: (_) async => snapshot,
+                      pathProbeResult: result,
+                      onProbePaths: () => probes++,
+                      probeInProgress: probing,
+                      onConfigureAdaptiveRouting: () => opens++,
+                    )
+                  ],
+                )),
+              ),
+            );
+        await tester.pumpWidget(app(sample));
+        await tester.pumpAndSettle();
+        final enable =
+            find.byKey(const Key('live-connections-enable-adaptive'));
+        final probe = find.byKey(const Key('live-connections-probe'));
+        final traffic =
+            find.byKey(const Key('live-connections-session-traffic'));
+        expect(find.text('100 ms'), findsOneWidget);
+        if (scale == 1.0 && size.width >= 844) {
+          expect(
+              find.descendant(
+                  of: traffic, matching: find.text('↑64 B  ↓1.0 KB')),
+              findsOneWidget);
+        } else {
+          expect(traffic, findsNothing);
+        }
+        await tester.ensureVisible(enable);
+        await tester.tap(enable);
+        expect(opens, 1);
+        await tester.ensureVisible(probe);
+        await tester.tap(probe);
+        expect(probes, 1);
+        await tester.pumpWidget(app(sample, probing: true));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextButton>(probe).onPressed, isNull);
+        expect(find.text('测速中'), findsOneWidget);
+
+        await tester.pumpWidget(
+            app(_probe(trafficOwner('6'), [('node', 'Edge', 99, '')])));
+        await tester.pumpAndSettle();
+        expect(find.text('99 ms'), findsNothing);
+        expect(find.text('100 ms'), findsNothing);
+        await tester.pumpWidget(app(sample, confirmed: false));
+        await tester.pumpAndSettle();
+        expect(probe, findsNothing);
+        expect(traffic, findsNothing);
+        expect(find.text('100 ms'), findsNothing);
+        if (size == const Size(393, 873) && scale == 1.0) {
+          snapshot = trafficSnapshot(owner, const []);
+          await tester.pumpWidget(app(sample));
+          await tester.pumpAndSettle();
+          expect(probe, findsOneWidget);
+          expect(find.text('100 ms'), findsOneWidget);
+          expect(find.byType(AccessPathCircuit), findsNothing);
+          final openMap = find.byTooltip('打开完整线路图');
+          await tester.ensureVisible(openMap);
+          await tester.pumpAndSettle();
+          await tester.tap(openMap);
+          await tester.pumpAndSettle();
+          final sheet = find.byType(BottomSheet);
+          expect(
+              find.descendant(
+                of: sheet,
+                matching: find.text('等待本次连接的访问记录'),
+              ),
+              findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets(
+          'healthy full map keeps telemetry and controls at $size $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        disableMotion(tester);
+        final owner = trafficOwner('e');
+        final profile = ProfileView(
+          id: owner.profileId,
+          sourceName: 'Daily.yaml',
+          configHash: 'preview',
+          engine: 'mihomo',
+          nodes: [
+            NodeView(
+                displayName: 'Edge Japan',
+                type: 'hysteria2',
+                endpointHash: 'jp')
+          ],
+          proxyGroups: const [],
+          rules: const [],
+          warnings: const [],
+        );
+        final snapshot = trafficSnapshot(
+          owner,
+          [
+            for (var i = 0; i < 7; i++)
+              (
+                host: 'direct$i.example',
+                exit: 'DIRECT',
+                sent: 200,
+                received: 3200,
+                concern: false,
+                probe: false
+              ),
+            (
+              host: 'direct0.example',
+              exit: 'DIRECT',
+              sent: 240,
+              received: 4200,
+              concern: false,
+              probe: false
+            ),
+            (
+              host: 'updates.example',
+              exit: 'Edge Japan',
+              sent: 497,
+              received: 82193,
+              concern: false,
+              probe: false
+            ),
+          ],
+          routeSource: RuntimeRouteSource.yaml,
+          observedNodes: {'Edge Japan'},
+        );
+        await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: RepaintBoundary(key: preview, child: child!),
+            ),
+            home: Scaffold(
+              body: ConnectionControlsScope(
+                controlsBuilder: (context,
+                        {required compact,
+                        required localOperationInProgress}) =>
+                    ConnectionControlBar(
+                  compact: compact,
+                  profile: profile,
+                  tunnelStatus: tunnelStatusFixture(
+                    state: TunnelLifecycleStateView.running,
+                    ingressActive: true,
+                    controlEndpointActive: true,
+                  ),
+                  busy: false,
+                  stopInProgress: false,
+                  failureResolutionInProgress: false,
+                  onStartTunnel: () {},
+                  onRunSecondaryTunnelAction: () {},
+                ),
+                child: ListView(
+                  padding: const EdgeInsets.all(10),
+                  children: [
+                    HomeTrafficOverview(
+                      owner: owner,
+                      profile: profile,
+                      minimumStateVersion: targetFixtureVersion,
+                      liveWorkspace: true,
+                      read: (_) async => snapshot,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('原配置直通运行 · 暂无异常回退'), findsOneWidget);
+        await tester.tap(find.text('查看拓扑'));
+        await tester.pumpAndSettle();
+
+        final sheet = find.byType(BottomSheet);
+        final close = find.bySemanticsIdentifier(
+            homeNetworkInspectionCloseSemanticsIdentifier);
+        final overview = find.byKey(const Key('access-map-overview'));
+        final select = find.byKey(const Key('access-map-overview-select'));
+        expect(tester.getTopLeft(find.text('近期连接')).dx,
+            greaterThanOrEqualTo(tester.getTopLeft(sheet).dx + 16));
+        expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+            findsOneWidget);
+        expect(close.hitTestable(), findsOneWidget);
+        expect(find.descendant(of: overview, matching: find.text('全部连接平稳')),
+            findsOneWidget);
+        for (final value in ['9', '1', '0']) {
+          expect(find.descendant(of: overview, matching: find.text(value)),
+              findsOneWidget);
+        }
+        expect(find.descendant(of: overview, matching: find.text('8')),
+            findsNWidgets(2));
+        if (size.width >= 844 && scale <= 1.3) {
+          expect(find.byKey(const Key('access-map-wide-readings')),
+              findsOneWidget);
+        }
+        if (size.width == 1070 && scale == 1) {
+          await expectLater(find.byKey(preview),
+              matchesGoldenFile('goldens/aerogrid_live_full_map.png'));
+        }
+        await tester.ensureVisible(select);
+        await tester.tap(select);
+        await tester.pumpAndSettle();
+        expect(
+            find.byKey(const Key('access-map-inline-readout')), findsOneWidget);
+        await tester.ensureVisible(close);
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+}
+
+ProfileView _impactProfile(RuntimeEvidenceOwner owner) => ProfileView(
+      id: owner.profileId,
+      sourceName: 'Daily.yaml',
+      configHash: 'preview',
+      engine: 'mihomo',
+      nodes: [
+        NodeView(
+            displayName: 'Edge Japan', type: 'hysteria2', endpointHash: 'jp'),
+        NodeView(displayName: 'Edge West', type: 'vless', endpointHash: 'west'),
+        NodeView(
+            displayName: 'Edge East', type: 'anytls', endpointHash: 'east'),
+      ],
+      proxyGroups: [ProxyGroupView(name: 'Gateway', type: 'select')],
+      rules: const [],
+      warnings: const [],
+    );
+
+TunnelStatusView _impactTunnel(ProfileView profile) => tunnelStatusFixture(
+      state: TunnelLifecycleStateView.running,
+      profileId: profile.id,
+      ingressActive: true,
+      controlEndpointActive: true,
+    );
+
+RuntimeConfigView _impactSnapshot(RuntimeEvidenceOwner owner,
+    {bool includeReroutes = true}) {
+  final producer = 'rm1:${'d' * 32}';
+  final provenance = RuntimeEvidenceProvenanceView(
+    profileId: owner.profileId,
+    tunnelSession: owner.session,
+    tunnelArtifact: owner.artifact,
+    producerOpaqueId: producer,
+    producerGeneration: 1,
+    producerKind: 'connection_monitor',
+  );
+  RuntimeObservationView observed(
+    String host,
+    String exit,
+    int at,
+    RuntimeRouteChangeReason reason, {
+    RuntimeRouteSource source = RuntimeRouteSource.netpilot,
+    bool measured = false,
+    bool originallyDirect = false,
+  }) =>
+      RuntimeObservationView(
+        id: host,
+        profileId: owner.profileId,
+        state: 'active',
+        network: 'tcp',
+        host: host,
+        destination: '$host:443',
+        rule: 'MATCH',
+        outbound: 'Gateway',
+        outboundType: 'proxy',
+        chain: [exit, 'Gateway'],
+        uploadBytes: 400,
+        downloadBytes: measured ? 1000000 : 8400,
+        createdAt: 995,
+        observedAt: at,
+        closedAt: 0,
+        suspect: false,
+        reason: '',
+        provenance: provenance,
+        routeSource: source,
+        routeDecision: RuntimeRouteDecisionView(
+          originalAdapter: originallyDirect ? 'DIRECT' : 'Gateway',
+          originalLeaf: originallyDirect
+              ? ''
+              : exit == 'Edge Japan'
+                  ? 'Edge West'
+                  : 'Edge Japan',
+          reason: reason,
+        ),
+        transfer: measured
+            ? RuntimeTransferObservationView(
+                nativeOwnerEpoch: '$producer:1',
+                attemptId: '${'c' * 32}:1',
+                windows: const [
+                  RuntimeTransferWindowView(
+                    sequence: 1,
+                    startedUnixNs: 1000000000000,
+                    observedUnixNs: 1001000000000,
+                    elapsedNs: 1000000000,
+                    uploadStartBytes: 0,
+                    uploadEndBytes: 100,
+                    downloadStartBytes: 0,
+                    downloadEndBytes: 250000,
+                    terminal: false,
+                  ),
+                  RuntimeTransferWindowView(
+                    sequence: 2,
+                    startedUnixNs: 1001000000000,
+                    observedUnixNs: 1002000000000,
+                    elapsedNs: 1000000000,
+                    uploadStartBytes: 100,
+                    uploadEndBytes: 400,
+                    downloadStartBytes: 250000,
+                    downloadEndBytes: 1000000,
+                    terminal: false,
+                  ),
+                ],
+              )
+            : null,
+      );
+  return trafficSnapshot(
+    owner,
+    const [],
+    retained: [
+      observed('configured.example', 'Edge West', 1004,
+          RuntimeRouteChangeReason.transferComparison,
+          source: RuntimeRouteSource.yaml),
+      if (includeReroutes) ...[
+        observed('fallback.example', 'Edge West', 1002,
+            RuntimeRouteChangeReason.fallback),
+        observed(
+            'trial.example', 'Edge East', 1001, RuntimeRouteChangeReason.trial),
+        observed('download.example', 'Edge Japan', 1003,
+            RuntimeRouteChangeReason.transferComparison,
+            measured: true),
+        observed('backup.example', 'Edge East', 1000,
+            RuntimeRouteChangeReason.fallback,
+            originallyDirect: true),
+        observed('unconfirmed.example', 'Edge West', 1005,
+            RuntimeRouteChangeReason.fallback,
+            source: RuntimeRouteSource.unknown),
+      ],
+    ],
+  );
+}
+
+PathProbeResultView _probe(
+        RuntimeEvidenceOwner owner, List<(String, String, int, String)> rows) =>
+    PathProbeResultView(
+      profileId: owner.profileId,
+      url: 'https://example.test/probe',
+      expected: 'auto',
+      pathSource: 'available_paths',
+      recordSamples: true,
+      samplesRecorded: true,
+      sampleCount: rows.length,
+      sampleError: '',
+      cacheUpdated: false,
+      reloadRequested: false,
+      pathCountTotal: rows.length,
+      maxPaths: rows.length,
+      pathsTruncated: false,
+      provenance: RuntimeEvidenceProvenanceView(
+        profileId: owner.profileId,
+        tunnelSession: owner.session,
+        tunnelArtifact: owner.artifact,
+        producerOpaqueId: 'mp1:${'b' * 32}',
+        producerGeneration: 1,
+        producerKind: 'manual_probe',
+      ),
+      results: [
+        for (final (type, name, delay, error) in rows)
+          PathProbeItemView(
+            path: PathRefView(type: type, name: name),
+            tag: name,
+            ok: error.isEmpty,
+            delayMs: delay,
+            statusCode: error.isEmpty ? 204 : 0,
+            expected: 'auto',
+            error: error,
+          ),
+      ],
+    );

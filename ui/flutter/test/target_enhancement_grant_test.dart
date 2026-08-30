@@ -15,6 +15,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/rules/enhancement_grants_page.dart';
 import 'support/control_v1_test_support.dart';
 import 'support/enhancement_cache_fixtures.dart';
@@ -331,8 +332,8 @@ class TargetPageClient extends old.Grants {
         withinOriginalGroup: r.permissions.withinOriginalGroup,
         directToProxy: r.permissions.directToProxy,
         proxyToDirect: r.permissions.proxyToDirect,
-        activeProbe: false,
-        hedge: false,
+        activeProbe: r.permissions.activeProbe,
+        hedge: r.permissions.hedge,
         otherGroups: r.permissions.otherGroupNames.map((name) =>
             pb.EnhancementGrantGroupBinding(
                 name: name,
@@ -836,6 +837,129 @@ void main() {
     expect(find.textContaining('Saved state: Revoked'), findsOneWidget);
     expect(find.text('Revoke'), findsNothing);
   });
+
+  testWidgets(
+      'exact-target presets track individual edits and require Preview then Confirm',
+      (t) async {
+    final store = CacheIntentStore();
+    final client = SavedTargetJourneyClient()
+      ..ambiguous = false
+      ..includeAlternateGroup = true
+      ..store = store;
+    final owner = coordinator(client, store);
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await showTarget(t, client, owner, targetOnly: true);
+
+    Finder keyed(String key) => find.byKey(Key(key));
+    Finder permission(String title) => find.ancestor(
+          of: find.text(title),
+          matching: find.byType(CheckboxListTile),
+        );
+    bool checked(Finder finder) => t.widget<CheckboxListTile>(finder).value!;
+    bool selected(String preset) =>
+        t.widget<Semantics>(keyed('grant-preset-$preset')).properties.selected!;
+    Future<void> tap(Finder finder) async {
+      await t.ensureVisible(finder);
+      await t.tap(finder);
+      await t.pumpAndSettle();
+    }
+
+    final within = keyed('grant-within');
+    final probe = keyed('grant-active-probe');
+    final hedge = keyed('grant-hedge');
+    final toDirect = permission('Separately allow proxy → DIRECT');
+    final toProxy = permission('Separately allow DIRECT → proxy');
+    final otherGroup = permission('ALT');
+    final preview = keyed('grant-preview');
+    final confirm = keyed('grant-confirm');
+
+    expect(selected('custom'), isTrue);
+    expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
+    await tap(keyed('grant-preset-custom'));
+    expect(t.widget<CheckboxListTile>(within).focusNode!.hasFocus, isTrue);
+    expect(checked(within), isFalse);
+    await tap(keyed('grant-preset-safe'));
+    expect(selected('safe'), isTrue);
+    expect(checked(within), isTrue);
+    for (final checkbox in [probe, hedge, toDirect, toProxy]) {
+      expect(checked(checkbox), isFalse);
+    }
+
+    await tap(toProxy);
+    expect(selected('custom'), isTrue);
+    await tap(toDirect);
+    await tap(find.text('Separately allow other groups'));
+    await tap(otherGroup);
+    expect(checked(otherGroup), isTrue);
+    await tap(keyed('grant-preset-boost'));
+    expect(selected('boost'), isTrue);
+    expect(checked(within), isTrue);
+    expect(checked(probe), isTrue);
+    expect(checked(hedge), isTrue);
+    for (final checkbox in [toDirect, toProxy, otherGroup]) {
+      expect(checked(checkbox), isFalse);
+    }
+    await tap(hedge);
+    expect(selected('custom'), isTrue);
+    await tap(hedge);
+    expect(selected('boost'), isTrue);
+
+    expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
+    expect(client.previews, 0);
+    expect(client.prepares, 0);
+    expect(client.sends, 0);
+    expect(store.creates, 0);
+    await tap(preview);
+    final request = client.lastPreview!;
+    expect(request.target.target, enhancementCacheTarget(cacheTarget));
+    expect(request.permissions.withinOriginalGroup, isTrue);
+    expect(request.permissions.activeProbe, isTrue);
+    expect(request.permissions.hedge, isTrue);
+    expect(request.permissions.proxyToDirect, isFalse);
+    expect(request.permissions.directToProxy, isFalse);
+    expect(request.permissions.otherGroupNames, isEmpty);
+    expect(find.text('Active probes · Allowed'), findsOneWidget);
+    expect(find.text('Hedged fallback · Allowed'), findsOneWidget);
+    expect(client.previews, 1);
+    expect(client.prepares, 0);
+    expect(client.sends, 0);
+    expect(store.creates, 0);
+
+    await tap(confirm);
+    expect(client.sends, 1);
+    expect(store.creates, 1);
+    final saved = client.persistedBeforeSend!.enhancementGrantConfirm.reviewed;
+    expect(saved.permissions.activeProbe, isTrue);
+    expect(saved.permissions.hedge, isTrue);
+  });
+
+  testWidgets('safe preset clears remembered cross-group choices in the editor',
+      (t) async {
+    final client = TargetPageClient()..includeAlternateGroup = true;
+    final owner = coordinator(client, CacheIntentStore());
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await showTarget(t, client, owner);
+
+    await t.tap(find.byType(RadioListTile<String>).first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Separately allow other groups'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('ALT'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Refresh'));
+    await t.pumpAndSettle();
+    final draft = find.byKey(const Key('grant-other-group-draft'));
+    expect(draft, findsOneWidget);
+    final safe = find.byKey(const Key('grant-preset-safe'));
+    await t.tap(safe);
+    await t.pumpAndSettle();
+    expect(t.widget<Semantics>(safe).properties.selected, isTrue);
+    expect(draft, findsNothing);
+    expect(client.previews, 0);
+    expect(client.sends, 0);
+  });
   testWidgets(
       'exact target ordinary journey reviews actual match then saves durable permission, not target success',
       (t) async {
@@ -891,7 +1015,7 @@ void main() {
         findsOneWidget);
     final savedCard = find.ancestor(
         of: find.textContaining('Saved state: Authorized'),
-        matching: find.byType(Card));
+        matching: find.byType(ExperienceSection));
     expect(savedCard, findsOneWidget);
     expect(
         find.descendant(

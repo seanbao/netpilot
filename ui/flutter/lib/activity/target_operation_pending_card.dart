@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app/netpilot_theme.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import 'target_verification_page.dart';
@@ -76,12 +77,21 @@ class TargetOperationPendingCard extends StatelessWidget {
         }
         if (compact && !newCheckEntry) {
           final colors = Theme.of(context).colorScheme;
+          final surface = failed
+              ? colors.errorContainer
+              : Color.lerp(colors.surfaceContainerLowest,
+                  NetPilotTheme.cautionSurface, .55)!;
+          final border = failed
+              ? NetPilotTheme.problemBorder
+              : NetPilotTheme.cautionBorder;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
             child: Material(
-              color:
-                  failed ? colors.errorContainer : colors.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(12),
+              color: surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                side: BorderSide(color: border),
+              ),
               clipBehavior: Clip.antiAlias,
               child: Semantics(
                 identifier: 'netpilot.pending-operation',
@@ -94,14 +104,15 @@ class TargetOperationPendingCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),
                       child: Row(children: [
-                        Icon(
-                            failed
-                                ? Icons.error_outline
-                                : Icons.history_outlined,
-                            size: 18,
-                            color: failed
-                                ? colors.error
-                                : colors.onSurfaceVariant),
+                        ExperienceIconTile(
+                          failed
+                              ? Icons.error_outline_rounded
+                              : Icons.history_rounded,
+                          tone: failed
+                              ? ExperienceTone.error
+                              : ExperienceTone.caution,
+                          size: 30,
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -111,8 +122,10 @@ class TargetOperationPendingCard extends StatelessWidget {
                               Text(outcome.title,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style:
-                                      Theme.of(context).textTheme.bodyMedium),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelLarge
+                                      ?.copyWith(color: colors.onSurface)),
                               if (pending != null)
                                 Text(_pendingScope(context, pending),
                                     maxLines: 1,
@@ -136,8 +149,11 @@ class TargetOperationPendingCard extends StatelessWidget {
                                         ? colors.onSurfaceVariant
                                         : colors.primary)),
                         const SizedBox(width: 2),
-                        Icon(Icons.chevron_right,
-                            size: 18, color: colors.onSurfaceVariant),
+                        Icon(Icons.chevron_right_rounded,
+                            size: 18,
+                            color: coordinator.busy
+                                ? colors.onSurfaceVariant
+                                : colors.primary),
                       ]),
                     ),
                   ),

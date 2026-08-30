@@ -6,11 +6,15 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_enhancement_grants.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/config/config_policy_presets.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/home/home_status_explanation.dart';
+import 'package:netpilot/home/ordinary_traffic_entry.dart';
 import 'package:netpilot/help/netpilot_help_center.dart';
 import 'package:netpilot/rules/routing_intervention_panel.dart';
 
@@ -19,6 +23,76 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+  testWidgets('AeroGrid wide policy choices and authorization cards',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(950, 430);
+    addTearDown(tester.view.reset);
+    final policies = [
+      for (final (index, id) in [
+        'smart-balanced-v1',
+        'stable-v1',
+        'large-transfer-v1',
+        'direct-first-v1',
+      ].indexed)
+        BuiltInPolicyResolutionView(
+          ref: BuiltInPolicyRefView(id: id, version: 1),
+          displayNameKey: id,
+          descriptionKey: id,
+          iconKey: '',
+          displayOrder: index,
+          compatibility: RoutingPolicyCompatibilityView.applicable,
+          issues: const [],
+          requiresProxyPathSelection: false,
+        ),
+    ];
+    final picked = <BuiltInPolicyResolutionView>[];
+    await tester.pumpWidget(_productSurface(
+      Padding(
+        padding: const EdgeInsets.all(10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 4,
+            child: ConfigPolicyPresets(
+              catalog: BuiltInPolicyCatalogView(
+                profileId: _runningVisualProfile.id,
+                profileContentSha256: _runningVisualProfile.contentSha256,
+                policies: policies,
+                stateVersion: _runningVisualRuntime.stateVersion,
+                catalogSha256: '',
+              ),
+              current: policies.first.ref,
+              busy: false,
+              loading: false,
+              onLoad: () {},
+              onSelect: picked.add,
+              onOpen: () {},
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 8,
+            child: OrdinaryTrafficEntry(
+              safetyFences: true,
+              client: _EmptyVisualGrants(),
+              profileId: _runningVisualProfile.id,
+              configurationRevision: 'fixture-revision',
+              connected: true,
+              onOpen: () async {},
+            ),
+          ),
+        ]),
+      ),
+      language: AppLanguage.zh,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('安全边界'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await expectLater(find.byKey(const Key('product-preview')),
+        matchesGoldenFile('goldens/aerogrid_policy_wide.png'));
+    await tester.tap(find.text('稳定优先'));
+    expect(picked.single.ref, policies[1].ref);
+  });
   for (final language in AppLanguage.values) {
     testWidgets('first-run Home import in ${language.name}', (tester) async {
       _useReferencePhone(tester);
@@ -418,6 +492,15 @@ Widget _productSurface(
       ),
     ),
   );
+}
+
+class _EmptyVisualGrants extends Fake implements EnhancementGrantClientPort {
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async =>
+      pb.ReadEnhancementGrantsResponse(
+        profileId: profileId,
+        configurationRevision: 'fixture-revision',
+      );
 }
 
 SimpleHomePage _runningHome({

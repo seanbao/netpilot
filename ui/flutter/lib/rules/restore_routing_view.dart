@@ -26,36 +26,36 @@ extension _RestoreRoutingView on _EnhancementGrantsPageState {
       final group = scope!.group.name;
       affected = text('代理组 $group', 'Proxy group $group');
     }
+    final canConfirm = affected != null && slot != null && _error == null;
+    final showRead = canRead && !_outcomeSucceeded;
     return Scaffold(
       appBar: AppBar(title: Text(text('恢复按原配置', 'Restore original routing'))),
       body: Column(children: [
         if (widget.connectionControlsBuilder case final controls?)
           controls(context, localOperationInProgress: _busy, compact: true),
         Expanded(
-          child: ListView(padding: const EdgeInsets.all(16), children: [
+          child: ExperiencePageContent(
+              child: ListView(padding: NetPilotLayout.pagePadding, children: [
             TargetOperationPendingCard(
               coordinator: widget.operations,
               connectionControlsBuilder: widget.connectionControlsBuilder,
             ),
             if (widget.initialTarget case final target?)
               Text(targetEndpoint(target),
-                  style: Theme.of(context).textTheme.titleMedium),
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontFamily: 'monospace')),
             if (_busy) const LinearProgressIndicator(),
             if (_error case final error?) Text(error),
             if (_outcome case final outcome?) Text(outcome),
-            if (affected != null && slot != null && _error == null)
+            if (canConfirm)
               ExperienceMessage(
                 icon: Icons.undo_rounded,
+                tone: ExperienceTone.action,
                 title: affected,
                 body: text('撤销这条换线许可会影响此范围内的后续新连接。其他有效许可仍可能适用。',
                     'Revoking this permission affects future connections in this scope. Other valid permissions may still apply.'),
-                action: FilledButton(
-                  key: const Key('restore-routing-confirm'),
-                  onPressed: canRead && _mayReview
-                      ? () => _revokeSavedSlot(slot)
-                      : null,
-                  child: Text(text('撤销这条换线许可', 'Revoke this permission')),
-                ),
               )
             else if (!_busy && _outcome == null && _error == null)
               Text(_current && !_snapshotStale
@@ -63,14 +63,41 @@ extension _RestoreRoutingView on _EnhancementGrantsPageState {
                       'The permission used by this connection has expired or changed.')
                   : text('请返回线路图，重新核对当前连接。',
                       'Return to the map and review the current connection.')),
-            if (canRead && !_outcomeSucceeded)
-              TextButton(
-                onPressed: _load,
-                child: Text(text('重新读取授权', 'Reload permission')),
-              ),
-          ]),
+          ])),
         ),
       ]),
+      bottomNavigationBar: canConfirm || showRead
+          ? ConnectionActionDock(
+              contentWidth: NetPilotLayout.maximumContentWidth,
+              controls: Padding(
+                padding: NetPilotLayout.pagePadding,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  heightFactor: 1,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      if (showRead)
+                        TextButton(
+                          onPressed: _load,
+                          child: Text(text('重新读取授权', 'Reload permission')),
+                        ),
+                      if (canConfirm)
+                        FilledButton(
+                          key: const Key('restore-routing-confirm'),
+                          onPressed: canRead && _mayReview
+                              ? () => _revokeSavedSlot(slot)
+                              : null,
+                          child:
+                              Text(text('撤销这条换线许可', 'Revoke this permission')),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
     );
   }
 }

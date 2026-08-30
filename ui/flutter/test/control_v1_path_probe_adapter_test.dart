@@ -111,6 +111,18 @@ void main() {
     expect(succeeded.error, isEmpty);
   });
 
+  test('typed response accepts the Android DIRECT tag alongside named paths',
+      () {
+    final response = validResponse();
+    response.results.first.tag = 'DIRECT';
+
+    final view = controlV1PathProbeResultView(response);
+
+    expect(view.results.first.tag, 'direct');
+    expect(view.results.last.tag, 'Proxy');
+    expect(view.results.last.delayMs, 123);
+  });
+
   test('adapter executes generated request and validates response correlation',
       () async {
     pb.ProbePathsRequest? captured;

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import '../activity/target_address_input.dart';
@@ -111,6 +110,9 @@ final class HomeNetworkScene {
       return HomeNetworkScene._(List.unmodifiable(nodes.values), const []);
     }
 
+    final sessionKey = '${_idSegment(owner.session.opaqueId)}'
+        '${owner.session.generation}:${owner.session.revision}:'
+        '${_idSegment(owner.artifact.configSha256)}';
     final connections = <String, HomeNetworkConnection>{};
     for (final row in snapshot.observations) {
       final provenance = row.provenance;
@@ -134,15 +136,8 @@ final class HomeNetworkScene {
         protocol: row.network,
         family: address.kind == 'domain' ? 'any' : address.kind,
       );
-      final id = jsonEncode([
-        owner.session.opaqueId,
-        owner.session.generation,
-        owner.session.revision,
-        owner.artifact.configSha256,
-        provenance.producerOpaqueId,
-        provenance.producerGeneration,
-        row.id,
-      ]);
+      final id = '$sessionKey${_idSegment(provenance.producerOpaqueId)}'
+          '${provenance.producerGeneration}:${row.id}';
       final earlier = connections[id]?.observation;
       if (earlier != null && earlier.lastEventAt >= row.lastEventAt) continue;
 
@@ -195,6 +190,9 @@ final class HomeNetworkScene {
     );
   }
 }
+
+// A length prefix allows arbitrary delimiters and Unicode in identity fields.
+String _idSegment(String value) => '${value.length}:$value';
 
 const _nonProxyAdapterNames = {
   'DIRECT',

@@ -85,8 +85,10 @@ void main() {
       expect(find.text(t.diagnosticUnknown), findsOneWidget);
       expect(find.text(t.diagnosticTrafficUnknown), findsOneWidget);
       expect(find.textContaining('${t.diagnosticNext} · '), findsOneWidget);
-      expect(tester.getTopLeft(find.text(t.diagnosticKnown)).dy,
-          lessThan(tester.getTopLeft(find.text(t.diagnosticUnknown)).dy));
+      final known = tester.getRect(find.text(t.diagnosticKnown));
+      final unknown = tester.getRect(find.text(t.diagnosticUnknown));
+      expect(
+          known.bottom <= unknown.top || known.right <= unknown.left, isTrue);
       expect(tester.takeException(), isNull);
     });
   }
@@ -436,13 +438,13 @@ void main() {
       ),
       matching: find.text('blocked.example.com'),
     );
-    expect(observationTitle, findsOneWidget);
     await tester.scrollUntilVisible(
       observationTitle,
       -300,
       scrollable: diagnosticsScrollable,
     );
     await tester.pumpAndSettle();
+    expect(observationTitle.hitTestable(), findsOneWidget);
     await tester.tap(observationTitle);
     await tester.pumpAndSettle();
     final observationHeader = find.ancestor(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
 
 const netPilotHelpCenterSemanticsIdentifier = 'netpilot.help.center';
 const netPilotHelpCenterCloseSemanticsIdentifier = 'netpilot.help.close';
@@ -32,7 +33,10 @@ Future<void> showNetPilotHelpCenter(
     context: context,
     barrierLabel: context.t.closeHelp,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: false,
+    backgroundColor: NetPilotTheme.canvas,
+    constraints: const BoxConstraints(maxWidth: 760),
     builder: (sheetContext) => connectionAwareBottomSheet(
       sheetContext,
       controlsBuilder: controls,
@@ -67,56 +71,17 @@ class NetPilotHelpCenterSheet extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      NetPilotSpacing.md,
-                      NetPilotSpacing.xs,
-                      NetPilotSpacing.xs,
-                      NetPilotSpacing.sm,
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: 3),
-                          child: Icon(Icons.help_outline),
-                        ),
-                        const SizedBox(width: NetPilotSpacing.sm),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                t.helpCenter,
-                                style:
-                                    Theme.of(context).textTheme.headlineSmall,
-                              ),
-                              const SizedBox(height: NetPilotSpacing.xxs),
-                              Text(
-                                t.helpCenterSummary,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodyMedium
-                                    ?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Semantics(
-                          identifier:
-                              netPilotHelpCenterCloseSemanticsIdentifier,
-                          button: true,
-                          child: IconButton(
-                            tooltip: t.closeHelp,
-                            onPressed: () => Navigator.of(context).pop(),
-                            icon: const Icon(Icons.close),
-                          ),
-                        ),
-                      ],
+                  ExperienceSheetHeader(
+                    icon: Icons.explore_outlined,
+                    title: Text(t.helpCenter),
+                    trailing: Semantics(
+                      identifier: netPilotHelpCenterCloseSemanticsIdentifier,
+                      button: true,
+                      child: IconButton(
+                        tooltip: t.closeHelp,
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -129,6 +94,20 @@ class NetPilotHelpCenterSheet extends StatelessWidget {
                         NetPilotSpacing.lg,
                       ),
                       children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                          child: Text(
+                            t.helpCenterSummary,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                        ),
                         _HelpTopicCard(
                           identifier:
                               netPilotHelpGettingStartedSemanticsIdentifier,
@@ -320,21 +299,23 @@ class _HelpTopicCard extends StatelessWidget {
     return Semantics(
       identifier: identifier,
       container: true,
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
+      child: ExperienceSection(
         child: ExpansionTile(
           dense: true,
-          minTileHeight: 48,
+          minTileHeight: 52,
           initiallyExpanded: initiallyExpanded,
-          leading: Icon(icon),
+          leading: ExperienceIconTile(
+            icon,
+            tone: ExperienceTone.action,
+            size: 34,
+          ),
           title: Text(title),
           subtitle: Text(summary),
           shape: const Border(),
           collapsedShape: const Border(),
           childrenPadding: const EdgeInsets.fromLTRB(
             NetPilotSpacing.md,
-            0,
+            4,
             NetPilotSpacing.md,
             NetPilotSpacing.md,
           ),

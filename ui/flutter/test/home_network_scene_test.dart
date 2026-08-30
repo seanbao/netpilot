@@ -1,9 +1,13 @@
 import 'package:fixnum/fixnum.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_adapters.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as wire;
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/home/home_live_connections.dart';
 import 'package:netpilot/home/home_network_scene.dart';
 
 final _version = CoreStateVersionView(lineage: 's1:${'a' * 32}', generation: 2);
@@ -32,6 +36,7 @@ RuntimeObservationView _connection(
   String outbound = 'Office',
   List<String> chain = const ['Gateway', 'Office'],
   int revision = 1,
+  int producerGeneration = 1,
   bool suspect = false,
   bool probe = false,
 }) =>
@@ -63,7 +68,7 @@ RuntimeObservationView _connection(
         ),
         tunnelArtifact: _owner.artifact,
         producerOpaqueId: probe ? 'mp1:${'b' * 32}' : _producer,
-        producerGeneration: 1,
+        producerGeneration: producerGeneration,
         producerKind: probe ? 'manual_probe' : 'connection_monitor',
       ),
     );
@@ -148,6 +153,24 @@ wire.RuntimeObservation _wireTransfer({
 }
 
 void main() {
+  test('connection keys are stable and preserve producer and exact row ID', () {
+    const unusual = '1:"]\\京';
+    final rows = [
+      _connection(unusual),
+      _connection(unusual, producerGeneration: 2),
+      _connection('2:$unusual'),
+      _connection(unusual),
+    ];
+    Set<String> keys(List<RuntimeObservationView> rows) =>
+        HomeNetworkScene.build(snapshot: _snapshot(rows), owner: _owner)
+            .connections
+            .map((line) => line.id)
+            .toSet();
+    final ids = keys(rows);
+    expect(ids, hasLength(3));
+    expect(keys(rows.reversed.toList()), ids);
+  });
+
   test('the scene separates configured inventory, observed hops and targets',
       () {
     final profile = ProfileView.fromJson({
@@ -207,6 +230,43 @@ void main() {
     expect(transfer.peakDownloadBytesPerSecond, 256000);
     expect(transfer.windowCount, 4);
     expect(transfer.recentDownloadRateDropped, isTrue);
+  });
+
+  testWidgets('live evidence exposes measured download rate and slowdown',
+      (tester) async {
+    final row = controlV1RuntimeObservationView(_wireTransfer());
+    final scene =
+        HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner);
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(10),
+            child: HomeLiveConnections(
+              scene: scene,
+              sessionTraffic: null,
+              onInspectNode: (_) {},
+              onInspectLine: (_) {},
+              onBrowseNodes: () {},
+              onBrowseLines: () {},
+              onOpenMap: () {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('1 connection needs attention'), findsOneWidget);
+    await tester.tap(find.text('Filter now'));
+    await tester.pumpAndSettle();
+    final rate = find.text('↓ 853.3 Kbps');
+    expect(rate, findsOneWidget);
+    expect(tester.widget<Text>(rate).style?.fontFamily, 'monospace');
+    expect(find.text('Download slowed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test(

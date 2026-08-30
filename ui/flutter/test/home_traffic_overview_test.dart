@@ -11,6 +11,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/home/home_live_connections.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/home_network_scene.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
@@ -97,6 +98,105 @@ RuntimeConfigView trafficSnapshot(
         ]);
 
 void main() {
+  testWidgets(
+      'traffic updates retain the scene and keyed rows until a new read',
+      (tester) async {
+    final owner = trafficOwner('5');
+    final profile = ProfileView(
+      id: owner.profileId,
+      sourceName: 'Many exits',
+      configHash: 'preview',
+      engine: 'mihomo',
+      nodes: [
+        for (var i = 520; i >= 0; i--)
+          NodeView(
+            displayName: 'node-${i.toString().padLeft(3, '0')}',
+            type: 'vless',
+            endpointHash: '$i',
+          ),
+      ],
+      proxyGroups: [ProxyGroupView(name: 'A group', type: 'select')],
+      rules: const [],
+      warnings: const [],
+    );
+    const first = (
+      host: 'first.example',
+      exit: 'node-520',
+      sent: 1,
+      received: 4,
+      concern: false,
+      probe: false,
+    );
+    const second = (
+      host: 'second.example',
+      exit: 'node-520',
+      sent: 2,
+      received: 6,
+      concern: false,
+      probe: false,
+    );
+    var snapshot = trafficSnapshot(owner, [first], observedNodes: {'node-520'});
+    Widget app(int bytes) => AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: HomeTrafficOverview(
+                  owner: owner,
+                  profile: profile,
+                  minimumStateVersion: targetFixtureVersion,
+                  liveWorkspace: true,
+                  sessionNodeTraffic: {
+                    'node-520': (upload: bytes, download: 4)
+                  },
+                  read: (_) async => snapshot,
+                ),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(app(1024));
+    await tester.pumpAndSettle();
+    HomeNetworkScene scene() => tester
+        .widget<HomeLiveConnections>(find.byType(HomeLiveConnections))
+        .scene;
+    final initial = scene();
+    final originalKey = ValueKey(initial.connections.single.id);
+    final row = find.byKey(originalKey, skipOffstage: false);
+    final originalRow = tester.element(row);
+    final rankedNodes = [
+      for (final widget in tester.allWidgets)
+        if (widget.key case ValueKey<String>(:final value)
+            when value.startsWith('proxy:node-'))
+          value,
+    ];
+    expect(rankedNodes, [
+      'proxy:node-520',
+      'proxy:node-000',
+      'proxy:node-001',
+      'proxy:node-002',
+      'proxy:node-003',
+      'proxy:node-004',
+    ]);
+
+    await tester.pumpWidget(app(2048));
+    await tester.pumpAndSettle();
+    expect(scene(), same(initial));
+    expect(tester.element(row), same(originalRow));
+    expect(find.text('↑2.0 KB ↓4 B'), findsOneWidget);
+
+    snapshot =
+        trafficSnapshot(owner, [first, second], observedNodes: {'node-520'});
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(scene(), isNot(same(initial)));
+    expect(scene().connections.length, 2);
+    expect(row, findsOneWidget);
+    expect(tester.element(row), same(originalRow));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('filters observed changes and restores the inspected permission',
       (tester) async {
     disableMotion(tester);
@@ -248,11 +348,13 @@ void main() {
     expect(find.text('Rerouted only · 3'), findsOneWidget);
     expect(find.text('Switched to direct · 1 connection'), findsOneWidget);
     expect(find.text('Switched to nodes · 2 connections'), findsOneWidget);
+    Finder inSheet(String label) => find.descendant(
+        of: find.byType(BottomSheet), matching: find.text(label));
     await tester.tap(find.byKey(const Key('home-changed-to-direct')));
     await tester.pumpAndSettle();
-    expect(find.text('new-direct.example:443'), findsOneWidget);
-    expect(find.text('original-direct.example:443'), findsNothing);
-    expect(find.text('new-alpha.example:443'), findsNothing);
+    expect(inSheet('new-direct.example:443'), findsOneWidget);
+    expect(inSheet('original-direct.example:443'), findsNothing);
+    expect(inSheet('new-alpha.example:443'), findsNothing);
     await tester.enterText(find.byType(TextField), 'new-direct.example');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
@@ -266,9 +368,9 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'Alpha'));
     await tester.pumpAndSettle();
     expect(find.text('Switched to Alpha'), findsOneWidget);
-    expect(find.text('new-alpha.example:443'), findsOneWidget);
-    expect(find.text('original-node.example:443'), findsNothing);
-    expect(find.text('new-beta.example:443'), findsNothing);
+    expect(inSheet('new-alpha.example:443'), findsOneWidget);
+    expect(inSheet('original-node.example:443'), findsNothing);
+    expect(inSheet('new-beta.example:443'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -911,7 +1013,13 @@ void main() {
           : find.byKey(const Key('network-map-nodes'));
       await tester.tap(choose);
       await tester.pumpAndSettle();
-      expect(find.text('wireguard · No recent connections'), findsOneWidget);
+      final row = find.widgetWithText(ListTile, 'Reserve');
+      expect(find.descendant(of: row, matching: find.text('WIREGUARD')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: row, matching: find.text('No recent connections')),
+          findsOneWidget);
       await tester.tap(find.widgetWithText(ListTile, 'Reserve'));
       await tester.pumpAndSettle();
       expect(find.text('Configured node · wireguard'), findsOneWidget);
@@ -1026,8 +1134,7 @@ void main() {
     expect(find.text('Connection details'), findsOneWidget);
     expect(
         find.descendant(
-            of: find.byType(BottomSheet),
-            matching: find.text('Downloaded  20 B')),
+            of: find.byType(BottomSheet), matching: find.text('20 B')),
         findsOneWidget);
     expect(find.text('Not enough data to calculate transfer speed'),
         findsOneWidget);

@@ -7,6 +7,42 @@ import 'package:netpilot/diagnostics/path_diagnostics_panel.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('path measurements keep their animation across a reordered read',
+      (tester) async {
+    final controller = TextEditingController(text: 'https://example.com');
+    addTearDown(controller.dispose);
+    Widget panel(PathProbeResultView result) => _wrap(PathDiagnosticsPanel(
+          profile: _profile(),
+          busy: false,
+          tunnelStatus: tunnelStatusFixture(
+            state: TunnelLifecycleStateView.running,
+            controlEndpointActive: true,
+          ),
+          hostDiagnostics: null,
+          probeUrlController: controller,
+          result: result,
+          onProbe: () {},
+          onStartTunnel: () {},
+          onStopTunnel: () {},
+          exportingDiagnostics: false,
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ));
+    final measurement =
+        find.byKey(const ValueKey(('proxy_group:Proxy', 'Proxy')));
+    final bar = find.descendant(
+      of: measurement,
+      matching: find.byType(TweenAnimationBuilder<double>),
+    );
+    await tester.pumpWidget(panel(_probeResult()));
+    await tester.pumpAndSettle();
+    final element = tester.element(bar);
+    await tester.pumpWidget(panel(_probeResult(reversed: true)));
+    expect(tester.element(bar), same(element));
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('PathDiagnosticsPanel renders running probe results and presets',
       (tester) async {
     final controller =
@@ -236,7 +272,21 @@ ProfileView _profile() {
   });
 }
 
-PathProbeResultView _probeResult() {
+PathProbeResultView _probeResult({bool reversed = false}) {
+  final rows = [
+    {
+      'path': {'type': 'direct'},
+      'tag': 'direct',
+      'ok': false,
+      'error': 'timeout',
+    },
+    {
+      'path': {'type': 'proxy_group', 'name': 'Proxy'},
+      'tag': 'Proxy',
+      'ok': true,
+      'delay_ms': 188,
+    },
+  ];
   return PathProbeResultView.fromJson({
     'url': 'https://www.google.com',
     'expected': '200-599',
@@ -246,20 +296,7 @@ PathProbeResultView _probeResult() {
     'sample_count': 2,
     'cache_updated': true,
     'reload_requested': true,
-    'results': [
-      {
-        'path': {'type': 'direct'},
-        'tag': 'direct',
-        'ok': false,
-        'error': 'timeout',
-      },
-      {
-        'path': {'type': 'proxy_group', 'name': 'Proxy'},
-        'tag': 'Proxy',
-        'ok': true,
-        'delay_ms': 188,
-      },
-    ],
+    'results': reversed ? rows.reversed.toList() : rows,
   });
 }
 

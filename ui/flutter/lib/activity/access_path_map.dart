@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show PathMetric;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -33,6 +34,13 @@ typedef AccessMapLineReadings = ({
   String sent,
   String received,
   List<String> facts,
+});
+
+typedef AccessMapTrafficTotals = ({
+  int connections,
+  int direct,
+  int viaNode,
+  int rerouted,
 });
 
 typedef _RouteGroup = ({
@@ -78,6 +86,8 @@ class AccessPathMap extends StatefulWidget {
       this.onBrowseRelays,
       this.onBrowseLines,
       this.connectionFilter,
+      this.closeButton,
+      this.trafficTotals,
       this.lineReadings,
       this.relayReadout,
       this.deviceReadout,
@@ -100,6 +110,8 @@ class AccessPathMap extends StatefulWidget {
   final VoidCallback? onBrowseRelays;
   final VoidCallback? onBrowseLines;
   final Widget? connectionFilter;
+  final Widget? closeButton;
+  final AccessMapTrafficTotals? trafficTotals;
   final AccessMapLineReadings Function(TargetIdentityView)? lineReadings;
   final AccessMapReadout? Function(String)? relayReadout;
   final AccessMapReadout? deviceReadout;
@@ -680,6 +692,10 @@ class _AccessPathMapState extends State<AccessPathMap>
                 widget.routeVisuals[target.identity]?.lowerRate == true)
             .length
         : 0;
+    final attentionTone = widget.targets.any((target) =>
+            target.result.category == TargetResultCategory.needsAttention)
+        ? ExperienceTone.error
+        : ExperienceTone.caution;
     final selectedTargetUnavailable = widget.liveSession &&
         _requestedTarget != null &&
         _requestedTarget != selected.identity;
@@ -687,87 +703,108 @@ class _AccessPathMapState extends State<AccessPathMap>
         padding: widget.startInOverview
             ? const EdgeInsets.only(bottom: 8)
             : const EdgeInsets.fromLTRB(16, 10, 6, 0),
-        child: Row(children: [
-          Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(
+        child: LayoutBuilder(builder: (context, constraints) {
+          final heading =
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Semantics(
+                header: true,
+                child: Text(
                     widget.liveSession
                         ? text('近期连接', 'Recent connections')
                         : text('访问路径图', 'Access path map'),
                     style: (widget.startInOverview
                             ? theme.textTheme.headlineSmall
                             : theme.textTheme.titleMedium)
-                        ?.copyWith(color: NetPilotTheme.graphInk)),
-                if (!widget.startInOverview || grouped || canSwipe)
-                  Text(
-                      overview
-                          ? text('点开线路组或双指放大', 'Tap a group or pinch to expand')
-                          : expanded != null
-                              ? text(
-                                  '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '，横滑切换' : ''}',
-                                  '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '. Swipe for more' : ''}')
-                              : branches.length > _windowSize
-                                  ? text('横滑换组 · 点选线路或目标',
-                                      'Swipe for more · Tap a line or destination')
-                                  : widget.onInspectRelay != null
-                                      ? text('点选线路、节点或目标',
-                                          'Tap a line, relay or destination')
-                                      : inspectLine == null
-                                          ? text('点选目标', 'Tap a destination')
-                                          : text('点选线路或目标',
-                                              'Tap a line or destination'),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: NetPilotTheme.graphMuted)),
-                if (widget.observationNotice case final notice?)
-                  Text(
-                    notice,
-                    key: const Key('access-map-observation-notice'),
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: ExperienceColors.caution),
-                  ),
-                if (selectedTargetUnavailable)
-                  Text(
-                    text('上次选中的地址暂无近期记录',
-                        'No recent records for the last selection'),
-                    key: const Key('access-map-target-unavailable'),
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: NetPilotTheme.graphMuted),
-                  ),
-              ])),
-          if (expanded != null)
-            IconButton(
-              key: const Key('access-map-zoom-out'),
-              tooltip: text('缩回总览', 'Zoom out to groups'),
-              icon: const Icon(Icons.zoom_out_rounded,
-                  color: NetPilotTheme.graphInk),
-              onPressed: () => _collapse(frame),
-            ),
-          if (widget.onBrowseRelays != null)
-            TextButton.icon(
-              key: const Key('network-map-nodes'),
-              style: TextButton.styleFrom(
-                foregroundColor: colorScheme.primary,
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ?.copyWith(color: NetPilotTheme.graphInk))),
+            if (!widget.startInOverview || grouped || canSwipe)
+              Text(
+                  overview
+                      ? text('点开线路组或双指放大', 'Tap a group or pinch to expand')
+                      : expanded != null
+                          ? text(
+                              '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '，横滑切换' : ''}',
+                              '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '. Swipe for more' : ''}')
+                          : branches.length > _windowSize
+                              ? text('横滑换组 · 点选线路或目标',
+                                  'Swipe for more · Tap a line or destination')
+                              : widget.onInspectRelay != null
+                                  ? text('点选线路、节点或目标',
+                                      'Tap a line, relay or destination')
+                                  : inspectLine == null
+                                      ? text('点选目标', 'Tap a destination')
+                                      : text('点选线路或目标',
+                                          'Tap a line or destination'),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: NetPilotTheme.graphMuted)),
+            if (widget.observationNotice case final notice?)
+              Text(
+                notice,
+                key: const Key('access-map-observation-notice'),
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: ExperienceColors.caution),
               ),
-              onPressed: widget.onBrowseRelays,
-              icon: const Icon(Icons.hub_outlined, size: 17),
-              label: Text(text('节点', 'Nodes')),
-            ),
-          if (widget.onBrowseLines != null)
-            TextButton.icon(
-              key: const Key('network-map-lines'),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+            if (selectedTargetUnavailable)
+              Text(
+                text('上次选中的地址暂无近期记录',
+                    'No recent records for the last selection'),
+                key: const Key('access-map-target-unavailable'),
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: NetPilotTheme.graphMuted),
               ),
-              onPressed: widget.onBrowseLines,
-              icon: const Icon(Icons.list_rounded, size: 18),
-              label: Text(text('列表', 'List')),
-            ),
-        ]));
+          ]);
+          final actions = [
+            if (expanded != null)
+              IconButton(
+                key: const Key('access-map-zoom-out'),
+                tooltip: text('缩回总览', 'Zoom out to groups'),
+                icon: const Icon(Icons.zoom_out_rounded,
+                    color: NetPilotTheme.graphInk),
+                onPressed: () => _collapse(frame),
+              ),
+            if (widget.onBrowseRelays != null)
+              TextButton.icon(
+                key: const Key('network-map-nodes'),
+                style: TextButton.styleFrom(
+                  foregroundColor: colorScheme.primary,
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: widget.onBrowseRelays,
+                icon: const Icon(Icons.hub_outlined, size: 17),
+                label: Text(text('节点', 'Nodes')),
+              ),
+            if (widget.onBrowseLines != null)
+              TextButton.icon(
+                key: const Key('network-map-lines'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: widget.onBrowseLines,
+                icon: const Icon(Icons.list_rounded, size: 18),
+                label: Text(text('列表', 'List')),
+              ),
+          ];
+          final close = widget.closeButton;
+          final stackActions = actions.length >= 2 &&
+              (constraints.maxWidth < 470 ||
+                  MediaQuery.textScalerOf(context).scale(1) > 1.3);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(child: heading),
+                if (!stackActions) ...actions,
+                if (close != null) close,
+              ]),
+              if (stackActions)
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: actions,
+                ),
+            ],
+          );
+        }));
     final headerDuration = ExperienceMotion.inspection(context);
     final animateReroutes = headerDuration != Duration.zero &&
         TickerMode.valuesOf(context).enabled &&
@@ -792,8 +829,16 @@ class _AccessPathMapState extends State<AccessPathMap>
     final lineColor = _flowColor(selected, selectedVisual);
     final detail = showingSummary
         ? _ConnectionMapSummary(
-            count: problemCount,
+            problemCount: problemCount,
+            attentionTone: attentionTone,
+            destinations: widget.targets.length,
+            totals: widget.trafficTotals,
+            unconfirmedDestinations: widget.targets
+                .where((target) =>
+                    target.result.category == TargetResultCategory.unconfirmed)
+                .length,
             address: selected.identity,
+            grouped: selectedBranch.indices.length > 1,
             result: selectedBranch.group.lowerRate &&
                     selected.result.category !=
                         TargetResultCategory.needsAttention
@@ -1004,430 +1049,460 @@ class _AccessPathMapState extends State<AccessPathMap>
                 ),
             ],
           );
-    final diagram = Column(children: [
-      if (!widget.startInOverview) animatedHeader,
-      Padding(
-        padding: EdgeInsets.only(top: widget.startInOverview ? 0 : 4),
-        child: Ink(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [NetPilotTheme.graphDeep, NetPilotTheme.graphBlue],
-            ),
-          ),
-          height: plotHeight,
-          child: LayoutBuilder(builder: (context, constraints) {
-            final box = constraints.biggest;
-            final source = Offset(box.width / 2, box.height - 24);
-            return AnimatedBuilder(
-                animation: _zoomController,
-                builder: (context, _) {
-                  final zoom = _zoom;
-                  final anchor =
-                      zoom == null ? null : _zoomAnchor(zoom, frame, box);
-                  final openness =
-                      zoom != null && anchor != null ? _openness(zoom) : 1.0;
-                  final open = anchor != null && zoom!.expanding;
-                  final foregroundOpacity = anchor == null
-                      ? 1.0
-                      : open
-                          ? openness
-                          : 1 - openness;
-                  // Keep names out of the crowded launch point until the
-                  // separating endpoints have room for readable labels.
-                  final labelOpacity =
-                      open ? ((openness - .78) / .22).clamp(0.0, 1.0) : 1.0;
-                  final rest = _flowDestinations(visible.length, box);
-                  final ends = open
-                      ? [
-                          for (final end in rest)
-                            Offset.lerp(anchor, end, openness)!
-                        ]
-                      : rest;
-                  final plot = _layoutPlot(box, source, ends, visuals);
-                  final (
-                    relayNames: relayNames,
-                    relays: relays,
-                    relayWidth: relayWidth,
-                    lines: lines
-                  ) = plot;
-                  final direct = [
-                    for (final (i, item) in visible.indexed)
-                      if (visuals[i]?.relay == null &&
-                          item.result.path == text('直连', 'Direct'))
-                        i,
-                  ];
-                  final singleDirect = widget.startInOverview &&
-                          visible.length > 1 &&
-                          visible.length <= 3 &&
-                          direct.length == 1 &&
-                          zoom == null
-                      ? lines[direct.single].branch.computeMetrics().first
-                      : null;
-                  final directLabel = singleDirect
-                      ?.getTangentForOffset(singleDirect.length * .54)
-                      ?.position;
-                  final twoWayDirect = directLabel != null &&
-                      visible[direct.single].result.category ==
-                          TargetResultCategory.checkPassed;
-                  final compactLabels = widget.liveSession &&
-                      visible.length > 3 &&
-                      box.width < 490;
-                  final labelWidth = math.min(
-                      110.0,
-                      compactLabels
-                          ? math.max(
-                              20.0, (box.width - 60) / (visible.length - 1) - 4)
-                          : box.width *
-                              (visible.length > 3 ? 1.76 : .92) /
-                              visible.length);
-                  return Listener(
-                    key: const Key('access-map-canvas'),
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: _pointerDown,
-                    onPointerMove: grouped
-                        ? (event) => _pointerMove(event, zoomIn: (point) {
-                              if (!overview) return;
-                              final hit =
-                                  _nearestLine(point, lines, emphasized);
-                              final eligible = [
-                                for (final (i, branch) in slice.indexed)
-                                  if (branch.indices.length > 1) i,
-                              ];
-                              if (eligible.isEmpty) return;
-                              final index = hit != null &&
-                                      eligible.contains(hit.index)
-                                  ? hit.index
-                                  : eligible.reduce((a, b) =>
-                                      (ends[a] - point).distanceSquared <=
-                                              (ends[b] - point).distanceSquared
-                                          ? a
-                                          : b);
-                              _expand(slice[index], frame);
-                            }, zoomOut: () {
-                              if (expanded != null) _collapse(frame);
-                            })
-                        : null,
-                    onPointerUp: _finishPointer,
-                    onPointerCancel: _finishPointer,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart:
-                          canSwipe ? (_) => _horizontalTravel = 0 : null,
-                      onHorizontalDragUpdate: canSwipe
-                          ? (event) {
-                              if (!_pinched) {
-                                _horizontalTravel += event.delta.dx;
-                              }
-                            }
-                          : null,
-                      onHorizontalDragEnd: canSwipe
-                          ? (_) {
-                              if (!_pinched && _horizontalTravel.abs() >= 32) {
-                                selectPosition(start +
-                                    (_horizontalTravel < 0
-                                        ? _windowSize
-                                        : -_windowSize));
-                              }
-                            }
-                          : null,
-                      onTapUp: inspectLine == null &&
-                              widget.lineReadings == null &&
-                              !overview
-                          ? null
-                          : (event) {
-                              if (_pinched) return;
-                              final hit = _nearestLine(
-                                  event.localPosition, lines, emphasized);
-                              if (hit == null) return;
-                              if (slice[hit.index].indices.length > 1) {
-                                _expand(slice[hit.index], frame);
-                                return;
-                              }
-                              final relay = visuals[hit.index]?.relay;
-                              if (hit.trunk &&
-                                  relay != null &&
-                                  (widget.onInspectRelay != null ||
-                                      widget.relayReadout != null) &&
-                                  visuals
-                                          .where((item) =>
-                                              item?.relay?.id == relay.id)
-                                          .length >
-                                      1) {
-                                _selectRelay(relay.id);
-                                return;
-                              }
-                              selectPosition(start + hit.index);
-                              if (widget.lineReadings == null) {
-                                inspectLine?.call(visible[hit.index].identity);
-                              }
-                            },
-                      child: Stack(children: [
-                        if (anchor != null && foregroundOpacity < 1)
-                          Positioned.fill(
-                              child: _ZoomGhost(
-                                  zoom: zoom!,
-                                  box: box,
-                                  source: source,
-                                  anchor: anchor,
-                                  openness: openness)),
-                        Positioned.fill(
-                            child: Opacity(
-                          opacity: foregroundOpacity,
-                          alwaysIncludeSemantics: true,
+    Widget diagram({double minimumHeight = 0}) => Column(children: [
+          if (!widget.startInOverview) animatedHeader,
+          Padding(
+            padding: EdgeInsets.only(top: widget.startInOverview ? 0 : 4),
+            child: Ink(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white,
+                    NetPilotTheme.graphDeep,
+                    NetPilotTheme.graphBlue
+                  ],
+                ),
+              ),
+              height: math.max(plotHeight, minimumHeight),
+              child: LayoutBuilder(builder: (context, constraints) {
+                final box = constraints.biggest;
+                final source = Offset(box.width / 2, box.height - 30);
+                return AnimatedBuilder(
+                    animation: _zoomController,
+                    builder: (context, _) {
+                      final zoom = _zoom;
+                      final anchor =
+                          zoom == null ? null : _zoomAnchor(zoom, frame, box);
+                      final openness = zoom != null && anchor != null
+                          ? _openness(zoom)
+                          : 1.0;
+                      final open = anchor != null && zoom!.expanding;
+                      final foregroundOpacity = anchor == null
+                          ? 1.0
+                          : open
+                              ? openness
+                              : 1 - openness;
+                      // Keep names out of the crowded launch point until the
+                      // separating endpoints have room for readable labels.
+                      final labelOpacity =
+                          open ? ((openness - .78) / .22).clamp(0.0, 1.0) : 1.0;
+                      final rest = _flowDestinations(visible.length, box);
+                      final ends = open
+                          ? [
+                              for (final end in rest)
+                                Offset.lerp(anchor, end, openness)!
+                            ]
+                          : rest;
+                      final plot = _layoutPlot(box, source, ends, visuals);
+                      final (
+                        relayNames: relayNames,
+                        relays: relays,
+                        relayWidth: relayWidth,
+                        lines: lines
+                      ) = plot;
+                      final direct = [
+                        for (final (i, item) in visible.indexed)
+                          if (visuals[i]?.relay == null &&
+                              item.result.path == text('直连', 'Direct'))
+                            i,
+                      ];
+                      final singleDirect = widget.startInOverview &&
+                              visible.length > 1 &&
+                              visible.length <= 3 &&
+                              direct.length == 1 &&
+                              zoom == null
+                          ? lines[direct.single].branch.computeMetrics().first
+                          : null;
+                      final directLabel = singleDirect
+                          ?.getTangentForOffset(singleDirect.length * .54)
+                          ?.position;
+                      final twoWayDirect = directLabel != null &&
+                          visible[direct.single].result.category ==
+                              TargetResultCategory.checkPassed;
+                      final compactLabels = widget.liveSession &&
+                          visible.length > 3 &&
+                          box.width < 490;
+                      final labelWidth = math.min(
+                          110.0,
+                          compactLabels
+                              ? math.max(20.0,
+                                  (box.width - 60) / (visible.length - 1) - 4)
+                              : box.width *
+                                  (visible.length > 3 ? 1.76 : .92) /
+                                  visible.length);
+                      return Listener(
+                        key: const Key('access-map-canvas'),
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: _pointerDown,
+                        onPointerMove: grouped
+                            ? (event) => _pointerMove(event, zoomIn: (point) {
+                                  if (!overview) return;
+                                  final hit =
+                                      _nearestLine(point, lines, emphasized);
+                                  final eligible = [
+                                    for (final (i, branch) in slice.indexed)
+                                      if (branch.indices.length > 1) i,
+                                  ];
+                                  if (eligible.isEmpty) return;
+                                  final index = hit != null &&
+                                          eligible.contains(hit.index)
+                                      ? hit.index
+                                      : eligible.reduce((a, b) =>
+                                          (ends[a] - point).distanceSquared <=
+                                                  (ends[b] - point)
+                                                      .distanceSquared
+                                              ? a
+                                              : b);
+                                  _expand(slice[index], frame);
+                                }, zoomOut: () {
+                                  if (expanded != null) _collapse(frame);
+                                })
+                            : null,
+                        onPointerUp: _finishPointer,
+                        onPointerCancel: _finishPointer,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragStart:
+                              canSwipe ? (_) => _horizontalTravel = 0 : null,
+                          onHorizontalDragUpdate: canSwipe
+                              ? (event) {
+                                  if (!_pinched) {
+                                    _horizontalTravel += event.delta.dx;
+                                  }
+                                }
+                              : null,
+                          onHorizontalDragEnd: canSwipe
+                              ? (_) {
+                                  if (!_pinched &&
+                                      _horizontalTravel.abs() >= 32) {
+                                    selectPosition(start +
+                                        (_horizontalTravel < 0
+                                            ? _windowSize
+                                            : -_windowSize));
+                                  }
+                                }
+                              : null,
+                          onTapUp: inspectLine == null &&
+                                  widget.lineReadings == null &&
+                                  !overview
+                              ? null
+                              : (event) {
+                                  if (_pinched) return;
+                                  final hit = _nearestLine(
+                                      event.localPosition, lines, emphasized);
+                                  if (hit == null) return;
+                                  if (slice[hit.index].indices.length > 1) {
+                                    _expand(slice[hit.index], frame);
+                                    return;
+                                  }
+                                  final relay = visuals[hit.index]?.relay;
+                                  if (hit.trunk &&
+                                      relay != null &&
+                                      (widget.onInspectRelay != null ||
+                                          widget.relayReadout != null) &&
+                                      visuals
+                                              .where((item) =>
+                                                  item?.relay?.id == relay.id)
+                                              .length >
+                                          1) {
+                                    _selectRelay(relay.id);
+                                    return;
+                                  }
+                                  selectPosition(start + hit.index);
+                                  if (widget.lineReadings == null) {
+                                    inspectLine
+                                        ?.call(visible[hit.index].identity);
+                                  }
+                                },
                           child: Stack(children: [
-                            Positioned.fill(
-                              child: TweenAnimationBuilder<double>(
-                                key: ValueKey((
-                                  focusedTarget != null
-                                      ? selected.identity
-                                      : null,
-                                  focusedRelayId,
-                                  device != null,
-                                )),
-                                tween: Tween(begin: .5, end: 0),
-                                duration: focusedTarget != null ||
-                                        focusedRelayId != null
-                                    ? ExperienceMotion.inspection(context)
-                                    : Duration.zero,
-                                curve: Curves.easeOutCubic,
-                                builder: (_, pulse, __) => CustomPaint(
-                                  painter: _FlowPainter(
-                                    ends: ends,
-                                    targets: visible,
-                                    lines: lines,
-                                    visuals: visuals,
-                                    pulse: pulse,
-                                    selectedRelay: focusedRelayId,
-                                    deviceSelected: device != null,
-                                    emphasized: focusedTarget,
+                            const Positioned.fill(
+                              child: IgnorePointer(
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _FlowGridPainter(),
+                                    isComplex: true,
                                   ),
                                 ),
                               ),
                             ),
-                            if (animateReroutes)
+                            if (anchor != null && foregroundOpacity < 1)
                               Positioned.fill(
-                                child: _RerouteMotion(branches: [
-                                  for (final (i, target) in visible.indexed)
-                                    if (target.result.routeSource ==
-                                        RuntimeRouteSource.netpilot)
-                                      lines[i].branch,
-                                ]),
-                              ),
-                            for (final (i, end) in ends.indexed)
-                              Positioned(
-                                  left: (end.dx - labelWidth / 2)
-                                      .clamp(
-                                          6.0,
-                                          math.max(
-                                              6.0, box.width - labelWidth - 6))
-                                      .toDouble(),
-                                  width: labelWidth,
-                                  top: end.dy -
-                                      (slice[i].indices.length > 1 ? 40 : 25),
-                                  height: 22,
-                                  child: Opacity(
-                                    opacity: labelOpacity,
-                                    child: IgnorePointer(
-                                      child: ExcludeSemantics(
-                                        child: Container(
-                                          decoration: i == focusedTarget &&
-                                                  widget.startInOverview
-                                              ? BoxDecoration(
-                                                  color: Color.alphaBlend(
-                                                    _flowColor(visible[i],
-                                                            visuals[i])
-                                                        .withValues(alpha: .08),
-                                                    NetPilotTheme.graphDeep,
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                )
-                                              : null,
-                                          alignment: Alignment.center,
-                                          child: slice[i].indices.length > 1
-                                              ? Text(
-                                                  groupCaption(visible[i],
-                                                      compact: compactLabels),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: theme
-                                                      .textTheme.labelSmall
-                                                      ?.copyWith(
-                                                          color: NetPilotTheme
-                                                              .graphMuted))
-                                              : _endpointLabel(
-                                                  visible[i].identity,
-                                                  showPort: repeatHosts[
-                                                          visible[i]
-                                                              .identity
-                                                              .value]! >
-                                                      1,
-                                                  style: theme
-                                                      .textTheme.labelSmall
-                                                      ?.copyWith(
-                                                    color: i == focusedTarget
-                                                        ? _flowColor(visible[i],
-                                                            visuals[i])
-                                                        : NetPilotTheme
-                                                            .graphMuted,
-                                                    fontWeight:
-                                                        i == focusedTarget
+                                  child: _ZoomGhost(
+                                      zoom: zoom!,
+                                      box: box,
+                                      source: source,
+                                      anchor: anchor,
+                                      openness: openness)),
+                            Positioned.fill(
+                                child: Opacity(
+                              opacity: foregroundOpacity,
+                              alwaysIncludeSemantics: true,
+                              child: Stack(children: [
+                                Positioned.fill(
+                                  child: TweenAnimationBuilder<double>(
+                                    key: ValueKey((
+                                      focusedTarget != null
+                                          ? selected.identity
+                                          : null,
+                                      focusedRelayId,
+                                      device != null,
+                                    )),
+                                    tween: Tween(begin: .5, end: 0),
+                                    duration: focusedTarget != null ||
+                                            focusedRelayId != null
+                                        ? ExperienceMotion.inspection(context)
+                                        : Duration.zero,
+                                    curve: Curves.easeOutCubic,
+                                    builder: (_, pulse, __) => CustomPaint(
+                                      painter: _FlowPainter(
+                                        ends: ends,
+                                        targets: visible,
+                                        lines: lines,
+                                        visuals: visuals,
+                                        pulse: pulse,
+                                        selectedRelay: focusedRelayId,
+                                        deviceSelected: device != null,
+                                        emphasized: focusedTarget,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (animateReroutes)
+                                  Positioned.fill(
+                                    child: _RerouteMotion(branches: [
+                                      for (final (i, target) in visible.indexed)
+                                        if (target.result.routeSource ==
+                                            RuntimeRouteSource.netpilot)
+                                          lines[i].branch,
+                                    ]),
+                                  ),
+                                for (final (i, end) in ends.indexed)
+                                  Positioned(
+                                      left: (end.dx - labelWidth / 2)
+                                          .clamp(
+                                              6.0,
+                                              math.max(6.0,
+                                                  box.width - labelWidth - 6))
+                                          .toDouble(),
+                                      width: labelWidth,
+                                      top: end.dy -
+                                          (slice[i].indices.length > 1
+                                              ? 40
+                                              : 25),
+                                      height: 22,
+                                      child: Opacity(
+                                        opacity: labelOpacity,
+                                        child: IgnorePointer(
+                                          child: ExcludeSemantics(
+                                            child: Container(
+                                              decoration: i == focusedTarget &&
+                                                      widget.startInOverview
+                                                  ? BoxDecoration(
+                                                      color: Color.alphaBlend(
+                                                        _flowColor(visible[i],
+                                                                visuals[i])
+                                                            .withValues(
+                                                                alpha: .08),
+                                                        NetPilotTheme.graphDeep,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              8),
+                                                    )
+                                                  : null,
+                                              alignment: Alignment.center,
+                                              child: slice[i].indices.length > 1
+                                                  ? Text(
+                                                      groupCaption(visible[i],
+                                                          compact:
+                                                              compactLabels),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme.labelSmall
+                                                          ?.copyWith(
+                                                              color: NetPilotTheme
+                                                                  .graphMuted))
+                                                  : _endpointLabel(
+                                                      visible[i].identity,
+                                                      showPort: repeatHosts[
+                                                              visible[i]
+                                                                  .identity
+                                                                  .value]! >
+                                                          1,
+                                                      style: theme
+                                                          .textTheme.labelSmall
+                                                          ?.copyWith(
+                                                        fontFamily: 'monospace',
+                                                        color:
+                                                            i == focusedTarget
+                                                                ? _flowColor(
+                                                                    visible[i],
+                                                                    visuals[i])
+                                                                : NetPilotTheme
+                                                                    .graphMuted,
+                                                        fontWeight: i ==
+                                                                focusedTarget
                                                             ? FontWeight.w700
                                                             : FontWeight.w500,
-                                                  ),
-                                                ),
+                                                      ),
+                                                    ),
+                                            ),
+                                          ),
+                                        ),
+                                      )),
+                                if (directLabel case final point?)
+                                  Positioned.fromRect(
+                                    rect: Rect.fromCenter(
+                                        center: point, width: 52, height: 23),
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: twoWayDirect
+                                              ? NetPilotTheme.healthySurface
+                                              : NetPilotTheme.graphDeep,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Center(
+                                          child: Text(text('直连', 'Direct'),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color: twoWayDirect
+                                                    ? NetPilotTheme.healthy
+                                                    : NetPilotTheme.brand,
+                                              )),
                                         ),
                                       ),
                                     ),
-                                  )),
-                            if (directLabel case final point?)
-                              Positioned.fromRect(
-                                rect: Rect.fromCenter(
-                                    center: point, width: 52, height: 23),
-                                child: IgnorePointer(
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: twoWayDirect
-                                          ? NetPilotTheme.healthySurface
-                                          : NetPilotTheme.graphDeep,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Center(
-                                      child: Text(text('直连', 'Direct'),
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                            color: twoWayDirect
-                                                ? NetPilotTheme.healthy
-                                                : NetPilotTheme.brand,
-                                          )),
-                                    ),
                                   ),
-                                ),
-                              ),
-                            for (final relay in relays.entries)
-                              Positioned.fromRect(
-                                rect: Rect.fromCenter(
-                                    center: relay.value,
-                                    width: relayWidth,
-                                    height: 48),
-                                child: Tooltip(
-                                  message: text(
-                                      '查看节点 · ${relayNames[relay.key]!}',
-                                      'Inspect node · ${relayNames[relay.key]!}'),
-                                  child: InkResponse(
-                                    key: ValueKey(
-                                        ('access-map-relay', relay.key)),
-                                    onTap: widget.onInspectRelay == null &&
-                                            widget.relayReadout == null
-                                        ? null
-                                        : () => _selectRelay(relay.key),
-                                    containedInkWell: true,
-                                    radius: 24,
-                                    child: Center(
-                                      child: _RelayMarker(
-                                        label: relayNames[relay.key]!,
-                                        connections: widget
-                                            .relayConnectionCounts[relay.key],
-                                        selected: widget.relayReadout == null
+                                for (final relay in relays.entries)
+                                  Positioned.fromRect(
+                                    rect: Rect.fromCenter(
+                                        center: relay.value,
+                                        width: relayWidth,
+                                        height: 48),
+                                    child: Tooltip(
+                                      message: text(
+                                          '查看节点 · ${relayNames[relay.key]!}',
+                                          'Inspect node · ${relayNames[relay.key]!}'),
+                                      child: InkResponse(
+                                        key: ValueKey(
+                                            ('access-map-relay', relay.key)),
+                                        onTap: widget.onInspectRelay == null &&
+                                                widget.relayReadout == null
                                             ? null
-                                            : relay.key == focusedRelayId,
-                                        emphasized: focusedTarget != null &&
-                                            relay.key ==
-                                                visuals[focusedTarget]
-                                                    ?.relay
-                                                    ?.id,
-                                        compact: relayWidth < 96,
+                                            : () => _selectRelay(relay.key),
+                                        containedInkWell: true,
+                                        radius: 24,
+                                        child: Center(
+                                          child: _RelayMarker(
+                                            label: relayNames[relay.key]!,
+                                            connections:
+                                                widget.relayConnectionCounts[
+                                                    relay.key],
+                                            selected: widget.relayReadout ==
+                                                    null
+                                                ? null
+                                                : relay.key == focusedRelayId,
+                                            emphasized: focusedTarget != null &&
+                                                relay.key ==
+                                                    visuals[focusedTarget]
+                                                        ?.relay
+                                                        ?.id,
+                                            compact: relayWidth < 96,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                            for (final i in [
-                              for (var i = 0; i < ends.length; i++)
-                                if (i != emphasized) i,
-                              emphasized,
-                            ])
-                              Positioned.fromRect(
-                                rect: Rect.fromCenter(
-                                    center: ends[i], width: 48, height: 48),
-                                child: Semantics(
-                                  button: true,
-                                  selected: i == focusedTarget,
-                                  label: slice[i].indices.length > 1
-                                      ? text(
-                                          '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}，点按展开',
-                                          '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}, tap to expand')
-                                      : targetDescription(visible[i]),
-                                  child: InkResponse(
-                                    focusNode: i != emphasized
-                                        ? null
-                                        : slice[i].indices.length > 1
-                                            ? _groupFocus
-                                            : _targetFocus,
-                                    key: slice[i].indices.length > 1
-                                        ? ValueKey(
-                                            'access-map-group-${start + i}')
-                                        : ValueKey((
-                                            'access-map-target',
-                                            visible[i].identity
-                                          )),
-                                    onTap: () {
-                                      if (_pinched) return;
-                                      if (slice[i].indices.length > 1) {
-                                        _expand(slice[i], frame);
-                                      } else {
-                                        selectPosition(start + i);
-                                      }
-                                    },
-                                    containedInkWell: true,
-                                    radius: 24,
-                                    hoverColor: NetPilotTheme.brand
-                                        .withValues(alpha: .12),
-                                    focusColor: NetPilotTheme.brand
-                                        .withValues(alpha: .24),
-                                    child: slice[i].indices.length > 1
-                                        ? Center(
-                                            child: _GroupCount(
-                                              count: slice[i].indices.length,
-                                              color: _flowColor(
-                                                  visible[i], visuals[i]),
-                                            ),
-                                          )
-                                        : const SizedBox.expand(),
+                                for (final i in [
+                                  for (var i = 0; i < ends.length; i++)
+                                    if (i != emphasized) i,
+                                  emphasized,
+                                ])
+                                  Positioned.fromRect(
+                                    rect: Rect.fromCenter(
+                                        center: ends[i], width: 48, height: 48),
+                                    child: Semantics(
+                                      button: true,
+                                      selected: i == focusedTarget,
+                                      label: slice[i].indices.length > 1
+                                          ? text(
+                                              '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}，点按展开',
+                                              '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}, tap to expand')
+                                          : targetDescription(visible[i]),
+                                      child: InkResponse(
+                                        focusNode: i != emphasized
+                                            ? null
+                                            : slice[i].indices.length > 1
+                                                ? _groupFocus
+                                                : _targetFocus,
+                                        key: slice[i].indices.length > 1
+                                            ? ValueKey(
+                                                'access-map-group-${start + i}')
+                                            : ValueKey((
+                                                'access-map-target',
+                                                visible[i].identity
+                                              )),
+                                        onTap: () {
+                                          if (_pinched) return;
+                                          if (slice[i].indices.length > 1) {
+                                            _expand(slice[i], frame);
+                                          } else {
+                                            selectPosition(start + i);
+                                          }
+                                        },
+                                        containedInkWell: true,
+                                        radius: 24,
+                                        hoverColor: NetPilotTheme.brand
+                                            .withValues(alpha: .12),
+                                        focusColor: NetPilotTheme.brand
+                                            .withValues(alpha: .24),
+                                        child: slice[i].indices.length > 1
+                                            ? Center(
+                                                child: _GroupCount(
+                                                  count:
+                                                      slice[i].indices.length,
+                                                  color: _flowColor(
+                                                      visible[i], visuals[i]),
+                                                ),
+                                              )
+                                            : const SizedBox.expand(),
+                                      ),
+                                    ),
                                   ),
+                              ]),
+                            )),
+                            Positioned.fromRect(
+                              rect: Rect.fromCenter(
+                                  center: source, width: 110, height: 48),
+                              child: Center(
+                                child: _DeviceMarker(
+                                  label: text('本机', 'This device'),
+                                  selected: widget.deviceReadout == null
+                                      ? null
+                                      : device != null,
+                                  onTap: widget.deviceReadout == null
+                                      ? widget.onBrowseLines
+                                      : () => setState(() {
+                                            _deviceSelected = true;
+                                            _selectedRelay = null;
+                                          }),
                                 ),
                               ),
-                          ]),
-                        )),
-                        Positioned.fromRect(
-                          rect: Rect.fromCenter(
-                              center: source, width: 110, height: 48),
-                          child: Center(
-                            child: _DeviceMarker(
-                              label: text('本机', 'This device'),
-                              selected: widget.deviceReadout == null
-                                  ? null
-                                  : device != null,
-                              onTap: widget.deviceReadout == null
-                                  ? widget.onBrowseLines
-                                  : () => setState(() {
-                                        _deviceSelected = true;
-                                        _selectedRelay = null;
-                                      }),
                             ),
-                          ),
+                          ]),
                         ),
-                      ]),
-                    ),
-                  );
-                });
-          }),
-        ),
-      ),
-    ]);
+                      );
+                    });
+              }),
+            ),
+          ),
+        ]);
     final legend = ColoredBox(
       color:
           widget.startInOverview ? NetPilotTheme.graphBlue : Colors.transparent,
@@ -1501,21 +1576,44 @@ class _AccessPathMapState extends State<AccessPathMap>
               detailPane,
             ],
           );
-          if (!sideBySide) return Column(children: [diagram, readings]);
-          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: diagram),
-            SizedBox(
-              key: const Key('access-map-wide-readings'),
-              width: (constraints.maxWidth * .32).clamp(208.0, 272.0),
+          if (!sideBySide) return Column(children: [diagram(), readings]);
+          final readingsWidth =
+              (constraints.maxWidth * .38).clamp(230.0, 330.0);
+          final minimumHeight = widget.closeButton == null
+              ? 0.0
+              : MediaQuery.textScalerOf(context).scale(1) > 1
+                  ? 310.0
+                  : 288.0;
+          return Stack(children: [
+            PositionedDirectional(
+              top: 0,
+              bottom: 0,
+              start: 0,
+              end: readingsWidth,
+              child: const ColoredBox(color: NetPilotTheme.graphBlue),
+            ),
+            PositionedDirectional(
+              top: 0,
+              bottom: 0,
+              end: 0,
+              width: readingsWidth,
               child: DecoratedBox(
                 decoration: BoxDecoration(
+                  color: NetPilotTheme.fieldSurface,
                   border: BorderDirectional(
                       start:
                           BorderSide(color: theme.colorScheme.outlineVariant)),
                 ),
-                child: readings,
               ),
             ),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: diagram(minimumHeight: minimumHeight)),
+              SizedBox(
+                key: const Key('access-map-wide-readings'),
+                width: readingsWidth,
+                child: readings,
+              ),
+            ]),
           ]);
         }),
       ),
@@ -1562,7 +1660,7 @@ _MapPlot _layoutPlot(Size box, Offset source, List<Offset> ends,
   final relayWidth = relayNames.isEmpty
       ? 0.0
       : (box.width / relayNames.length - 8)
-          .clamp(48.0, relayNames.length == 1 ? 116.0 : 108.0)
+          .clamp(48.0, relayNames.length == 1 ? 132.0 : 108.0)
           .toDouble();
   double relayX(int index, String id) {
     if (box.height < 270 || relayNames.length != 1) {
@@ -1655,7 +1753,7 @@ class _ZoomGhost extends StatelessWidget {
             for (final (index, end) in ends.indexed)
               if (frame.branches[index].indices.length > 1)
                 Positioned.fromRect(
-                  rect: Rect.fromCenter(center: end, width: 34, height: 34),
+                  rect: Rect.fromCenter(center: end, width: 44, height: 28),
                   child: _GroupCount(
                     count: frame.branches[index].indices.length,
                     color:
@@ -1703,15 +1801,25 @@ Path _flowCurve(Offset from, Offset to) {
 }
 
 class _FlowLine {
-  _FlowLine(Offset source, Offset target, Offset? relay,
-      {Offset? bypass, List<Rect> relayStamps = const []})
+  _FlowLine(this.source, this.target, this.relay,
+      {this.bypass, this.relayStamps = const []})
       : trunk = relay == null ? null : _flowCurve(source, relay),
         branch = bypass == null
             ? _flowCurve(relay ?? source, target)
             : _bypassCurve(source, target, bypass, relayStamps);
 
+  final Offset source, target;
+  final Offset? relay, bypass;
+  final List<Rect> relayStamps;
   final Path? trunk;
   final Path branch;
+
+  bool hasSameGeometry(_FlowLine other) =>
+      source == other.source &&
+      target == other.target &&
+      relay == other.relay &&
+      bypass == other.bypass &&
+      (bypass == null || listEquals(relayStamps, other.relayStamps));
 }
 
 /// Leave room to read and tap the relay stamps without visually joining
@@ -1795,33 +1903,48 @@ class _DeviceMarker extends StatelessWidget {
     return Semantics(
       key: const Key('access-map-device'),
       selected: selected,
-      child: Material(
-        color: active ? theme.colorScheme.primary : NetPilotTheme.graphDeep,
-        animateColor: true,
-        animationDuration: ExperienceMotion.transition(context),
-        shape: StadiumBorder(
-            side: BorderSide(
-                color: active
-                    ? theme.colorScheme.primary
-                    : NetPilotTheme.graphBorder)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 48,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.devices_rounded, size: 18, color: foreground),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                          color: foreground, fontWeight: FontWeight.w700)),
-                ),
-              ]),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+          boxShadow: [
+            BoxShadow(
+              color:
+                  (active ? theme.colorScheme.primary : NetPilotTheme.graphInk)
+                      .withValues(alpha: active ? .22 : .07),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Material(
+          color:
+              active ? theme.colorScheme.primary : NetPilotTheme.fieldSurface,
+          animateColor: true,
+          animationDuration: ExperienceMotion.transition(context),
+          shape: StadiumBorder(
+              side: BorderSide(
+                  color: active
+                      ? theme.colorScheme.primary
+                      : NetPilotTheme.graphBorder)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              height: 48,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.devices_rounded, size: 18, color: foreground),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: foreground, fontWeight: FontWeight.w700)),
+                  ),
+                ]),
+              ),
             ),
           ),
         ),
@@ -1832,59 +1955,173 @@ class _DeviceMarker extends StatelessWidget {
 
 class _ConnectionMapSummary extends StatelessWidget {
   const _ConnectionMapSummary({
-    required this.count,
+    required this.problemCount,
+    required this.attentionTone,
+    required this.destinations,
+    required this.totals,
+    required this.unconfirmedDestinations,
     required this.address,
+    required this.grouped,
     required this.result,
     required this.onSelect,
   });
 
-  final int count;
+  final int problemCount, destinations, unconfirmedDestinations;
+  final ExperienceTone attentionTone;
+  final AccessMapTrafficTotals? totals;
   final TargetIdentityView address;
+  final bool grouped;
   final String result;
   final VoidCallback onSelect;
 
   @override
   Widget build(BuildContext context) {
-    if (count == 0) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    String text(String zh, String en) => targetText(context, zh, en);
+    final typography = Theme.of(context).textTheme;
+    final traffic = totals;
+    final unresolved = traffic == null
+        ? 0
+        : traffic.connections - traffic.direct - traffic.viaNode;
+    final metrics = <(String, int)>[
+      (text('目标', 'Destinations'), destinations),
+      if (traffic != null) ...[
+        (text('连接', 'Connections'), traffic.connections),
+        (text('直连', 'Direct'), traffic.direct),
+        (text('经节点', 'Via node'), traffic.viaNode),
+        (text('已换线', 'Rerouted'), traffic.rerouted),
+        if (unresolved > 0) (text('出口待确认', 'Exit unconfirmed'), unresolved),
+      ],
+    ];
     return Padding(
       key: const Key('access-map-overview'),
-      padding: const EdgeInsets.all(12),
-      child: SizedBox(
-        width: double.infinity,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              targetText(
-                  context,
-                  '$count 条线路建议检查',
-                  count == 1
-                      ? '1 connection needs a check'
-                      : '$count connections need a check'),
-              style: theme.textTheme.labelLarge?.copyWith(color: colors.error),
-            ),
-            const SizedBox(height: 8),
-            Text(address.value, style: theme.textTheme.titleLarge),
-            const SizedBox(height: 4),
-            Text(result,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                )),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              key: const Key('access-map-overview-select'),
-              style: TextButton.styleFrom(
-                backgroundColor: colors.primaryContainer,
-                foregroundColor: colors.onPrimaryContainer,
+      padding: const EdgeInsets.all(10),
+      child: ExperienceSection(
+        radius: NetPilotRadii.hero,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ExperienceStatusPill(
+                dot: true,
+                tone:
+                    problemCount == 0 ? ExperienceTone.positive : attentionTone,
+                label: problemCount == 0
+                    ? text('全部连接平稳', 'Connections steady')
+                    : text(
+                        '$problemCount 个目标需关注',
+                        problemCount == 1
+                            ? '1 destination needs attention'
+                            : '$problemCount destinations need attention'),
               ),
-              icon: const Icon(Icons.chevron_right_rounded, size: 18),
-              iconAlignment: IconAlignment.end,
-              label: Text(targetText(context, '查看线路', 'View connection')),
-              onPressed: onSelect,
-            ),
-          ],
+              const SizedBox(height: 8),
+              LayoutBuilder(builder: (context, constraints) {
+                const gap = 6.0;
+                final columns = switch (metrics.length) {
+                  5 || 6 => 3,
+                  4 => 2,
+                  _ => metrics.length,
+                };
+                return Column(
+                  spacing: gap,
+                  children: [
+                    for (var start = 0;
+                        start < metrics.length;
+                        start += columns)
+                      IntrinsicHeight(
+                        child: Row(
+                          spacing: gap,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (label, value)
+                                in metrics.skip(start).take(columns))
+                              Expanded(
+                                  child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: NetPilotTheme.fieldSurface,
+                                  borderRadius: BorderRadius.circular(
+                                      NetPilotRadii.control),
+                                  border:
+                                      Border.all(color: NetPilotTheme.hairline),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 4),
+                                  child: Wrap(
+                                    spacing: 6,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text('$value',
+                                          style: typography.labelMedium
+                                              ?.copyWith(
+                                                  color:
+                                                      NetPilotTheme.engineNavy,
+                                                  fontFamily: 'monospace')),
+                                      Text(label,
+                                          style: typography.labelSmall
+                                              ?.copyWith(
+                                                  color: NetPilotTheme
+                                                      .graphMuted)),
+                                    ],
+                                  ),
+                                ),
+                              )),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              }),
+              if (unconfirmedDestinations > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    text(
+                        '$unconfirmedDestinations 个目标收发待确认',
+                        unconfirmedDestinations == 1
+                            ? 'Traffic unconfirmed for 1 destination'
+                            : 'Traffic unconfirmed for $unconfirmedDestinations destinations'),
+                    style: typography.bodySmall
+                        ?.copyWith(color: NetPilotTheme.graphMuted),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: NetPilotTheme.graphBlue,
+                  borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                ),
+                padding: const EdgeInsets.fromLTRB(8, 7, 8, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(targetEndpoint(address),
+                        style: typography.labelLarge?.copyWith(
+                            color: NetPilotTheme.engineNavy,
+                            fontFamily: 'monospace')),
+                    Text(result,
+                        style: typography.bodySmall
+                            ?.copyWith(color: NetPilotTheme.graphMuted)),
+                    TextButton.icon(
+                      key: const Key('access-map-overview-select'),
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        alignment: AlignmentDirectional.centerStart,
+                      ),
+                      icon: const Icon(Icons.chevron_right_rounded, size: 17),
+                      iconAlignment: IconAlignment.end,
+                      label: Text(grouped
+                          ? text('展开线路组', 'Expand connections')
+                          : text('查看此连接', 'View connection')),
+                      onPressed: onSelect,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1937,30 +2174,45 @@ class _LineVolumes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    Widget metric(IconData icon, String label, String value) => Expanded(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 4),
-              Flexible(child: Text(label, style: theme.textTheme.bodySmall)),
-            ]),
-            const SizedBox(height: 3),
-            Text(value, style: theme.textTheme.titleMedium),
-          ]),
+    Widget metric(IconData icon, Color accent, String label, String value) =>
+        Expanded(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: NetPilotTheme.graphDeep,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                  color: NetPilotTheme.graphBorder.withValues(alpha: .65)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Icon(icon, size: 14, color: accent),
+                      const SizedBox(width: 4),
+                      Flexible(
+                          child: Text(label,
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: NetPilotTheme.graphMuted))),
+                    ]),
+                    const SizedBox(height: 3),
+                    Text(value, style: theme.textTheme.titleMedium),
+                  ]),
+            ),
+          ),
         );
-    return Column(key: const Key('access-map-inline-volumes'), children: [
-      const Divider(),
-      const SizedBox(height: 8),
-      Row(children: [
-        metric(Icons.arrow_upward_rounded, targetText(context, '发送', 'Sent'),
-            readings.sent),
-        const SizedBox(height: 36, child: VerticalDivider(width: 20)),
-        metric(Icons.arrow_downward_rounded,
+    return Padding(
+      key: const Key('access-map-inline-volumes'),
+      padding: const EdgeInsets.only(top: 6, bottom: 6),
+      child: Row(children: [
+        metric(Icons.arrow_upward_rounded, NetPilotTheme.brand,
+            targetText(context, '发送', 'Sent'), readings.sent),
+        const SizedBox(width: 8),
+        metric(Icons.arrow_downward_rounded, NetPilotTheme.healthy,
             targetText(context, '接收', 'Received'), readings.received),
       ]),
-      const SizedBox(height: 5),
-    ]);
+    );
   }
 }
 
@@ -2054,10 +2306,14 @@ Color _pathColor(TargetResultCategory category) => switch (category) {
 const _lowerRateColor = ExperienceColors.caution;
 
 Color _flowColor(AccessPathTarget target, AccessPathRouteVisual? visual) =>
-    visual?.lowerRate == true &&
-            target.result.category != TargetResultCategory.needsAttention
-        ? _lowerRateColor
-        : _pathColor(target.result.category);
+    switch (target.result.category) {
+      TargetResultCategory.needsAttention => NetPilotTheme.problem,
+      _ when visual?.lowerRate == true => _lowerRateColor,
+      TargetResultCategory.checkPassed
+          when target.result.routeSource == RuntimeRouteSource.netpilot =>
+        NetPilotTheme.brand,
+      final category => _pathColor(category),
+    };
 
 class _GroupCount extends StatelessWidget {
   const _GroupCount({required this.count, required this.color});
@@ -2067,19 +2323,30 @@ class _GroupCount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: 34,
-        height: 34,
-        alignment: Alignment.center,
+        constraints: const BoxConstraints(minWidth: 36),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
-          color: NetPilotTheme.graphBlue,
-          shape: BoxShape.circle,
-          border: Border.all(color: color, width: 1.3),
+          color: Color.alphaBlend(color.withValues(alpha: .075), Colors.white),
+          borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+          border: Border.all(color: color.withValues(alpha: .23)),
+          boxShadow: [
+            BoxShadow(
+              color: color.withValues(alpha: .12),
+              blurRadius: 6,
+              offset: const Offset(0, 1),
+            ),
+          ],
         ),
-        child: Text('$count',
-            style: Theme.of(context)
-                .textTheme
-                .labelLarge
-                ?.copyWith(color: color, fontWeight: FontWeight.w800)),
+        child: Text(
+          '$count',
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontFamily: 'monospace'),
+        ),
       );
 }
 
@@ -2118,36 +2385,62 @@ class _RelayMarker extends StatelessWidget {
         child: AnimatedContainer(
           duration: ExperienceMotion.transition(context),
           curve: ExperienceMotion.curve,
-          height: compact ? 38 : 33,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
+          height: compact ? 38 : 34,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 9),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active
                 ? colors.primary
                 : emphasized
                     ? colors.primaryContainer
-                    : NetPilotTheme.graphBlue,
-            borderRadius: BorderRadius.circular(10),
+                    : Colors.white,
+            borderRadius: BorderRadius.circular(NetPilotRadii.pill),
             border: Border.all(
-                color: active
-                    ? colors.primary
-                    : emphasized
-                        ? colors.primary.withValues(alpha: .5)
-                        : NetPilotTheme.graphBorder,
-                width: active ? 1.4 : 1),
+              color: active
+                  ? colors.primary
+                  : emphasized
+                      ? colors.primary.withValues(alpha: .5)
+                      : NetPilotTheme.graphBorder,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: NetPilotTheme.graphInk
+                    .withValues(alpha: active ? .16 : .05),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
           child: compact
               ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   icon,
-                  name,
+                  Flexible(child: name),
                 ])
               : Row(children: [
                   icon,
                   const SizedBox(width: 6),
                   Expanded(child: name),
-                  if (connections case final count?) ...[
-                    const SizedBox(width: 4),
-                    Text('$count', style: style?.copyWith(color: color)),
+                  if (connections != null &&
+                      MediaQuery.textScalerOf(context).scale(1) <= 1.3) ...[
+                    const SizedBox(width: 5),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: active
+                            ? Colors.white.withValues(alpha: .2)
+                            : colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5.5, vertical: 1),
+                        child: Text('$connections',
+                            style: style?.copyWith(
+                                fontFamily: 'monospace',
+                                color: active
+                                    ? colors.onPrimary
+                                    : colors.onPrimaryContainer)),
+                      ),
+                    ),
                   ],
                 ]),
         ));
@@ -2225,7 +2518,7 @@ class _RerouteMotionState extends State<_RerouteMotion>
     super.initState();
     _progress = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 1700))
-      ..repeat();
+      ..forward();
   }
 
   @override
@@ -2257,28 +2550,65 @@ class _RerouteMotionPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final wake = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.2;
     final glow = Paint();
     final rim = Paint();
     final light = Paint();
     for (final (index, branch) in branches.indexed) {
       final phase = (progress.value + .19 * index) % 1;
-      final point = branch
-          .getTangentForOffset(branch.length * (.08 + .84 * phase))
-          ?.position;
+      final headOffset = branch.length * (.08 + .84 * phase);
+      final point = branch.getTangentForOffset(headOffset)?.position;
       if (point == null) continue;
       final alpha = math.min(1.0, math.min(phase, 1 - phase) * 12);
-      canvas.drawCircle(point, 7,
+      final tailStart = math.max(branch.length * .05, headOffset - 22);
+      if (headOffset > tailStart) {
+        canvas.drawPath(
+          branch.extractPath(tailStart, headOffset),
+          wake
+            ..color =
+                NetPilotTheme.brandHighlight.withValues(alpha: .65 * alpha),
+        );
+      }
+      canvas.drawCircle(point, 7.8,
           glow..color = NetPilotTheme.brandDeep.withValues(alpha: .28 * alpha));
-      canvas.drawCircle(point, 4.4,
+      canvas.drawCircle(point, 4.6,
           rim..color = NetPilotTheme.brandDeep.withValues(alpha: alpha));
-      canvas.drawCircle(
-          point, 2.5, light..color = Colors.white.withValues(alpha: alpha));
+      canvas.drawCircle(point, 2.6,
+          light..color = NetPilotTheme.brandHighlight.withValues(alpha: alpha));
     }
   }
 
   @override
   bool shouldRepaint(covariant _RerouteMotionPainter old) =>
       old.progress != progress || old.branches != branches;
+}
+
+class _FlowGridPainter extends CustomPainter {
+  const _FlowGridPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) => _paintDotMatrix(
+        canvas,
+        size,
+        top: 14,
+        color: NetPilotTheme.graphBorder.withValues(alpha: .72),
+      );
+
+  @override
+  bool shouldRepaint(covariant _FlowGridPainter old) => false;
+}
+
+void _paintDotMatrix(Canvas canvas, Size size,
+    {required double top, required Color color}) {
+  final paint = Paint()..color = color;
+  for (double y = top; y < size.height - 8; y += 18) {
+    for (double x = 14; x < size.width - 8; x += 18) {
+      canvas.drawCircle(Offset(x, y), .9, paint);
+    }
+  }
 }
 
 class _FlowPainter extends CustomPainter {
@@ -2319,17 +2649,22 @@ class _FlowPainter extends CustomPainter {
       final focused = selectedRelay == null
           ? i == emphasized && !deviceSelected
           : relay == selectedRelay;
-      final category = targets[i].result.category;
       final color = _flowColor(targets[i], visuals[i]);
+      final accent = switch (color) {
+        NetPilotTheme.problem => NetPilotTheme.problemBright,
+        NetPilotTheme.healthy => NetPilotTheme.healthyBright,
+        _lowerRateColor => NetPilotTheme.cautionBright,
+        _ => color,
+      };
       final line = lines[i];
       final ink = Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
-        ..strokeWidth = focused ? 3 : 1.7
-        ..color = color.withValues(
+        ..strokeWidth = focused ? 2.6 : 1.65
+        ..color = accent.withValues(
             alpha: focused
                 ? 1
-                : (emphasized == null && selectedRelay == null ? .85 : .57));
+                : (emphasized == null && selectedRelay == null ? .86 : .56));
       if (line.trunk case final trunk? when drawnTrunks.add(relay!)) {
         final highlighted = focusedRelays.contains(relay);
         const sharedLinkColor = NetPilotTheme.graphMuted;
@@ -2339,18 +2674,18 @@ class _FlowPainter extends CustomPainter {
             Paint()
               ..style = PaintingStyle.stroke
               ..strokeCap = StrokeCap.round
-              ..strokeWidth = highlighted ? 2.7 : 2.1
+              ..strokeWidth = highlighted ? 2.2 : 1.55
               ..color =
-                  sharedLinkColor.withValues(alpha: highlighted ? .88 : .62),
+                  sharedLinkColor.withValues(alpha: highlighted ? .90 : .62),
             sharedLinkColor,
             focused: highlighted);
       }
-      _paintLink(canvas, line.branch, ink, color,
+      _paintLink(canvas, line.branch, ink, accent,
           focused: focused,
           dashed: targets[i].result.path == null,
           rerouted:
               targets[i].result.routeSource == RuntimeRouteSource.netpilot);
-      _paintDestination(canvas, ends[i], category, color, focused);
+      _paintDestination(canvas, ends[i], color, focused);
     }
   }
 
@@ -2380,48 +2715,640 @@ class _FlowPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
-            ..strokeWidth = ink.strokeWidth + 3.5
-            ..color = NetPilotTheme.brandDeep.withValues(alpha: .78));
+            ..strokeWidth = ink.strokeWidth + 2
+            ..color = NetPilotTheme.brand.withValues(alpha: .21));
     }
     canvas.drawPath(route, ink);
   }
 
-  void _paintDestination(Canvas canvas, Offset end,
-      TargetResultCategory category, Color color, bool focused) {
-    final dot = focused ? 7.0 : 5.0;
-    canvas.drawCircle(end, dot + 4,
-        Paint()..color = color.withValues(alpha: focused ? .26 : .13));
-    final marker = Paint()..color = color;
-    switch (category) {
-      case TargetResultCategory.needsAttention:
-        canvas.drawCircle(end, dot + 1, marker);
-        final mark = Paint()
-          ..color = NetPilotTheme.graphBlue
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = 1.5;
-        canvas.drawLine(
-            end.translate(0, -.54 * dot), end.translate(0, .05 * dot), mark);
-        canvas.drawCircle(end.translate(0, .53 * dot), .9, mark);
-      case TargetResultCategory.checkPassed:
-        canvas.drawCircle(end, dot, marker);
-      case TargetResultCategory.unconfirmed:
-        canvas.drawCircle(
-            end,
-            dot - 1,
-            marker
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2);
+  void _paintDestination(Canvas canvas, Offset end, Color color, bool focused) {
+    final dot = focused ? 4.5 : 3.3;
+    canvas.drawCircle(
+        end, dot + 1.3, Paint()..color = NetPilotTheme.fieldSurface);
+    canvas.drawCircle(end, dot, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlowPainter old) {
+    if (old.pulse != pulse ||
+        old.selectedRelay != selectedRelay ||
+        old.deviceSelected != deviceSelected ||
+        old.emphasized != emphasized ||
+        !listEquals(old.ends, ends)) {
+      return true;
+    }
+    for (var i = 0; i < lines.length; i++) {
+      final result = targets[i].result;
+      final previous = old.targets[i].result;
+      if (!lines[i].hasSameGeometry(old.lines[i]) ||
+          visuals[i]?.relay?.id != old.visuals[i]?.relay?.id ||
+          _flowColor(targets[i], visuals[i]) !=
+              _flowColor(old.targets[i], old.visuals[i]) ||
+          (result.path == null) != (previous.path == null) ||
+          (result.routeSource == RuntimeRouteSource.netpilot) !=
+              (previous.routeSource == RuntimeRouteSource.netpilot)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+typedef AccessCircuitPath = ({
+  String destination,
+  String compactDestination,
+  String relay,
+  String relayDetail,
+  Color color,
+  bool active,
+  bool direct,
+  bool problematic,
+  bool rerouted,
+  VoidCallback? onRelay,
+  VoidCallback onDestination,
+});
+
+typedef AccessCircuitTopology = ({
+  String destination,
+  String? relay,
+  bool rerouted,
+  bool problematic,
+});
+
+/// A compact circuit over the same observed paths as the detailed map.
+class AccessPathCircuit extends StatelessWidget {
+  const AccessPathCircuit({
+    super.key,
+    required this.paths,
+    required this.deviceLabel,
+    required this.deviceDetail,
+    required this.engineLabel,
+    required this.engineDetail,
+    required this.height,
+    this.onDevice,
+    this.motionScope,
+    this.motionTopology,
+  });
+
+  final List<AccessCircuitPath> paths;
+  final String deviceLabel, deviceDetail, engineLabel, engineDetail;
+  final double height;
+  final VoidCallback? onDevice;
+  final Object? motionScope;
+
+  /// The full topology when [paths] is a limited recent selection.
+  final Set<AccessCircuitTopology>? motionTopology;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final relays = <String, AccessCircuitPath>{};
+    for (final path in paths) {
+      final previous = relays[path.relay];
+      if (previous == null ||
+          (path.rerouted && !previous.rerouted) ||
+          (path.active && !previous.active && !previous.rerouted)) {
+        relays[path.relay] = path;
+      }
+    }
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xfff8fafd),
+        border: Border.all(color: const Color(0xffe7ecf4)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final compact = width < 440;
+        final bands = compact
+            ? [0.0, width * .18, width * .37, width * .63, width]
+            : [0.0, width * .18, width * .38, width * .69, width];
+        const columnHeadHeight = 20.0;
+        Rect cell(int column, double y) {
+          final span = bands[column + 1] - bands[column];
+          final inset = compact ? 2.5 : math.max(8.0, span * .12);
+          return Rect.fromCenter(
+            center: Offset(bands[column] + span / 2, y),
+            width: math.min(span - inset * 2, column < 2 ? 110 : 170),
+            height: 48,
+          );
+        }
+
+        double row(int index, int size) =>
+            columnHeadHeight +
+            (constraints.maxHeight - columnHeadHeight) * (index + .5) / size;
+        final relayRects = {
+          for (final (i, relay) in relays.keys.indexed)
+            relay: cell(2, row(i, relays.length)),
+        };
+        final device = cell(0, row(0, 1));
+        final engine = cell(1, row(0, 1));
+        final endpoints = [
+          for (final (i, _) in paths.indexed) cell(3, row(i, paths.length)),
+        ];
+        final active = paths.any((path) => path.active);
+        final links = <_CircuitLink>[
+          (
+            start: device.centerRight,
+            end: engine.centerLeft,
+            color: NetPilotTheme.brand,
+            direct: false,
+            gradient: active,
+            active: active
+          ),
+          for (final path in relays.values)
+            (
+              start: engine.centerRight,
+              end: relayRects[path.relay]!.centerLeft,
+              color: path.color,
+              direct: path.direct,
+              gradient: path.active && !path.direct && !path.problematic,
+              active: path.active
+            ),
+          for (final (i, path) in paths.indexed)
+            (
+              start: relayRects[path.relay]!.centerRight,
+              end: endpoints[i].centerLeft,
+              color: path.color,
+              direct: path.direct,
+              gradient: path.active && !path.direct && !path.problematic,
+              active: path.active
+            ),
+        ];
+        Widget chip(
+          Rect rect,
+          String label, {
+          String? detail,
+          String? tooltip,
+          Color surface = Colors.white,
+          Gradient? surfaceGradient,
+          Color border = const Color(0xffdce3ee),
+          Color ink = const Color(0xff0b1324),
+          Color detailInk = const Color(0xff475569),
+          double borderWidth = 1,
+          List<BoxShadow>? shadows,
+          bool monoLabel = false,
+          bool monoDetail = false,
+          double radius = 8,
+          VoidCallback? onTap,
+        }) =>
+            Positioned.fromRect(
+              rect: rect,
+              child: Tooltip(
+                message:
+                    tooltip ?? (detail == null ? label : '$label · $detail'),
+                child: ExperienceTactile(
+                  enabled: onTap != null,
+                  pressedScale: 0.96,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(radius),
+                      onTap: onTap,
+                      child: Center(
+                        child: AnimatedContainer(
+                          duration: ExperienceMotion.transition(context),
+                          curve: ExperienceMotion.curve,
+                          width: double.infinity,
+                          padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 4 : 8,
+                              vertical: detail == null ? 6 : 5),
+                          constraints: BoxConstraints(
+                              minHeight: detail == null ? 29 : 37),
+                          decoration: BoxDecoration(
+                            color: surfaceGradient == null ? surface : null,
+                            gradient: surfaceGradient,
+                            borderRadius: BorderRadius.circular(radius),
+                            border:
+                                Border.all(color: border, width: borderWidth),
+                            boxShadow: shadows ??
+                                [
+                                  BoxShadow(
+                                    color: NetPilotTheme.ink
+                                        .withValues(alpha: .04),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontFamily: monoLabel ? 'monospace' : null,
+                                  fontSize: monoLabel
+                                      ? (compact ? 9.5 : 10.5)
+                                      : (detail == null && compact
+                                          ? 10.5
+                                          : 11.5),
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w700,
+                                  color: ink,
+                                ),
+                              ),
+                              if (detail != null) ...[
+                                const SizedBox(height: 3),
+                                Text(detail,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                        fontFamily:
+                                            monoDetail ? 'monospace' : null,
+                                        fontSize: 9.8,
+                                        height: 1,
+                                        fontWeight: FontWeight.w600,
+                                        color: detailInk)),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+        final columns = [
+          targetText(context, '本机', 'Device'),
+          targetText(context, '引擎', 'Engine'),
+          targetText(context, '出口', 'Outbound'),
+          targetText(context, '目标', 'Target'),
+        ];
+        final motion = ExperienceMotion.inspection(context);
+        return Stack(children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _CircuitPainter(bands, links),
+                  isComplex: true,
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: _CircuitMotionLayer(
+              key: _CircuitMotionKey(
+                motionScope,
+                motionTopology ??
+                    {
+                      for (final path in paths)
+                        (
+                          destination: path.destination,
+                          relay: path.relay,
+                          rerouted: path.rerouted,
+                          problematic: path.problematic,
+                        ),
+                    },
+              ),
+              links: links,
+              animate: motion != Duration.zero,
+            ),
+          ),
+          for (final (index, title) in columns.indexed)
+            Positioned(
+              top: 5,
+              left: bands[index],
+              width: bands[index + 1] - bands[index],
+              child: Text(title,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.3,
+                      color: NetPilotTheme.graphMuted)),
+            ),
+          chip(device, deviceLabel,
+              detail: deviceDetail,
+              border: const Color(0xffcbd5e1),
+              borderWidth: 1.3,
+              detailInk: NetPilotTheme.brand,
+              radius: 9,
+              onTap: onDevice),
+          chip(engine, engineLabel,
+              detail: engineDetail,
+              surface: NetPilotTheme.engineNavy,
+              surfaceGradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xff0d254c), Color(0xff133875)],
+              ),
+              border: const Color(0xff38bdf8).withValues(alpha: .42),
+              borderWidth: 1.2,
+              shadows: [
+                BoxShadow(
+                  color: NetPilotTheme.engineNavy.withValues(alpha: .26),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+              ink: Colors.white,
+              detailInk: const Color(0xff7dd3fc),
+              radius: 9),
+          for (final path in relays.values)
+            chip(relayRects[path.relay]!, path.relay,
+                detail: path.relayDetail,
+                surface: path.problematic
+                    ? NetPilotTheme.problemSurface
+                    : path.direct
+                        ? NetPilotTheme.healthySurface
+                        : const Color(0xffeff6ff),
+                border: path.problematic
+                    ? NetPilotTheme.problemBorder
+                    : path.direct
+                        ? NetPilotTheme.healthyBorder
+                        : path.active
+                            ? NetPilotTheme.brand
+                            : const Color(0xff93c5fd),
+                ink: path.problematic
+                    ? NetPilotTheme.problem
+                    : path.direct
+                        ? NetPilotTheme.healthy
+                        : NetPilotTheme.ink,
+                detailInk: path.problematic
+                    ? NetPilotTheme.problem
+                    : path.active
+                        ? NetPilotTheme.healthy
+                        : NetPilotTheme.graphMuted,
+                borderWidth: path.active && !path.direct && !path.problematic
+                    ? 1.5
+                    : 1.2,
+                shadows: path.active && !path.direct && !path.problematic
+                    ? [
+                        BoxShadow(
+                          color: NetPilotTheme.brand.withValues(alpha: .14),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
+                radius: 8,
+                onTap: path.onRelay),
+          for (final (i, path) in paths.indexed)
+            chip(endpoints[i],
+                compact ? path.compactDestination : path.destination,
+                surface: path.problematic
+                    ? NetPilotTheme.problemSurface
+                    : Colors.white,
+                border: path.problematic
+                    ? NetPilotTheme.problemBorder
+                    : const Color(0xffdce3ee),
+                ink: path.problematic
+                    ? NetPilotTheme.problem
+                    : path.direct
+                        ? NetPilotTheme.healthy
+                        : NetPilotTheme.ink,
+                monoLabel: true,
+                radius: 6,
+                tooltip: path.destination,
+                onTap: path.onDestination),
+        ]);
+      }),
+    );
+  }
+}
+
+typedef _CircuitLink = ({
+  Offset start,
+  Offset end,
+  Color color,
+  bool direct,
+  bool gradient,
+  bool active,
+});
+
+class _CircuitPainter extends CustomPainter {
+  const _CircuitPainter(this.bands, this.links);
+
+  final List<double> bands;
+  final List<_CircuitLink> links;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _paintDotMatrix(canvas, size,
+        top: 26, color: const Color(0xffdce3ee).withValues(alpha: .72));
+    final guide = Paint()
+      ..color = const Color(0xffe7edf5)
+      ..strokeWidth = 1;
+    for (final x in bands.skip(1).take(3)) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), guide);
+    }
+    final portRing = Paint()..color = Colors.white;
+    for (final link in links) {
+      final start = link.start;
+      final end = link.end;
+      final path = _circuitLinkPath(start, end);
+      if (link.gradient) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = NetPilotTheme.brand.withValues(alpha: .10)
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 6,
+        );
+      }
+      final ink = Paint()
+        ..color = link.color
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = link.gradient ? 2.3 : 1.85;
+      if (link.gradient) {
+        ink.shader = const LinearGradient(
+          colors: [NetPilotTheme.brand, NetPilotTheme.cyan],
+        ).createShader(
+            Rect.fromLTWH(start.dx, 0, end.dx - start.dx, size.height));
+      }
+      if (link.direct) {
+        for (final metric in path.computeMetrics()) {
+          for (double offset = 0; offset < metric.length; offset += 7) {
+            canvas.drawPath(
+                metric.extractPath(offset, math.min(offset + 4, metric.length)),
+                ink);
+          }
+        }
+      } else {
+        canvas.drawPath(path, ink);
+      }
+      // Precision PCB terminal junction ports at start and end of each wire.
+      final portFill = Paint()
+        ..color = link.gradient ? NetPilotTheme.cyan : link.color;
+      final startFill = Paint()
+        ..color = link.gradient ? NetPilotTheme.brand : link.color;
+      canvas.drawCircle(start, 3.2, portRing);
+      canvas.drawCircle(start, 2.0, startFill);
+      canvas.drawCircle(end, 3.2, portRing);
+      canvas.drawCircle(end, 2.0, portFill);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _FlowPainter old) =>
-      old.ends != ends ||
-      old.targets != targets ||
-      old.lines != lines ||
-      old.visuals != visuals ||
-      old.pulse != pulse ||
-      old.selectedRelay != selectedRelay ||
-      old.deviceSelected != deviceSelected ||
-      old.emphasized != emphasized;
+  bool shouldRepaint(covariant _CircuitPainter old) {
+    if (!listEquals(bands, old.bands) || links.length != old.links.length) {
+      return true;
+    }
+    for (final (index, link) in links.indexed) {
+      final previous = old.links[index];
+      if (link.start != previous.start ||
+          link.end != previous.end ||
+          link.color != previous.color ||
+          link.direct != previous.direct ||
+          link.gradient != previous.gradient) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+Path _circuitLinkPath(Offset start, Offset end) {
+  final bend = (end.dx - start.dx) * .55;
+  return Path()
+    ..moveTo(start.dx, start.dy)
+    ..cubicTo(start.dx + bend, start.dy, end.dx - bend, end.dy, end.dx, end.dy);
+}
+
+class _CircuitMotionKey extends LocalKey {
+  const _CircuitMotionKey(this.scope, this.topology);
+
+  final Object? scope;
+  final Set<AccessCircuitTopology> topology;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CircuitMotionKey &&
+      scope == other.scope &&
+      setEquals(topology, other.topology);
+
+  @override
+  int get hashCode => Object.hash(scope, Object.hashAllUnordered(topology));
+}
+
+class _CircuitMotionLayer extends StatefulWidget {
+  const _CircuitMotionLayer({
+    required super.key,
+    required this.links,
+    required this.animate,
+  });
+
+  final List<_CircuitLink> links;
+  final bool animate;
+
+  @override
+  State<_CircuitMotionLayer> createState() => _CircuitMotionLayerState();
+}
+
+class _CircuitMotionLayerState extends State<_CircuitMotionLayer>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  Animation<double>? _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate && widget.links.any((link) => link.active)) {
+      final controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1350),
+      );
+      _controller = controller;
+      _progress = controller.drive(CurveTween(curve: Curves.easeInOutCubic));
+      controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_CircuitMotionLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.animate && oldWidget.animate) _controller?.value = 1;
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animate ||
+        _controller?.isAnimating != true ||
+        !widget.links.any((link) => link.active)) {
+      return const SizedBox.expand();
+    }
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _CircuitCometPainter(widget.links, _progress!),
+          willChange: true,
+        ),
+      ),
+    );
+  }
+}
+
+typedef _CircuitComet = ({Offset start, Offset end, Color color, int stagger});
+
+class _CircuitCometPainter extends CustomPainter {
+  _CircuitCometPainter(List<_CircuitLink> links, this.progress)
+      : comets = [
+          for (final (index, link) in links.indexed)
+            if (link.active)
+              (
+                start: link.start,
+                end: link.end,
+                color: link.gradient ? const Color(0xff38bdf8) : link.color,
+                stagger: index % 3,
+              ),
+        ],
+        super(repaint: progress);
+
+  final Animation<double> progress;
+  final List<_CircuitComet> comets;
+  late final _trails = [
+    for (final comet in comets)
+      for (final metric
+          in _circuitLinkPath(comet.start, comet.end).computeMetrics())
+        (comet, metric),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final value = progress.value;
+    if (value >= 1) return;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.2;
+    final glow = Paint();
+    for (final (comet, metric) in _trails) {
+      for (final wave in const [0.0, 0.42]) {
+        final phase = value * 1.45 - wave - comet.stagger * .06;
+        if (phase <= .02 || phase >= .98) continue;
+        final head = metric.length * phase;
+        final tail = math.max(0.0, head - 24);
+        final alpha = math.min(1.0, math.min(phase, 1 - phase) * 5.0);
+        canvas.drawPath(metric.extractPath(tail, head),
+            arc..color = comet.color.withValues(alpha: .72 * alpha));
+        if (metric.getTangentForOffset(head)?.position case final point?) {
+          canvas.drawCircle(point, 5,
+              glow..color = comet.color.withValues(alpha: .28 * alpha));
+          canvas.drawCircle(
+              point, 2.5, glow..color = Colors.white.withValues(alpha: alpha));
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CircuitCometPainter old) =>
+      progress != old.progress || !listEquals(comets, old.comets);
 }

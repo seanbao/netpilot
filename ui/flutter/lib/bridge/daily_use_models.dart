@@ -58,6 +58,14 @@ class ProfileSubscriptionCheckSettingsView {
   final bool enabled;
   final int lastCheckedUnixMs;
   final SubscriptionCheckStatusView status;
+
+  bool get hasAvailableUpdate =>
+      enabled &&
+      lastCheckedUnixMs > 0 &&
+      status == SubscriptionCheckStatusView.updateAvailable;
+
+  ({String profileId, String urlSha256, String sourceId}) get source =>
+      (profileId: profileId, urlSha256: urlSha256, sourceId: sourceId);
 }
 
 /// Optional Android Host settings. A null read means the Host lacks this operation.

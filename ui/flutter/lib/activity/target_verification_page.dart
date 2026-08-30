@@ -139,7 +139,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
   final _routeEvidenceController = ExpansibleController();
   final _routeEvidenceKey = GlobalKey();
   String? _focusedRoute;
-  static const _settingsAnimation = Duration(milliseconds: 200);
+  Duration get _settingsAnimation => ExperienceMotion.transition(context);
   TargetVerificationCommandView? _command;
   TargetVerificationReceiptView? _receipt;
   TemporaryTargetPreviewView? _scopedChoices;
@@ -254,15 +254,13 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     // Capture the displayed record. A replacement must not be acknowledged by
     // a click on the old result, even if it arrives before the next frame.
     final reviewed = widget.targetOperations.snapshot!;
-    return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-        child: SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-                key: const Key('verification-finish'),
-                onPressed: _canFinish ? () => _finish(reviewed) : null,
-                icon: const Icon(Icons.check, size: 18),
-                label: Text(text('完成并返回', 'Done and return')))));
+    return FilledButton.icon(
+      key: const Key('verification-finish'),
+      onPressed: _canFinish ? () => _finish(reviewed) : null,
+      icon: const Icon(Icons.check, size: 18),
+      label:
+          Text(text('完成并返回', 'Done and return'), textAlign: TextAlign.center),
+    );
   }
 
   void _reviewAgain() {
@@ -510,13 +508,14 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           () => _error = text('请检查标记的设置。', 'Review the highlighted fields.'));
       if (expand) {
         // Measure the invalid field after the expansion has its final height.
+        final duration = _settingsAnimation;
         await WidgetsBinding.instance.endOfFrame;
-        await Future<void>.delayed(_settingsAnimation);
+        if (duration != Duration.zero) await Future<void>.delayed(duration);
       }
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || _command != null || !invalid.first.mounted) return;
       await Scrollable.ensureVisible(invalid.first.context,
-          alignment: 0.15, duration: const Duration(milliseconds: 200));
+          alignment: 0.15, duration: ExperienceMotion.transition(context));
       return;
     }
     final address = TargetAddressInput.parse(_host.text);
@@ -757,6 +756,22 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     final inlineStart = input &&
         keyboard > 0 &&
         MediaQuery.sizeOf(context).height - keyboard < 320;
+    final Widget? action = switch (input) {
+      true when !inlineStart => _startAction(),
+      false when _canFinish => _finishAction(),
+      false when _receipt?.terminal != true && !_notSent => OutlinedButton.icon(
+          key: const Key('verification-cancel'),
+          onPressed: _cancelling ? null : _cancel,
+          icon: const Icon(Icons.close, size: 18),
+          label: Text(
+            _cancelling
+                ? text('请求取消…', 'Requesting cancellation…')
+                : text('取消本次检查', 'Cancel this check'),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      _ => null,
+    };
     return Scaffold(
         appBar: AppBar(
           title: Text(_command == null
@@ -773,50 +788,17 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                   icon: const Icon(Icons.refresh)),
           ],
         ),
-        bottomNavigationBar: Padding(
-          padding: EdgeInsets.only(bottom: keyboard),
-          child: SafeArea(
-            top: false,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (input && !inlineStart)
-                Material(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  child: Align(
-                    alignment: Alignment.center,
-                    heightFactor: 1,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                          child: _startAction()),
-                    ),
-                  ),
-                ),
-              if (_canFinish) _finishAction(),
-              if (_command != null && _receipt?.terminal != true && !_notSent)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton.icon(
-                      key: const Key('verification-cancel'),
-                      onPressed: _cancelling ? null : _cancel,
-                      icon: const Icon(Icons.close, size: 18),
-                      label: Text(_cancelling
-                          ? text('请求取消…', 'Requesting cancellation…')
-                          : text('取消本次检查', 'Cancel this check')),
-                    ),
-                  ),
-                ),
-              widget.connectionControlsBuilder(context,
-                  localOperationInProgress: _busy, compact: true),
-            ]),
-          ),
+        bottomNavigationBar: ConnectionActionDock(
+          keyboardInset: keyboard,
+          action: action,
+          controls: widget.connectionControlsBuilder(context,
+              localOperationInProgress: _busy, compact: true),
         ),
         body: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
+                constraints: const BoxConstraints(
+                    maxWidth: ConnectionActionDock.maxWidth),
                 child: KeyedSubtree(
                     // A new step starts at its heading. Receipt updates stay in
                     // the same result step and preserve the reader's position.
@@ -836,24 +818,6 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                     coordinator: widget.targetOperations,
                                     connectionControlsBuilder:
                                         widget.connectionControlsBuilder),
-                              if (_command != null) ...[
-                                Text(targetEndpoint(_command!.target),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineSmall),
-                                if (_command!
-                                    .facts.fixedDestinationIp.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                      text(
-                                          '固定地址：${_command!.facts.fixedDestinationIp}',
-                                          'Fixed address: ${_command!.facts.fixedDestinationIp}'),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall),
-                                ],
-                                const SizedBox(height: 8),
-                              ],
                               if (_command == null) _input() else _result(),
                               if (inlineStart) ...[
                                 const SizedBox(height: 12),
@@ -872,8 +836,10 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                   _command == null &&
                                   !widget.isCurrentOwner()) ...[
                                 const SizedBox(height: 12),
-                                Text(text('配置或连接已变化，请返回后重新打开。',
-                                    'The configuration or connection changed. Go back and reopen this page.'))
+                                ExperienceInfoStrip(
+                                  child: Text(text('配置或连接已变化，请返回后重新打开。',
+                                      'The configuration or connection changed. Go back and reopen this page.')),
+                                ),
                               ],
                               const SizedBox(height: 16),
                             ]))))));
@@ -911,6 +877,50 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     return '$port · $kind${fixed.isEmpty ? '' : '\n${text('固定地址', 'Fixed address')}: $fixed'}';
   }
 
+  void _useProbePreset(String host) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _host.value = TextEditingValue(
+          text: host, selection: TextSelection.collapsed(offset: host.length));
+      _port.text = '443';
+    });
+  }
+
+  Widget _endpointBadge(String endpoint, {Key? textKey}) {
+    final type = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: NetPilotTheme.graphBlue,
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+        border: Border.all(color: NetPilotTheme.hairline),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.terminal_rounded,
+                size: 19, color: NetPilotTheme.brand),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: '${text('检查目标', 'Endpoint')}: '),
+                  TextSpan(
+                      text: endpoint,
+                      style: const TextStyle(fontFamily: 'monospace')),
+                ]),
+                key: textKey,
+                style:
+                    type.labelLarge?.copyWith(color: NetPilotTheme.engineNavy),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _input() {
     final address = TargetAddressInput.parse(_host.text);
     final addressPort = address?.port;
@@ -927,6 +937,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ExperienceSection(
+            radius: NetPilotRadii.hero,
             child: Column(children: [
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -942,8 +953,15 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                         enableSuggestions: false,
                         keyboardType: TextInputType.url,
                         textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontFamily: 'monospace'),
                         decoration: InputDecoration(
+                            prefixIcon:
+                                const Icon(Icons.language_rounded, size: 19),
                             labelText: text('目标地址', 'Target address'),
+                            hintStyle: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(color: NetPilotTheme.graphMuted),
                             hintText: text(
                                 '域名、IP 或网址', 'Domain, IP address, or URL')),
                         onChanged: (_) => setState(() {}),
@@ -954,28 +972,46 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                             ? text('请输入有效的域名、IP 或 HTTP(S) 网址。',
                                 'Enter a valid domain, IP address, or HTTP(S) URL.')
                             : null),
-                    if (endpoint != null) ...[
-                      const SizedBox(height: 12),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .surfaceContainerLow,
-                            borderRadius:
-                                BorderRadius.circular(NetPilotRadii.control)),
-                        child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                            child: Text(
-                                '${text('检查目标', 'Endpoint')}: $endpoint',
-                                key: const Key('verification-entered-endpoint'),
-                                style: Theme.of(context).textTheme.labelLarge)),
+                    if (_editable && !_unsupportedRecent && !_scopedEntry) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 0,
+                        children: [
+                          for (final (name, host) in const [
+                            ('Cloudflare', 'www.cloudflare.com'),
+                            ('GitHub', 'github.com'),
+                            ('Baidu', 'www.baidu.com'),
+                          ])
+                            ActionChip(
+                              label: Text.rich(TextSpan(children: [
+                                TextSpan(text: '$name · '),
+                                const TextSpan(
+                                    text: '443',
+                                    style: TextStyle(fontFamily: 'monospace')),
+                              ])),
+                              backgroundColor:
+                                  address?.host == host && effectivePort == 443
+                                      ? NetPilotTheme.graphBlue
+                                      : NetPilotTheme.fieldSurface,
+                              onPressed: () => _useProbePreset(host),
+                            ),
+                        ],
                       ),
+                    ],
+                    if (endpoint != null) ...[
+                      const SizedBox(height: 8),
+                      _endpointBadge(endpoint,
+                          textKey: const Key('verification-entered-endpoint')),
                     ],
                     if (_unsupportedRecent)
                       Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: Text(text('这是一条 UDP 记录，目前不能用此 TLS/TCP 检查代替验证。',
-                              'This is a UDP record. A TLS/TCP check cannot verify this recorded flow.'))),
+                          child: ExperienceInfoStrip(
+                            child: Text(text(
+                                '这是一条 UDP 记录，目前不能用此 TLS/TCP 检查代替验证。',
+                                'This is a UDP record. A TLS/TCP check cannot verify this recorded flow.')),
+                          )),
                   ],
                 ),
               ),
@@ -983,10 +1019,15 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
                   key: const Key('verification-current-path'),
-                  leading: const Icon(Icons.alt_route_rounded),
+                  leading: const ExperienceIconTile(
+                    Icons.alt_route_rounded,
+                    tone: ExperienceTone.action,
+                    size: 36,
+                  ),
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  title: Text(text('按当前规则检查', 'Use current routing rules')),
+                  title: Text(text('按当前规则检查', 'Use current routing rules'),
+                      style: Theme.of(context).textTheme.titleSmall),
                   subtitle: Text(text('检查 TLS 连接与证书 · 最多 15 秒',
                       'Check TLS and the certificate · Up to 15 seconds')),
                 ),
@@ -997,18 +1038,21 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             const SizedBox(height: 12),
             _pathPicker(),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           ExperienceSection(
+            radius: NetPilotRadii.hero,
             child: ExpansionTile(
               key: const Key('verification-settings'),
               controller: _settingsController,
-              expansionAnimationStyle: const AnimationStyle(
+              expansionAnimationStyle: AnimationStyle(
                   duration: _settingsAnimation,
                   reverseDuration: _settingsAnimation),
               maintainState: true,
-              title: Text(text('检查选项', 'Check options')),
+              leading: const ExperienceIconTile(Icons.tune_rounded, size: 32),
+              title: Text(text('检查选项', 'Check options'),
+                  style: Theme.of(context).textTheme.titleSmall),
               subtitle: Text(_settingsSummary(addressPort)),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               children: [
                 if (addressPort == null) ...[
                   TextFormField(
@@ -1056,11 +1100,20 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                 if (!_scopedEntry)
                   Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(text(
-                          '填写后，所选线路都访问这个 IP，并继续校验原域名的证书。留空则保留线路原有的解析方式。地址需为公网真实地址，不能填写虚拟地址。',
-                          'All selected paths will dial this IP while verifying the original domain certificate. Leave empty to retain configured resolution. Use a real public address, not a synthetic address.'))),
-                Text(text('使用系统信任证书，不携带 Cookie、登录凭据或原业务请求。',
-                    'Uses system certificate trust without cookies, credentials, or the original application request.')),
+                      child: Text(
+                          text(
+                              '填写后，所选线路都访问这个 IP，并继续校验原域名的证书。留空则保留线路原有的解析方式。地址需为公网真实地址，不能填写虚拟地址。',
+                              'All selected paths will dial this IP while verifying the original domain certificate. Leave empty to retain configured resolution. Use a real public address, not a synthetic address.'),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ))),
+                ExperienceInfoStrip(
+                  child: Text(text('使用系统信任证书，不携带 Cookie、登录凭据或原业务请求。',
+                      'Uses system certificate trust without cookies, credentials, or the original application request.')),
+                ),
                 SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(text(
@@ -1167,15 +1220,18 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
               icon: const Icon(Icons.compare_arrows),
               label: Text(text(
                   '对比原路径与获准备选', 'Compare original and permitted alternative'))),
-          Text(text('根据所选访问记录及其当前授权选择可比较的路径。',
-              'Uses the selected access record and its current authorization.')),
+          const SizedBox(height: 6),
+          ExperienceInfoStrip(
+            child: Text(text('根据所选访问记录及其当前授权选择可比较的路径。',
+                'Uses the selected access record and its current authorization.')),
+          ),
         ],
       ]);
 
   List<Widget> _contextMessages() => [
         ExperienceMessage(
             key: const Key('verification-context-reason'),
-            icon: Icons.info_outline,
+            icon: Icons.info_outline_rounded,
             title: text('当前暂不能验证', 'Verification is unavailable'),
             body: _reason(_contextReason!)),
         if (_command == null &&
@@ -1199,6 +1255,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         <pb.RuntimeTemporaryTargetScopedCandidate>[];
     return ExperienceSection(
         key: const Key('verification-scoped-path-picker'),
+        radius: NetPilotRadii.hero,
         child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -1257,8 +1314,10 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                       Text(text('当前授权没有其他可对比路径。',
                           'The current authorization has no alternative to compare.')),
                   ],
-                  Text(text('读取候选不会发出探测，也不会产生可应用的修复。',
-                      'Reading choices sends no probe and creates no applicable repair.')),
+                  ExperienceInfoStrip(
+                    child: Text(text('读取候选不会发出探测，也不会产生可应用的修复。',
+                        'Reading choices sends no probe and creates no applicable repair.')),
+                  ),
                   TextButton.icon(
                       key: const Key('verification-reload-scoped'),
                       onPressed: _editable && widget.isCurrentOwner()
@@ -1273,6 +1332,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     final receipt = _receipt;
     final status = receipt?.disposition;
     final colors = Theme.of(context).colorScheme;
+    final typography = Theme.of(context).textTheme;
     final title = _notSent
         ? text('检查尚未发出', 'Check was not sent')
         : switch (status) {
@@ -1308,6 +1368,21 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     final alternativeConclusion = alternative == null || original == null
         ? null
         : VerificationPathConclusion.from(alternative);
+    final resultTone = switch (status) {
+      'rejected' => ExperienceTone.error,
+      'cancelled' => ExperienceTone.caution,
+      'running' => ExperienceTone.action,
+      'completed'
+          when results
+              .any((row) => VerificationPathConclusion.from(row).failed) =>
+        ExperienceTone.caution,
+      'completed'
+          when results.isNotEmpty &&
+              results.every(
+                  (row) => VerificationPathConclusion.from(row).verified) =>
+        ExperienceTone.positive,
+      _ => ExperienceTone.neutral,
+    };
     final recoveryAvailable = status == 'completed' &&
         current &&
         originalConclusion?.failed == true &&
@@ -1362,33 +1437,49 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             results.first
         : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (nextTitle != null) ...[
-        Text(title,
-            style: Theme.of(context)
-                .textTheme
-                .labelMedium
-                ?.copyWith(color: colors.onSurfaceVariant)),
-        const SizedBox(height: 8),
-      ],
-      ExperienceMessage(
+      ExperienceSection(
         key: const Key('verification-next-step'),
-        title: nextTitle ?? title,
-        icon: nextTitle == null
-            ? (status == 'completed'
-                ? Icons.fact_check_outlined
-                : Icons.pending_outlined)
-            : recoveryAvailable
-                ? Icons.alt_route_rounded
-                : retryInApp
-                    ? Icons.open_in_new_rounded
-                    : Icons.error_outline,
-        tone: nextTitle == null
-            ? ExperienceTone.neutral
-            : recoveryAvailable || retryInApp
-                ? ExperienceTone.action
-                : ExperienceTone.caution,
-        body: nextBody,
-        action: nextAction,
+        radius: NetPilotRadii.hero,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ExperienceStatusPill(
+                  label: title, tone: resultTone, dot: true, maxLines: 2),
+              const SizedBox(height: 8),
+              _endpointBadge(targetEndpoint(_command!.target)),
+              if (_command!.facts.fixedDestinationIp.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: text('固定地址：', 'Fixed address: ')),
+                        TextSpan(
+                            text: _command!.facts.fixedDestinationIp,
+                            style: const TextStyle(fontFamily: 'monospace')),
+                      ]),
+                      style: typography.bodySmall),
+                ),
+              if (nextTitle != null) ...[
+                const SizedBox(height: 10),
+                Text(nextTitle, style: typography.titleMedium),
+              ],
+              if (nextBody != null) ...[
+                const SizedBox(height: 5),
+                Text(nextBody,
+                    style: typography.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant)),
+              ],
+              if (nextAction != null) ...[
+                const SizedBox(height: 6),
+                Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: nextAction),
+              ],
+            ],
+          ),
+        ),
       ),
       if (_error != null) ...[
         const SizedBox(height: 12),
@@ -1417,19 +1508,20 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       if (!widget.isCurrentOwner() || widget.historicalOnly)
         Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(text('这里是原请求记录，尚未用当前连接重新验证。',
-                'These are the original request records; they have not been reverified on the current connection.'))),
+            child: ExperienceInfoStrip(
+              child: Text(text('这里是原请求记录，尚未用当前连接重新验证。',
+                  'These are the original request records; they have not been reverified on the current connection.')),
+            )),
       const SizedBox(height: 16),
       if (focused != null) ...[
         Semantics(
             header: true,
             child: Text(text('线路对照', 'Compare paths'),
                 style: Theme.of(context).textTheme.titleMedium)),
-        const SizedBox(height: 4),
-        Text(
-          text('点线路查看检查结果。实线表示有实际线路记录，虚线表示缺少该记录。',
-              'Tap a path for check details. Solid lines have a route record. Dashed lines are missing that record.'),
-          style: Theme.of(context).textTheme.bodySmall,
+        const SizedBox(height: 6),
+        ExperienceInfoStrip(
+          child: Text(text('点线路查看检查结果。实线表示有实际线路记录，虚线表示缺少该记录。',
+              'Tap a path for check details. Solid lines have a route record. Dashed lines are missing that record.')),
         ),
         const SizedBox(height: 8),
         SpatialDeck(
@@ -1443,19 +1535,23 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           ],
         ),
         ExperienceSection(
+            radius: NetPilotRadii.hero,
             child: ExpansionTile(
-          key: _routeEvidenceKey,
-          controller: _routeEvidenceController,
-          leading:
-              const ExperienceIconTile(Icons.receipt_long_outlined, size: 32),
-          title: Text(text('所选线路的依据', 'Evidence for the selected path')),
-          subtitle: Text(_routeName(focused)),
-          children: [_pathResult(focused, showRoute: false)],
-        )),
+              key: _routeEvidenceKey,
+              controller: _routeEvidenceController,
+              expansionAnimationStyle:
+                  AnimationStyle(duration: _settingsAnimation),
+              leading: const ExperienceIconTile(Icons.receipt_long_outlined,
+                  size: 32),
+              title: Text(text('所选线路的依据', 'Evidence for the selected path')),
+              subtitle: Text(_routeName(focused)),
+              children: [_pathResult(focused, showRoute: false)],
+            )),
         const SizedBox(height: 16),
       ] else if (results.isNotEmpty) ...[
         ExperienceSection(
             key: const Key('verification-path-results'),
+            radius: NetPilotRadii.hero,
             child: Column(children: [
               for (var index = 0; index < results.length; index++) ...[
                 if (index > 0)
@@ -1473,36 +1569,54 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         const SizedBox(height: 12),
       ],
       ExperienceSection(
+          radius: NetPilotRadii.hero,
           child: ExpansionTile(
               key: const Key('verification-check-details'),
+              expansionAnimationStyle:
+                  AnimationStyle(duration: _settingsAnimation),
+              leading: const ExperienceIconTile(Icons.info_outline_rounded),
               title: Text(text('检查说明', 'About this check')),
               childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-            Text(text('返回或刷新只读取这次检查，不会重新发送。完成并返回仅结束这条检查记录，不会改变连接和选路。',
-                'Back and refresh only read this check; they never run it again. Done and return closes this check record without changing the connection or routes.')),
-            const SizedBox(height: 12),
-            Text(_command!.isScoped
-                ? text(
-                    '固定观察地址：${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : '待原生回执确认'}；证书身份：${_command!.target.value}',
-                    'Observed destination: ${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : 'awaiting native receipt'}; certificate identity: ${_command!.target.value}')
-                : _command!.facts.fixedDestinationIp.isEmpty
-                    ? text('解析方式：按各线路配置，目标地址可能不同。',
-                        'Resolution: configured per path; destination addresses may differ.')
-                    : text(
-                        '固定目标：${_command!.facts.fixedDestinationIp}；证书身份：${_command!.target.value}',
-                        'Fixed destination: ${_command!.facts.fixedDestinationIp}; certificate identity: ${_command!.target.value}')),
-            const SizedBox(height: 12),
-            Text(text('检查只说明本次连接、证书或指定内容的结果，不能代替应用任务的完成情况。',
-                'These results cover this connection, certificate or specified content, not completion of the app’s task.')),
-            const SizedBox(height: 12),
-            SelectableText(
-                '${_command!.profileId}\n${_command!.verificationId}\n${_command!.facts.ticket.source.ownerEpoch}\n${_command!.facts.ticket.routeSnapshotSha256}'),
-            const SizedBox(height: 8),
-            Text(text(
-                '仅此目标的新验证连接。每条路径最多读取 128 KiB、写入 32 KiB；这些限制从适配器返回连接后开始，不包含代理握手开销。',
-                'Only new verification connections for this target. Per path: up to 128 KiB read and 32 KiB written after the adapter returns a connection; proxy-handshake overhead is excluded.')),
-          ])),
+                ExperienceInfoStrip(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 6,
+                    children: [
+                      Text(text('返回或刷新只读取这次检查，不会重新发送。完成并返回仅结束这条检查记录，不会改变连接和选路。',
+                          'Back and refresh only read this check; they never run it again. Done and return closes this check record without changing the connection or routes.')),
+                      Text(text('检查只说明本次连接、证书或指定内容的结果，不能代替应用任务的完成情况。',
+                          'These results cover this connection, certificate or specified content, not completion of the app’s task.')),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(_command!.isScoped
+                    ? text(
+                        '固定观察地址：${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : '待原生回执确认'}；证书身份：${_command!.target.value}',
+                        'Observed destination: ${receipt?.facts.fixedDestinationIp.isNotEmpty == true ? receipt!.facts.fixedDestinationIp : 'awaiting native receipt'}; certificate identity: ${_command!.target.value}')
+                    : _command!.facts.fixedDestinationIp.isEmpty
+                        ? text('解析方式：按各线路配置，目标地址可能不同。',
+                            'Resolution: configured per path; destination addresses may differ.')
+                        : text(
+                            '固定目标：${_command!.facts.fixedDestinationIp}；证书身份：${_command!.target.value}',
+                            'Fixed destination: ${_command!.facts.fixedDestinationIp}; certificate identity: ${_command!.target.value}')),
+                const SizedBox(height: 12),
+                SelectableText(
+                    '${_command!.profileId}\n${_command!.verificationId}\n${_command!.facts.ticket.source.ownerEpoch}\n${_command!.facts.ticket.routeSnapshotSha256}',
+                    style: typography.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontFamily: 'monospace')),
+                const SizedBox(height: 8),
+                Text(
+                  text(
+                      '仅此目标的新验证连接。每条路径最多读取 128 KiB、写入 32 KiB；这些限制从适配器返回连接后开始，不包含代理握手开销。',
+                      'Only new verification connections for this target. Per path: up to 128 KiB read and 32 KiB written after the adapter returns a connection; proxy-handshake overhead is excluded.'),
+                  style: typography.bodySmall
+                      ?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ])),
     ]);
   }
 

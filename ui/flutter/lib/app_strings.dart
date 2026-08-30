@@ -55,18 +55,17 @@ class AppStrings {
   String get diagnosticKnown => isZh ? '当前结论' : 'What we know';
   String get diagnosticUnknown => isZh ? '仍未确认' : 'Still unknown';
   String get diagnosticNext => isZh ? '下一步' : 'Next step';
-  String get diagnosticNoCurrentEvidence => isZh
-      ? '这里还没有本次连接的访问记录。'
-      : 'No access records for this connection are available yet.';
+  String get diagnosticNoCurrentEvidence =>
+      isZh ? '本次连接暂无访问记录。' : 'No access records for this connection yet.';
   String diagnosticCurrentEvidence(int observed, int receiving) => isZh
       ? '当前连接已记录 $observed 条访问，其中 $receiving 条有下行字节。'
       : 'The current connection has $observed observed connections; $receiving received bytes.';
   String get diagnosticTrafficUnknown => isZh
-      ? '字节或探测结果不能证明目标网页、登录或 App 功能成功；记录只覆盖已返回的窗口。'
-      : 'Bytes and probes do not prove that a page, login, or app task succeeded. Records cover only the returned window.';
+      ? '访问结果以实际业务收发为准。记录覆盖当前读取窗口。'
+      : 'Verify access with real traffic. Records cover the current read window.';
   String get diagnosticNextTraffic => isZh
-      ? '先在出问题的网站或 App 复现一次，再刷新真实连接并筛选目标域名。'
-      : 'Reproduce the issue in the site or app, then refresh real connections and filter its domain.';
+      ? '复现问题后刷新连接记录，再按目标筛选。'
+      : 'Reproduce the issue, refresh records, and filter by destination.';
   String get diagnosticProtocolDetails =>
       isZh ? '协议与流量明细' : 'Protocol and traffic details';
   String get diagnosticConnectionDetails =>
@@ -168,8 +167,8 @@ class AppStrings {
   String get closeStrategy => isZh ? '关闭策略选择' : 'Close strategy chooser';
   String get helpCenter => isZh ? '使用帮助' : 'Help';
   String get helpCenterSummary => isZh
-      ? '了解连接、访问记录和配置管理'
-      : 'Understand connections, access records, and profile management';
+      ? '快速掌握连接控制、访问排查与配置管理'
+      : 'Master connection controls, access checks, and profile setup';
   String get closeHelp => isZh ? '关闭帮助' : 'Close help';
   String get helpGettingStarted => isZh ? '开始使用' : 'Getting started';
   String get helpGettingStartedSummary => isZh
@@ -273,13 +272,14 @@ class AppStrings {
       ? '修改生效后重新建立的 TCP、UDP 或应用会话；已经建立的连接通常不会被迁移。'
       : 'A TCP, UDP, or application session established after a change. Existing connections are normally not migrated.';
   String get quickSettings => isZh ? '快捷设置' : 'Quick Settings';
-  String get quickSettingsSummary =>
-      isZh ? '从系统下拉面板启停连接' : 'Start or stop from the system shade';
+  String get quickSettingsSummary => isZh
+      ? '在系统控制中心一键启停 VPN'
+      : 'Start or stop the VPN right from Quick Settings';
   String get quickSettingsHintTitle =>
       isZh ? '以后可从系统下拉启停' : 'Connect from the system shade next time';
   String get quickSettingsHintBody => isZh
-      ? '把 NetPilot 添加到 Android 控制中心，无需先打开 App，也能启动或停止连接。'
-      : 'Add NetPilot to Android Quick Settings to start or stop without opening the app first.';
+      ? '将 NetPilot 磁贴加入 Android 控制中心，无需打开应用即可随时连接或断开。'
+      : 'Add the NetPilot tile to Android Quick Settings to connect or disconnect anytime without opening the app.';
   String get quickSettingsViewGuide => isZh ? '查看添加方法' : 'View setup';
   String get quickSettingsAcknowledge => isZh ? '知道了' : 'Got it';
   String get quickSettingsSettingsBenefit => isZh
@@ -428,17 +428,17 @@ class AppStrings {
       ? '等待当前配置同步完成；如果失败，使用页面上的重试入口。'
       : 'Wait for the current Profile to synchronize. Use the page retry action if it fails.';
   String get statusNextImportProfile => isZh
-      ? '选择 YAML 文件或 HTTPS 订阅地址，预览后保存配置。'
-      : 'Choose a YAML file or HTTPS subscription URL, then review and save the profile.';
+      ? '导入 YAML 文件、HTTPS 订阅或配置备份，预览核对后即可保存。'
+      : 'Import a YAML file, HTTPS subscription, or backup, then review and save.';
   String get statusNextStart => isZh
-      ? '点击连接；如系统请求 VPN 授权，请确认。连接后可开始访问网站或应用。'
-      : 'Connect and approve VPN access if prompted. Then open a site or app.';
+      ? '点按「连接」即可开始使用；如系统请求 VPN 授权，请确认。'
+      : 'Tap Connect to start, and approve VPN access if prompted.';
   String get statusNextPending => isZh
-      ? '等待当前操作完成；如果 Android 正在请求 VPN 授权，请处理系统弹窗。'
-      : 'Wait for the current operation. If Android requests VPN authorization, respond to the system dialog.';
+      ? '请稍候当前操作完成；如果系统请求 VPN 授权，请处理弹窗。'
+      : 'Wait for the current step to finish. If Android requests VPN permission, respond to the dialog.';
   String get statusNextVerifyTraffic => isZh
-      ? '可以开始访问网站或应用，是否畅通以实际访问为准。'
-      : 'Open a site or app to check that it works with this connection.';
+      ? '现在可以开始访问网站或应用，是否畅通以实际访问为准。'
+      : 'Open a site or app now—actual reachability is confirmed by real traffic.';
   String get statusNextOpenDiagnostics => isZh
       ? '进入诊断查看缺失资源、系统限制和最近连接证据，然后重新检查。'
       : 'Open Diagnostics to inspect missing resources, system restrictions, and recent connection evidence, then recheck.';
@@ -795,16 +795,16 @@ class AppStrings {
   String get discardProfileChanges => isZh ? '丢弃修改' : 'Discard changes';
   String get previewProfileConfig => isZh ? '预览配置' : 'Preview configuration';
   String get profileEditorEmpty => isZh
-      ? '编辑器为空，选择文件或粘贴 YAML。'
-      : 'The editor is empty. Choose a file or paste YAML.';
+      ? '当前尚无内容，请选择本地 YAML 文件或直接粘贴配置文本。'
+      : 'Editor is empty—choose a local YAML file or paste configuration text.';
   String get profileEditorNewDraft =>
       isZh ? '新配置草稿尚未保存。' : 'This new profile draft has not been saved.';
   String get unsavedProfileDraft =>
       isZh ? '有一份未保存的配置' : 'You have an unsaved profile';
   String get resumeProfileDraft => isZh ? '继续编辑配置' : 'Continue editing';
   String get resumeProfileDraftBody => isZh
-      ? '回到配置页，预览并保存这份草稿。'
-      : 'Return to Setup to preview and save your draft.';
+      ? '返回「配置」继续编辑，预览无误后保存即可生效。'
+      : 'Return to Setup to continue editing, then preview and save.';
   String get profileEditorSaved =>
       isZh ? '编辑内容与已保存配置一致。' : 'The editor matches the saved profile.';
   String get profileEditorModified =>
@@ -888,8 +888,8 @@ class AppStrings {
       ? '从 YAML 文件或 HTTPS 订阅添加配置，预览后保存。然后返回这里连接。'
       : 'Add a YAML file or HTTPS subscription, review it, and save. Then return here to connect.';
   String get noProfileBody => isZh
-      ? '在“配置”中导入 YAML、HTTPS 订阅或备份，预览后保存。然后返回“连接”启动 VPN；原配置决定默认选路，访问记录帮助检查具体目标。'
-      : 'Import a YAML file, HTTPS subscription, or backup in Setup, then review and save. Return to Connection to start the VPN. The original profile controls default routing; Access records help investigate individual targets.';
+      ? '在“配置”中导入 YAML、HTTPS 订阅或备份。原配置决定默认选路，访问记录帮助检查具体目标。'
+      : 'Import a YAML file, HTTPS subscription, or backup in Setup. The profile sets default routes. See Access to inspect individual targets.';
   String get openConfig => isZh ? '打开配置' : 'Open config';
   String get importConfigFirst => isZh ? '先导入配置' : 'Import a profile first';
   String get configureRules =>
@@ -1404,8 +1404,8 @@ class AppStrings {
   String get expiresIn => isZh ? '有效期' : 'Expires';
   String get expired => isZh ? '已过期' : 'Expired';
   String get noRuntimeConfig => isZh
-      ? '导入配置后可以设置候选路径、策略和规则覆写。'
-      : 'Import a profile to set candidate paths, strategy, and rule overlays.';
+      ? '导入并保存配置后，即可在此管理选路策略、候选路径与规则。'
+      : 'Import and save a profile to manage routing policies, candidate paths, and rules here.';
   String get pathDiagnostics => isZh ? '路径诊断' : 'Path Diagnostics';
   String get pathList => isZh ? '路径列表' : 'Path list';
   String get diagnosticOverview => isZh ? '诊断总览' : 'Diagnostics overview';
@@ -2663,6 +2663,21 @@ class AppStrings {
   String get operationFailedWithDiagnostics => isZh
       ? '操作未完成，NetPilot 未将其视为成功。请重试；若仍失败，请导出诊断日志。'
       : 'The operation did not finish, and NetPilot did not treat it as successful. Retry; if it still fails, export diagnostics.';
+  String get profileFilePickerUnavailable => isZh
+      ? '暂时无法打开系统文件选择器。请回到 NetPilot 后重试。'
+      : 'The system file picker could not open. Return to NetPilot and try again.';
+  String get profileFileSourceInvalid => isZh
+      ? '无法读取所选文件。请选择保存在本机的 UTF-8 YAML 配置。'
+      : 'The selected file could not be read. Choose a UTF-8 YAML profile saved on this device.';
+  String get profileFilePermissionDenied => isZh
+      ? 'Android 拒绝读取所选文件。请在系统「文件」里重新选择。'
+      : 'Android denied access to the selected file. Select it again in the system file picker.';
+  String get profileFileReadFailed => isZh
+      ? '读取所选文件失败。请确认文件在手机上可以打开，再重新选择。'
+      : 'Reading the selected file failed. Check that it opens on your phone, then select it again.';
+  String get profileFileReadTimedOut => isZh
+      ? '读取文件超时。请先下载到手机，再从本机导入。'
+      : 'Reading the file timed out. Download it to your phone, then import the local copy.';
   String get profileFileTooLarge => isZh
       ? '所选文件超过 4 MiB，无法读取。YAML 配置最多 1 MiB；NetPilot 配置备份请使用“从备份恢复”，最多 4 MiB。当前配置未更改。'
       : 'The selected file exceeds 4 MiB and cannot be read. YAML configurations are limited to 1 MiB. Use “Restore backup” for NetPilot configuration backups, up to 4 MiB. The current configuration is unchanged.';

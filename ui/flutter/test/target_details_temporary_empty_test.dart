@@ -112,8 +112,20 @@ void main() {
               ? '可以点击“检查访问”，也可以打开这个地址后再回来刷新。'
               : 'Tap Check access, or open this address and then refresh.'),
           findsOneWidget);
+      final status = find.byKey(const Key('target-details-current-evidence'));
       expect(
-          tester.getTopLeft(summary).dy, lessThan(tester.getTopLeft(check).dy));
+          find.descendant(
+              of: status,
+              matching: find
+                  .text(language == AppLanguage.zh ? '待确认' : 'Unconfirmed')),
+          findsOneWidget);
+      expect(tester.getRect(status).bottom,
+          lessThanOrEqualTo(tester.getRect(check).top));
+      expect(
+          tester.getTopLeft(summary).dy,
+          lessThan(tester
+              .getTopLeft(find.byKey(const Key('target-observations')))
+              .dy));
       expect(
           find.textContaining(
               language == AppLanguage.zh ? '网页检查通过' : 'Web check passed'),

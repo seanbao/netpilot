@@ -18,6 +18,7 @@ import 'package:netpilot/activity/target_operation_coordinator.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
 import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/design/experience_components.dart';
 
 String h([String c = 'a']) => 'sha256:${c * 64}';
 common.StateVersion version() =>
@@ -452,12 +453,14 @@ Future<void> review(WidgetTester t) async {
   expectInViewport(t, groupChoice);
   await t.tap(groupChoice);
   await t.pump();
-  await t.scrollUntilVisible(find.byKey(const Key('grant-within')), 300,
+  final within = find.byKey(const Key('grant-within'));
+  await t.scrollUntilVisible(within, 300,
       scrollable: find.byType(Scrollable).first);
-  if (!t
-      .widget<CheckboxListTile>(find.byKey(const Key('grant-within')))
-      .value!) {
-    await t.tap(find.byKey(const Key('grant-within')));
+  await Scrollable.ensureVisible(t.element(within), alignment: .5);
+  await t.pumpAndSettle();
+  expectInViewport(t, within);
+  if (!t.widget<CheckboxListTile>(within).value!) {
+    await t.tap(within);
   }
   await t.pump();
   await t.scrollUntilVisible(find.byKey(const Key('grant-preview')), 300,
@@ -478,7 +481,9 @@ Future<void> selectOriginalAndOtherGroup(WidgetTester t) async {
   final expand = find.text('单独允许使用其他组');
   await t.scrollUntilVisible(expand, 300,
       scrollable: find.byType(Scrollable).first);
-  await t.ensureVisible(expand);
+  await Scrollable.ensureVisible(t.element(expand), alignment: .5);
+  await t.pumpAndSettle();
+  expectInViewport(t, expand);
   await t.tap(expand);
   await t.pumpAndSettle();
   final other = find.byWidgetPredicate((w) =>
@@ -487,7 +492,9 @@ Future<void> selectOriginalAndOtherGroup(WidgetTester t) async {
       (w.title! as Text).data == 'Other');
   await t.scrollUntilVisible(other, 300,
       scrollable: find.byType(Scrollable).first);
-  await t.ensureVisible(other);
+  await Scrollable.ensureVisible(t.element(other), alignment: .5);
+  await t.pumpAndSettle();
+  expectInViewport(t, other);
   await t.tap(other);
   await t.pump();
 }
@@ -715,8 +722,24 @@ void main() {
             '${zh ? '保存状态' : 'Saved state'}: ${zh ? state.$2 : state.$3}\n${zh ? '保存不等于正在执行或已改善访问' : 'Saved does not mean executing or improved access'}');
         await t.scrollUntilVisible(savedState, 200,
             scrollable: find.byType(Scrollable).first);
+        await Scrollable.ensureVisible(t.element(savedState), alignment: .5);
+        await t.pumpAndSettle();
         expectInViewport(t, savedState);
-        expect(find.textContaining(state.$1), findsNothing);
+        final caption = find.ancestor(
+            of: savedState, matching: find.byType(ExperienceInfoStrip));
+        expect(
+            find.descendant(
+                of: caption, matching: find.byIcon(Icons.info_outline_rounded)),
+            findsOneWidget);
+        if (state.$1 == 'active') {
+          expect(find.text(zh ? '已授权' : 'Saved'), findsOneWidget);
+        }
+        final savedCard = find.ancestor(
+            of: savedState, matching: find.byType(ExperienceSection));
+        expect(
+            find.descendant(
+                of: savedCard, matching: find.textContaining(state.$1)),
+            findsNothing);
         expect(
             find.text(zh ? '撤销' : 'Revoke'),
             state.$1 == 'revoked' || state.$1 == 'imported_pending_review'
@@ -1285,8 +1308,11 @@ void main() {
     expect(authority.sourceReads, 1);
     expect(c.choiceReads, 1);
     await closeReview(t);
+    final scrollable = find.byType(Scrollable).first;
+    t.state<ScrollableState>(scrollable).position.jumpTo(0);
+    await t.pumpAndSettle();
     await t.scrollUntilVisible(find.byKey(const Key('grant-draft-scope')), 300,
-        scrollable: find.byType(Scrollable).first);
+        scrollable: scrollable);
     expect(find.textContaining('草稿范围: Proxy'), findsOneWidget);
     await t.scrollUntilVisible(find.byKey(const Key('grant-within')), 300,
         scrollable: find.byType(Scrollable).first);
@@ -2284,9 +2310,12 @@ void main() {
         (w.title! as Text).data == 'Other');
     expect(t.widget<CheckboxListTile>(other).value, isTrue);
     expect(c.previews, 0);
-    await t.scrollUntilVisible(find.byTooltip('刷新'), -300,
+    final refresh = find.byTooltip('刷新');
+    await t.scrollUntilVisible(refresh, -300,
         scrollable: find.byType(Scrollable).first);
-    await t.tap(find.byTooltip('刷新'));
+    await Scrollable.ensureVisible(t.element(refresh), alignment: .5);
+    await t.pumpAndSettle();
+    await t.tap(refresh.hitTestable());
     await t.pumpAndSettle();
     expect(c.choiceReads, 2);
     expect(c.previews, 0);

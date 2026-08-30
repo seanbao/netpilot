@@ -36,6 +36,8 @@ class ConfiguredNodeField extends StatelessWidget {
       context: context,
       useSafeArea: true,
       showDragHandle: false,
+      backgroundColor: NetPilotTheme.canvas,
+      constraints: const BoxConstraints(maxWidth: 640),
       isScrollControlled: true,
       builder: (sheetContext) => connectionAwareBottomSheet(
         sheetContext,
@@ -60,13 +62,10 @@ class ConfiguredNodeField extends StatelessWidget {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                      child: _ConfiguredNodeSheetHeading(
-                        title: isZh ? '选择配置节点' : 'Choose a configured node',
-                        closeLabel: isZh ? '关闭节点列表' : 'Close node list',
-                        closeIdentifier: _nodeBrowserCloseIdentifier,
-                      ),
+                    _ConfiguredNodeSheetHeading(
+                      title: isZh ? '选择配置节点' : 'Choose a configured node',
+                      closeLabel: isZh ? '关闭节点列表' : 'Close node list',
+                      closeIdentifier: _nodeBrowserCloseIdentifier,
                     ),
                     Expanded(
                       child: CustomScrollView(
@@ -106,15 +105,32 @@ class ConfiguredNodeField extends StatelessWidget {
                             itemCount: matching.length,
                             itemBuilder: (itemContext, index) {
                               final node = matching[index];
-                              return ListTile(
-                                leading: const ExperienceIconTile(
-                                    Icons.dns_outlined),
-                                title: Text(_name(node, isZh)),
-                                subtitle:
-                                    node.type.isEmpty ? null : Text(node.type),
-                                trailing:
-                                    const Icon(Icons.chevron_right_rounded),
-                                onTap: () => Navigator.pop(sheetContext, node),
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                                child: ExperienceSection(
+                                  child: ExperienceTactile(
+                                    child: ListTile(
+                                      leading: const ExperienceIconTile(
+                                          Icons.dns_outlined),
+                                      title: Text(_name(node, isZh)),
+                                      subtitle: node.type.isEmpty
+                                          ? null
+                                          : Align(
+                                              alignment: AlignmentDirectional
+                                                  .centerStart,
+                                              child: ExperienceStatusPill(
+                                                label: node.type,
+                                                monospace: true,
+                                              ),
+                                            ),
+                                      trailing: const Icon(
+                                          Icons.chevron_right_rounded),
+                                      onTap: () =>
+                                          Navigator.pop(sheetContext, node),
+                                    ),
+                                  ),
+                                ),
                               );
                             },
                           ),
@@ -141,6 +157,8 @@ class ConfiguredNodeField extends StatelessWidget {
       context: context,
       useSafeArea: true,
       showDragHandle: false,
+      backgroundColor: NetPilotTheme.canvas,
+      constraints: const BoxConstraints(maxWidth: 640),
       isScrollControlled: true,
       builder: (sheetContext) => connectionAwareBottomSheet(
         sheetContext,
@@ -148,7 +166,7 @@ class ConfiguredNodeField extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -159,27 +177,45 @@ class ConfiguredNodeField extends StatelessWidget {
                   closeIdentifier: _nodeDetailsCloseIdentifier,
                   icon: Icons.dns_outlined,
                 ),
-                if (node.type.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(t.isZh ? '配置类型' : 'Configured type',
-                      style: Theme.of(sheetContext).textTheme.labelMedium),
-                  Text(node.type),
-                ],
-                if (_endpointFingerprint.hasMatch(fingerprint)) ...[
-                  const SizedBox(height: 12),
-                  Text(t.isZh ? '端点指纹' : 'Endpoint fingerprint',
-                      style: Theme.of(sheetContext).textTheme.labelMedium),
-                  SelectableText(fingerprint),
-                ],
-                if (showTraffic != null) ...[
-                  const SizedBox(height: 18),
-                  FilledButton.tonalIcon(
-                    key: const Key('configured-node-view-connections'),
-                    onPressed: () => Navigator.pop(sheetContext, true),
-                    icon: const Icon(Icons.alt_route_rounded),
-                    label: Text(t.isZh ? '查看此节点流量' : 'View node traffic'),
+                ExperienceSection(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (node.type.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Text(t.isZh ? '配置类型' : 'Configured type',
+                            style:
+                                Theme.of(sheetContext).textTheme.labelMedium),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: ExperienceStatusPill(
+                              label: node.type,
+                              monospace: true,
+                              tone: ExperienceTone.action),
+                        ),
+                      ],
+                      if (_endpointFingerprint.hasMatch(fingerprint)) ...[
+                        const SizedBox(height: 12),
+                        Text(t.isZh ? '端点指纹' : 'Endpoint fingerprint',
+                            style:
+                                Theme.of(sheetContext).textTheme.labelMedium),
+                        SelectableText(fingerprint,
+                            style: const TextStyle(fontFamily: 'monospace')),
+                      ],
+                      if (showTraffic != null) ...[
+                        const SizedBox(height: 18),
+                        FilledButton.tonalIcon(
+                          key: const Key('configured-node-view-connections'),
+                          onPressed: () => Navigator.pop(sheetContext, true),
+                          icon: const Icon(Icons.alt_route_rounded),
+                          label: Text(t.isZh ? '查看此节点流量' : 'View node traffic'),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -193,20 +229,25 @@ class ConfiguredNodeField extends StatelessWidget {
   Widget build(BuildContext context) {
     if (nodes.isEmpty) return const SizedBox.shrink();
     final t = context.t;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final title = t.isZh ? '配置节点' : 'Configured nodes';
     return ExperienceSection(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: LayoutBuilder(builder: (context, constraints) {
           final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
           final columns = largeText || constraints.maxWidth < 250
               ? 1
-              : constraints.maxWidth < 425
-                  ? 3
-                  : constraints.maxWidth < 560
-                      ? 4
-                      : 6;
-          final visible = nodes.take(columns).toList(growable: false);
+              : constraints.maxWidth < 460
+                  ? 2
+                  : 3;
+          final maxVisible = columns == 1
+              ? 1
+              : columns == 2
+                  ? 4
+                  : 6;
+          final visible = nodes.take(maxVisible).toList(growable: false);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -214,34 +255,50 @@ class ConfiguredNodeField extends StatelessWidget {
                 alignment: MainAxisAlignment.spaceBetween,
                 overflowAlignment: OverflowBarAlignment.start,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text(title,
-                        style: Theme.of(context).textTheme.titleMedium),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(title, style: theme.textTheme.titleMedium),
+                      ),
+                      ExperienceStatusPill(
+                        label: '${nodes.length}',
+                        tone: ExperienceTone.action,
+                      ),
+                    ],
                   ),
                   if (visible.length < nodes.length)
                     TextButton(
                       key: const Key('configured-nodes-browse'),
                       onPressed: () => _browse(context),
                       child: Text(t.isZh
-                          ? '全部 ${nodes.length} 个'
-                          : 'All ${nodes.length} nodes'),
+                          ? '全部 ${nodes.length} 个 ›'
+                          : 'All ${nodes.length} nodes ›'),
                     ),
                 ],
               ),
               const SizedBox(height: 8),
-              const Divider(),
-              const SizedBox(height: 4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final (index, node) in visible.indexed)
-                    Expanded(
-                        child: _ConfiguredNodePoint(
-                      key: ValueKey(('configured-node-point', index)),
-                      name: _name(node, t.isZh),
-                      onTap: () => _inspect(context, node),
-                    )),
+                    SizedBox(
+                      width: columns == 1
+                          ? constraints.maxWidth
+                          : (constraints.maxWidth - (columns - 1) * 8) /
+                              columns,
+                      child: _ConfiguredNodePoint(
+                        key: ValueKey(('configured-node-point', index)),
+                        name: _name(node, t.isZh),
+                        protocol: node.type,
+                        borderColor: colors.outlineVariant,
+                        onTap: () => _inspect(context, node),
+                      ),
+                    ),
                 ],
               ),
             ],
@@ -269,18 +326,10 @@ class _ConfiguredNodeSheetHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     void close() => Navigator.of(context).pop();
 
-    return Row(children: [
-      if (icon case final icon?) ...[
-        ExperienceIconTile(icon, tone: ExperienceTone.action, size: 44),
-        const SizedBox(width: NetPilotSpacing.sm),
-      ],
-      Expanded(
-        child: Semantics(
-          header: true,
-          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-        ),
-      ),
-      Semantics(
+    return ExperienceSheetHeader(
+      icon: icon ?? Icons.dns_outlined,
+      title: Text(title),
+      trailing: Semantics(
         identifier: closeIdentifier,
         label: closeLabel,
         button: true,
@@ -293,7 +342,7 @@ class _ConfiguredNodeSheetHeading extends StatelessWidget {
           icon: const Icon(Icons.close),
         ),
       ),
-    ]);
+    );
   }
 }
 
@@ -301,51 +350,96 @@ class _ConfiguredNodePoint extends StatelessWidget {
   const _ConfiguredNodePoint({
     super.key,
     required this.name,
+    required this.protocol,
+    required this.borderColor,
     required this.onTap,
   });
 
   final String name;
+  final String protocol;
+  final Color borderColor;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: name,
-        onTap: onTap,
-        excludeSemantics: true,
-        child: Tooltip(
-          message: name,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: NetPilotTheme.graphBlue,
-                      border: Border.all(color: NetPilotTheme.graphBorder),
-                    ),
-                    child: const Icon(Icons.dns_outlined,
-                        size: 16, color: NetPilotTheme.brand),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final tag = protocol.trim().toUpperCase();
+    return Semantics(
+      button: true,
+      label: name,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: name,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(NetPilotRadii.control),
+            border: Border.all(color: borderColor),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(NetPilotRadii.control),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: NetPilotLayout.minimumTouchTarget,
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(7),
+                          color: NetPilotTheme.graphBlue,
+                          border: Border.all(color: NetPilotTheme.graphBorder),
+                        ),
+                        child: const Icon(Icons.dns_outlined,
+                            size: 14, color: NetPilotTheme.brand),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: NetPilotTheme.graphInk,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (tag.isNotEmpty)
+                              Text(
+                                tag,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  fontFamily: 'monospace',
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(name,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelSmall
-                          ?.copyWith(color: NetPilotTheme.graphInk)),
-                ],
+                ),
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

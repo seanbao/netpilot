@@ -38,11 +38,14 @@ class HomeDialogs {
   final bool Function()? androidConnectionOwnerRulesAvailable;
 
   Future<T?> _showDialog<T>(
-          {required BuildContext context, required WidgetBuilder builder}) =>
+          {required BuildContext context,
+          required WidgetBuilder builder,
+          bool scrollableContent = false}) =>
       showDialog<T>(
           context: context,
           builder: (context) => connectionAwareDialog(context,
               controlsBuilder: connectionControlsBuilder,
+              scrollableContent: scrollableContent,
               child: builder(context)));
 
   Future<ProfileImportDecision?> confirmProfileImport(
@@ -50,6 +53,7 @@ class HomeDialogs {
   ) {
     return _showDialog<ProfileImportDecision>(
       context: context,
+      scrollableContent: true,
       builder: (_) => ImportProfilePreviewDialog(
         profile: preview.profile,
         exactDuplicateProfiles: preview.exactContentMatches,

@@ -60,6 +60,48 @@ String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
       _ => null,
     };
 
+String homeNetworkRouteReasonLabel(
+    BuildContext context, RuntimeRouteChangeReason? reason) {
+  final (zh, en) = switch (reason) {
+    RuntimeRouteChangeReason.fallback => ('首包回退', 'First-packet fallback'),
+    RuntimeRouteChangeReason.transferComparison => (
+        '测速择优',
+        'Transfer-based selection'
+      ),
+    RuntimeRouteChangeReason.trial => ('获准试用', 'Approved trial'),
+    _ => ('智能换线', 'Smart reroute'),
+  };
+  return targetText(context, zh, en);
+}
+
+({String label, bool technical}) homeNetworkNodeTag(
+    BuildContext context, HomeNetworkNode node) {
+  if (node.kind == HomeNetworkNodeKind.group) {
+    return (
+      label: targetText(context, '策略组', 'Policy group'),
+      technical: false
+    );
+  }
+  final protocol = node.protocol.trim();
+  if (protocol.isEmpty) {
+    return node.kind == HomeNetworkNodeKind.observedExit
+        ? (
+            label: targetText(context, '观测出口', 'Observed exit'),
+            technical: false
+          )
+        : (label: targetText(context, '代理节点', 'Proxy node'), technical: false);
+  }
+  return (
+    label: switch (protocol.toLowerCase()) {
+      'hysteria2' || 'hy2' => 'HY2',
+      'shadowsocks' || 'ss' => 'SS',
+      'shadowsocksr' || 'ssr' => 'SSR',
+      _ => protocol.toUpperCase(),
+    },
+    technical: true,
+  );
+}
+
 AccessMapLineReadings homeInlineLineReadings(
     BuildContext context, HomeNetworkConnection line) {
   final flow = line.observation;
@@ -115,12 +157,16 @@ List<String> _volumeReadings(BuildContext context, int upload, int download,
 List<String> _downloadReadings(
         BuildContext context, HomeNetworkTransfer sample) =>
     [
-      '${targetText(context, '平均下载', 'Mean download')}  ${_rate(sample.averageDownloadBytesPerSecond)}',
-      '${targetText(context, '实测最高下载', 'Highest measured download')}  ${_rate(sample.peakDownloadBytesPerSecond)}',
+      '${targetText(context, '平均下载', 'Mean download')}  ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
+      '${targetText(context, '实测最高下载', 'Highest measured download')}  ${homeNetworkTransferRate(sample.peakDownloadBytesPerSecond)}',
     ];
 
-String _rate(double bytesPerSecond) =>
-    formatThroughputBps((bytesPerSecond * 8).round());
+String homeNetworkTransferRate(double bytesPerSecond) {
+  final bitsPerSecond = bytesPerSecond * 8;
+  return bitsPerSecond > 0 && bitsPerSecond < 1
+      ? '${bitsPerSecond.toStringAsPrecision(2)} bps'
+      : formatThroughputBps(bitsPerSecond.round());
+}
 
 String _nodeSubtitle(BuildContext context, HomeNetworkNode node) {
   final kind = switch (node.kind) {
@@ -135,6 +181,7 @@ String _nodeSubtitle(BuildContext context, HomeNetworkNode node) {
 Future<T?> showHomeNetworkInspectionSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
+  BoxConstraints? constraints,
 }) {
   final controls = ConnectionControlsScope.maybeOf(context);
   return showModalBottomSheet<T>(
@@ -142,6 +189,15 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
     useSafeArea: true,
     isScrollControlled: true,
     showDragHandle: false,
+    constraints: constraints,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      side: BorderSide(color: NetPilotTheme.hairline),
+    ),
+    sheetAnimationStyle: ExperienceMotion.inspection(context) == Duration.zero
+        ? AnimationStyle.noAnimation
+        : null,
     builder: (context) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -156,6 +212,280 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
       ],
     ),
   );
+}
+
+Future<void> showAutopilotImpactSheet(
+  BuildContext context, {
+  required List<HomeNetworkConnection> rerouted,
+  required int fallbackCount,
+  required int comparisonCount,
+  required ValueChanged<HomeNetworkConnection> onOpenLine,
+}) async {
+  final line = await showHomeNetworkInspectionSheet<HomeNetworkConnection>(
+    context,
+    constraints: const BoxConstraints(maxWidth: 760),
+    builder: (context) => SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: HomeNetworkInspectionHeader(
+              icon: Icons.insights_rounded,
+              title: targetText(context, '本次领航战报', 'Session autopilot impact'),
+              subtitle: targetText(context, '本次会话保留的换线记录',
+                  'Recent reroutes retained for this session'),
+              closeLabel: targetText(context, '关闭领航战报', 'Close impact report'),
+            ),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+              itemCount: rerouted.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return _ImpactSummary(
+                    reroutedCount: rerouted.length,
+                    fallbackCount: fallbackCount,
+                    comparisonCount: comparisonCount,
+                  );
+                }
+                final line = rerouted[index - 1];
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _ImpactConnectionCard(
+                    line: line,
+                    onTap: () => Navigator.pop(context, line),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (context.mounted && line != null) onOpenLine(line);
+}
+
+class _ImpactSummary extends StatelessWidget {
+  const _ImpactSummary({
+    required this.reroutedCount,
+    required this.fallbackCount,
+    required this.comparisonCount,
+  });
+
+  final int reroutedCount, fallbackCount, comparisonCount;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final theme = Theme.of(context);
+    final metrics = [
+      (text('已智能换线', 'Smart reroutes'), reroutedCount, ExperienceTone.action),
+      (
+        text('首包回退保护', 'First-packet fallbacks'),
+        fallbackCount,
+        ExperienceTone.neutral
+      ),
+      (
+        text('传输择优', 'Transfer optimizations'),
+        comparisonCount,
+        ExperienceTone.neutral
+      ),
+    ];
+    final tiles = [
+      for (final (label, count, tone) in metrics)
+        ExperienceSection(
+          tone: tone,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Semantics(
+            label: label,
+            value: '$count',
+            excludeSemantics: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$count',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.w800,
+                      color: tone == ExperienceTone.action
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                    )),
+                Text(label,
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: NetPilotTheme.graphMuted)),
+              ],
+            ),
+          ),
+        ),
+    ];
+    return LayoutBuilder(builder: (context, constraints) {
+      final inline = constraints.maxWidth >=
+          308 * MediaQuery.textScalerOf(context).scale(1);
+      if (inline) {
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, tile) in tiles.indexed) ...[
+                if (index > 0) const SizedBox(width: 8),
+                Expanded(child: tile),
+              ],
+            ],
+          ),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, tile) in tiles.indexed) ...[
+            if (index > 0) const SizedBox(height: 6),
+            tile,
+          ],
+        ],
+      );
+    });
+  }
+}
+
+class _ImpactConnectionCard extends StatelessWidget {
+  const _ImpactConnectionCard({required this.line, required this.onTap});
+
+  final HomeNetworkConnection line;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final theme = Theme.of(context).textTheme;
+    final caption = theme.labelSmall?.copyWith(color: NetPilotTheme.graphMuted);
+    final reading = theme.bodyMedium?.copyWith(
+        fontFamily: 'monospace',
+        fontWeight: FontWeight.w700,
+        color: NetPilotTheme.engineNavy);
+    final reason = line.observation.routeDecision?.reason;
+    final actualRoute = homeNetworkPath(context, line);
+    final original = _originalRoute(context, line);
+    final missing = text('未记录', 'Unrecorded');
+
+    Widget route(String label, String value) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: caption),
+            Text(value, style: reading),
+          ],
+        );
+    final before = route(text('原配置出口', 'Original route'), original ?? missing);
+    final after = route(text('实际出口', 'Actual exit'),
+        actualRoute.isEmpty ? missing : actualRoute);
+
+    return ExperienceSection(
+      child: MergeSemantics(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(targetEndpoint(line.target), style: reading),
+                        ExperienceStatusPill(
+                          label: reason == null ||
+                                  reason == RuntimeRouteChangeReason.unknown
+                              ? text('原因待确认', 'Reason unconfirmed')
+                              : homeNetworkRouteReasonLabel(context, reason),
+                          tone: switch (reason) {
+                            RuntimeRouteChangeReason.fallback =>
+                              ExperienceTone.caution,
+                            RuntimeRouteChangeReason.transferComparison =>
+                              ExperienceTone.action,
+                            _ => ExperienceTone.neutral,
+                          },
+                          maxLines: 3,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right_rounded,
+                      color: NetPilotTheme.brand, size: 20),
+                ]),
+                const SizedBox(height: 8),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: NetPilotTheme.fieldSurface,
+                    border: Border.all(color: NetPilotTheme.hairline),
+                    borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: LayoutBuilder(builder: (context, constraints) {
+                      final inline = constraints.maxWidth >=
+                          248 * MediaQuery.textScalerOf(context).scale(1);
+                      if (inline) {
+                        return Row(
+                          children: [
+                            Expanded(child: before),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8),
+                              child: Icon(Icons.arrow_forward_rounded,
+                                  size: 16, color: NetPilotTheme.brand),
+                            ),
+                            Expanded(child: after),
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          before,
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4),
+                            child: Icon(Icons.arrow_downward_rounded,
+                                size: 16, color: NetPilotTheme.brand),
+                          ),
+                          after,
+                        ],
+                      );
+                    }),
+                  ),
+                ),
+                if (line.transfer case final transfer?) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 4,
+                    children: [
+                      route(
+                          text('平均下载', 'Average download'),
+                          homeNetworkTransferRate(
+                              transfer.averageDownloadBytesPerSecond)),
+                      route(
+                          text('峰值下载', 'Peak download'),
+                          homeNetworkTransferRate(
+                              transfer.peakDownloadBytesPerSecond)),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> showHomeLineDetails(
@@ -186,48 +516,10 @@ Future<void> showHomeLineDetails(
             closeLabel:
                 targetText(context, '关闭线路详情', 'Close connection details'),
             subtitle: targetEndpoint(line.target),
+            monospaceSubtitle: true,
           ),
           const SizedBox(height: 12),
-          Text(homeNetworkConnectionState(context, line),
-              style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 6),
-          if (_originalRoute(context, line) case final route?)
-            Text('${targetText(context, '原配置出口', 'Original route')} · $route'),
-          Text(line.hops.isEmpty && !line.direct
-              ? targetText(context, '未记录走哪条线路', 'No route recorded')
-              : '${targetText(context, '实际线路', 'Actual route')} · '
-                  '${targetText(context, '本机', 'This device')} → '
-                  '${homeNetworkPath(context, line)} → '
-                  '${targetEndpoint(line.target)}'),
-          if (targetRouteSourceLabel(context, line.observation.routeSource)
-              case final source?)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(source, style: Theme.of(context).textTheme.bodySmall),
-            ),
-          if (rerouted) ...[
-            Text(_routeReason(context, line) ??
-                targetText(context, '这次换线的原因未记录。',
-                    'The reason for this route change was not recorded.')),
-            Text(targetText(
-                context, '应用访问结果待确认。', 'App access is unconfirmed.')),
-          ],
-          if (observedRule.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${targetText(context, '匹配的规则', 'Matched rule')} · $observedRule',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          if (line.observation.lastEventAt > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                  '${targetText(context, '观测时间', 'Observed at')}  '
-                  '${formatUnixTimestampMinute(line.observation.lastEventAt)}',
-                  style: Theme.of(context).textTheme.bodySmall),
-            ),
+          _LineRouteCard(line: line, rerouted: rerouted, rule: observedRule),
           const SizedBox(height: 16),
           _TrafficReadings(line: line),
           const SizedBox(height: 10),
@@ -246,7 +538,7 @@ Future<void> showHomeLineDetails(
               runSpacing: 6,
               children: [
                 if (canCheck)
-                  FilledButton.tonalIcon(
+                  FilledButton.icon(
                     key: const Key('network-line-check'),
                     onPressed: () => Navigator.pop(context, _LineAction.check),
                     icon: const Icon(Icons.fact_check_outlined),
@@ -263,7 +555,7 @@ Future<void> showHomeLineDetails(
                         context, '恢复按原配置', 'Restore original routing')),
                   ),
                 if (onAdjustRouting != null)
-                  TextButton.icon(
+                  OutlinedButton.icon(
                     key: const Key('network-line-adjust-routing'),
                     onPressed: () =>
                         Navigator.pop(context, _LineAction.adjustRouting),
@@ -380,21 +672,21 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
     required this.title,
     required this.closeLabel,
     this.subtitle,
+    this.monospaceSubtitle = false,
   });
 
   final IconData icon;
   final String title;
   final String closeLabel;
   final String? subtitle;
+  final bool monospaceSubtitle;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final style = theme.textTheme;
-    void close() => Navigator.of(context).pop();
-
     return Row(children: [
-      ExperienceIconTile(icon, size: 42, tone: ExperienceTone.action),
+      ExperienceIconTile(icon, size: 36, tone: ExperienceTone.action),
       const SizedBox(width: NetPilotSpacing.sm),
       Expanded(
         child: Column(
@@ -404,26 +696,152 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
                 header: true, child: Text(title, style: style.titleLarge)),
             if (subtitle != null)
               Text(subtitle!,
-                  style: style.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                  style: style.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontFamily: monospaceSubtitle ? 'monospace' : null,
+                  )),
           ],
         ),
       ),
       const SizedBox(width: NetPilotSpacing.xxs),
-      Semantics(
-        identifier: homeNetworkInspectionCloseSemanticsIdentifier,
-        label: closeLabel,
-        button: true,
-        enabled: true,
-        onTap: close,
-        excludeSemantics: true,
-        child: IconButton(
-          tooltip: closeLabel,
-          onPressed: close,
-          icon: const Icon(Icons.close),
+      HomeNetworkInspectionCloseButton(label: closeLabel),
+    ]);
+  }
+}
+
+class HomeNetworkInspectionCloseButton extends StatelessWidget {
+  const HomeNetworkInspectionCloseButton({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    void close() => Navigator.of(context).pop();
+    return Semantics(
+      identifier: homeNetworkInspectionCloseSemanticsIdentifier,
+      label: label,
+      button: true,
+      enabled: true,
+      onTap: close,
+      excludeSemantics: true,
+      child: IconButton(
+        tooltip: label,
+        onPressed: close,
+        style: IconButton.styleFrom(foregroundColor: NetPilotTheme.graphMuted),
+        icon: const Icon(Icons.close, size: 20),
+      ),
+    );
+  }
+}
+
+class _LineRouteCard extends StatelessWidget {
+  const _LineRouteCard({
+    required this.line,
+    required this.rerouted,
+    required this.rule,
+  });
+
+  final HomeNetworkConnection line;
+  final bool rerouted;
+  final String rule;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final theme = Theme.of(context).textTheme;
+    final detail = theme.bodySmall?.copyWith(color: NetPilotTheme.graphMuted);
+    const telemetry = TextStyle(fontFamily: 'monospace');
+    final source = switch (line.observation.routeSource) {
+      RuntimeRouteSource.netpilot => text('NetPilot 换线', 'NetPilot rerouted'),
+      RuntimeRouteSource.yaml => text('原配置', 'Original configuration'),
+      RuntimeRouteSource.unknown =>
+        text('选路来源待确认', 'Routing source unconfirmed'),
+    };
+    return ExperienceSection(
+      radius: NetPilotRadii.hero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(spacing: 6, runSpacing: 5, children: [
+              ExperienceStatusPill(
+                label: source,
+                dot: true,
+                tone: rerouted ? ExperienceTone.action : ExperienceTone.neutral,
+                maxLines: 2,
+              ),
+              if (rerouted)
+                ExperienceStatusPill(
+                  label: homeNetworkRouteReasonLabel(
+                      context, line.observation.routeDecision?.reason),
+                  tone: ExperienceTone.action,
+                  maxLines: 2,
+                ),
+            ]),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ExperienceIconTile(Icons.alt_route_rounded,
+                    size: 30, tone: ExperienceTone.action),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: line.hops.isEmpty && !line.direct
+                      ? Text(text('未记录走哪条线路', 'No route recorded'))
+                      : Text.rich(
+                          TextSpan(children: [
+                            TextSpan(
+                                text: '${text('实际线路', 'Actual route')} · '
+                                    '${text('本机', 'This device')} → '
+                                    '${homeNetworkPath(context, line)} → '),
+                            TextSpan(
+                                text: targetEndpoint(line.target),
+                                style: telemetry),
+                          ]),
+                          style: theme.titleSmall),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(homeNetworkConnectionState(context, line), style: detail),
+            if (_originalRoute(context, line) case final route?)
+              Text('${text('原配置出口', 'Original route')} · $route',
+                  style: detail),
+            if (rerouted) ...[
+              Text(
+                  _routeReason(context, line) ??
+                      text('这次换线的原因未记录。',
+                          'The reason for this route change was not recorded.'),
+                  style: detail),
+              Text(text('应用访问结果待确认。', 'App access is unconfirmed.'),
+                  style: detail),
+            ],
+            if (rule.isNotEmpty || line.observation.lastEventAt > 0) ...[
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8), child: Divider()),
+              if (rule.isNotEmpty)
+                Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: '${text('匹配的规则', 'Matched rule')} · '),
+                      TextSpan(text: rule, style: telemetry),
+                    ]),
+                    style: detail),
+              if (line.observation.lastEventAt > 0)
+                Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: '${text('观测时间', 'Observed at')}  '),
+                      TextSpan(
+                          text: formatUnixTimestampMinute(
+                              line.observation.lastEventAt),
+                          style: telemetry),
+                    ]),
+                    style: detail),
+            ],
+          ],
         ),
       ),
-    ]);
+    );
   }
 }
 
@@ -439,12 +857,17 @@ class _TrafficReadings extends StatelessWidget {
     final secondaryText = theme.textTheme.bodySmall
         ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     return ExperienceSection(
+      radius: NetPilotRadii.hero,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Volume(upload: flow.uploadBytes, download: flow.downloadBytes),
+            _DirectionReadings(
+              upload: flow.uploadBytes,
+              download: flow.downloadBytes,
+              sample: sample,
+            ),
             const SizedBox(height: 10),
             if (sample == null)
               Text(
@@ -456,18 +879,6 @@ class _TrafficReadings extends StatelessWidget {
                 targetText(context, '速度根据 ${sample.windowCount} 段传输记录计算',
                     'Speeds are based on ${sample.windowCount} periods of recorded transfer.'),
                 style: secondaryText,
-              ),
-              const SizedBox(height: 7),
-              Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                children: [
-                  ..._downloadReadings(context, sample).map(Text.new),
-                  Text(
-                      '${targetText(context, '平均上传', 'Mean upload')}  ${_rate(sample.averageUploadBytesPerSecond)}'),
-                  Text(
-                      '${targetText(context, '实测最高上传', 'Highest measured upload')}  ${_rate(sample.peakUploadBytesPerSecond)}'),
-                ],
               ),
               if (sample.recentDownloadRateDropped)
                 Padding(
@@ -525,7 +936,8 @@ class _NodeReadings extends StatelessWidget {
                     Text(targetText(
                         context, '本次 VPN 连接累计', 'Total for this VPN session')),
                     const SizedBox(height: 6),
-                    _Volume(upload: volume.upload, download: volume.download),
+                    _DirectionReadings(
+                        upload: volume.upload, download: volume.download),
                   ],
                   const SizedBox(height: 12),
                   if (flows.isEmpty)
@@ -538,13 +950,45 @@ class _NodeReadings extends StatelessWidget {
               );
             }
             final line = flows[index - 1];
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.show_chart),
-              title: Text(targetEndpoint(line.target)),
-              subtitle: Text(homeNetworkConnectionState(context, line)),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => Navigator.pop(context, line),
+            final changed =
+                line.observation.routeSource == RuntimeRouteSource.netpilot;
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: ExperienceSection(
+                radius: NetPilotRadii.hero,
+                child: ExperienceTactile(
+                  child: ListTile(
+                    leading: const ExperienceIconTile(Icons.timeline_rounded),
+                    title: Text(targetEndpoint(line.target),
+                        style: const TextStyle(fontFamily: 'monospace')),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(spacing: 5, runSpacing: 4, children: [
+                        ExperienceStatusPill(
+                          label: homeNetworkConnectionState(context, line),
+                          tone: line.quality ==
+                                  HomeNetworkConnectionQuality.twoWay
+                              ? ExperienceTone.positive
+                              : ExperienceTone.neutral,
+                          maxLines: 2,
+                        ),
+                        if (targetRouteSourceLabel(
+                                context, line.observation.routeSource)
+                            case final source?)
+                          ExperienceStatusPill(
+                            label: source,
+                            tone: changed
+                                ? ExperienceTone.action
+                                : ExperienceTone.neutral,
+                            maxLines: 2,
+                          ),
+                      ]),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.pop(context, line),
+                  ),
+                ),
+              ),
             );
           },
         ),
@@ -553,17 +997,94 @@ class _NodeReadings extends StatelessWidget {
   }
 }
 
-class _Volume extends StatelessWidget {
-  const _Volume({required this.upload, required this.download});
+class _DirectionReadings extends StatelessWidget {
+  const _DirectionReadings({
+    required this.upload,
+    required this.download,
+    this.sample,
+  });
   final int upload, download;
+  final HomeNetworkTransfer? sample;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-        spacing: 18,
-        runSpacing: 6,
-        children:
-            _volumeReadings(context, upload, download).map(Text.new).toList(),
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final type = Theme.of(context).textTheme;
+    final directions = [
+      (
+        text('上传', 'Upload'),
+        Icons.north_rounded,
+        upload,
+        sample?.averageUploadBytesPerSecond,
+        sample?.peakUploadBytesPerSecond
+      ),
+      (
+        text('下载', 'Download'),
+        Icons.south_rounded,
+        download,
+        sample?.averageDownloadBytesPerSecond,
+        sample?.peakDownloadBytesPerSecond
+      ),
+    ];
+    return LayoutBuilder(builder: (context, constraints) {
+      const gap = 8.0;
+      final width = constraints.maxWidth < 220
+          ? constraints.maxWidth
+          : (constraints.maxWidth - gap) / 2;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final (label, icon, bytes, average, peak) in directions)
+            SizedBox(
+              width: width,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: NetPilotTheme.fieldSurface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: NetPilotTheme.hairline),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Icon(icon, size: 14, color: NetPilotTheme.brand),
+                        const SizedBox(width: 4),
+                        Expanded(child: Text(label, style: type.labelMedium)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Text(formatByteCount(bytes),
+                          style: type.titleMedium?.copyWith(
+                              fontFamily: 'monospace',
+                              color: NetPilotTheme.engineNavy)),
+                      if (average != null && peak != null) ...[
+                        const SizedBox(height: 6),
+                        for (final (stat, rate) in [
+                          (text('平均', 'Mean'), average),
+                          (text('实测最高', 'Measured peak'), peak),
+                        ])
+                          Text.rich(
+                              TextSpan(children: [
+                                TextSpan(text: '$stat  '),
+                                TextSpan(
+                                    text: homeNetworkTransferRate(rate),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace')),
+                              ]),
+                              style: type.bodySmall
+                                  ?.copyWith(color: NetPilotTheme.graphMuted)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       );
+    });
+  }
 }
 
 String homeNetworkConnectionState(

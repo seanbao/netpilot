@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'ordinary_traffic_setup_test.dart' show OrdinaryHost, rule;
 import 'enhancement_grants_page_test.dart'
     show show, h, version, GrantSourceAuthority;
+import 'support/product_test_fonts.dart';
 
 String hashOf(int n) => 'sha256:${n.toRadixString(16).padLeft(64, "0")}';
 
@@ -139,6 +142,78 @@ class DailyHost extends OrdinaryHost {
 }
 
 void main() {
+  setUpAll(loadProductTestFonts);
+  for (final viewport in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets('expanded daily rules remain lazy at $viewport $scale',
+          (t) async {
+        t.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        final host = DailyHost(rows: [
+          for (var i = 0; i < 1000; i++) rule(i),
+          rule(1000, kind: 'Match'),
+        ]);
+        await show(t, host,
+            ordinaryTraffic: true,
+            viewport: viewport,
+            theme: NetPilotTheme.data());
+        final list = find.byKey(const Key('daily-rule-list'));
+        final scroll =
+            find.descendant(of: list, matching: find.byType(Scrollable)).first;
+        final pos = t.state<ScrollableState>(scroll).position;
+        Finder choice(int index) => find.byKey(ValueKey('daily-rule-$index'));
+        final first = choice(0);
+        final showMore = find.text('显示更多规则');
+        Future<void> reveal(Finder finder, double delta) async {
+          await t.scrollUntilVisible(finder.hitTestable(), delta,
+              scrollable: scroll);
+          await t.pumpAndSettle();
+        }
+
+        await reveal(first, 120);
+        final before = pos.pixels;
+        await t.tap(first);
+        await t.pumpAndSettle();
+        expect(t.widget<CheckboxListTile>(first).value, isTrue);
+        final semantics = find.bySemanticsLabel(RegExp(r'^site0\.example'));
+        expect(semantics, findsOneWidget);
+        expect(
+            t
+                .getSemantics(semantics)
+                .getSemanticsData()
+                .flagsCollection
+                .isChecked,
+            CheckedState.isTrue);
+        expect(pos.pixels, closeTo(before, 1));
+        for (var i = 0; i < 2; i++) {
+          await reveal(showMore, 135);
+          await t.tap(showMore);
+          await t.pumpAndSettle();
+        }
+        await reveal(choice(24), 190);
+        expect(first, findsNothing);
+        expect(choice(999), findsNothing);
+        pos.jumpTo(0);
+        await t.pumpAndSettle();
+        expect(choice(24), findsNothing);
+        await reveal(first, 120);
+        expect(t.widget<CheckboxListTile>(first).value, isTrue);
+        final search = find.byKey(const Key('daily-rule-search'));
+        await reveal(search, -120);
+        await t.enterText(search, 'site999.example');
+        await t.pumpAndSettle();
+        await reveal(choice(999), 100);
+        expect(choice(0), findsNothing);
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
   testWidgets(
       'saving only the other rules requires an explicit choice and leaves the default untouched',
       (t) async {

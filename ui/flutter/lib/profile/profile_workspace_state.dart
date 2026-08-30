@@ -188,8 +188,13 @@ class ProfileWorkspaceSnapshot {
                 incomingProfileId.isEmpty ||
                 currentProfileId == incomingProfileId);
     final probeStillMatchesRuntime = currentRuntimeConfig != null &&
-        currentRuntimeConfig.stateVersion == runtimeConfig.stateVersion &&
-        sameProfile;
+        sameProfile &&
+        runtimeConfig.stateVersion.covers(currentRuntimeConfig.stateVersion) &&
+        (currentRuntimeConfig.hasSameConfiguration(runtimeConfig) ||
+            (currentRuntimeConfig.configurationRevision.isEmpty &&
+                runtimeConfig.configurationRevision.isEmpty &&
+                currentRuntimeConfig.stateVersion ==
+                    runtimeConfig.stateVersion));
     return ProfileWorkspaceSnapshot(
       profile: profile,
       catalog: catalog,

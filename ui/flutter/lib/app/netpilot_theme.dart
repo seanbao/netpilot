@@ -1,48 +1,77 @@
 import 'package:flutter/material.dart';
 
+/// Device posture tiers for slab phones, book foldables, and 16:10 wide foldables.
+enum NetPilotPosture { slab, bookFold, wideFold }
+
 /// Stable layout values shared by NetPilot product surfaces.
 abstract final class NetPilotSpacing {
   static const double xxs = 4;
   static const double xs = 8;
-  static const double sm = 12;
-  static const double md = 16;
-  static const double lg = 24;
-  static const double xl = 32;
+  static const double sm = 10;
+  static const double md = 14;
+  static const double lg = 20;
+  static const double xl = 28;
 }
 
 abstract final class NetPilotRadii {
-  static const double control = 14;
-  static const double card = 20;
-  static const double hero = 26;
+  static const double control = 8;
+  static const double card = 12;
+  static const double hero = 14;
   static const double pill = 999;
 }
 
 abstract final class NetPilotLayout {
   static const double minimumTouchTarget = 48;
-  static const double maximumContentWidth = 880;
+  static const double maximumContentWidth = 1280;
   static const double navigationRailMinWidth = 600;
+  static const double bookFoldMinWidth = 640;
+  static const double wideFoldMinWidth = 920;
   static const double extendedRailMinWidth = 1040;
-  static const double dashboardColumnsMinWidth = 640;
-  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(16, 10, 16, 20);
+  static const double dashboardColumnsMinWidth = 620;
+  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(12, 8, 12, 16);
+
+  static NetPilotPosture postureOf(Size size) {
+    final aspect = size.height > 0 ? size.width / size.height : 1.0;
+    if (size.width >= wideFoldMinWidth ||
+        (size.width >= 820 && aspect >= 1.34)) {
+      return NetPilotPosture.wideFold;
+    }
+    if (size.width >= navigationRailMinWidth) {
+      return NetPilotPosture.bookFold;
+    }
+    return NetPilotPosture.slab;
+  }
 }
 
-/// One light workspace palette with shared colors for routes and status.
+/// One light AeroGrid 2026 workspace palette with crisp glacier surfaces and electric cobalt accents.
 abstract final class NetPilotTheme {
   static const Color canvas = Color(0xfff7f8fb);
-  static const Color graphDeep = Color(0xfff6f9fd);
-  static const Color graphBlue = Color(0xffedf3fa);
-  static const Color graphBorder = Color(0xffbfd2e8);
-  static const Color graphInk = Color(0xff172c44);
-  static const Color graphMuted = Color(0xff4e627c);
-  static const Color brand = Color(0xff315c91);
+  static const Color graphDeep = Color(0xfff8fafd);
+  static const Color graphBlue = Color(0xffeff6ff);
+  static const Color graphBorder = Color(0xffdce3ee);
+  static const Color hairline = Color(0xffe2e8f0);
+  static const Color fieldSurface = Color(0xfff8fafc);
+  static const Color graphInk = Color(0xff0b1324);
+  static const Color graphMuted = Color(0xff475569);
+  static const Color brand = Color(0xff1456f0);
   static const Color brandDeep = Color(0xff264871);
+  static const Color engineNavy = Color(0xff0d254c);
   static const Color brandHighlight = Color(0xff9ed8ff);
+  static const Color cyan = Color(0xff0099b8);
+  static const Color obsidian = Color(0xff0f172a);
   static const Color ink = graphInk;
-  static const Color healthy = Color(0xff23725f);
-  static const Color healthySurface = Color(0xffe9f4ef);
-  static const Color caution = Color(0xff795117);
-  static const Color cautionSurface = Color(0xfffcf0ce);
-  static const Color problem = Color(0xff9f3852);
+  static const Color healthy = Color(0xff046c4e);
+  static const Color healthyBright = Color(0xff059669);
+  static const Color healthySurface = Color(0xffecfdf5);
+  static const Color healthyBorder = Color(0xffa7f3d0);
+  static const Color caution = Color(0xff92400e);
+  static const Color cautionBright = Color(0xffd97706);
+  static const Color cautionSurface = Color(0xfffffbeb);
+  static const Color cautionBorder = Color(0xfffde68a);
+  static const Color problem = Color(0xffb91c1c);
+  static const Color problemBright = Color(0xffdc2626);
+  static const Color problemSurface = Color(0xfffef2f2);
+  static const Color problemBorder = Color(0xfffecaca);
 
   static final _theme = _build();
 
@@ -55,74 +84,109 @@ abstract final class NetPilotTheme {
     ).copyWith(
       primary: brand,
       onPrimary: Colors.white,
-      primaryContainer: const Color(0xffeaf1fb),
-      onPrimaryContainer: const Color(0xff234b7d),
-      secondary: const Color(0xff516881),
+      primaryContainer: const Color(0xffeff4ff),
+      onPrimaryContainer: const Color(0xff0f399e),
+      secondary: const Color(0xff475569),
       onSecondary: Colors.white,
-      secondaryContainer: const Color(0xffeaf0f7),
-      onSecondaryContainer: const Color(0xff344f70),
+      secondaryContainer: const Color(0xffe9eef6),
+      onSecondaryContainer: const Color(0xff1e293b),
       tertiary: healthy,
       onTertiary: Colors.white,
       tertiaryContainer: healthySurface,
-      onTertiaryContainer: const Color(0xff185440),
+      onTertiaryContainer: const Color(0xff065f46),
       error: problem,
       onError: Colors.white,
-      errorContainer: const Color(0xfffaedf1),
-      onErrorContainer: const Color(0xff712741),
+      errorContainer: problemSurface,
+      onErrorContainer: const Color(0xff991b1b),
       surface: canvas,
       onSurface: ink,
       surfaceContainerLowest: Colors.white,
-      surfaceContainerLow: const Color(0xfff7f8fb),
-      surfaceContainer: const Color(0xffeff3f8),
-      surfaceContainerHigh: const Color(0xffe8eef6),
-      surfaceContainerHighest: const Color(0xffe1e9f3),
+      surfaceContainerLow: fieldSurface,
+      surfaceContainer: const Color(0xfff1f5f9),
+      surfaceContainerHigh: const Color(0xffe8edf5),
+      surfaceContainerHighest: const Color(0xffe2e7f0),
       onSurfaceVariant: graphMuted,
-      outline: const Color(0xff647991),
-      outlineVariant: const Color(0xffe0e6ee),
+      outline: const Color(0xff64748b),
+      outlineVariant: hairline,
       surfaceTint: brand,
-      shadow: const Color(0xff172c44),
-      scrim: const Color(0xff172c44),
+      shadow: const Color(0xff0b1324),
+      scrim: const Color(0xff0b1324),
     );
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: colors,
       scaffoldBackgroundColor: canvas,
       visualDensity: VisualDensity.standard,
-      splashFactory: InkRipple.splashFactory,
+      splashFactory: InkSparkle.splashFactory,
     );
+    const tabular = <FontFeature>[FontFeature.tabularFigures()];
     final text = base.textTheme.copyWith(
       headlineSmall: base.textTheme.headlineSmall?.copyWith(
-        fontSize: 21,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.6,
+        fontSize: 19,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.45,
         height: 1.18,
+        fontFeatures: tabular,
       ),
       titleLarge: base.textTheme.titleLarge?.copyWith(
-        fontSize: 19,
+        fontSize: 17,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
+        height: 1.2,
+        fontFeatures: tabular,
       ),
       titleMedium: base.textTheme.titleMedium?.copyWith(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.15,
+        height: 1.24,
+        fontFeatures: tabular,
       ),
       titleSmall: base.textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.1,
+        height: 1.24,
+        fontFeatures: tabular,
       ),
-      bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.4),
-      bodyMedium:
-          base.textTheme.bodyMedium?.copyWith(height: 1.36, letterSpacing: 0),
-      bodySmall:
-          base.textTheme.bodySmall?.copyWith(height: 1.34, letterSpacing: 0),
+      bodyLarge: base.textTheme.bodyLarge?.copyWith(
+        fontSize: 14.5,
+        height: 1.38,
+        fontFeatures: tabular,
+      ),
+      bodyMedium: base.textTheme.bodyMedium?.copyWith(
+        fontSize: 13.5,
+        height: 1.36,
+        letterSpacing: 0,
+        fontFeatures: tabular,
+      ),
+      bodySmall: base.textTheme.bodySmall?.copyWith(
+        fontSize: 12,
+        height: 1.34,
+        letterSpacing: 0,
+        fontFeatures: tabular,
+      ),
       labelLarge: base.textTheme.labelLarge?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0,
+        fontFeatures: tabular,
+      ),
+      labelMedium: base.textTheme.labelMedium?.copyWith(
+        fontSize: 12,
         fontWeight: FontWeight.w600,
+        fontFeatures: tabular,
+      ),
+      labelSmall: base.textTheme.labelSmall?.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.1,
+        fontFeatures: tabular,
       ),
     );
     final cardShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(NetPilotRadii.card),
-      side: BorderSide(color: colors.outlineVariant.withValues(alpha: .62)),
+      side: const BorderSide(color: hairline),
     );
     final controlShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(NetPilotRadii.control),
@@ -133,16 +197,22 @@ abstract final class NetPilotTheme {
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: colors.surfaceContainerLowest,
-        foregroundColor: colors.onSurface,
+        backgroundColor: Colors.white,
+        foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
-        shape: const Border(),
-        titleTextStyle: text.titleLarge?.copyWith(color: colors.onSurface),
+        shape: const Border(bottom: BorderSide(color: hairline)),
+        toolbarHeight: 54,
+        titleTextStyle: text.titleLarge?.copyWith(
+          color: ink,
+          fontSize: 16.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.2,
+        ),
       ),
       cardTheme: CardThemeData(
         color: colors.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
-        shadowColor: colors.shadow.withValues(alpha: 0.07),
+        shadowColor: colors.shadow.withValues(alpha: 0.04),
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: cardShape,
@@ -150,15 +220,16 @@ abstract final class NetPilotTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(64, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: controlShape,
           textStyle: text.labelLarge,
+          elevation: 0,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: controlShape,
           textStyle: text.labelLarge,
         ).copyWith(
@@ -166,17 +237,18 @@ abstract final class NetPilotTheme {
             if (states.contains(WidgetState.disabled)) {
               return BorderSide(color: colors.outlineVariant);
             }
-            if (states.contains(WidgetState.focused)) {
-              return BorderSide(color: colors.primary, width: 2);
+            if (states.contains(WidgetState.focused) ||
+                states.contains(WidgetState.pressed)) {
+              return BorderSide(color: colors.primary, width: 1.6);
             }
-            return BorderSide(color: colors.outline);
+            return BorderSide(color: colors.outline.withValues(alpha: .55));
           }),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: controlShape,
           textStyle: text.labelLarge,
         ),
@@ -184,32 +256,32 @@ abstract final class NetPilotTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
           minimumSize: const Size.square(NetPilotLayout.minimumTouchTarget),
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(NetPilotRadii.control),
           ),
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
+      inputDecorationTheme: const InputDecorationTheme(
+        isDense: true,
         filled: true,
-        fillColor: colors.surfaceContainerLowest,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        fillColor: fieldSurface,
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
-          borderSide: BorderSide(color: colors.outlineVariant),
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderSide: BorderSide(color: graphBorder),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
-          borderSide: BorderSide(color: colors.outlineVariant),
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderSide: BorderSide(color: graphBorder),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
-          borderSide: BorderSide(color: colors.primary, width: 2),
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderSide: BorderSide(color: brand, width: 1.5),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 72,
+        height: 58,
         elevation: 0,
         backgroundColor: colors.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
@@ -235,32 +307,46 @@ abstract final class NetPilotTheme {
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: colors.surfaceContainerHighest,
-          border: Border.all(color: colors.outlineVariant),
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
+          color: colors.onSurface,
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: [
+            BoxShadow(
+              color: colors.shadow.withValues(alpha: .14),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
         ),
-        textStyle: text.bodySmall?.copyWith(color: colors.onSurface),
+        textStyle:
+            text.bodySmall?.copyWith(color: colors.surfaceContainerLowest),
       ),
-      bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: colors.surfaceContainerLowest,
-        modalBackgroundColor: colors.surfaceContainerLowest,
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+        modalBackgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
+        dragHandleColor: Color(0xffcbd5e1),
+        dragHandleSize: Size(32, 4),
         shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(NetPilotRadii.hero),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(20),
           ),
-          side: BorderSide(color: colors.outlineVariant),
+          side: BorderSide(color: hairline),
         ),
       ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: colors.surfaceContainerLowest,
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        shape: cardShape,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(18)),
+          side: BorderSide(color: hairline),
+        ),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: colors.onSurfaceVariant,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        dense: true,
+        minVerticalPadding: 6,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(NetPilotRadii.control),
         ),
@@ -273,6 +359,7 @@ abstract final class NetPilotTheme {
       chipTheme: base.chipTheme.copyWith(
         backgroundColor: colors.surfaceContainerLowest,
         selectedColor: colors.primaryContainer,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         labelStyle: text.labelMedium?.copyWith(color: colors.onSurface),
         secondaryLabelStyle:
             text.labelMedium?.copyWith(color: colors.onPrimaryContainer),
@@ -283,21 +370,23 @@ abstract final class NetPilotTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: colors.surfaceContainerHighest,
-        contentTextStyle: text.bodyMedium?.copyWith(color: colors.onSurface),
-        actionTextColor: colors.primary,
-        closeIconColor: colors.onSurfaceVariant,
+        backgroundColor: colors.onSurface,
+        contentTextStyle:
+            text.bodyMedium?.copyWith(color: colors.surfaceContainerLowest),
+        actionTextColor: brandHighlight,
+        closeIconColor: colors.surfaceContainerLowest.withValues(alpha: .75),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(NetPilotRadii.control),
         ),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: colors.primary,
+        linearTrackColor: colors.primaryContainer,
         linearMinHeight: 3,
       ),
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: colors.primary,
-        selectionColor: colors.primary.withValues(alpha: 0.26),
+        selectionColor: colors.primary.withValues(alpha: 0.2),
         selectionHandleColor: colors.primary,
       ),
       checkboxTheme: CheckboxThemeData(
@@ -334,8 +423,8 @@ abstract final class NetPilotTheme {
         trackOutlineColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) return null;
           return states.contains(WidgetState.selected)
-              ? colors.outlineVariant
-              : colors.outline;
+              ? colors.primary.withValues(alpha: .35)
+              : colors.outline.withValues(alpha: .55);
         }),
       ),
     );

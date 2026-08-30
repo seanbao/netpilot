@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../bridge/control_v1_adapters.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
@@ -534,28 +535,42 @@ class _EnhancementTargetCachePageState
   @override
   Widget build(BuildContext context) {
     final page = _page;
-    Widget body = ListView(padding: const EdgeInsets.all(16), children: [
+    const mono = TextStyle(fontFamily: 'monospace');
+    Widget body = ExperiencePageContent(
+        child: ListView(padding: NetPilotLayout.pagePadding, children: [
       TargetOperationPendingCard(
           coordinator: widget.operations,
           connectionControlsBuilder: widget.connectionControlsBuilder),
-      Text(
-          widget.target == null
-              ? (widget.profileName.isEmpty
-                  ? widget.profileId
-                  : widget.profileName)
-              : targetEndpoint(widget.target!),
-          style: Theme.of(context).textTheme.titleMedium),
+      ExperienceSection(
+        tone: ExperienceTone.action,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 4,
+          children: [
+            ExperienceSectionHeading(
+                widget.target == null
+                    ? (widget.profileName.isEmpty
+                        ? widget.profileId
+                        : widget.profileName)
+                    : targetEndpoint(widget.target!),
+                compact: true),
+            Text(text('这里查看增强学习的历史，不代表当前线路健康或网站、下载已成功。',
+                'This is enhancement learning history, not proof of current route health, website access or download completion.')),
+            if (page != null) ...[
+              Text(
+                  '${text('快照采集时间', 'Snapshot captured')}: ${_time(page.readUnixMs)} · ${_entries.length}/${page.facts.totalEntries}',
+                  style: mono),
+              Text(
+                  '${text('本页最近接收', 'Page last received')}: ${_time(page.receivedUnixMs)}',
+                  style: mono),
+              Text(text('续页保留采集时的原记录与核验，不刷新当前权限或健康；修改前会重新读取并审阅。',
+                  'Continuations preserve captured records and checks, not current permission or health. Changes require a fresh read and review.')),
+            ],
+          ],
+        ),
+      ),
       const SizedBox(height: 8),
-      Text(text('这里查看增强学习的历史，不代表当前线路健康或网站、下载已成功。',
-          'This is enhancement learning history, not proof of current route health, website access or download completion.')),
-      if (page != null) ...[
-        Text(
-            '${text('快照采集时间', 'Snapshot captured')}: ${_time(page.readUnixMs)} · ${_entries.length}/${page.facts.totalEntries}'),
-        Text(
-            '${text('本页最近接收', 'Page last received')}: ${_time(page.receivedUnixMs)}'),
-        Text(text('续页保留采集时的原记录与核验，不刷新当前权限或健康；修改前会重新读取并审阅。',
-            'Continuations preserve captured records and checks, not current permission or health. Changes require a fresh read and review.')),
-      ],
       if (!_current)
         ExperienceMessage(
             icon: Icons.info_outline,
@@ -585,18 +600,34 @@ class _EnhancementTargetCachePageState
             body: text('这不是“网络没有问题”。未授权、记录到期或尚无合格样本都可能没有记录。',
                 'This does not mean the network is healthy. No authorization, expired history or no qualifying samples may leave this list empty.')),
       for (final entry in _entries)
-        Card(
-            child: Padding(
+        Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ExperienceSection(
                 padding: const EdgeInsets.all(12),
                 child: Column(
+                    spacing: 4,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                          '${targetEndpoint(enhancementCacheTargetView(entry.target))} · ${entry.target.protocol.toUpperCase()} · ${entry.target.family.toUpperCase()}'),
+                          '${targetEndpoint(enhancementCacheTargetView(entry.target))} · ${entry.target.protocol.toUpperCase()} · ${entry.target.family.toUpperCase()}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.merge(mono)),
+                      ExperienceStatusPill(
+                        tone: entry.validUntilUnixMs.toInt() > _now
+                            ? ExperienceTone.neutral
+                            : ExperienceTone.caution,
+                        label: entry.validUntilUnixMs.toInt() > _now
+                            ? text('保留的观察', 'Retained observation')
+                            : text('已过保留期', 'Retention ended'),
+                      ),
                       Text(
-                          '${text('观察时间', 'Observed')}: ${_time(entry.observedAtUnixMs.toInt())}'),
+                          '${text('观察时间', 'Observed')}: ${_time(entry.observedAtUnixMs.toInt())}',
+                          style: mono),
                       Text(
-                          '${text('记录保留至', 'History retained until')}: ${_time(entry.validUntilUnixMs.toInt())}'),
+                          '${text('记录保留至', 'History retained until')}: ${_time(entry.validUntilUnixMs.toInt())}',
+                          style: mono),
                       for (final path in entry.paths)
                         Text(
                             '${path.path.type == 'direct' ? text('直连路径', 'Direct path') : text('已审阅代理路径', 'Reviewed proxy path')} · ${path.level} · ${path.retainedEventCount} ${text('条观察', 'observations')}'),
@@ -661,7 +692,7 @@ class _EnhancementTargetCachePageState
             child: Text(text(
                 '审阅并恢复原快照历史', 'Review and restore original snapshot history'))),
       ],
-    ]);
+    ]));
     final controls = widget.connectionControlsBuilder;
     if (controls != null) {
       body = ConnectionPageBody(

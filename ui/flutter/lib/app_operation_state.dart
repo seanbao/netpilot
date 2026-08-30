@@ -2,6 +2,8 @@ import 'app_strings.dart';
 import 'bridge/control_v1_errors.dart';
 import 'bridge/gen/netpilot/v1/common.pb.dart' as common;
 
+const profileFilePickerBusyPhase = 'profile_file_picker';
+
 enum UiMessageKind {
   profileTextRequired,
   notificationPermissionDenied,
@@ -31,6 +33,11 @@ enum UiMessageKind {
   ruleDraftCleanupFailed,
   tunnelStatusReadWarning,
   profileFileTooLarge,
+  profileFilePickerUnavailable,
+  profileFileSourceInvalid,
+  profileFilePermissionDenied,
+  profileFileReadFailed,
+  profileFileReadTimedOut,
   bridgeError,
   rawText,
 }
@@ -38,7 +45,10 @@ enum UiMessageKind {
 class UiMessage {
   const UiMessage(this.kind, [this.detail = '']);
 
-  factory UiMessage.bridgeError(Object error) {
+  factory UiMessage.bridgeError(
+    Object error, {
+    bool pickingProfileFile = false,
+  }) {
     if (error is NotificationPermissionRequestCancelled) {
       return const UiMessage(UiMessageKind.notificationPermissionInterrupted);
     }
@@ -49,6 +59,25 @@ class UiMessage {
         error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST &&
         error.activityRequestBrokerCode == 'PROFILE_FILE_TOO_LARGE') {
       return const UiMessage(UiMessageKind.profileFileTooLarge);
+    }
+    if (pickingProfileFile &&
+        error is NetPilotControlV1Exception &&
+        error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST) {
+      final kind = switch (error.activityRequestBrokerCode) {
+        'ACTIVITY_NOT_RESUMED' ||
+        'ACTIVITY_LAUNCH_FAILED' ||
+        'PROFILE_FILE_PICKER_UNAVAILABLE' =>
+          UiMessageKind.profileFilePickerUnavailable,
+        'PROFILE_FILE_SOURCE_INVALID' => UiMessageKind.profileFileSourceInvalid,
+        'PROFILE_FILE_PERMISSION_DENIED' =>
+          UiMessageKind.profileFilePermissionDenied,
+        'PROFILE_FILE_READ_FAILED' ||
+        'PROFILE_FILE_READER_UNAVAILABLE' =>
+          UiMessageKind.profileFileReadFailed,
+        'PROFILE_FILE_READ_TIMEOUT' => UiMessageKind.profileFileReadTimedOut,
+        _ => null,
+      };
+      if (kind != null) return UiMessage(kind);
     }
     if (error is NetPilotControlV1Exception &&
         error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST &&
@@ -129,6 +158,16 @@ class UiMessage {
         return t.ruleReviewExpired;
       case UiMessageKind.profileFileTooLarge:
         return t.profileFileTooLarge;
+      case UiMessageKind.profileFilePickerUnavailable:
+        return t.profileFilePickerUnavailable;
+      case UiMessageKind.profileFileSourceInvalid:
+        return t.profileFileSourceInvalid;
+      case UiMessageKind.profileFilePermissionDenied:
+        return t.profileFilePermissionDenied;
+      case UiMessageKind.profileFileReadFailed:
+        return t.profileFileReadFailed;
+      case UiMessageKind.profileFileReadTimedOut:
+        return t.profileFileReadTimedOut;
       case UiMessageKind.bridgeError:
         return t.errorMessage(detail);
       case UiMessageKind.tunnelStatusReadWarning:
@@ -200,7 +239,12 @@ class UiOperationState {
   }
 
   UiOperationState showBridgeError(Object error) {
-    return showError(UiMessage.bridgeError(error));
+    return showError(
+      UiMessage.bridgeError(
+        error,
+        pickingProfileFile: busyPhase == profileFilePickerBusyPhase,
+      ),
+    );
   }
 
   UiOperationState showNotice(UiMessage notice) {

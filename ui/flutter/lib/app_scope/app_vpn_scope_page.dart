@@ -367,132 +367,84 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                     if (_baseline != null) ...[
                                       ExperienceSectionHeading(
                                           text('范围模式', 'Scope mode')),
-                                      ExperienceSection(
-                                        child: Column(
-                                          children: [
-                                            for (final (
-                                                  mode,
-                                                  title,
-                                                  description
-                                                ) in [
-                                              (
-                                                'all',
-                                                text(
-                                                    '所有应用', 'All applications'),
-                                                text('所有应用都纳入 VPN。',
-                                                    'Every application uses the VPN.')
-                                              ),
-                                              (
-                                                'include',
-                                                text('仅选中的应用',
-                                                    'Only selected applications'),
-                                                text('名单以外的应用使用系统网络。',
-                                                    'Applications outside this list use the system network.')
-                                              ),
-                                              (
-                                                'exclude',
-                                                text('绕过选中的应用',
-                                                    'Bypass selected applications'),
-                                                text('名单内的应用使用系统网络，其余纳入 VPN。',
-                                                    'Listed applications use the system network; all others use the VPN.')
-                                              ),
-                                            ]) ...[
-                                              if (mode != 'all')
-                                                const Divider(height: 1),
-                                              Semantics(
-                                                checked: _mode == mode,
-                                                inMutuallyExclusiveGroup: true,
-                                                enabled: !_editingBlocked,
-                                                label: '$title. $description',
-                                                onTap: _editingBlocked
-                                                    ? null
-                                                    : () => _selectMode(mode),
-                                                child: ExcludeSemantics(
-                                                    child: ListTile(
-                                                  dense: true,
-                                                  minTileHeight: 48,
-                                                  key: ValueKey(
-                                                      'app-scope-mode-$mode'),
-                                                  leading: Icon(
-                                                      _mode == mode
-                                                          ? Icons
-                                                              .radio_button_checked
-                                                          : Icons
-                                                              .radio_button_off,
-                                                      color: _mode == mode
-                                                          ? Theme.of(context)
-                                                              .colorScheme
-                                                              .primary
-                                                          : null),
-                                                  title: Text(title),
-                                                  subtitle: Text(description),
-                                                  onTap: _editingBlocked
-                                                      ? null
-                                                      : () => _selectMode(mode),
-                                                )),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
+                                      _scopeModes(context),
                                       if (_mode != 'all') ...[
                                         ExperienceSectionHeading(
                                             text('应用名单', 'Applications')),
-                                        TextField(
-                                          key: const Key('app-scope-search'),
-                                          enabled: !_editingBlocked,
-                                          decoration: InputDecoration(
-                                              labelText: text('搜索应用或包名',
-                                                  'Search applications or package names'),
-                                              prefixIcon:
-                                                  const Icon(Icons.search)),
-                                          onChanged: (value) =>
-                                              setState(() => _search = value),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(text(
-                                            '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
-                                            '${_selected.length} selected. Saved apps outside this list are kept.')),
-                                        if (_mode == 'include' &&
-                                            _selected.isEmpty)
-                                          Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 8),
-                                              child: Text(
-                                                  text('至少选择一个应用。',
-                                                      'Select at least one application.'),
-                                                  style: TextStyle(
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .error))),
-                                        const SizedBox(height: 12),
-                                        for (final app in visible)
-                                          CheckboxListTile(
-                                            dense: true,
-                                            key: ValueKey(
-                                                'app-scope-${app.packageName}'),
-                                            controlAffinity:
-                                                ListTileControlAffinity.leading,
-                                            value: _selected
-                                                .contains(app.packageName),
-                                            title: Text(app.label),
-                                            subtitle: Text(app.packageName),
-                                            onChanged: _editingBlocked
-                                                ? null
-                                                : (value) => setState(() {
-                                                      value == true
-                                                          ? _selected.add(
-                                                              app.packageName)
-                                                          : _selected.remove(
-                                                              app.packageName);
-                                                      _saved = false;
-                                                    }),
+                                        ExperienceSection(
+                                          padding: const EdgeInsets.all(12),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              TextField(
+                                                key: const Key(
+                                                    'app-scope-search'),
+                                                enabled: !_editingBlocked,
+                                                decoration: InputDecoration(
+                                                    filled: true,
+                                                    labelText: text('搜索应用或包名',
+                                                        'Search applications or package names'),
+                                                    prefixIcon: const Icon(
+                                                        Icons.search)),
+                                                onChanged: (value) => setState(
+                                                    () => _search = value),
+                                              ),
+                                              const SizedBox(height: 12),
+                                              Text(text(
+                                                  '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
+                                                  '${_selected.length} selected. Saved apps outside this list are kept.')),
+                                              if (_mode == 'include' &&
+                                                  _selected.isEmpty)
+                                                Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                            top: 8),
+                                                    child: Text(
+                                                        text('至少选择一个应用。',
+                                                            'Select at least one application.'),
+                                                        style: TextStyle(
+                                                            color: Theme.of(
+                                                                    context)
+                                                                .colorScheme
+                                                                .error))),
+                                              const SizedBox(height: 12),
+                                              for (final app in visible)
+                                                CheckboxListTile(
+                                                  dense: true,
+                                                  key: ValueKey(
+                                                      'app-scope-${app.packageName}'),
+                                                  controlAffinity:
+                                                      ListTileControlAffinity
+                                                          .leading,
+                                                  value: _selected.contains(
+                                                      app.packageName),
+                                                  title: Text(app.label),
+                                                  subtitle: Text(
+                                                      app.packageName,
+                                                      style: const TextStyle(
+                                                          fontFamily:
+                                                              'monospace')),
+                                                  onChanged: _editingBlocked
+                                                      ? null
+                                                      : (value) => setState(() {
+                                                            value == true
+                                                                ? _selected.add(app
+                                                                    .packageName)
+                                                                : _selected
+                                                                    .remove(app
+                                                                        .packageName);
+                                                            _saved = false;
+                                                          }),
+                                                ),
+                                              if (visible.isEmpty)
+                                                ExperienceMessage(
+                                                    icon: Icons.search_off,
+                                                    title: text('没有匹配的应用。',
+                                                        'No matching applications.')),
+                                            ],
                                           ),
-                                        if (visible.isEmpty)
-                                          ExperienceMessage(
-                                              icon: Icons.search_off,
-                                              title: text('没有匹配的应用。',
-                                                  'No matching applications.')),
+                                        ),
                                       ],
                                     ],
                                   ],
@@ -508,9 +460,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                     ),
                                   ),
                                 if (_baseline != null)
-                                  ExperienceSection(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(16),
+                                  ConnectionActionDock(
+                                    contentWidth:
+                                        NetPilotLayout.maximumContentWidth,
+                                    controls: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          12, 5, 12, 8),
                                       child: FilledButton(
                                         key: const Key('app-scope-save'),
                                         style: settledSaved
@@ -563,6 +518,96 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                 ))),
       ),
     );
+  }
+
+  Widget _scopeModes(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final modes = [
+      (
+        'all',
+        Icons.apps_rounded,
+        text('所有应用', 'All applications'),
+        text('所有应用都纳入 VPN。', 'Every application uses the VPN.')
+      ),
+      (
+        'include',
+        Icons.playlist_add_check_rounded,
+        text('仅选中的应用', 'Only selected applications'),
+        text('名单以外的应用使用系统网络。',
+            'Applications outside this list use the system network.')
+      ),
+      (
+        'exclude',
+        Icons.alt_route_rounded,
+        text('绕过选中的应用', 'Bypass selected applications'),
+        text('名单内的应用使用系统网络，其余纳入 VPN。',
+            'Listed applications use the system network; all others use the VPN.')
+      ),
+    ];
+    return LayoutBuilder(builder: (context, constraints) {
+      const gap = 8.0;
+      final horizontal = constraints.maxWidth >= 720 &&
+          MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+      final tiles = [
+        for (final (mode, icon, title, description) in modes)
+          Semantics(
+            checked: _mode == mode,
+            inMutuallyExclusiveGroup: true,
+            enabled: !_editingBlocked,
+            label: '$title. $description',
+            onTap: _editingBlocked ? null : () => _selectMode(mode),
+            child: ExcludeSemantics(
+              child: ExperienceSection(
+                tone: _mode == mode
+                    ? ExperienceTone.action
+                    : ExperienceTone.neutral,
+                borderColor: _mode == mode ? colors.primary : null,
+                child: ExperienceTactile(
+                  enabled: !_editingBlocked,
+                  child: ListTile(
+                    key: ValueKey('app-scope-mode-$mode'),
+                    dense: true,
+                    minTileHeight: NetPilotLayout.minimumTouchTarget,
+                    tileColor: _mode == mode ? colors.primaryContainer : null,
+                    leading: ExperienceIconTile(icon,
+                        tone: _mode == mode
+                            ? ExperienceTone.action
+                            : ExperienceTone.neutral),
+                    trailing: horizontal
+                        ? null
+                        : Icon(
+                            _mode == mode
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            size: 19,
+                            color: _mode == mode
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
+                    title: Text(title, style: theme.textTheme.titleSmall),
+                    subtitle: Text(description),
+                    onTap: _editingBlocked ? null : () => _selectMode(mode),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ];
+      return horizontal
+          ? IntrinsicHeight(
+              child: Row(
+                spacing: gap,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final tile in tiles) Expanded(child: tile)],
+              ),
+            )
+          : Column(
+              spacing: gap,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: tiles,
+            );
+    });
   }
 
   void _selectMode(String mode) => setState(() {

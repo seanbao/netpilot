@@ -157,6 +157,32 @@ void main() {
     expect(nextVersion.pathProbeResult, isNull);
   });
 
+  test('runtime telemetry preserves a probe until its configuration changes',
+      () {
+    final probe = _probeResult('https://probe.example');
+    final current = ProfileWorkspaceSnapshot(
+      profile:
+          _profileFromSummary(_profileList(profileIds: ['a']).profiles.single),
+      catalog: null,
+      runtimeConfig: _runtimeConfig('balanced', generation: 4, profileId: 'a')
+          .copyWith(configurationRevision: 'sha256:unchanged'),
+      compiledPreview: const CompiledProfilePreview.empty(),
+      pathProbeResult: probe,
+    );
+
+    final refreshed = current.updateRuntimeConfig(
+      _runtimeConfig('balanced', generation: 9, profileId: 'a')
+          .copyWith(configurationRevision: 'sha256:unchanged'),
+    );
+    final edited = refreshed.updateRuntimeConfig(
+      _runtimeConfig('latency_first', generation: 10, profileId: 'a')
+          .copyWith(configurationRevision: 'sha256:edited'),
+    );
+
+    expect(refreshed.pathProbeResult, same(probe));
+    expect(edited.pathProbeResult, isNull);
+  });
+
   test('runtime state-version changes invalidate the compiled draft preview',
       () {
     final profileList = _profileList(profileIds: const ['a']);

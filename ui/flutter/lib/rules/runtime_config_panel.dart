@@ -9,6 +9,7 @@ import '../diagnostics/runtime_overview.dart';
 import '../diagnostics/status_classifier.dart';
 import '../widgets/tunnel_presentation.dart';
 import '../home/adaptive_routing_status_card.dart';
+import '../design/experience_components.dart';
 import 'runtime_policy_panel.dart';
 import 'runtime_rule_widgets.dart';
 
@@ -104,39 +105,39 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
         config.observationTotal > 0 ||
         config.metricSamples.isNotEmpty ||
         config.metricSampleTotal > 0;
-    return Card(
-      margin: EdgeInsets.zero,
+    return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (widget.section == RuntimeConfigSection.policy) ...[
-              Text(
-                t.policyAndPaths,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              ExperienceSectionHeading(t.policyAndPaths, compact: true),
               const SizedBox(height: 12),
             ],
             if (widget.section == RuntimeConfigSection.rules) ...[
-              Row(children: [
-                Expanded(
-                    child: Text(t.netpilotRules,
-                        style: Theme.of(context).textTheme.titleMedium)),
-                const SizedBox(width: 8),
-                Semantics(
-                  identifier: runtimeRuleEditorSemanticsIdentifier,
-                  button: true,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.tonalIcon(
-                      onPressed: widget.busy ? null : _createRule,
-                      icon: const Icon(Icons.add_road_outlined),
-                      label: Text(t.newRule),
+              OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+                      const ExperienceIconTile(Icons.rule_outlined,
+                          tone: ExperienceTone.action),
+                      Flexible(
+                          child: ExperienceSectionHeading(t.netpilotRules,
+                              compact: true)),
+                    ]),
+                    Semantics(
+                      identifier: runtimeRuleEditorSemanticsIdentifier,
+                      button: true,
+                      child: FilledButton.tonalIcon(
+                        onPressed: widget.busy ? null : _createRule,
+                        icon: const Icon(Icons.add_road_outlined),
+                        label: Text(t.newRule),
+                      ),
                     ),
-                  ),
-                ),
-              ]),
+                  ]),
               const SizedBox(height: 12),
             ],
             if (widget.section == RuntimeConfigSection.combined) ...[

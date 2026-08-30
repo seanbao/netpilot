@@ -855,33 +855,34 @@ void main() {
     }
   });
 
-  testWidgets('ConfigPage blocks profile edits while the VPN owns a profile',
+  testWidgets(
+      'ConfigPage exposes read-only preview while profile edits are blocked',
       (tester) async {
     _useLargeViewport(tester);
     final controller = TextEditingController(text: 'mode: rule');
     addTearDown(controller.dispose);
 
-    await tester.pumpWidget(
-      _wrap(
-        ConfigPage(
-          profile: null,
-          editorSnapshot: _editor(ProfileEditorStatus.modified),
-          controller: controller,
-          busy: false,
-          profileMutationBlocked: true,
-          compiledHash: null,
-          compiledConfig: null,
-          compiledWarnings: const [],
-          compiledRuntimeRules: const [],
-          onPickFile: () {},
-          onLoadSample: () {},
-          onSave: () {},
-          onDiscard: () {},
-          onPreview: () {},
-        ),
-      ),
-    );
+    var previews = 0;
+    Widget page({required bool canPreview}) => _wrap(
+          ConfigPage(
+            profile: null,
+            editorSnapshot: _editor(ProfileEditorStatus.modified),
+            controller: controller,
+            busy: false,
+            profileMutationBlocked: true,
+            compiledHash: null,
+            compiledConfig: null,
+            compiledWarnings: const [],
+            compiledRuntimeRules: const [],
+            onPickFile: () {},
+            onLoadSample: () {},
+            onSave: () {},
+            onDiscard: () {},
+            onPreview: canPreview ? () => previews++ : null,
+          ),
+        );
 
+    await tester.pumpWidget(page(canPreview: true));
     await _expandRawYaml(tester);
     expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
     expect(find.widgetWithText(FilledButton, '选择 YAML 文件'), findsNothing);
@@ -893,7 +894,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    for (final label in ['载入示例', '丢弃修改', '预览配置']) {
+    for (final label in ['载入示例', '丢弃修改']) {
       expect(
         tester
             .widget<OutlinedButton>(
@@ -903,6 +904,18 @@ void main() {
         isNull,
       );
     }
+    final preview = find
+        .bySemanticsIdentifier(configPreviewProfileArtifactSemanticsIdentifier);
+    await tester.tap(preview);
+    expect(previews, 1);
+
+    await tester.pumpWidget(page(canPreview: false));
+    expect(preview, findsOneWidget);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '预览配置'))
+            .onPressed,
+        isNull);
   });
 
   testWidgets('ConfigPage renders profile and compiled preview sections',

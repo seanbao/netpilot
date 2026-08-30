@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/experience_components.dart';
 
 class Metric extends StatelessWidget {
   const Metric({super.key, required this.label, required this.value});
@@ -12,28 +13,36 @@ class Metric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Container(
       constraints: const BoxConstraints(
-        minHeight: NetPilotLayout.minimumTouchTarget,
+        minHeight: 40,
         maxWidth: 200,
       ),
       padding: const EdgeInsets.symmetric(
-        horizontal: NetPilotSpacing.sm,
-        vertical: NetPilotSpacing.xs,
+        horizontal: 10,
+        vertical: 6,
       ),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
         borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 2),
           Text(
             value,
-            style: Theme.of(context).textTheme.titleSmall,
+            style: theme.textTheme.titleSmall,
             overflow: TextOverflow.ellipsis,
             maxLines: 1,
           ),
@@ -61,7 +70,11 @@ class NodeList extends StatelessWidget {
         for (final node in nodes)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.hub_outlined),
+            leading: const ExperienceIconTile(
+              Icons.hub_outlined,
+              tone: ExperienceTone.action,
+              size: 34,
+            ),
             title: Text(node.displayName),
             subtitle: Text(
               t.nodeTechnicalSummary(node.type, node.endpointHash),
@@ -85,25 +98,43 @@ class StatusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final accent = isError ? colors.error : colors.primary;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(NetPilotSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: NetPilotSpacing.sm,
+        vertical: 11,
+      ),
       decoration: BoxDecoration(
-        color: isError ? colors.errorContainer : colors.secondaryContainer,
+        color: isError
+            ? colors.errorContainer
+            : Color.lerp(
+                colors.surfaceContainerLowest, colors.primaryContainer, .55),
         borderRadius: BorderRadius.circular(NetPilotRadii.control),
         border: Border.all(
-          color: isError ? colors.error : colors.outlineVariant,
+          color: isError
+              ? NetPilotTheme.problemBorder
+              : colors.primary.withValues(alpha: .22),
         ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
-            isError ? Icons.error_outline : Icons.info_outline,
+            isError ? Icons.error_outline_rounded : Icons.info_outline_rounded,
             size: 20,
+            color: accent,
           ),
-          const SizedBox(width: NetPilotSpacing.xs),
-          Expanded(child: Text(message)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color:
+                        isError ? colors.onErrorContainer : colors.onSurface,
+                  ),
+            ),
+          ),
         ],
       ),
     );
@@ -128,26 +159,31 @@ class WarningList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(NetPilotSpacing.md),
       decoration: BoxDecoration(
-        color: colors.tertiaryContainer,
+        color: NetPilotTheme.cautionSurface,
         borderRadius: BorderRadius.circular(NetPilotRadii.control),
-        border: Border.all(color: colors.outlineVariant),
+        border: Border.all(color: NetPilotTheme.cautionBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.warning_amber_outlined, size: 18),
+              const Icon(
+                Icons.warning_amber_rounded,
+                size: 19,
+                color: NetPilotTheme.caution,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.titleSmall,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: NetPilotTheme.caution,
+                      ),
                 ),
               ),
             ],

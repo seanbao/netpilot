@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/activity/target_evidence_presentation.dart';
@@ -10,7 +11,111 @@ import 'package:netpilot/bridge/target_evidence_models.dart';
 
 import 'support/target_evidence_fixtures.dart';
 
+Finder _paintLayer(String name) => find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.painter.runtimeType.toString() == name,
+    );
+
 void main() {
+  testWidgets('circuit retains its backdrop and plays only topology bursts',
+      (tester) async {
+    AccessCircuitPath path(String destination, {bool active = true}) => (
+          destination: destination,
+          compactDestination: destination,
+          relay: 'Exit A',
+          relayDetail: 'Recent',
+          color: NetPilotTheme.brand,
+          active: active,
+          direct: false,
+          problematic: false,
+          rerouted: false,
+          onRelay: null,
+          onDestination: () {},
+        );
+    Widget app(List<AccessCircuitPath> paths,
+            {String filter = 'all', Set<AccessCircuitTopology>? topology}) =>
+        AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            home: Scaffold(
+              body: AccessPathCircuit(
+                paths: paths,
+                motionScope: filter,
+                motionTopology: topology,
+                deviceLabel: 'Device apps',
+                deviceDetail: 'Recent',
+                engineLabel: 'Rules engine',
+                engineDetail: 'In session',
+                height: 170,
+              ),
+            ),
+          ),
+        );
+    final backdrop = _paintLayer('_CircuitPainter');
+    final comet = _paintLayer('_CircuitCometPainter');
+    final paths = [path('one.example'), path('two.example')];
+    await tester.pumpWidget(app(paths));
+    expect(comet, findsOneWidget);
+    final staticPaint = tester.renderObject<RenderCustomPaint>(backdrop);
+    final boundary = staticPaint.parent! as RenderRepaintBoundary;
+    final picture = boundary.debugLayer!.firstChild;
+    expect(picture, isA<PictureLayer>());
+    await tester.pump(const Duration(milliseconds: 390));
+    expect(boundary.debugLayer!.firstChild, same(picture));
+
+    final oldBackdrop = tester.widget<CustomPaint>(backdrop).painter!;
+    final oldComet = tester.widget<CustomPaint>(comet).painter!;
+    await tester.pumpWidget(app([path('one.example'), path('two.example')]));
+    expect(
+        tester
+            .widget<CustomPaint>(backdrop)
+            .painter!
+            .shouldRepaint(oldBackdrop),
+        isFalse);
+    expect(tester.widget<CustomPaint>(comet).painter!.shouldRepaint(oldComet),
+        isFalse);
+    await tester.pumpAndSettle();
+    expect(boundary.debugLayer!.firstChild, same(picture));
+
+    await tester
+        .pumpWidget(app([path('two.example', active: false), paths[0]]));
+    expect(comet, findsNothing);
+    final allPaths = [...paths, path('third.example')];
+    final fullTopology = <AccessCircuitTopology>{
+      for (final path in allPaths)
+        (
+          destination: path.destination,
+          relay: path.relay,
+          rerouted: path.rerouted,
+          problematic: path.problematic,
+        ),
+    };
+    await tester.pumpWidget(app(paths, topology: fullTopology));
+    expect(comet, findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+        app([allPaths[2], paths[0]], topology: fullTopology.toSet()));
+    expect(comet, findsNothing);
+    await tester
+        .pumpWidget(app(paths, filter: 'rerouted', topology: fullTopology));
+    expect(comet, findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester
+        .pumpWidget(app([paths[0], path('third.example')], filter: 'rerouted'));
+    expect(comet, findsOneWidget);
+    expect(tester.hasRunningAnimations, isTrue);
+
+    final platform = tester.binding.platformDispatcher;
+    platform.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(platform.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    expect(comet, findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('shared exits animate only confirmed rerouted groups and lines',
       (tester) async {
     Future<void> finishTransition() async {
@@ -390,6 +495,9 @@ void main() {
     await tester.tap(group);
     await tester.pump();
     expect(ghost, findsOneWidget);
+    final grid = _paintLayer('_FlowGridPainter');
+    expect(grid, findsOneWidget);
+    expect(find.descendant(of: ghost, matching: grid), findsNothing);
     expect(tester.getSize(canvas), overviewSize);
     expect(tester.getCenter(second).dx, closeTo(groupCenter.dx, 1));
     await tester.pump(const Duration(milliseconds: 55));

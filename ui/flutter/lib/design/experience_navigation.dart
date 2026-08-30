@@ -32,19 +32,19 @@ class ExperienceNavigation extends StatelessWidget {
       (
         HomeRoute.home,
         t.connectionWorkspace,
-        Icons.power_settings_new_rounded,
+        Icons.swap_calls_rounded,
         connectionDestinationIdentifier
       ),
       (
         HomeRoute.activity,
         t.accessWorkspace,
-        Icons.route_outlined,
+        Icons.analytics_outlined,
         activityDestinationIdentifier
       ),
       (
         HomeRoute.advancedProfiles,
         t.profilesWorkspace,
-        Icons.folder_open_outlined,
+        Icons.tune_rounded,
         profilesDestinationIdentifier
       ),
     ];
@@ -66,44 +66,50 @@ class ExperienceNavigation extends StatelessWidget {
           onSelected: onSelected,
         ),
     ];
-    return Material(
-      color: colors.surfaceContainerLowest,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: rail
-              ? BorderDirectional(end: BorderSide(color: colors.outlineVariant))
-              : Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: rail
-              ? SizedBox(
-                  width: extended ? 184 : 80,
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.symmetric(
-                        vertical: 12, horizontal: extended ? 12 : 4),
-                    child: Column(children: items),
-                  ),
-                )
-              : Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: _BottomSelection(
-                            index: route.primaryDestinationIndex),
-                      ),
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final item in items) Expanded(child: item)
-                          ],
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+      ),
+      child: Material(
+        color: colors.surfaceContainerLowest,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: rail
+                ? BorderDirectional(
+                    end: BorderSide(color: colors.outlineVariant))
+                : Border(top: BorderSide(color: colors.outlineVariant)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: rail
+                ? SizedBox(
+                    width: extended ? 168 : 68,
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.symmetric(
+                          vertical: 10, horizontal: extended ? 8 : 6),
+                      child: Column(children: items),
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: _BottomSelection(
+                              index: route.primaryDestinationIndex),
                         ),
-                      ),
-                    ],
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final item in items) Expanded(child: item)
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -117,6 +123,7 @@ class _BottomSelection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final duration = ExperienceMotion.inspection(context);
     final alignment = AlignmentDirectional((index - 1).toDouble(), 0);
     final marker = FractionallySizedBox(
@@ -125,10 +132,13 @@ class _BottomSelection extends StatelessWidget {
           child: DecoratedBox(
         key: const ValueKey('primary-destination-marker'),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primaryContainer,
+          color: colors.primaryContainer,
+          border: Border.all(
+            color: colors.primary.withValues(alpha: .20),
+          ),
           borderRadius: BorderRadius.circular(NetPilotRadii.control),
         ),
-        child: const SizedBox(width: 88, height: 42),
+        child: const SizedBox(width: 96, height: 38),
       )),
     );
     return IgnorePointer(
@@ -178,20 +188,27 @@ class _TaskDestination extends StatelessWidget {
     final text = Text(
       label,
       textAlign: rail && extended ? TextAlign.start : TextAlign.center,
-      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            fontSize: rail && !extended ? 11 : 12,
             color: foreground,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
     );
-    final glyph = Icon(
-      selected && target == HomeRoute.advancedProfiles
-          ? Icons.folder_rounded
-          : selected && target == HomeRoute.activity
-              ? Icons.route_rounded
-              : icon,
+    final rawGlyph = Icon(
+      selected && target == HomeRoute.activity
+          ? Icons.analytics_rounded
+          : icon,
       color: foreground,
-      size: 20,
+      size: 19,
     );
+    final glyph = duration == Duration.zero
+        ? rawGlyph
+        : AnimatedScale(
+            scale: selected ? 1.06 : 1.0,
+            duration: duration,
+            curve: ExperienceMotion.curve,
+            child: rawGlyph,
+          );
     final radius = BorderRadius.circular(NetPilotRadii.control);
     return Semantics(
       identifier: identifier,
@@ -200,52 +217,89 @@ class _TaskDestination extends StatelessWidget {
       button: true,
       onTap: () => onSelected(target),
       child: ExcludeSemantics(
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-              horizontal: 2, vertical: rail || compact ? 4 : 7),
-          child: Material(
-            color: rail && selected
-                ? colors.secondaryContainer
-                : Colors.transparent,
-            animateColor: rail,
-            animationDuration: duration,
-            borderRadius: radius,
-            child: Tooltip(
-              message: label,
-              child: InkWell(
-                onTap: () => onSelected(target),
+        child: ExperienceTactile(
+          pressedScale: 0.95,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: 2, vertical: rail || compact ? 3 : 5),
+            child: Material(
+              color: rail && selected
+                  ? colors.primaryContainer
+                  : Colors.transparent,
+              animateColor: rail,
+              animationDuration: duration,
+              shape: RoundedRectangleBorder(
                 borderRadius: radius,
-                focusColor: colors.primary.withValues(alpha: .16),
-                child: Container(
-                  width: rail ? double.infinity : null,
-                  constraints: BoxConstraints(
-                      minHeight: rail || compact ? 48 : 52, minWidth: 48),
-                  padding: EdgeInsets.symmetric(
-                      horizontal: extended ? 12 : 4, vertical: compact ? 2 : 7),
-                  alignment: extended
-                      ? AlignmentDirectional.centerStart
-                      : Alignment.center,
-                  child: compact
-                      ? glyph
-                      : horizontal
-                          ? Row(
-                              mainAxisSize: extended
-                                  ? MainAxisSize.max
-                                  : MainAxisSize.min,
-                              children: [
-                                glyph,
-                                SizedBox(width: extended ? 10 : 6),
-                                Flexible(child: text),
-                              ],
-                            )
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                glyph,
-                                const SizedBox(height: 2),
-                                text
-                              ],
+                side: rail && selected
+                    ? BorderSide(color: colors.primary.withValues(alpha: .22))
+                    : BorderSide.none,
+              ),
+              child: Tooltip(
+                message: label,
+                child: InkWell(
+                  onTap: () => onSelected(target),
+                  borderRadius: radius,
+                  hoverColor: colors.surfaceContainer,
+                  focusColor: colors.primary.withValues(alpha: .16),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (rail)
+                        PositionedDirectional(
+                          start: 0,
+                          top: 10,
+                          bottom: 10,
+                          child: AnimatedOpacity(
+                            duration: duration,
+                            opacity: selected ? 1 : 0,
+                            child: AnimatedScale(
+                              duration: duration,
+                              curve: ExperienceMotion.springCurve,
+                              scale: selected ? 1 : 0.4,
+                              child: Container(
+                                width: 3,
+                                decoration: BoxDecoration(
+                                  color: colors.primary,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
                             ),
+                          ),
+                        ),
+                      Container(
+                        width: rail ? double.infinity : null,
+                        constraints:
+                            const BoxConstraints(minHeight: 48, minWidth: 48),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: extended ? 12 : 4,
+                            vertical: compact ? 2 : 5),
+                        alignment: extended
+                            ? AlignmentDirectional.centerStart
+                            : Alignment.center,
+                        child: compact
+                            ? glyph
+                            : horizontal
+                                ? Row(
+                                    mainAxisSize: extended
+                                        ? MainAxisSize.max
+                                        : MainAxisSize.min,
+                                    children: [
+                                      glyph,
+                                      SizedBox(width: extended ? 8 : 5),
+                                      Flexible(child: text),
+                                    ],
+                                  )
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      glyph,
+                                      const SizedBox(height: 2),
+                                      text
+                                    ],
+                                  ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

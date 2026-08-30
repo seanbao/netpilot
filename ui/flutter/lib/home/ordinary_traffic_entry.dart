@@ -89,12 +89,14 @@ class OrdinaryTrafficEntry extends StatefulWidget {
       this.owner = '',
       this.artifact = '',
       this.network,
-      this.paused = false});
+      this.paused = false,
+      this.safetyFences = false});
   final EnhancementGrantClientPort client;
   final EnhancementTargetCacheClientPort? cache;
   final String profileId, configurationRevision, owner, artifact;
   final String? network;
   final bool connected, paused;
+  final bool safetyFences;
   final Future<void> Function() onOpen;
   @override
   State<OrdinaryTrafficEntry> createState() => _OrdinaryTrafficEntryState();
@@ -223,6 +225,186 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     final zh = context.appLanguage == AppLanguage.zh;
     String t(String cn, String en) => zh ? cn : en;
     final d = desired;
+    if (widget.safetyFences) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final active = d?.slots
+          .where((slot) {
+            final record = slot.record;
+            return slot.desiredState == 'active' &&
+                record.origin == 'explicit_review_confirm' &&
+                record.source.profileId == d.profileId &&
+                record.source.configurationRevision ==
+                    d.configurationRevision &&
+                (record.expiresAtUnixMs.toInt() == 0 ||
+                    record.expiresAtUnixMs.toInt() > now);
+          })
+          .map((slot) => slot.record)
+          .toList();
+      final within = active
+          ?.where((record) => record.permissions.withinOriginalGroup)
+          .length;
+      final across = active?.any((record) =>
+          record.permissions.otherGroups.isNotEmpty &&
+          record.scope.hasRule() &&
+          record.scope.rule.originalAdapter != 'DIRECT');
+      final crossover = active?.any((record) =>
+          record.permissions.directToProxy || record.permissions.proxyToDirect);
+      String flag(bool? enabled) => enabled == null
+          ? '—'
+          : enabled
+              ? t('已授权', 'Allowed')
+              : t('关闭', 'Off');
+      final entries = [
+        (
+          Icons.tune_rounded,
+          t('组内候选优选', 'Within-group ranking'),
+          within == null ? '—' : t('$within 条授权', '$within permissions'),
+          t('仅调整授权内的新连接', 'New connections in approved scope'),
+          (within ?? 0) > 0
+        ),
+        (
+          Icons.hub_outlined,
+          t('跨策略组选路', 'Other groups'),
+          flag(across),
+          t('逐条规则单独授权', 'Each rule needs its own approval'),
+          across == true
+        ),
+        (
+          Icons.shield_outlined,
+          t('直连与代理隔离', 'Direct and proxy boundary'),
+          flag(crossover),
+          t('跨边界单独授权', 'Crossing needs separate approval'),
+          crossover == true
+        ),
+      ];
+      final theme = Theme.of(context);
+      Widget card((IconData, String, String, String, bool) entry) {
+        final enabled = entry.$5 && !widget.paused;
+        final status =
+            widget.paused && entry.$3 != '—' ? t('已暂停', 'Paused') : entry.$3;
+        return AnimatedContainer(
+          duration: ExperienceMotion.transition(context),
+          curve: ExperienceMotion.curve,
+          decoration: BoxDecoration(
+            color: enabled ? const Color(0xfff5fcf9) : const Color(0xfff8fafc),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+                color: enabled
+                    ? const Color(0xffa7f3d0)
+                    : const Color(0xffe2e7f0)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(9),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Icon(entry.$1,
+                    size: 14,
+                    color: enabled
+                        ? const Color(0xff046c4e)
+                        : const Color(0xff64748b)),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(entry.$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                          fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 96),
+                  child: Tooltip(
+                    message: entry.$3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? const Color(0xffecfdf5)
+                            : const Color(0xfff1f5f9),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 2),
+                        child: Text(status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: enabled
+                                  ? const Color(0xff046c4e)
+                                  : const Color(0xff475569),
+                            )),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 5),
+              Text(entry.$4,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.5, color: const Color(0xff64748b))),
+            ]),
+          ),
+        );
+      }
+
+      return ExperienceSection(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ExperienceSectionHeading(
+                  t('安全边界', 'Routing authorization'),
+                  compact: true,
+                  trailing: TextButton(
+                    onPressed: widget.onOpen,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      foregroundColor: const Color(0xff1456f0),
+                      minimumSize: const Size(48, 28),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      textStyle: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: Text(t('审阅', 'Review')),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                LayoutBuilder(builder: (context, box) {
+                  final three = box.maxWidth >= 400 &&
+                      MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+                  if (three) {
+                    return IntrinsicHeight(
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (i, entry) in entries.indexed) ...[
+                              if (i > 0) const SizedBox(width: 6),
+                              Expanded(child: card(entry)),
+                            ],
+                          ]),
+                    );
+                  }
+                  return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, entry) in entries.indexed) ...[
+                          if (i > 0) const SizedBox(height: 6),
+                          card(entry),
+                        ],
+                      ]);
+                }),
+              ]),
+        ),
+      );
+    }
     final enabled = d?.slots
             .where((s) => currentOrdinaryPermission(
                 s, d, DateTime.now().millisecondsSinceEpoch))
@@ -272,16 +454,43 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
                                         'Choose which rules may reroute')
                                     : t('连接后可选择允许换线的规则',
                                         'Connect to choose which rules may reroute');
+    final badgeLabel = waiting
+        ? t('待确认', 'Review')
+        : widget.paused
+            ? t('已暂停', 'Paused')
+            : enabled > 0
+                ? t('$enabled 条已授权', '$enabled active')
+                : null;
+    final badgeTone = waiting
+        ? ExperienceTone.caution
+        : widget.paused
+            ? ExperienceTone.neutral
+            : ExperienceTone.action;
     return Semantics(
         identifier: 'netpilot.home.daily_routing',
         container: true,
         child: ListTile(
             key: const Key('home-ordinary-routing'),
             leading: const ExperienceIconTile(Icons.alt_route_rounded,
-                tone: ExperienceTone.action),
+                tone: ExperienceTone.action, size: 32),
             title: Text(context.t.automaticRerouting),
             subtitle: Text(summary),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (badgeLabel != null &&
+                    MediaQuery.textScalerOf(context).scale(1) <= 1.25) ...[
+                  ExcludeSemantics(
+                    child: ExperienceStatusPill(
+                      label: badgeLabel,
+                      tone: badgeTone,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                const Icon(Icons.chevron_right_rounded, size: 19),
+              ],
+            ),
             onTap: widget.onOpen));
   }
 }

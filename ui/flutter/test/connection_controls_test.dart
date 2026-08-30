@@ -21,12 +21,12 @@ void main() {
       expect(find.text(AppStrings(language).connectionStatusUnconfirmed),
           findsOneWidget);
       expect(find.text(AppStrings(language).connectionRunning), findsNothing);
-      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
       expect(find.byIcon(Icons.help_outline_rounded), findsOneWidget);
       await tester.tap(find.bySemanticsIdentifier('netpilot.stop_tunnel'));
       expect(stopped, isTrue);
       await _mount(tester, language: language);
-      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
       expect(find.text(AppStrings(language).connectionStatusUnconfirmed),
           findsNothing);
     });
@@ -51,8 +51,8 @@ void main() {
             onStop: () => stopped = true);
         expect(find.text(AppStrings(language).connectionNeedsAttention),
             findsOneWidget);
-        expect(find.byIcon(Icons.check_circle_outline), findsNothing);
-        expect(find.byIcon(Icons.error_outline), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+        expect(find.byIcon(Icons.error_rounded), findsOneWidget);
         final status = find.bySemanticsIdentifier('netpilot.connection.status');
         expect(tester.getSemantics(status).label,
             AppStrings(language).connectionNeedsAttention);
@@ -94,6 +94,11 @@ void main() {
           greaterThan(tester.getRect(status).right));
       expect(tester.getSize(action).width, lessThan(200));
       expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+      final style =
+          tester.widget<OutlinedButton>(find.byType(OutlinedButton)).style!;
+      expect(style.backgroundColor?.resolve({}), NetPilotTheme.obsidian);
+      expect(style.foregroundColor?.resolve({}), Colors.white);
+      expect(style.side?.resolve({}), BorderSide.none);
       expect(tester.takeException(), isNull);
     });
   }

@@ -44,11 +44,13 @@ class TargetDetailsPage extends StatefulWidget {
       this.onOpenEnhancementGrant,
       this.dailyRoutingClient,
       this.onOpenDailyRule,
+      this.readDailyTunnelStatus,
       this.verificationClient,
       this.temporaryClient,
       this.loadTemporaryAuthoritySource,
       this.reviewedConfigurationRevision = '',
       this.prioritizeRoutingHistory = false,
+      this.embedded = false,
       this.nowUnixMs});
   final TargetEvidenceClientPort client;
   final ProfileView profile;
@@ -62,11 +64,13 @@ class TargetDetailsPage extends StatefulWidget {
   final ValueChanged<TargetIdentityView>? onOpenEnhancementGrant;
   final EnhancementGrantClientPort? dailyRoutingClient;
   final ValueChanged<DailyRuleHint>? onOpenDailyRule;
+  final TunnelStatusView? Function()? readDailyTunnelStatus;
   final TargetVerificationClientPort? verificationClient;
   final TemporaryTargetRouteClientPort? temporaryClient;
   final TemporaryTargetAuthoritySource? loadTemporaryAuthoritySource;
   final String reviewedConfigurationRevision;
   final bool prioritizeRoutingHistory;
+  final bool embedded;
   final int? nowUnixMs;
 
   @override
@@ -100,9 +104,14 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
 
   CoreStateVersionView? _minimumVersion;
   int _generation = 0;
+  int? _explicitMatchRefreshGeneration;
+  int _dailyMatchRefresh = 0;
   late bool _lastOwnerCurrent;
+  DailyMatchCatalog? _lastDailyCatalog;
 
   bool get _ownerCurrent => widget.isCurrentOwner();
+  DailyMatchCatalog? get _dailyCatalog =>
+      dailyMatchCatalog(widget.readDailyTunnelStatus?.call(), widget.profile);
   EnhancementTargetCacheClientPort? get _scopedClient =>
       widget.targetOperations?.enhancementCacheClient;
   bool get _mutationBlocked => _sending;
@@ -117,6 +126,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   void initState() {
     super.initState();
     _lastOwnerCurrent = _ownerCurrent;
+    _lastDailyCatalog = _dailyCatalog;
     widget.authority?.addListener(_authorityChanged);
     widget.targetOperations?.addListener(_targetOperationChanged);
     _load();
@@ -125,6 +135,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   @override
   void didUpdateWidget(TargetDetailsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _lastDailyCatalog = _dailyCatalog;
     if (oldWidget.authority != widget.authority) {
       oldWidget.authority?.removeListener(_authorityChanged);
       widget.authority?.addListener(_authorityChanged);
@@ -174,8 +185,15 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   void _authorityChanged() {
     if (!mounted) return;
     final current = _ownerCurrent;
-    if (current == _lastOwnerCurrent) return;
+    final catalog = _dailyCatalog;
+    if (current == _lastOwnerCurrent) {
+      if (catalog != _lastDailyCatalog) {
+        setState(() => _lastDailyCatalog = catalog);
+      }
+      return;
+    }
     _lastOwnerCurrent = current;
+    _lastDailyCatalog = catalog;
     if (!current) {
       _generation++;
       setState(() {
@@ -189,7 +207,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refreshDailyMatch = false}) async {
     if (_mutationBlocked || !_ownerCurrent) return;
     final generation = ++_generation;
     final profile = widget.profile;
@@ -209,6 +227,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         widget.client == client &&
         _scopedClient == scopedClient;
     setState(() {
+      if (refreshDailyMatch) _explicitMatchRefreshGeneration = generation;
       _loading = true;
       _loadingMore = false;
       _error = null;
@@ -266,6 +285,12 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     }
 
     await Future.wait([ordinaryRead(), scopedRead()]);
+    if (refreshDailyMatch && current()) {
+      setState(() {
+        _explicitMatchRefreshGeneration = null;
+        _dailyMatchRefresh++;
+      });
+    }
   }
 
   void _validateScopedPage(
@@ -741,6 +766,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final page = _page;
+    final dailyCatalog = _lastDailyCatalog;
     final projection = ActivityObservationProjection.fromLoaded(
         ordinaryPage: page,
         ordinaryItems: _items,
@@ -847,163 +873,168 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
               ),
             ),
           );
+    final previewResult = targetRecentPresentation(
+      context,
+      newerScoped ? null : ordinaryRecent,
+      nowUnixMs: widget.nowUnixMs ?? DateTime.now().millisecondsSinceEpoch,
+      snapshotUnixMs: page?.snapshotUnixMs ?? 0,
+      currentNetworkVerified: page?.currentNetworkVerified == true &&
+          !page!.observationOnly &&
+          _ownerCurrent &&
+          !_loading &&
+          _error == null,
+    );
+    final (resultLabel, resultTone) = switch (previewResult.category) {
+      TargetResultCategory.checkPassed => (
+          text('已观察', 'Observed'),
+          ExperienceTone.positive
+        ),
+      TargetResultCategory.needsAttention => (
+          text('需检查', 'Attention'),
+          ExperienceTone.caution
+        ),
+      TargetResultCategory.unconfirmed => (
+          text('待确认', 'Unconfirmed'),
+          ExperienceTone.neutral
+        ),
+    };
+    final canCheck =
+        widget.verificationClient != null && widget.targetOperations != null;
+    final checkButton = canCheck
+        ? SpatialPress(
+            enabled: _canOpenAction,
+            baseColor: Theme.of(context).colorScheme.primaryContainer,
+            child: FilledButton.icon(
+              key: const Key('target-details-verify'),
+              onPressed: _canOpenAction ? _verify : null,
+              icon: const Icon(Icons.fact_check_outlined, size: 16),
+              label: Text(text('检查访问', 'Check access')),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.standard,
+                tapTargetSize: MaterialTapTargetSize.padded,
+                minimumSize: const Size(48, 34),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                textStyle: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          )
+        : null;
+    final refreshButton = IconButton(
+        key: const Key('target-details-refresh'),
+        tooltip: text('重新读取记录', 'Reload records'),
+        onPressed:
+            _loading || _scopedLoading || _mutationBlocked || !_ownerCurrent
+                ? null
+                : () => _load(refreshDailyMatch: true),
+        icon: const Icon(Icons.refresh, size: 20));
+    final detailHeader = ExperienceSection(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final identity = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TargetAddress(
+                target: widget.target,
+                showProtocol: false,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontFamily: 'monospace',
+                    color: NetPilotTheme.ink,
+                    fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: [
+                  ExperienceStatusPill(
+                    label: widget.target.protocol.toUpperCase(),
+                    tone: ExperienceTone.neutral,
+                  ),
+                  Tooltip(
+                    message: previewResult.label,
+                    child: ExperienceStatusPill(
+                      key: const Key('target-details-current-evidence'),
+                      label: resultLabel,
+                      tone: resultTone,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+          final trailingActions = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (checkButton != null) checkButton,
+              if (widget.embedded) ...[
+                if (checkButton != null) const SizedBox(width: 4),
+                refreshButton,
+              ],
+            ],
+          );
+          final across = constraints.maxWidth >= 380 &&
+              MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+          if (checkButton == null && !widget.embedded) return identity;
+          return across
+              ? Row(children: [
+                  Expanded(child: identity),
+                  const SizedBox(width: 8),
+                  trailingActions,
+                ])
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Expanded(child: identity),
+                      if (widget.embedded) refreshButton,
+                    ]),
+                    if (checkButton != null) ...[
+                      const SizedBox(height: 6),
+                      checkButton,
+                    ],
+                  ],
+                );
+        }),
+      ),
+    );
     return PopScope(
         canPop: !_mutationBlocked,
         child: Scaffold(
-          appBar: AppBar(
-              toolbarHeight:
-                  MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 104 : 64,
-              title: Text(text('目标详情', 'Target details')),
-              actions: [
-                IconButton(
-                    key: const Key('target-details-refresh'),
-                    tooltip: text('重新读取记录', 'Reload records'),
-                    onPressed: _loading ||
-                            _scopedLoading ||
-                            _mutationBlocked ||
-                            !_ownerCurrent
-                        ? null
-                        : _load,
-                    icon: const Icon(Icons.refresh)),
-              ]),
+          backgroundColor: NetPilotTheme.canvas,
+          appBar: widget.embedded
+              ? null
+              : AppBar(
+                  toolbarHeight: MediaQuery.textScalerOf(context).scale(1) > 1.3
+                      ? 104
+                      : 56,
+                  title: Text(text('目标详情', 'Target details')),
+                  actions: [refreshButton],
+                ),
           body: SafeArea(
             child: ConnectionPageBody(
-                controlsBuilder: widget.connectionControlsBuilder,
+                controlsBuilder:
+                    widget.embedded ? null : widget.connectionControlsBuilder,
                 localOperationInProgress: _mutationBlocked || _confirming,
                 child: Column(children: [
                   Expanded(
                       child: ListView(
                           key: const Key('target-details-scroll'),
-                          padding: NetPilotLayout.pagePadding,
+                          padding: widget.embedded
+                              ? const EdgeInsets.fromLTRB(6, 8, 12, 16)
+                              : NetPilotLayout.pagePadding,
                           children: [
-                        if (widget.targetOperations != null)
+                        if (!widget.embedded && widget.targetOperations != null)
                           TargetOperationPendingCard(
                               coordinator: widget.targetOperations!,
                               connectionControlsBuilder:
                                   widget.connectionControlsBuilder),
-                        ExperienceSection(
-                            child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const ExperienceIconTile(Icons.language_rounded,
-                                    tone: ExperienceTone.action),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                    child: TargetAddress(
-                                        target: widget.target,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleLarge)),
-                              ]),
-                        )),
-                        if ((page != null || _scopedPage != null) &&
-                            (widget.dailyRoutingClient == null ||
-                                scopedVisit == null ||
-                                ordinaryRecent != null && !newerScoped))
-                          TargetRecentResultSummary(
-                              value: newerScoped ? null : ordinaryRecent,
-                              snapshotUnixMs: page?.snapshotUnixMs ??
-                                  _scopedPage!.readUnixMs,
-                              nowUnixMs: widget.nowUnixMs,
-                              currentNetworkVerified: page != null &&
-                                  !page.observationOnly &&
-                                  !newerScoped &&
-                                  page.currentNetworkVerified &&
-                                  _ownerCurrent &&
-                                  !_loading &&
-                                  _error == null),
-                        const SizedBox(height: 16),
-                        if (widget.verificationClient != null &&
-                            widget.targetOperations != null) ...[
-                          LayoutBuilder(builder: (context, constraints) {
-                            final wide = constraints.maxWidth >=
-                                NetPilotLayout.navigationRailMinWidth;
-                            return Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: SpatialPress(
-                                enabled: _canOpenAction,
-                                baseColor: Theme.of(context)
-                                    .colorScheme
-                                    .primaryContainer,
-                                child: SizedBox(
-                                  width: wide ? null : double.infinity,
-                                  child: FilledButton.icon(
-                                      key: const Key('target-details-verify'),
-                                      onPressed:
-                                          _canOpenAction ? _verify : null,
-                                      icon: const Icon(
-                                          Icons.fact_check_outlined,
-                                          size: 20),
-                                      label:
-                                          Text(text('检查访问', 'Check access'))),
-                                ),
-                              ),
-                            );
-                          }),
-                          const SizedBox(height: 8),
-                        ],
-                        if (prioritizeScopedHistory &&
-                            scopedHistory != null) ...[
-                          scopedHistory,
-                          const SizedBox(height: 12),
-                        ],
-                        if (widget.dailyRoutingClient != null &&
-                            widget.onOpenDailyRule != null &&
-                            widget.loadTemporaryAuthoritySource != null &&
-                            !_loading &&
-                            page != null &&
-                            _ownerCurrent)
-                          DailyMatchCard(
-                              key: ValueKey((
-                                widget.target,
-                                page.snapshotId,
-                                scopedVisit?.id,
-                                scopedVisit?.observedAtUnixMs
-                              )),
-                              profile: widget.profile,
-                              target: widget.target,
-                              revision: widget.reviewedConfigurationRevision,
-                              client: widget.dailyRoutingClient!,
-                              source: widget.loadTemporaryAuthoritySource!,
-                              current: () =>
-                                  mounted && _ownerCurrent && !_mutationBlocked,
-                              open: widget.onOpenDailyRule!,
-                              event: visitEvents.firstOrNull,
-                              scoped: scopedVisit),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          if (widget.onOpenEnhancementGrant != null)
-                            OutlinedButton.icon(
-                                key: const Key('target-enhancement-permission'),
-                                onPressed: _canOpenAction
-                                    ? () => widget
-                                        .onOpenEnhancementGrant!(widget.target)
-                                    : null,
-                                icon:
-                                    const Icon(Icons.route_outlined, size: 20),
-                                label: Text(text('授权这个目标自动改善',
-                                    'Allow enhancement for this target'))),
-                          if (widget.targetOperations?.enhancementCacheClient !=
-                              null)
-                            OutlinedButton.icon(
-                                key: const Key('target-enhancement-learning'),
-                                onPressed: _canOpenAction
-                                    ? _openScopedManagement
-                                    : null,
-                                icon:
-                                    const Icon(Icons.manage_history, size: 20),
-                                label: Text(
-                                    text('增强学习记录', 'Enhancement learning'))),
-                        ]),
-                        if (_ownerCurrent && !_canOpenAction)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                                key: const Key('target-details-actions-busy'),
-                                text('正在处理当前操作，完成后可继续检查访问或管理授权。',
-                                    'Finish the current operation before checking access or managing authorization.')),
-                          ),
+                        detailHeader,
+                        const SizedBox(height: 8),
                         if (!_ownerCurrent)
                           ExperienceMessage(
                               key: const Key('target-previous-owner'),
@@ -1016,9 +1047,194 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                               body: text(
                                   '此页保留原目标与原配置记录。仍可查询原操作结果或撤销已保存的临时选择；新的换线需要返回后重新选择。',
                                   'This page retains the original target and configuration. Original outcomes can still be queried and saved temporary routes revoked; return and select again before choosing a new route.')),
+                        if (_ownerCurrent) ...[
+                          _TargetEvidenceChain(
+                            target: widget.target,
+                            event: visitEvents.firstOrNull,
+                          ),
+                          _RecentPathMeasurements(items: _items),
+                        ],
+                        if ((page != null || _scopedPage != null) &&
+                            (widget.dailyRoutingClient == null ||
+                                scopedVisit == null ||
+                                ordinaryRecent != null && !newerScoped)) ...[
+                          const SizedBox(height: 8),
+                          ExperienceSection(
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  TargetRecentResultSummary(
+                                      padding: EdgeInsets.zero,
+                                      value:
+                                          newerScoped ? null : ordinaryRecent,
+                                      snapshotUnixMs: page?.snapshotUnixMs ??
+                                          _scopedPage!.readUnixMs,
+                                      nowUnixMs: widget.nowUnixMs,
+                                      currentNetworkVerified: page != null &&
+                                          !page.observationOnly &&
+                                          !newerScoped &&
+                                          page.currentNetworkVerified &&
+                                          _ownerCurrent &&
+                                          !_loading &&
+                                          _error == null),
+                                  if (widget.onOpenEnhancementGrant != null ||
+                                      widget.targetOperations
+                                              ?.enhancementCacheClient !=
+                                          null) ...[
+                                    const SizedBox(height: 10),
+                                    Wrap(spacing: 8, runSpacing: 8, children: [
+                                      if (widget.onOpenEnhancementGrant != null)
+                                        OutlinedButton.icon(
+                                            key: const Key(
+                                                'target-enhancement-permission'),
+                                            onPressed: _canOpenAction
+                                                ? () => widget
+                                                        .onOpenEnhancementGrant!(
+                                                    widget.target)
+                                                : null,
+                                            icon: const Icon(
+                                                Icons.route_outlined,
+                                                size: 17),
+                                            style: OutlinedButton.styleFrom(
+                                              minimumSize: const Size(48, 38),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 6),
+                                              textStyle: Theme.of(context)
+                                                  .textTheme
+                                                  .labelMedium
+                                                  ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w700),
+                                            ),
+                                            label: Text(text('授权这个目标自动改善',
+                                                'Allow enhancement for this target'))),
+                                      if (widget.targetOperations
+                                              ?.enhancementCacheClient !=
+                                          null)
+                                        OutlinedButton.icon(
+                                            key: const Key(
+                                                'target-enhancement-learning'),
+                                            onPressed: _canOpenAction
+                                                ? _openScopedManagement
+                                                : null,
+                                            icon: const Icon(
+                                                Icons.manage_history,
+                                                size: 17),
+                                            style: OutlinedButton.styleFrom(
+                                              minimumSize: const Size(48, 38),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 6),
+                                              textStyle: Theme.of(context)
+                                                  .textTheme
+                                                  .labelMedium
+                                                  ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w700),
+                                            ),
+                                            label: Text(text('增强学习记录',
+                                                'Enhancement learning'))),
+                                    ]),
+                                  ],
+                                  if (_ownerCurrent && !_canOpenAction)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: Text(
+                                          key: const Key(
+                                              'target-details-actions-busy'),
+                                          text('正在处理当前操作，完成后可继续检查访问或管理授权。',
+                                              'Finish the current operation before checking access or managing authorization.')),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 8),
+                          if (widget.onOpenEnhancementGrant != null ||
+                              widget.targetOperations?.enhancementCacheClient !=
+                                  null)
+                            Wrap(spacing: 8, runSpacing: 8, children: [
+                              if (widget.onOpenEnhancementGrant != null)
+                                OutlinedButton.icon(
+                                    key: const Key(
+                                        'target-enhancement-permission'),
+                                    onPressed: _canOpenAction
+                                        ? () => widget.onOpenEnhancementGrant!(
+                                            widget.target)
+                                        : null,
+                                    icon: const Icon(Icons.route_outlined,
+                                        size: 20),
+                                    label: Text(text('授权这个目标自动改善',
+                                        'Allow enhancement for this target'))),
+                              if (widget.targetOperations
+                                      ?.enhancementCacheClient !=
+                                  null)
+                                OutlinedButton.icon(
+                                    key: const Key(
+                                        'target-enhancement-learning'),
+                                    onPressed: _canOpenAction
+                                        ? _openScopedManagement
+                                        : null,
+                                    icon: const Icon(Icons.manage_history,
+                                        size: 20),
+                                    label: Text(text(
+                                        '增强学习记录', 'Enhancement learning'))),
+                            ]),
+                          if (_ownerCurrent && !_canOpenAction)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                  key: const Key('target-details-actions-busy'),
+                                  text('正在处理当前操作，完成后可继续检查访问或管理授权。',
+                                      'Finish the current operation before checking access or managing authorization.')),
+                            ),
+                        ],
+                        if (prioritizeScopedHistory &&
+                            scopedHistory != null) ...[
+                          const SizedBox(height: 8),
+                          scopedHistory,
+                        ],
+                        if (widget.dailyRoutingClient != null &&
+                            widget.onOpenDailyRule != null &&
+                            widget.loadTemporaryAuthoritySource != null &&
+                            _explicitMatchRefreshGeneration != _generation &&
+                            page != null &&
+                            _ownerCurrent) ...[
+                          const SizedBox(height: 8),
+                          DailyMatchCard(
+                              key: ValueKey((
+                                widget.profile.id,
+                                widget.profile.contentSha256,
+                                widget.target,
+                                _dailyMatchRefresh,
+                              )),
+                              profile: widget.profile,
+                              target: widget.target,
+                              revision: widget.reviewedConfigurationRevision,
+                              client: widget.dailyRoutingClient!,
+                              catalog: dailyCatalog,
+                              observationRevision: page.snapshotId,
+                              source: widget.loadTemporaryAuthoritySource!,
+                              current: () =>
+                                  mounted &&
+                                  _ownerCurrent &&
+                                  !_mutationBlocked &&
+                                  (widget.readDailyTunnelStatus == null ||
+                                      dailyCatalog != null &&
+                                          _dailyCatalog == dailyCatalog),
+                              open: widget.onOpenDailyRule!,
+                              event: visitEvents.firstOrNull,
+                              scoped: scopedVisit),
+                        ],
                         if (widget.temporaryClient != null &&
                             widget.targetOperations != null) ...[
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 8),
                           TemporaryTargetRoutePanel(
                               key: const Key('target-details-temporary-route'),
                               client: widget.temporaryClient!,
@@ -1052,6 +1268,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                                 }
                               }),
                         ],
+                        const SizedBox(height: 8),
                         if (_cleared != null)
                           ExperienceMessage(
                               key: const Key('target-clear-success'),
@@ -1564,5 +1781,293 @@ class _AttemptTimeline extends StatelessWidget {
                 subtitle: Text(
                     '${targetTimestamp(context, ((BigInt.tryParse(detail.rawEvent!.startedUnixNs) ?? BigInt.zero) ~/ BigInt.from(1000000)).toInt())}\n${targetOutcome(context, detail)}')),
         ]));
+  }
+}
+
+class _TargetEvidenceChain extends StatelessWidget {
+  const _TargetEvidenceChain({required this.target, required this.event});
+
+  final TargetIdentityView target;
+  final TargetRawEventView? event;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final theme = Theme.of(context);
+    final value = event;
+    final unknown = text('待观测', 'Awaiting evidence');
+    final mode = value?.ordinaryObservation != null
+        ? text('原配置规则', 'Original configuration')
+        : value != null && value.planId.isNotEmpty
+            ? text('已记录选路', 'Route plan recorded')
+            : unknown;
+    final cells = [
+      (text('目标与传输', 'Target and transport'), target.value),
+      (
+        text('命中规则', 'Matched rule'),
+        value == null || value.ruleType.isEmpty
+            ? unknown
+            : [value.ruleType, if (value.ruleIndexKnown) '#${value.ruleIndex}']
+                .join(' ')
+      ),
+      (text('选路模式', 'Routing mode'), mode),
+      (
+        text('实际出口', 'Observed exit'),
+        value == null || value.actualAdapter.isEmpty
+            ? unknown
+            : value.actualAdapter
+      ),
+    ];
+    Widget row(int start, int end, {bool showConnectors = false}) =>
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = start; i < end; i++) ...[
+              if (i > start)
+                showConnectors
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 1),
+                        child: Center(
+                          child: Icon(Icons.chevron_right_rounded,
+                              size: 14, color: Color(0xff94a3b8)),
+                        ),
+                      )
+                    : const SizedBox(width: 6),
+              Expanded(
+                child: DecoratedBox(
+                  key: ValueKey('target-evidence-hop-${i + 1}'),
+                  decoration: BoxDecoration(
+                    color: i == 3 ? null : const Color(0xfff8fafc),
+                    gradient: i == 3
+                        ? const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xffeff6ff), Color(0xfff8fbff)],
+                          )
+                        : null,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: i == 3
+                            ? const Color(0xff93c5fd)
+                            : const Color(0xffe2e7f0)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(9),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          if (i == 3) ...[
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: NetPilotTheme.brand,
+                                shape: BoxShape.circle,
+                              ),
+                              child: SizedBox.square(dimension: 5),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Expanded(
+                            child: Text('0${i + 1} ${cells[i].$1}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: i == 3
+                                        ? NetPilotTheme.brand
+                                        : const Color(0xff64748b))),
+                          ),
+                        ]),
+                        const SizedBox(height: 3),
+                        Tooltip(
+                          message:
+                              i == 0 ? targetEndpoint(target) : cells[i].$2,
+                          child: Text(cells[i].$2,
+                              maxLines: 2,
+                              softWrap: true,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                  fontFamily:
+                                      i == 0 || i == 3 ? 'monospace' : null,
+                                  fontSize: i == 0 ? 11.5 : 12.2,
+                                  fontWeight: FontWeight.w700,
+                                  color: i == 2
+                                      ? NetPilotTheme.brand
+                                      : NetPilotTheme.ink)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        );
+
+    return ExperienceSection(
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExperienceSectionHeading(text('连接证据链', 'Connection evidence'),
+              compact: true),
+          const SizedBox(height: 6),
+          LayoutBuilder(builder: (context, constraints) {
+            final four = constraints.maxWidth >= 440 &&
+                MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+            return four
+                ? row(0, 4, showConnectors: true)
+                : Column(children: [
+                    row(0, 2),
+                    const SizedBox(height: 6),
+                    row(2, 4),
+                  ]);
+          }),
+        ]),
+      ),
+    );
+  }
+}
+
+class _RecentPathMeasurements extends StatelessWidget {
+  const _RecentPathMeasurements({required this.items});
+
+  final List<TargetEvidenceItemView> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final samples = items
+        .map((item) => item.detail)
+        .whereType<TargetEvidenceDetailView>()
+        .where((detail) =>
+            detail.verificationId.isNotEmpty && detail.observation != null)
+        .toList()
+      ..sort((a, b) => b.observation!.observedAtUnixMs
+          .compareTo(a.observation!.observedAtUnixMs));
+    if (samples.isEmpty) return const SizedBox.shrink();
+    final newest = samples.first.verificationId;
+    final paths = <String, TargetObservationView>{};
+    for (final sample in samples) {
+      if (sample.verificationId == newest && sample.pathName.isNotEmpty) {
+        paths.putIfAbsent(sample.pathName, () => sample.observation!);
+      }
+    }
+    if (paths.isEmpty) return const SizedBox.shrink();
+    String text(String zh, String en) => targetText(context, zh, en);
+    final theme = Theme.of(context);
+    final motion = ExperienceMotion.inspection(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: ExperienceSection(
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ExperienceSectionHeading(text('最近路径实测', 'Latest path measurements'),
+                compact: true),
+            const SizedBox(height: 6),
+            for (final (index, entry) in paths.entries.indexed)
+              Padding(
+                key: ValueKey(entry.key),
+                padding: EdgeInsets.only(top: index == 0 ? 0 : 6),
+                child: Builder(builder: (context) {
+                  final sample = entry.value;
+                  final failed = sample.failureCode.isNotEmpty;
+                  final ms = sample.latencyMs;
+                  final color = failed
+                      ? NetPilotTheme.problemBright
+                      : ms < 40
+                          ? const Color(0xff10b981)
+                          : ms <= 120
+                              ? NetPilotTheme.cyan
+                              : NetPilotTheme.cautionBright;
+                  final fillTarget = failed
+                      ? 1.0
+                      : ms > 0
+                          ? (40 / ms).clamp(.14, 1.0)
+                          : 0.0;
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: failed
+                          ? NetPilotTheme.problemSurface
+                          : const Color(0xfffafbfd),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: failed
+                            ? NetPilotTheme.problemBorder
+                            : const Color(0xffe2e7f0),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Expanded(
+                                child: Text(entry.key,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                        fontFamily: 'monospace',
+                                        fontSize: 12,
+                                        color: NetPilotTheme.ink))),
+                            const SizedBox(width: 8),
+                            Text(
+                                failed
+                                    ? text('失败', 'Failed')
+                                    : ms > 0
+                                        ? '$ms ms'
+                                        : '—',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    color: color)),
+                          ]),
+                          if (failed || ms > 0) ...[
+                            const SizedBox(height: 5),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox(
+                                height: 7,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    const ColoredBox(color: Color(0xffe2e8f0)),
+                                    TweenAnimationBuilder<double>(
+                                      tween: Tween(
+                                          begin: motion == Duration.zero
+                                              ? fillTarget
+                                              : 0,
+                                          end: fillTarget),
+                                      duration: motion == Duration.zero
+                                          ? Duration.zero
+                                          : Duration(
+                                              milliseconds: 420 + index * 70),
+                                      curve: ExperienceMotion.curve,
+                                      builder: (_, value, __) =>
+                                          FractionallySizedBox(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        widthFactor: value.clamp(0.0, 1.0),
+                                        child: ColoredBox(color: color),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+          ]),
+        ),
+      ),
+    );
   }
 }

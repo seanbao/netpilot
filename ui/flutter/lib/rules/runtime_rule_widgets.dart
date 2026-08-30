@@ -4,6 +4,7 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/value_formatters.dart';
+import '../design/experience_components.dart';
 import '../widgets/presentation.dart';
 import 'runtime_change_actions.dart';
 
@@ -73,6 +74,13 @@ class RuleOverlayExplanationTile extends StatelessWidget {
                 size: 20,
               ),
               const SizedBox(width: 8),
+              ExperienceStatusPill(
+                label: isFixed ? 'FIXED' : 'CANDIDATE',
+                tone: rule.enabled
+                    ? ExperienceTone.action
+                    : ExperienceTone.neutral,
+              ),
+              const SizedBox(width: 6),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

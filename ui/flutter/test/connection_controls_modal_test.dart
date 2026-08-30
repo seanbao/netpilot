@@ -54,6 +54,33 @@ void main() {
     });
   });
 
+  testWidgets('short import preview keeps both decisions visible',
+      (tester) async {
+    _phone(tester);
+    tester.view.physicalSize = const Size(850, 360);
+    final harness = await _Harness.running(AppLanguage.en);
+    addTearDown(harness.dispose);
+    await tester.pumpWidget(harness.app((context) async {
+      await HomeDialogs(context, connectionControlsBuilder: harness.controls)
+          .confirmProfileImport(harness.preview);
+    }));
+    await _open(tester);
+
+    final cancel = find
+        .bySemanticsIdentifier(importProfilePreviewCancelSemanticsIdentifier);
+    final confirm = find
+        .bySemanticsIdentifier(importProfilePreviewConfirmSemanticsIdentifier);
+    expect(cancel.hitTestable(), findsOneWidget);
+    expect(confirm.hitTestable(), findsOneWidget);
+    expect(_stop.hitTestable(), findsOneWidget);
+
+    await tester.tap(cancel);
+    await _frame(tester);
+    expect(find.byType(ImportProfilePreviewDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('custom policy page follows Stop and rejects a replaced profile',
       (tester) async {
     _phone(tester);
@@ -318,6 +345,23 @@ void main() {
         }));
         await _open(tester);
         expect(tester.takeException(), isNull);
+        if (kind == 'sources') {
+          final file = find.descendant(
+              of: find.bySemanticsIdentifier('test.source.file'),
+              matching: find.byType(ListTile));
+          for (final option in [
+            file,
+            find.byKey(const Key('config-source-import-subscription')),
+            find.byKey(const Key('config-source-backup')),
+          ]) {
+            expect(tester.widget<ListTile>(option).onTap, isNull);
+          }
+          expect(
+              find.text(language == AppLanguage.zh
+                  ? '断开 VPN 后可添加配置。'
+                  : 'Disconnect the VPN to add a profile.'),
+              findsOneWidget);
+        }
         await _exportModalPreview(
             tester, 'modal-$kind-${language.name}-360x640');
         final position = tester.getRect(_stop.hitTestable());

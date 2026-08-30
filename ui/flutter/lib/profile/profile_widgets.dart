@@ -366,120 +366,148 @@ class _ProfileSummaryTile extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final tile = Semantics(
       selected: active,
-      child: Material(
-        color: active ? colors.surfaceContainer : colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(NetPilotRadii.control),
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          enabled: enabled || onSwitchConnected != null,
-          onTap: !active
-              ? (onSwitchConnected ?? (enabled ? onSelect : null))
-              : null,
-          leading: Icon(
-              active ? Icons.check_circle_rounded : Icons.description_outlined,
-              color: active ? colors.primary : colors.onSurfaceVariant,
-              size: 22),
-          contentPadding:
-              const EdgeInsets.only(left: 14, right: 4, top: 4, bottom: 4),
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (active || loaded) ...[
-                Text(
-                  active
-                      ? context.appLanguage == AppLanguage.zh
-                          ? '当前选择'
-                          : 'Selected'
-                      : context.appLanguage == AppLanguage.zh
-                          ? '编辑器已载入'
-                          : 'Loaded in editor',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: active
-                            ? colors.onPrimaryContainer
-                            : colors.onSurfaceVariant,
-                      ),
-                ),
-                const SizedBox(height: 4),
-              ],
-              Text(
-                summary.sourceName,
-                style: active
-                    ? Theme.of(context).textTheme.titleMedium
-                    : Theme.of(context).textTheme.titleSmall,
-              ),
-            ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(NetPilotRadii.control),
+          border: Border.all(
+            color: active ? colors.primary : colors.outlineVariant,
+            width: active ? 1.5 : 1.0,
           ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Column(
+        ),
+        child: Material(
+          color: active
+              ? Color.lerp(Colors.white, colors.primaryContainer, .55)!
+              : colors.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(NetPilotRadii.control),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            enabled: enabled || onSwitchConnected != null,
+            onTap: !active
+                ? (onSwitchConnected ?? (enabled ? onSelect : null))
+                : null,
+            leading: Icon(
+                active ? Icons.check_circle_rounded : Icons.description_outlined,
+                color: active ? colors.primary : colors.onSurfaceVariant,
+                size: 20),
+            contentPadding:
+                const EdgeInsets.only(left: 12, right: 4, top: 2, bottom: 2),
+            title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${summary.nodeCount} ${t.nodes} · ${summary.proxyGroupCount} ${t.groups} · ${summary.ruleCount} ${t.staticRules}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (recordContext != null) ...[
-                  const SizedBox(height: 4),
-                  Text(recordContext!,
-                      key: ValueKey('profile-record-context-${summary.id}'),
-                      style: Theme.of(context).textTheme.bodySmall),
+                if (active || loaded) ...[
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: active ? colors.primary : colors.surfaceContainer,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 1.5),
+                      child: Text(
+                        active
+                            ? context.appLanguage == AppLanguage.zh
+                                ? '当前选择'
+                                : 'Selected'
+                            : context.appLanguage == AppLanguage.zh
+                                ? '编辑器已载入'
+                                : 'Loaded in editor',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              color: active
+                                  ? Colors.white
+                                  : colors.onSurfaceVariant,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
                 ],
-                if (onSwitchConnected != null)
-                  Text(t.isZh ? '切换并连接' : 'Switch and connect',
-                      style: Theme.of(context).textTheme.bodySmall),
+                Text(
+                  summary.sourceName,
+                  style: active
+                      ? Theme.of(context).textTheme.titleMedium
+                      : Theme.of(context).textTheme.titleSmall,
+                ),
               ],
             ),
-          ),
-          trailing: onSwitchConnected != null
-              ? const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Icon(Icons.swap_horiz),
-                )
-              : PopupMenuButton<_ProfileAction>(
-                  tooltip: recordContext == null
-                      ? t.profileActions(summary.sourceName)
-                      : '${t.profileActions(summary.sourceName)}\n$recordContext',
-                  enabled: enabled,
-                  onSelected: (action) {
-                    switch (action) {
-                      case _ProfileAction.rename:
-                        onRename();
-                      case _ProfileAction.delete:
-                        onDelete();
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: _ProfileAction.rename,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.edit_outlined),
-                          const SizedBox(width: 10),
-                          Text(t.renameProfile),
-                        ],
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${summary.nodeCount} ${t.nodes} · ${summary.proxyGroupCount} ${t.groups} · ${summary.ruleCount} ${t.staticRules}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+                  if (recordContext != null) ...[
+                    const SizedBox(height: 3),
+                    Text(recordContext!,
+                        key: ValueKey('profile-record-context-${summary.id}'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                  if (onSwitchConnected != null)
+                    Text(t.isZh ? '切换并连接' : 'Switch and connect',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w600,
+                            )),
+                ],
+              ),
+            ),
+            trailing: onSwitchConnected != null
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Icon(Icons.swap_horiz, size: 20),
+                  )
+                : PopupMenuButton<_ProfileAction>(
+                    tooltip: recordContext == null
+                        ? t.profileActions(summary.sourceName)
+                        : '${t.profileActions(summary.sourceName)}\n$recordContext',
+                    enabled: enabled,
+                    onSelected: (action) {
+                      switch (action) {
+                        case _ProfileAction.rename:
+                          onRename();
+                        case _ProfileAction.delete:
+                          onDelete();
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: _ProfileAction.rename,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.edit_outlined),
+                            const SizedBox(width: 10),
+                            Text(t.renameProfile),
+                          ],
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: _ProfileAction.delete,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.delete_outline,
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            t.deleteProfile,
-                            style: TextStyle(
+                      PopupMenuItem(
+                        value: _ProfileAction.delete,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline,
                               color: Theme.of(context).colorScheme.error,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            Text(
+                              t.deleteProfile,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                  icon: const Icon(Icons.more_horiz),
-                ),
+                    ],
+                    icon: const Icon(Icons.more_horiz, size: 20),
+                  ),
+          ),
         ),
       ),
     );

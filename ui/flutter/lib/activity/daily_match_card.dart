@@ -1,5 +1,6 @@
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import '../app/netpilot_theme.dart';
 import '../bridge/control_v1_enhancement_grants.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/control_v1_errors.dart';
@@ -7,8 +8,32 @@ import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
+import '../design/experience_components.dart';
 import '../rules/ordinary_traffic_scope.dart';
 import 'target_evidence_presentation.dart';
+
+typedef DailyMatchCatalog = ({
+  String ownerEpoch,
+  String artifactSha256,
+  String? identity,
+});
+
+DailyMatchCatalog? dailyMatchCatalog(
+    TunnelStatusView? tunnel, ProfileView profile) {
+  if (tunnel?.lifecycle.state != TunnelLifecycleStateView.running) return null;
+  final monitor = tunnel?.runtime.monitor;
+  final owner = monitor?.routeAuthoritySource;
+  if (owner == null || owner.profileId != profile.id) return null;
+  final plan = monitor?.adaptiveRoutePlan;
+  return (
+    ownerEpoch: owner.ownerEpoch,
+    artifactSha256: owner.artifactSha256,
+    identity: plan?.profileId == profile.id &&
+            plan?.profileContentSha256 == profile.contentSha256
+        ? plan?.catalogIdentitySha256
+        : null,
+  );
+}
 
 class DailyMatchCard extends StatefulWidget {
   const DailyMatchCard(
@@ -20,41 +45,39 @@ class DailyMatchCard extends StatefulWidget {
       required this.source,
       required this.current,
       required this.open,
+      this.catalog,
+      this.observationRevision,
       this.event,
       this.scoped});
   final ProfileView profile;
   final TargetIdentityView target;
   final TargetRawEventView? event;
   final pb.RuntimeEnhancementTargetCacheEntry? scoped;
+  final DailyMatchCatalog? catalog;
+  final String? observationRevision;
   final String revision;
   final EnhancementGrantClientPort client;
   final Future<({RuntimeConfigView config, TunnelStatusView tunnel})> Function()
       source;
   final bool Function() current;
   final ValueChanged<DailyRuleHint> open;
-  @override
-  State<DailyMatchCard> createState() => _DailyMatchCardState();
-}
-
-class _DailyMatchCardState extends State<DailyMatchCard> {
-  pb.EnhancementGrantRuleChoice? matched;
-  bool eligible = false;
-  @override
-  void initState() {
-    super.initState();
-    _read();
-  }
 
   /// Prefer the newest attributable visit. An archived binding ordinal is not
   /// a native rule index; resolve it against actual rule choices before use.
-  ({String adapter, String fingerprint, int? index, int? ordinal, String kind})?
-      get recorded {
-    final w = widget, e = w.event, entry = w.scoped, src = entry?.source;
+  ({
+    String adapter,
+    String fingerprint,
+    int? index,
+    int? ordinal,
+    String kind,
+    String catalogIdentity,
+  })? get _recorded {
+    final e = event, entry = scoped, src = entry?.source;
     final eventMs = int.tryParse(e?.observedUnixNs ?? '') ?? 0;
     if (entry != null &&
         src != null &&
-        src.configurationRevision == w.revision &&
-        entry.target == enhancementCacheTarget(w.target) &&
+        src.configurationRevision == revision &&
+        entry.target == enhancementCacheTarget(target) &&
         src.ruleSpace == 'main' &&
         src.ruleFingerprint.isNotEmpty &&
         src.originalAdapter.isNotEmpty &&
@@ -64,7 +87,8 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
         fingerprint: src.ruleFingerprint,
         index: null,
         ordinal: src.bindingOrdinal,
-        kind: ''
+        kind: '',
+        catalogIdentity: src.catalogIdentitySha256,
       );
     }
     if (e != null &&
@@ -78,19 +102,81 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
         fingerprint: e.ruleFingerprint,
         index: e.ruleIndex,
         ordinal: null,
-        kind: e.ruleType
+        kind: e.ruleType,
+        catalogIdentity: e.ruleProviderRevision,
       );
     }
     return null;
   }
 
+  Object? get _matchedRuleIdentity {
+    final recorded = _recorded;
+    return recorded == null
+        ? null
+        : (
+            recorded.adapter,
+            recorded.fingerprint,
+            recorded.index,
+            recorded.ordinal,
+            recorded.catalogIdentity
+          );
+  }
+
+  @override
+  State<DailyMatchCard> createState() => _DailyMatchCardState();
+}
+
+class _DailyMatchCardState extends State<DailyMatchCard>
+    with AutomaticKeepAliveClientMixin {
+  pb.EnhancementGrantRuleChoice? matched;
+  bool eligible = false;
+  ({
+    pb.EnhancementGrantRuleChoice rule,
+    String catalog,
+    bool eligible
+  })? _lastResolved;
+  int _readGeneration = 0;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(DailyMatchCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final identityChanged = oldWidget.profile.id != widget.profile.id ||
+        oldWidget.profile.contentSha256 != widget.profile.contentSha256 ||
+        oldWidget.target != widget.target ||
+        oldWidget.revision != widget.revision ||
+        oldWidget.catalog != widget.catalog ||
+        oldWidget.client != widget.client ||
+        oldWidget._matchedRuleIdentity != widget._matchedRuleIdentity;
+    if (identityChanged) _lastResolved = null;
+    if (identityChanged ||
+        widget._matchedRuleIdentity == null &&
+            oldWidget.observationRevision != widget.observationRevision) {
+      matched = null;
+      eligible = false;
+      _read();
+    }
+  }
+
   Future<void> _read() async {
     final w = widget;
+    final generation = ++_readGeneration;
+    final known = w._recorded;
+    bool current() =>
+        mounted && generation == _readGeneration && widget.current();
+    if (!current()) return;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final s = await w.source();
-        if (!mounted ||
-            !w.current() ||
+        if (!current() ||
             s.config.profileId != w.profile.id ||
             s.config.configurationRevision != w.revision ||
             s.tunnel.lifecycle.state != TunnelLifecycleStateView.running ||
@@ -99,6 +185,10 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
         }
         final owner = s.tunnel.runtime.monitor?.routeAuthoritySource;
         if (owner == null || owner.profileId != w.profile.id) return;
+        if (w.catalog != null &&
+            w.catalog != dailyMatchCatalog(s.tunnel, w.profile)) {
+          return;
+        }
         final q = pb.ReadEnhancementGrantChoicesRequest(
             profileId: w.profile.id,
             expectedConfigurationRevision: w.revision,
@@ -108,21 +198,24 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
             expectedArtifactSha256: owner.artifactSha256,
             expectedOwnerEpoch: owner.ownerEpoch,
             limit: 128);
-        final known = recorded;
+        final target = enhancementCacheTarget(w.target);
         pb.EnhancementGrantRuleChoice? observed;
         String? observationCatalog;
         if (known == null) {
           final obs = await w.client.choices(q.deepCopy()
             ..kind = pb
                 .EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_TARGET
-            ..target = enhancementCacheTarget(w.target));
-          if (!mounted || !w.current() || obs.nextOffset != obs.totalChoices) {
+            ..target = target);
+          if (!current() ||
+              obs.nextOffset != obs.totalChoices ||
+              w.catalog?.identity != null &&
+                  w.catalog!.identity != obs.catalogIdentitySha256) {
             return;
           }
           final now = DateTime.now().millisecondsSinceEpoch;
           final live = obs.targets
               .where((r) =>
-                  r.target == enhancementCacheTarget(w.target) &&
+                  r.target == target &&
                   r.issuedAtUnixMs.toInt() <= now &&
                   r.validUntilUnixMs.toInt() > now)
               .toList()
@@ -135,14 +228,24 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
           }
           observed = live.first.rule;
           observationCatalog = obs.catalogIdentitySha256;
+          final previous = _lastResolved;
+          if (previous != null &&
+              previous.catalog == observationCatalog &&
+              previous.rule == observed) {
+            setState(() {
+              matched = previous.rule;
+              eligible = previous.eligible;
+            });
+            return;
+          }
         }
         List<pb.EnhancementGrantRuleChoice> all = [];
-        final page = await ordinaryTrafficRulePage(
-            w.client, q, () => mounted && w.current(),
+        final page = await ordinaryTrafficRulePage(w.client, q, current,
             onRules: (r) => all = r);
-        if (!mounted ||
-            !w.current() ||
+        if (!current() ||
             page == null ||
+            w.catalog?.identity != null &&
+                w.catalog!.identity != page.catalogIdentitySha256 ||
             observationCatalog != null &&
                 observationCatalog != page.catalogIdentitySha256) {
           return;
@@ -165,10 +268,15 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
         setState(() {
           matched = row;
           eligible = selectableDailyRule(row, fallback) || row == fallback;
+          _lastResolved = (
+            rule: row,
+            catalog: page.catalogIdentitySha256,
+            eligible: eligible
+          );
         });
         return;
       } on NetPilotControlV1Exception catch (e) {
-        if (!mounted ||
+        if (!current() ||
             attempt != 0 ||
             e.code != common.ErrorCode.ERROR_CODE_CONFLICT) {
           return;
@@ -181,8 +289,12 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     String t(String a, String b) => targetText(context, a, b);
-    final r = matched, e = widget.event, k = recorded, entry = widget.scoped;
+    final r = matched,
+        e = widget.event,
+        k = widget._recorded,
+        entry = widget.scoped;
     if (r == null && k == null) return const SizedBox.shrink();
     final adapter = r?.originalAdapter ?? k!.adapter;
     final symbol = r?.kind ?? k?.kind ?? '';
@@ -196,26 +308,35 @@ class _DailyMatchCardState extends State<DailyMatchCard> {
     final paths = entry?.transfer.paths.map((p) => p.direction).toSet() ?? {};
     return Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t('原配置匹配', 'Configured rule'),
-              style: Theme.of(context).textTheme.titleMedium),
-          Text(title.isEmpty
-              ? t('访问记录中的原出口是「$adapter」。',
-                  'This visit’s configured exit was $adapter.')
-              : t('这次访问命中 $title，配置指定「$adapter」。',
-                  'This visit matched $title. The configured exit was $adapter.')),
-          if (returned)
-            Text(t('这次连接实际使用「${e.actualAdapter}」。',
-                'This connection used ${e.actualAdapter}.')),
-          if (adapter != 'DIRECT' && !paths.contains('direct'))
-            Text(t('这份记录里还没有可比较的直连传输。',
-                'This record has no comparable direct transfer yet.')),
-          if (r != null && eligible && widget.current())
-            TextButton(
-                onPressed: () => widget.open(DailyRuleHint(r.ruleSpace,
-                    r.ruleIndex, r.ruleFingerprint, r.originalAdapter)),
-                child:
-                    Text(t('查看这条规则的选路范围', 'Review this rule’s routing scope')))
-        ]));
+        child: ExperienceSection(
+            radius: NetPilotRadii.hero,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t('原配置匹配', 'Configured rule'),
+                      style: Theme.of(context).textTheme.titleMedium),
+                  Text(title.isEmpty
+                      ? t('访问记录中的原出口是「$adapter」。',
+                          'This visit’s configured exit was $adapter.')
+                      : t('这次访问命中 $title，配置指定「$adapter」。',
+                          'This visit matched $title. The configured exit was $adapter.')),
+                  if (returned)
+                    Text(t('这次连接实际使用「${e.actualAdapter}」。',
+                        'This connection used ${e.actualAdapter}.')),
+                  if (adapter != 'DIRECT' && !paths.contains('direct'))
+                    Text(t('这份记录里还没有可比较的直连传输。',
+                        'This record has no comparable direct transfer yet.')),
+                  if (r != null && eligible && widget.current())
+                    TextButton(
+                        onPressed: () {
+                          if (!widget.current()) return;
+                          widget.open(DailyRuleHint(r.ruleSpace, r.ruleIndex,
+                              r.ruleFingerprint, r.originalAdapter));
+                        },
+                        child: Text(t(
+                            '查看这条规则的选路范围', 'Review this rule’s routing scope')))
+                ])));
   }
 }

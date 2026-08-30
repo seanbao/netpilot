@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/target_verification_page.dart';
+import 'package:netpilot/activity/verification_path_picker.dart';
 import 'package:netpilot/activity/verification_path_result.dart';
 import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/activity/target_details_page.dart';
@@ -15,6 +16,7 @@ import 'package:netpilot/activity/target_operation_pending_card.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/bridge/control_v1_target_verification.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -371,6 +373,159 @@ void main() {
   });
 
   setUpAll(loadProductTestFonts);
+  testWidgets('path picker confirms its draft above a short keyboard',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    final authority = ValueNotifier(true);
+    addTearDown(authority.dispose);
+    Set<String>? selected;
+    await tester.pumpWidget(app(
+      Scaffold(
+        body: Builder(builder: (context) {
+          return TextButton(
+            onPressed: () async {
+              selected = await Navigator.of(context).push<Set<String>>(
+                MaterialPageRoute(
+                    builder: (context) => VerificationPathPicker(
+                          paths: const ['DIRECT', 'Office', 'Reserve'],
+                          selected: const {'DIRECT'},
+                          authority: authority,
+                          canEdit: () => authority.value,
+                          connectionControlsBuilder: controls,
+                        )),
+              );
+            },
+            child: const Text('Open path picker'),
+          );
+        }),
+      ),
+      scale: 2,
+    ));
+    await tester.tap(find.text('Open path picker'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('verification-path-search')), 'Office');
+    await tester.pumpAndSettle();
+    final office = find.byKey(const ValueKey('verification-path-Office'));
+    final list = find.byKey(const Key('verification-path-list'));
+    final scrollable =
+        find.descendant(of: list, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(office, 100, scrollable: scrollable);
+    await tester.tap(office);
+    await tester.pumpAndSettle();
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const Key('verification-paths-confirm'));
+    final stop = find.byKey(const Key('verification-live-stop'));
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.getRect(stop).bottom, lessThanOrEqualTo(170));
+    await tester.scrollUntilVisible(confirm, 80, scrollable: scrollable);
+    expect(find.descendant(of: list, matching: confirm), findsOneWidget);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(selected, {'DIRECT', 'Office'});
+    expect(tester.takeException(), isNull);
+  });
+  for (final size in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets(
+          'console keeps its dock and edits probe presets at $size $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final host = PageHost();
+        addTearDown(host.dispose);
+        await host.operations.refresh();
+        await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            isCurrentOwner: () => host.current,
+            authority: host.authority,
+            initialAddress: 'mtalk.google.com:5228',
+            connectionControlsBuilder: (context,
+                    {required compact, required localOperationInProgress}) =>
+                ConnectionControlBar(
+              compact: compact,
+              profile: host.profile,
+              tunnelStatus: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                ingressActive: true,
+                controlEndpointActive: true,
+              ),
+              busy: localOperationInProgress,
+              stopInProgress: false,
+              failureResolutionInProgress: false,
+              onStartTunnel: () {},
+              onRunSecondaryTunnelAction: () {},
+            ),
+          ),
+          scale: scale,
+          language: AppLanguage.zh,
+        ));
+        await tester.pumpAndSettle();
+        final start = find.byKey(const Key('verification-start'));
+        final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+        final endpoint = find.byKey(const Key('verification-entered-endpoint'));
+        expect(
+            find.descendant(
+                of: find.byType(ConnectionActionDock), matching: start),
+            findsOneWidget);
+        expect(start.hitTestable(), findsOneWidget);
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(tester.widget<Text>(endpoint).textSpan!.toPlainText(),
+            '检查目标: mtalk.google.com:5228');
+        final settings = find.byKey(const Key('verification-settings'));
+        await tester.ensureVisible(settings);
+        await tester.tap(settings);
+        await tester.pumpAndSettle();
+        final privacy = find.text('使用系统信任证书，不携带 Cookie、登录凭据或原业务请求。');
+        await tester.ensureVisible(privacy);
+        await tester.pumpAndSettle();
+        expect(privacy.hitTestable(), findsOneWidget);
+        expect(
+            find.ancestor(
+                of: privacy, matching: find.byType(ExperienceInfoStrip)),
+            findsOneWidget);
+        if (size.width == 1070 && scale == 1) {
+          await expectLater(find.byKey(const Key('verification-preview')),
+              matchesGoldenFile('goldens/aerogrid_verification_console.png'));
+        }
+        final settingsTitle = find.text('检查选项');
+        await tester.ensureVisible(settingsTitle);
+        await tester.tap(settingsTitle);
+        await tester.pumpAndSettle();
+        for (final (label, address) in const [
+          ('Cloudflare · 443', 'www.cloudflare.com'),
+          ('GitHub · 443', 'github.com'),
+          ('Baidu · 443', 'www.baidu.com'),
+        ]) {
+          final preset = find.text(label);
+          await tester.ensureVisible(preset);
+          await tester.tap(preset);
+          await tester.pumpAndSettle();
+          expect(tester.widget<Text>(endpoint).textSpan!.toPlainText(),
+              '检查目标: $address:443');
+        }
+        expect(start.hitTestable(), findsOneWidget);
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(host.calls, isEmpty);
+        expect(host.store.creates, 0);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
   for (final incoming in [null, targetFixtureIdentity]) {
     testWidgets(
         'new check entry preserves requested target with saved pending operation $incoming',

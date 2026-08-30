@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app_route.dart';
 import '../bridge/netpilot_bridge.dart';
+import '../bridge/target_evidence_models.dart';
 import '../activity/target_operation_pending_card.dart';
 import '../design/connection_controls.dart';
 import '../diagnostics/connection_readiness.dart';
@@ -45,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _activityBrowseStorage = PageStorageBucket();
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
+  TargetIdentityView? _focusedTarget;
 
   void _openRecentProblems() {
     setState(() {
@@ -89,11 +91,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               localOperationInProgress: localOperationInProgress,
               compact: compact),
       child: ListenableBuilder(
-        listenable: _controller,
+        listenable: _controller.presentationChanges,
         builder: (context, _) {
           final state = _controller.state;
           final recentProblems = _recentProblemsBrowseStorage;
-          final page = HomePagePresenter(
+          final presenter = HomePagePresenter(
             controller: _controller,
             activityBrowseStorage: recentProblems ?? _activityBrowseStorage,
             preferRecentProblems: recentProblems != null,
@@ -102,6 +104,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ? null
                 : (value) => setState(() => _spatialAccess = value),
             onOpenRecentProblems: _openRecentProblems,
+            focusedTarget: _focusedTarget,
+            onFocusTarget: (target) {
+              setState(() {
+                _focusedTarget = target;
+                _recentProblemsBrowseStorage = null;
+              });
+              _controller.selectDestination(HomeRoute.activity);
+            },
             dialogs: HomeDialogs(context,
                 androidConnectionOwnerRulesAvailable: () =>
                     _controller.androidConnectionOwnerRulesAvailable,
@@ -114,7 +124,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         compact: compact)),
             enableDevelopmentSampleProfile:
                 widget.enableDevelopmentSampleProfile,
-          ).build(context);
+          );
+          final page = presenter.build(context);
+          void showConnectionEvidence() =>
+              presenter.openStatusExplanation(context);
           return PopScope<void>(
             canPop: _controller.backRoute == null,
             onPopInvokedWithResult: (didPop, _) {
@@ -125,6 +138,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: HomeShell(
               route: state.route,
               page: page,
+              connectionIdentity: state.route.isSecondary
+                  ? null
+                  : (previewBadge) => HomeConnectionIdentity(
+                        controller: _controller,
+                        onShowEvidence: showConnectionEvidence,
+                        previewBadge: previewBadge,
+                      ),
+              connectionAction: state.route.isSecondary
+                  ? null
+                  : HomeConnectionControls(
+                      controller: _controller,
+                      actionOnly: true,
+                    ),
+              onShowConnectionEvidence:
+                  state.route.isSecondary ? null : showConnectionEvidence,
               pendingTargetOperation: _controller.targetOperations == null
                   ? null
                   : TargetOperationPendingCard(
@@ -149,8 +177,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 );
               },
               onRouteSelected: (route) {
-                if (_recentProblemsBrowseStorage != null) {
-                  setState(() => _recentProblemsBrowseStorage = null);
+                if (_recentProblemsBrowseStorage != null ||
+                    _focusedTarget != null) {
+                  setState(() {
+                    _recentProblemsBrowseStorage = null;
+                    _focusedTarget = null;
+                  });
                 }
                 _controller.selectDestination(route);
               },

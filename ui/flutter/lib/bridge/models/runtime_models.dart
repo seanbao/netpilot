@@ -519,6 +519,13 @@ class RuntimeConfigView {
   final RuntimeMetricSampleCoverageView metricSampleCoverage;
   final RuntimeChangeCoverageView changeHistoryCoverage;
 
+  bool hasSameConfiguration(RuntimeConfigView other) =>
+      profileId.isNotEmpty &&
+      profileId == other.profileId &&
+      stateVersion.sameLineage(other.stateVersion) &&
+      configurationRevision.isNotEmpty &&
+      configurationRevision == other.configurationRevision;
+
   List<RuntimeObservationView> get suspectObservations =>
       observations.where((observation) => observation.suspect).toList();
 

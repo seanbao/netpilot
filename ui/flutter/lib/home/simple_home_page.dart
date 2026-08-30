@@ -15,6 +15,7 @@ import '../widgets/tunnel_presentation.dart';
 import 'adaptive_routing_presentation.dart';
 import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
+import 'home_traffic_overview.dart';
 import 'routing_policy_presentation.dart';
 
 const simpleHomeStatusSemanticsIdentifier = 'netpilot.home.status';
@@ -74,6 +75,7 @@ class SimpleHomePage extends StatelessWidget {
     this.ordinaryTrafficEntry,
     this.trafficOverview,
     this.networkWorkspaceActive = false,
+    this.connectionInHeader = false,
     required this.onStart,
     required this.onStop,
     required this.onOpenSystemSettings,
@@ -118,6 +120,7 @@ class SimpleHomePage extends StatelessWidget {
   final Widget? ordinaryTrafficEntry;
   final Widget? trafficOverview;
   final bool networkWorkspaceActive;
+  final bool connectionInHeader;
   final VoidCallback onStart;
   final VoidCallback onStop;
   final VoidCallback onOpenSystemSettings;
@@ -367,8 +370,8 @@ class SimpleHomePage extends StatelessWidget {
     final setupBody = hasProfileDraft
         ? t.resumeProfileDraftBody
         : t.isZh
-            ? '保存配置后，就可以连接 VPN。'
-            : 'Save a profile to connect the VPN.';
+            ? '导入并保存配置后，即可一键连接并按需启用智能选路。'
+            : 'Import and save a profile to connect and tailor smart routing.';
     final profileCard = profile == null || showNetworkWorkspace
         ? null
         : _CurrentProfileCard(
@@ -410,19 +413,22 @@ class SimpleHomePage extends StatelessWidget {
                 ? null
                 : Text(
                     t.isZh
-                        ? '查看近期失败或检查一个地址'
-                        : 'Review recent failures or check an address',
+                        ? '快速排查近期异常连接，或主动检查指定地址'
+                        : 'Inspect recent issues or check a specific address',
                   ),
             trailing: const Icon(Icons.arrow_forward_rounded, size: 20),
           );
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: centerSetup ? 680 : 1080),
+        constraints: BoxConstraints(
+          maxWidth: centerSetup ? 680 : NetPilotLayout.maximumContentWidth,
+        ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-            final columns = !centerSetup &&
+            final columns = !connectionInHeader &&
+                !centerSetup &&
                 !showNetworkWorkspace &&
                 constraints.maxWidth >=
                     (largeText ? 860 : NetPilotLayout.dashboardColumnsMinWidth);
@@ -441,7 +447,8 @@ class SimpleHomePage extends StatelessWidget {
             final combinedSetup = needsSetup &&
                 roomySetup &&
                 constraints.maxWidth >= NetPilotLayout.dashboardColumnsMinWidth;
-            final moveSetupAction = needsSetup && (roomySetup || showSources);
+            final moveSetupAction =
+                needsSetup && (connectionInHeader || roomySetup || showSources);
             final firstRun = needsSetup
                 ? Semantics(
                     identifier: simpleHomeOnboardingSemanticsIdentifier,
@@ -463,7 +470,8 @@ class SimpleHomePage extends StatelessWidget {
                                     alignment: AlignmentDirectional.centerStart,
                                     child: profileSetupAction(),
                                   ),
-                            embedded: combinedSetup,
+                            embedded: combinedSetup && !connectionInHeader,
+                            showProgress: !hasProfileDraft && !combinedSetup,
                           )
                         : ExperienceMessage(
                             icon: hasProfileDraft
@@ -478,18 +486,24 @@ class SimpleHomePage extends StatelessWidget {
                           ),
                   )
                 : null;
-            final dockGuide = combinedSetup
-                ? firstRun
-                : !connectedForSetup && roomySetup
-                    ? introduction
-                    : null;
-            final prominent = !showNetworkWorkspace &&
+            final dockGuide = connectionInHeader
+                ? null
+                : combinedSetup
+                    ? firstRun
+                    : !connectedForSetup && roomySetup
+                        ? introduction
+                        : null;
+            final showIntroductionAboveWorkspace = dockGuide == null &&
+                (!showNetworkWorkspace || guideIncludesRouting);
+            final prominent = !connectionInHeader &&
+                !showNetworkWorkspace &&
                 !moveSetupAction &&
                 dockGuide == null &&
                 !largeText &&
                 constraints.maxHeight >= 390 &&
                 constraints.maxWidth >= 360;
-            final setupProfile = prominent ? null : profileCard;
+            final setupProfile =
+                prominent || connectionInHeader ? null : profileCard;
             final statusCard = _HomeConnectionCard(
               statusLabel: statusLabel,
               statusValue: statusReadUnconfirmed
@@ -523,7 +537,7 @@ class SimpleHomePage extends StatelessWidget {
                 statusCard,
                 if (columns && activityLink != null)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                     child: ExperienceSection(child: activityLink),
                   ),
               ],
@@ -532,158 +546,168 @@ class SimpleHomePage extends StatelessWidget {
               direction: columns ? Axis.horizontal : Axis.vertical,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(
-                  key: const ValueKey('home-connection-summary'),
-                  width: columns ? constraints.maxWidth * .43 : null,
-                  child: columns || constraints.maxHeight < 240
-                      ? ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight:
-                                constraints.maxHeight * (columns ? 1 : .65),
-                          ),
-                          child: SingleChildScrollView(
-                            primary: false,
-                            child: summary,
-                          ),
-                        )
-                      : summary,
-                ),
+                if (!connectionInHeader)
+                  SizedBox(
+                    key: const ValueKey('home-connection-summary'),
+                    width: columns ? constraints.maxWidth * .41 : null,
+                    child: columns || constraints.maxHeight < 240
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight:
+                                  constraints.maxHeight * (columns ? 1 : .65),
+                            ),
+                            child: SingleChildScrollView(
+                              primary: false,
+                              child: summary,
+                            ),
+                          )
+                        : summary,
+                  ),
                 Expanded(
-                  child: ListView(
-                    key: const ValueKey('simple-home-page'),
-                    restorationId: simpleHomeScrollSemanticsIdentifier,
-                    padding: NetPilotLayout.pagePadding,
-                    children: [
-                      if (healthNeedsAction)
-                        ExperienceMessage(
-                          icon: Icons.troubleshoot,
-                          tone: ExperienceTone.caution,
-                          title: homeHealthConclusion(
-                            t,
-                            healthState,
-                            lifecycle: state,
+                  child: HomeRoutingGuideScope(
+                    visible: showIntroductionAboveWorkspace &&
+                        connectedForSetup &&
+                        guideIncludesRouting,
+                    child: ListView(
+                      key: const ValueKey('simple-home-page'),
+                      restorationId: simpleHomeScrollSemanticsIdentifier,
+                      padding: NetPilotLayout.pagePadding,
+                      children: [
+                        if (healthNeedsAction) ...[
+                          ExperienceMessage(
+                            icon: Icons.troubleshoot,
+                            tone: ExperienceTone.caution,
+                            title: homeHealthConclusion(
+                              t,
+                              healthState,
+                              lifecycle: state,
+                            ),
+                            action: TextButton(
+                              onPressed: onOpenDiagnostics,
+                              child: Text(t.diagnostics),
+                            ),
                           ),
-                          action: TextButton(
-                            onPressed: onOpenDiagnostics,
-                            child: Text(t.diagnostics),
-                          ),
-                        ),
-                      if (profileAuthorityUnavailable)
-                        ProfileHydrationCard(
-                          state: profileHydration,
-                          hasSavedProfiles: profiles.isNotEmpty,
-                          onRetry: onRetryProfileHydration,
-                        )
-                      else if (profile == null) ...[
-                        if (firstRun != null && !combinedSetup) firstRun,
-                      ] else ...[
-                        if (introduction != null &&
-                            dockGuide == null &&
-                            (!showNetworkWorkspace ||
-                                guideIncludesRouting)) ...[
-                          introduction,
                           const SizedBox(height: 8),
                         ],
-                        if (trafficOverview case final overview?) ...[
-                          // The keyboard can move the setup step above this
-                          // list child while its node picker is still open.
-                          if (overview.key == null)
-                            KeyedSubtree(
-                              key: ValueKey((
-                                'home-traffic-overview',
-                                profile!.id,
-                                profile!.contentSha256,
-                              )),
-                              child: overview,
-                            )
-                          else
-                            overview,
-                          const SizedBox(height: 10),
-                        ],
-                        if (introduction != null &&
-                            showNetworkWorkspace &&
-                            !guideIncludesRouting) ...[
-                          introduction,
-                          const SizedBox(height: 14),
-                        ],
-                        if (!columns &&
-                            !showNetworkWorkspace &&
-                            activityLink != null) ...[
-                          ExperienceSection(child: activityLink),
-                          const SizedBox(height: 14),
-                        ],
-                        if (setupProfile != null ||
-                            routingEntry != null ||
-                            (showNetworkWorkspace && activityLink != null)) ...[
-                          if (!prominent && !showNetworkWorkspace)
-                            ExperienceSectionHeading(t.connectionSetup),
-                          ExperienceSection(
-                            child: workspaceColumns &&
-                                    activityLink != null &&
-                                    routingEntry != null
-                                ? Row(children: [
-                                    Expanded(child: activityLink),
-                                    const SizedBox(
-                                      height: NetPilotLayout.minimumTouchTarget,
-                                      child: VerticalDivider(width: 1),
-                                    ),
-                                    Expanded(child: routingEntry),
-                                  ])
-                                : Column(
-                                    children: [
-                                      if (showNetworkWorkspace &&
-                                          activityLink != null) ...[
-                                        activityLink,
-                                        if (routingEntry != null)
+                        if (profileAuthorityUnavailable)
+                          ProfileHydrationCard(
+                            state: profileHydration,
+                            hasSavedProfiles: profiles.isNotEmpty,
+                            onRetry: onRetryProfileHydration,
+                          )
+                        else if (profile == null) ...[
+                          if (firstRun != null &&
+                              (!combinedSetup || connectionInHeader))
+                            firstRun,
+                        ] else ...[
+                          if (introduction != null &&
+                              showIntroductionAboveWorkspace) ...[
+                            introduction,
+                            const SizedBox(height: 8),
+                          ],
+                          if (trafficOverview case final overview?) ...[
+                            // The keyboard can move the setup step above this
+                            // list child while its node picker is still open.
+                            if (overview.key == null)
+                              KeyedSubtree(
+                                key: ValueKey((
+                                  'home-traffic-overview',
+                                  profile!.id,
+                                  profile!.contentSha256,
+                                )),
+                                child: overview,
+                              )
+                            else
+                              overview,
+                            const SizedBox(height: 8),
+                          ],
+                          if (introduction != null &&
+                              showNetworkWorkspace &&
+                              !guideIncludesRouting) ...[
+                            introduction,
+                            const SizedBox(height: 10),
+                          ],
+                          if (!columns &&
+                              !showNetworkWorkspace &&
+                              activityLink != null) ...[
+                            ExperienceSection(child: activityLink),
+                            const SizedBox(height: 8),
+                          ],
+                          if (setupProfile != null ||
+                              routingEntry != null ||
+                              (showNetworkWorkspace &&
+                                  activityLink != null)) ...[
+                            if (!prominent && !showNetworkWorkspace)
+                              ExperienceSectionHeading(t.connectionSetup),
+                            ExperienceSection(
+                              child: workspaceColumns &&
+                                      activityLink != null &&
+                                      routingEntry != null
+                                  ? Row(children: [
+                                      Expanded(child: activityLink),
+                                      const SizedBox(
+                                        height:
+                                            NetPilotLayout.minimumTouchTarget,
+                                        child: VerticalDivider(width: 1),
+                                      ),
+                                      Expanded(child: routingEntry),
+                                    ])
+                                  : Column(
+                                      children: [
+                                        if (showNetworkWorkspace &&
+                                            activityLink != null) ...[
+                                          activityLink,
+                                          if (routingEntry != null)
+                                            const Divider(
+                                                indent: 14, endIndent: 14),
+                                        ],
+                                        if (setupProfile != null) setupProfile,
+                                        if (setupProfile != null &&
+                                            routingEntry != null)
                                           const Divider(
-                                              indent: 16, endIndent: 16),
+                                              indent: 14, endIndent: 14),
+                                        if (routingEntry != null) routingEntry,
                                       ],
-                                      if (setupProfile != null) setupProfile,
-                                      if (setupProfile != null &&
-                                          routingEntry != null)
-                                        const Divider(
-                                            indent: 20, endIndent: 20),
-                                      if (routingEntry != null) routingEntry,
-                                    ],
-                                  ),
+                                    ),
+                            ),
+                          ],
+                        ],
+                        if (profile != null &&
+                            showQuickSettingsHint &&
+                            !setupInProgress) ...[
+                          const SizedBox(height: 12),
+                          Semantics(
+                            identifier:
+                                simpleHomeQuickSettingsHintSemanticsIdentifier,
+                            container: true,
+                            child: _QuickSettingsHintCard(
+                              busy: busy,
+                              onOpenGuide: onOpenQuickSettingsGuide,
+                              onAcknowledge: onAcknowledgeQuickSettingsHint,
+                            ),
+                          ),
+                        ],
+                        if (profile != null &&
+                            !setupInProgress &&
+                            notificationPermission?.required == true &&
+                            notificationPermission?.granted == false) ...[
+                          const SizedBox(height: 12),
+                          ExperienceMessage(
+                            icon: Icons.notifications_off_outlined,
+                            title: t.isZh
+                                ? '连接通知（可选）'
+                                : 'Connection notifications (optional)',
+                            body: t.isZh
+                                ? '开启后可在系统通知栏实时查看连接状态，或随时一键断开。'
+                                : 'Turn on notifications to see live VPN status or disconnect from the shade.',
+                            action: OutlinedButton(
+                              onPressed: onOpenSystemSettings,
+                              child: Text(t.openSystemSettings),
+                            ),
                           ),
                         ],
                       ],
-                      if (profile != null &&
-                          showQuickSettingsHint &&
-                          !setupInProgress) ...[
-                        const SizedBox(height: 24),
-                        Semantics(
-                          identifier:
-                              simpleHomeQuickSettingsHintSemanticsIdentifier,
-                          container: true,
-                          child: _QuickSettingsHintCard(
-                            busy: busy,
-                            onOpenGuide: onOpenQuickSettingsGuide,
-                            onAcknowledge: onAcknowledgeQuickSettingsHint,
-                          ),
-                        ),
-                      ],
-                      if (profile != null &&
-                          !setupInProgress &&
-                          notificationPermission?.required == true &&
-                          notificationPermission?.granted == false) ...[
-                        const SizedBox(height: 24),
-                        ExperienceMessage(
-                          icon: Icons.notifications_off_outlined,
-                          title: t.isZh
-                              ? '连接通知（可选）'
-                              : 'Connection notifications (optional)',
-                          body: t.isZh
-                              ? '开启后，可在通知栏查看 VPN 状态或断开连接。'
-                              : 'Turn them on to see VPN status or disconnect from the notification shade.',
-                          action: OutlinedButton(
-                            onPressed: onOpenSystemSettings,
-                            child: Text(t.openSystemSettings),
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -892,26 +916,25 @@ class _HomeConnectionCard extends StatelessWidget {
         ),
       ),
     );
-    final actionStyle = compact && isSecondary
-        ? OutlinedButton.styleFrom(
-            foregroundColor: colors.primary,
-            side: BorderSide.none,
-          )
-        : connectionDockActionStyle(context, secondary: isSecondary);
+    final actionStyle =
+        connectionDockActionStyle(context, secondary: isSecondary);
     final action = Semantics(
       identifier: actionIdentifier,
       button: true,
-      child: isSecondary
-          ? OutlinedButton(
-              style: actionStyle,
-              onPressed: onAction,
-              child: Text(actionLabel, textAlign: TextAlign.center),
-            )
-          : FilledButton(
-              style: actionStyle,
-              onPressed: onAction,
-              child: Text(actionLabel, textAlign: TextAlign.center),
-            ),
+      child: ExperienceTactile(
+        enabled: onAction != null,
+        child: isSecondary
+            ? OutlinedButton(
+                style: actionStyle,
+                onPressed: onAction,
+                child: Text(actionLabel, textAlign: TextAlign.center),
+              )
+            : FilledButton(
+                style: actionStyle,
+                onPressed: onAction,
+                child: Text(actionLabel, textAlign: TextAlign.center),
+              ),
+      ),
     );
     Widget controls(BuildContext context, BoxConstraints constraints) {
       if (actionIdentifier == null) return details;
@@ -948,7 +971,7 @@ class _HomeConnectionCard extends StatelessWidget {
     return Padding(
       padding: compact
           ? ConnectionDockSurface.pageInset
-          : const EdgeInsets.fromLTRB(20, 12, 20, 4),
+          : const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Semantics(
         identifier: simpleHomeStatusSemanticsIdentifier,
         container: true,
@@ -964,8 +987,8 @@ class _HomeConnectionCard extends StatelessWidget {
             children: [
               Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 12 : 16,
-                  vertical: compact ? 3 : (prominent ? 16 : 12),
+                  horizontal: compact ? 10 : 14,
+                  vertical: compact ? 3 : (prominent ? 11 : 9),
                 ),
                 child: LayoutBuilder(builder: controls),
               ),
@@ -974,7 +997,7 @@ class _HomeConnectionCard extends StatelessWidget {
                 guide!,
               ],
               if (profileEntry != null) ...[
-                const Divider(height: 1, indent: 16, endIndent: 16),
+                const Divider(height: 1, indent: 14, endIndent: 14),
                 profileEntry!,
               ],
             ],
@@ -999,17 +1022,26 @@ class _CurrentProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final colors = theme.colorScheme;
+    final muted = colors.onSurfaceVariant;
+    final compactScale = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     return Semantics(
       identifier: simpleHomeCurrentProfileSemanticsIdentifier,
       button: true,
       child: ListTile(
         enabled: !busy,
         onTap: busy ? null : onOpenProfiles,
-        leading: Icon(Icons.description_outlined, color: muted, size: 20),
+        leading: const ExperienceIconTile(
+          Icons.description_outlined,
+          tone: ExperienceTone.action,
+          size: 32,
+        ),
         title: Text(
           context.t.currentProfile,
-          style: theme.textTheme.bodySmall?.copyWith(color: muted),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: muted,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         subtitle: Tooltip(
           message: profile.sourceName,
@@ -1020,7 +1052,34 @@ class _CurrentProfileCard extends StatelessWidget {
             style: theme.textTheme.titleSmall,
           ),
         ),
-        trailing: Icon(Icons.chevron_right, color: muted),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!compactScale && profile.nodes.isNotEmpty) ...[
+              ExcludeSemantics(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: colors.outlineVariant),
+                  ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Text(
+                      '${profile.nodes.length}N · ${profile.rules.length}R',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            Icon(Icons.chevron_right_rounded, color: muted, size: 19),
+          ],
+        ),
       ),
     );
   }
@@ -1040,19 +1099,22 @@ class _QuickSettingsHintCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    return Card(
-      margin: EdgeInsets.zero,
-      color: Theme.of(context).colorScheme.secondaryContainer,
+    return ExperienceSection(
+      tone: ExperienceTone.action,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 10, 8),
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.dashboard_customize_outlined, size: 22),
-                const SizedBox(width: 10),
+                const ExperienceIconTile(
+                  Icons.dashboard_customize_outlined,
+                  tone: ExperienceTone.action,
+                  size: 36,
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1062,7 +1124,14 @@ class _QuickSettingsHintCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       const SizedBox(height: 4),
-                      Text(t.quickSettingsHintBody),
+                      Text(
+                        t.quickSettingsHintBody,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
                     ],
                   ),
                 ),
@@ -1308,28 +1377,41 @@ class _CurrentPolicyCard extends StatelessWidget {
       child: InkWell(
         onTap: canChoose ? (onOpenOverview ?? onChoosePolicy) : null,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(icon, size: 22),
-                  const SizedBox(width: 10),
+                  ExperienceIconTile(
+                    icon,
+                    tone: needsDetails
+                        ? ExperienceTone.caution
+                        : smartRouting
+                            ? ExperienceTone.action
+                            : ExperienceTone.neutral,
+                    size: 38,
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           routingPolicyName(t, presentation),
-                          style: Theme.of(context).textTheme.titleSmall,
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Text(
                           taskDescription,
                           key: const Key('home-policy-purpose'),
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
                       ],
                     ),
@@ -1338,7 +1420,14 @@ class _CurrentPolicyCard extends StatelessWidget {
                     const SizedBox(width: 4),
                     Flexible(child: action),
                   ] else if (canChoose)
-                    const Icon(Icons.chevron_right),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                 ],
               ),
             ],

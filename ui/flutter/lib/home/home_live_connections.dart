@@ -1,0 +1,1474 @@
+import 'package:flutter/material.dart';
+
+import '../activity/access_path_map.dart';
+import '../activity/target_evidence_presentation.dart';
+import '../app/netpilot_theme.dart';
+import '../app_strings.dart';
+import '../bridge/models.dart';
+import '../bridge/target_evidence_models.dart';
+import '../design/experience_components.dart';
+import '../diagnostics/value_formatters.dart';
+import 'home_network_inspector.dart';
+import 'home_network_scene.dart';
+
+enum _ConnectionFilter { all, rerouted, attention }
+
+bool _rerouted(HomeNetworkConnection line) =>
+    line.observation.routeSource == RuntimeRouteSource.netpilot;
+
+bool _attention(HomeNetworkConnection line) =>
+    line.quality == HomeNetworkConnectionQuality.needsAttention ||
+    line.transfer?.recentDownloadRateDropped == true;
+
+class _LiveConnectionProjection {
+  _LiveConnectionProjection(HomeNetworkScene scene, String missingExit)
+      : lines = List.of(scene.connections)
+          ..sort((a, b) =>
+              b.observation.lastEventAt.compareTo(a.observation.lastEventAt)),
+        byId = {for (final node in scene.nodes) node.id: node} {
+    for (final line in lines) {
+      distinct.putIfAbsent(line.target, () => line);
+      final isRerouted = _rerouted(line);
+      final needsAttention = _attention(line);
+      if (isRerouted) {
+        rerouted.add(line);
+        switch (line.observation.routeDecision?.reason) {
+          case RuntimeRouteChangeReason.fallback:
+            fallbackCount++;
+          case RuntimeRouteChangeReason.transferComparison:
+            comparisonCount++;
+          case RuntimeRouteChangeReason.trial:
+            trialCount++;
+          case RuntimeRouteChangeReason.unknown || null:
+            break;
+        }
+      }
+      if (needsAttention) attention.add(line);
+      // Recency can rotate the visible paths without changing any exit.
+      topology.add((
+        destination: targetEndpoint(line.target),
+        relay: line.hops.lastOrNull,
+        rerouted: isRerouted,
+        problematic: needsAttention,
+      ));
+      hasError |= line.quality == HomeNetworkConnectionQuality.needsAttention;
+      hasUnknownSource |=
+          line.observation.routeSource == RuntimeRouteSource.unknown;
+      for (final node in line.nodeIds) {
+        byNode.putIfAbsent(node, () => []).add(line);
+      }
+      if (line.observation.active) {
+        active++;
+        activeUpload += line.observation.uploadBytes;
+        activeDownload += line.observation.downloadBytes;
+        activeByExit.update(
+            line.hops.lastOrNull ?? missingExit, (count) => count + 1,
+            ifAbsent: () => 1);
+      }
+    }
+
+    int compareNodes(HomeNetworkNode a, HomeNetworkNode b) {
+      final count =
+          (byNode[b.id]?.length ?? 0).compareTo(byNode[a.id]?.length ?? 0);
+      if (count != 0) return count;
+      return a.kind == b.kind
+          ? a.name.compareTo(b.name)
+          : a.kind.index.compareTo(b.kind.index);
+    }
+
+    // Only the six leading nodes have cells. Select them in one pass using
+    // the same count, kind and name order as the full inventory.
+    const limit = 6;
+    for (final node in scene.nodes) {
+      if (nodes.length == limit && compareNodes(node, nodes.last) >= 0) {
+        continue;
+      }
+      final index = nodes.indexWhere((other) => compareNodes(node, other) < 0);
+      nodes.insert(index < 0 ? nodes.length : index, node);
+      if (nodes.length > limit) nodes.removeLast();
+    }
+  }
+
+  final List<HomeNetworkConnection> lines;
+  final Map<String, HomeNetworkNode> byId;
+  final byNode = <String, List<HomeNetworkConnection>>{};
+  final activeByExit = <String, int>{};
+  final nodes = <HomeNetworkNode>[];
+  final distinct = <TargetIdentityView, HomeNetworkConnection>{};
+  final topology = <AccessCircuitTopology>{};
+  final rerouted = <HomeNetworkConnection>[];
+  final attention = <HomeNetworkConnection>[];
+  int fallbackCount = 0, comparisonCount = 0, trialCount = 0;
+  int active = 0;
+  int activeUpload = 0, activeDownload = 0;
+  bool hasError = false, hasUnknownSource = false;
+}
+
+class HomeLiveConnections extends StatefulWidget {
+  const HomeLiveConnections({
+    super.key,
+    required this.scene,
+    required this.sessionTraffic,
+    required this.onInspectNode,
+    required this.onInspectLine,
+    required this.onBrowseNodes,
+    required this.onBrowseLines,
+    required this.onOpenMap,
+    this.onOpenTarget,
+    this.onOpenProfile,
+    this.observationNotice,
+    this.reroutedGroups,
+    this.pathProbeResult,
+    this.probeInProgress = false,
+    this.onProbePaths,
+    this.onConfigureAdaptiveRouting,
+  });
+
+  final HomeNetworkScene scene;
+  final Map<String, RuntimeNodeTrafficView>? sessionTraffic;
+  final ValueChanged<HomeNetworkNode> onInspectNode;
+  final ValueChanged<HomeNetworkConnection> onInspectLine;
+  final VoidCallback onBrowseNodes, onBrowseLines, onOpenMap;
+  final ValueChanged<TargetIdentityView>? onOpenTarget;
+  final VoidCallback? onOpenProfile;
+  final String? observationNotice;
+  final Widget? reroutedGroups;
+  final PathProbeResultView? pathProbeResult;
+  final bool probeInProgress;
+  final VoidCallback? onProbePaths;
+  final VoidCallback? onConfigureAdaptiveRouting;
+
+  @override
+  State<HomeLiveConnections> createState() => _HomeLiveConnectionsState();
+}
+
+class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
+  _ConnectionFilter _filter = _ConnectionFilter.all;
+  final _streamKey = GlobalKey();
+  (HomeNetworkScene, String)? _projectionKey;
+  late _LiveConnectionProjection _projection;
+  PathProbeResultView? _lastProbe;
+  Map<(String, String), PathProbeItemView> _measurements = const {};
+
+  void _showFilter(_ConnectionFilter filter) {
+    setState(() => _filter = filter);
+    if (_streamKey.currentContext case final anchor?) {
+      Scrollable.ensureVisible(
+        anchor,
+        duration: ExperienceMotion.transition(context),
+        curve: ExperienceMotion.curve,
+      );
+    }
+  }
+
+  Color _color(HomeNetworkConnection line) {
+    if (line.quality == HomeNetworkConnectionQuality.needsAttention) {
+      return NetPilotTheme.problemBright;
+    }
+    if (line.transfer?.recentDownloadRateDropped == true) {
+      return NetPilotTheme.cautionBright;
+    }
+    if (line.direct) return NetPilotTheme.healthyBright;
+    return line.observation.active || _rerouted(line)
+        ? NetPilotTheme.brand
+        : const Color(0xff94a3b8);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    String text(String zh, String en) => t.isZh ? zh : en;
+    final theme = Theme.of(context);
+    final missingExit = text('出口待确认', 'Exit unconfirmed');
+    String exit(HomeNetworkConnection line) =>
+        line.hops.lastOrNull ?? missingExit;
+    final projectionKey = (widget.scene, missingExit);
+    if (_projectionKey != projectionKey) {
+      _projection = _LiveConnectionProjection(widget.scene, missingExit);
+      _projectionKey = projectionKey;
+    }
+    final projection = _projection;
+    if (_lastProbe != widget.pathProbeResult) {
+      _lastProbe = widget.pathProbeResult;
+      _measurements = {
+        for (final item in _lastProbe?.results ?? const <PathProbeItemView>[])
+          (item.path.type, item.path.name): item,
+      };
+    }
+    void openLine(HomeNetworkConnection line) {
+      if (widget.onOpenTarget case final open?) {
+        open(line.target);
+      } else {
+        widget.onInspectLine(line);
+      }
+    }
+
+    Widget panel(String title, Widget child, Widget action,
+            {Widget? badge,
+            bool separateBadge = false,
+            bool separateAction = false,
+            Widget? footer,
+            bool fill = false,
+            bool expandBody = false}) =>
+        ExperienceSection(
+          radius: NetPilotRadii.hero,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ExperienceSectionHeading(
+                  title,
+                  trailing: separateAction
+                      ? null
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (badge != null && !separateBadge) ...[
+                              badge,
+                              const SizedBox(width: 6),
+                            ],
+                            action,
+                          ],
+                        ),
+                  compact: true,
+                ),
+                if (separateAction)
+                  Align(
+                      alignment: AlignmentDirectional.centerEnd, child: action),
+                if (badge != null && separateBadge)
+                  Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: badge),
+                if (expandBody) Expanded(child: child) else child,
+                if (fill) const Spacer(),
+                if (footer != null) ...[
+                  const SizedBox(height: 5),
+                  const Divider(height: 1),
+                  footer,
+                ],
+              ],
+            ),
+          ),
+        );
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final textScale = MediaQuery.textScalerOf(context).scale(1);
+      final scaled = textScale > 1.3;
+      final posture = NetPilotLayout.postureOf(MediaQuery.sizeOf(context));
+      final wide = !scaled &&
+          constraints.maxWidth >= 692 &&
+          posture == NetPilotPosture.wideFold;
+      final book = !wide &&
+          !scaled &&
+          constraints.maxWidth >= 480 &&
+          posture != NetPilotPosture.slab;
+      final distinct = projection.distinct;
+      final slim = posture == NetPilotPosture.slab || scaled;
+      final current = widget.observationNotice == null;
+      final active = projection.active;
+      final reroutedCount = projection.rerouted.length;
+      final attentionCount = projection.attention.length;
+      final adaptiveAction =
+          current && attentionCount == 0 && reroutedCount == 0
+              ? widget.onConfigureAdaptiveRouting
+              : null;
+      final sessionTraffic = widget.sessionTraffic;
+      final aggregate = !current || textScale > 1 || !(wide || book)
+          ? null
+          : sessionTraffic != null
+              ? sessionTraffic.values.fold<RuntimeNodeTrafficView>(
+                  (upload: 0, download: 0),
+                  (sum, part) => (
+                        upload: sum.upload + part.upload,
+                        download: sum.download + part.download
+                      ))
+              : active == 0
+                  ? null
+                  : (
+                      upload: projection.activeUpload,
+                      download: projection.activeDownload
+                    );
+      final pilot = current &&
+              (projection.lines.isNotEmpty ||
+                  adaptiveAction != null ||
+                  aggregate != null)
+          ? _PilotStatusStrip(
+              tone: attentionCount == 0
+                  ? ExperienceTone.action
+                  : projection.hasError
+                      ? ExperienceTone.error
+                      : ExperienceTone.caution,
+              label: projection.lines.isEmpty
+                  ? text('等待本次连接的访问记录', 'Waiting for access records')
+                  : attentionCount > 0 && reroutedCount > 0
+                      ? text('发现 $attentionCount 条异常/降速 · 已换线 $reroutedCount 条',
+                          '$attentionCount need attention · $reroutedCount rerouted')
+                      : attentionCount > 0
+                          ? text(
+                              '发现 $attentionCount 条异常/降速',
+                              attentionCount == 1
+                                  ? '1 connection needs attention'
+                                  : '$attentionCount connections need attention')
+                          : reroutedCount > 0
+                              ? text(
+                                  '智能领航生效中 · 已为 $reroutedCount 条连接动态择优',
+                                  reroutedCount == 1
+                                      ? 'Pilot active · 1 connection rerouted'
+                                      : 'Pilot active · $reroutedCount connections rerouted')
+                              : projection.hasUnknownSource
+                                  ? text('暂无异常回退 · 部分选路来源待确认',
+                                      'No recorded fallback · Some routes are unconfirmed')
+                                  : text('原配置直通运行 · 暂无异常回退',
+                                      'Configured routes active · No fallback observed'),
+              details: [
+                if (projection.fallbackCount > 0)
+                  text('已拦截 ${projection.fallbackCount} 次首包回退',
+                      'First-packet fallbacks: ${projection.fallbackCount}'),
+                if (projection.comparisonCount > 0)
+                  text('已优化 ${projection.comparisonCount} 条传输线路',
+                      'Transfer optimizations: ${projection.comparisonCount}'),
+                if (projection.trialCount > 0)
+                  text('获准试用 ${projection.trialCount} 条',
+                      'Approved trials: ${projection.trialCount}'),
+                if (attentionCount == 0 &&
+                    reroutedCount == 0 &&
+                    projection.lines.isNotEmpty)
+                  text('$active 条活跃', '$active active'),
+              ],
+              traffic: aggregate,
+              trafficIsSessionTotal: sessionTraffic != null,
+              isAdaptiveAction: adaptiveAction != null,
+              action: attentionCount > 0
+                  ? text('立即筛选', 'Filter now')
+                  : reroutedCount > 0
+                      ? text('查看换线', 'View reroutes')
+                      : adaptiveAction != null
+                          ? text('开启智能选路', 'Enable smart routing')
+                          : text('查看拓扑', 'View topology'),
+              onPressed: attentionCount > 0
+                  ? () => _showFilter(_ConnectionFilter.attention)
+                  : reroutedCount > 0
+                      ? () => _showFilter(_ConnectionFilter.rerouted)
+                      : adaptiveAction ?? widget.onOpenMap,
+              onOpenImpact: reroutedCount == 0
+                  ? null
+                  : () => showAutopilotImpactSheet(
+                        context,
+                        rerouted: projection.rerouted,
+                        fallbackCount: projection.fallbackCount,
+                        comparisonCount: projection.comparisonCount,
+                        onOpenLine: openLine,
+                      ),
+            )
+          : null;
+      final telemetryBadge = current && (!slim || reroutedCount > 0)
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: const Color(0xfff1f5f9),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                reroutedCount > 0
+                    ? text('$active 活跃 · $reroutedCount 已换线',
+                        '$active active · $reroutedCount rerouted')
+                    : text('$active 条活跃', '$active active'),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xff475569),
+                ),
+              ),
+            )
+          : null;
+      final routeMap = AeroGridEntrance(
+          order: 0,
+          child: panel(
+            text('实时线路流向', 'Live paths'),
+            distinct.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(text('打开常用应用访问一次，记录会出现在这里。',
+                        'Use one of your apps to see its observed connection here.')),
+                  )
+                : scaled || constraints.maxWidth < 240
+                    ? Column(children: [
+                        for (final line in distinct.values.take(3))
+                          ListTile(
+                            dense: true,
+                            minTileHeight: NetPilotLayout.minimumTouchTarget,
+                            leading: Icon(Icons.circle,
+                                size: 7, color: _color(line)),
+                            title: Text(targetEndpoint(line.target)),
+                            subtitle: Text(exit(line)),
+                            onTap: () => widget.onInspectLine(line),
+                          ),
+                      ])
+                    : AccessPathCircuit(
+                        motionScope: _filter,
+                        motionTopology: projection.topology,
+                        paths: [
+                          for (final line in distinct.values.take(slim ? 3 : 4))
+                            (
+                              destination: targetEndpoint(line.target),
+                              compactDestination: line.target.port == 443
+                                  ? line.target.value
+                                  : targetEndpoint(line.target),
+                              relay: exit(line),
+                              relayDetail: (projection
+                                                  .activeByExit[exit(line)] ??
+                                              0) >
+                                          0 &&
+                                      current
+                                  ? text(
+                                      '${projection.activeByExit[exit(line)]} 条活跃',
+                                      '${projection.activeByExit[exit(line)]} active')
+                                  : text('最近记录', 'Recent'),
+                              color: _color(line),
+                              active: current && line.observation.active,
+                              direct: line.direct,
+                              problematic: _attention(line),
+                              rerouted: _rerouted(line),
+                              onRelay: switch (
+                                  projection.byId[line.exitNodeId]) {
+                                final node? => () => widget.onInspectNode(node),
+                                null => null,
+                              },
+                              onDestination: () => widget.onInspectLine(line),
+                            ),
+                        ],
+                        deviceLabel: text('本机应用', 'Device apps'),
+                        deviceDetail: current
+                            ? text('$active 条活跃', '$active active')
+                            : text('最近记录', 'Recent'),
+                        engineLabel: text('分流引擎', 'Rules engine'),
+                        engineDetail: current
+                            ? text('已接管', 'In session')
+                            : text('上次记录', 'Last read'),
+                        height: slim ? 170 : 218,
+                        onDevice: widget.onOpenProfile,
+                      ),
+            _PanelLink(
+              label: text('完整图', 'Full map'),
+              tooltip: text('打开完整线路图', 'Open full path map'),
+              onPressed: widget.onOpenMap,
+              icon: Icons.open_in_full_rounded,
+            ),
+            badge: telemetryBadge,
+            separateBadge: !wide && reroutedCount > 0,
+            expandBody: wide,
+          ));
+
+      final matrixWidth = (wide
+              ? (constraints.maxWidth - 8) * 5 / 12
+              : book
+                  ? (constraints.maxWidth - 8) * 5 / 12
+                  : constraints.maxWidth) -
+          20;
+      const tileGap = 6.0;
+      final tileWidth = matrixWidth >= 224 && !scaled
+          ? (matrixWidth - tileGap) / 2
+          : matrixWidth;
+      final maxNodeBytes = projection.nodes.fold<int>(0, (peak, node) {
+        final t = widget.sessionTraffic?[node.name];
+        final total = t == null ? 0 : t.upload + t.download;
+        return total > peak ? total : peak;
+      });
+      final browseNodes = _PanelLink(
+        label: text('节点', 'Nodes'),
+        tooltip: text('全部节点', 'All nodes'),
+        onPressed: widget.onBrowseNodes,
+        icon: Icons.hub_outlined,
+      );
+      final showProbe = current && widget.onProbePaths != null;
+      final matrix = AeroGridEntrance(
+          order: 1,
+          child: panel(
+            text('出口与策略组', 'Exits and groups'),
+            Wrap(
+              spacing: tileGap,
+              runSpacing: tileGap,
+              children: [
+                for (final node in projection.nodes)
+                  SizedBox(
+                    key: ValueKey((node.kind, node.name)),
+                    width: tileWidth,
+                    child: _NodeCell(
+                      key: ValueKey(node.id),
+                      node: node,
+                      lines: projection.byNode[node.id] ?? const [],
+                      traffic: widget.sessionTraffic?[node.name],
+                      probe: current && node.configured
+                          ? _measurements[(
+                              node.kind == HomeNetworkNodeKind.group
+                                  ? 'proxy_group'
+                                  : 'node',
+                              node.name
+                            )]
+                          : null,
+                      maxTrafficBytes: maxNodeBytes,
+                      current: current,
+                      onTap: () => widget.onInspectNode(node),
+                    ),
+                  ),
+              ],
+            ),
+            showProbe
+                ? Wrap(alignment: WrapAlignment.end, spacing: 3, children: [
+                    _PanelLink(
+                      buttonKey: const Key('live-connections-probe'),
+                      label: widget.probeInProgress
+                          ? text('测速中', 'Testing')
+                          : text('测速', 'Probe'),
+                      tooltip: widget.probeInProgress
+                          ? text('正在测量出口延迟', 'Measuring exit latency')
+                          : text('测试出口延迟', 'Probe exit latency'),
+                      onPressed:
+                          widget.probeInProgress ? null : widget.onProbePaths,
+                      icon: widget.probeInProgress
+                          ? Icons.hourglass_top_rounded
+                          : Icons.speed_rounded,
+                    ),
+                    browseNodes,
+                  ])
+                : browseNodes,
+            separateAction: showProbe && (matrixWidth < 244 || scaled),
+            fill: wide,
+            footer: wide
+                ? Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _PanelLink(
+                      label: text('全部 ${projection.byId.length} 个节点 · 查看列表',
+                          '${projection.byId.length} entries · Browse nodes'),
+                      onPressed: widget.onBrowseNodes,
+                      icon: Icons.chevron_right_rounded,
+                    ),
+                  )
+                : null,
+          ));
+      final selected = switch (_filter) {
+        _ConnectionFilter.all => projection.lines,
+        _ConnectionFilter.rerouted => projection.rerouted,
+        _ConnectionFilter.attention => projection.attention,
+      };
+      final filters = Wrap(
+        spacing: 5,
+        children: [
+          for (final (kind, label, count) in [
+            (_ConnectionFilter.all, text('全部', 'All'), projection.lines.length),
+            (
+              _ConnectionFilter.rerouted,
+              text('已换线', 'Rerouted'),
+              reroutedCount
+            ),
+            (_ConnectionFilter.attention, text('需关注', 'Check'), attentionCount),
+          ])
+            _ConnectionSegment(
+              key: ValueKey('live-connections-filter-${kind.name}'),
+              label: '$label $count',
+              selected: _filter == kind,
+              onTap: () => setState(() => _filter = kind),
+            ),
+        ],
+      );
+      final browse = _PanelLink(
+        label: text('全量', 'All records'),
+        tooltip: text('展开全量观测', 'Browse all observations'),
+        icon: Icons.list_rounded,
+        onPressed: widget.onBrowseLines,
+      );
+      final streamBody = Column(
+        key: ValueKey((_filter, selected.isEmpty)),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_filter == _ConnectionFilter.rerouted &&
+              widget.reroutedGroups != null)
+            widget.reroutedGroups!,
+          if (selected.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(text('此筛选暂无记录', 'No matching observations'),
+                  style: theme.textTheme.bodySmall),
+            ),
+          if (wide && selected.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xfff8fafc),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: DefaultTextStyle(
+                style: (theme.textTheme.labelSmall ?? const TextStyle())
+                    .copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: NetPilotTheme.graphMuted),
+                child: Row(children: [
+                  const SizedBox(width: 13),
+                  Expanded(
+                    flex: 5,
+                    child: Text(text('目标', 'Target')),
+                  ),
+                  if (!scaled) ...[
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 40,
+                      child: Text(text('协议', 'Proto'),
+                          textAlign: TextAlign.center),
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: Text(text('命中规则', 'Rule')),
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 84,
+                    child:
+                        Text(text('传输', 'Transfer'), textAlign: TextAlign.end),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 128,
+                    child: Text(text('实际出口', 'Exit'), textAlign: TextAlign.end),
+                  ),
+                  const SizedBox(width: 52),
+                ]),
+              ),
+            ),
+          for (final line in selected.take(12)) ...[
+            const Divider(height: 1, color: Color(0xffeef2f7)),
+            _ConnectionRow(
+              key: ValueKey(('connection-row', line.id)),
+              rowKey: ValueKey(line.id),
+              line: line,
+              exit: exit(line),
+              accent: _color(line),
+              problematic: _attention(line),
+              showDetails: wide,
+              showProtocol: !scaled,
+              onTap: () => openLine(line),
+            ),
+          ],
+        ],
+      );
+      final stream = AeroGridEntrance(
+          key: _streamKey,
+          order: 2,
+          child: panel(
+            text('实时连接证据流', 'Live connection evidence'),
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (widget.observationNotice case final notice?)
+                Text(notice, style: theme.textTheme.labelSmall),
+              if (!wide) filters,
+              AnimatedSwitcher(
+                duration: ExperienceMotion.transition(context),
+                switchInCurve: ExperienceMotion.curve,
+                switchOutCurve: ExperienceMotion.curve,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.03),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: streamBody,
+              ),
+            ]),
+            wide
+                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    filters,
+                    const SizedBox(width: 8),
+                    browse,
+                  ])
+                : browse,
+          ));
+      if (wide) {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (pilot != null) pilot,
+              IntrinsicHeight(
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 7, child: routeMap),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 5, child: matrix),
+                    ]),
+              ),
+              const SizedBox(height: 8),
+              stream,
+            ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (pilot != null) pilot,
+        routeMap,
+        const SizedBox(height: 8),
+        if (book)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(flex: 5, child: matrix),
+            const SizedBox(width: 8),
+            Expanded(flex: 7, child: stream),
+          ])
+        else ...[
+          matrix,
+          const SizedBox(height: 8),
+          stream,
+        ],
+      ]);
+    });
+  }
+}
+
+class _PilotStatusStrip extends StatelessWidget {
+  const _PilotStatusStrip({
+    required this.tone,
+    required this.label,
+    required this.details,
+    required this.traffic,
+    required this.trafficIsSessionTotal,
+    required this.isAdaptiveAction,
+    required this.action,
+    required this.onPressed,
+    this.onOpenImpact,
+  });
+
+  final ExperienceTone tone;
+  final String label, action;
+  final List<String> details;
+  final RuntimeNodeTrafficView? traffic;
+  final bool trafficIsSessionTotal, isAdaptiveAction;
+  final VoidCallback onPressed;
+  final VoidCallback? onOpenImpact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (surface, accent) = tone.palette(theme.colorScheme);
+    final t = context.t;
+    final status = Row(children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: accent,
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(color: accent.withValues(alpha: .23), blurRadius: 5)
+          ],
+        ),
+        child: const SizedBox.square(dimension: 7),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Wrap(
+          spacing: 9,
+          runSpacing: 3,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(label,
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: accent, fontWeight: FontWeight.w700)),
+            for (final detail in details)
+              Text(detail,
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: NetPilotTheme.graphMuted)),
+            if (traffic case final bytes?)
+              Tooltip(
+                message: trafficIsSessionTotal
+                    ? (t.isZh ? '本次会话传输总量' : 'Session traffic total')
+                    : (t.isZh
+                        ? '已观测活跃连接的传输量'
+                        : 'Observed active connection traffic'),
+                child: Container(
+                  key: const Key('live-connections-session-traffic'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xfff1f5f9),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '↑${formatByteCount(bytes.upload)}  ↓${formatByteCount(bytes.download)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.w700,
+                      color: NetPilotTheme.graphMuted,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ]);
+    final style = TextButton.styleFrom(
+      foregroundColor: isAdaptiveAction ? NetPilotTheme.brand : accent,
+      backgroundColor: isAdaptiveAction ? NetPilotTheme.graphBlue : surface,
+      minimumSize: const Size(48, 30),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      visualDensity: VisualDensity.standard,
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      shape: const StadiumBorder(),
+      textStyle:
+          theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+    );
+    final actionLabel = Text(action, textAlign: TextAlign.center);
+    final button = isAdaptiveAction
+        ? TextButton.icon(
+            key: const Key('live-connections-enable-adaptive'),
+            onPressed: onPressed,
+            style: style,
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.arrow_forward_rounded, size: 14),
+            label: actionLabel,
+          )
+        : TextButton(onPressed: onPressed, style: style, child: actionLabel);
+    final actions = onOpenImpact == null
+        ? button
+        : Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 6,
+            children: [
+              button,
+              FilledButton(
+                key: const Key('live-connections-impact-report'),
+                onPressed: onOpenImpact,
+                style: FilledButton.styleFrom(
+                  backgroundColor: NetPilotTheme.brand,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(48, 30),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  visualDensity: VisualDensity.standard,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  shape: const StadiumBorder(),
+                  textStyle: theme.textTheme.labelSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                child: Text(t.isZh ? '领航战报' : 'Impact'),
+              ),
+            ],
+          );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: ExperienceSection(
+        tone: tone,
+        radius: 10,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: LayoutBuilder(builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(1);
+            final stackActions = onOpenImpact == null
+                ? constraints.maxWidth < 520 && scale > 1.3
+                : constraints.maxWidth < 520 * scale;
+            if (stackActions) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                      padding: const EdgeInsets.only(top: 7), child: status),
+                  Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: actions),
+                ],
+              );
+            }
+            return Row(children: [
+              Expanded(child: status),
+              const SizedBox(width: 6),
+              actions,
+            ]);
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+class _PanelLink extends StatelessWidget {
+  const _PanelLink({
+    this.buttonKey,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+  });
+
+  final String label;
+  final Key? buttonKey;
+  final String? tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip ?? label,
+        child: TextButton.icon(
+          key: buttonKey,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 15),
+          label: Text(label),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.standard,
+            tapTargetSize: MaterialTapTargetSize.padded,
+            foregroundColor: NetPilotTheme.brand,
+            disabledForegroundColor: NetPilotTheme.graphMuted,
+            minimumSize: const Size(48, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            textStyle: Theme.of(context)
+                .textTheme
+                .labelSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
+      );
+}
+
+class _ConnectionSegment extends StatelessWidget {
+  const _ConnectionSegment({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        child: ExperienceTactile(
+          pressedScale: 0.95,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Center(
+                  widthFactor: 1,
+                  child: AnimatedContainer(
+                    duration: ExperienceMotion.transition(context),
+                    curve: ExperienceMotion.curve,
+                    constraints: const BoxConstraints(minHeight: 28),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? NetPilotTheme.brand
+                          : const Color(0xfff1f5f9),
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color:
+                                    NetPilotTheme.brand.withValues(alpha: .24),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Text(label,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: selected
+                                  ? Colors.white
+                                  : const Color(0xff475569),
+                              fontWeight: FontWeight.w700,
+                            )),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _ConnectionRow extends StatelessWidget {
+  const _ConnectionRow({
+    super.key,
+    required this.rowKey,
+    required this.line,
+    required this.exit,
+    required this.accent,
+    required this.problematic,
+    required this.showDetails,
+    required this.showProtocol,
+    required this.onTap,
+  });
+
+  final Key rowKey;
+  final HomeNetworkConnection line;
+  final String exit;
+  final Color accent;
+  final bool problematic, showDetails, showProtocol;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final t = context.t;
+    final (fill, border, ink) = problematic
+        ? (
+            NetPilotTheme.problemSurface,
+            NetPilotTheme.problemBorder,
+            NetPilotTheme.problem
+          )
+        : line.direct
+            ? (
+                NetPilotTheme.healthySurface,
+                NetPilotTheme.healthyBorder,
+                NetPilotTheme.healthy
+              )
+            : (
+                const Color(0xffeff4ff),
+                const Color(0xffbfdbfe),
+                NetPilotTheme.brand
+              );
+    final muted = theme.textTheme.labelSmall?.copyWith(
+        fontFamily: 'monospace', fontSize: 11, color: NetPilotTheme.graphMuted);
+    final sample = line.transfer;
+    final rate = sample?.averageDownloadBytesPerSecond;
+    final observation = line.observation;
+    final traffic = [
+      Text('↑ ${formatByteCount(observation.uploadBytes)}', style: muted),
+      Text('↓ ${formatByteCount(observation.downloadBytes)}', style: muted),
+      if (rate != null && rate > 0)
+        Tooltip(
+          message: t.isZh ? '实测平均下载速度' : 'Measured mean download rate',
+          child: Text('↓ ${homeNetworkTransferRate(rate)}', style: muted),
+        ),
+    ];
+    return InkWell(
+      key: rowKey,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          child: Row(children: [
+            Icon(Icons.circle, size: 7, color: accent),
+            const SizedBox(width: 7),
+            Expanded(
+              flex: 5,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(targetEndpoint(line.target),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                          fontFamily: 'monospace',
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w700,
+                          color: NetPilotTheme.ink)),
+                  if (_rerouted(line) ||
+                      sample?.recentDownloadRateDropped == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Wrap(spacing: 4, runSpacing: 3, children: [
+                        if (_rerouted(line))
+                          ExperienceStatusPill(
+                            label: homeNetworkRouteReasonLabel(
+                                context, observation.routeDecision?.reason),
+                            tone: ExperienceTone.action,
+                            maxLines: 2,
+                          ),
+                        if (sample?.recentDownloadRateDropped == true)
+                          ExperienceStatusPill(
+                            label: t.isZh ? '下载变慢' : 'Download slowed',
+                            tone: ExperienceTone.caution,
+                            maxLines: 2,
+                          ),
+                      ]),
+                    ),
+                  if (!showDetails)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Wrap(spacing: 6, runSpacing: 1, children: traffic),
+                    ),
+                ],
+              ),
+            ),
+            if (showProtocol) ...[
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 40,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xfff1f5f9),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Text(line.target.protocol.toUpperCase(),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                            fontFamily: 'monospace',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xff475569))),
+                  ),
+                ),
+              ),
+            ],
+            if (showDetails) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: Text(
+                    line.observation.rule.isEmpty ? '—' : line.observation.rule,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 84,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 5,
+                  children: traffic,
+                ),
+              ),
+            ],
+            const SizedBox(width: 8),
+            SizedBox(
+              width: showDetails ? 128 : 80,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Tooltip(
+                  message: exit,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: border),
+                    ),
+                    child: Text(exit,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10.8,
+                            color: ink,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
+            ),
+            if (showDetails) ...[
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 44,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        t.isZh ? '详情' : 'Open',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: NetPilotTheme.brand,
+                        ),
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded,
+                        size: 14, color: NetPilotTheme.brand),
+                  ],
+                ),
+              ),
+            ] else ...[
+              const SizedBox(width: 3),
+              Icon(Icons.chevron_right,
+                  size: 15, color: theme.colorScheme.outline),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _NodeCell extends StatelessWidget {
+  const _NodeCell({
+    super.key,
+    required this.node,
+    required this.lines,
+    required this.traffic,
+    required this.probe,
+    required this.maxTrafficBytes,
+    required this.current,
+    required this.onTap,
+  });
+
+  final HomeNetworkNode node;
+  final List<HomeNetworkConnection> lines;
+  final RuntimeNodeTrafficView? traffic;
+  final PathProbeItemView? probe;
+  final int maxTrafficBytes;
+  final bool current;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    final active = lines.where((line) => line.observation.active);
+    final count = active.length;
+    final hasError = current &&
+        active.any((line) =>
+            line.quality == HomeNetworkConnectionQuality.needsAttention);
+    final hasAttention = current && active.any(_attention);
+    final rerouted = current && active.any(_rerouted);
+    final attentionTone =
+        hasError ? ExperienceTone.error : ExperienceTone.caution;
+    final (:label, :technical) = homeNetworkNodeTag(context, node);
+    final idle = lines.isEmpty && traffic == null;
+    final totalBytes =
+        traffic == null ? 0 : traffic!.upload + traffic!.download;
+    final activityFill =
+        current && maxTrafficBytes > 0 ? totalBytes / maxTrafficBytes : 0.0;
+    final trafficLabel = traffic == null
+        ? (idle
+            ? (current ? (t.isZh ? '待命' : 'Standby') : '—')
+            : (t.isZh ? '已记录' : 'Observed'))
+        : '↑${formatByteCount(traffic!.upload)} ↓${formatByteCount(traffic!.download)}';
+    final caption = theme.textTheme.labelSmall
+        ?.copyWith(fontSize: 10.5, color: NetPilotTheme.graphMuted);
+    final monoCaption =
+        caption?.copyWith(fontFamily: 'monospace', fontSize: 10.2);
+    final barDuration = ExperienceMotion.inspection(context);
+    final protocol = ExperienceStatusPill(label: label, monospace: technical);
+    final measurement = probe;
+    final latency =
+        measurement != null && (!measurement.ok || measurement.delayMs >= 0)
+            ? _ProbeLatencyPill(measurement: measurement)
+            : null;
+    final statuses = [
+      if (rerouted)
+        Tooltip(
+          message: t.isZh ? '承载已换线连接' : 'Carrying rerouted connections',
+          child: const Icon(Icons.circle, size: 7, color: NetPilotTheme.brand),
+        ),
+      if (hasAttention)
+        Tooltip(
+          message:
+              t.isZh ? '承载需关注连接' : 'Carrying connections that need attention',
+          child: Icon(Icons.circle,
+              size: 7, color: attentionTone.palette(theme.colorScheme).$2),
+        ),
+    ];
+    return ExperienceTactile(
+      pressedScale: 0.975,
+      child: Material(
+        color: rerouted
+            ? const Color(0xffeff4ff)
+            : count > 0
+                ? Colors.white
+                : const Color(0xfffafbfd),
+        animateColor: true,
+        animationDuration: ExperienceMotion.transition(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+              color: hasAttention
+                  ? attentionTone.border(theme.colorScheme)
+                  : rerouted
+                      ? const Color(0xffbfdbfe)
+                      : count > 0
+                          ? const Color(0xffcbd5e1)
+                          : NetPilotTheme.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: const Color(0xfff5f9ff),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w700,
+                          color: NetPilotTheme.ink)),
+                ),
+                const SizedBox(width: 4),
+                Text(current ? (t.isZh ? '$count 活跃' : '$count active') : '—',
+                    style: caption?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: hasAttention
+                            ? attentionTone.palette(theme.colorScheme).$2
+                            : count > 0
+                                ? NetPilotTheme.healthy
+                                : NetPilotTheme.graphMuted)),
+              ]),
+              const SizedBox(height: 4),
+              Tooltip(
+                message: trafficLabel,
+                child: Text(trafficLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: traffic != null ? monoCaption : caption),
+              ),
+              const SizedBox(height: 4),
+              if (latency != null)
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [protocol, latency, ...statuses],
+                )
+              else
+                Row(children: [
+                  Flexible(child: protocol),
+                  for (final status in statuses)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 5),
+                      child: status,
+                    ),
+                ]),
+              if (current && traffic != null) ...[
+                const SizedBox(height: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: SizedBox(
+                    height: 3,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        const ColoredBox(color: Color(0xffeef2f7)),
+                        TweenAnimationBuilder<double>(
+                          tween: Tween(
+                              begin: barDuration == Duration.zero
+                                  ? activityFill
+                                  : 0,
+                              end: activityFill),
+                          duration: barDuration == Duration.zero
+                              ? Duration.zero
+                              : const Duration(milliseconds: 420),
+                          curve: ExperienceMotion.curve,
+                          builder: (context, factor, _) => CustomPaint(
+                            painter: _NodeTrafficPainter(
+                              factor.clamp(0.0, 1.0),
+                              hasAttention
+                                  ? attentionTone.palette(theme.colorScheme).$2
+                                  : NetPilotTheme.brand,
+                              Directionality.of(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProbeLatencyPill extends StatelessWidget {
+  const _ProbeLatencyPill({required this.measurement});
+
+  final PathProbeItemView measurement;
+
+  @override
+  Widget build(BuildContext context) {
+    final delay = measurement.delayMs;
+    final error = measurement.error.toLowerCase();
+    final timeout = error.contains('timeout') ||
+        error.contains('timed out') ||
+        error.contains('deadline exceeded');
+    final t = context.t;
+    final (label, surface, ink, border) = !measurement.ok
+        ? (
+            timeout ? (t.isZh ? '超时' : 'Timeout') : (t.isZh ? '失败' : 'Failed'),
+            NetPilotTheme.problemSurface,
+            NetPilotTheme.problem,
+            NetPilotTheme.problemBorder,
+          )
+        : delay < 100
+            ? (
+                '$delay ms',
+                NetPilotTheme.healthySurface,
+                NetPilotTheme.healthy,
+                NetPilotTheme.healthyBorder
+              )
+            : delay < 220
+                ? (
+                    '$delay ms',
+                    NetPilotTheme.graphBlue,
+                    NetPilotTheme.brand,
+                    const Color(0xffbfdbfe)
+                  )
+                : (
+                    '$delay ms',
+                    NetPilotTheme.cautionSurface,
+                    NetPilotTheme.caution,
+                    NetPilotTheme.cautionBorder
+                  );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: ink,
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NodeTrafficPainter extends CustomPainter {
+  const _NodeTrafficPainter(this.fraction, this.color, this.direction);
+
+  final double fraction;
+  final Color color;
+  final TextDirection direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = size.width * fraction;
+    final left = direction == TextDirection.rtl ? size.width - width : 0.0;
+    canvas.drawRect(
+        Rect.fromLTWH(left, 0, width, size.height), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NodeTrafficPainter old) =>
+      old.fraction != fraction ||
+      old.color != color ||
+      old.direction != direction;
+}

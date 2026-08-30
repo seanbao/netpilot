@@ -30,8 +30,75 @@ import 'package:netpilot/profile/profile_import_state.dart';
 
 import 'support/control_v1_test_support.dart';
 import 'support/target_evidence_fixtures.dart';
+import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test(
+      'Home traffic refresh scopes presentation but publishes authority changes',
+      () async {
+    MockBridge.reset();
+    final bridge = _QueuedTunnelStatusBridge();
+    await bridge.saveProfile(sampleConfig, sourceName: 'traffic.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final profile = controller.state.workspace.profile!;
+    final session = TunnelSessionCursorView(
+        opaqueId: 'a' * 64, generation: 1, revision: 1, updatedAt: 1);
+    TunnelStatusView running(int bytes, {bool ingress = true}) =>
+        tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: profile.id,
+          session: session,
+          hostRuntimeActive: true,
+          ingressActive: ingress,
+          controlEndpointActive: true,
+          nativeOwnerConfirmed: true,
+          observedAt: bytes,
+          activeElapsedMs: bytes,
+          monitor: RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected,
+            observationsReported: bytes,
+            sessionNodeTraffic: {'node': (upload: bytes, download: 1)},
+          ),
+        );
+    bridge.statusReads.add(() async => running(1));
+    await controller.syncTunnelStatus();
+    expect(controller.state.tunnelAuthorityReady, isTrue);
+    var controllerChanges = 0, presentationChanges = 0, byteChanges = 0;
+    controller.addListener(() => controllerChanges++);
+    controller.presentationChanges.addListener(() => presentationChanges++);
+    controller.sessionNodeTraffic.addListener(() => byteChanges++);
+    Future<void> refresh(Future<TunnelStatusView> Function() response) async {
+      bridge.statusReads.add(response);
+      await controller.readHomeTraffic(profile.id);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    final traffic = running(2);
+    await refresh(() async => traffic);
+    expect(controller.state.tunnelStatus, same(traffic));
+    expect(controllerChanges, 1);
+    expect(presentationChanges, 0);
+    expect(byteChanges, 1);
+    expect(controller.sessionNodeTraffic.value!['node']!.upload, 2);
+
+    await refresh(() async => running(2));
+    expect(controllerChanges, 2);
+    expect(presentationChanges, 0);
+    expect(byteChanges, 1);
+
+    await refresh(() async => running(2, ingress: false));
+    expect(controller.state.tunnelStatus.runtime.ingressActive, isFalse);
+    expect(presentationChanges, 1);
+    await refresh(() async => throw StateError('unconfirmed status'));
+    expect(controller.state.tunnelStatusUnconfirmed, isTrue);
+    expect(presentationChanges, 2);
+    await refresh(() async => running(2, ingress: false));
+    expect(controller.state.tunnelStatusUnconfirmed, isFalse);
+    expect(presentationChanges, 3);
+  });
+
   test(
       'Home Start keeps original policy while notification permission is pending',
       () async {
@@ -332,6 +399,39 @@ void main() {
         MockBridge.hostDiagnosticsSnapshot.ui?.currentSession?.heartbeatCount ??
             0,
         0);
+  });
+
+  test('opted-in UI heartbeat reports lifecycle and resumes sampling',
+      () async {
+    MockBridge.reset();
+    final controller = HomeController(
+      bridge: testNetPilotBridge(),
+      enableUiHeartbeat: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    await pumpEventQueue();
+
+    final foreground = MockBridge.hostDiagnosticsSnapshot.ui!.currentSession!;
+    expect(foreground.sequence, greaterThan(0));
+    expect(foreground.lifecycle, UiLifecycleStateView.resumed);
+    expect(controller.isUiSessionHeartbeatActive, isTrue);
+
+    controller.handleLifecycle('paused');
+    await pumpEventQueue();
+    final paused = MockBridge.hostDiagnosticsSnapshot.ui!.currentSession!;
+    expect(paused.sessionId, foreground.sessionId);
+    expect(paused.sequence, greaterThan(foreground.sequence!));
+    expect(paused.lifecycle, UiLifecycleStateView.paused);
+    expect(controller.isUiSessionHeartbeatActive, isFalse);
+
+    controller.handleLifecycle('resumed');
+    await pumpEventQueue();
+    final resumed = MockBridge.hostDiagnosticsSnapshot.ui!.currentSession!;
+    expect(resumed.sessionId, foreground.sessionId);
+    expect(resumed.sequence, greaterThan(paused.sequence!));
+    expect(resumed.lifecycle, UiLifecycleStateView.resumed);
+    expect(controller.isUiSessionHeartbeatActive, isTrue);
   });
 
   test('manual diagnostic exports keep default heartbeat sampling absent',
@@ -2070,9 +2170,11 @@ void main() {
     expect(controller.isActive, isFalse);
   });
 
-  test('active tunnel blocks every config profile mutation entry point',
+  test('active tunnel allows artifact preview and blocks profile mutations',
       () async {
-    final controller = createController();
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    final controller = HomeController(bridge: bridge);
     addTearDown(controller.dispose);
     controller.contentController.text = sampleConfig;
     await controller.syncTunnelStatus();
@@ -2080,20 +2182,38 @@ void main() {
       confirmPreview: (preview) async =>
           ProfileImportSaveDecision(preview.profile.sourceName),
     );
-    final runningProfileId = controller.state.workspace.profile!.id;
-
     await controller.startTunnel(confirmRecovery: () async => true);
-    expect(
-      controller.state.tunnelStatus.lifecycle.state,
-      TunnelLifecycleStateView.running,
-    );
+    final running = controller.state.tunnelStatus.lifecycle;
+    final catalog = await bridge.listProfiles();
+    final active = catalog.activeSummary!;
+    expect(running.state, TunnelLifecycleStateView.running);
+    expect(controller.canPreviewProfile, isTrue);
+    expect(controller.canChangeProfiles, isFalse);
+
+    await controller.previewProfileArtifact();
+    final preview = controller.state.compiledPreview;
+    expect(preview.hasPreview, isTrue);
+    expect(preview.config, isNotEmpty);
+    expect(preview.baseProfileContentSha256, active.contentSha256);
 
     final draft = sampleConfig.replaceAll('demo-vmess-1', 'blocked-draft');
     controller.contentController.text = draft;
     var confirmationCount = 0;
 
     controller.loadSampleProfile();
-    await controller.previewProfileArtifact();
+    await controller.saveProfileChanges(reviewImpact: (_, __, ___) async {
+      confirmationCount++;
+      return null;
+    });
+    await controller.discardProfileChanges();
+    await controller.renameProfile(active, requestName: () async {
+      confirmationCount++;
+      return 'blocked-rename';
+    });
+    await controller.deleteProfile(active, confirmDelete: () async {
+      confirmationCount++;
+      return true;
+    });
     await controller.importProfile(confirmPreview: (preview) async {
       confirmationCount += 1;
       return ProfileImportSaveDecision(preview.profile.sourceName);
@@ -2104,8 +2224,59 @@ void main() {
     });
 
     expect(controller.contentController.text, draft);
-    expect(controller.state.workspace.profile?.id, runningProfileId);
+    expect(controller.state.workspace.profile?.contentSha256,
+        active.contentSha256);
     expect(confirmationCount, 0);
+    final afterCatalog = await bridge.listProfiles();
+    expect(afterCatalog.activeProfileId, active.id);
+    expect(afterCatalog.profiles, catalog.profiles);
+    expect(afterCatalog.stateVersion, catalog.stateVersion);
+    final afterTunnel = (await bridge.tunnelStatus()).lifecycle;
+    expect(afterTunnel.state, TunnelLifecycleStateView.running);
+    expect(afterTunnel.sessionCursor, running.sessionCursor);
+    expect(MockBridge.lastStopReason, isNull);
+  });
+
+  test('artifact preview waits for settled, confirmed tunnel authority',
+      () async {
+    MockBridge.reset();
+    final bridge = _QueuedTunnelStatusBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'authority.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    expect(controller.canPreviewProfile, isTrue);
+
+    bridge.statusReads.add(() async => throw StateError('stale tunnel read'));
+    await controller.syncTunnelStatus();
+    expect(controller.state.tunnelReadWarning, isNotNull);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.running);
+    expect(controller.canPreviewProfile, isFalse);
+    await controller.previewProfileArtifact();
+    expect(controller.state.compiledPreview.hasPreview, isFalse);
+
+    for (final lifecycle in [
+      TunnelLifecycleStateView.awaitingAuthorization,
+      TunnelLifecycleStateView.starting,
+      TunnelLifecycleStateView.stopping,
+    ]) {
+      bridge.statusReads.add(() async =>
+          tunnelStatusFixture(state: lifecycle, profileId: saved.profileId));
+      await controller.syncTunnelStatus();
+      expect(controller.state.tunnelStatus.lifecycle.state, lifecycle);
+      expect(controller.canPreviewProfile, isFalse);
+      await controller.previewProfileArtifact();
+      expect(controller.state.compiledPreview.hasPreview, isFalse);
+    }
+
+    await controller.syncTunnelStatus();
+    expect(controller.state.tunnelReadWarning, isNull);
+    expect(controller.canPreviewProfile, isTrue);
+    await controller.previewProfileArtifact();
+    expect(controller.state.compiledPreview.hasPreview, isTrue);
   });
 
   test(

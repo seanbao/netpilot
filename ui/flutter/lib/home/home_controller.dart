@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:ui' show FrameTiming;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../app_operation_coordinator.dart';
@@ -217,7 +218,9 @@ class HomeController extends ChangeNotifier {
     required NetPilotBridge bridge,
     RuleDraftStore? ruleDraftStore,
     TunnelStatusRefreshCoordinator? statusRefreshCoordinator,
+    bool enableUiHeartbeat = false,
   })  : _bridge = bridge,
+        _enableUiHeartbeat = enableUiHeartbeat,
         ruleDraftStore = ruleDraftStore ??
             (bridge.dailyUse == null
                 ? null
@@ -230,6 +233,7 @@ class HomeController extends ChangeNotifier {
   }
 
   final NetPilotBridge _bridge;
+  final bool _enableUiHeartbeat;
   EnhancementGrantClientPort? get enhancementGrants =>
       _bridge.enhancementGrants;
   Future<({RuntimeConfigView config, TunnelStatusView tunnel})>
@@ -269,7 +273,7 @@ class HomeController extends ChangeNotifier {
               repairInputs: _bridge.profileRepairInputs,
               persistentDrafts: persistentRepairDrafts);
   void _targetOperationChanged() {
-    if (!_disposed) notifyListeners();
+    _notify();
   }
 
   PersistentRepairClientPort? get persistentRepairs =>
@@ -298,6 +302,7 @@ class HomeController extends ChangeNotifier {
   late final DiagnosticExportActionCoordinator _diagnosticExportAction;
   late final TunnelCommandCoordinator _tunnelCommand;
   late final PathProbeActionCoordinator _pathProbeAction;
+  bool _pathProbeInProgress = false;
   late final StartupSelfTestActionCoordinator _startupSelfTestAction;
   late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
 
@@ -329,6 +334,14 @@ class HomeController extends ChangeNotifier {
   UiMessage? _profileHydrationErrorOwner;
   RuntimeMutationCommit? _profileMaintenanceNeedsHydration;
   TunnelStatusView _tunnelStatus = TunnelStatusView.stopped();
+  final _presentationRevision = ValueNotifier(0);
+  final _sessionNodeTraffic =
+      ValueNotifier<Map<String, RuntimeNodeTrafficView>?>(null);
+
+  Listenable get presentationChanges => _presentationRevision;
+  ValueListenable<Map<String, RuntimeNodeTrafficView>?>
+      get sessionNodeTraffic => _sessionNodeTraffic;
+
   HostDiagnosticsView? _hostDiagnostics;
   bool _smartRouting = true;
   bool _quickSettingsHintAcknowledged = false;
@@ -392,6 +405,7 @@ class HomeController extends ChangeNotifier {
         notificationPermission: _notificationPermission,
         route: _route,
         startupSelfTestInProgress: _startupSelfTestInProgress,
+        pathProbeInProgress: _pathProbeInProgress,
         startupSelfTestOutcome: _startupSelfTestOutcome,
         startupSelfTestError: _startupSelfTestError,
         startupSelfTestAttemptCount: _startupSelfTestAttemptCount,
@@ -507,6 +521,7 @@ class HomeController extends ChangeNotifier {
     }
     _started = true;
     _observeTunnelAuthorityChanges();
+    if (_enableUiHeartbeat) _uiSession.startHeartbeat();
     await Future.wait<void>([
       restoreAppState(),
       syncTunnelStatus(),
@@ -644,6 +659,9 @@ class HomeController extends ChangeNotifier {
       ++_profileSwitchEpoch;
     }
     _notify();
+    if (_enableUiHeartbeat) {
+      unawaited(_uiSession.sendHeartbeat(reason: 'lifecycle'));
+    }
     if (state == 'detached') {
       unawaited(_uiSession.sendSessionEnd(reason: 'detached'));
     }
@@ -768,10 +786,25 @@ class HomeController extends ChangeNotifier {
     _wireTunnelCoordinators();
   }
 
-  void _notify() {
-    if (!_disposed) {
+  void _notify({bool trafficOnly = false}) {
+    if (trafficOnly) {
+      _publishChanges(trafficOnly: true);
+    } else {
       notifyListeners();
     }
+  }
+
+  @override
+  void notifyListeners() => _publishChanges();
+
+  void _publishChanges({bool trafficOnly = false}) {
+    if (_disposed) return;
+    final traffic = _tunnelStatus.runtime.monitor?.sessionNodeTraffic;
+    if (!mapEquals(_sessionNodeTraffic.value, traffic)) {
+      _sessionNodeTraffic.value = traffic;
+    }
+    if (!trafficOnly) _presentationRevision.value++;
+    super.notifyListeners();
   }
 
   void _handleProfileEditorChanged() {
@@ -788,12 +821,13 @@ class HomeController extends ChangeNotifier {
     _notify();
   }
 
-  void _commit(VoidCallback update) {
+  void _commit(VoidCallback update, {Object? Function()? presentation}) {
     if (_disposed) {
       return;
     }
+    final before = presentation?.call();
     update();
-    notifyListeners();
+    _notify(trafficOnly: before != null && before == presentation?.call());
   }
 
   UiSessionReportContext _uiSessionContext() => UiSessionReportContext(
@@ -821,6 +855,8 @@ class HomeController extends ChangeNotifier {
     _tunnelAuthorityChangesSubscription = null;
     _statusPolling.dispose();
     _statusRefresh.dispose();
+    _presentationRevision.dispose();
+    _sessionNodeTraffic.dispose();
     _operationCoordinator.dispose();
     _runtimeRefresh.dispose();
     _uiSession.dispose();

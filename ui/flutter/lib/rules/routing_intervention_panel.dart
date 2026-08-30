@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/experience_components.dart';
 import '../help/netpilot_help_center.dart';
 
 const runtimePolicyInterventionSemanticsIdentifier =
@@ -44,15 +45,20 @@ class RoutingInterventionPanel extends StatelessWidget {
       identifier: runtimePolicyInterventionSemanticsIdentifier,
       container: true,
       label: '${t.routingInterventionTitle}，$summary',
-      child: Card(
-        margin: EdgeInsets.zero,
+      child: ExperienceSection(
         child: ExpansionTile(
-          leading: const Icon(Icons.account_tree_outlined),
+          leading: const ExperienceIconTile(
+            Icons.account_tree_outlined,
+            tone: ExperienceTone.action,
+            size: 36,
+          ),
+          shape: const Border(),
+          collapsedShape: const Border(),
           title: Text(t.routingInterventionTitle),
           subtitle: Text(summary),
           childrenPadding: const EdgeInsets.fromLTRB(
             NetPilotSpacing.md,
-            0,
+            4,
             NetPilotSpacing.md,
             NetPilotSpacing.md,
           ),
@@ -85,7 +91,7 @@ class RoutingInterventionPanel extends StatelessWidget {
               body: t.routingInterventionEffectBody(smartRouting),
               last: true,
             ),
-            const SizedBox(height: NetPilotSpacing.sm),
+            const SizedBox(height: NetPilotSpacing.xs),
             Align(
               alignment: Alignment.centerRight,
               child: Semantics(
@@ -96,7 +102,7 @@ class RoutingInterventionPanel extends StatelessWidget {
                     context,
                     initialTopic: NetPilotHelpTopic.routing,
                   ),
-                  icon: const Icon(Icons.menu_book_outlined),
+                  icon: const Icon(Icons.menu_book_outlined, size: 18),
                   label: Text(t.viewRoutingGuide),
                 ),
               ),
@@ -124,35 +130,58 @@ class _RoutingInterventionStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.md),
+    return IntrinsicHeight(
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 28,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer,
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              '$number',
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: colors.onSecondaryContainer,
+          Column(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: colors.primary.withValues(alpha: .24),
                   ),
-            ),
+                ),
+                child: Text(
+                  '0$number',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+              ),
+              if (!last)
+                Expanded(
+                  child: Container(
+                    width: 1.5,
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    color: colors.primary.withValues(alpha: .18),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: NetPilotSpacing.sm),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: NetPilotSpacing.xxs),
-                Text(body),
-              ],
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: NetPilotSpacing.xxs),
+                  Text(
+                    body,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

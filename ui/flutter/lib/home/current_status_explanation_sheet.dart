@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
 import '../help/netpilot_help_center.dart';
 import 'home_status_explanation.dart';
 
@@ -41,7 +42,10 @@ Future<void> showCurrentStatusExplanation(
     context: context,
     barrierLabel: context.t.closeStatusExplanation,
     isScrollControlled: true,
-    showDragHandle: true,
+    useSafeArea: true,
+    showDragHandle: false,
+    backgroundColor: NetPilotTheme.canvas,
+    constraints: const BoxConstraints(maxWidth: 720),
     builder: (sheetContext) => connectionAwareBottomSheet(
       sheetContext,
       controlsBuilder: controls,
@@ -112,32 +116,17 @@ class CurrentStatusExplanationSheet extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  NetPilotSpacing.lg,
-                  0,
-                  NetPilotSpacing.sm,
-                  NetPilotSpacing.sm,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        t.currentStatusExplanation,
-                        style: theme.textTheme.titleLarge,
-                      ),
-                    ),
-                    Semantics(
-                      identifier:
-                          currentStatusExplanationCloseSemanticsIdentifier,
-                      button: true,
-                      child: IconButton(
-                        tooltip: t.closeStatusExplanation,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ],
+              ExperienceSheetHeader(
+                icon: Icons.info_outline,
+                title: Text(t.currentStatusExplanation),
+                trailing: Semantics(
+                  identifier: currentStatusExplanationCloseSemanticsIdentifier,
+                  button: true,
+                  child: IconButton(
+                    tooltip: t.closeStatusExplanation,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
                 ),
               ),
               Flexible(
@@ -147,32 +136,52 @@ class CurrentStatusExplanationSheet extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          explanation.conclusion,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                      ExperienceSection(
+                        tone: ExperienceTone.action,
+                        padding: const EdgeInsets.all(NetPilotSpacing.md),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                explanation.conclusion,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (action == null ||
+                                explanation.nextStep !=
+                                    explanation.primaryActionLabel) ...[
+                              const SizedBox(height: NetPilotSpacing.xs),
+                              Text(
+                                explanation.nextStep,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      if (action == null ||
-                          explanation.nextStep !=
-                              explanation.primaryActionLabel) ...[
-                        const SizedBox(height: NetPilotSpacing.sm),
-                        Text(explanation.nextStep),
-                      ],
-                      const SizedBox(height: NetPilotSpacing.lg),
-                      Divider(color: theme.colorScheme.outlineVariant),
+                      const SizedBox(height: NetPilotSpacing.sm),
                       Semantics(
                         identifier:
                             currentStatusExplanationDetailsSemanticsIdentifier,
-                        child: ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          childrenPadding:
-                              const EdgeInsets.only(bottom: NetPilotSpacing.sm),
+                        child: ExperienceSection(
+                            child: ExpansionTile(
+                          tilePadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                          childrenPadding: const EdgeInsets.fromLTRB(
+                              12, 0, 12, NetPilotSpacing.sm),
                           shape: const Border(),
                           collapsedShape: const Border(),
+                          leading: const ExperienceIconTile(
+                            Icons.analytics_outlined,
+                            tone: ExperienceTone.action,
+                            size: 32,
+                          ),
                           title: Text(t.statusDetails),
                           children: [
                             _StatusExplanationRow(
@@ -188,7 +197,7 @@ class CurrentStatusExplanationSheet extends StatelessWidget {
                               body: explanation.effectTiming,
                             ),
                           ],
-                        ),
+                        )),
                       ),
                       Align(
                         alignment: AlignmentDirectional.centerStart,
@@ -211,7 +220,8 @@ class CurrentStatusExplanationSheet extends StatelessWidget {
                 ),
               ),
               if (action != null)
-                Padding(
+                ConnectionActionDock(
+                    controls: Padding(
                   padding: const EdgeInsets.fromLTRB(
                     NetPilotSpacing.lg,
                     NetPilotSpacing.sm,
@@ -230,7 +240,7 @@ class CurrentStatusExplanationSheet extends StatelessWidget {
                           textAlign: TextAlign.center),
                     ),
                   ),
-                ),
+                )),
             ],
           ),
         ),

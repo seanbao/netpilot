@@ -43,8 +43,8 @@ class ConnectionDockSurface extends StatelessWidget {
     this.tone = ExperienceTone.neutral,
   });
 
-  static const pageInset = EdgeInsets.fromLTRB(20, 6, 20, 2);
-  static const narrowInset = EdgeInsets.fromLTRB(12, 6, 12, 2);
+  static const pageInset = EdgeInsets.fromLTRB(12, 4, 12, 2);
+  static const narrowInset = EdgeInsets.fromLTRB(8, 4, 8, 2);
 
   final Widget child;
   final bool hero;
@@ -53,22 +53,40 @@ class ConnectionDockSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final (surface, _) = tone.palette(colors);
-    final background =
-        tone == ExperienceTone.error || tone == ExperienceTone.caution
-            ? Color.lerp(colors.surfaceContainerLowest, surface, .48)!
-            : colors.surfaceContainerLowest;
-    return Material(
-      animationDuration: ExperienceMotion.transition(context),
-      color: background,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(
-            hero ? NetPilotRadii.hero : NetPilotRadii.control),
-        side: BorderSide(color: colors.outlineVariant),
+    final radius = BorderRadius.circular(hero ? NetPilotRadii.hero : 10);
+    final borderColor = switch (tone) {
+      ExperienceTone.caution =>
+        Color.lerp(NetPilotTheme.hairline, NetPilotTheme.cautionBorder, .6)!,
+      ExperienceTone.error =>
+        Color.lerp(NetPilotTheme.hairline, NetPilotTheme.problemBorder, .65)!,
+      _ => NetPilotTheme.hairline,
+    };
+    return AnimatedContainer(
+      duration: ExperienceMotion.inspection(context),
+      curve: ExperienceMotion.curve,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: hero ? .045 : .025),
+            blurRadius: hero ? 12 : 8,
+            offset: Offset(0, hero ? 3 : 2),
+          ),
+        ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
+      child: Material(
+        animationDuration: ExperienceMotion.transition(context),
+        color: _DialogConnectionControls.maybeOf(context) == null
+            ? Colors.white
+            : NetPilotTheme.fieldSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: borderColor),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
     );
   }
 }
@@ -76,21 +94,38 @@ class ConnectionDockSurface extends StatelessWidget {
 ButtonStyle connectionDockActionStyle(BuildContext context,
     {required bool secondary}) {
   final colors = Theme.of(context).colorScheme;
-  final disabled = colors.onSurfaceVariant.withValues(alpha: .65);
-  return secondary
+  final shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(NetPilotRadii.control),
+  );
+  final style = secondary
       ? OutlinedButton.styleFrom(
-          foregroundColor: colors.onSurface,
-          disabledForegroundColor: disabled,
-          backgroundColor: colors.surfaceContainerLowest,
-          side: BorderSide(color: colors.outlineVariant),
-          shape: const StadiumBorder(),
+          backgroundColor: NetPilotTheme.obsidian,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: colors.surfaceContainerHigh,
+          disabledForegroundColor: NetPilotTheme.graphMuted,
+          side: BorderSide.none,
+          elevation: 1,
+          shadowColor: NetPilotTheme.obsidian.withValues(alpha: .24),
+          shape: shape,
         )
       : FilledButton.styleFrom(
-          backgroundColor: colors.primary,
-          foregroundColor: colors.onPrimary,
+          backgroundColor: NetPilotTheme.brand,
+          foregroundColor: Colors.white,
           disabledBackgroundColor: colors.surfaceContainerHigh,
-          disabledForegroundColor: disabled,
+          disabledForegroundColor: NetPilotTheme.graphMuted,
+          elevation: 1,
+          shadowColor: NetPilotTheme.brand.withValues(alpha: .24),
+          shape: shape,
         );
+  return style.copyWith(
+    minimumSize: const WidgetStatePropertyAll(Size(56, 36)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+    ),
+    tapTargetSize: MaterialTapTargetSize.padded,
+    visualDensity: VisualDensity.standard,
+    textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge),
+  );
 }
 
 ExperienceTone connectionStateTone(
@@ -133,27 +168,51 @@ class ConnectionStateIcon extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final tone = connectionStateTone(readiness,
         preparing: preparing, statusReadUnconfirmed: statusReadUnconfirmed);
-    final (_, color) = tone.palette(colors);
+    final (surface, color) = tone.palette(colors);
     final icon = switch (tone) {
-      ExperienceTone.positive => Icons.check_circle_outline,
-      ExperienceTone.error => Icons.error_outline,
+      ExperienceTone.positive => Icons.check_circle_rounded,
+      ExperienceTone.error => Icons.error_rounded,
       ExperienceTone.caution => statusReadUnconfirmed
           ? Icons.help_outline_rounded
           : Icons.hourglass_top_rounded,
-      _ => Icons.circle_outlined,
+      _ => Icons.power_settings_new_rounded,
     };
-    final glyph = Icon(icon, size: size, color: color);
+    final duration = ExperienceMotion.inspection(context);
+    final rawGlyph = Icon(
+      icon,
+      key: ValueKey((tone, statusReadUnconfirmed)),
+      size: tone == ExperienceTone.neutral ? size * .92 : size,
+      color: color,
+    );
+    final glyph = duration == Duration.zero
+        ? rawGlyph
+        : AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: ExperienceMotion.springCurve,
+            switchOutCurve: ExperienceMotion.curve,
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: Tween<double>(begin: .78, end: 1.0).animate(animation),
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: rawGlyph,
+          );
     final dimension = badgeSize;
     if (dimension == null) return glyph;
     return SizedBox.square(
       dimension: dimension,
       child: AnimatedContainer(
-        duration: ExperienceMotion.inspection(context),
+        duration: duration,
         curve: ExperienceMotion.curve,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: .10),
+          color: tone == ExperienceTone.neutral
+              ? colors.surfaceContainer
+              : surface,
           shape: BoxShape.circle,
+          border: Border.all(
+            color: tone.border(colors),
+            width: tone == ExperienceTone.positive ? 1.3 : 1.0,
+          ),
         ),
         child: glyph,
       ),
@@ -167,6 +226,8 @@ class ConnectionControlBar extends StatelessWidget {
     super.key,
     this.semanticsIdentifier = connectionControlsSemanticsIdentifier,
     this.compact = false,
+    this.actionOnly = false,
+    this.allowStart = true,
     required this.profile,
     required this.tunnelStatus,
     required this.busy,
@@ -182,6 +243,8 @@ class ConnectionControlBar extends StatelessWidget {
 
   final String semanticsIdentifier;
   final bool compact;
+  final bool actionOnly;
+  final bool allowStart;
   final ProfileView? profile;
   final TunnelStatusView tunnelStatus;
   final bool busy;
@@ -242,9 +305,45 @@ class ConnectionControlBar extends StatelessWidget {
         ? onRecheckTunnelStatus
         : useSecondary
             ? (secondaryAvailable ? onRunSecondaryTunnelAction : null)
-            : (!statusReadUnconfirmed && action.canStart
+            : (allowStart && !statusReadUnconfirmed && action.canStart
                 ? onStartTunnel
                 : null);
+
+    final actionIdentifier = recheck
+        ? connectionStatusRecheckSemanticsIdentifier
+        : useSecondary
+            ? tunnelStopSemanticsIdentifier
+            : tunnelStartSemanticsIdentifier;
+    Widget actionButton(String label, ButtonStyle style) {
+      final child = ExcludeSemantics(
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: actionOnly ? 1 : null,
+          overflow: actionOnly ? TextOverflow.ellipsis : null,
+        ),
+      );
+      return Tooltip(
+        message: fullActionLabel,
+        excludeFromSemantics: true,
+        child: Semantics(
+          identifier: actionIdentifier,
+          label: fullActionLabel,
+          button: true,
+          enabled: onPressed != null,
+          onTap: onPressed,
+          excludeSemantics: true,
+          child: ExperienceTactile(
+            enabled: onPressed != null,
+            child: outlined
+                ? OutlinedButton(
+                    style: style, onPressed: onPressed, child: child)
+                : FilledButton(
+                    style: style, onPressed: onPressed, child: child),
+          ),
+        ),
+      );
+    }
 
     // A non-opaque route may show the page underneath. Keep its layout and
     // live controller, while the top route owns visible and accessible controls.
@@ -257,193 +356,264 @@ class ConnectionControlBar extends StatelessWidget {
         identifier: semanticsIdentifier,
         container: true,
         explicitChildNodes: true,
-        child: LayoutBuilder(builder: (context, outer) {
-          final textScale = MediaQuery.textScalerOf(context).scale(1);
-          // Reserve room for modal content and full-size text on narrow
-          // screens. The status label and independent action take priority
-          // over the decorative badge in this layout.
-          final tightDock = compact &&
-              textScale > 1.3 &&
-              (outer.maxWidth < 420 ||
-                  MediaQuery.viewInsetsOf(context).bottom > 0);
-          return Padding(
-            padding: tightDock
-                ? const EdgeInsets.fromLTRB(6, 4, 6, 2)
-                : outer.maxWidth < 360
-                    ? ConnectionDockSurface.narrowInset
-                    : ConnectionDockSurface.pageInset,
-            child: ConnectionDockSurface(
-              tone: connectionStateTone(readiness,
-                  preparing: action.isPreparingStart,
-                  statusReadUnconfirmed: statusReadUnconfirmed),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                    horizontal: tightDock ? 6 : 12, vertical: 4),
-                child: LayoutBuilder(builder: (context, constraints) {
-                  final shortLabels =
-                      constraints.maxWidth < 280 || textScale > 1.3;
-                  final shortActionLabel = recheck
-                      ? (t.isZh ? '检查状态' : 'Check status')
-                      : useSecondary
-                          ? switch (action.secondaryButtonKind) {
-                              TunnelSecondaryButtonKind.cancelStart => t.cancel,
-                              TunnelSecondaryButtonKind.recheckStatus =>
-                                context.appLanguage == AppLanguage.zh
-                                    ? '检查状态'
-                                    : 'Check status',
-                              TunnelSecondaryButtonKind.recoverSession =>
-                                context.appLanguage == AppLanguage.zh
-                                    ? '恢复会话'
-                                    : 'Recover',
-                              TunnelSecondaryButtonKind.stopRecovery =>
-                                t.stopAndRecoverTunnel,
-                              TunnelSecondaryButtonKind.stop =>
-                                context.appLanguage == AppLanguage.zh
-                                    ? t.disconnect
-                                    : t.stop,
-                            }
-                          : action.startButtonKind ==
-                                  TunnelStartButtonKind.profileRequired
-                              ? t.connect
-                              : fullActionLabel;
-                  final actionLabel = shortLabels ||
-                          (!outlined &&
-                              action.startButtonKind ==
-                                  TunnelStartButtonKind.profileRequired)
-                      ? shortActionLabel
-                      : fullActionLabel;
-                  final fullStatusLabel = stateLabel;
-                  final statusLabel = tightDock && statusReadUnconfirmed
-                      ? (t.isZh ? '待确认' : 'Unknown')
-                      : shortLabels &&
-                              action.isRunning &&
-                              stateLabel == t.connectionRunning
-                          ? t.running
-                          : fullStatusLabel;
-                  final textTheme = Theme.of(context).textTheme;
-                  final statusStyle = (compact || shortLabels
-                          ? textTheme.labelMedium
-                          : textTheme.titleMedium)
-                      ?.copyWith(
-                    color: tightDock && statusReadUnconfirmed
-                        ? ExperienceColors.caution
-                        : NetPilotTheme.graphInk,
-                  );
-                  final status = Semantics(
-                    identifier: 'netpilot.connection.status',
-                    label: fullStatusLabel,
-                    excludeSemantics: true,
-                    child: Row(children: [
-                      if (!tightDock) ...[
-                        ConnectionStateIcon(
-                          readiness: readiness,
-                          preparing: action.isPreparingStart,
-                          statusReadUnconfirmed: statusReadUnconfirmed,
-                          badgeSize: 28,
-                          size: 20,
+        child: actionOnly
+            ? (profile == null && !outlined
+                ? const SizedBox.shrink()
+                : ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: (MediaQuery.sizeOf(context).width * .39)
+                          .clamp(80, 176)
+                          .toDouble(),
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      child: actionButton(
+                        fullActionLabel,
+                        connectionDockActionStyle(context, secondary: outlined)
+                            .copyWith(
+                          minimumSize:
+                              const WidgetStatePropertyAll(Size(48, 34)),
+                          maximumSize: const WidgetStatePropertyAll(
+                              Size(double.infinity, 34)),
+                          padding: const WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(
+                                  horizontal: 13, vertical: 6)),
+                          textStyle: WidgetStatePropertyAll(Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(
+                                  fontSize: 12,
+                                  height: 1,
+                                  fontWeight: FontWeight.w700)),
                         ),
-                        const SizedBox(width: 8),
-                      ],
-                      Expanded(
-                          child: Text(
-                        statusLabel,
-                        maxLines: tightDock ? 2 : null,
-                        overflow: tightDock ? TextOverflow.ellipsis : null,
-                        style: statusStyle,
-                      )),
-                    ]),
-                  );
-                  final buttonPadding = tightDock ? 4.0 : 14.0;
-                  final buttonStyle =
-                      connectionDockActionStyle(context, secondary: outlined)
-                          .merge(ButtonStyle(
-                    minimumSize: const WidgetStatePropertyAll(
-                        Size(64, NetPilotLayout.minimumTouchTarget)),
-                    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
-                        horizontal: buttonPadding, vertical: 10)),
-                    textStyle: WidgetStatePropertyAll(textTheme.labelLarge),
-                  ));
-                  final buttonChild = ExcludeSemantics(
-                      child: Text(actionLabel, textAlign: TextAlign.center));
-                  final button = Tooltip(
-                    message: fullActionLabel,
-                    excludeFromSemantics: true,
-                    child: Semantics(
-                      identifier: recheck
-                          ? connectionStatusRecheckSemanticsIdentifier
-                          : useSecondary
-                              ? tunnelStopSemanticsIdentifier
-                              : tunnelStartSemanticsIdentifier,
-                      label: fullActionLabel,
-                      button: true,
-                      enabled: onPressed != null,
-                      onTap: onPressed,
-                      excludeSemantics: true,
-                      child: outlined
-                          ? OutlinedButton(
-                              style: buttonStyle,
-                              onPressed: onPressed,
-                              child: buttonChild)
-                          : FilledButton(
-                              style: buttonStyle,
-                              onPressed: onPressed,
-                              child: buttonChild),
+                      ),
                     ),
-                  );
-                  final gap = tightDock ? 8.0 : 12.0;
-                  final buttonMaxWidth = constraints.maxWidth * .6;
-                  // Grow the status to full width only when its actual label
-                  // cannot fit beside the action. A compact modal reserves
-                  // height for its form and keeps a bounded status label.
-                  var stack = constraints.maxWidth < 220;
-                  if (!stack && !tightDock && textScale > 1.3) {
-                    final direction = Directionality.of(context);
-                    final scaler = MediaQuery.textScalerOf(context);
-                    final buttonWidth = (TextPainter.computeWidth(
-                              text: TextSpan(
-                                  text: actionLabel,
-                                  style: textTheme.labelLarge),
-                              textDirection: direction,
-                              textScaler: scaler,
-                            ) +
-                            2 * buttonPadding)
-                        .clamp(64.0, buttonMaxWidth);
-                    final statusWidth =
-                        constraints.maxWidth - buttonWidth - gap - 36;
-                    final measure = TextPainter(
-                      text: TextSpan(text: statusLabel, style: statusStyle),
-                      textDirection: direction,
-                      textScaler: scaler,
-                      maxLines: 2,
-                    )..layout(maxWidth: statusWidth > 0 ? statusWidth : 0);
-                    stack = measure.didExceedMaxLines;
-                    measure.dispose();
-                  }
-                  if (stack) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        status,
-                        const SizedBox(height: 6),
-                        Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: button)
-                      ],
-                    );
-                  }
-                  return Row(children: [
-                    Expanded(child: status),
-                    SizedBox(width: gap),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: buttonMaxWidth),
-                      child: button,
+                  ))
+            : LayoutBuilder(builder: (context, outer) {
+                final textScale = MediaQuery.textScalerOf(context).scale(1);
+                // Reserve room for modal content and full-size text on narrow
+                // screens. The status label and independent action take priority
+                // over the decorative badge in this layout.
+                final tightDock = compact &&
+                    textScale > 1.3 &&
+                    (outer.maxWidth < 420 ||
+                        MediaQuery.viewInsetsOf(context).bottom > 0);
+                return Padding(
+                  padding: tightDock
+                      ? const EdgeInsets.fromLTRB(6, 4, 6, 2)
+                      : outer.maxWidth < 360
+                          ? ConnectionDockSurface.narrowInset
+                          : ConnectionDockSurface.pageInset,
+                  child: ConnectionDockSurface(
+                    tone: connectionStateTone(readiness,
+                        preparing: action.isPreparingStart,
+                        statusReadUnconfirmed: statusReadUnconfirmed),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: tightDock ? 6 : 10, vertical: 1),
+                      child: LayoutBuilder(builder: (context, constraints) {
+                        final shortLabels =
+                            constraints.maxWidth < 280 || textScale > 1.3;
+                        final shortActionLabel = recheck
+                            ? (t.isZh ? '检查状态' : 'Check status')
+                            : useSecondary
+                                ? switch (action.secondaryButtonKind) {
+                                    TunnelSecondaryButtonKind.cancelStart =>
+                                      t.cancel,
+                                    TunnelSecondaryButtonKind.recheckStatus =>
+                                      context.appLanguage == AppLanguage.zh
+                                          ? '检查状态'
+                                          : 'Check status',
+                                    TunnelSecondaryButtonKind.recoverSession =>
+                                      context.appLanguage == AppLanguage.zh
+                                          ? '恢复会话'
+                                          : 'Recover',
+                                    TunnelSecondaryButtonKind.stopRecovery =>
+                                      t.stopAndRecoverTunnel,
+                                    TunnelSecondaryButtonKind.stop =>
+                                      context.appLanguage == AppLanguage.zh
+                                          ? t.disconnect
+                                          : t.stop,
+                                  }
+                                : action.startButtonKind ==
+                                        TunnelStartButtonKind.profileRequired
+                                    ? t.connect
+                                    : fullActionLabel;
+                        final actionLabel = shortLabels ||
+                                (!outlined &&
+                                    action.startButtonKind ==
+                                        TunnelStartButtonKind.profileRequired)
+                            ? shortActionLabel
+                            : fullActionLabel;
+                        final fullStatusLabel = stateLabel;
+                        final statusLabel = tightDock && statusReadUnconfirmed
+                            ? (t.isZh ? '待确认' : 'Unknown')
+                            : shortLabels &&
+                                    action.isRunning &&
+                                    stateLabel == t.connectionRunning
+                                ? t.running
+                                : fullStatusLabel;
+                        final textTheme = Theme.of(context).textTheme;
+                        final statusStyle = (compact || shortLabels
+                                ? textTheme.labelMedium
+                                : textTheme.titleSmall)
+                            ?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tightDock && statusReadUnconfirmed
+                              ? ExperienceColors.caution
+                              : NetPilotTheme.graphInk,
+                        );
+                        final status = Semantics(
+                          identifier: 'netpilot.connection.status',
+                          label: fullStatusLabel,
+                          excludeSemantics: true,
+                          child: Row(children: [
+                            if (!tightDock) ...[
+                              ConnectionStateIcon(
+                                readiness: readiness,
+                                preparing: action.isPreparingStart,
+                                statusReadUnconfirmed: statusReadUnconfirmed,
+                                badgeSize: 24,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                                child: Text(
+                              statusLabel,
+                              maxLines: tightDock ? 2 : null,
+                              overflow:
+                                  tightDock ? TextOverflow.ellipsis : null,
+                              style: statusStyle,
+                            )),
+                          ]),
+                        );
+                        final buttonPadding = tightDock ? 5.0 : 12.0;
+                        final buttonStyle = connectionDockActionStyle(context,
+                                secondary: outlined)
+                            .copyWith(
+                          padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
+                              horizontal: buttonPadding, vertical: 5)),
+                        );
+                        final button = actionButton(actionLabel, buttonStyle);
+                        final gap = tightDock ? 6.0 : 10.0;
+                        final buttonMaxWidth = constraints.maxWidth * .6;
+                        // Grow the status to full width only when its actual label
+                        // cannot fit beside the action. A compact modal reserves
+                        // height for its form and keeps a bounded status label.
+                        var stack = constraints.maxWidth < 220;
+                        if (!stack && !tightDock && textScale > 1.3) {
+                          final direction = Directionality.of(context);
+                          final scaler = MediaQuery.textScalerOf(context);
+                          final buttonWidth = (TextPainter.computeWidth(
+                                    text: TextSpan(
+                                        text: actionLabel,
+                                        style: textTheme.labelLarge),
+                                    textDirection: direction,
+                                    textScaler: scaler,
+                                  ) +
+                                  2 * buttonPadding)
+                              .clamp(56.0, buttonMaxWidth);
+                          final statusWidth =
+                              constraints.maxWidth - buttonWidth - gap - 32;
+                          final measure = TextPainter(
+                            text:
+                                TextSpan(text: statusLabel, style: statusStyle),
+                            textDirection: direction,
+                            textScaler: scaler,
+                            maxLines: 2,
+                          )..layout(
+                              maxWidth: statusWidth > 0 ? statusWidth : 0);
+                          stack = measure.didExceedMaxLines;
+                          measure.dispose();
+                        }
+                        if (stack) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              status,
+                              const SizedBox(height: 6),
+                              Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: button)
+                            ],
+                          );
+                        }
+                        return Row(children: [
+                          Expanded(child: status),
+                          SizedBox(width: gap),
+                          ConstrainedBox(
+                            constraints:
+                                BoxConstraints(maxWidth: buttonMaxWidth),
+                            child: button,
+                          ),
+                        ]);
+                      }),
                     ),
-                  ]);
-                }),
-              ),
+                  ),
+                );
+              }),
+      ),
+    );
+  }
+}
+
+/// Anchors a page action and the live session controls to the same surface.
+class ConnectionActionDock extends StatelessWidget {
+  const ConnectionActionDock({
+    super.key,
+    required this.controls,
+    this.action,
+    this.keyboardInset = 0,
+    this.contentWidth = maxWidth,
+  });
+
+  static const maxWidth = 760.0;
+
+  final Widget controls;
+  final Widget? action;
+  final double keyboardInset;
+  final double contentWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: NetPilotTheme.hairline)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.center,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: contentWidth),
+              child: LayoutBuilder(builder: (context, constraints) {
+                final button = action;
+                if (button == null) return controls;
+                final sideBySide = constraints.maxWidth >= 570 &&
+                    MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+                final actionPadding = Padding(
+                  padding: EdgeInsets.fromLTRB(sideBySide ? 0 : 12, 5, 12, 5),
+                  child: button,
+                );
+                return sideBySide
+                    ? Row(children: [
+                        Expanded(child: controls),
+                        SizedBox(width: 246, child: actionPadding),
+                      ])
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [actionPadding, controls],
+                      );
+              }),
             ),
-          );
-        }),
+          ),
+        ),
       ),
     );
   }
@@ -455,10 +625,12 @@ class ConnectionPageBody extends StatelessWidget {
       {super.key,
       required this.child,
       this.controlsBuilder,
+      this.compact = false,
       required this.localOperationInProgress});
   final Widget child;
   final ConnectionControlsBuilder? controlsBuilder;
   final bool localOperationInProgress;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -471,7 +643,7 @@ class ConnectionPageBody extends StatelessWidget {
                       maxWidth: NetPilotLayout.maximumContentWidth),
                   child: builder(context,
                       localOperationInProgress: localOperationInProgress,
-                      compact: constraints.maxHeight < 500)),
+                      compact: compact || constraints.maxHeight < 500)),
               Expanded(child: child),
             ]));
   }
@@ -480,7 +652,9 @@ class ConnectionPageBody extends StatelessWidget {
 /// Dialogs retain their result and pending command. The connection control is a
 /// sibling of the dialog so modal barriers cannot hide the safety action.
 Widget connectionAwareDialog(BuildContext context,
-    {required Widget child, ConnectionControlsBuilder? controlsBuilder}) {
+    {required Widget child,
+    ConnectionControlsBuilder? controlsBuilder,
+    bool scrollableContent = false}) {
   if (controlsBuilder == null) return child;
   return SafeArea(
       child: Padding(
@@ -498,11 +672,13 @@ Widget connectionAwareDialog(BuildContext context,
               context: context,
               removeBottom: true,
               child: LayoutBuilder(builder: (context, constraints) {
-                // At large text sizes or with the keyboard open, actions must remain
-                // reachable too. Scroll the whole dialog rather than collapse its body.
+                // Dialogs with an internal scroll area keep actions in this bounded slot.
+                // The fallback scroll also exposes actions on short screens.
                 final compact = constraints.maxHeight < 400 ||
                     MediaQuery.textScalerOf(context).scale(1) > 1.3;
-                return compact ? SingleChildScrollView(child: child) : child;
+                return compact && !scrollableContent
+                    ? SingleChildScrollView(child: child)
+                    : child;
               }))),
     ]),
   ));

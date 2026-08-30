@@ -68,12 +68,16 @@ class ProfileLifecyclePage extends StatefulWidget {
       required this.exportBackup,
       required this.onSaved,
       this.initialSection,
+      this.reviewSubscriptionUpdate,
       this.creationSource,
       this.onConnectProfile,
+      this.canChangeProfiles,
+      this.authority,
       this.androidConnectionOwnerRulesAvailable = false,
       this.connectionControlsBuilder});
   final ProfileCreationSource? creationSource;
   final ProfileMaintenanceSection? initialSection;
+  final ProfileSubscriptionCheckSettingsView? reviewSubscriptionUpdate;
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final bool androidConnectionOwnerRulesAvailable;
   final DailyUseClientPort client;
@@ -83,6 +87,10 @@ class ProfileLifecyclePage extends StatefulWidget {
   final ProfileBackupExporter exportBackup;
   final Future<void> Function(RuntimeMutationCommit) onSaved;
   final Future<void> Function(ProfileView profile)? onConnectProfile;
+
+  /// Live tunnel authority for actions that write the profile catalog.
+  final bool Function()? canChangeProfiles;
+  final Listenable? authority;
 
   @override
   State<ProfileLifecyclePage> createState() => _ProfileLifecyclePageState();
@@ -120,6 +128,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   String _t(String zh, String en) =>
       context.appLanguage == AppLanguage.zh ? zh : en;
 
+  bool get _profileMutationBlocked => widget.canChangeProfiles?.call() == false;
+
+  Widget _profileMutationHint() => ExperienceInfoStrip(
+        child: Text(_t('VPN 断开后可修改配置。',
+            'Changes are available once the VPN is confirmed disconnected.')),
+      );
+
   Future<T?> _showDialog<T>(
           {required BuildContext context, required WidgetBuilder builder}) =>
       showDialog<T>(
@@ -138,9 +153,23 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     _section = widget.initialSection ?? _section;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.creationSource == null) {
-        _run(_load, operation: _ProfileOperation.load);
+        unawaited(_loadInitial());
       }
     });
+  }
+
+  Future<void> _loadInitial() async {
+    final epoch = _ownerEpoch;
+    final requested = widget.reviewSubscriptionUpdate;
+    await _run(_load, operation: _ProfileOperation.load);
+    if (!mounted || epoch != _ownerEpoch || requested == null) return;
+    final checks = _currentSubscriptionChecks;
+    if (checks?.phase == _SubscriptionCheckPhase.ready &&
+        checks?.source == requested.source &&
+        checks?.lastConfirmed?.hasAvailableUpdate == true) {
+      await _run(_checkSubscription,
+          operation: _ProfileOperation.updateSubscription);
+    }
   }
 
   @override
@@ -430,6 +459,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         'PROFILE_FILE_SOURCE_INVALID' => _t(
             '所选文件类型或内容无法读取。请重新选择 YAML 或 NetPilot 配置备份，当前配置未更改。',
             'The selected file type or content cannot be read. Select a YAML file or NetPilot backup again; the current configuration is unchanged.'),
+        'PROFILE_FILE_PERMISSION_DENIED' =>
+          context.t.profileFilePermissionDenied,
         'PROFILE_FILE_READ_TIMEOUT' => _t('读取所选文件超时。请确认文件可访问后重新选择，当前配置未更改。',
             'Reading the selected file timed out. Check that the file is accessible and select it again; the current configuration is unchanged.'),
         'PROFILE_FILE_READ_FAILED' || 'PROFILE_FILE_READER_UNAVAILABLE' => _t(
@@ -618,21 +649,49 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   Future<bool> _confirm(
           {required String title,
           required Widget content,
-          String? confirmLabel}) async =>
+          String? confirmLabel,
+          bool changesProfile = false}) async =>
       await _showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
-                  scrollable: true,
-                  title: Text(title),
-                  content: SingleChildScrollView(child: content),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(_t('取消', 'Cancel'))),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(confirmLabel ?? _t('确认应用', 'Apply')))
-                  ])) ??
+          builder: (context) {
+            Widget dialog(BuildContext context) {
+              final blocked = changesProfile && _profileMutationBlocked;
+              return AlertDialog(
+                scrollable: true,
+                title: Text(title),
+                content: SingleChildScrollView(
+                  child: changesProfile
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 12,
+                          children: [
+                            if (blocked) _profileMutationHint(),
+                            content
+                          ],
+                        )
+                      : content,
+                ),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: Text(_t('取消', 'Cancel'))),
+                  FilledButton(
+                      onPressed:
+                          blocked ? null : () => Navigator.pop(context, true),
+                      child: Text(confirmLabel ?? _t('确认应用', 'Apply'))),
+                ],
+              );
+            }
+
+            final authority = widget.authority;
+            return changesProfile && authority != null
+                ? ListenableBuilder(
+                    listenable: authority,
+                    builder: (context, _) => dialog(context),
+                  )
+                : dialog(context);
+          }) ??
       false;
 
   Future<void> _review(ProfileUpdateView command) async {
@@ -676,6 +735,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       'restored_enhancement_inputs_require_review',
     }.contains);
     final accepted = await _confirm(
+        changesProfile: true,
         title: widget.creationSource != null
             ? _t('导入预览', 'Import preview')
             : _t('确认配置变化', 'Review configuration changes'),
@@ -768,6 +828,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       _selectionChanged();
       return;
     }
+    if (_profileMutationBlocked) return;
     _pendingOwnerEpoch = epoch;
     _pendingSourceName = preview.profile.sourceName;
     _pendingUpdate = command;
@@ -916,7 +977,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   }
 
   Future<void> _restoreBackup() async {
-    if (_createdProfileName != null) return;
+    if (_createdProfileName != null || _profileMutationBlocked) return;
     final epoch = _ownerEpoch;
     final picked = await widget.pickFile();
     if (picked == null) return;
@@ -927,6 +988,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       return;
     }
     await _withContent(lease, () async {
+      if (_profileMutationBlocked) return;
       bool replace = false;
       if (widget.creationSource == null && _lifecycle != null) {
         final choice = await _showDialog<bool>(
@@ -962,7 +1024,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Future<void> _editSubscription() async {
     final state = _lifecycle;
-    if (state == null) return;
+    if (state == null || _profileMutationBlocked) return;
     final epoch = _ownerEpoch;
     final source = state.subscription;
     final choice = await _showDialog<({String url, bool trustedLanHttps})>(
@@ -975,6 +1037,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       _selectionChanged();
       return;
     }
+    if (_profileMutationBlocked) return;
     _pendingOwnerEpoch = epoch;
     _pendingSubscription = (
       profileId: state.profileId,
@@ -1013,7 +1076,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   }
 
   Future<void> _importSubscription() async {
-    if (_createdProfileName != null) return;
+    if (_createdProfileName != null || _profileMutationBlocked) return;
     final url = _importUrl.text.trim();
     final uri = _subscriptionUri(url);
     if (uri == null) {
@@ -1059,7 +1122,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Future<void> _resume() async {
     final handle = _pendingHandle;
-    if (handle == null) return;
+    if (handle == null || _profileMutationBlocked) return;
     final update = _pendingUpdate;
     final subscription = _pendingSubscription;
     if (update != null) {
@@ -1109,6 +1172,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         body: SafeArea(
           child: ConnectionPageBody(
             controlsBuilder: widget.connectionControlsBuilder,
+            compact: true,
             localOperationInProgress: blocked,
             child: Align(
               alignment: Alignment.topCenter,
@@ -1129,44 +1193,73 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                       key: const Key('profile-maintenance-scroll'),
                       padding: NetPilotLayout.pagePadding,
                       children: [
+                        if (_profileMutationBlocked) ...[
+                          _profileMutationHint(),
+                          const SizedBox(height: 12),
+                        ],
                         if (widget.creationSource != null)
-                          ..._creationContent(blocked)
+                          ..._creationContent(
+                              blocked || _profileMutationBlocked)
                         else ...[
                           ExperienceSection(
-                              child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 20, vertical: 12),
-                            child: Row(children: [
-                              const Icon(Icons.description_outlined),
-                              const SizedBox(width: 12),
-                              Expanded(
+                            tone: ExperienceTone.action,
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              spacing: 12,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const ExperienceIconTile(
+                                    Icons.description_outlined,
+                                    tone: ExperienceTone.action,
+                                    size: 38),
+                                Expanded(
                                   child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                    Text(_t('已保存的配置', 'Saved configuration'),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelMedium
-                                            ?.copyWith(
-                                                color:
-                                                    colors.onSurfaceVariant)),
-                                    Text(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    spacing: 4,
+                                    children: [
+                                      Text(_t('已保存的配置', 'Saved configuration'),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium
+                                              ?.copyWith(
+                                                  color:
+                                                      colors.onSurfaceVariant)),
+                                      Text(
                                         _sourceName == null
                                             ? _t('还没有当前配置',
                                                 'No current configuration')
                                             : profilePresentationName(
                                                 _sourceName!),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
                                         style: Theme.of(context)
                                             .textTheme
-                                            .titleMedium),
-                                  ])),
-                            ]),
-                          )),
-                          Text(_t('管理已保存的配置、更新来源和备份。',
-                              'Manage saved configurations, update sources, and backups.')),
+                                            .titleLarge,
+                                      ),
+                                      Text(
+                                          _t('管理已保存的配置、更新来源和备份。',
+                                              'Manage saved configurations, update sources, and backups.'),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall),
+                                      if (state != null &&
+                                          state
+                                              .configurationRevision.isNotEmpty)
+                                        Text(
+                                            _t('配置修订 · ${state.configurationRevision}',
+                                                'Configuration revision · ${state.configurationRevision}'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                    fontFamily: 'monospace',
+                                                    color: colors
+                                                        .onSurfaceVariant)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                           if (_message != null) ...[
                             const SizedBox(height: 16),
                             Semantics(
@@ -1183,8 +1276,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                               ),
                             ),
                           ],
-                          const SizedBox(height: 24),
-                          Wrap(spacing: 8, runSpacing: 8, children: [
+                          const SizedBox(height: 12),
+                          Wrap(spacing: 8, runSpacing: 6, children: [
                             for (final (section, label, icon) in [
                               (
                                 ProfileMaintenanceSection.updates,
@@ -1198,7 +1291,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                               ),
                               (
                                 ProfileMaintenanceSection.history,
-                                _t('历史', 'History'),
+                                _t('历史版本', 'History'),
                                 Icons.history
                               ),
                             ])
@@ -1209,9 +1302,25 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                                   key: ValueKey(
                                       'profile-maintenance-tab-${section.name}'),
                                   style: TextButton.styleFrom(
-                                      backgroundColor: _section == section
-                                          ? colors.primaryContainer
-                                          : colors.surfaceContainerLowest),
+                                    foregroundColor: _section == section
+                                        ? colors.onPrimary
+                                        : colors.onSurface,
+                                    backgroundColor: _section == section
+                                        ? colors.primary
+                                        : colors.surfaceContainerLowest,
+                                    textStyle: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 8),
+                                    shape: const StadiumBorder(),
+                                    side: BorderSide(
+                                      color: _section == section
+                                          ? colors.primary
+                                          : colors.outlineVariant,
+                                    ),
+                                  ),
                                   onPressed: () =>
                                       setState(() => _section = section),
                                   icon: Icon(icon, size: 20),
@@ -1231,19 +1340,20 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                       ],
                     )),
                     if (_pendingHandle != null)
-                      ExperienceSection(
-                          child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: FilledButton.icon(
-                          key: const Key('profile-maintenance-resume'),
-                          onPressed: _busy
-                              ? null
-                              : () => _run(_resume,
-                                  operation: _ProfileOperation.querySave),
-                          icon: const Icon(Icons.manage_search),
-                          label: Text(_t('查询保存结果', 'Check save outcome')),
-                        ),
-                      )),
+                      ConnectionActionDock(
+                          contentWidth: NetPilotLayout.maximumContentWidth,
+                          controls: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 5, 12, 8),
+                            child: FilledButton.icon(
+                              key: const Key('profile-maintenance-resume'),
+                              onPressed: _busy || _profileMutationBlocked
+                                  ? null
+                                  : () => _run(_resume,
+                                      operation: _ProfileOperation.querySave),
+                              icon: const Icon(Icons.manage_search),
+                              label: Text(_t('查询保存结果', 'Check save outcome')),
+                            ),
+                          )),
                   ],
                 ),
               ),
@@ -1374,10 +1484,18 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     final trustedLan = state?.subscription?.trustedLanHttps == true;
     final currentSettings =
         checks?.phase == _SubscriptionCheckPhase.ready ? settings : null;
-    final updateAvailable =
-        currentSettings?.status == SubscriptionCheckStatusView.updateAvailable;
+    final updateAvailable = currentSettings?.hasAvailableUpdate == true;
     return [
-      ExperienceSectionHeading(_t('订阅更新', 'Subscription updates')),
+      ExperienceSectionHeading(
+        _t('订阅更新', 'Subscription updates'),
+        trailing: updateAvailable
+            ? ExperienceStatusPill(
+                key: const Key('profile-subscription-update'),
+                label: _t('发现更新', 'Update available'),
+                tone: ExperienceTone.caution,
+              )
+            : null,
+      ),
       if (state == null)
         ExperienceMessage(
           icon: Icons.description_outlined,
@@ -1404,11 +1522,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (state.subscription != null &&
                 state.subscription!.lastAppliedAt > 0) ...[
-              Text(_t('上次应用：', 'Last applied: ') +
-                  DateTime.fromMillisecondsSinceEpoch(
-                          state.subscription!.lastAppliedAt * 1000)
-                      .toLocal()
-                      .toString()),
+              Text(
+                  _t('上次应用：', 'Last applied: ') +
+                      DateTime.fromMillisecondsSinceEpoch(
+                              state.subscription!.lastAppliedAt * 1000)
+                          .toLocal()
+                          .toString(),
+                  style: const TextStyle(fontFamily: 'monospace')),
               const SizedBox(height: 12),
             ],
             if (settings != null)
@@ -1469,11 +1589,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     'The last background check failed. You can try again manually.'),
                 SubscriptionCheckStatusView.notChecked => '',
               }),
-              Text(_t('上次检查：', 'Last checked: ') +
-                  DateTime.fromMillisecondsSinceEpoch(
-                          currentSettings.lastCheckedUnixMs)
-                      .toLocal()
-                      .toString()),
+              Text(
+                  _t('上次检查：', 'Last checked: ') +
+                      DateTime.fromMillisecondsSinceEpoch(
+                              currentSettings.lastCheckedUnixMs)
+                          .toLocal()
+                          .toString(),
+                  style: const TextStyle(fontFamily: 'monospace')),
               const SizedBox(height: 12),
             ],
             if (state.subscription != null)
@@ -1488,7 +1610,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     : _t('检查更新', 'Check for updates')),
               ),
             TextButton(
-                onPressed: blocked
+                onPressed: blocked || _profileMutationBlocked
                     ? null
                     : () => _run(_editSubscription,
                         operation: _ProfileOperation.editSubscription),
@@ -1504,6 +1626,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         ExperienceSectionHeading(_t('备份与恢复', 'Backup and restore')),
         ExperienceMessage(
           icon: Icons.save_alt,
+          tone: ExperienceTone.action,
           title: _t('保存一份备份', 'Keep a backup'),
           body: _t('每份备份包含一份已保存配置及其策略、规则和应用范围。',
               'Each backup contains one saved configuration, its policies, rules, and application scope.'),
@@ -1519,11 +1642,12 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         const SizedBox(height: 16),
         ExperienceMessage(
           icon: Icons.restore,
+          tone: ExperienceTone.action,
           title: _t('从已有备份恢复', 'Recover from a backup'),
           body: _t('选择文件后，决定创建新配置或替换当前配置，并在应用前查看变化。',
               'Choose a file, decide whether to create or replace a configuration, and review the changes before applying.'),
           action: OutlinedButton.icon(
-            onPressed: blocked
+            onPressed: blocked || _profileMutationBlocked
                 ? null
                 : () => _run(_restoreBackup,
                     operation: _ProfileOperation.restoreBackup),
@@ -1548,28 +1672,59 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               body: _t('修改配置后，这里会保留先前版本。',
                   'Previous versions appear here after configuration changes.')),
         if (state != null)
-          ...state.revisions.map((revision) => ExperienceMessage(
-                icon: Icons.history,
-                title: profilePresentationName(revision.sourceName),
-                body:
-                    '${DateTime.fromMillisecondsSinceEpoch(revision.savedAt * 1000).toLocal()}\n${revision.nodeCount} ${_t('节点', 'nodes')} · ${revision.ruleCount} ${_t('附加规则', 'overlay rules')}',
-                action: TextButton.icon(
-                  onPressed: blocked
-                      ? null
-                      : () => _run(
-                          () => _review(ProfileUpdateView(
-                                profileId: state.profileId,
-                                configurationRevision:
-                                    state.configurationRevision,
-                                kind: ProfileUpdateKindView.revision,
-                                repairStateRevision: state.repairStateRevision,
-                                revisionId: revision.id,
-                              )),
-                          operation: _ProfileOperation.restoreRevision),
-                  icon: const Icon(Icons.restore),
-                  label: Text(_t('预览并恢复', 'Preview and restore')),
+          for (final revision in state.revisions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ExperienceSection(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 6,
+                  children: [
+                    Row(spacing: 8, children: [
+                      const ExperienceIconTile(Icons.history,
+                          tone: ExperienceTone.action),
+                      Expanded(
+                          child: ExperienceSectionHeading(
+                              profilePresentationName(revision.sourceName),
+                              compact: true)),
+                    ]),
+                    Text(
+                      '${DateTime.fromMillisecondsSinceEpoch(revision.savedAt * 1000).toLocal()}\n${revision.nodeCount} ${_t('节点', 'nodes')} · ${revision.ruleCount} ${_t('附加规则', 'overlay rules')}',
+                      style: const TextStyle(fontFamily: 'monospace'),
+                    ),
+                    if (revision.id.isNotEmpty)
+                      Text(
+                          _t('版本 · ${revision.id}',
+                              'Revision · ${revision.id}'),
+                          style: const TextStyle(fontFamily: 'monospace')),
+                    if (revision.contentSha256.isNotEmpty)
+                      SelectableText('SHA-256 · ${revision.contentSha256}',
+                          style: const TextStyle(fontFamily: 'monospace')),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton.icon(
+                        onPressed: blocked || _profileMutationBlocked
+                            ? null
+                            : () => _run(
+                                () => _review(ProfileUpdateView(
+                                      profileId: state.profileId,
+                                      configurationRevision:
+                                          state.configurationRevision,
+                                      kind: ProfileUpdateKindView.revision,
+                                      repairStateRevision:
+                                          state.repairStateRevision,
+                                      revisionId: revision.id,
+                                    )),
+                                operation: _ProfileOperation.restoreRevision),
+                        icon: const Icon(Icons.restore),
+                        label: Text(_t('预览并恢复', 'Preview and restore')),
+                      ),
+                    ),
+                  ],
                 ),
-              )),
+              ),
+            ),
       ];
 }
 

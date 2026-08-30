@@ -70,15 +70,35 @@ class PathProbeApplyUpdate {
         currentRuntimeConfig == null ||
         (currentRuntimeProfileId.isNotEmpty &&
             currentRuntimeProfileId != profileId) ||
-        (currentRuntimeConfig.stateVersion != start &&
-            currentRuntimeConfig.stateVersion != loaded.stateVersion)) {
+        !pathProbeWorkspaceVersionMatches(
+          start: start,
+          loaded: loaded,
+          current: currentRuntimeConfig,
+        )) {
       return current.clearPathProbe();
     }
     return current.applyPathProbeResult(
       pathProbeResult: probeResult,
-      runtimeConfig: loaded,
+      runtimeConfig:
+          loaded.stateVersion.covers(currentRuntimeConfig.stateVersion)
+              ? loaded
+              : currentRuntimeConfig,
     );
   }
+}
+
+bool pathProbeWorkspaceVersionMatches({
+  required CoreStateVersionView start,
+  required RuntimeConfigView loaded,
+  required RuntimeConfigView current,
+}) {
+  if (current.configurationRevision.isEmpty &&
+      loaded.configurationRevision.isEmpty) {
+    return current.stateVersion == start ||
+        current.stateVersion == loaded.stateVersion;
+  }
+  return current.hasSameConfiguration(loaded) &&
+      current.stateVersion.covers(start);
 }
 
 const PathProbeApplyUpdate discardPathProbeUpdate =

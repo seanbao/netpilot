@@ -162,135 +162,147 @@ class DiagnosticsPage extends StatelessWidget {
             tunnelStatus: tunnelStatus,
           );
     final config = evidenceScope?.config;
-    return Semantics(
-      identifier: diagnosticsPageScrollSemanticsIdentifier,
-      child: ListView(
-        key: diagnosticsPageScrollKey,
-        restorationId: diagnosticsPageScrollSemanticsIdentifier,
-        padding: const EdgeInsets.all(NetPilotSpacing.md),
-        children: [
-          if (config == null) ...[
-            if (!hasSavedProfiles &&
-                (profileHydration == null ||
-                    profileHydration!.status ==
-                        ProfileHydrationStatus.noActiveProfile))
-              SetupCard(
-                busy: busy,
-                onPickFile: onPickFile,
-                onOpenConfig: onOpenConfig,
-              )
-            else if (profileHydration != null)
-              ProfileHydrationCard(
-                state: profileHydration!,
-                hasSavedProfiles: hasSavedProfiles,
-                onRetry: onRetryProfileHydration,
-              ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Semantics(
-                identifier: diagnosticsExportSemanticsIdentifier,
-                child: OutlinedButton.icon(
-                  onPressed:
-                      exportDiagnosticsInProgress ? null : onExportDiagnostics,
-                  icon: exportDiagnosticsInProgress
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.ios_share_outlined),
-                  label: Text(context.t.exportDiagnostics),
-                ),
-              ),
-            ),
-          ] else ...[
-            DiagnosticsOverviewCard(
-              profile: profile,
-              runtimeConfig: config,
-              smartRouting: smartRouting,
-              compileWarningCount: compileWarningCount,
-              tunnelStatus: tunnelStatus,
-              hostDiagnostics: hostDiagnostics,
-              notificationPermission: notificationPermission,
-              pathProbeResult: result,
-              exportingDiagnostics: exportDiagnosticsInProgress,
-              onExportDiagnostics: onExportDiagnostics,
-            ),
-            if (showReadiness) ...[
-              const SizedBox(height: 12),
-              ReadinessCard(
-                profile: profile,
-                runtimeConfig: config,
-                tunnelStatus: tunnelStatus,
-                notificationPermission: notificationPermission,
-                onOpenAppSettings: onOpenAppSettings,
-              ),
-            ],
-            const SizedBox(height: 12),
-            _CurrentConnectionCard(
-              profile: profile,
-              runtimeConfig: config,
-              tunnelStatus: tunnelStatus,
-              hostDiagnostics: hostDiagnostics,
-              pathProbeResult: result,
-            ),
-            const SizedBox(height: 12),
-            if (onOpenDnsDiagnostics != null) ...[
-              Semantics(
-                identifier: 'netpilot.diagnostics.dns_records',
-                child: ExperienceSection(
-                  child: ListTile(
-                    key: const ValueKey('diagnostics-dns-records'),
-                    leading: const ExperienceIconTile(
-                      Icons.dns_outlined,
-                      tone: ExperienceTone.action,
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: NetPilotLayout.maximumContentWidth,
+        ),
+        child: Semantics(
+          identifier: diagnosticsPageScrollSemanticsIdentifier,
+          child: ListView(
+            key: diagnosticsPageScrollKey,
+            restorationId: diagnosticsPageScrollSemanticsIdentifier,
+            padding: NetPilotLayout.pagePadding,
+            children: [
+              if (config == null) ...[
+                if (!hasSavedProfiles &&
+                    (profileHydration == null ||
+                        profileHydration!.status ==
+                            ProfileHydrationStatus.noActiveProfile))
+                  SetupCard(
+                    busy: busy,
+                    onPickFile: onPickFile,
+                    onOpenConfig: onOpenConfig,
+                  )
+                else if (profileHydration != null)
+                  ProfileHydrationCard(
+                    state: profileHydration!,
+                    hasSavedProfiles: hasSavedProfiles,
+                    onRetry: onRetryProfileHydration,
+                  ),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Semantics(
+                    identifier: diagnosticsExportSemanticsIdentifier,
+                    child: OutlinedButton.icon(
+                      onPressed: exportDiagnosticsInProgress
+                          ? null
+                          : onExportDiagnostics,
+                      icon: exportDiagnosticsInProgress
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.ios_share_outlined, size: 17),
+                      label: Text(context.t.exportDiagnostics),
                     ),
-                    title: Text(text('DNS 解析记录', 'DNS records')),
-                    subtitle: Text(text('查看近期解析与失败，按当前配置有限重查',
-                        'Review recent lookups and failures; retry within the current configuration')),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: busy ? null : onOpenDnsDiagnostics,
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
+              ] else ...[
+                DiagnosticsOverviewCard(
+                  profile: profile,
+                  runtimeConfig: config,
+                  smartRouting: smartRouting,
+                  compileWarningCount: compileWarningCount,
+                  tunnelStatus: tunnelStatus,
+                  hostDiagnostics: hostDiagnostics,
+                  notificationPermission: notificationPermission,
+                  pathProbeResult: result,
+                  exportingDiagnostics: exportDiagnosticsInProgress,
+                  onExportDiagnostics: onExportDiagnostics,
+                ),
+                if (showReadiness) ...[
+                  const SizedBox(height: 10),
+                  ReadinessCard(
+                    profile: profile,
+                    runtimeConfig: config,
+                    tunnelStatus: tunnelStatus,
+                    notificationPermission: notificationPermission,
+                    onOpenAppSettings: onOpenAppSettings,
+                  ),
+                ],
+                const SizedBox(height: 10),
+                _CurrentConnectionCard(
+                  profile: profile,
+                  runtimeConfig: config,
+                  tunnelStatus: tunnelStatus,
+                  hostDiagnostics: hostDiagnostics,
+                  pathProbeResult: result,
+                ),
+                const SizedBox(height: 10),
+                if (onOpenDnsDiagnostics != null) ...[
+                  Semantics(
+                    identifier: 'netpilot.diagnostics.dns_records',
+                    child: ExperienceSection(
+                      child: ListTile(
+                        key: const ValueKey('diagnostics-dns-records'),
+                        leading: const ExperienceIconTile(
+                          Icons.dns_outlined,
+                          tone: ExperienceTone.action,
+                          size: 32,
+                        ),
+                        title: Text(text('DNS 解析记录', 'DNS records')),
+                        subtitle: Text(text('查看近期解析与失败，按当前配置有限重查',
+                            'Review recent lookups and failures; retry within the current configuration')),
+                        trailing:
+                            const Icon(Icons.chevron_right_rounded, size: 19),
+                        onTap: busy ? null : onOpenDnsDiagnostics,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                RuntimeObservationsPanel(
+                  config: config,
+                  evidenceScope: evidenceScope,
+                  smartRouting: smartRouting,
+                  pathProbeResult: result,
+                  refreshedAt: runtimeRefreshedAt,
+                  refreshInProgress: runtimeRefreshInProgress,
+                  onRefresh: onRefreshRuntimeData,
+                  onClear: onClearRuntimeDiagnostics,
+                  onReviewAndAddRule: onReviewAndAddRule,
+                  onReviewAndEditRule: onReviewAndEditRule,
+                  onClearCacheEntry: onClearCacheEntry,
+                ),
+                const SizedBox(height: 10),
+                PathDiagnosticsPanel(
+                  profile: profile,
+                  runtimeConfig: config,
+                  busy: busy,
+                  stopInProgress: tunnelStopInProgress,
+                  failureResolutionInProgress:
+                      tunnelFailureResolutionInProgress,
+                  tunnelStatus: tunnelStatus,
+                  hostDiagnostics: hostDiagnostics,
+                  probeUrlController: probeUrlController,
+                  result: result,
+                  onProbe: onProbe,
+                  onStartTunnel: onStartTunnel,
+                  onStopTunnel: onStopTunnel,
+                  exportingDiagnostics: exportDiagnosticsInProgress,
+                  onExportDiagnostics: onExportDiagnostics,
+                  onOpenAppSettings: onOpenAppSettings,
+                  onOpenBatterySettings: onOpenBatterySettings,
+                  showTunnelActions: showTunnelActions,
+                  showExportAction: false,
+                ),
+              ],
             ],
-            RuntimeObservationsPanel(
-              config: config,
-              evidenceScope: evidenceScope,
-              smartRouting: smartRouting,
-              pathProbeResult: result,
-              refreshedAt: runtimeRefreshedAt,
-              refreshInProgress: runtimeRefreshInProgress,
-              onRefresh: onRefreshRuntimeData,
-              onClear: onClearRuntimeDiagnostics,
-              onReviewAndAddRule: onReviewAndAddRule,
-              onReviewAndEditRule: onReviewAndEditRule,
-              onClearCacheEntry: onClearCacheEntry,
-            ),
-            const SizedBox(height: 12),
-            PathDiagnosticsPanel(
-              profile: profile,
-              runtimeConfig: config,
-              busy: busy,
-              stopInProgress: tunnelStopInProgress,
-              failureResolutionInProgress: tunnelFailureResolutionInProgress,
-              tunnelStatus: tunnelStatus,
-              hostDiagnostics: hostDiagnostics,
-              probeUrlController: probeUrlController,
-              result: result,
-              onProbe: onProbe,
-              onStartTunnel: onStartTunnel,
-              onStopTunnel: onStopTunnel,
-              exportingDiagnostics: exportDiagnosticsInProgress,
-              onExportDiagnostics: onExportDiagnostics,
-              onOpenAppSettings: onOpenAppSettings,
-              onOpenBatterySettings: onOpenBatterySettings,
-              showTunnelActions: showTunnelActions,
-              showExportAction: false,
-            ),
-          ],
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -318,20 +330,17 @@ class _CurrentConnectionCard extends StatelessWidget {
       container: true,
       child: ExperienceSection(
         child: Padding(
-          padding: const EdgeInsets.all(NetPilotSpacing.md),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const ExperienceIconTile(Icons.sensors_rounded),
+                  const ExperienceIconTile(Icons.sensors_rounded, size: 32),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(context.t.connection,
-                          style: Theme.of(context).textTheme.titleMedium),
-                    ),
+                    child: ExperienceSectionHeading(context.t.connection,
+                        compact: true),
                   ),
                 ],
               ),
@@ -426,12 +435,35 @@ class DiagnosticsOverviewCard extends StatelessWidget {
     final receiving = currentObservations
         .where((observation) => observation.downloadBytes > 0)
         .length;
+    Widget overviewFact(String title, String value) => Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.labelLarge),
+              Text(value, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        );
+    final observed = overviewFact(
+      t.diagnosticKnown,
+      currentObservations.isEmpty
+          ? t.diagnosticNoCurrentEvidence
+          : t.diagnosticCurrentEvidence(currentObservations.length, receiving),
+    );
+    final limits =
+        overviewFact(t.diagnosticUnknown, t.diagnosticTrafficUnknown);
     return Semantics(
       identifier: diagnosticsOverviewSemanticsIdentifier,
       container: true,
       child: ExperienceSection(
         child: Padding(
-          padding: const EdgeInsets.all(NetPilotSpacing.md),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -450,6 +482,7 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                             : warnings.isNotEmpty
                                 ? Icons.notifications_none_outlined
                                 : Icons.health_and_safety_outlined,
+                        size: 32,
                         tone: errors.isNotEmpty
                             ? ExperienceTone.error
                             : warnings.isNotEmpty
@@ -458,26 +491,27 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Semantics(
-                          header: true,
-                          child: Text(t.diagnosticOverview,
-                              style: Theme.of(context).textTheme.titleMedium),
-                        ),
+                        child: ExperienceSectionHeading(t.diagnosticOverview,
+                            compact: true),
                       ),
                     ],
                   ),
                   Semantics(
                     identifier: diagnosticsExportSemanticsIdentifier,
-                    child: OutlinedButton.icon(
-                      onPressed:
-                          exportingDiagnostics ? null : onExportDiagnostics,
-                      icon: exportingDiagnostics
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.ios_share_outlined),
-                      label: Text(t.exportDiagnostics),
+                    child: Tooltip(
+                      message: t.diagnosticExportPrivacyTitle,
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            exportingDiagnostics ? null : onExportDiagnostics,
+                        icon: exportingDiagnostics
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.ios_share_outlined),
+                        label: Text(t.exportDiagnostics),
+                      ),
                     ),
                   ),
                 ],
@@ -503,17 +537,25 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                   TextSpan(text: nextAction ?? t.diagnosticNextTraffic),
                 ])),
               ),
-              const SizedBox(height: 10),
-              Text(t.diagnosticKnown,
-                  style: Theme.of(context).textTheme.labelLarge),
-              Text(currentObservations.isEmpty
-                  ? t.diagnosticNoCurrentEvidence
-                  : t.diagnosticCurrentEvidence(
-                      currentObservations.length, receiving)),
               const SizedBox(height: 8),
-              Text(t.diagnosticUnknown,
-                  style: Theme.of(context).textTheme.labelLarge),
-              Text(t.diagnosticTrafficUnknown),
+              LayoutBuilder(builder: (context, bounds) {
+                final split = bounds.maxWidth >= 480 &&
+                    MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+                return split
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: observed),
+                          const SizedBox(width: 6),
+                          Expanded(child: limits),
+                        ],
+                      )
+                    : Column(children: [
+                        observed,
+                        const SizedBox(height: 6),
+                        limits,
+                      ]);
+              }),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -562,12 +604,11 @@ class DiagnosticFindingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final color = switch (finding.severity) {
-      DiagnosticSeverity.error => colors.error,
-      DiagnosticSeverity.warning => ExperienceColors.caution,
-      DiagnosticSeverity.ok => ExperienceColors.positive,
-      DiagnosticSeverity.info => colors.onSurfaceVariant,
+    final tone = switch (finding.severity) {
+      DiagnosticSeverity.error => ExperienceTone.error,
+      DiagnosticSeverity.warning => ExperienceTone.caution,
+      DiagnosticSeverity.ok => ExperienceTone.positive,
+      DiagnosticSeverity.info => ExperienceTone.neutral,
     };
     final icon = switch (finding.severity) {
       DiagnosticSeverity.error => Icons.error_outline,
@@ -578,7 +619,7 @@ class DiagnosticFindingTile extends StatelessWidget {
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: color),
+      leading: ExperienceIconTile(icon, tone: tone),
       title: Text(finding.title),
       subtitle: Text(
         [

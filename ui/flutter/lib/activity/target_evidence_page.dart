@@ -20,6 +20,7 @@ import 'target_address_input.dart';
 import 'target_verification_page.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/foldable_workspace.dart';
 import 'target_details_page.dart';
 import 'target_recent_result.dart';
 import 'target_record_filters.dart';
@@ -35,6 +36,7 @@ class TargetEvidencePage extends StatefulWidget {
       required this.onOpenDiagnostics,
       required this.onOpenConfiguration,
       required this.connectionControlsBuilder,
+      this.onOpenDnsDiagnostics,
       this.authority,
       this.targetOperations,
       this.onOpenEnhancementGrant,
@@ -47,16 +49,19 @@ class TargetEvidencePage extends StatefulWidget {
       this.configurationRevision = '',
       this.initialSearch = '',
       this.initialFocusedTarget,
+      this.inlineDetails = false,
       this.preferRecentProblems = false,
       this.spatialByDefault = false,
       this.onSpatialChanged,
       this.browseStorage,
       this.nowUnixMs,
       this.tunnelStatus,
+      this.readDailyTunnelStatus,
       this.isCurrentOwner});
   final TargetEvidenceClientPort? client;
   final ProfileView? profile;
   final VoidCallback onOpenDiagnostics, onOpenConfiguration;
+  final VoidCallback? onOpenDnsDiagnostics;
   final ConnectionControlsBuilder connectionControlsBuilder;
   final Listenable? authority;
   final TargetOperationCoordinator? targetOperations;
@@ -70,6 +75,7 @@ class TargetEvidencePage extends StatefulWidget {
   final String configurationRevision;
   final String initialSearch;
   final TargetIdentityView? initialFocusedTarget;
+  final bool inlineDetails;
   final bool preferRecentProblems;
   final bool spatialByDefault;
   final ValueChanged<bool>? onSpatialChanged;
@@ -80,6 +86,7 @@ class TargetEvidencePage extends StatefulWidget {
 
   /// Null while the Host tunnel authority is unavailable or being refreshed.
   final TunnelStatusView? tunnelStatus;
+  final TunnelStatusView? Function()? readDailyTunnelStatus;
   final bool Function(
           String profileId, String contentSha256, String configurationRevision)?
       isCurrentOwner;
@@ -171,6 +178,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   bool _filtersExpanded = false;
   bool _preferRecentProblems = false;
   bool _spatial = false;
+  TargetIdentityView? _selectedTarget;
   final _searchInput = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'Access record search');
   int _generation = 0;
@@ -224,6 +232,10 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
 
   @override
   void didUpdateWidget(TargetEvidencePage oldWidget) {
+    if (widget.initialFocusedTarget != oldWidget.initialFocusedTarget ||
+        widget.profile?.id != oldWidget.profile?.id) {
+      _selectedTarget = widget.initialFocusedTarget;
+    }
     super.didUpdateWidget(oldWidget);
     if (oldWidget.browseStorage != widget.browseStorage ||
         oldWidget.client != widget.client ||
@@ -510,54 +522,79 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     if (current()) setState(() => _loadingMore = false);
   }
 
-  Future<void> _open(
-      TargetIdentityView target, List<TargetIdentityView> nearby) async {
+  Widget _detail(
+    TargetIdentityView target, {
+    required VoidCallback onDiagnostics,
+    bool embedded = false,
+  }) {
     final client = widget.client;
     final profile = widget.profile;
-    if (client == null || profile == null) return;
+    if (client == null || profile == null) return const SizedBox.shrink();
     final revision = widget.configurationRevision;
+    return TargetDetailsPage(
+      key: ValueKey((target, profile.id, profile.contentSha256, revision)),
+      client: client,
+      profile: profile,
+      target: target,
+      embedded: embedded,
+      reviewedConfigurationRevision: revision,
+      connectionControlsBuilder: widget.connectionControlsBuilder,
+      authority: widget.authority,
+      targetOperations: widget.targetOperations,
+      onOpenEnhancementGrant: widget.onOpenEnhancementGrant,
+      dailyRoutingClient: widget.dailyRoutingClient,
+      onOpenDailyRule: widget.onOpenDailyRule,
+      readDailyTunnelStatus: widget.readDailyTunnelStatus,
+      verificationClient: widget.verificationClient,
+      temporaryClient: widget.temporaryClient,
+      loadTemporaryAuthoritySource: widget.loadTemporaryAuthoritySource,
+      isCurrentOwner: () =>
+          widget.isCurrentOwner
+              ?.call(profile.id, profile.contentSha256, revision) ??
+          (widget.profile?.id == profile.id &&
+              widget.profile?.contentSha256 == profile.contentSha256 &&
+              widget.configurationRevision == revision),
+      onChanged: (version) {
+        if (mounted && widget.profile?.id == profile.id) {
+          _minimumVersion = version;
+          _load();
+        }
+      },
+      onOpenDiagnostics: onDiagnostics,
+    );
+  }
+
+  Future<void> _open(
+    TargetIdentityView target,
+    List<TargetIdentityView> nearby, {
+    bool embedded = false,
+  }) async {
+    if (widget.client == null || widget.profile == null) return;
     FocusScope.of(context).unfocus();
+    if (embedded) {
+      if (widget.targetOperations?.busy == true ||
+          widget.targetOperations?.pending != null) {
+        return;
+      }
+      setState(() => _selectedTarget = target);
+      return;
+    }
     await Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (detailContext) => _AdaptiveVisitDetail(
-            initial: target,
-            nearby: nearby,
-            canSelect: () =>
-                widget.targetOperations?.busy != true &&
-                widget.targetOperations?.pending == null,
-            builder: (target) => TargetDetailsPage(
-                  key: ValueKey(target),
-                  client: client,
-                  profile: profile,
-                  target: target,
-                  reviewedConfigurationRevision: revision,
-                  connectionControlsBuilder: widget.connectionControlsBuilder,
-                  authority: widget.authority,
-                  targetOperations: widget.targetOperations,
-                  onOpenEnhancementGrant: widget.onOpenEnhancementGrant,
-                  dailyRoutingClient: widget.dailyRoutingClient,
-                  onOpenDailyRule: widget.onOpenDailyRule,
-                  verificationClient: widget.verificationClient,
-                  temporaryClient: widget.temporaryClient,
-                  loadTemporaryAuthoritySource:
-                      widget.loadTemporaryAuthoritySource,
-                  isCurrentOwner: () =>
-                      widget.isCurrentOwner
-                          ?.call(profile.id, profile.contentSha256, revision) ??
-                      (widget.profile?.id == profile.id &&
-                          widget.profile?.contentSha256 ==
-                              profile.contentSha256 &&
-                          widget.configurationRevision == revision),
-                  onChanged: (version) {
-                    if (mounted && widget.profile?.id == profile.id) {
-                      _minimumVersion = version;
-                      _load();
-                    }
-                  },
-                  onOpenDiagnostics: () {
-                    Navigator.of(detailContext).pop();
-                    widget.onOpenDiagnostics();
-                  },
-                ))));
+      builder: (detailContext) => _AdaptiveVisitDetail(
+        initial: target,
+        nearby: nearby,
+        canSelect: () =>
+            widget.targetOperations?.busy != true &&
+            widget.targetOperations?.pending == null,
+        builder: (target) => _detail(
+          target,
+          onDiagnostics: () {
+            Navigator.of(detailContext).pop();
+            widget.onOpenDiagnostics();
+          },
+        ),
+      ),
+    ));
   }
 
   Future<void> _verify() async {
@@ -739,403 +776,546 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           final canFilter = !initialEmpty &&
               (hasPage && canBrowse || hasFilters || _filtersExpanded);
           final nearby = filtered.map((row) => row.$1.identity).toList();
+          final split = widget.inlineDetails &&
+              !_spatial &&
+              MediaQuery.sizeOf(context).width >= 760 &&
+              MediaQuery.textScalerOf(context).scale(1) <= 1.25 &&
+              !FoldableWorkspace.hasCompanionOf(context);
+          final selection = _selectedTarget ??
+              widget.initialFocusedTarget ??
+              nearby.firstOrNull;
           final spatialAvailable = MediaQuery.sizeOf(context).width >= 340 &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
           final showSpatial = _spatial && spatialAvailable;
           final canOpenRecord = !_loading && widget.client != null;
-          final records = ListView(
+          final header = SliverList.list(children: [
+            LayoutBuilder(builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final showDnsLabel = scale <= 1.3 &&
+                  MediaQuery.sizeOf(context).width >=
+                      NetPilotLayout.navigationRailMinWidth &&
+                  constraints.maxWidth >= 320 * scale;
+              final heading = Text(text('访问记录', 'Access'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.headlineSmall);
+              final tools = Wrap(spacing: 0, runSpacing: 4, children: [
+                if (!initialEmpty &&
+                    canVerify &&
+                    !(canCheckSearch && (!hasPage || failure != null)))
+                  Tooltip(
+                      message: text('检查一个地址', 'Check an address'),
+                      child: TextButton.icon(
+                          key: const Key('target-open-verification'),
+                          onPressed: _verify,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.standard,
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            minimumSize: const Size(48, 36),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 4),
+                          ),
+                          icon: const Icon(Icons.fact_check_outlined, size: 16),
+                          label: Text(text('检查', 'Check')))),
+                if (!initialEmpty)
+                  Semantics(
+                      identifier: 'netpilot.activity.diagnostics',
+                      child: IconButton(
+                          key: const Key('target-open-diagnostics'),
+                          onPressed: widget.onOpenDiagnostics,
+                          icon: const Icon(Icons.monitor_heart_outlined,
+                              size: 20),
+                          tooltip: text('系统诊断', 'System diagnostics'))),
+                if (widget.onOpenDnsDiagnostics != null)
+                  Semantics(
+                    identifier: 'netpilot.activity.dns_diagnostics',
+                    child: Tooltip(
+                      message: text('域名解析诊断', 'DNS diagnostics'),
+                      child: showDnsLabel
+                          ? TextButton.icon(
+                              key: const Key('target-open-dns-diagnostics'),
+                              onPressed: widget.onOpenDnsDiagnostics,
+                              style: TextButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              icon: const Icon(Icons.dns_outlined, size: 18),
+                              label: const Text('DNS'),
+                            )
+                          : IconButton(
+                              key: const Key('target-open-dns-diagnostics'),
+                              onPressed: widget.onOpenDnsDiagnostics,
+                              icon: const Icon(Icons.dns_outlined, size: 20),
+                            ),
+                    ),
+                  ),
+                IconButton(
+                    key: const Key('target-list-refresh'),
+                    onPressed: canReload ? _load : null,
+                    icon: const Icon(Icons.refresh, size: 20),
+                    tooltip: text('重新读取', 'Reload records')),
+              ]);
+              final minimumRowWidth =
+                  widget.onOpenDnsDiagnostics == null ? 244 : 286;
+              if (scale > 1.3 || constraints.maxWidth < minimumRowWidth) {
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [heading, tools]);
+              }
+              return Row(children: [Expanded(child: heading), tools]);
+            }),
+            const SizedBox(height: 12),
+            if (widget.profile != null &&
+                (widget.client != null ||
+                    _scopedClient != null ||
+                    canVerify)) ...[
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                    child: TextField(
+                        controller: _searchInput,
+                        focusNode: _searchFocus,
+                        key: ValueKey('target-search-${widget.profile?.id}'),
+                        keyboardType: TextInputType.url,
+                        textInputAction: TextInputAction.search,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                            fillColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerLowest,
+                            enabledBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant,
+                              ),
+                              borderRadius:
+                                  BorderRadius.circular(NetPilotRadii.control),
+                            ),
+                            hintText:
+                                text('查找或粘贴地址', 'Search or paste an address'),
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _search.isEmpty
+                                ? null
+                                : IconButton(
+                                    key: const Key('target-clear-search'),
+                                    tooltip: text('清除搜索', 'Clear search'),
+                                    onPressed: _clearSearch,
+                                    icon: const Icon(Icons.close, size: 20))),
+                        onChanged: (value) =>
+                            _changeBrowseConditions(() => _search = value),
+                        onSubmitted: (_) => _changeAddressFilter(
+                            _parseAddressFilter(submitted: true),
+                            immediate: true))),
+                if (canFilter) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
+                    expanded: _filtersExpanded,
+                    child: IconButton.filledTonal(
+                      key: const Key('target-list-filters'),
+                      tooltip: _filtersExpanded
+                          ? text('收起筛选', 'Hide filters')
+                          : text('筛选记录', 'Filter records'),
+                      isSelected:
+                          _filtersExpanded || hasFilters || focusRecentProblems,
+                      onPressed: () {
+                        if (!_filtersExpanded) {
+                          _searchFocus.unfocus();
+                        }
+                        setState(() => _filtersExpanded = !_filtersExpanded);
+                        _rememberBrowseConditions();
+                      },
+                      icon: const Icon(Icons.tune),
+                      selectedIcon: const Icon(Icons.filter_alt_rounded),
+                    ),
+                  ),
+                ],
+              ]),
+              const SizedBox(height: 8),
+              if (canFilter)
+                TargetRecordFilters(
+                  expanded: _filtersExpanded,
+                  result: resultFilter,
+                  protocol: _protocol,
+                  attentionShortcutVisible: showAttention,
+                  onResultChanged: (value) =>
+                      _changeBrowseConditions(() => _resultFilter = value),
+                  onProtocolChanged: (value) => _changeBrowseConditions(() {
+                    _resultFilter = resultFilter;
+                    _protocol = value;
+                  }),
+                ),
+              if (canCheckSearch && (!hasPage || failure != null))
+                Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.tonalIcon(
+                        key: const Key('target-check-search'),
+                        onPressed: _verify,
+                        icon: const Icon(Icons.fact_check_outlined, size: 18),
+                        label: Text(text('检查这个地址', 'Check this address')))),
+            ],
+            if (initialEmpty)
+              _InitialTargetRecords(
+                  tunnelStatus: widget.tunnelStatus, actions: actions),
+            if (widget.profile == null)
+              ExperienceMessage(
+                  icon: Icons.folder_open_outlined,
+                  title: text('先选择配置', 'Choose a configuration'),
+                  body: text('目标记录属于具体配置。',
+                      'Target records belong to a specific configuration.'),
+                  action: TextButton(
+                      onPressed: widget.onOpenConfiguration,
+                      child: Text(text('查看配置', 'Open configurations'))))
+            else if (widget.client == null && _scopedClient == null)
+              ExperienceMessage(
+                  icon: Icons.info_outline,
+                  title: text('此运行环境未提供目标记录',
+                      'Target records are unavailable in this runtime'),
+                  body: text('可以继续查看系统诊断。',
+                      'Connection and system diagnostics remain available.')),
+            if (_loading)
+              Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(exactSearch
+                      ? text('正在查找这个地址的保留记录…',
+                          'Looking up retained records for this address…')
+                      : text('正在读取目标记录…', 'Loading target records…'))),
+            if (failure != null)
+              ExperienceMessage(
+                  key: const Key('target-list-error'),
+                  icon: Icons.error_outline,
+                  title: text('未能完整读取记录', 'Records could not be fully loaded'),
+                  body: switch (failure) {
+                    _TargetReadFailure.cursorUnavailable => text(
+                        '原快照无法继续读取。可以重新读取记录，当前筛选条件会保留。',
+                        'The original snapshot can no longer be used to load more. Reload records to continue with your filters.'),
+                    _TargetReadFailure.continuation => text(
+                        '已有内容仍来自原快照。可以重试读取更多目标。',
+                        'Loaded items still come from the original snapshot. Try loading more again.'),
+                    _ => _scopedClient == null
+                        ? text('这次读取失败；已显示的内容未更新。不要据此判断没有目标或所有目标正常。',
+                            'This read failed; any displayed records were not refreshed. This does not mean there are no targets or that all targets work.')
+                        : text('部分记录未能更新；已读取的内容仍可查看。请重新读取，不能据此判断所有访问正常。',
+                            'Some records could not be updated. Loaded content remains available. Reload; this does not confirm that all access works.'),
+                  },
+                  action: needsReload && !_hasMore
+                      ? TextButton(
+                          onPressed: canReload ? _load : null,
+                          child: Text(text('重新读取记录', 'Reload records')))
+                      : null),
+            if (showResults) ...[
+              if (!canBrowse && showScope) TargetScopeMessage(page: page),
+              if (canBrowse) ...[
+                ExperienceSection(
+                  radius: NetPilotRadii.control,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                          isNarrowed || focusRecentProblems
+                              ? text(
+                                  '已加载 ${targets.length} 个目标，匹配 ${filtered.length} 个',
+                                  'Showing ${filtered.length} of ${targets.length} loaded targets')
+                              : text(
+                                  _scopedClient == null
+                                      ? '已加载 ${targets.length} / ${page?.totalRetainedItems ?? 0} 个保留目标'
+                                      : '已加载 ${targets.length} 个目标${_allSourcesComplete ? '' : ' · 仍有记录未读取'}',
+                                  _scopedClient == null
+                                      ? '${targets.length} of ${page?.totalRetainedItems ?? 0} retained targets loaded'
+                                      : '${targets.length} ${_allSourcesComplete ? 'retained targets loaded' : 'targets loaded · more records remain'}'),
+                          key: const Key('target-list-count'),
+                          style: Theme.of(context).textTheme.bodySmall),
+                      if (spatialAvailable && filtered.isNotEmpty)
+                        _RecordViewSelector(
+                          key: const Key('target-toggle-spatial'),
+                          spatial: showSpatial,
+                          onChanged: _selectSpatialView,
+                        ),
+                      if (showAttention)
+                        FilterChip(
+                          key: const Key('target-attention-shortcut'),
+                          avatar: attentionSelected
+                              ? null
+                              : Icon(Icons.error_outline,
+                                  size: 16,
+                                  color: Theme.of(context).colorScheme.error),
+                          label: Text(text('需检查 · $attentionCount',
+                              'Needs attention · $attentionCount')),
+                          tooltip: attentionSelected
+                              ? text('取消结果筛选', 'Remove result filter')
+                              : text('只看已加载的需检查目标',
+                                  'Show loaded targets needing attention'),
+                          selected: attentionSelected,
+                          onSelected: (selected) => _changeBrowseConditions(() {
+                            _resultFilter = selected
+                                ? TargetResultCategory.needsAttention
+                                : null;
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+                if (_preferRecentProblems &&
+                    !focusRecentProblems &&
+                    !_loading &&
+                    failure == null &&
+                    canBrowse)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: ExperienceInfoStrip(
+                      child: Text(
+                        page?.currentNetworkVerified == true
+                            ? text('已加载记录中暂无当前网络的近期失败。',
+                                'No recent failures for the current network in the loaded records.')
+                            : text('当前网络的访问结果待核对。可以查找或检查一个地址。',
+                                'Access on the current network is unconfirmed. You can find or check an address.'),
+                        key: const Key('target-recent-problems-fallback'),
+                      ),
+                    ),
+                  ),
+                if (showScope) TargetScopeMessage(page: page, compact: true),
+                if (_scopedEntries.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: ExperienceInfoStrip(
+                      child: Text(
+                        text('这类线索不能确认实际访问是否成功；可明确检查或回原应用确认。',
+                            'These clues do not confirm whether access works. Run an explicit check or return to the original app to confirm.'),
+                        key: const Key('target-scoped-observations-note'),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+              ],
+              if (filtered.isEmpty && !_loading && failure == null)
+                ExperienceMessage(
+                    key: const Key('target-list-empty'),
+                    icon: Icons.search_off,
+                    title: exactSearch && _allSourcesComplete
+                        ? targets.isEmpty
+                            ? text('这个地址没有保留记录',
+                                'No retained records for this address')
+                            : text('当前筛选条件下没有匹配目标',
+                                'No targets match the current filters')
+                        : targets.isEmpty && !isNarrowed
+                            ? text('暂无保留的访问记录', 'No retained access records')
+                            : text('已加载记录中没有匹配目标',
+                                'No matching targets in loaded records'),
+                    action: isNarrowed
+                        ? Wrap(
+                            spacing: NetPilotSpacing.xs,
+                            runSpacing: NetPilotSpacing.xs,
+                            alignment: WrapAlignment.end,
+                            children: [
+                              if (hasFilters)
+                                TextButton(
+                                    key: const Key('target-reset-browse'),
+                                    onPressed: () =>
+                                        _changeBrowseConditions(() {
+                                          _searchInput.clear();
+                                          _search = '';
+                                          _protocol = '';
+                                          _resultFilter = null;
+                                        }),
+                                    child: Text(text('清除搜索和筛选',
+                                        'Clear search and filters'))),
+                              if (!hasFilters)
+                                TextButton(
+                                    key: const Key('target-reset-browse'),
+                                    onPressed: _clearSearch,
+                                    child: Text(text('清除搜索', 'Clear search'))),
+                              if (canCheckSearch)
+                                FilledButton.tonalIcon(
+                                    key: const Key('target-check-search'),
+                                    onPressed: _verify,
+                                    icon: const Icon(Icons.fact_check_outlined,
+                                        size: 18),
+                                    label: Text(
+                                        text('检查这个地址', 'Check this address'))),
+                            ],
+                          )
+                        : null,
+                    body: !_allSourcesComplete
+                        ? [
+                            if (searchedEndpoint != null) searchedEndpoint,
+                            exactSearch
+                                ? text('还有这个地址的记录尚未读取。',
+                                    'More records for this address have not been loaded.')
+                                : text('还有分页尚未读取。筛选只覆盖已加载记录。',
+                                    'More pages have not been loaded. Filters cover loaded records only.')
+                          ].join('\n')
+                        : isNarrowed
+                            ? searchedEndpoint
+                            : canVerify
+                                ? text('检查一个地址，或在实际访问后刷新。',
+                                    'Check an address or reload after browsing.')
+                                : text('实际访问后刷新，或打开系统诊断。',
+                                    'Reload after browsing or open System diagnostics.')),
+            ],
+          ]);
+          final footer = SliverList.list(children: [
+            if (showResults && _canContinue)
+              Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: OutlinedButton(
+                      key: const Key('target-load-more'),
+                      onPressed: _loading || _loadingMore ? null : _more,
+                      child: Text(_loading || _loadingMore
+                          ? text('正在读取…', 'Loading…')
+                          : exactSearch
+                              ? text('读取更多匹配记录', 'Load more matches')
+                              : text('读取更多目标', 'Load more targets')))),
+            if (needsReload && _hasMore)
+              Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: OutlinedButton(
+                      key: const Key('target-reload-from-pagination'),
+                      onPressed: canReload ? _load : null,
+                      child: Text(text('重新读取记录', 'Reload records')))),
+          ]);
+          Widget recordRows(bool twoColumnMatrix) {
+            Widget buildRow(int index) {
+              final (item, result) = filtered[index];
+              return _TargetResultRow(
+                  key: ValueKey(
+                      'target-${item.identity.kind}-${targetEndpoint(item.identity)}-${item.identity.protocol}-${item.identity.family}'),
+                  target: item,
+                  showProtocol:
+                      endpointCounts[targetEndpoint(item.identity)]! > 1,
+                  presentation: result,
+                  onTap: canOpenRecord
+                      ? () => _open(item.identity, nearby, embedded: split)
+                      : null,
+                  selected: split && item.identity == selection);
+            }
+
+            return ExperienceSliverSection(
+              sliver: SliverList.builder(
+                itemCount: twoColumnMatrix
+                    ? (filtered.length + 1) ~/ 2
+                    : filtered.length,
+                itemBuilder: (context, index) {
+                  final first = twoColumnMatrix ? index * 2 : index;
+                  return Material(
+                    type: MaterialType.transparency,
+                    child: Column(children: [
+                      if (index > 0)
+                        twoColumnMatrix
+                            ? const Divider(height: 1)
+                            : const Divider(
+                                height: 1, indent: 14, endIndent: 14),
+                      if (twoColumnMatrix)
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(child: buildRow(first)),
+                              const VerticalDivider(width: 1),
+                              Expanded(
+                                child: first + 1 < filtered.length
+                                    ? buildRow(first + 1)
+                                    : const SizedBox.shrink(),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        buildRow(first),
+                    ]),
+                  );
+                },
+              ),
+            );
+          }
+
+          final padding = split
+              ? const EdgeInsets.fromLTRB(12, 8, 6, 16)
+              : NetPilotLayout.pagePadding;
+          final records = LayoutBuilder(builder: (context, constraints) {
+            final twoColumns =
+                constraints.maxWidth - padding.horizontal >= 880 &&
+                    filtered.length >= 2 &&
+                    MediaQuery.textScalerOf(context).scale(1) <= 1.25;
+            return CustomScrollView(
               key: const Key('target-list-scroll'),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: NetPilotLayout.pagePadding,
-              children: [
-                LayoutBuilder(builder: (context, constraints) {
-                  final heading = Text(text('访问记录', 'Access'),
-                      style: Theme.of(context).textTheme.headlineSmall);
-                  final tools = Wrap(spacing: 0, runSpacing: 4, children: [
-                    if (!initialEmpty &&
-                        canVerify &&
-                        !(canCheckSearch && (!hasPage || failure != null)))
-                      Tooltip(
-                          message: text('检查一个地址', 'Check an address'),
-                          child: TextButton.icon(
-                              key: const Key('target-open-verification'),
-                              onPressed: _verify,
-                              icon: const Icon(Icons.fact_check_outlined,
-                                  size: 18),
-                              label: Text(text('检查', 'Check')))),
-                    if (!initialEmpty)
-                      Semantics(
-                          identifier: 'netpilot.activity.diagnostics',
-                          child: IconButton(
-                              key: const Key('target-open-diagnostics'),
-                              onPressed: widget.onOpenDiagnostics,
-                              icon: const Icon(Icons.monitor_heart_outlined,
-                                  size: 22),
-                              tooltip: text('系统诊断', 'System diagnostics'))),
-                    IconButton(
-                        key: const Key('target-list-refresh'),
-                        onPressed: canReload ? _load : null,
-                        icon: const Icon(Icons.refresh, size: 22),
-                        tooltip: text('重新读取', 'Reload records')),
-                  ]);
-                  if (MediaQuery.textScalerOf(context).scale(1) > 1.3 ||
-                      constraints.maxWidth < 280) {
-                    return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [heading, tools]);
-                  }
-                  return Row(children: [Expanded(child: heading), tools]);
-                }),
-                const SizedBox(height: 12),
-                if (widget.profile != null &&
-                    (widget.client != null ||
-                        _scopedClient != null ||
-                        canVerify)) ...[
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(
-                        child: TextField(
-                            controller: _searchInput,
-                            focusNode: _searchFocus,
-                            key:
-                                ValueKey('target-search-${widget.profile?.id}'),
-                            keyboardType: TextInputType.url,
-                            textInputAction: TextInputAction.search,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            decoration: InputDecoration(
-                                fillColor: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainer,
-                                enabledBorder: OutlineInputBorder(
-                                  borderSide: BorderSide.none,
-                                  borderRadius: BorderRadius.circular(
-                                      NetPilotRadii.control),
-                                ),
-                                hintText: text(
-                                    '查找或粘贴地址', 'Search or paste an address'),
-                                prefixIcon: const Icon(Icons.search),
-                                suffixIcon: _search.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        key: const Key('target-clear-search'),
-                                        tooltip: text('清除搜索', 'Clear search'),
-                                        onPressed: _clearSearch,
-                                        icon:
-                                            const Icon(Icons.close, size: 20))),
-                            onChanged: (value) =>
-                                _changeBrowseConditions(() => _search = value),
-                            onSubmitted: (_) => _changeAddressFilter(
-                                _parseAddressFilter(submitted: true),
-                                immediate: true))),
-                    if (canFilter) ...[
-                      const SizedBox(width: 8),
-                      Semantics(
-                        expanded: _filtersExpanded,
-                        child: IconButton.filledTonal(
-                          key: const Key('target-list-filters'),
-                          tooltip: _filtersExpanded
-                              ? text('收起筛选', 'Hide filters')
-                              : text('筛选记录', 'Filter records'),
-                          isSelected: _filtersExpanded ||
-                              hasFilters ||
-                              focusRecentProblems,
-                          onPressed: () {
-                            if (!_filtersExpanded) {
-                              _searchFocus.unfocus();
-                            }
-                            setState(
-                                () => _filtersExpanded = !_filtersExpanded);
-                            _rememberBrowseConditions();
-                          },
-                          icon: const Icon(Icons.tune),
-                          selectedIcon: const Icon(Icons.filter_alt_rounded),
-                        ),
-                      ),
-                    ],
+              slivers: [
+                SliverPadding(
+                  padding: padding,
+                  sliver: SliverMainAxisGroup(slivers: [
+                    header,
+                    if (showResults && filtered.isNotEmpty)
+                      if (showSpatial)
+                        SliverToBoxAdapter(
+                          child: AccessPathMap(
+                            key: const Key('target-access-path-map'),
+                            initialTarget: widget.initialFocusedTarget,
+                            targets: [
+                              for (final (item, result) in filtered)
+                                (identity: item.identity, result: result),
+                            ],
+                            onOpen: canOpenRecord
+                                ? (identity) => _open(identity, nearby)
+                                : null,
+                            onAdjustRouting:
+                                canOpenRecord ? widget.onAdjustRouting : null,
+                          ),
+                        )
+                      else
+                        recordRows(twoColumns),
+                    footer,
                   ]),
-                  const SizedBox(height: 8),
-                  if (canFilter)
-                    TargetRecordFilters(
-                      expanded: _filtersExpanded,
-                      result: resultFilter,
-                      protocol: _protocol,
-                      attentionShortcutVisible: showAttention,
-                      onResultChanged: (value) =>
-                          _changeBrowseConditions(() => _resultFilter = value),
-                      onProtocolChanged: (value) => _changeBrowseConditions(() {
-                        _resultFilter = resultFilter;
-                        _protocol = value;
-                      }),
-                    ),
-                  if (canCheckSearch && (!hasPage || failure != null))
-                    Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: FilledButton.tonalIcon(
-                            key: const Key('target-check-search'),
-                            onPressed: _verify,
-                            icon:
-                                const Icon(Icons.fact_check_outlined, size: 18),
-                            label: Text(text('检查这个地址', 'Check this address')))),
-                ],
-                if (initialEmpty)
-                  _InitialTargetRecords(
-                      tunnelStatus: widget.tunnelStatus, actions: actions),
-                if (widget.profile == null)
-                  ExperienceMessage(
-                      icon: Icons.folder_open_outlined,
-                      title: text('先选择配置', 'Choose a configuration'),
-                      body: text('目标记录属于具体配置。',
-                          'Target records belong to a specific configuration.'),
-                      action: TextButton(
-                          onPressed: widget.onOpenConfiguration,
-                          child: Text(text('查看配置', 'Open configurations'))))
-                else if (widget.client == null && _scopedClient == null)
-                  ExperienceMessage(
-                      icon: Icons.info_outline,
-                      title: text('此运行环境未提供目标记录',
-                          'Target records are unavailable in this runtime'),
-                      body: text('可以继续查看系统诊断。',
-                          'Connection and system diagnostics remain available.')),
-                if (_loading)
-                  Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Text(exactSearch
-                          ? text('正在查找这个地址的保留记录…',
-                              'Looking up retained records for this address…')
-                          : text('正在读取目标记录…', 'Loading target records…'))),
-                if (failure != null)
-                  ExperienceMessage(
-                      key: const Key('target-list-error'),
-                      icon: Icons.error_outline,
-                      title:
-                          text('未能完整读取记录', 'Records could not be fully loaded'),
-                      body: switch (failure) {
-                        _TargetReadFailure.cursorUnavailable => text(
-                            '原快照无法继续读取。可以重新读取记录，当前筛选条件会保留。',
-                            'The original snapshot can no longer be used to load more. Reload records to continue with your filters.'),
-                        _TargetReadFailure.continuation => text(
-                            '已有内容仍来自原快照。可以重试读取更多目标。',
-                            'Loaded items still come from the original snapshot. Try loading more again.'),
-                        _ => _scopedClient == null
-                            ? text('这次读取失败；已显示的内容未更新。不要据此判断没有目标或所有目标正常。',
-                                'This read failed; any displayed records were not refreshed. This does not mean there are no targets or that all targets work.')
-                            : text('部分记录未能更新；已读取的内容仍可查看。请重新读取，不能据此判断所有访问正常。',
-                                'Some records could not be updated. Loaded content remains available. Reload; this does not confirm that all access works.'),
-                      },
-                      action: needsReload && !_hasMore
-                          ? TextButton(
-                              onPressed: canReload ? _load : null,
-                              child: Text(text('重新读取记录', 'Reload records')))
-                          : null),
-                if (showResults) ...[
-                  if (!canBrowse && showScope) TargetScopeMessage(page: page),
-                  if (canBrowse) ...[
-                    Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          Text(
-                              isNarrowed || focusRecentProblems
-                                  ? text(
-                                      '已加载 ${targets.length} 个目标，匹配 ${filtered.length} 个',
-                                      'Showing ${filtered.length} of ${targets.length} loaded targets')
-                                  : text(
-                                      _scopedClient == null
-                                          ? '已加载 ${targets.length} / ${page?.totalRetainedItems ?? 0} 个保留目标'
-                                          : '已加载 ${targets.length} 个目标${_allSourcesComplete ? '' : ' · 仍有记录未读取'}',
-                                      _scopedClient == null
-                                          ? '${targets.length} of ${page?.totalRetainedItems ?? 0} retained targets loaded'
-                                          : '${targets.length} ${_allSourcesComplete ? 'retained targets loaded' : 'targets loaded · more records remain'}'),
-                              key: const Key('target-list-count'),
-                              style: Theme.of(context).textTheme.bodySmall),
-                          if (spatialAvailable && filtered.isNotEmpty)
-                            _RecordViewSelector(
-                              key: const Key('target-toggle-spatial'),
-                              spatial: showSpatial,
-                              onChanged: _selectSpatialView,
-                            ),
-                          if (showAttention)
-                            FilterChip(
-                              key: const Key('target-attention-shortcut'),
-                              avatar: attentionSelected
-                                  ? null
-                                  : Icon(Icons.error_outline,
-                                      size: 16,
-                                      color:
-                                          Theme.of(context).colorScheme.error),
-                              label: Text(text('需检查 · $attentionCount',
-                                  'Needs attention · $attentionCount')),
-                              tooltip: attentionSelected
-                                  ? text('取消结果筛选', 'Remove result filter')
-                                  : text('只看已加载的需检查目标',
-                                      'Show loaded targets needing attention'),
-                              selected: attentionSelected,
-                              onSelected: (selected) =>
-                                  _changeBrowseConditions(() {
-                                _resultFilter = selected
-                                    ? TargetResultCategory.needsAttention
-                                    : null;
-                              }),
-                            ),
-                        ]),
-                    if (_preferRecentProblems &&
-                        !focusRecentProblems &&
-                        !_loading &&
-                        failure == null &&
-                        canBrowse)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                            page?.currentNetworkVerified == true
-                                ? text('已加载记录中暂无当前网络的近期失败。',
-                                    'No recent failures for the current network in the loaded records.')
-                                : text('当前网络的访问结果待核对。可以查找或检查一个地址。',
-                                    'Access on the current network is unconfirmed. You can find or check an address.'),
-                            key: const Key('target-recent-problems-fallback'),
-                            style: Theme.of(context).textTheme.bodySmall),
-                      ),
-                    if (showScope)
-                      TargetScopeMessage(page: page, compact: true),
-                    if (_scopedEntries.isNotEmpty)
-                      Text(
-                          text('这类线索不能确认实际访问是否成功；可明确检查或回原应用确认。',
-                              'These clues do not confirm whether access works. Run an explicit check or return to the original app to confirm.'),
-                          key: const Key('target-scoped-observations-note'),
-                          style: Theme.of(context).textTheme.bodySmall),
-                    const SizedBox(height: 12),
-                  ],
-                  if (filtered.isEmpty && !_loading && failure == null)
-                    ExperienceMessage(
-                        key: const Key('target-list-empty'),
-                        icon: Icons.search_off,
-                        title: exactSearch && _allSourcesComplete
-                            ? targets.isEmpty
-                                ? text('这个地址没有保留记录',
-                                    'No retained records for this address')
-                                : text('当前筛选条件下没有匹配目标',
-                                    'No targets match the current filters')
-                            : targets.isEmpty && !isNarrowed
-                                ? text(
-                                    '暂无保留的访问记录', 'No retained access records')
-                                : text('已加载记录中没有匹配目标',
-                                    'No matching targets in loaded records'),
-                        action: isNarrowed
-                            ? Wrap(
-                                spacing: NetPilotSpacing.xs,
-                                runSpacing: NetPilotSpacing.xs,
-                                alignment: WrapAlignment.end,
-                                children: [
-                                  if (hasFilters)
-                                    TextButton(
-                                        key: const Key('target-reset-browse'),
-                                        onPressed: () =>
-                                            _changeBrowseConditions(() {
-                                              _searchInput.clear();
-                                              _search = '';
-                                              _protocol = '';
-                                              _resultFilter = null;
-                                            }),
-                                        child: Text(text('清除搜索和筛选',
-                                            'Clear search and filters'))),
-                                  if (!hasFilters)
-                                    TextButton(
-                                        key: const Key('target-reset-browse'),
-                                        onPressed: _clearSearch,
-                                        child:
-                                            Text(text('清除搜索', 'Clear search'))),
-                                  if (canCheckSearch)
-                                    FilledButton.tonalIcon(
-                                        key: const Key('target-check-search'),
-                                        onPressed: _verify,
-                                        icon: const Icon(
-                                            Icons.fact_check_outlined,
-                                            size: 18),
-                                        label: Text(text(
-                                            '检查这个地址', 'Check this address'))),
-                                ],
-                              )
-                            : null,
-                        body: !_allSourcesComplete
-                            ? [
-                                if (searchedEndpoint != null) searchedEndpoint,
-                                exactSearch
-                                    ? text('还有这个地址的记录尚未读取。',
-                                        'More records for this address have not been loaded.')
-                                    : text('还有分页尚未读取。筛选只覆盖已加载记录。',
-                                        'More pages have not been loaded. Filters cover loaded records only.')
-                              ].join('\n')
-                            : isNarrowed
-                                ? searchedEndpoint
-                                : canVerify
-                                    ? text('检查一个地址，或在实际访问后刷新。',
-                                        'Check an address or reload after browsing.')
-                                    : text('实际访问后刷新，或打开系统诊断。',
-                                        'Reload after browsing or open System diagnostics.')),
-                  if (filtered.isNotEmpty)
-                    ExperienceViewTransition(
-                        position: showSpatial ? 1 : 0,
-                        axis: Axis.vertical,
-                        child: showSpatial
-                            ? AccessPathMap(
-                                key: const Key('target-access-path-map'),
-                                initialTarget: widget.initialFocusedTarget,
-                                targets: [
-                                  for (final (item, result) in filtered)
-                                    (identity: item.identity, result: result),
-                                ],
-                                onOpen: canOpenRecord
-                                    ? (identity) => _open(identity, nearby)
-                                    : null,
-                                onAdjustRouting: canOpenRecord
-                                    ? widget.onAdjustRouting
-                                    : null,
-                              )
-                            : Material(
-                                type: MaterialType.transparency,
-                                child: Column(children: [
-                                  for (final (index, (item, result))
-                                      in filtered.indexed) ...[
-                                    if (index > 0) const Divider(height: 1),
-                                    _TargetResultRow(
-                                        key: ValueKey(
-                                            'target-${item.identity.kind}-${targetEndpoint(item.identity)}-${item.identity.protocol}-${item.identity.family}'),
-                                        target: item,
-                                        showProtocol: endpointCounts[
-                                                targetEndpoint(
-                                                    item.identity)]! >
-                                            1,
-                                        presentation: result,
-                                        onTap: canOpenRecord
-                                            ? () => _open(item.identity, nearby)
-                                            : null),
-                                  ],
-                                ]))),
-                  if (_canContinue)
-                    Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: OutlinedButton(
-                            key: const Key('target-load-more'),
-                            onPressed: _loading || _loadingMore ? null : _more,
-                            child: Text(_loading || _loadingMore
-                                ? text('正在读取…', 'Loading…')
-                                : exactSearch
-                                    ? text('读取更多匹配记录', 'Load more matches')
-                                    : text('读取更多目标', 'Load more targets')))),
-                ],
-                if (needsReload && _hasMore)
-                  Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: OutlinedButton(
-                          key: const Key('target-reload-from-pagination'),
-                          onPressed: canReload ? _load : null,
-                          child: Text(text('重新读取记录', 'Reload records')))),
-              ]);
+                )
+              ],
+            );
+          });
           return Semantics(
               identifier: 'netpilot.activity.records',
               container: true,
               explicitChildNodes: true,
-              child: records);
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 4, child: records),
+                  if (split) ...[
+                    const SizedBox(width: 4),
+                    Expanded(
+                      flex: 8,
+                      child: AnimatedSwitcher(
+                        duration: ExperienceMotion.transition(context),
+                        switchInCurve: ExperienceMotion.curve,
+                        switchOutCurve: ExperienceMotion.curve,
+                        transitionBuilder: (child, animation) => FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.015),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        ),
+                        child: selection == null
+                            ? Center(
+                                key: const ValueKey('target-none'),
+                                child:
+                                    Text(text('选择目标查看记录', 'Select a target')))
+                            : KeyedSubtree(
+                                key: ValueKey(selection),
+                                child: _detail(selection,
+                                    embedded: true,
+                                    onDiagnostics: widget.onOpenDiagnostics),
+                              ),
+                      ),
+                    ),
+                  ],
+                ],
+              ));
         });
   }
 }
@@ -1150,36 +1330,144 @@ class _RecordViewSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final duration = ExperienceMotion.transition(context);
     final showIcons = MediaQuery.sizeOf(context).width >=
         NetPilotLayout.navigationRailMinWidth;
-    return SegmentedButton<bool>(
-      showSelectedIcon: false,
-      selected: {spatial},
-      onSelectionChanged: (selection) => onChanged(selection.single),
-      style: SegmentedButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        iconSize: 16,
-        textStyle: theme.textTheme.labelMedium,
-        shape: const StadiumBorder(),
-        side: BorderSide.none,
-        backgroundColor: colors.secondaryContainer,
-        selectedBackgroundColor: NetPilotTheme.brandDeep,
-        selectedForegroundColor: colors.onPrimary,
+    Widget option({
+      required bool value,
+      required IconData icon,
+      required String label,
+    }) {
+      final selected = spatial == value;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () {
+                if (!selected) onChanged(value);
+              },
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                    horizontal: showIcons ? 8 : 10, vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showIcons) ...[
+                      Icon(icon,
+                          size: 14,
+                          color: selected
+                              ? NetPilotTheme.brand
+                              : const Color(0xff475569)),
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(
+                      child: AnimatedDefaultTextStyle(
+                        duration: duration,
+                        curve: ExperienceMotion.curve,
+                        style:
+                            (theme.textTheme.labelMedium ?? const TextStyle())
+                                .copyWith(
+                          fontSize: 11.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w600,
+                          color: selected
+                              ? NetPilotTheme.brand
+                              : const Color(0xff475569),
+                        ),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final thumb = FractionallySizedBox(
+      widthFactor: 0.5,
+      heightFactor: 1.0,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(6),
+          boxShadow: [
+            BoxShadow(
+              color: NetPilotTheme.ink.withValues(alpha: .08),
+              blurRadius: 5,
+              offset: const Offset(0, 1),
+            ),
+          ],
+        ),
+        child: const SizedBox.expand(),
       ),
-      segments: [
-        ButtonSegment(
-          value: false,
-          icon: showIcons ? const Icon(Icons.view_list_outlined) : null,
-          label: Text(targetText(context, '列表', 'List')),
+    );
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Center(
+        widthFactor: 1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xffe9eef6),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: IntrinsicWidth(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: duration == Duration.zero
+                          ? Align(
+                              alignment: spatial
+                                  ? AlignmentDirectional.centerEnd
+                                  : AlignmentDirectional.centerStart,
+                              child: thumb,
+                            )
+                          : AnimatedAlign(
+                              duration: duration,
+                              curve: ExperienceMotion.curve,
+                              alignment: spatial
+                                  ? AlignmentDirectional.centerEnd
+                                  : AlignmentDirectional.centerStart,
+                              child: thumb,
+                            ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      option(
+                        value: false,
+                        icon: Icons.view_list_rounded,
+                        label: targetText(context, '列表', 'List'),
+                      ),
+                      option(
+                        value: true,
+                        icon: Icons.route_outlined,
+                        label: targetText(context, '线路图', 'Path map'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-        ButtonSegment(
-          value: true,
-          icon: showIcons ? const Icon(Icons.route_outlined) : null,
-          label: Text(targetText(context, '线路图', 'Path map')),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1233,14 +1521,17 @@ class _TargetResultRow extends StatelessWidget {
       required this.target,
       required this.showProtocol,
       required this.presentation,
-      required this.onTap});
+      required this.onTap,
+      this.selected = false});
   final ActivityObservationTarget target;
   final bool showProtocol;
   final TargetRecentPresentation presentation;
   final VoidCallback? onTap;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final color = targetRecentColor(context, presentation.category);
     final hasOrdinaryObservations =
         target.ordinaryItems.any((item) => item.observationOnly);
@@ -1249,47 +1540,82 @@ class _TargetResultRow extends StatelessWidget {
     final observationOnly =
         hasOrdinaryObservations && !hasOtherOrdinaryEvidence;
     final uncertain = target.scopedOnly || observationOnly;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+    final highlightPill =
+        !uncertain && presentation.category != TargetResultCategory.unconfirmed;
+    final statusRow = Row(
+      mainAxisSize: highlightPill ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        Icon(uncertain ? Icons.info_outline_rounded : presentation.icon,
+            color: uncertain ? colors.onSurfaceVariant : color, size: 14),
+        const SizedBox(width: 5),
+        Flexible(
+            child: Text(
+                target.scopedOnly
+                    ? targetText(
+                        context, '访问结果待确认', 'Access outcome unconfirmed')
+                    : observationOnly
+                        ? targetText(context, '仅观察 · 原配置行为',
+                            'Observation only · original configuration behavior')
+                        : presentation.label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: uncertain ? colors.onSurfaceVariant : color,
+                    fontWeight:
+                        highlightPill ? FontWeight.w600 : FontWeight.w500))),
+      ],
+    );
+    final tile = ListTile(
+      selected: selected,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       title: TargetAddress(
           target: target.identity,
           showProtocol: showProtocol,
-          style: Theme.of(context).textTheme.titleMedium),
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontFamily: 'monospace',
+                fontSize: 12.8,
+                fontWeight: FontWeight.w700,
+              )),
       subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.only(top: 3),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(uncertain ? Icons.info_outline : presentation.icon,
-                  color: uncertain
-                      ? Theme.of(context).colorScheme.onSurfaceVariant
-                      : color,
-                  size: 14),
-              const SizedBox(width: 5),
-              Flexible(
-                  child: Text(
-                      target.scopedOnly
-                          ? targetText(
-                              context, '访问结果待确认', 'Access outcome unconfirmed')
-                          : observationOnly
-                              ? targetText(context, '仅观察 · 原配置行为',
-                                  'Observation only · original configuration behavior')
-                              : presentation.label,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: uncertain
-                              ? Theme.of(context).colorScheme.onSurfaceVariant
-                              : color,
-                          fontWeight: FontWeight.w500))),
-            ]),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                highlightPill
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: .10),
+                          borderRadius: BorderRadius.circular(5),
+                          border:
+                              Border.all(color: color.withValues(alpha: .22)),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          child: statusRow,
+                        ),
+                      )
+                    : statusRow,
+                if (presentation.path != null)
+                  Text(
+                    '${targetText(context, '观察路径', 'Observed path')}: ${presentation.path}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+              ],
+            ),
             if (hasOrdinaryObservations && hasOtherOrdinaryEvidence) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                   targetText(context, '仅观察 · 原配置行为',
                       'Observation only · original configuration behavior'),
                   style: Theme.of(context).textTheme.bodySmall),
             ],
             if (target.hasScoped) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                   targetText(
                       context,
@@ -1299,16 +1625,34 @@ class _TargetResultRow extends StatelessWidget {
                           : 'Automatic routing clues'),
                   style: Theme.of(context).textTheme.bodySmall),
             ],
-            if (presentation.path != null) ...[
-              const SizedBox(height: 3),
-              Text(
-                  '${targetText(context, '观察路径', 'Observed path')}: ${presentation.path}',
-                  style: Theme.of(context).textTheme.bodySmall),
-            ],
           ])),
-      trailing:
-          onTap == null ? null : const Icon(Icons.chevron_right, size: 20),
+      trailing: onTap == null
+          ? null
+          : Icon(Icons.chevron_right_rounded,
+              size: 18, color: colors.onSurfaceVariant),
       onTap: onTap,
+    );
+    if (!selected) return tile;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Material(
+        color: const Color(0xffeff4ff),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: const BorderSide(color: Color(0xff93b4f8)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(children: [
+          tile,
+          const PositionedDirectional(
+            start: 0,
+            top: 7,
+            bottom: 7,
+            width: 3,
+            child: ColoredBox(color: NetPilotTheme.brand),
+          ),
+        ]),
+      ),
     );
   }
 }
@@ -1331,43 +1675,102 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
   late TargetIdentityView selected = widget.initial;
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final theme = Theme.of(context);
+        final colors = theme.colorScheme;
         final wide = box.maxWidth >= 760 &&
             box.maxHeight >= 340 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
         return Material(
+            color: colors.surface,
             child: Row(children: [
-          if (wide)
-            SizedBox(
-                key: const Key('visit-companion-list'),
-                width: (box.maxWidth * .32).clamp(224, 340).toDouble(),
-                child: SafeArea(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                              targetText(context, '最近访问', 'Recent visits'),
-                              style: Theme.of(context).textTheme.titleLarge)),
-                      Expanded(
-                          child: ListView(children: [
-                        for (final t in widget.nearby)
-                          ListTile(
-                              selected: t == selected,
-                              title: Text(t.value),
-                              subtitle:
-                                  Text('${targetProtocol(t)} · ${t.port}'),
-                              onTap: () {
-                                if (widget.canSelect() && t != selected) {
-                                  setState(() => selected = t);
-                                }
-                              })
-                      ]))
-                    ]))),
-          if (wide) const VerticalDivider(width: 1),
-          Expanded(
-              key: const ValueKey('visit-detail-pane'),
-              child: widget.builder(selected))
-        ]));
+              if (wide)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLowest,
+                  ),
+                  child: SizedBox(
+                      key: const Key('visit-companion-list'),
+                      width: (box.maxWidth * .33).clamp(236, 360).toDouble(),
+                      child: SafeArea(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                            Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                          targetText(
+                                              context, '最近访问', 'Recent visits'),
+                                          style: theme.textTheme.titleMedium),
+                                    ),
+                                    ExperienceStatusPill(
+                                      label: '${widget.nearby.length}',
+                                      tone: ExperienceTone.neutral,
+                                    ),
+                                  ],
+                                )),
+                            Divider(height: 1, color: colors.outlineVariant),
+                            Expanded(
+                                child: ListView.separated(
+                                    padding: const EdgeInsets.all(8),
+                                    itemCount: widget.nearby.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 4),
+                                    itemBuilder: (context, index) {
+                                      final t = widget.nearby[index];
+                                      final active = t == selected;
+                                      return Material(
+                                        color: active
+                                            ? colors.primaryContainer
+                                            : Colors.transparent,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                              NetPilotRadii.control),
+                                          side: active
+                                              ? BorderSide(
+                                                  color: colors.primary
+                                                      .withValues(alpha: .30))
+                                              : BorderSide.none,
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: ListTile(
+                                            selected: active,
+                                            dense: true,
+                                            title: Text(
+                                              t.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                color: active
+                                                    ? colors.onPrimaryContainer
+                                                    : colors.onSurface,
+                                              ),
+                                            ),
+                                            subtitle: Text(
+                                              '${targetProtocol(t)} · ${t.port}',
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                            ),
+                                            onTap: () {
+                                              if (widget.canSelect() &&
+                                                  t != selected) {
+                                                setState(() => selected = t);
+                                              }
+                                            }),
+                                      );
+                                    }))
+                          ]))),
+                ),
+              if (wide) VerticalDivider(width: 1, color: colors.outlineVariant),
+              Expanded(
+                  key: const ValueKey('visit-detail-pane'),
+                  child: widget.builder(selected))
+            ]));
       });
 }

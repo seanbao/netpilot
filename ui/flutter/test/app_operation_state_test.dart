@@ -171,6 +171,43 @@ void main() {
     }
   });
 
+  test('YAML file import localizes typed picker and read failures', () {
+    const cases = {
+      'ACTIVITY_NOT_RESUMED': UiMessageKind.profileFilePickerUnavailable,
+      'ACTIVITY_LAUNCH_FAILED': UiMessageKind.profileFilePickerUnavailable,
+      'PROFILE_FILE_PICKER_UNAVAILABLE':
+          UiMessageKind.profileFilePickerUnavailable,
+      'PROFILE_FILE_SOURCE_INVALID': UiMessageKind.profileFileSourceInvalid,
+      'PROFILE_FILE_PERMISSION_DENIED':
+          UiMessageKind.profileFilePermissionDenied,
+      'PROFILE_FILE_READ_FAILED': UiMessageKind.profileFileReadFailed,
+      'PROFILE_FILE_READER_UNAVAILABLE': UiMessageKind.profileFileReadFailed,
+      'PROFILE_FILE_READ_TIMEOUT': UiMessageKind.profileFileReadTimedOut,
+    };
+    const privateDetail = 'content://private-provider/secret-token';
+    for (final entry in cases.entries) {
+      final error = NetPilotControlV1Exception(
+        privateDetail,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+        activityRequestBrokerCode: entry.key,
+      );
+      final message = const UiOperationState.idle()
+          .begin(busyPhase: profileFilePickerBusyPhase)
+          .showBridgeError(error)
+          .complete()
+          .error!;
+      expect(message.kind, entry.value);
+      expect(message.detail, isEmpty);
+      for (final language in AppLanguage.values) {
+        final strings = AppStrings(language);
+        expect(message.text(strings),
+            isNot(strings.operationFailedWithDiagnostics));
+        expect(message.text(strings), isNot(contains(privateDetail)));
+      }
+      expect(UiMessage.bridgeError(error).kind, UiMessageKind.bridgeError);
+    }
+  });
+
   test('begin clears stale messages and records the busy phase', () {
     final state = const UiOperationState.idle()
         .showNotice(UiMessage.text('done'))

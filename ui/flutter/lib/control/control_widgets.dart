@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/experience_components.dart';
 import '../diagnostics/connection_readiness.dart';
 
 const connectionPickProfileFileSemanticsIdentifier =
@@ -34,51 +35,106 @@ class ReadinessCard extends StatelessWidget {
       notificationPermission: notificationPermission,
       busy: false,
     );
-    return Card(
-      margin: EdgeInsets.zero,
+    final rows = [
+      ReadinessRow(
+        ok: readiness.hasProfile,
+        title: readiness.hasProfile ? t.profileReady : t.profileMissing,
+        value:
+            readiness.hasProfile ? readiness.profileSourceName : t.needsAction,
+      ),
+      ReadinessRow(
+        ok: readiness.hasPaths,
+        title: readiness.hasPaths ? t.pathsReady : t.pathsMissing,
+        value: readiness.hasPaths ? '${readiness.pathCount}' : t.needsAction,
+      ),
+      ReadinessRow(
+        ok: readiness.notification.ok,
+        title: _notificationReadinessTitle(t, readiness.notification),
+        value: _notificationReadinessValue(t, readiness.notification),
+      ),
+      ReadinessRow(
+        ok: readiness.vpn.ok,
+        title: _vpnReadinessTitle(t, readiness.vpn),
+        value: _vpnReadinessValue(t, readiness),
+      ),
+    ];
+    return ExperienceSection(
       child: Padding(
-        padding: const EdgeInsets.all(NetPilotSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(t.readiness, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            ReadinessRow(
-              ok: readiness.hasProfile,
-              title: readiness.hasProfile ? t.profileReady : t.profileMissing,
-              value: readiness.hasProfile
-                  ? readiness.profileSourceName
-                  : t.needsAction,
-            ),
-            ReadinessRow(
-              ok: readiness.hasPaths,
-              title: readiness.hasPaths ? t.pathsReady : t.pathsMissing,
-              value:
-                  readiness.hasPaths ? '${readiness.pathCount}' : t.needsAction,
-            ),
-            ReadinessRow(
-              ok: readiness.notification.ok,
-              title: _notificationReadinessTitle(t, readiness.notification),
-              value: _notificationReadinessValue(t, readiness.notification),
-            ),
-            if (readiness.notification.needsSystemSettings) ...[
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: onOpenAppSettings,
-                  icon: const Icon(Icons.settings_outlined),
-                  label: Text(t.openSystemSettings),
+        padding: const EdgeInsets.all(NetPilotSpacing.sm),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final twoCol = constraints.maxWidth >= 480 &&
+              MediaQuery.textScalerOf(context).scale(1) <= 1.25;
+          Widget cell(Widget row) => Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(6)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: row,
+                  ),
                 ),
+              );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const ExperienceIconTile(
+                    Icons.verified_user_outlined,
+                    tone: ExperienceTone.action,
+                    size: 30,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      t.readiness,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 8),
+              if (twoCol) ...[
+                IntrinsicHeight(
+                  child: Row(
+                    children: [
+                      cell(rows[0]),
+                      const SizedBox(width: 6),
+                      cell(rows[1]),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                IntrinsicHeight(
+                  child: Row(
+                    children: [
+                      cell(rows[2]),
+                      const SizedBox(width: 6),
+                      cell(rows[3]),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                rows[0],
+                rows[1],
+                rows[2],
+                rows[3],
+              ],
+              if (readiness.notification.needsSystemSettings) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: onOpenAppSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 17),
+                    label: Text(t.openSystemSettings),
+                  ),
+                ),
+              ],
             ],
-            ReadinessRow(
-              ok: readiness.vpn.ok,
-              title: _vpnReadinessTitle(t, readiness.vpn),
-              value: _vpnReadinessValue(t, readiness),
-            ),
-          ],
-        ),
+          );
+        }),
       ),
     );
   }
@@ -100,13 +156,13 @@ class ReadinessRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         children: [
           Icon(
-            ok ? Icons.check_circle_outline : Icons.radio_button_unchecked,
+            ok ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
             size: 18,
-            color: ok ? colors.primary : colors.outline,
+            color: ok ? ExperienceColors.positive : colors.outline,
           ),
           const SizedBox(width: 8),
           Expanded(child: Text(title)),
@@ -116,7 +172,10 @@ class ReadinessRow extends StatelessWidget {
               value,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: ok ? colors.onSurfaceVariant : colors.primary,
+                    fontWeight: ok ? FontWeight.w500 : FontWeight.w600,
+                  ),
             ),
           ),
         ],
@@ -140,39 +199,52 @@ class SetupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    return Card(
-      margin: EdgeInsets.zero,
+    return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              t.noProfileTitle,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(t.noProfileBody),
-            const SizedBox(height: 12),
             Row(
               children: [
+                const ExperienceIconTile(
+                  Icons.folder_open_outlined,
+                  tone: ExperienceTone.action,
+                  size: 38,
+                ),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: Semantics(
-                    identifier: connectionPickProfileFileSemanticsIdentifier,
-                    child: FilledButton.icon(
-                      onPressed: busy ? null : onPickFile,
-                      icon: const Icon(Icons.input),
-                      label: Text(t.chooseProfileFile),
-                    ),
+                  child: Text(
+                    t.noProfileTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onOpenConfig,
-                    icon: const Icon(Icons.tune_outlined),
-                    label: Text(t.openConfig),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t.noProfileBody,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Semantics(
+                  identifier: connectionPickProfileFileSemanticsIdentifier,
+                  child: FilledButton.icon(
+                    onPressed: busy ? null : onPickFile,
+                    icon: const Icon(Icons.file_open_outlined, size: 18),
+                    label: Text(t.chooseProfileFile),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onOpenConfig,
+                  icon: const Icon(Icons.tune_outlined, size: 18),
+                  label: Text(t.openConfig),
                 ),
               ],
             ),

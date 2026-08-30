@@ -23,6 +23,10 @@ void main() {
   for (final language in AppLanguage.values) {
     for (final size in [
       const Size(360, 640),
+      const Size(393, 873),
+      const Size(844, 390),
+      const Size(1070, 760),
+      const Size(1280, 800),
       const Size(980, 700),
       const Size(640, 360)
     ]) {

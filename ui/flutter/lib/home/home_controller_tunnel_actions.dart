@@ -31,7 +31,14 @@ extension HomeTunnelActions on HomeController {
     );
     _pathProbeAction = PathProbeActionCoordinator(
       pathProbe: pathProbe,
-      runOperation: (action) => runOperation(action),
+      runOperation: (action) async {
+        _pathProbeInProgress = true;
+        try {
+          await runOperation(action);
+        } finally {
+          _commit(() => _pathProbeInProgress = false);
+        }
+      },
     );
     _startupSelfTestAction = StartupSelfTestActionCoordinator(
       pathProbe: pathProbe,
@@ -483,7 +490,7 @@ extension HomeTunnelActions on HomeController {
           }
           _tunnelAuthorityErrorDetail = '';
           _operation = operation;
-        });
+        }, presentation: _settledHomePresentation);
         _applyTunnelActionEffect(update);
       },
     );
@@ -495,6 +502,77 @@ extension HomeTunnelActions on HomeController {
     }
     unawaited(syncTunnelStatus());
     return false;
+  }
+
+  // A settled Home page uses authority, readiness and monitor health. Its
+  // traffic workspace owns live observations and byte totals. Full controller
+  // listeners still receive each Host read, including raw diagnostic counters.
+  Object? _settledHomePresentation() {
+    final status = _tunnelStatus;
+    final lifecycle = status.lifecycle;
+    final runtime = status.runtime;
+    if (_route != HomeRoute.home ||
+        !_statusRefresh.hasAuthority ||
+        lifecycle.state != TunnelLifecycleStateView.running ||
+        runtime.transition.phase != TunnelTransitionPhaseView.idle ||
+        status.preparingStart != null) {
+      return null;
+    }
+    final monitor = runtime.monitor;
+    final source = monitor?.routeAuthoritySource;
+    final plan = monitor?.adaptiveRoutePlan;
+    final scoped = monitor?.scopedEnhancement;
+    return (
+      lifecycle.session,
+      lifecycle.hostStateVersion,
+      lifecycle.profileId,
+      lifecycle.artifactApply,
+      lifecycle.failure,
+      runtime.hostRuntimeActive,
+      runtime.ingressActive,
+      runtime.controlEndpointActive,
+      runtime.nativeOwnerConfirmed,
+      runtime.controlEndpoint?.host,
+      runtime.controlEndpoint?.port,
+      runtime.activeSince,
+      (
+        monitor?.connectionState,
+        monitor?.lastError,
+        monitor?.reportFailures,
+        monitor?.pendingEventBatches,
+        monitor?.droppedEventBatches,
+        monitor?.adaptiveRoutePlanRefreshState,
+      ),
+      (source?.ownerEpoch, source?.artifactSha256, source?.profileId),
+      (
+        plan?.installed,
+        plan?.profileId,
+        plan?.profileContentSha256,
+        plan?.canonicalPolicySha256,
+        plan?.networkContextId,
+        plan?.generation,
+        plan?.validUntilUnixMs,
+        plan?.catalogIdentitySha256,
+      ),
+      (
+        scoped?.installed,
+        scoped?.current,
+        scoped?.scopeCount,
+        scoped?.ownerEpoch,
+        scoped?.artifactSha256,
+        scoped?.validUntilUnixMs,
+        scoped?.tcpOnly,
+      ),
+      _workspace,
+      _operation,
+      _runtimeApplyPresentation.state,
+      _startupSelfTestInProgress,
+      _startupSelfTestKey,
+      _startupSelfTestOwner,
+      _startupSelfTestOutcome,
+      _startupSelfTestError,
+      _startupSelfTestAttemptCount,
+    );
   }
 
   /// Refreshes OP218 independently from the lifecycle authority in OP214.

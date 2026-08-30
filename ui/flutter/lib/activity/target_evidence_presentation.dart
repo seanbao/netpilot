@@ -44,10 +44,28 @@ class TargetAddress extends StatelessWidget {
                       Text(target.value,
                           style:
                               style ?? Theme.of(context).textTheme.titleMedium),
-                      Text(
-                          targetText(context, '端口 ${target.port}',
-                              'Port ${target.port}'),
-                          softWrap: false),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          child: Text(
+                            targetText(context, '端口 ${target.port}',
+                                'Port ${target.port}'),
+                            softWrap: false,
+                            style:
+                                Theme.of(context).textTheme.labelSmall?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                          ),
+                        ),
+                      ),
                     ]),
                 if (showProtocol) ...[
                   const SizedBox(height: 4),
