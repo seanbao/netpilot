@@ -24,7 +24,9 @@ public  final class VerifyRuntimeTargetResponse extends
     results_ = emptyProtobufList();
     fixedDestinationIp_ = "";
     comparisonIdentitySha256_ = "";
+    verificationMode_ = "";
   }
+  private int bitField0_;
   public static final int TICKET_FIELD_NUMBER = 1;
   private app.netpilot.contract.v1.RuntimeTargetVerificationTicket ticket_;
   /**
@@ -1136,6 +1138,85 @@ public  final class VerifyRuntimeTargetResponse extends
    */
   private void clearRuleExplanation() {  ruleExplanation_ = null;
     
+  }
+
+  public static final int VERIFICATION_MODE_FIELD_NUMBER = 23;
+  private java.lang.String verificationMode_;
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return Whether the verificationMode field is set.
+   */
+  @java.lang.Override
+  public boolean hasVerificationMode() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return The verificationMode.
+   */
+  @java.lang.Override
+  public java.lang.String getVerificationMode() {
+    return verificationMode_;
+  }
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return The bytes for verificationMode.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getVerificationModeBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(verificationMode_);
+  }
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @param value The verificationMode to set.
+   */
+  private void setVerificationMode(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000001;
+    verificationMode_ = value;
+  }
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   */
+  private void clearVerificationMode() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    verificationMode_ = getDefaultInstance().getVerificationMode();
+  }
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @param value The bytes for verificationMode to set.
+   */
+  private void setVerificationModeBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    verificationMode_ = value.toStringUtf8();
+    bitField0_ |= 0x00000001;
   }
 
   public static app.netpilot.contract.v1.VerifyRuntimeTargetResponse parseFrom(
@@ -2406,6 +2487,87 @@ public  final class VerifyRuntimeTargetResponse extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @return Whether the verificationMode field is set.
+     */
+    @java.lang.Override
+    public boolean hasVerificationMode() {
+      return instance.hasVerificationMode();
+    }
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @return The verificationMode.
+     */
+    @java.lang.Override
+    public java.lang.String getVerificationMode() {
+      return instance.getVerificationMode();
+    }
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @return The bytes for verificationMode.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getVerificationModeBytes() {
+      return instance.getVerificationModeBytes();
+    }
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @param value The verificationMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setVerificationMode(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setVerificationMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearVerificationMode() {
+      copyOnWrite();
+      instance.clearVerificationMode();
+      return this;
+    }
+    /**
+     * <pre>
+     * Retained UDP mode; absent for TCP and unadmitted tickets.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 23;</code>
+     * @param value The bytes for verificationMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setVerificationModeBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setVerificationModeBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.VerifyRuntimeTargetResponse)
   }
   @java.lang.Override
@@ -2422,6 +2584,7 @@ public  final class VerifyRuntimeTargetResponse extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "ticket_",
             "profileId_",
             "target_",
@@ -2445,12 +2608,13 @@ public  final class VerifyRuntimeTargetResponse extends
             "fixedDestinationIp_",
             "comparisonIdentitySha256_",
             "ruleExplanation_",
+            "verificationMode_",
           };
           java.lang.String info =
-              "\u0000\u0016\u0000\u0000\u0001\u0016\u0016\u0000\u0001\u0000\u0001\t\u0002\u0208" +
+              "\u0000\u0017\u0000\u0001\u0001\u0017\u0017\u0000\u0001\u0000\u0001\t\u0002\u0208" +
               "\u0003\t\u0004\u0208\u0005\u0208\u0006\u0002\u0007\u0002\b\u0208\t\u0208\n\u0208" +
               "\u000b\u0208\f\u0208\r\u0208\u000e\u0003\u000f\u0003\u0010\u000b\u0011\u0007\u0012" +
-              "\u001b\u0013\t\u0014\u0208\u0015\u0208\u0016\t";
+              "\u001b\u0013\t\u0014\u0208\u0015\u0208\u0016\t\u0017\u1208\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

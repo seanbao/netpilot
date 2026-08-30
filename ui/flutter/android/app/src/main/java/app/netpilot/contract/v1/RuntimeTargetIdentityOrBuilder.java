@@ -38,11 +38,19 @@ public interface RuntimeTargetIdentityOrBuilder extends
   int getPort();
 
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @return The protocol.
    */
   java.lang.String getProtocol();
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @return The bytes for protocol.
    */

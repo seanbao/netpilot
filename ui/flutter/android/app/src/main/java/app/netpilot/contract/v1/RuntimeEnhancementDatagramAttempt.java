@@ -583,6 +583,58 @@ public  final class RuntimeEnhancementDatagramAttempt extends
     
   }
 
+  public static final int QUIC_INITIAL_FALLBACK_USED_FIELD_NUMBER = 15;
+  private boolean quicInitialFallbackUsed_;
+  /**
+   * <code>bool quic_initial_fallback_used = 15;</code>
+   * @return The quicInitialFallbackUsed.
+   */
+  @java.lang.Override
+  public boolean getQuicInitialFallbackUsed() {
+    return quicInitialFallbackUsed_;
+  }
+  /**
+   * <code>bool quic_initial_fallback_used = 15;</code>
+   * @param value The quicInitialFallbackUsed to set.
+   */
+  private void setQuicInitialFallbackUsed(boolean value) {
+    
+    quicInitialFallbackUsed_ = value;
+  }
+  /**
+   * <code>bool quic_initial_fallback_used = 15;</code>
+   */
+  private void clearQuicInitialFallbackUsed() {
+    
+    quicInitialFallbackUsed_ = false;
+  }
+
+  public static final int QUIC_INITIAL_ATTEMPT_COUNT_FIELD_NUMBER = 16;
+  private int quicInitialAttemptCount_;
+  /**
+   * <code>uint32 quic_initial_attempt_count = 16;</code>
+   * @return The quicInitialAttemptCount.
+   */
+  @java.lang.Override
+  public int getQuicInitialAttemptCount() {
+    return quicInitialAttemptCount_;
+  }
+  /**
+   * <code>uint32 quic_initial_attempt_count = 16;</code>
+   * @param value The quicInitialAttemptCount to set.
+   */
+  private void setQuicInitialAttemptCount(int value) {
+    
+    quicInitialAttemptCount_ = value;
+  }
+  /**
+   * <code>uint32 quic_initial_attempt_count = 16;</code>
+   */
+  private void clearQuicInitialAttemptCount() {
+    
+    quicInitialAttemptCount_ = 0;
+  }
+
   public static app.netpilot.contract.v1.RuntimeEnhancementDatagramAttempt parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1266,6 +1318,62 @@ public  final class RuntimeEnhancementDatagramAttempt extends
       return this;
     }
 
+    /**
+     * <code>bool quic_initial_fallback_used = 15;</code>
+     * @return The quicInitialFallbackUsed.
+     */
+    @java.lang.Override
+    public boolean getQuicInitialFallbackUsed() {
+      return instance.getQuicInitialFallbackUsed();
+    }
+    /**
+     * <code>bool quic_initial_fallback_used = 15;</code>
+     * @param value The quicInitialFallbackUsed to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuicInitialFallbackUsed(boolean value) {
+      copyOnWrite();
+      instance.setQuicInitialFallbackUsed(value);
+      return this;
+    }
+    /**
+     * <code>bool quic_initial_fallback_used = 15;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQuicInitialFallbackUsed() {
+      copyOnWrite();
+      instance.clearQuicInitialFallbackUsed();
+      return this;
+    }
+
+    /**
+     * <code>uint32 quic_initial_attempt_count = 16;</code>
+     * @return The quicInitialAttemptCount.
+     */
+    @java.lang.Override
+    public int getQuicInitialAttemptCount() {
+      return instance.getQuicInitialAttemptCount();
+    }
+    /**
+     * <code>uint32 quic_initial_attempt_count = 16;</code>
+     * @param value The quicInitialAttemptCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuicInitialAttemptCount(int value) {
+      copyOnWrite();
+      instance.setQuicInitialAttemptCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 quic_initial_attempt_count = 16;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQuicInitialAttemptCount() {
+      copyOnWrite();
+      instance.clearQuicInitialAttemptCount();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeEnhancementDatagramAttempt)
   }
   @java.lang.Override
@@ -1296,11 +1404,13 @@ public  final class RuntimeEnhancementDatagramAttempt extends
             "adapterChain_",
             "firstReplyElapsedMs_",
             "quicInitialState_",
+            "quicInitialFallbackUsed_",
+            "quicInitialAttemptCount_",
           };
           java.lang.String info =
-              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0010\u0000\u0000\u0001\u0010\u0010\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u000b\u0007\u0003\b\u0003\t\u0002\n\u0002" +
-              "\u000b\u0002\f\u021a\r\u000b\u000e\u0208";
+              "\u000b\u0002\f\u021a\r\u000b\u000e\u0208\u000f\u0007\u0010\u000b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

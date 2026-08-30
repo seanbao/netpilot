@@ -145,4 +145,16 @@ public interface RuntimeEnhancementDatagramAttemptOrBuilder extends
    */
   com.google.protobuf.ByteString
       getQuicInitialStateBytes();
+
+  /**
+   * <code>bool quic_initial_fallback_used = 15;</code>
+   * @return The quicInitialFallbackUsed.
+   */
+  boolean getQuicInitialFallbackUsed();
+
+  /**
+   * <code>uint32 quic_initial_attempt_count = 16;</code>
+   * @return The quicInitialAttemptCount.
+   */
+  int getQuicInitialAttemptCount();
 }

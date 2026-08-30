@@ -158,7 +158,12 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 			return ErrInvalidTargetEvidence
 		}
 	case TargetEvidenceFailure:
-		if event.ConfidenceBPS == 0 || !validTargetFailureCode(event.Key.Level, event.FailureCode) {
+		allowed := validTargetFailureCode(event.Key.Level, event.FailureCode)
+		if event.FailureCode == TargetFailureQUICInitialTimeout {
+			allowed = event.Key.Level == TargetEvidenceDial && event.Key.Target.Protocol == TargetUDP &&
+				event.TargetEpoch == 0 && event.Source == TargetEvidencePassive && event.LatencyMS == 0
+		}
+		if event.ConfidenceBPS == 0 || !allowed {
 			return ErrInvalidTargetEvidence
 		}
 	case TargetEvidenceUnknown, TargetEvidenceCancelled:

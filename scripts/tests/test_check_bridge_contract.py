@@ -12,6 +12,9 @@ from scripts.check_bridge_contract import (
     _validate_scoped_cache_pair,
     _validate_scoped_f8_source,
     _validate_scoped_f8_transfer,
+    _validate_live_selector_response,
+    _validate_target_verification_request,
+    _validate_target_verification_pair,
     canonical_source_sha256,
     expected_protoc_version,
     update_fixture_fingerprint,
@@ -29,6 +32,53 @@ from scripts.check_bridge_contract import (
 
 
 FINGERPRINT = "sha256:" + "a" * 64
+
+
+class WaveV3ContractTest(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2] / "contracts/netpilot/v1/testdata"
+
+    def test_stopped_selector_read_cannot_return_live_owner_or_members(self):
+        path = self.ROOT / "read_live_selector_groups/stopped.response.json"
+        snapshot = json.loads(path.read_text())["execute"]["readLiveSelectorGroups"]
+        _validate_live_selector_response(snapshot, path)
+        for field, value in (("ownerEpoch", "rm1:" + "a" * 32 + ":1"),
+                             ("proxyRevision", "17"), ("groups", [{}])):
+            with self.subTest(field=field), self.assertRaisesRegex(
+                BridgeContractVerificationError, "stopped response exposes runtime state"
+            ):
+                _validate_live_selector_response({**snapshot, field: value}, path)
+
+    def test_quic_verification_modes_require_udp_and_layer_specific_evidence(self):
+        path = self.ROOT / "verify_runtime_target/begin.request.json"
+        begin = json.loads(path.read_text())["execute"]["verifyRuntimeTarget"]["begin"]
+        udp = {**begin["target"], "protocol": "udp"}
+        quic = {**begin, "target": udp, "verificationMode": "quic_handshake"}
+        _validate_target_verification_request({"begin": begin}, path)
+        _validate_target_verification_request({"begin": quic}, path)
+        for wrong in ({**begin, "target": udp}, {**begin, "verificationMode": "quic_handshake"},
+                      {**quic, "verificationMode": "http3"}, {**quic, "verificationMode": ""}):
+            with self.assertRaises(BridgeContractVerificationError):
+                _validate_target_verification_request({"begin": wrong}, path)
+
+        contract = {"path": "/verify", "statusCode": 200, "bodySha256": "c" * 64, "bodyLimit": 8}
+        h3 = {"begin": {**quic, "verificationMode": "http3", "httpContract": contract}}
+        _validate_target_verification_request(h3, path)
+        proof = {
+            "path": "DIRECT", "actualAdapter": "DIRECT", "target": udp,
+            "contextValid": True,
+            "certificateSha256": "a" * 64, "negotiatedAlpn": "h3", "quicHandshakeMs": 6,
+            "layers": [{"name": "quic_handshake", "outcome": "verified"}, {"name": "http3", "outcome": "verified"}],
+            "httpStatus": 200, "httpContractId": "d" * 64, "bodyComplete": True, "bodySha256": "c" * 64, "bodyBytes": 8,
+        }
+        response = {"ticket": begin["ticket"], "profileId": begin["profileId"], "target": udp,
+                    "manualScope": "manual_target_no_app_identity", "disposition": "completed",
+                    "verificationMode": "http3", "results": [proof]}
+        _validate_target_verification_pair(h3, response, path)
+        for bad in ({**proof, "negotiatedAlpn": "h2"}, {**proof, "bodyComplete": False},
+                    {**proof, "layers": [{"name": "tls", "outcome": "verified"}]},
+                    {**proof, "layers": [{"name": "http3", "outcome": "verified"}]}):
+            with self.assertRaises(BridgeContractVerificationError):
+                _validate_target_verification_pair(h3, {**response, "results": [bad]}, path)
 
 
 class RoutePlanSchemaSyncTest(unittest.TestCase):

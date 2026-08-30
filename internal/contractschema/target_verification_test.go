@@ -27,3 +27,22 @@ func TestTargetVerificationContractPreservesTicketAndReadOnlyContext(t *testing.
 		}
 	}
 }
+
+func TestTargetVerificationQUICFieldsArePresenceAware(t *testing.T) {
+	_, files := loadSchema(t)
+	for _, field := range []struct {
+		message, name protoreflect.Name
+		tag           protoreflect.FieldNumber
+		kind          protoreflect.Kind
+	}{
+		{"RuntimeTargetVerificationBegin", "verification_mode", 12, protoreflect.StringKind},
+		{"RuntimeTargetVerificationResult", "negotiated_alpn", 16, protoreflect.StringKind},
+		{"RuntimeTargetVerificationResult", "quic_handshake_ms", 17, protoreflect.Uint32Kind},
+		{"VerifyRuntimeTargetResponse", "verification_mode", 23, protoreflect.StringKind},
+	} {
+		v := messageDescriptor(t, files, field.message).Fields().ByNumber(field.tag)
+		if v == nil || v.Name() != field.name || v.Kind() != field.kind || !v.HasOptionalKeyword() {
+			t.Errorf("%s.%s lost its additive field or explicit presence", field.message, field.name)
+		}
+	}
+}

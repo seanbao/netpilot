@@ -519,7 +519,7 @@ func sameEnhancementLearningCandidates(a, b []routing.ScopedNativeRankCandidate)
 // into existing Rank; connection lifetime is never connect latency or HTTP/TLS
 // success. Existing concrete dial failures still supply scoped cooldowns.
 func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {
-	// A newer UDP setup cooldown must survive a reply from a held socket.
+	// A newer UDP path cooldown must survive a reply from a held socket.
 	// UDP availability comes from the matched bidirectional rows below.
 	result := runtimeTargetRankHealthAtLevel(base, evidence, target, routing.TargetEvidenceDial, now)
 	for _, record := range evidence.Records {
@@ -730,7 +730,9 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			datagram, datagramValid = scopedDatagramExchange(w, facts)
 			udpSetupFailure = scopedDatagramSetupFailure(w, facts)
 		}
-		if !ok || protocol != routing.TargetTCP && protocol != routing.TargetUDP || protocol == routing.TargetUDP && !datagramValid && !udpSetupFailure || facts.Kind == "datagram_bidirectional" && protocol != routing.TargetUDP || facts.StartedAtUnixMS < lease.private.binding.IssuedAtUnixMS || facts.ObservedAtUnixMS < facts.StartedAtUnixMS || facts.ObservedAtUnixMS > now ||
+		if !ok || protocol != routing.TargetTCP && protocol != routing.TargetUDP || protocol == routing.TargetUDP && !datagramValid && !udpSetupFailure ||
+			protocol != routing.TargetUDP && (facts.Kind == "datagram_bidirectional" || facts.Kind == routing.TargetFailureQUICInitialTimeout) ||
+			facts.StartedAtUnixMS < lease.private.binding.IssuedAtUnixMS || facts.ObservedAtUnixMS < facts.StartedAtUnixMS || facts.ObservedAtUnixMS > now ||
 			facts.ObservedAtUnixMS >= lease.private.binding.ValidUntilUnixMS || facts.ObservedAtUnixMS <= next.discardThrough || facts.ElapsedMS < 0 || facts.ElapsedMS > 120000 {
 			result.Ignored++
 			continue
@@ -1438,6 +1440,12 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 		// Private matched-peer custody was verified by Ingest. UDP exchange
 		// proves only bidirectional availability, not TCP timing or QUIC/TLS.
 		level, outcome, confidence = routing.TargetEvidenceBidirectional, routing.TargetEvidenceSuccess, 8500
+		facts.ElapsedMS = 0
+	case routing.TargetFailureQUICInitialTimeout:
+		if facts.Query.Target.Identity.Protocol != routing.TargetUDP {
+			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
+		}
+		outcome, code, confidence = routing.TargetEvidenceFailure, routing.TargetFailureQUICInitialTimeout, 10000
 		facts.ElapsedMS = 0
 	default:
 		return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning

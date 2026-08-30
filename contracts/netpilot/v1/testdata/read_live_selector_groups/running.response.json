@@ -1,0 +1,37 @@
+{
+  "completedUnixMs": "1735689600200",
+  "execute": {
+    "readLiveSelectorGroups": {
+      "groups": [
+        {
+          "effectiveMembers": [
+            "DIRECT",
+            "Subscription"
+          ],
+          "groupName": "GLOBAL",
+          "implicitGlobal": true,
+          "now": "DIRECT"
+        },
+        {
+          "defaultSelected": "provider-one",
+          "effectiveMembers": [
+            "provider-one",
+            "provider-two"
+          ],
+          "groupName": "Subscription",
+          "memberLatencyMs": {
+            "provider-two": 31
+          },
+          "now": "provider-two",
+          "usesProvider": true
+        }
+      ],
+      "ownerEpoch": "rm1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "proxyRevision": "29",
+      "tunnelRunning": true
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-live-selectors-running",
+  "schemaFingerprint": "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+}

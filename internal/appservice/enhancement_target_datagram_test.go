@@ -25,6 +25,12 @@ type scopedDatagramSetupFailureTestWitness struct {
 	settled bool
 }
 
+type scopedQUICInitialTimeoutTestWitness struct{ *scopedDatagramTestWitness }
+
+func (w *scopedQUICInitialTimeoutTestWitness) TargetQUICInitialTimeout() (RuntimeEnhancementTargetDatagramExchange, bool) {
+	return w.TargetDatagramExchange()
+}
+
 func (*scopedDatagramSetupFailureTestWitness) TargetDatagramSetupFailed() bool { return true }
 func (w *scopedDatagramSetupFailureTestWitness) AcknowledgeCommittedTargetObservation() {
 	w.settled = true
@@ -68,6 +74,7 @@ func TestScopedDatagramFailedDurableWriteCannotAckAndOriginalRetrySettlesOnce(t 
 		t.Fatal(err)
 	}
 	f, w := scopedDatagramTestWithStore(t, false, store)
+	w.exchange.QUICInitialFallbackUsed, w.exchange.QUICInitialAttemptCount = true, 2
 	version := store.versionLocked()
 	before := cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
 	db := store.coreState.history.db
@@ -91,6 +98,56 @@ func TestScopedDatagramFailedDurableWriteCannotAckAndOriginalRetrySettlesOnce(t 
 	got, err = f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
 	if err != nil || got.Accepted != 0 || got.Ignored != 1 || store.versionLocked() != committed || w.ack == nil {
 		t.Fatal("duplicate original reply lost ACK or rewrote durable state", got, err)
+	}
+}
+
+func TestScopedDatagramQUICInitialTimeoutRequiresExactNativeProof(t *testing.T) {
+	f, w := scopedDatagramTest(t, false)
+	w.facts.Kind = routing.TargetFailureQUICInitialTimeout
+	w.facts.DownloadBytes, w.facts.ElapsedMS = 0, 0
+	w.facts.AdapterChain = []string{"original-udp"}
+	w.exchange.ReceivedBytes, w.exchange.FirstReplyElapsedMS, w.exchange.QUICInitialAttemptCount = 0, 0, 1
+	if got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w}); err != nil || got.Accepted != 0 || got.Ignored != 1 {
+		t.Fatal("a matched-exchange facet cannot attest a timeout", got, err)
+	}
+	timeout := &scopedQUICInitialTimeoutTestWitness{w}
+	version := f.svc.stateStore().versionLocked()
+	original := w.exchange
+	for _, corrupt := range []func(){
+		func() { w.facts.Kind = "association_closed" },
+		func() { w.exchange.QUICInitialState = "non_quic" },
+		func() { w.exchange.FirstReplyElapsedMS = 1 },
+		func() { w.exchange.QUICInitialAttemptCount = 0 },
+		func() { w.exchange.QUICInitialFallbackUsed = true },
+		func() { w.exchange.SentBytes = 0 },
+	} {
+		corrupt()
+		got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{timeout})
+		if err != nil || got.Accepted != 0 || got.Ignored != 1 || w.ack != nil || f.svc.stateStore().versionLocked() != version {
+			t.Fatal("an unverified failure gained scoped health", got, err)
+		}
+		w.exchange = original
+		w.facts.Kind = routing.TargetFailureQUICInitialTimeout
+	}
+	got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{timeout})
+	if err != nil || got.Accepted != 1 || w.ack == nil || *w.ack != original {
+		t.Fatal("the exact closed Initial receipt was not committed", got, err)
+	}
+	row := datagramReceiptRead(t, f)
+	if len(row.DatagramAttempts) != 1 || row.DatagramAttempts[0].Stage != routing.TargetFailureQUICInitialTimeout ||
+		row.DatagramAttempts[0].QUICInitialAttemptCount != 1 || len(row.Evidence.Records) != 1 {
+		t.Fatal("persisted Initial timeout diagnostics do not match the receipt", row)
+	}
+	record := row.Evidence.Records[0]
+	if record.Key.Level != routing.TargetEvidenceDial || record.Summary.ConsecutiveFailures != 1 ||
+		record.Summary.CooldownUntilUnixMS <= f.clock.Load() || record.Summary.LatencyP50MS != 0 {
+		t.Fatal("the verified timeout did not immediately open a zero-latency scoped cooldown", record)
+	}
+	w.ack = nil
+	version = f.svc.stateStore().versionLocked()
+	if got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{timeout}); err != nil ||
+		got.Accepted != 0 || got.Ignored != 1 || w.ack == nil || f.svc.stateStore().versionLocked() != version {
+		t.Fatal("the exact duplicate did not settle without renewing the cooldown", got, err)
 	}
 }
 

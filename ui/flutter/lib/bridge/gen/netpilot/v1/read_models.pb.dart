@@ -11438,6 +11438,157 @@ class SelectorGroupOverridesSnapshot extends $pb.GeneratedMessage {
   $pb.PbList<SelectorGroupSelection> get selections => $_getList(1);
 }
 
+class LiveSelectorGroupState extends $pb.GeneratedMessage {
+  factory LiveSelectorGroupState({
+    $core.String? groupName,
+    $core.String? now,
+    $core.String? defaultSelected,
+    $core.Iterable<$core.String>? effectiveMembers,
+    $core.bool? usesProvider,
+    $core.bool? implicitGlobal,
+    $core.Iterable<$core.MapEntry<$core.String, $core.int>>? memberLatencyMs,
+  }) {
+    final $result = create();
+    if (groupName != null) {
+      $result.groupName = groupName;
+    }
+    if (now != null) {
+      $result.now = now;
+    }
+    if (defaultSelected != null) {
+      $result.defaultSelected = defaultSelected;
+    }
+    if (effectiveMembers != null) {
+      $result.effectiveMembers.addAll(effectiveMembers);
+    }
+    if (usesProvider != null) {
+      $result.usesProvider = usesProvider;
+    }
+    if (implicitGlobal != null) {
+      $result.implicitGlobal = implicitGlobal;
+    }
+    if (memberLatencyMs != null) {
+      $result.memberLatencyMs.addEntries(memberLatencyMs);
+    }
+    return $result;
+  }
+  LiveSelectorGroupState._() : super();
+  factory LiveSelectorGroupState.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory LiveSelectorGroupState.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'LiveSelectorGroupState',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'groupName')
+    ..aOS(2, _omitFieldNames ? '' : 'now')
+    ..aOS(3, _omitFieldNames ? '' : 'defaultSelected')
+    ..pPS(4, _omitFieldNames ? '' : 'effectiveMembers')
+    ..aOB(5, _omitFieldNames ? '' : 'usesProvider')
+    ..aOB(6, _omitFieldNames ? '' : 'implicitGlobal')
+    ..m<$core.String, $core.int>(7, _omitFieldNames ? '' : 'memberLatencyMs',
+        entryClassName: 'LiveSelectorGroupState.MemberLatencyMsEntry',
+        keyFieldType: $pb.PbFieldType.OS,
+        valueFieldType: $pb.PbFieldType.OU3,
+        packageName: const $pb.PackageName('netpilot.v1'))
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  LiveSelectorGroupState clone() =>
+      LiveSelectorGroupState()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  LiveSelectorGroupState copyWith(
+          void Function(LiveSelectorGroupState) updates) =>
+      super.copyWith((message) => updates(message as LiveSelectorGroupState))
+          as LiveSelectorGroupState;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static LiveSelectorGroupState create() => LiveSelectorGroupState._();
+  LiveSelectorGroupState createEmptyInstance() => create();
+  static $pb.PbList<LiveSelectorGroupState> createRepeated() =>
+      $pb.PbList<LiveSelectorGroupState>();
+  @$core.pragma('dart2js:noInline')
+  static LiveSelectorGroupState getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<LiveSelectorGroupState>(create);
+  static LiveSelectorGroupState? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get groupName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set groupName($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasGroupName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearGroupName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get now => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set now($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasNow() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearNow() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get defaultSelected => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set defaultSelected($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasDefaultSelected() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearDefaultSelected() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $pb.PbList<$core.String> get effectiveMembers => $_getList(3);
+
+  @$pb.TagNumber(5)
+  $core.bool get usesProvider => $_getBF(4);
+  @$pb.TagNumber(5)
+  set usesProvider($core.bool v) {
+    $_setBool(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasUsesProvider() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearUsesProvider() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.bool get implicitGlobal => $_getBF(5);
+  @$pb.TagNumber(6)
+  set implicitGlobal($core.bool v) {
+    $_setBool(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasImplicitGlobal() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearImplicitGlobal() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $pb.PbMap<$core.String, $core.int> get memberLatencyMs => $_getMap(6);
+}
+
 class RuntimeConfigResponse extends $pb.GeneratedMessage {
   factory RuntimeConfigResponse({
     $core.String? profileId,

@@ -2,6 +2,9 @@ package routing
 
 import "errors"
 
+// TargetFailureQUICInitialTimeout is reserved for Core-admitted scoped UDP receipts.
+const TargetFailureQUICInitialTimeout = "quic_initial_timeout"
+
 const (
 	TargetEvidenceSchemaVersion uint32 = 1
 	MaxTargetEvidenceEntries           = 256

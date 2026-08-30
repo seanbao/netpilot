@@ -29,7 +29,7 @@ const (
 	schemaRoot            = contractRoot + "/netpilot/v1"
 	contractPackage       = "netpilot.v1."
 	protocolVersion       = 1
-	canonicalFixtureCount = 213
+	canonicalFixtureCount = 217
 )
 
 var fixtureMutationOperations = map[protoreflect.Name]protoreflect.EnumNumber{
@@ -330,6 +330,7 @@ func TestOperationInventoryMatchesBothExecuteOneofs(t *testing.T) {
 		"OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE": 164,
 		"OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED":       165,
 		"OPERATION_SET_SELECTOR_GROUP_SELECTION":             166,
+		"OPERATION_READ_LIVE_SELECTOR_GROUPS":                167,
 		"OPERATION_RECOVER_RUNTIME_DNS":                      225,
 		"OPERATION_VERIFY_RUNTIME_TARGET":                    226,
 		"OPERATION_TARGET_OPERATION_INTENT":                  227,

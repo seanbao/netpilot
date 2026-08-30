@@ -306,7 +306,7 @@ func summarizeTargetEvidence(events []TargetObservation, limits TargetEvidenceLi
 			result.ConsecutiveFailures++
 			result.ConfidenceBPS = event.ConfidenceBPS
 			lastDefiniteOutcome = event.Outcome
-			if result.ConsecutiveFailures >= limits.FailureThreshold && result.CooldownUntilUnixMS == 0 {
+			if (result.ConsecutiveFailures >= limits.FailureThreshold || event.FailureCode == TargetFailureQUICInitialTimeout) && result.CooldownUntilUnixMS == 0 {
 				result.CooldownUntilUnixMS = saturatedAddInt64(event.ObservedAtUnixMS, limits.CooldownMS)
 			}
 		case TargetEvidenceUnknown:

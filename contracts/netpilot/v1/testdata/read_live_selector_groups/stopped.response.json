@@ -1,0 +1,12 @@
+{
+  "completedUnixMs": "1735689600200",
+  "execute": {
+    "readLiveSelectorGroups": {
+      "groups": [],
+      "tunnelRunning": false
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-live-selectors-stopped",
+  "schemaFingerprint": "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+}

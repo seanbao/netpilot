@@ -19,16 +19,17 @@
       "OPERATION_GET_HOST_SNAPSHOT",
       "OPERATION_LOAD_UI_PREFERENCES",
       "OPERATION_GET_NOTIFICATION_PERMISSION_STATUS",
-      "OPERATION_RECOVER_TUNNEL_SESSION"
+      "OPERATION_RECOVER_TUNNEL_SESSION",
+      "OPERATION_READ_LIVE_SELECTOR_GROUPS"
     ],
-    "schemaFingerprint": "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa",
+    "schemaFingerprint": "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951",
     "supportedProtocolVersions": [
       1
     ]
   },
   "protocolVersion": 1,
   "requestId": "req-negotiate-maximal",
-  "schemaFingerprint": "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa",
+  "schemaFingerprint": "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951",
   "traceContext": {
     "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
     "tracestate": "netpilot=android"

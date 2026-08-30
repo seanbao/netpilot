@@ -24,9 +24,14 @@ current source. Each is accepted only by its explicitly named reader:
 
 - `pre-selector-overrides-fa17.schema.pb` is the exact pre-Wave V2-1 descriptor with SHA-256 `fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee`. `HistoricalPreSelectorOverridesProtocol` reads those original bytes.
 
+- `pre-live-selectors-25f7.schema.pb` is the exact pre-Wave V3-1 descriptor
+  with SHA-256 `25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa`. It is
+  accepted by `HistoricalPreLiveSelectorsProtocol`.
+
 The default `Protocol` accepts current schema SHA-256
-`25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa`.
-Removing only OP166, the selector group projections, and the additive UDP
+`a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951`.
+Removing OP167 and the additive QUIC fields recovers the pinned pre-Wave V3-1 descriptor.
+From that V2 descriptor, removing OP166, the selector group projections, and the additive UDP
 diagnostic fields reproduces the exact pre-Wave V2-1 descriptor. All 225 pinned
 historical pairs retain their original bytes and decoded bodies, with no
 selector intent or UDP diagnostic evidence supplied by the replay adapter.

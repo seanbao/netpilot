@@ -75,17 +75,21 @@ func TestDatagramAttemptDiagnosticsRemainAdditive(t *testing.T) {
 		"peer_ip": 5, "peer_port": 6, "sent_bytes": 7, "received_bytes": 8,
 		"started_at_unix_ms": 9, "observed_at_unix_ms": 10, "valid_until_unix_ms": 11,
 		"adapter_chain": 12, "first_reply_elapsed_ms": 13, "quic_initial_state": 14,
+		"quic_initial_fallback_used": 15, "quic_initial_attempt_count": 16,
 	})
-	if attempt.Fields().ByNumber(13).Kind() != protoreflect.Uint32Kind || attempt.Fields().ByNumber(14).Kind() != protoreflect.StringKind {
+	if attempt.Fields().ByNumber(13).Kind() != protoreflect.Uint32Kind || attempt.Fields().ByNumber(14).Kind() != protoreflect.StringKind ||
+		attempt.Fields().ByNumber(15).Kind() != protoreflect.BoolKind || attempt.Fields().ByNumber(16).Kind() != protoreflect.Uint32Kind {
 		t.Fatal("datagram diagnostic field type changed")
 	}
 	var decoded contractv1.RuntimeEnhancementDatagramAttempt
 	if err := protojson.Unmarshal([]byte(`{"attemptId":"historic"}`), &decoded); err != nil ||
-		decoded.GetFirstReplyElapsedMs() != 0 || decoded.GetQuicInitialState() != "" {
+		decoded.GetFirstReplyElapsedMs() != 0 || decoded.GetQuicInitialState() != "" ||
+		decoded.GetQuicInitialFallbackUsed() || decoded.GetQuicInitialAttemptCount() != 0 {
 		t.Fatalf("historical attempt invented new observations: %v, %v", &decoded, err)
 	}
-	if err := protojson.Unmarshal([]byte(`{"firstReplyElapsedMs":17,"quicInitialState":"observed"}`), &decoded); err != nil ||
-		decoded.GetFirstReplyElapsedMs() != 17 || decoded.GetQuicInitialState() != "observed" {
+	if err := protojson.Unmarshal([]byte(`{"firstReplyElapsedMs":17,"quicInitialState":"observed","quicInitialFallbackUsed":true,"quicInitialAttemptCount":2}`), &decoded); err != nil ||
+		decoded.GetFirstReplyElapsedMs() != 17 || decoded.GetQuicInitialState() != "observed" ||
+		!decoded.GetQuicInitialFallbackUsed() || decoded.GetQuicInitialAttemptCount() != 2 {
 		t.Fatalf("new datagram diagnostics did not decode: %v, %v", &decoded, err)
 	}
 }

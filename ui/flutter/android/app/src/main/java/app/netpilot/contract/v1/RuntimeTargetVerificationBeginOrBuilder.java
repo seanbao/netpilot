@@ -100,7 +100,7 @@ public interface RuntimeTargetVerificationBeginOrBuilder extends
 
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -109,7 +109,7 @@ public interface RuntimeTargetVerificationBeginOrBuilder extends
   boolean hasHttpContract();
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -195,4 +195,36 @@ public interface RuntimeTargetVerificationBeginOrBuilder extends
    */
   com.google.protobuf.ByteString
       getScopedSelectedCandidateReferenceBytes();
+
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return Whether the verificationMode field is set.
+   */
+  boolean hasVerificationMode();
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return The verificationMode.
+   */
+  java.lang.String getVerificationMode();
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return The bytes for verificationMode.
+   */
+  com.google.protobuf.ByteString
+      getVerificationModeBytes();
 }

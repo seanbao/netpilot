@@ -8,11 +8,19 @@ public interface RuntimeTargetVerificationLayerOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The name.
    */
   java.lang.String getName();
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The bytes for name.
    */

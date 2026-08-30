@@ -45,6 +45,8 @@ class AndroidFair20Controls(unittest.TestCase):
         fixture_dir = ROOT/"scripts/targetlab/descriptor_snapshots"
         versions = [
             (V.Protocol, current, "current_schema_descriptor_hash", V.SCHEMA_SHA),
+            (V.HistoricalPreLiveSelectorsProtocol, (fixture_dir / "pre-live-selectors-25f7.schema.pb").read_bytes(),
+             "historical_pre_live_selectors_schema_descriptor_hash", V.HISTORICAL_PRE_LIVE_SELECTORS_SCHEMA_SHA),
             (V.HistoricalPreSelectorOverridesProtocol, (fixture_dir / "pre-selector-overrides-fa17.schema.pb").read_bytes(),
              "historical_pre_selector_overrides_schema_descriptor_hash", V.HISTORICAL_PRE_SELECTOR_OVERRIDES_SCHEMA_SHA),
             (V.HistoricalPreTrustedLANSubscriptionProtocol, (fixture_dir/"pre-trusted-lan-subscription-75b9.schema.pb").read_bytes(),
@@ -68,7 +70,8 @@ class AndroidFair20Controls(unittest.TestCase):
             (V.HistoricalSixCountProtocol, (fixture_dir/"six-count-d52e.schema.pb").read_bytes(),
              "historical_six_count_schema_descriptor_hash", V.HISTORICAL_SIX_COUNT_SCHEMA_SHA),
         ]
-        self.assertEqual(V.SCHEMA_SHA, "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa")
+        self.assertEqual(V.SCHEMA_SHA, "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951")
+        self.assertEqual(V.HISTORICAL_PRE_LIVE_SELECTORS_SCHEMA_SHA, "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa")
         self.assertEqual(V.HISTORICAL_PRE_SELECTOR_OVERRIDES_SCHEMA_SHA, "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee")
         self.assertEqual(V.HISTORICAL_PRE_TRUSTED_LAN_SUBSCRIPTION_SCHEMA_SHA, "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b")
         self.assertEqual(V.HISTORICAL_PRE_SUBSCRIPTION_CHECK_SCHEMA_SHA, "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504")
@@ -92,6 +95,7 @@ class AndroidFair20Controls(unittest.TestCase):
     def test_original_version_wire_headers_cannot_borrow_another_descriptor(self):
         fixture_dir = ROOT/"scripts/targetlab/descriptor_snapshots"
         protocols = [self.protocol,
+                     V.HistoricalPreLiveSelectorsProtocol((fixture_dir/"pre-live-selectors-25f7.schema.pb").read_bytes()),
                      V.HistoricalPreTrustedLANSubscriptionProtocol((fixture_dir/"pre-trusted-lan-subscription-75b9.schema.pb").read_bytes()),
                      V.HistoricalPreSubscriptionCheckProtocol((fixture_dir/"pre-subscription-check-ed03.schema.pb").read_bytes()),
                      V.HistoricalPreProfileIntroductionProtocol((fixture_dir/"pre-profile-introduction-66d6.schema.pb").read_bytes()),

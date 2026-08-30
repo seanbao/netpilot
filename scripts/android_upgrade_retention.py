@@ -585,11 +585,11 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
     try:
         try:
             from scripts.targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
+                Protocol, HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         except ModuleNotFoundError:
             from targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
+                Protocol, HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         repo = Path(__file__).resolve().parents[1]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
@@ -599,6 +599,7 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
             "sha256:" + reader.SCHEMA_SHA: (reader, descriptor)
             for reader, descriptor in (
                 (Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                (HistoricalPreLiveSelectorsProtocol, historical / "pre-live-selectors-25f7.schema.pb"),
                 (HistoricalPreSelectorOverridesProtocol, historical / "pre-selector-overrides-fa17.schema.pb"),
                 (HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),
                 (HistoricalPreTrustedLANSubscriptionProtocol, historical / "pre-trusted-lan-subscription-75b9.schema.pb"),

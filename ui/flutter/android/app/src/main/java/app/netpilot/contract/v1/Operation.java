@@ -364,6 +364,14 @@ public enum Operation
    */
   OPERATION_SET_SELECTOR_GROUP_SELECTION(166),
   /**
+   * <pre>
+   * Read-only PLATFORM_HOST operation over the active native tunnel.
+   * </pre>
+   *
+   * <code>OPERATION_READ_LIVE_SELECTOR_GROUPS = 167;</code>
+   */
+  OPERATION_READ_LIVE_SELECTOR_GROUPS(167),
+  /**
    * <code>OPERATION_RECOVER_RUNTIME_DNS = 225;</code>
    */
   OPERATION_RECOVER_RUNTIME_DNS(225),
@@ -852,6 +860,14 @@ public enum Operation
    */
   public static final int OPERATION_SET_SELECTOR_GROUP_SELECTION_VALUE = 166;
   /**
+   * <pre>
+   * Read-only PLATFORM_HOST operation over the active native tunnel.
+   * </pre>
+   *
+   * <code>OPERATION_READ_LIVE_SELECTOR_GROUPS = 167;</code>
+   */
+  public static final int OPERATION_READ_LIVE_SELECTOR_GROUPS_VALUE = 167;
+  /**
    * <code>OPERATION_RECOVER_RUNTIME_DNS = 225;</code>
    */
   public static final int OPERATION_RECOVER_RUNTIME_DNS_VALUE = 225;
@@ -1077,6 +1093,7 @@ public enum Operation
       case 164: return OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE;
       case 165: return OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED;
       case 166: return OPERATION_SET_SELECTOR_GROUP_SELECTION;
+      case 167: return OPERATION_READ_LIVE_SELECTOR_GROUPS;
       case 225: return OPERATION_RECOVER_RUNTIME_DNS;
       case 226: return OPERATION_VERIFY_RUNTIME_TARGET;
       case 227: return OPERATION_TARGET_OPERATION_INTENT;

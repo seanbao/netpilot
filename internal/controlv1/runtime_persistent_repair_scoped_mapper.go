@@ -30,6 +30,12 @@ func scopedPersistentVerificationMessage(v routing.TargetVerificationResult) *pb
 	for _, l := range v.Layers {
 		r.Layers = append(r.Layers, &pb.RuntimeTargetVerificationLayer{Name: l.Name, Outcome: l.Outcome, Failure: l.Failure})
 	}
+	if v.NegotiatedALPN != "" {
+		r.NegotiatedAlpn = &v.NegotiatedALPN
+	}
+	if v.QUICHandshakeMS != 0 {
+		r.QuicHandshakeMs = &v.QUICHandshakeMS
+	}
 	return r
 }
 func scopedPersistentReviewMessage(v *rulerepair.ScopedPersistentRepairPreview) *pb.RuntimeScopedPersistentRepairReview {

@@ -29,7 +29,7 @@ TRACESTATE_KEY_PATTERN = re.compile(
 )
 REQUEST_KINDS = frozenset(("negotiate", "execute", "cancel"))
 RESPONSE_KINDS = frozenset(("negotiate", "execute", "cancel", "error"))
-EXPECTED_FIXTURE_COUNT = 213
+EXPECTED_FIXTURE_COUNT = 217
 EXPECTED_TYPED_OPERATIONS = frozenset(
     (
         "importProfile",
@@ -70,6 +70,7 @@ EXPECTED_TYPED_OPERATIONS = frozenset(
         "clearRuntimeTargetEvidence",
         "setRuntimeTargetTransferPaused",
         "setSelectorGroupSelection",
+        "readLiveSelectorGroups",
         "planRuntimePaths",
         "initializeCore",
         "flushCore",
@@ -104,8 +105,8 @@ EXPECTED_TYPED_OPERATIONS = frozenset(
         "restoreRuntimeEnhancementTargetCache",
     )
 )
-STRICT_CORE_UTILITY_PAIR_OPERATIONS = frozenset(
-    ("initializeCore", "flushCore", "closeCore", "redactText")
+STRICT_EXECUTE_PAIR_OPERATIONS = frozenset(
+    ("initializeCore", "flushCore", "closeCore", "redactText", "readLiveSelectorGroups")
 )
 MUTATION_OPERATIONS = {
     "saveProfile": "OPERATION_SAVE_PROFILE",
@@ -2091,18 +2092,23 @@ def _validate_target_verification_request(value: Any, path: Path) -> None:
     check(re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", ticket.get("verificationId", "")) and
           (empty_snapshot or FINGERPRINT_PATTERN.fullmatch(snapshot) and 0 < generation <= (1 << 64)-1), "ticket invalid")
     if action == "begin":
-        check(set(body) <= {"ticket", "profileId", "target", "candidateTags", "timeoutMs", "deadlineUnixMs", "httpContract", "fixedDestinationIp", "useRulePaths", "scopedCaptureReference", "scopedSelectedCandidateReference"}, "unexpected authority or credential")
+        check(set(body) <= {"ticket", "profileId", "target", "candidateTags", "timeoutMs", "deadlineUnixMs", "httpContract", "fixedDestinationIp", "useRulePaths", "scopedCaptureReference", "scopedSelectedCandidateReference", "verificationMode"}, "unexpected authority or credential")
+        mode = body.get("verificationMode")
+        quic = mode in ("quic_handshake", "http3")
+        check("verificationMode" not in body or quic and (("httpContract" in body) == (mode == "http3")), "invalid QUIC verification mode or HTTP contract")
         refs = (body.get("scopedCaptureReference", ""), body.get("scopedSelectedCandidateReference", ""))
         scoped = any(refs)
         if scoped:
-            check(all(isinstance(ref, str) and ref and ref == ref.strip() and len(ref.encode()) <= 256 and not any(ord(c) < 32 for c in ref) for ref in refs) and
+            check(not quic and all(isinstance(ref, str) and ref and ref == ref.strip() and len(ref.encode()) <= 256 and not any(ord(c) < 32 for c in ref) for ref in refs) and
                   empty_snapshot and not body.get("candidateTags") and not body.get("useRulePaths") and not body.get("fixedDestinationIp"), "scoped references borrow legacy authority")
         else:
             check(not empty_snapshot, "legacy Begin requires its actual snapshot")
         target = body.get("target", {})
         fixed = body.get("fixedDestinationIp", "")
         check(isinstance(fixed, str) and (not fixed or target.get("kind") == "domain" and len(fixed) <= 45 and re.fullmatch(r"[0-9a-f:.]+", fixed) and (":" in fixed or "." in fixed)), "fixed address syntax invalid")
-        check(target.get("kind") in {"domain", "ipv4", "ipv6"} and target.get("protocol") == "tcp" and 0 < int(target.get("port", 0)) <= 65535, "target invalid")
+        check(target.get("kind") in {"domain", "ipv4", "ipv6"} and target.get("protocol") == ("udp" if quic else "tcp") and 0 < int(target.get("port", 0)) <= 65535, "target invalid")
+        if quic:
+            _validate_target_identity(target, path)
         paths = body.get("candidateTags", [])
         check(isinstance(body.get("useRulePaths", False), bool) and isinstance(paths, list) and (len(paths) == 0 if scoped or body.get("useRulePaths") else 1 <= len(paths) <= 8) and len(set(paths)) == len(paths) and all(isinstance(p,str) and p and len(p.encode()) <= 512 for p in paths), "candidate budget invalid")
         check(100 <= int(body.get("timeoutMs", 0)) <= 15000 and int(body.get("deadlineUnixMs", 0)) > 0, "deadline budget invalid")
@@ -2117,7 +2123,7 @@ def _validate_target_verification_pair(request: Any, response: Any, path: Path) 
     action = next(iter(request)); body = request[action]
     if action == "context":
         check(response.get("manualScope") == "manual_target_no_app_identity", "manual scope missing")
-        check(response.get("profileId") == body["profileId"] and response.get("disposition") in {"ready", "unavailable"} and bool(response.get("context")) == (response.get("disposition") == "ready") and not response.get("ticket") and not response.get("results"), "context read invalid")
+        check(response.get("profileId") == body["profileId"] and response.get("disposition") in {"ready", "unavailable"} and bool(response.get("context")) == (response.get("disposition") == "ready") and not response.get("ticket") and not response.get("results") and "verificationMode" not in response, "context read invalid")
         if response.get("context"):
             ctx = response["context"]; _validate_dns_capture(ctx.get("source"), path)
             check(ctx.get("profileId") == body["profileId"] and
@@ -2131,10 +2137,19 @@ def _validate_target_verification_pair(request: Any, response: Any, path: Path) 
     before = disposition == "cancelled" and response.get("reasonCode") == "cancelled_before_admission"
     scoped = not ticket.get("routeSnapshotSha256") and int(ticket.get("routeSnapshotGeneration", 0)) == 0
     rejected_before = disposition == "rejected" and int(response.get("startedUnixNs", 0)) == 0 and int(response.get("endedUnixNs", 0)) == 0 and not response.get("results") and not response.get("fixedDestinationIp") and not response.get("comparisonIdentitySha256")
+    mode = response.get("verificationMode")
+    quic = mode in ("quic_handshake", "http3")
+    protocol = response.get("target", {}).get("protocol")
+    if "verificationMode" in response:
+        check(quic and protocol == "udp" and not scoped and not before and
+              not response.get("comparisonIdentitySha256"), "invalid QUIC result authority")
+    if protocol == "udp":
+        check(quic or rejected_before, "UDP result missing its verification mode")
     expected_scope = "manual_target_observed_native_context" if scoped and not before and not rejected_before and disposition not in {"not_found", "unknown"} else "manual_target_no_app_identity"
     check(response.get("manualScope") == expected_scope or scoped and disposition == "unknown" and response.get("manualScope") == "manual_target_observed_native_context", "manual scope missing")
     if action == "begin" and not before:
         check(response.get("profileId") == body.get("profileId") and response.get("target") == body.get("target") and (scoped or response.get("fixedDestinationIp", "") == body.get("fixedDestinationIp", "")), "origin changed")
+        check(mode == body.get("verificationMode") or rejected_before and mode is None, "verification mode changed")
     check(not response.get("nativeCallsPending") or disposition == "running" and response.get("reasonCode") == "cleanup_pending", "cleanup falsely completed")
     check(0 <= int(response.get("dnsExchanges", 0)) <= 4 and len(response.get("results", [])) <= 8, "budget exceeded")
     if action == "begin" and body.get("useRulePaths"):
@@ -2144,6 +2159,13 @@ def _validate_target_verification_pair(request: Any, response: Any, path: Path) 
         check(len(response.get("results", [])) <= 2 and int(response.get("dnsExchanges", 0)) == 0, "scoped comparison exceeded fixed actor budget")
         if action == "begin" and response.get("comparisonIdentitySha256"):
             check(any(row.get("path") == body.get("scopedSelectedCandidateReference") for row in response.get("results", [])), "scoped selected branch changed")
+    transport_layers = (
+        {"quic_handshake", "http3"} if mode == "http3"
+        else {"quic_handshake"} if quic
+        else {"tls", "http"}
+    )
+    adapter_outcome = "returned_packet_connection" if quic else "returned_connection"
+    allowed_outcomes = {adapter_outcome, "verified", "unknown", "failed"}
     paths = set()
     for row in response.get("results", []):
         check(row.get("path") not in paths and isinstance(row.get("path"), str) and bool(row.get("path")) and
@@ -2155,8 +2177,33 @@ def _validate_target_verification_pair(request: Any, response: Any, path: Path) 
             check(isinstance(chain, list) and 1 <= len(chain) <= 8 and all(isinstance(x, str) and x and len(x.encode()) <= 512 for x in chain) and chain[-1] == row.get("actualAdapter"), "scoped actual chain missing")
         check(1 <= len(layers) <= 4, "layers missing")
         for layer in layers:
-            check(layer.get("name") in {"check", "adapter", "tls", "http"} and layer.get("outcome") in {"returned_connection", "verified", "unknown", "failed"}, "unsupported layer")
-            check(layer.get("outcome") != "verified" or layer.get("name") in {"tls", "http"}, "adapter promoted to success")
+            check(layer.get("name") in {"check", "adapter"} | transport_layers and layer.get("outcome") in allowed_outcomes, "unsupported layer")
+            check(layer.get("outcome") != "verified" or layer.get("name") in transport_layers, "adapter promoted to success")
+            if quic:
+                check(layer.get("outcome") != adapter_outcome or layer.get("name") == "adapter" and not layer.get("failure"), "packet adapter outcome is invalid")
+                if layer.get("outcome") == "verified":
+                    check(row.get("contextValid") is True and not layer.get("failure"), "QUIC proof has no valid context")
+        handshake = any(l.get("name") == "quic_handshake" and l.get("outcome") == "verified" for l in layers)
+        if handshake:
+            alpn = row.get("negotiatedAlpn")
+            check(isinstance(alpn, str) and 1 <= len(alpn.encode()) <= 255 and
+                  re.fullmatch(r"[0-9a-f]{64}", row.get("certificateSha256", "")), "QUIC handshake proof incomplete")
+            if "quicHandshakeMs" in row:
+                check(0 <= _integer(row["quicHandshakeMs"], "quicHandshakeMs", path) <= 15000, "QUIC handshake timing invalid")
+        else:
+            check(not {"negotiatedAlpn", "quicHandshakeMs"}.intersection(row), "QUIC handshake facts without proof")
+        http3 = any(l.get("name") == "http3" and l.get("outcome") == "verified" for l in layers)
+        if http3:
+            check(handshake and row.get("negotiatedAlpn") == "h3" and row.get("bodyComplete") and
+                  re.fullmatch(r"[0-9a-f]{64}", row.get("httpContractId", "")) and
+                  re.fullmatch(r"[0-9a-f]{64}", row.get("bodySha256", "")) and
+                  200 <= int(row.get("httpStatus", 0)) <= 299, "HTTP/3 proof incomplete")
+            if action == "begin":
+                contract = body["httpContract"]
+                check(row.get("httpStatus") == contract["statusCode"] and row.get("bodySha256") == contract["bodySha256"] and
+                      int(row.get("bodyBytes", 0)) <= contract.get("bodyLimit", 0), "HTTP/3 proof differs from its contract")
+        if mode == "quic_handshake":
+            check(not any(row.get(field) for field in ("httpContractId", "httpStatus", "bodyBytes", "bodyComplete", "bodySha256")), "handshake contains HTTP facts")
         tls = any(l.get("name") == "tls" and l.get("outcome") == "verified" for l in layers)
         if tls: check(re.fullmatch(r"[0-9a-f]{64}", row.get("certificateSha256", "")), "TLS identity missing")
         http = any(l.get("name") == "http" and l.get("outcome") == "verified" for l in layers)
@@ -4541,6 +4588,53 @@ def _validate_selector_override_request(value: Any, ref: dict[str, Any], path: P
         raise BridgeContractVerificationError(f"{path} selector override fingerprint differs from canonical payload")
 
 
+def _validate_live_selector_request(value: Any, path: Path) -> None:
+    if not isinstance(value, dict) or set(value) - {"profileId"}:
+        raise BridgeContractVerificationError(f"{path} live selector request may contain only profileId")
+    profile = value.get("profileId", "")
+    if not isinstance(profile, str) or profile and (
+        profile != profile.strip() or len(profile.encode("utf-16-le", errors="surrogatepass")) > 512
+        or any(ord(character) < 32 or ord(character) == 127 for character in profile)
+    ):
+        raise BridgeContractVerificationError(f"{path} live selector profile ID is invalid")
+
+
+def _validate_live_selector_response(value: Any, path: Path) -> None:
+    def check(condition: bool, message: str) -> None:
+        if not condition:
+            raise BridgeContractVerificationError(f"{path} live selector {message}")
+
+    check(isinstance(value, dict) and not set(value) - {"tunnelRunning", "ownerEpoch", "proxyRevision", "groups"}, "response fields invalid")
+    running = value.get("tunnelRunning", False)
+    groups = value.get("groups", [])
+    check(type(running) is bool and isinstance(groups, list), "response shape invalid")
+    if not running:
+        check(not groups and not {"ownerEpoch", "proxyRevision"}.intersection(value), "stopped response exposes runtime state")
+        return
+    owner = value.get("ownerEpoch", "")
+    revision = value.get("proxyRevision")
+    check(isinstance(owner, str) and re.fullmatch(r"rm1:(?!0{32}:)[0-9a-f]{32}:[1-9][0-9]{0,18}", owner)
+          and int(owner.rsplit(":", 1)[1]) < 1 << 63, "owner epoch invalid")
+    check(isinstance(revision, str) and re.fullmatch(r"[1-9][0-9]{0,19}", revision)
+          and int(revision) < 1 << 64, "proxy revision invalid")
+    previous = ""
+    for group in groups:
+        check(isinstance(group, dict) and not set(group) - {"groupName", "now", "defaultSelected", "effectiveMembers", "usesProvider", "implicitGlobal", "memberLatencyMs"}, "group fields invalid")
+        name = _require_nonempty_string(group.get("groupName"), path, "liveSelector.groupName")
+        current = _require_nonempty_string(group.get("now"), path, "liveSelector.now")
+        check(name > previous and isinstance(group.get("defaultSelected", ""), str), "group ordering or default invalid")
+        previous = name
+        members = group.get("effectiveMembers", [])
+        check(isinstance(members, list) and 1 <= len(members) <= 512 and
+              all(isinstance(member, str) and member.strip() for member in members) and
+              len(set(members)) == len(members) and (current in members or len(members) == 512), "effective members invalid")
+        check(type(group.get("usesProvider", False)) is bool and type(group.get("implicitGlobal", False)) is bool and
+              (not group.get("implicitGlobal") or name == "GLOBAL"), "group flags invalid")
+        delays = group.get("memberLatencyMs", {})
+        check(isinstance(delays, dict) and set(delays) <= set(members) and
+              all(type(delay) is int and 1 <= delay <= 65535 for delay in delays.values()), "member latency invalid")
+
+
 def _validate_execute_request_semantics(
     payload: dict[str, Any], execute: dict[str, Any], operation: str, path: Path
 ) -> None:
@@ -4633,6 +4727,8 @@ def _validate_execute_request_semantics(
             raise BridgeContractVerificationError(f"{path} expectedControlRevision is not canonical uint64")
     elif operation == "setSelectorGroupSelection":
         _validate_selector_override_request(execute[operation], payload["mutationRef"], path)
+    elif operation == "readLiveSelectorGroups":
+        _validate_live_selector_request(execute[operation], path)
     elif operation == "getProfileContent":
         _validate_get_profile_content_request(execute[operation], path)
     elif operation == "getProfileDetail":
@@ -5587,6 +5683,9 @@ def _validate_execute_pair(
 
     if request_operation in SCOPED_CACHE_OPERATIONS:
         _validate_scoped_cache_pair(request_operation, request, response, request_path, response_path)
+        return
+    if request_operation == "readLiveSelectorGroups":
+        _validate_live_selector_response(response_execute[response_operation], response_path)
         return
     if request_operation in {"readEnhancementGrantChoices", "previewEnhancementGrant", "confirmEnhancementGrant", "revokeEnhancementGrant", "readEnhancementGrants"}:
         _validate_enhancement_grant_pair(request_operation, request, response, request_path, response_path)
@@ -7170,6 +7269,22 @@ def _validate_negotiate_pair(
             )
         seen.add(operation_name)
         capability = operation.get("tunnelArtifactHostExecutionCapability")
+        if operation_name == "OPERATION_READ_LIVE_SELECTOR_GROUPS":
+            enabled = operation.get("enabled", False)
+            bounds = tuple(
+                _integer(operation.get(bound, 0), bound, response_path)
+                for bound in ("maxRequestBytes", "maxResponseBytes")
+            )
+            if (
+                operation.get("owner") != "OPERATION_OWNER_PLATFORM_HOST"
+                or operation.get("mutationRefRequired", False) is not False
+                or operation.get("cancellable", False) is not False
+                or type(enabled) is not bool
+                or (not all(bound > 0 for bound in bounds) if enabled else any(bounds))
+            ):
+                raise BridgeContractVerificationError(
+                    f"{response_path} OP167 negotiation does not preserve its Host-owned read contract"
+                )
         if operation_name == "OPERATION_PUT_PROFILE_CONTENT":
             advertised_op125 = bool(operation.get("enabled"))
             max_request = _integer(
@@ -7310,7 +7425,7 @@ def validate_fixture_pair_semantics(fixtures: Iterable[Path]) -> None:
         if not isinstance(execute, dict):
             continue
         operation = _envelope_kind(execute, frozenset(execute), request_path)
-        if operation in STRICT_CORE_UTILITY_PAIR_OPERATIONS and request_id not in responses:
+        if operation in STRICT_EXECUTE_PAIR_OPERATIONS and request_id not in responses:
             raise BridgeContractVerificationError(
                 f"{request_path} execute.{operation} did not preserve requestId correlation"
             )
@@ -7319,7 +7434,7 @@ def validate_fixture_pair_semantics(fixtures: Iterable[Path]) -> None:
         if not isinstance(execute, dict):
             continue
         operation = _envelope_kind(execute, frozenset(execute), response_path)
-        if operation in STRICT_CORE_UTILITY_PAIR_OPERATIONS and request_id not in requests:
+        if operation in STRICT_EXECUTE_PAIR_OPERATIONS and request_id not in requests:
             raise BridgeContractVerificationError(
                 f"{response_path} execute.{operation} did not preserve requestId correlation"
             )

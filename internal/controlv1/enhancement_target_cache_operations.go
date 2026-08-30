@@ -193,6 +193,7 @@ func enhancementTargetCacheEntryMessage(entry appservice.RuntimeEnhancementTarge
 			SentBytes: fact.SentBytes, ReceivedBytes: fact.ReceivedBytes, StartedAtUnixMs: fact.StartedAtUnixMS,
 			ObservedAtUnixMs: fact.ObservedAtUnixMS, ValidUntilUnixMs: fact.ValidUntilUnixMS,
 			AdapterChain: append([]string(nil), fact.AdapterChain...), FirstReplyElapsedMs: fact.FirstReplyElapsedMS, QuicInitialState: fact.QUICInitialState,
+			QuicInitialFallbackUsed: fact.QUICInitialFallbackUsed, QuicInitialAttemptCount: fact.QUICInitialAttemptCount,
 		})
 	}
 	for _, record := range entry.Evidence.Records {

@@ -75,6 +75,7 @@ public  final class ExecuteResponse extends
     RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE(164),
     SET_RUNTIME_TARGET_TRANSFER_PAUSED(165),
     SET_SELECTOR_GROUP_SELECTION(166),
+    READ_LIVE_SELECTOR_GROUPS(167),
     RECOVER_RUNTIME_DNS(225),
     VERIFY_RUNTIME_TARGET(226),
     TARGET_OPERATION_INTENT(227),
@@ -186,6 +187,7 @@ public  final class ExecuteResponse extends
         case 164: return RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE;
         case 165: return SET_RUNTIME_TARGET_TRANSFER_PAUSED;
         case 166: return SET_SELECTOR_GROUP_SELECTION;
+        case 167: return READ_LIVE_SELECTOR_GROUPS;
         case 225: return RECOVER_RUNTIME_DNS;
         case 226: return VERIFY_RUNTIME_TARGET;
         case 227: return TARGET_OPERATION_INTENT;
@@ -3189,6 +3191,56 @@ public  final class ExecuteResponse extends
    */
   private void clearSetSelectorGroupSelection() {
     if (resultCase_ == 166) {
+      resultCase_ = 0;
+      result_ = null;
+    }
+  }
+
+  public static final int READ_LIVE_SELECTOR_GROUPS_FIELD_NUMBER = 167;
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+   */
+  @java.lang.Override
+  public boolean hasReadLiveSelectorGroups() {
+    return resultCase_ == 167;
+  }
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse getReadLiveSelectorGroups() {
+    if (resultCase_ == 167) {
+       return (app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse) result_;
+    }
+    return app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse.getDefaultInstance();
+  }
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+   */
+  private void setReadLiveSelectorGroups(app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse value) {
+    value.getClass();
+  result_ = value;
+    resultCase_ = 167;
+  }
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+   */
+  private void mergeReadLiveSelectorGroups(app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse value) {
+    value.getClass();
+  if (resultCase_ == 167 &&
+        result_ != app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse.getDefaultInstance()) {
+      result_ = app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse.newBuilder((app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse) result_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      result_ = value;
+    }
+    resultCase_ = 167;
+  }
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+   */
+  private void clearReadLiveSelectorGroups() {
+    if (resultCase_ == 167) {
       resultCase_ = 0;
       result_ = null;
     }
@@ -7984,6 +8036,54 @@ public  final class ExecuteResponse extends
     }
 
     /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    @java.lang.Override
+    public boolean hasReadLiveSelectorGroups() {
+      return instance.hasReadLiveSelectorGroups();
+    }
+    /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse getReadLiveSelectorGroups() {
+      return instance.getReadLiveSelectorGroups();
+    }
+    /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    public Builder setReadLiveSelectorGroups(app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse value) {
+      copyOnWrite();
+      instance.setReadLiveSelectorGroups(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    public Builder setReadLiveSelectorGroups(
+        app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadLiveSelectorGroups(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    public Builder mergeReadLiveSelectorGroups(app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse value) {
+      copyOnWrite();
+      instance.mergeReadLiveSelectorGroups(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;</code>
+     */
+    public Builder clearReadLiveSelectorGroups() {
+      copyOnWrite();
+      instance.clearReadLiveSelectorGroups();
+      return this;
+    }
+
+    /**
      * <code>.netpilot.v1.RecoverRuntimeDNSResponse recover_runtime_dns = 225;</code>
      */
     @java.lang.Override
@@ -9844,6 +9944,7 @@ public  final class ExecuteResponse extends
             app.netpilot.contract.v1.RuntimeEnhancementTargetCacheMutationResponse.class,
             app.netpilot.contract.v1.RuntimeTargetTransferControlMutationResponse.class,
             app.netpilot.contract.v1.SetSelectorGroupSelectionResponse.class,
+            app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse.class,
             app.netpilot.contract.v1.ReportUiHeartbeatResponse.class,
             app.netpilot.contract.v1.ReportUiSessionEndResponse.class,
             app.netpilot.contract.v1.ProbePathsResponse.class,
@@ -9875,7 +9976,7 @@ public  final class ExecuteResponse extends
             app.netpilot.contract.v1.ProfileSubscriptionCheckSettingsResponse.class,
           };
           java.lang.String info =
-              "\u0000`\u0001\u0000d\u00e4`\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
+              "\u0000a\u0001\u0000d\u00e4a\u0000\u0000\u0000d<\u0000e<\u0000f<\u0000g<\u0000h<\u0000" +
               "i<\u0000j<\u0000k<\u0000l<\u0000m<\u0000n<\u0000o<\u0000p<\u0000q<\u0000r<\u0000" +
               "s<\u0000t<\u0000u<\u0000v<\u0000w<\u0000x<\u0000y<\u0000z<\u0000{<\u0000|<\u0000" +
               "}<\u0000~<\u0000<\u0000\u0080<\u0000\u0081<\u0000\u0082<\u0000\u0083<\u0000\u0084" +
@@ -9884,11 +9985,11 @@ public  final class ExecuteResponse extends
               "<\u0000\u0092<\u0000\u0093<\u0000\u0094<\u0000\u0095<\u0000\u0096<\u0000\u0097<\u0000" +
               "\u0098<\u0000\u0099<\u0000\u009a<\u0000\u009b<\u0000\u009c<\u0000\u009d<\u0000\u009e" +
               "<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000\u00a4<\u0000" +
-              "\u00a5<\u0000\u00a6<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00cc" +
-              "<\u0000\u00cd<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000" +
-              "\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9" +
-              "<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000\u00de<\u0000\u00df<\u0000" +
-              "\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4<\u0000";
+              "\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb" +
+              "<\u0000\u00cc<\u0000\u00cd<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000" +
+              "\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8" +
+              "<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000\u00de<\u0000" +
+              "\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

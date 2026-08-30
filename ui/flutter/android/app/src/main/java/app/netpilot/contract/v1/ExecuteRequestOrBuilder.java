@@ -657,6 +657,17 @@ public interface ExecuteRequestOrBuilder extends
   app.netpilot.contract.v1.SetSelectorGroupSelectionRequest getSetSelectorGroupSelection();
 
   /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsRequest read_live_selector_groups = 167;</code>
+   * @return Whether the readLiveSelectorGroups field is set.
+   */
+  boolean hasReadLiveSelectorGroups();
+  /**
+   * <code>.netpilot.v1.ReadLiveSelectorGroupsRequest read_live_selector_groups = 167;</code>
+   * @return The readLiveSelectorGroups.
+   */
+  app.netpilot.contract.v1.ReadLiveSelectorGroupsRequest getReadLiveSelectorGroups();
+
+  /**
    * <code>.netpilot.v1.RecoverRuntimeDNSRequest recover_runtime_dns = 225;</code>
    * @return Whether the recoverRuntimeDns field is set.
    */

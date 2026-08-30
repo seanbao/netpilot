@@ -4,7 +4,39 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestTargetVerificationTransportModeValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		protocol       TargetProtocol
+		mode           string
+		http, accepted bool
+	}{
+		{"legacy TLS", TargetTCP, "", false, true},
+		{"legacy HTTP", TargetTCP, "", true, true},
+		{"UDP without explicit mode", TargetUDP, "", false, false},
+		{"TCP with QUIC", TargetTCP, TargetVerificationQUICHandshake, false, false},
+		{"QUIC handshake", TargetUDP, TargetVerificationQUICHandshake, false, true},
+		{"handshake with HTTP contract", TargetUDP, TargetVerificationQUICHandshake, true, false},
+		{"HTTP3 missing contract", TargetUDP, TargetVerificationHTTP3, false, false},
+		{"HTTP3", TargetUDP, TargetVerificationHTTP3, true, true},
+		{"unrecognized mode", TargetUDP, "tls", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := TargetVerificationRequest{Target: comparisonFixture().Target, Paths: []string{"DIRECT"}, Timeout: time.Second, Mode: tc.mode}
+			req.Target.Protocol = tc.protocol
+			if tc.http {
+				req.HTTP = &TargetVerificationHTTPContract{Path: "/verify", StatusCode: 200, BodySHA256: strings.Repeat("a", 64), BodyLimit: 32}
+				req.HTTP.ID = TargetVerificationContractID(req.Target, *req.HTTP)
+			}
+			if err := ValidateTargetVerificationRequest(req); (err == nil) != tc.accepted {
+				t.Fatalf("transport validation returned %v, accepted=%t", err, tc.accepted)
+			}
+		})
+	}
+}
 
 func comparisonFixture() FixedAddressComparison {
 	target := TargetIdentity{Kind: TargetDomain, Value: "example.com", Port: 443, Protocol: TargetTCP, Family: TargetFamilyAny}

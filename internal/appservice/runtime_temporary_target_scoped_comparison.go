@@ -75,7 +75,8 @@ func temporaryScopedComparisonValid(f RuntimeTemporaryTargetScopedComparisonFact
 	}
 	for _, row := range []routing.TargetVerificationResult{f.Original, f.Selected} {
 		if !row.ContextValid || row.Target != f.Target || row.ElapsedMS < 0 || row.ElapsedMS > 15_000 || row.ReadBytes < 0 || row.ReadBytes > routing.TargetVerificationMaxReadBytes ||
-			row.WrittenBytes < 0 || row.WrittenBytes > routing.TargetVerificationMaxWriteBytes || row.BodyBytes < 0 || row.BodyBytes > routing.TargetVerificationMaxBodyBytes+1 {
+			row.WrittenBytes < 0 || row.WrittenBytes > routing.TargetVerificationMaxWriteBytes || row.BodyBytes < 0 || row.BodyBytes > routing.TargetVerificationMaxBodyBytes+1 ||
+			row.NegotiatedALPN != "" || row.QUICHandshakeMS != 0 {
 			return false
 		}
 	}

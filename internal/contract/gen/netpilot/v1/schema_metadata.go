@@ -4,6 +4,6 @@ package contractv1
 
 const (
 	ProtocolVersion uint32 = 1
-	SchemaFingerprint = "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
-	SchemaSourceSHA256 = "de6b80b074df401d04e52da3fdf66944203a8d3cc65fc022c71d1699a97c43fc"
+	SchemaFingerprint = "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+	SchemaSourceSHA256 = "958eb086cbf2c75d951bc1cacd6c92cc74fb416ad21674e5196659422f9abee5"
 )

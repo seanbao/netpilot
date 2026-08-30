@@ -140,6 +140,10 @@ public  final class RuntimeTargetIdentity extends
   public static final int PROTOCOL_FIELD_NUMBER = 4;
   private java.lang.String protocol_;
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @return The protocol.
    */
@@ -148,6 +152,10 @@ public  final class RuntimeTargetIdentity extends
     return protocol_;
   }
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @return The bytes for protocol.
    */
@@ -157,6 +165,10 @@ public  final class RuntimeTargetIdentity extends
     return com.google.protobuf.ByteString.copyFromUtf8(protocol_);
   }
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @param value The protocol to set.
    */
@@ -167,6 +179,10 @@ public  final class RuntimeTargetIdentity extends
     protocol_ = value;
   }
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    */
   private void clearProtocol() {
@@ -174,6 +190,10 @@ public  final class RuntimeTargetIdentity extends
     protocol_ = getDefaultInstance().getProtocol();
   }
   /**
+   * <pre>
+   * IP transport: tcp or udp.
+   * </pre>
+   *
    * <code>string protocol = 4;</code>
    * @param value The bytes for protocol to set.
    */
@@ -453,6 +473,10 @@ public  final class RuntimeTargetIdentity extends
     }
 
     /**
+     * <pre>
+     * IP transport: tcp or udp.
+     * </pre>
+     *
      * <code>string protocol = 4;</code>
      * @return The protocol.
      */
@@ -461,6 +485,10 @@ public  final class RuntimeTargetIdentity extends
       return instance.getProtocol();
     }
     /**
+     * <pre>
+     * IP transport: tcp or udp.
+     * </pre>
+     *
      * <code>string protocol = 4;</code>
      * @return The bytes for protocol.
      */
@@ -470,6 +498,10 @@ public  final class RuntimeTargetIdentity extends
       return instance.getProtocolBytes();
     }
     /**
+     * <pre>
+     * IP transport: tcp or udp.
+     * </pre>
+     *
      * <code>string protocol = 4;</code>
      * @param value The protocol to set.
      * @return This builder for chaining.
@@ -481,6 +513,10 @@ public  final class RuntimeTargetIdentity extends
       return this;
     }
     /**
+     * <pre>
+     * IP transport: tcp or udp.
+     * </pre>
+     *
      * <code>string protocol = 4;</code>
      * @return This builder for chaining.
      */
@@ -490,6 +526,10 @@ public  final class RuntimeTargetIdentity extends
       return this;
     }
     /**
+     * <pre>
+     * IP transport: tcp or udp.
+     * </pre>
+     *
      * <code>string protocol = 4;</code>
      * @param value The bytes for protocol to set.
      * @return This builder for chaining.

@@ -4227,6 +4227,55 @@ final $typed_data.Uint8List selectorGroupOverridesSnapshotDescriptor =
         'EoBFIPY29udHJvbFJldmlzaW9uEkMKCnNlbGVjdGlvbnMYAiADKAsyIy5uZXRwaWxvdC52MS5T'
         'ZWxlY3Rvckdyb3VwU2VsZWN0aW9uUgpzZWxlY3Rpb25z');
 
+@$core.Deprecated('Use liveSelectorGroupStateDescriptor instead')
+const LiveSelectorGroupState$json = {
+  '1': 'LiveSelectorGroupState',
+  '2': [
+    {'1': 'group_name', '3': 1, '4': 1, '5': 9, '10': 'groupName'},
+    {'1': 'now', '3': 2, '4': 1, '5': 9, '10': 'now'},
+    {'1': 'default_selected', '3': 3, '4': 1, '5': 9, '10': 'defaultSelected'},
+    {
+      '1': 'effective_members',
+      '3': 4,
+      '4': 3,
+      '5': 9,
+      '10': 'effectiveMembers'
+    },
+    {'1': 'uses_provider', '3': 5, '4': 1, '5': 8, '10': 'usesProvider'},
+    {'1': 'implicit_global', '3': 6, '4': 1, '5': 8, '10': 'implicitGlobal'},
+    {
+      '1': 'member_latency_ms',
+      '3': 7,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry',
+      '10': 'memberLatencyMs'
+    },
+  ],
+  '3': [LiveSelectorGroupState_MemberLatencyMsEntry$json],
+};
+
+@$core.Deprecated('Use liveSelectorGroupStateDescriptor instead')
+const LiveSelectorGroupState_MemberLatencyMsEntry$json = {
+  '1': 'MemberLatencyMsEntry',
+  '2': [
+    {'1': 'key', '3': 1, '4': 1, '5': 9, '10': 'key'},
+    {'1': 'value', '3': 2, '4': 1, '5': 13, '10': 'value'},
+  ],
+  '7': {'7': true},
+};
+
+/// Descriptor for `LiveSelectorGroupState`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List liveSelectorGroupStateDescriptor = $convert.base64Decode(
+    'ChZMaXZlU2VsZWN0b3JHcm91cFN0YXRlEh0KCmdyb3VwX25hbWUYASABKAlSCWdyb3VwTmFtZR'
+    'IQCgNub3cYAiABKAlSA25vdxIpChBkZWZhdWx0X3NlbGVjdGVkGAMgASgJUg9kZWZhdWx0U2Vs'
+    'ZWN0ZWQSKwoRZWZmZWN0aXZlX21lbWJlcnMYBCADKAlSEGVmZmVjdGl2ZU1lbWJlcnMSIwoNdX'
+    'Nlc19wcm92aWRlchgFIAEoCFIMdXNlc1Byb3ZpZGVyEicKD2ltcGxpY2l0X2dsb2JhbBgGIAEo'
+    'CFIOaW1wbGljaXRHbG9iYWwSZAoRbWVtYmVyX2xhdGVuY3lfbXMYByADKAsyOC5uZXRwaWxvdC'
+    '52MS5MaXZlU2VsZWN0b3JHcm91cFN0YXRlLk1lbWJlckxhdGVuY3lNc0VudHJ5Ug9tZW1iZXJM'
+    'YXRlbmN5TXMaQgoUTWVtYmVyTGF0ZW5jeU1zRW50cnkSEAoDa2V5GAEgASgJUgNrZXkSFAoFdm'
+    'FsdWUYAiABKA1SBXZhbHVlOgI4AQ==');
+
 @$core.Deprecated('Use runtimeConfigResponseDescriptor instead')
 const RuntimeConfigResponse$json = {
   '1': 'RuntimeConfigResponse',

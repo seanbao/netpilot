@@ -424,6 +424,10 @@ class Operation extends $pb.ProtobufEnum {
           _omitEnumNames ? '' : 'OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED');
   static const Operation OPERATION_SET_SELECTOR_GROUP_SELECTION = Operation._(
       166, _omitEnumNames ? '' : 'OPERATION_SET_SELECTOR_GROUP_SELECTION');
+
+  /// Read-only PLATFORM_HOST operation over the active native tunnel.
+  static const Operation OPERATION_READ_LIVE_SELECTOR_GROUPS = Operation._(
+      167, _omitEnumNames ? '' : 'OPERATION_READ_LIVE_SELECTOR_GROUPS');
   static const Operation OPERATION_RECOVER_RUNTIME_DNS =
       Operation._(225, _omitEnumNames ? '' : 'OPERATION_RECOVER_RUNTIME_DNS');
   static const Operation OPERATION_VERIFY_RUNTIME_TARGET =
@@ -569,6 +573,7 @@ class Operation extends $pb.ProtobufEnum {
     OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
     OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
     OPERATION_SET_SELECTOR_GROUP_SELECTION,
+    OPERATION_READ_LIVE_SELECTOR_GROUPS,
     OPERATION_RECOVER_RUNTIME_DNS,
     OPERATION_VERIFY_RUNTIME_TARGET,
     OPERATION_TARGET_OPERATION_INTENT,

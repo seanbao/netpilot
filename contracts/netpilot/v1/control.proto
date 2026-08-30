@@ -443,7 +443,7 @@ message RuntimeTargetIdentity {
   string kind = 1;
   string value = 2;
   uint32 port = 3;
-  string protocol = 4;
+  string protocol = 4; // IP transport: tcp or udp.
   string family = 5;
 }
 
@@ -764,6 +764,17 @@ message SetSelectorGroupSelectionResponse {
   bool close_existing_connections = 5;
 }
 
+message ReadLiveSelectorGroupsRequest {
+  optional string profile_id = 1; // If nonempty, must match the running profile.
+}
+
+message ReadLiveSelectorGroupsResponse {
+  bool tunnel_running = 1;
+  string owner_epoch = 2; // Absent when stopped.
+  uint64 proxy_revision = 3; // Native publication revision scoped to owner_epoch.
+  repeated LiveSelectorGroupState groups = 4; // Ordered by native group name.
+}
+
 // User mutation: the Core journal commits this CAS and its result atomically.
 message ClearRuntimeTargetEvidenceRequest {
   string profile_id = 1;
@@ -1003,7 +1014,7 @@ message RuntimeTargetVerificationBegin {
   repeated string candidate_tags = 4; // 1..8; actual native rules retain authority.
   uint32 timeout_ms = 5; // 100..15000; whole action, not per path.
   int64 deadline_unix_ms = 6;
-  RuntimeTargetVerificationHTTPContract http_contract = 7; // Absent: TLS only.
+  RuntimeTargetVerificationHTTPContract http_contract = 7; // Required for http3. Omit for handshake-only checks.
   // Optional canonical public IP for a domain target. Every requested path
   // dials this address while TLS/HTTP retain target.value. Never a DNS finding
   // or permission to alter ordinary traffic; native rules still authorize it.
@@ -1021,6 +1032,9 @@ message RuntimeTargetVerificationBegin {
   // This is not an enhancement grant or permission to replay business traffic.
   string scoped_capture_reference = 10;
   string scoped_selected_candidate_reference = 11;
+  // Absent for TCP (TLS with an optional HTTP contract). UDP requires
+  // quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+  optional string verification_mode = 12;
 }
 message RuntimeTargetVerificationContextRequest { string profile_id = 1; }
 message RuntimeTargetVerificationContext {
@@ -1040,7 +1054,7 @@ message VerifyRuntimeTargetRequest {
   }
 }
 message RuntimeTargetVerificationLayer {
-  string name = 1;
+  string name = 1; // TCP uses tls/http. UDP uses quic_handshake/http3.
   string outcome = 2;
   string failure = 3;
 }
@@ -1060,6 +1074,10 @@ message RuntimeTargetVerificationResult {
   string body_sha256 = 13;
   string actual_adapter = 14;
   repeated string actual_chain = 15;
+  // Observed only after a verified QUIC handshake. HTTP/3 success separately
+  // requires a verified http3 layer and the complete HTTP content proof.
+  optional string negotiated_alpn = 16;
+  optional uint32 quic_handshake_ms = 17;
 }
 message VerifyRuntimeTargetResponse {
   RuntimeTargetVerificationTicket ticket = 1;
@@ -1093,6 +1111,7 @@ message VerifyRuntimeTargetResponse {
   // explanations become unavailable after source changes or expiry. No query
   // recaptures rules or renews this validity window.
   RuntimeTargetRuleExplanation rule_explanation = 22;
+  optional string verification_mode = 23; // Retained UDP mode; absent for TCP and unadmitted tickets.
 }
 
 message RuntimeTargetRuleExplanation {
@@ -2326,6 +2345,8 @@ message RuntimeEnhancementDatagramAttempt {
   repeated string adapter_chain = 12;
   uint32 first_reply_elapsed_ms = 13;
   string quic_initial_state = 14;
+  bool quic_initial_fallback_used = 15;
+  uint32 quic_initial_attempt_count = 16;
 }
 message RuntimeEnhancementTargetCacheEntry {
   string id = 1;
@@ -2449,6 +2470,7 @@ message ExecuteRequest {
     RestoreRuntimeEnhancementTargetCacheRequest restore_runtime_enhancement_target_cache = 164;
     SetRuntimeTargetTransferPausedRequest set_runtime_target_transfer_paused = 165;
     SetSelectorGroupSelectionRequest set_selector_group_selection = 166;
+    ReadLiveSelectorGroupsRequest read_live_selector_groups = 167;
     RecoverRuntimeDNSRequest recover_runtime_dns = 225;
     VerifyRuntimeTargetRequest verify_runtime_target = 226;
     TargetOperationIntentRequest target_operation_intent = 227;
@@ -2551,6 +2573,7 @@ message ExecuteResponse {
     RuntimeEnhancementTargetCacheMutationResponse restore_runtime_enhancement_target_cache = 164;
     RuntimeTargetTransferControlMutationResponse set_runtime_target_transfer_paused = 165;
     SetSelectorGroupSelectionResponse set_selector_group_selection = 166;
+    ReadLiveSelectorGroupsResponse read_live_selector_groups = 167;
     RecoverRuntimeDNSResponse recover_runtime_dns = 225;
     VerifyRuntimeTargetResponse verify_runtime_target = 226;
     TargetOperationIntentResponse target_operation_intent = 227;

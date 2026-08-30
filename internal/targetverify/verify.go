@@ -32,6 +32,7 @@ const (
 	MaxBodyBytes       = routing.TargetVerificationMaxBodyBytes
 	MaxDuration        = routing.TargetVerificationMaxDuration
 	MaxJobsPerMinute   = 4
+	quicCleanupWait    = 100 * time.Millisecond
 )
 
 var (
@@ -57,6 +58,11 @@ type Result = routing.TargetVerificationResult
 // be a lazy adapter, so it is recorded only as returned_connection. It is not
 // evidence of a TCP handshake with, or usable HTTP from, the target.
 type Dial func(context.Context, string, routing.TargetIdentity) (net.Conn, error)
+
+// QUICCheck runs an authorized UDP path. Call packetReady only after setup is
+// complete and the packet transport can be shut down by the action context.
+// Once ready, the engine collects the final layer facts after transport cleanup.
+type QUICCheck func(ctx context.Context, req Request, result Result, roots *x509.CertPool, packetReady func()) Result
 
 // Engine bounds abandoned adapters as well as cooperating work. Construct one
 // per process, not per request. A slot survives cancellation until the adapter
@@ -90,7 +96,25 @@ func (e *Engine) InFlightCalls() int { return len(e.slots) }
 func ValidateRequest(req Request) error { return validate(req) }
 
 func (e *Engine) Verify(parent context.Context, req Request, dial Dial, current func() bool) ([]Result, error) {
-	if parent == nil || dial == nil || current == nil || validate(req) != nil {
+	if dial == nil || req.Target.Protocol != routing.TargetTCP {
+		return nil, ErrInput
+	}
+	return e.verify(parent, req, current, func(ctx context.Context, req Request, base Result, _ func()) Result {
+		return e.check(ctx, req, base, dial, current)
+	})
+}
+
+func (e *Engine) VerifyQUIC(parent context.Context, req Request, probe QUICCheck, current func() bool) ([]Result, error) {
+	if probe == nil || req.Target.Protocol != routing.TargetUDP {
+		return nil, ErrInput
+	}
+	return e.verify(parent, req, current, func(ctx context.Context, req Request, base Result, packetReady func()) Result {
+		return probe(ctx, req, base, e.roots, packetReady)
+	})
+}
+
+func (e *Engine) verify(parent context.Context, req Request, current func() bool, check func(context.Context, Request, Result, func()) Result) ([]Result, error) {
+	if parent == nil || current == nil || validate(req) != nil {
 		return nil, ErrInput
 	}
 	// Freeze caller-owned slices and the contract before asynchronous use.
@@ -127,7 +151,7 @@ func (e *Engine) Verify(parent context.Context, req Request, dial Dial, current 
 		go func() {
 			defer workers.Done()
 			for i := range jobs {
-				results[i] = e.attempt(ctx, req, req.Paths[i], dial, current)
+				results[i] = e.attempt(ctx, req, req.Paths[i], current, check)
 			}
 		}()
 	}
@@ -135,7 +159,7 @@ func (e *Engine) Verify(parent context.Context, req Request, dial Dial, current 
 	return results, nil
 }
 
-func (e *Engine) attempt(ctx context.Context, req Request, path string, dial Dial, current func() bool) Result {
+func (e *Engine) attempt(ctx context.Context, req Request, path string, current func() bool, check func(context.Context, Request, Result, func()) Result) Result {
 	started := time.Now()
 	base := Result{Path: path, Target: req.Target, Layers: []Layer{}, ContextValid: current()}
 	finish := func(r Result) Result { r.ElapsedMS = max(time.Since(started).Milliseconds(), 0); return r }
@@ -154,22 +178,45 @@ func (e *Engine) attempt(ctx context.Context, req Request, path string, dial Dia
 		return finish(base)
 	}
 	done := make(chan Result, 1)
+	ready := make(chan struct{})
 	go func() {
 		defer func() { <-e.slots }()
-		done <- e.check(ctx, req, base, dial, current)
+		done <- check(ctx, req, base, func() { close(ready) })
 	}()
-	select {
-	case result := <-done:
+	complete := func(result Result) Result {
 		if ctx.Err() != nil || !current() {
 			result.ContextValid = current()
 			code := failure(ctx, ctx.Err())
 			if !result.ContextValid {
 				code = "context_changed"
+				if req.Target.Protocol == routing.TargetUDP {
+					result = base
+					result.ContextValid = false
+				}
 			}
-			result.Layers = append(result.Layers, Layer{Name: "check", Outcome: "unknown", Failure: code})
+			if req.Target.Protocol == routing.TargetTCP || len(result.Layers) == 0 || result.Layers[len(result.Layers)-1].Failure != code {
+				result.Layers = append(result.Layers, Layer{Name: "check", Outcome: "unknown", Failure: code})
+			}
 		}
 		return finish(result)
+	}
+	select {
+	case result := <-done:
+		return complete(result)
 	case <-ctx.Done():
+		select {
+		case <-ready:
+			// Collect the completed layer facts if the socket closes promptly.
+			// A stalled Close must retain its slot without blocking this result.
+			timer := time.NewTimer(quicCleanupWait)
+			defer timer.Stop()
+			select {
+			case result := <-done:
+				return complete(result)
+			case <-timer.C:
+			}
+		default:
+		}
 		base.ContextValid = current()
 		base.Layers = append(base.Layers, Layer{Name: "check", Outcome: "unknown", Failure: failure(ctx, ctx.Err())})
 		return finish(base)

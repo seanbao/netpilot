@@ -184,6 +184,38 @@ rules: ['MATCH,DIRECT']
 	}
 }
 
+func TestSelectorOverridesPersistAnActualProviderMember(t *testing.T) {
+	svc := New()
+	t.Cleanup(func() { _ = svc.Close() })
+	profile := saveTunnelArtifactProfile(t, svc, `proxy-providers:
+  Demo:
+    type: inline
+    payload:
+      - {name: ProviderEdge, type: socks5, server: 127.0.0.1, port: 9}
+proxy-groups:
+  - {name: ProviderOnly, type: select, use: [Demo]}
+  - {name: Mixed, type: select, use: [Demo], proxies: [DIRECT]}
+rules: ['MATCH,ProviderOnly']
+`)
+	before := runtimeConfigForMutationTest(t, svc, profile.ID)
+	now := time.Now()
+	for i, group := range []string{"ProviderOnly", "Mixed"} {
+		revision := uint64(i)
+		result := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 16750+i, CoreMutationSetSelectorGroupSelection,
+			setSelectorGroupSelectionPayload{ProfileID: profile.ID, ExpectedConfigurationRevision: before.ConfigurationRevision,
+				ExpectedControlRevision: &revision, Select: &selectorGroupSelect{GroupName: group, MemberName: "ProviderEdge"}}), now)
+		if result.State != MutationStateCommitted {
+			t.Fatalf("%s provider selection was denied: %+v", group, result)
+		}
+	}
+	after := runtimeConfigForMutationTest(t, svc, profile.ID)
+	want := []model.SelectorGroupSelection{{GroupName: "Mixed", SelectedMember: "ProviderEdge"}, {GroupName: "ProviderOnly", SelectedMember: "ProviderEdge"}}
+	if after.ConfigurationRevision != before.ConfigurationRevision || after.SelectorOverrides.ControlRevision != 2 ||
+		!reflect.DeepEqual(after.SelectorOverrides.Selections, want) {
+		t.Fatalf("provider choices did not commit independently of the profile: %+v", after.SelectorOverrides)
+	}
+}
+
 func TestSelectorOverridesPauseOnlyTheManuallySelectedGroupGrant(t *testing.T) {
 	svc := New()
 	t.Cleanup(func() { _ = svc.Close() })

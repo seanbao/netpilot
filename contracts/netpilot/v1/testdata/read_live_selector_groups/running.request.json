@@ -1,0 +1,11 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "readLiveSelectorGroups": {
+      "profileId": "profile-home"
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "req-live-selectors-running",
+  "schemaFingerprint": "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+}

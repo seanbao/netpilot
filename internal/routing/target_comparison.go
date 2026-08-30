@@ -16,6 +16,8 @@ const (
 	TargetVerificationMaxBodyBytes  = 64 << 10
 	TargetVerificationMaxPaths      = 8
 	TargetVerificationMaxDuration   = 15 * time.Second
+	TargetVerificationQUICHandshake = "quic_handshake"
+	TargetVerificationHTTP3         = "http3"
 )
 
 var ErrInvalidTargetComparison = errors.New("invalid fixed-address comparison evidence")
@@ -27,6 +29,7 @@ type TargetVerificationRequest struct {
 	Paths   []string
 	Timeout time.Duration
 	HTTP    *TargetVerificationHTTPContract
+	Mode    string
 }
 
 func ValidateTargetVerificationRequest(req TargetVerificationRequest) error {
@@ -37,7 +40,19 @@ func ValidateTargetVerificationRequest(req TargetVerificationRequest) error {
 // dial. Rule selection carries no caller paths; execution must later materialize
 // and authorize the original path plus at most one issued alternative.
 func ValidateTargetVerificationSelection(req TargetVerificationRequest, useRulePaths bool) error {
-	if ValidateTargetIdentity(req.Target) != nil || req.Target.Protocol != TargetTCP || req.Timeout < 100*time.Millisecond || req.Timeout > TargetVerificationMaxDuration {
+	if ValidateTargetIdentity(req.Target) != nil || req.Timeout < 100*time.Millisecond || req.Timeout > TargetVerificationMaxDuration {
+		return ErrInvalidTargetComparison
+	}
+	switch req.Mode {
+	case "":
+		if req.Target.Protocol != TargetTCP {
+			return ErrInvalidTargetComparison
+		}
+	case TargetVerificationQUICHandshake, TargetVerificationHTTP3:
+		if req.Target.Protocol != TargetUDP || (req.HTTP != nil) != (req.Mode == TargetVerificationHTTP3) {
+			return ErrInvalidTargetComparison
+		}
+	default:
 		return ErrInvalidTargetComparison
 	}
 	if useRulePaths && len(req.Paths) != 0 || !useRulePaths && (len(req.Paths) < 1 || len(req.Paths) > TargetVerificationMaxPaths) {
@@ -86,6 +101,8 @@ type TargetVerificationResult struct {
 	BodyBytes         int64                     `json:"body_bytes,omitempty"`
 	BodyComplete      bool                      `json:"body_complete"`
 	BodySHA256        string                    `json:"body_sha256,omitempty"`
+	NegotiatedALPN    string                    `json:"negotiated_alpn,omitempty"`
+	QUICHandshakeMS   uint32                    `json:"quic_handshake_ms,omitempty"`
 }
 
 // The same physical capture tuple as native DNS evidence, kept as values so the
@@ -190,7 +207,8 @@ func ValidateFixedAddressComparison(v FixedAddressComparison) error {
 	}
 	for _, row := range []TargetVerificationResult{v.Original, v.Selected} {
 		if row.ElapsedMS < 0 || row.ElapsedMS > 15000 || row.ReadBytes < 0 || row.ReadBytes > TargetVerificationMaxReadBytes ||
-			row.WrittenBytes < 0 || row.WrittenBytes > TargetVerificationMaxWriteBytes || row.BodyBytes < 0 || row.BodyBytes > TargetVerificationMaxBodyBytes+1 {
+			row.WrittenBytes < 0 || row.WrittenBytes > TargetVerificationMaxWriteBytes || row.BodyBytes < 0 || row.BodyBytes > TargetVerificationMaxBodyBytes+1 ||
+			row.NegotiatedALPN != "" || row.QUICHandshakeMS != 0 {
 			return ErrInvalidTargetComparison
 		}
 	}

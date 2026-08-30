@@ -924,6 +924,16 @@ message SelectorGroupOverridesSnapshot {
   repeated SelectorGroupSelection selections = 2;
 }
 
+message LiveSelectorGroupState {
+  string group_name = 1;
+  string now = 2;
+  string default_selected = 3; // Configured default, empty if unset.
+  repeated string effective_members = 4; // First 512 distinct members in native order.
+  bool uses_provider = 5; // Provider-backed, expanded, or filtered membership.
+  bool implicit_global = 6; // Only the automatically created GLOBAL selector.
+  map<string, uint32> member_latency_ms = 7; // Recorded native health checks, when available.
+}
+
 message RuntimeConfigResponse {
   string profile_id = 1;
   RuntimePolicy runtime_policy = 2;

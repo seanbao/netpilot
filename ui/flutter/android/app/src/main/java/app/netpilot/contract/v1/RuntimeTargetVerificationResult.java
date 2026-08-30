@@ -19,7 +19,9 @@ public  final class RuntimeTargetVerificationResult extends
     bodySha256_ = "";
     actualAdapter_ = "";
     actualChain_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
+    negotiatedAlpn_ = "";
   }
+  private int bitField0_;
   public static final int PATH_FIELD_NUMBER = 1;
   private java.lang.String path_;
   /**
@@ -680,6 +682,125 @@ public  final class RuntimeTargetVerificationResult extends
     checkByteStringIsUtf8(value);
     ensureActualChainIsMutable();
     actualChain_.add(value.toStringUtf8());
+  }
+
+  public static final int NEGOTIATED_ALPN_FIELD_NUMBER = 16;
+  private java.lang.String negotiatedAlpn_;
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return Whether the negotiatedAlpn field is set.
+   */
+  @java.lang.Override
+  public boolean hasNegotiatedAlpn() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return The negotiatedAlpn.
+   */
+  @java.lang.Override
+  public java.lang.String getNegotiatedAlpn() {
+    return negotiatedAlpn_;
+  }
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return The bytes for negotiatedAlpn.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getNegotiatedAlpnBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(negotiatedAlpn_);
+  }
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @param value The negotiatedAlpn to set.
+   */
+  private void setNegotiatedAlpn(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000001;
+    negotiatedAlpn_ = value;
+  }
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   */
+  private void clearNegotiatedAlpn() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    negotiatedAlpn_ = getDefaultInstance().getNegotiatedAlpn();
+  }
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @param value The bytes for negotiatedAlpn to set.
+   */
+  private void setNegotiatedAlpnBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    negotiatedAlpn_ = value.toStringUtf8();
+    bitField0_ |= 0x00000001;
+  }
+
+  public static final int QUIC_HANDSHAKE_MS_FIELD_NUMBER = 17;
+  private int quicHandshakeMs_;
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   * @return Whether the quicHandshakeMs field is set.
+   */
+  @java.lang.Override
+  public boolean hasQuicHandshakeMs() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   * @return The quicHandshakeMs.
+   */
+  @java.lang.Override
+  public int getQuicHandshakeMs() {
+    return quicHandshakeMs_;
+  }
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   * @param value The quicHandshakeMs to set.
+   */
+  private void setQuicHandshakeMs(int value) {
+    bitField0_ |= 0x00000002;
+    quicHandshakeMs_ = value;
+  }
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   */
+  private void clearQuicHandshakeMs() {
+    bitField0_ = (bitField0_ & ~0x00000002);
+    quicHandshakeMs_ = 0;
   }
 
   public static app.netpilot.contract.v1.RuntimeTargetVerificationResult parseFrom(
@@ -1471,6 +1592,129 @@ public  final class RuntimeTargetVerificationResult extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @return Whether the negotiatedAlpn field is set.
+     */
+    @java.lang.Override
+    public boolean hasNegotiatedAlpn() {
+      return instance.hasNegotiatedAlpn();
+    }
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @return The negotiatedAlpn.
+     */
+    @java.lang.Override
+    public java.lang.String getNegotiatedAlpn() {
+      return instance.getNegotiatedAlpn();
+    }
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @return The bytes for negotiatedAlpn.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getNegotiatedAlpnBytes() {
+      return instance.getNegotiatedAlpnBytes();
+    }
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @param value The negotiatedAlpn to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNegotiatedAlpn(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setNegotiatedAlpn(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNegotiatedAlpn() {
+      copyOnWrite();
+      instance.clearNegotiatedAlpn();
+      return this;
+    }
+    /**
+     * <pre>
+     * Observed only after a verified QUIC handshake. HTTP/3 success separately
+     * requires a verified http3 layer and the complete HTTP content proof.
+     * </pre>
+     *
+     * <code>optional string negotiated_alpn = 16;</code>
+     * @param value The bytes for negotiatedAlpn to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNegotiatedAlpnBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setNegotiatedAlpnBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>optional uint32 quic_handshake_ms = 17;</code>
+     * @return Whether the quicHandshakeMs field is set.
+     */
+    @java.lang.Override
+    public boolean hasQuicHandshakeMs() {
+      return instance.hasQuicHandshakeMs();
+    }
+    /**
+     * <code>optional uint32 quic_handshake_ms = 17;</code>
+     * @return The quicHandshakeMs.
+     */
+    @java.lang.Override
+    public int getQuicHandshakeMs() {
+      return instance.getQuicHandshakeMs();
+    }
+    /**
+     * <code>optional uint32 quic_handshake_ms = 17;</code>
+     * @param value The quicHandshakeMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuicHandshakeMs(int value) {
+      copyOnWrite();
+      instance.setQuicHandshakeMs(value);
+      return this;
+    }
+    /**
+     * <code>optional uint32 quic_handshake_ms = 17;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQuicHandshakeMs() {
+      copyOnWrite();
+      instance.clearQuicHandshakeMs();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeTargetVerificationResult)
   }
   @java.lang.Override
@@ -1487,6 +1731,7 @@ public  final class RuntimeTargetVerificationResult extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "path_",
             "target_",
             "layers_",
@@ -1503,11 +1748,14 @@ public  final class RuntimeTargetVerificationResult extends
             "bodySha256_",
             "actualAdapter_",
             "actualChain_",
+            "negotiatedAlpn_",
+            "quicHandshakeMs_",
           };
           java.lang.String info =
-              "\u0000\u000f\u0000\u0000\u0001\u000f\u000f\u0000\u0002\u0000\u0001\u0208\u0002\t" +
+              "\u0000\u0011\u0000\u0001\u0001\u0011\u0011\u0000\u0002\u0000\u0001\u0208\u0002\t" +
               "\u0003\u001b\u0004\u0007\u0005\u0002\u0006\u000b\u0007\u000b\b\u0208\t\u0208\n\u000b" +
-              "\u000b\u000b\f\u0007\r\u0208\u000e\u0208\u000f\u021a";
+              "\u000b\u000b\f\u0007\r\u0208\u000e\u0208\u000f\u021a\u0010\u1208\u0000\u0011\u100b" +
+              "\u0001";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

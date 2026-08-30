@@ -162,4 +162,47 @@ public interface RuntimeTargetVerificationResultOrBuilder extends
    */
   com.google.protobuf.ByteString
       getActualChainBytes(int index);
+
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return Whether the negotiatedAlpn field is set.
+   */
+  boolean hasNegotiatedAlpn();
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return The negotiatedAlpn.
+   */
+  java.lang.String getNegotiatedAlpn();
+  /**
+   * <pre>
+   * Observed only after a verified QUIC handshake. HTTP/3 success separately
+   * requires a verified http3 layer and the complete HTTP content proof.
+   * </pre>
+   *
+   * <code>optional string negotiated_alpn = 16;</code>
+   * @return The bytes for negotiatedAlpn.
+   */
+  com.google.protobuf.ByteString
+      getNegotiatedAlpnBytes();
+
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   * @return Whether the quicHandshakeMs field is set.
+   */
+  boolean hasQuicHandshakeMs();
+  /**
+   * <code>optional uint32 quic_handshake_ms = 17;</code>
+   * @return The quicHandshakeMs.
+   */
+  int getQuicHandshakeMs();
 }

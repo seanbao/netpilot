@@ -19,6 +19,10 @@ public  final class RuntimeTargetVerificationLayer extends
   public static final int NAME_FIELD_NUMBER = 1;
   private java.lang.String name_;
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The name.
    */
@@ -27,6 +31,10 @@ public  final class RuntimeTargetVerificationLayer extends
     return name_;
   }
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The bytes for name.
    */
@@ -36,6 +44,10 @@ public  final class RuntimeTargetVerificationLayer extends
     return com.google.protobuf.ByteString.copyFromUtf8(name_);
   }
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @param value The name to set.
    */
@@ -46,6 +58,10 @@ public  final class RuntimeTargetVerificationLayer extends
     name_ = value;
   }
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    */
   private void clearName() {
@@ -53,6 +69,10 @@ public  final class RuntimeTargetVerificationLayer extends
     name_ = getDefaultInstance().getName();
   }
   /**
+   * <pre>
+   * TCP uses tls/http. UDP uses quic_handshake/http3.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @param value The bytes for name to set.
    */
@@ -253,6 +273,10 @@ public  final class RuntimeTargetVerificationLayer extends
 
 
     /**
+     * <pre>
+     * TCP uses tls/http. UDP uses quic_handshake/http3.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return The name.
      */
@@ -261,6 +285,10 @@ public  final class RuntimeTargetVerificationLayer extends
       return instance.getName();
     }
     /**
+     * <pre>
+     * TCP uses tls/http. UDP uses quic_handshake/http3.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return The bytes for name.
      */
@@ -270,6 +298,10 @@ public  final class RuntimeTargetVerificationLayer extends
       return instance.getNameBytes();
     }
     /**
+     * <pre>
+     * TCP uses tls/http. UDP uses quic_handshake/http3.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @param value The name to set.
      * @return This builder for chaining.
@@ -281,6 +313,10 @@ public  final class RuntimeTargetVerificationLayer extends
       return this;
     }
     /**
+     * <pre>
+     * TCP uses tls/http. UDP uses quic_handshake/http3.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return This builder for chaining.
      */
@@ -290,6 +326,10 @@ public  final class RuntimeTargetVerificationLayer extends
       return this;
     }
     /**
+     * <pre>
+     * TCP uses tls/http. UDP uses quic_handshake/http3.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @param value The bytes for name to set.
      * @return This builder for chaining.

@@ -296,4 +296,33 @@ public interface VerifyRuntimeTargetResponseOrBuilder extends
    * @return The ruleExplanation.
    */
   app.netpilot.contract.v1.RuntimeTargetRuleExplanation getRuleExplanation();
+
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return Whether the verificationMode field is set.
+   */
+  boolean hasVerificationMode();
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return The verificationMode.
+   */
+  java.lang.String getVerificationMode();
+  /**
+   * <pre>
+   * Retained UDP mode; absent for TCP and unadmitted tickets.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 23;</code>
+   * @return The bytes for verificationMode.
+   */
+  com.google.protobuf.ByteString
+      getVerificationModeBytes();
 }

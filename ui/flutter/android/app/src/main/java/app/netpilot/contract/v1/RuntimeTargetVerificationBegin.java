@@ -17,7 +17,9 @@ public  final class RuntimeTargetVerificationBegin extends
     fixedDestinationIp_ = "";
     scopedCaptureReference_ = "";
     scopedSelectedCandidateReference_ = "";
+    verificationMode_ = "";
   }
+  private int bitField0_;
   public static final int TICKET_FIELD_NUMBER = 1;
   private app.netpilot.contract.v1.RuntimeTargetVerificationTicket ticket_;
   /**
@@ -354,7 +356,7 @@ public  final class RuntimeTargetVerificationBegin extends
   private app.netpilot.contract.v1.RuntimeTargetVerificationHTTPContract httpContract_;
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -365,7 +367,7 @@ public  final class RuntimeTargetVerificationBegin extends
   }
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -376,7 +378,7 @@ public  final class RuntimeTargetVerificationBegin extends
   }
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -388,7 +390,7 @@ public  final class RuntimeTargetVerificationBegin extends
     }
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -407,7 +409,7 @@ public  final class RuntimeTargetVerificationBegin extends
   }
   /**
    * <pre>
-   * Absent: TLS only.
+   * Required for http3. Omit for handshake-only checks.
    * </pre>
    *
    * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -677,6 +679,91 @@ public  final class RuntimeTargetVerificationBegin extends
     checkByteStringIsUtf8(value);
     scopedSelectedCandidateReference_ = value.toStringUtf8();
     
+  }
+
+  public static final int VERIFICATION_MODE_FIELD_NUMBER = 12;
+  private java.lang.String verificationMode_;
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return Whether the verificationMode field is set.
+   */
+  @java.lang.Override
+  public boolean hasVerificationMode() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return The verificationMode.
+   */
+  @java.lang.Override
+  public java.lang.String getVerificationMode() {
+    return verificationMode_;
+  }
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @return The bytes for verificationMode.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getVerificationModeBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(verificationMode_);
+  }
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @param value The verificationMode to set.
+   */
+  private void setVerificationMode(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  bitField0_ |= 0x00000001;
+    verificationMode_ = value;
+  }
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   */
+  private void clearVerificationMode() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    verificationMode_ = getDefaultInstance().getVerificationMode();
+  }
+  /**
+   * <pre>
+   * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+   * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+   * </pre>
+   *
+   * <code>optional string verification_mode = 12;</code>
+   * @param value The bytes for verificationMode to set.
+   */
+  private void setVerificationModeBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    verificationMode_ = value.toStringUtf8();
+    bitField0_ |= 0x00000001;
   }
 
   public static app.netpilot.contract.v1.RuntimeTargetVerificationBegin parseFrom(
@@ -1115,7 +1202,7 @@ public  final class RuntimeTargetVerificationBegin extends
 
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1126,7 +1213,7 @@ public  final class RuntimeTargetVerificationBegin extends
     }
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1137,7 +1224,7 @@ public  final class RuntimeTargetVerificationBegin extends
     }
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1149,7 +1236,7 @@ public  final class RuntimeTargetVerificationBegin extends
       }
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1162,7 +1249,7 @@ public  final class RuntimeTargetVerificationBegin extends
     }
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1174,7 +1261,7 @@ public  final class RuntimeTargetVerificationBegin extends
     }
     /**
      * <pre>
-     * Absent: TLS only.
+     * Required for http3. Omit for handshake-only checks.
      * </pre>
      *
      * <code>.netpilot.v1.RuntimeTargetVerificationHTTPContract http_contract = 7;</code>
@@ -1455,6 +1542,93 @@ public  final class RuntimeTargetVerificationBegin extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @return Whether the verificationMode field is set.
+     */
+    @java.lang.Override
+    public boolean hasVerificationMode() {
+      return instance.hasVerificationMode();
+    }
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @return The verificationMode.
+     */
+    @java.lang.Override
+    public java.lang.String getVerificationMode() {
+      return instance.getVerificationMode();
+    }
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @return The bytes for verificationMode.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getVerificationModeBytes() {
+      return instance.getVerificationModeBytes();
+    }
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @param value The verificationMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setVerificationMode(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setVerificationMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearVerificationMode() {
+      copyOnWrite();
+      instance.clearVerificationMode();
+      return this;
+    }
+    /**
+     * <pre>
+     * Absent for TCP (TLS with an optional HTTP contract). UDP requires
+     * quic_handshake or http3. Only http3 permits an HTTP contract over UDP.
+     * </pre>
+     *
+     * <code>optional string verification_mode = 12;</code>
+     * @param value The bytes for verificationMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setVerificationModeBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setVerificationModeBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeTargetVerificationBegin)
   }
   @java.lang.Override
@@ -1471,6 +1645,7 @@ public  final class RuntimeTargetVerificationBegin extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "ticket_",
             "profileId_",
             "target_",
@@ -1482,11 +1657,12 @@ public  final class RuntimeTargetVerificationBegin extends
             "useRulePaths_",
             "scopedCaptureReference_",
             "scopedSelectedCandidateReference_",
+            "verificationMode_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0000\u0001\u000b\u000b\u0000\u0001\u0000\u0001\t\u0002\u0208" +
-              "\u0003\t\u0004\u021a\u0005\u000b\u0006\u0002\u0007\t\b\u0208\t\u0007\n\u0208\u000b" +
-              "\u0208";
+              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0001\u0000\u0001\t\u0002\u0208\u0003\t\u0004" +
+              "\u021a\u0005\u000b\u0006\u0002\u0007\t\b\u0208\t\u0007\n\u0208\u000b\u0208\f\u1208" +
+              "\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

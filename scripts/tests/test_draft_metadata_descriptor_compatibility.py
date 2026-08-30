@@ -14,7 +14,8 @@ PRE_ADDRESS = "5adc43c712acef43c49f40aafd9265576b6b3fb1da39098a4113f4b8b1fb20fa"
 PRE_INTRODUCTION = "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8"
 PRE_SUBSCRIPTION_CHECK = "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504"
 PRE_TRUSTED_LAN = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b"
-CURRENT = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
+CURRENT = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+PRE_LIVE_SELECTORS = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
 PRE_SELECTOR_OVERRIDES = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
 PRE_ROUTE_SOURCE = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
 # Pins copied from both existing adapters before this descriptor extension.
@@ -41,6 +42,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
     def setUpClass(cls):
         cls.current_bytes = (ROOT / "contracts/netpilot/v1/schema.pb").read_bytes()
         snapshots = ROOT / "scripts/targetlab/descriptor_snapshots"
+        cls.pre_live_bytes = (snapshots / "pre-live-selectors-25f7.schema.pb").read_bytes()
         cls.pre_selector_bytes = (snapshots / "pre-selector-overrides-fa17.schema.pb").read_bytes()
         cls.pre_route_source_bytes = (snapshots / "pre-route-source-574d.schema.pb").read_bytes()
         cls.pre_lan_bytes = (snapshots / "pre-trusted-lan-subscription-75b9.schema.pb").read_bytes()
@@ -59,6 +61,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
 
     def test_only_exact_named_descriptors_and_envelope_versions_are_selected(self):
         self.assertEqual(V.sha(self.current_bytes), CURRENT)
+        self.assertEqual(V.sha(self.pre_live_bytes), PRE_LIVE_SELECTORS)
         self.assertEqual(V.sha(self.pre_selector_bytes), PRE_SELECTOR_OVERRIDES)
         self.assertEqual(V.sha(self.pre_route_source_bytes), PRE_ROUTE_SOURCE)
         self.assertEqual(V.sha(self.pre_lan_bytes), PRE_TRUSTED_LAN)
@@ -74,6 +77,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         self.assertEqual(self.old.fingerprint, "sha256:" + OLD)
         versions = [
             (V.Protocol, self.current_bytes),
+            (V.HistoricalPreLiveSelectorsProtocol, self.pre_live_bytes),
             (V.HistoricalPreSelectorOverridesProtocol, self.pre_selector_bytes),
             (V.HistoricalPreRouteSourceProtocol, self.pre_route_source_bytes),
             (V.HistoricalPreTrustedLANSubscriptionProtocol, self.pre_lan_bytes),
@@ -87,6 +91,42 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 if own != other:
                     with self.assertRaises(V.Rejected): reader(other)
             with self.assertRaises(V.Rejected): reader(own + b"\x00")
+
+    def test_removing_only_wave_v3_1_additions_recovers_exact_v2_descriptor(self):
+        added_messages = {"LiveSelectorGroupState", "ReadLiveSelectorGroupsRequest", "ReadLiveSelectorGroupsResponse"}
+        added_fields = {
+            "ExecuteRequest": {167},
+            "ExecuteResponse": {167},
+            "RuntimeEnhancementDatagramAttempt": {15, 16},
+            "RuntimeTargetVerificationBegin": {12},
+            "RuntimeTargetVerificationResult": {16, 17},
+            "VerifyRuntimeTargetResponse": {23},
+        }
+        added_presence = {
+            "RuntimeTargetVerificationBegin": {"_verification_mode"},
+            "RuntimeTargetVerificationResult": {"_negotiated_alpn", "_quic_handshake_ms"},
+            "VerifyRuntimeTargetResponse": {"_verification_mode"},
+        }
+
+        def strip_file(body):
+            output = bytearray()
+            for number, kind, value in V.wire(body):
+                if number == 4:
+                    name = V.descriptor_text(V.numbered(value), 1)
+                    if name in added_messages:
+                        continue
+                    value = b"".join(field(n, k, v) for n, k, v in V.wire(value)
+                                     if not (n == 2 and V.numbered(v)[3][0] in added_fields.get(name, set()))
+                                     and not (n == 8 and V.descriptor_text(V.numbered(v), 1) in added_presence.get(name, set())))
+                if number == 5 and V.descriptor_text(V.numbered(value), 1) == "Operation":
+                    value = b"".join(field(n, k, v) for n, k, v in V.wire(value)
+                                     if n != 2 or V.numbered(v)[2] != [167])
+                output.extend(field(number, kind, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v)
+                            for n, k, v in V.wire(self.current_bytes))
+        self.assertEqual(stripped, self.pre_live_bytes)
 
     def test_removing_only_wave_v2_1_additions_recovers_exact_predecessor(self):
         fields = {
@@ -141,7 +181,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 output.extend(field(number, kind, value))
             return bytes(output)
 
-        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_live_bytes))
         self.assertEqual(seen_fields, {(name, tag) for name, tags in fields.items() for tag in tags})
         self.assertEqual(seen_messages, messages)
         self.assertEqual(seen_oneofs, {"_udp_enabled", "_udp_sniff_blocked"})
@@ -491,6 +531,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         roots, seen_messages, seen_enums = set(), set(), set()
         for _, tags in BINDINGS.values():
             self.assertNotIn(166, tags)
+            self.assertNotIn(167, tags)
             self.assertNotIn(221, tags)
             self.assertNotIn(228, tags)
             self.assertNotIn(203, tags)
