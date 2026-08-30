@@ -1,5 +1,7 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
+
 internal data class AndroidRuntimeMonitorRequest(
     val profileID: String,
     val clashPort: Int,
@@ -7,6 +9,7 @@ internal data class AndroidRuntimeMonitorRequest(
     val artifactOwner: AndroidTunnelArtifactOwner? = null,
     val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     val observationOwnerEpoch: String = "",
+    val selectorControlRevision: Long = 0L,
 ) {
     val valid: Boolean
         get() = profileID.isNotBlank() &&
@@ -65,6 +68,7 @@ internal interface AndroidRuntimeMonitorHandle {
     fun requestRoutePlanSnapshotRefresh(
         expectedStateVersion: AndroidCoreStateVersion,
     ): Boolean = false
+    fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean = false
     fun statusSnapshot(): AndroidRuntimeMonitorSnapshot? = null
 }
 
@@ -144,6 +148,19 @@ internal class AndroidRuntimeMonitorCoordinator(
         } ?: return@synchronized false
         if (!entry.monitor.active) return@synchronized false
         entry.monitor.requestRoutePlanSnapshotRefresh(expectedStateVersion)
+    }
+
+    fun applySelectorGroupSelection(
+        expectedSession: AndroidTunnelSessionRef,
+        command: SetSelectorGroupSelectionRequest,
+    ): Boolean = synchronized(operationLock) {
+        val entry = synchronized(stateLock) {
+            current?.takeIf {
+                !it.failurePending && it.request.sessionRef == expectedSession &&
+                    it.request.profileID == command.profileId
+            }
+        } ?: return@synchronized false
+        entry.monitor.active && entry.monitor.applySelectorGroupSelection(command)
     }
 
     /** Strong resource ownership proof used by owner-free/physical-abandon barriers. */

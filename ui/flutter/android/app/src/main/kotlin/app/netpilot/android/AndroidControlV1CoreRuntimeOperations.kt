@@ -37,6 +37,7 @@ import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeChange
 import app.netpilot.contract.v1.RuleOverlay
 import app.netpilot.contract.v1.SchemaMetadata
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import app.netpilot.contract.v1.StructuredError
 import app.netpilot.contract.v1.TunnelArtifactTarget
 import com.google.protobuf.InvalidProtocolBufferException
@@ -77,6 +78,7 @@ internal data class AndroidCommittedCoreMutationRef(
         private val PAYLOAD_FINGERPRINT = Regex("sha256:[0-9a-f]{64}")
         private val RUNTIME_MUTATION_OPERATIONS = setOf(
             Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
             Operation.OPERATION_APPLY_PROFILE_UPDATE,
             Operation.OPERATION_UPDATE_APP_VPN_SCOPE,
             Operation.OPERATION_UPSERT_RUNTIME_POLICY,
@@ -112,10 +114,15 @@ internal data class AndroidCommittedCoreMutation(
     val operation: Operation,
     val profileID: String?,
     val stateVersion: AndroidCoreStateVersion,
+    val selectorSelection: SetSelectorGroupSelectionRequest? = null,
 ) {
     init {
         require(ref.operation == operation) {
             "committed Core mutation ref operation differs from its receipt"
+        }
+        require(selectorSelection == null ||
+            operation == Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION && selectorSelection.profileId == profileID) {
+            "committed selector command differs from its receipt"
         }
     }
 }
@@ -156,6 +163,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
             AndroidEnhancementGrantValidation.request(request.execute)
             AndroidEnhancementTargetCacheValidation.request(request.execute)
             AndroidRuntimeTargetTransferControlValidation.request(request.execute)
+            AndroidSelectorOverrideValidation.request(request.execute)
         } catch (error: AndroidControlV1ProviderDataException) {
             throw transportArgument(error.field, "configuration lifecycle request is invalid")
         }
@@ -314,7 +322,15 @@ internal class AndroidCoreControlV1RuntimeOperations(
         AndroidEnhancementGrantValidation.result(request.execute, result)
         AndroidEnhancementTargetCacheValidation.result(request.execute, result)
         AndroidRuntimeTargetTransferControlValidation.result(request.execute, result)
+        AndroidSelectorOverrideValidation.result(request.execute, result)
         when (request.execute.operationCase) {
+            ExecuteRequest.OperationCase.SET_SELECTOR_GROUP_SELECTION -> {
+                val value = result.setSelectorGroupSelection
+                validateMutation(
+                    request, operation, "selector_override", request.execute.setSelectorGroupSelection.profileId,
+                    RuntimeMutationResponse.newBuilder().setProfileId(value.profileId).setMutation(value.mutation).build(),
+                )
+            }
             ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> {
                 val value = result.setRuntimeTargetTransferPaused
                 validateMutation(request, operation, "target_transfer_control",
@@ -2161,9 +2177,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
         if (receipt.terminalUnixMs <= 0) {
             throw data("$field.mutation.terminal_unix_ms", "Core mutation terminal time must be positive")
         }
-        // The Core command is already committed. Android must durably stage its
-        // target before releasing the receipt; only the later native reconcile
-        // is asynchronous and independently retryable.
+        // Core has committed. Dispatch the operation's Host effect before releasing the receipt.
         stageCommittedRuntimeMutation(
             onCommitted = onCommittedRuntimeMutation,
             onFailure = onReconcileFailure,
@@ -2172,6 +2186,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
                 operation = operation,
                 profileID = mutation.profileId,
                 stateVersion = stateVersion,
+                selectorSelection = request.execute.takeIf { it.hasSetSelectorGroupSelection() }?.setSelectorGroupSelection,
             ),
         )
     }
@@ -2618,6 +2633,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
         val RUNTIME_CHANGE_ID = Regex("[A-Za-z0-9._:-]{1,128}")
         val RUNTIME_MUTATION_OPERATIONS = setOf(
             Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
             Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
             Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
             Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
@@ -2673,6 +2689,7 @@ internal fun stageCommittedRuntimeMutation(
 
 /** Core operations intentionally reachable from the negotiated Flutter transport. */
 internal fun ExecuteRequest.OperationCase.coreRuntimeOperation(): Operation? = when (this) {
+    ExecuteRequest.OperationCase.SET_SELECTOR_GROUP_SELECTION -> Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION
     ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
     ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANT_CHOICES -> Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES
     ExecuteRequest.OperationCase.PREVIEW_ENHANCEMENT_GRANT -> Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT

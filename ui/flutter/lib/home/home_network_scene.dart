@@ -15,11 +15,13 @@ final class HomeNetworkNode {
     required this.name,
     required this.kind,
     required this.protocol,
+    this.selectorGroup,
   });
 
   final String name;
   final HomeNetworkNodeKind kind;
   final String protocol;
+  final ProxyGroupView? selectorGroup;
 
   String get id => '${kind.name}:$name';
   bool get configured => kind != HomeNetworkNodeKind.observedExit;
@@ -85,10 +87,14 @@ final class HomeNetworkScene {
     final nodes = <String, HomeNetworkNode>{};
     final configuredByName = <String, HomeNetworkNode?>{};
 
-    void addNode(String name, HomeNetworkNodeKind kind, String protocol) {
+    void addNode(String name, HomeNetworkNodeKind kind, String protocol,
+        {ProxyGroupView? selectorGroup}) {
       if (name.trim().isEmpty) return;
-      final node =
-          HomeNetworkNode._(name: name, kind: kind, protocol: protocol);
+      final node = HomeNetworkNode._(
+          name: name,
+          kind: kind,
+          protocol: protocol,
+          selectorGroup: selectorGroup);
       if (nodes.containsKey(node.id)) return;
       nodes[node.id] = node;
       configuredByName[name] = configuredByName.containsKey(name) ? null : node;
@@ -99,7 +105,11 @@ final class HomeNetworkScene {
         addNode(node.displayName, HomeNetworkNodeKind.proxy, node.type);
       }
       for (final group in profile.proxyGroups) {
-        addNode(group.name, HomeNetworkNodeKind.group, group.type);
+        addNode(group.name, HomeNetworkNodeKind.group, group.type,
+            selectorGroup:
+                group.type.toLowerCase() == 'select' && group.proxies.isNotEmpty
+                    ? group
+                    : null);
       }
     }
 

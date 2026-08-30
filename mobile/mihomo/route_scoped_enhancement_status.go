@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 type scopedEnhancementExecutionStatus struct {
@@ -15,6 +17,8 @@ type scopedEnhancementExecutionStatus struct {
 	LoadedArtifactSHA256     string `json:"loaded_artifact_sha256"`
 	ValidUntilUnixMS         int64  `json:"valid_until_unix_ms"`
 	TCPOnly                  bool   `json:"tcp_only"`
+	UDPEnabled               bool   `json:"udp_enabled"`
+	UDPSniffBlocked          bool   `json:"udp_sniff_blocked"`
 	NetworkContextID         string `json:"network_context_id"`
 	AndroidNetworkGeneration uint64 `json:"android_network_generation"`
 	NetworkGeneration        uint64 `json:"network_generation"`
@@ -36,11 +40,10 @@ func ScopedEnhancementExecutionStatusJSON() (encoded string, err error) {
 			encoded, err = "", ErrScopedEnhancementUnavailable
 		}
 	}()
-	status := scopedEnhancementExecutionStatus{SchemaVersion: 1, TCPOnly: true}
+	status := scopedEnhancementExecutionStatus{SchemaVersion: 1}
 	set := installedScopedEnhancements.Load()
 	if set == nil || len(set.sessions) == 0 {
-		value, err := json.Marshal(status)
-		return string(value), err
+		return encodeScopedEnhancementExecutionStatus(status)
 	}
 	if len(set.sessions) > MaxScopedEnhancementCollectionSessions || set.sessions[0] == nil {
 		return "", ErrScopedEnhancementUnavailable
@@ -81,6 +84,27 @@ func ScopedEnhancementExecutionStatusJSON() (encoded string, err error) {
 	if installedScopedEnhancements.Load() != set {
 		return "", ErrScopedEnhancementCollectionConflict
 	}
+	if status.Current {
+		for _, session := range set.sessions {
+			if !session.hasScopedUDPLane() {
+				continue
+			}
+			host := ""
+			if session.facts.Target.Kind == "domain" {
+				host = session.facts.Target.Value
+			}
+			available := tunnel.RouteScopedUDPAssociationLaneAvailable(host)
+			// A rule scope can admit known targets even when its pure-IP
+			// traffic still requires the native sniffer.
+			status.UDPEnabled = status.UDPEnabled || available || session.facts.ScopeKind != "target"
+			status.UDPSniffBlocked = status.UDPSniffBlocked || !available
+		}
+	}
+	return encodeScopedEnhancementExecutionStatus(status)
+}
+
+func encodeScopedEnhancementExecutionStatus(status scopedEnhancementExecutionStatus) (string, error) {
+	status.TCPOnly = !status.UDPEnabled
 	value, err := json.Marshal(status)
 	return string(value), err
 }

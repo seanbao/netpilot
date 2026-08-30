@@ -46,6 +46,25 @@ internal object AndroidControlV1MutationCanonicalizer {
     }
     private fun canonicalize(request: ExecuteRequest,historicalPersistent:Boolean): AndroidCanonicalMutationPayload {
         val tree = when (request.operationCase) {
+            ExecuteRequest.OperationCase.SET_SELECTOR_GROUP_SELECTION -> {
+                AndroidSelectorOverrideValidation.request(request)
+                val command = request.setSelectorGroupSelection
+                objectValue(
+                    "close_existing_connections" to command.takeIf { it.hasCloseExistingConnections() }
+                        ?.closeExistingConnections,
+                    "expected_configuration_revision" to command.expectedConfigurationRevision,
+                    "expected_control_revision" to CanonicalNumber(java.lang.Long.toUnsignedString(command.expectedControlRevision)),
+                    "profile_id" to command.profileId,
+                    "reset_all" to if (command.hasResetAll()) objectValue() else null,
+                    "reset_group" to if (command.hasResetGroup()) objectValue(
+                        "group_name" to command.resetGroup.groupName,
+                    ) else null,
+                    "select" to if (command.hasSelect()) objectValue(
+                        "group_name" to command.select.groupName,
+                        "member_name" to command.select.memberName,
+                    ) else null,
+                )
+            }
             ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> {
                 AndroidRuntimeTargetTransferControlValidation.request(request)
                 val command = request.setRuntimeTargetTransferPaused
@@ -527,6 +546,7 @@ internal object AndroidControlV1MutationCanonicalizer {
 }
 
 internal fun ExecuteRequest.OperationCase.coreMutationOperation(): Operation? = when (this) {
+    ExecuteRequest.OperationCase.SET_SELECTOR_GROUP_SELECTION -> Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION
     ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
     ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT
     ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT

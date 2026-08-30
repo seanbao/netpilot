@@ -7,6 +7,8 @@ import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeDNSBufferSnapshot
 import app.netpilot.contract.v1.RuntimeDNSBufferedEvent
 import app.netpilot.contract.v1.RuntimeDNSReportScope
+import app.netpilot.contract.v1.SelectGroupMember
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,6 +30,39 @@ import java.util.concurrent.atomic.AtomicReference
 class RuntimeConnectionMonitorConfigurationRevocationTest {
     @After
     fun resetHostLogger() = NetpilotLog.setLevel("error")
+
+    @Test
+    fun `live selector uses the bound monitor epoch and ignores already replayed commits`() {
+        val calls = mutableListOf<String>()
+        val f = ConfigurationRevocationFixture(
+            policyEnabled = false,
+            initialSelectorControlRevision = 2L,
+            selectorControl = AndroidMihomoSelectorControl(applyLive = { epoch, _, member, _, _, close ->
+                calls += "$epoch/$member/$close"
+                "{}"
+            }),
+        )
+        val bound = f.boundOwner.get()
+        check(bound.isNotEmpty())
+        val command = SetSelectorGroupSelectionRequest.newBuilder()
+            .setProfileId(CUSTODY_PROFILE)
+            .setCloseExistingConnections(true)
+            .setSelect(SelectGroupMember.newBuilder().setGroupName("Gateway").setMemberName("DIRECT"))
+        try {
+            assertTrue(f.monitor.applySelectorGroupSelection(command.setExpectedControlRevision(1L).build()))
+            assertTrue(calls.isEmpty())
+            val current = command.setExpectedControlRevision(2L).build()
+            assertTrue(f.monitor.applySelectorGroupSelection(current))
+            assertTrue(f.monitor.applySelectorGroupSelection(current))
+            assertEquals(listOf("$bound/DIRECT/true"), calls)
+            assertTrue(f.monitor.active)
+            assertEquals(bound, f.boundOwner.get())
+        } finally {
+            f.monitor.stop()
+        }
+        assertFalse(f.monitor.applySelectorGroupSelection(command.setExpectedControlRevision(3L).build()))
+        assertEquals(1, calls.size)
+    }
 
     @Test
     fun `same underlay DNS capture recovery rebinds original ordinary source without a plan refresh`() {
@@ -795,7 +830,13 @@ private inline fun withRevocationFixture(action: (ConfigurationRevocationFixture
     try { action(fixture) } finally { fixture.monitor.stop() }
 }
 
-private class ConfigurationRevocationFixture(smartRouting: Boolean = true, ordinaryBinding: Boolean = false, policyEnabled: Boolean = true) {
+private class ConfigurationRevocationFixture(
+    smartRouting: Boolean = true,
+    ordinaryBinding: Boolean = false,
+    policyEnabled: Boolean = true,
+    initialSelectorControlRevision: Long = 0L,
+    selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
+) {
     init { NetpilotLog.setLevel("error") }
     private val source = AtomicReference(snapshot(1, 'c').let { it.copy(policy = it.policy.copy(enabled = policyEnabled)) })
     val readFailure = AtomicBoolean(false)
@@ -945,6 +986,8 @@ private class ConfigurationRevocationFixture(smartRouting: Boolean = true, ordin
         routePlanNetworkChanges = networkChanges,
         routePlanDeadlines = deadlines, nowMs = { 1_000L },
         logWarning = {}, logError = { _, _ -> },
+        initialSelectorControlRevision = initialSelectorControlRevision,
+        selectorControl = selectorControl,
     )
     init {
         monitor.start()

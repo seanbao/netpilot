@@ -105,7 +105,7 @@ var productionScopedEnhancements = scopedEnhancementController{ports: scopedEnha
 // protocols. Reserve half a batch for each under sustained load; unused room
 // goes to the other queue. Native drains re-signal the same bounded wake slot.
 func drainScopedEnhancementOutcomes(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
-	return drainScopedEnhancementOutcomeBatch(limit, native.DrainScopedEnhancementTCPOutcomes, native.DrainScopedEnhancementUDPOutcomes)
+	return drainScopedEnhancementOutcomeBatch(limit, native.DrainScopedEnhancementTCPOutcomes, native.DrainScopedEnhancementUDPObservations)
 }
 
 func drainScopedEnhancementOutcomeBatch(limit int, tcp, udp func(int) []appservice.RuntimeEnhancementTargetOutcomeWitness) []appservice.RuntimeEnhancementTargetOutcomeWitness {

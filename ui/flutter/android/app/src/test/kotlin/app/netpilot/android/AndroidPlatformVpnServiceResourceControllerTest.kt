@@ -786,7 +786,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         var abandons = 0
         private val handle = object : AndroidEngineRuntimeHandle {
             override fun start(config: String) = Unit
-            override fun reload(config: String) = Unit
+            override fun reload(config: String, profileID: String?) = Unit
             override fun close() = Unit
         }
         private var currentHandle: AndroidEngineRuntimeHandle? = null
@@ -823,7 +823,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
 
         val controller = AndroidPlatformVpnServiceResourceController(
             requiresTunRestart = { restartForApplicationSelection },
-            startCommandServer = { config ->
+            startCommandServer = { config, _ ->
                 events += "command:start:$config"
                 currentHandle = handle
                 network = true
@@ -836,7 +836,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                 )
                 handle
             },
-            startCommandServerWithObservation = if (!sourceAwareStart) null else { config, context ->
+            startCommandServerWithObservation = if (!sourceAwareStart) null else { config, context, _ ->
                 events += "source-aware-start"
                 startedContext = requireNotNull(context)
                 events += "command:start:$config"
@@ -846,7 +846,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                     tunGeneration = 1L, lastTunGeneration = 1L)
                 handle
             },
-            reloadCommandServer = { config ->
+            reloadCommandServer = { config, _ ->
                 events += "command:reload:$config"
                 if (reloadFails) error("injected reload failure")
             },
@@ -996,7 +996,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         private var network = false
         private val handle = object : AndroidEngineRuntimeHandle {
             override fun start(config: String) = Unit
-            override fun reload(config: String) = Unit
+            override fun reload(config: String, profileID: String?) = Unit
             override fun close() {
                 commandCloseCalls += 1
             }
@@ -1020,13 +1020,13 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                 },
             )
             controller = AndroidPlatformVpnServiceResourceController(
-                startCommandServer = { config ->
+                startCommandServer = { config, _ ->
                     events += "command:start:$config"
                     currentHandle = handle
                     network = true
                     handle
                 },
-                reloadCommandServer = { config ->
+                reloadCommandServer = { config, _ ->
                     events += "command:reload:$config"
                     monitors.first().emitConnectionFailed("old connections stream recv: EOF")
                 },

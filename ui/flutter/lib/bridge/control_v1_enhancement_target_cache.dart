@@ -137,12 +137,14 @@ class ScopedResponseStartPriorView {
       facts.hasEligibleForRank() ? facts.eligibleForRank : null;
 }
 
-/// Inert, frozen facts from an authenticated matched UDP exchange, not a
-/// socket, routing permission, RTT, TLS or application-completion receipt.
+/// Frozen diagnostics from a matched UDP exchange or proxy setup failure.
 class ScopedDatagramAttemptView {
   ScopedDatagramAttemptView._(pb.RuntimeEnhancementDatagramAttempt value)
       : facts = value.deepCopy()..freeze();
   final pb.RuntimeEnhancementDatagramAttempt facts;
+  bool get setupFailed => facts.stage == 'adapter_error';
+  int get firstReplyElapsedMs => facts.firstReplyElapsedMs;
+  String get quicInitialState => facts.quicInitialState;
 }
 
 // Match the Core's netip global-unicast/nonprivate test, not a new routing
@@ -193,38 +195,23 @@ List<ScopedDatagramAttemptView> validateScopedDatagramAttempts(
   final target = enhancementCacheTargetView(entry.target);
   final result = <ScopedDatagramAttemptView>[];
   for (final fact in entry.datagramAttempts) {
-    final peer = InternetAddress.tryParse(fact.peerIp);
+    final setupFailed = fact.stage == 'adapter_error';
     final paths = entry.paths
         .where((p) =>
             p.identityKind == 'scoped_branch' &&
             p.candidateIdentity == fact.candidateIdentity)
         .toList();
     _require(fact.identityKind == 'scoped_branch' &&
-        fact.stage == 'matched_bidirectional' &&
+        (setupFailed || fact.stage == 'matched_bidirectional') &&
         _text(fact.attemptId, 256) &&
         _text(fact.candidateIdentity, 512) &&
-        entry.paths.any((p) =>
-            p.identityKind == 'scoped_branch' &&
-            p.candidateIdentity == fact.candidateIdentity &&
-            p.level == 'bidirectional') &&
+        paths.any((p) => p.level == (setupFailed ? 'dial' : 'bidirectional')) &&
         paths
                 .map((p) =>
                     '${p.path.type}\u0000${p.path.name}\u0000${p.path.graphGeneration.toStringUnsigned()}')
                 .toSet()
                 .length ==
             1 &&
-        peer != null &&
-        peer.address == fact.peerIp &&
-        !fact.peerIp.contains('%') &&
-        _datagramPeerPublicAddress(peer) &&
-        fact.peerPort == target.port &&
-        fact.peerPort > 0 &&
-        (target.family == 'any' ||
-            target.family == 'ipv4' && peer.type == InternetAddressType.IPv4 ||
-            target.family == 'ipv6' && peer.type == InternetAddressType.IPv6) &&
-        (target.kind == 'domain' || fact.peerIp == target.value) &&
-        fact.sentBytes != Int64.ZERO &&
-        fact.receivedBytes != Int64.ZERO &&
         fact.startedAtUnixMs > Int64.ZERO &&
         fact.observedAtUnixMs >= fact.startedAtUnixMs &&
         fact.observedAtUnixMs <= Int64(snapshotUnixMs) &&
@@ -234,6 +221,34 @@ List<ScopedDatagramAttemptView> validateScopedDatagramAttempts(
         _validHistoryTime(fact.validUntilUnixMs) &&
         fact.adapterChain.length <= 8 &&
         fact.adapterChain.every((v) => _text(v, 256)));
+    if (setupFailed) {
+      _require(fact.peerIp.isEmpty &&
+          fact.peerPort == 0 &&
+          fact.sentBytes == Int64.ZERO &&
+          fact.receivedBytes == Int64.ZERO &&
+          fact.firstReplyElapsedMs == 0 &&
+          fact.quicInitialState.isEmpty &&
+          fact.adapterChain.isEmpty);
+    } else {
+      final peer = InternetAddress.tryParse(fact.peerIp);
+      _require(peer != null &&
+          peer.address == fact.peerIp &&
+          !fact.peerIp.contains('%') &&
+          _datagramPeerPublicAddress(peer) &&
+          fact.peerPort == target.port &&
+          (target.family == 'any' ||
+              target.family == 'ipv4' &&
+                  peer.type == InternetAddressType.IPv4 ||
+              target.family == 'ipv6' &&
+                  peer.type == InternetAddressType.IPv6) &&
+          (target.kind == 'domain' || fact.peerIp == target.value) &&
+          fact.sentBytes != Int64.ZERO &&
+          fact.receivedBytes != Int64.ZERO &&
+          fact.firstReplyElapsedMs >= 0 &&
+          fact.firstReplyElapsedMs <= 120000 &&
+          const {'', 'quic_v1_initial', 'quic_v2_initial', 'non_quic'}
+              .contains(fact.quicInitialState));
+    }
     result.add(ScopedDatagramAttemptView._(fact));
   }
   return List.unmodifiable(result);

@@ -121,7 +121,7 @@ Map<String, dynamic> _mockMihomoExecutionSummary(String content) {
 
 String _mockDefaultPath({
   required List<Map<String, String>> nodes,
-  required List<Map<String, String>> groups,
+  required List<Map<String, dynamic>> groups,
 }) {
   return groups.any((group) => group['name'] == 'SELECT')
       ? 'SELECT'
@@ -289,9 +289,10 @@ HostDiagnosticsView _emptyMockHostDiagnostics() => HostDiagnosticsView(
       ),
     );
 
-List<Map<String, String>> _mockGroups(String content) {
-  final groups = <Map<String, String>>[];
+List<Map<String, dynamic>> _mockGroups(String content) {
+  final groups = <Map<String, dynamic>>[];
   var inGroups = false;
+  var readingProxies = false;
   for (final rawLine in content.split('\n')) {
     final line = rawLine.trim();
     if (line == 'proxy-groups:') {
@@ -307,8 +308,35 @@ List<Map<String, String>> _mockGroups(String content) {
     if (line.startsWith('- name:')) {
       groups.add({
         'name': line.substring('- name:'.length).trim(),
-        'type': 'selector',
+        'type': 'select',
+        'proxies': <String>[],
       });
+      readingProxies = false;
+    } else if (groups.isNotEmpty && line.startsWith('type:')) {
+      groups.last['type'] = line.substring('type:'.length).trim();
+    } else if (groups.isNotEmpty && line.startsWith('default-selected:')) {
+      groups.last['default_selected'] =
+          line.substring('default-selected:'.length).trim();
+    } else if (groups.isNotEmpty && line.startsWith('proxies:')) {
+      final inline = line.substring('proxies:'.length).trim();
+      readingProxies = inline.isEmpty;
+      if (inline.startsWith('[') && inline.endsWith(']') && inline != '[]') {
+        groups.last['proxies'] = inline
+            .substring(1, inline.length - 1)
+            .split(',')
+            .map((name) => name.trim())
+            .toList();
+      }
+    } else if (readingProxies && line.startsWith('- ')) {
+      (groups.last['proxies'] as List<String>).add(line.substring(2).trim());
+    } else if (line.isNotEmpty && !line.startsWith('#')) {
+      readingProxies = false;
+      if (groups.isNotEmpty &&
+          (line.startsWith('use:') ||
+              RegExp(r'^include-all(?:-providers|-proxies)?:\s*true$')
+                  .hasMatch(line))) {
+        groups.last['dynamic_members'] = true;
+      }
     }
   }
   return groups;

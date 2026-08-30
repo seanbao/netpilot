@@ -157,15 +157,24 @@ func Status() TunnelStatus {
 }
 
 func SetSniffing(b bool) {
+	configMux.Lock()
+	defer configMux.Unlock()
 	if snifferDispatcher.Enable() {
-		configMux.Lock()
 		sniffingEnable = b
-		configMux.Unlock()
 	}
 }
 
 func IsSniffing() bool {
-	return sniffingEnable
+	return activeSniffer() != nil
+}
+
+func activeSniffer() *sniffer.Dispatcher {
+	configMux.RLock()
+	defer configMux.RUnlock()
+	if sniffingEnable && snifferDispatcher.Enable() {
+		return snifferDispatcher
+	}
+	return nil
 }
 
 // TCPIn return fan-in queue
@@ -623,7 +632,11 @@ func handleUDPConn(packet C.PacketAdapter) {
 		return
 	}
 	packet = ownerBound
-	if handleRouteScopedUDPPacket(packet) {
+	dispatcher := activeSniffer()
+	slot, slotOK := routeScopedUDPPacketSlot(packet)
+	needsSniff := dispatcher != nil && (!routeScopedUDPHostAvailable(dispatcher, slot.host) ||
+		dispatcher.RequiresUDPSniff(metadata, slot.host) || dispatcher.ForceDomain(metadata.Host))
+	if slotOK && handleRouteScopedUDPPacket(packet, slot, needsSniff) {
 		return
 	}
 
@@ -638,8 +651,8 @@ func handleUDPConn(packet C.PacketAdapter) {
 	sender, loaded := natTable.GetOrCreateWithNativeSource(key, func() (C.PacketSender, any) {
 		sender := newPacketSender()
 		packetSource = sender
-		if sniffingEnable && snifferDispatcher.Enable() {
-			wrapped := snifferDispatcher.UDPSniff(packet, sender)
+		if dispatcher != nil {
+			wrapped := dispatcher.UDPSniff(packet, sender, slot.host)
 			return wrapped, pendingRouteNativeUDPSource(key, wrapped, metadata)
 		}
 		return sender, pendingRouteNativeUDPSource(key, sender, metadata)
@@ -737,6 +750,15 @@ func handleUDPConn(packet C.PacketAdapter) {
 			sender.Process(pc, proxy)
 		}()
 	}
+	if loaded && needsSniff {
+		// An existing source NAT entry cannot sniff or apply the original
+		// rules to a different target. Keep its held socket on its own flow.
+		source, ok := loadRouteNativeUDPSource(key)
+		if !slotOK || !ok || source.sender != sender || source.slot != slot {
+			packet.Drop()
+			return
+		}
+	}
 	sender.Send(packet) // nonblocking
 }
 
@@ -770,11 +792,11 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 
 	conn := connCtx.Conn()
 	conn.ResetPeeked() // reset before sniffer
-	if sniffingEnable && snifferDispatcher.Enable() {
+	if dispatcher := activeSniffer(); dispatcher != nil {
 		// Try to sniff a domain when `preHandleMetadata` failed, this is usually
 		// caused by a "Fake DNS record missing" error when enhanced-mode is fake-ip.
 		previousHost := metadata.Host
-		sniff := func() bool { return snifferDispatcher.TCPSniff(conn, metadata) }
+		sniff := func() bool { return dispatcher.TCPSniff(conn, metadata) }
 		sniffed := false
 		if preHandleFailed {
 			sniffed = observePreMatchSniff(dnsObservationContext, metadata, sniff)

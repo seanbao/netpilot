@@ -14,6 +14,7 @@ import (
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/component/nat"
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/sniffer"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -115,11 +116,18 @@ func forgetRouteNativeUDPSource(key string, sender C.PacketSender) {
 	routeNativeUDPSourceRecords.Unlock()
 }
 
-// Sniffing must finish in its original native lane before it can authorize a
-// domain. This support predicate carries no lease/actor or permission.
-func RouteScopedUDPAssociationLaneAvailable() bool {
-	return !sniffingEnable || !snifferDispatcher.Enable()
+// RouteScopedUDPAssociationLaneAvailable reports the profile's support for a
+// known target host. An empty host reports whether pure-IP UDP can enter the
+// lane. Actual admission checks the packet and the original rule occurrence.
+func RouteScopedUDPAssociationLaneAvailable(host string) bool {
+	return routeScopedUDPHostAvailable(activeSniffer(), host)
 }
+
+func routeScopedUDPHostAvailable(dispatcher *sniffer.Dispatcher, host string) bool {
+	return dispatcher == nil || host != "" && !dispatcher.ForceDomain(host)
+}
+
+type routeScopedUDPSelectionContextKey struct{}
 
 var routeScopedUDPAssociations = struct {
 	sync.Mutex
@@ -182,18 +190,7 @@ func routeScopedUDPMetadataSlot(source string, m *C.Metadata) (routeScopedUDPSlo
 // leaves that native table/path completely unchanged. Existing associations
 // are found before consulting fresh consent/DNS clocks; they keep their real
 // socket and never re-rank or replay application packets.
-func handleRouteScopedUDPPacket(packet C.PacketAdapter) bool {
-	slot, ok := routeScopedUDPPacketSlot(packet)
-	if !ok {
-		return false
-	}
-	// Capture the original real pool/mapper observation BEFORE rule matching.
-	// Later acquisition must reject an A-B-A mapping or mapper replacement.
-	var mapping resolver.FakeIPMappingObservation
-	mappingRequired := packet.Metadata().DstIP.IsValid() && resolver.IsFakeIP(packet.Metadata().DstIP)
-	if mappingRequired {
-		mapping, _ = resolver.ObserveFakeIPMapping(packet.Metadata().DstIP)
-	}
+func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot, needsSniff bool) bool {
 	routeScopedUDPAssociations.Lock()
 	entry := routeScopedUDPAssociations.entries[slot]
 	protectedSource := false
@@ -210,6 +207,9 @@ func handleRouteScopedUDPPacket(packet C.PacketAdapter) bool {
 		entry.sender.Send(packet)
 		return true
 	}
+	if needsSniff && slot.host == "" {
+		return false
+	}
 	originalSource, nativeSourceKnown := loadRouteNativeUDPSource(slot.source)
 	// A known native association for this exact source/target and unchanged
 	// structural publication owns its existing socket. A newly cached choice
@@ -221,14 +221,22 @@ func handleRouteScopedUDPPacket(packet C.PacketAdapter) bool {
 	if !routeScopedUDPProbeEnabled() && !protectedSource && !nativeSourceKnown {
 		return false
 	}
-	// Sniffing may prevent fresh scoped admission, but it cannot skip a known
-	// explicit target's original REJECT/local/different-root hard boundary.
-	scopedLaneAvailable := RouteScopedUDPAssociationLaneAvailable()
+	// Capture the original real pool/mapper observation before the rule match.
+	// Later pin acquisition rejects a recycled or replaced mapping.
+	var mapping resolver.FakeIPMappingObservation
+	mappingRequired := packet.Metadata().DstIP.IsValid() && resolver.IsFakeIP(packet.Metadata().DstIP)
+	if mappingRequired {
+		mapping, _ = resolver.ObserveFakeIPMapping(packet.Metadata().DstIP)
+	}
 	m := packet.Metadata().Clone()
 	if err := preHandleMetadata(m); err != nil {
 		return false
 	}
-	proxy, rule, err := resolveMetadata(m)
+	ctx := context.Background()
+	if !needsSniff {
+		ctx = context.WithValue(ctx, routeScopedUDPSelectionContextKey{}, true)
+	}
+	proxy, rule, err := resolveMetadataContext(ctx, m)
 	if err != nil || proxy == nil {
 		return false
 	}
@@ -236,10 +244,10 @@ func handleRouteScopedUDPPacket(packet C.PacketAdapter) bool {
 		packet.Drop()
 		return true // An original hard rejection cannot borrow an older source pc.
 	}
-	actor, scoped := proxy.(*routeScopedProxy)
-	if scoped && !scopedLaneAvailable {
-		return false
+	if needsSniff {
+		return false // A known original REJECT has been checked; sniff in the native lane.
 	}
+	actor, scoped := proxy.(*routeScopedProxy)
 	if !scoped {
 		// Ordinary B's established native target/actor remains source-keyed.
 		// A new hard boundary or different actual original proxy may not use it.
@@ -486,16 +494,23 @@ func (a *RouteScopedUDPAssociation) NativeCurrent() bool {
 
 type RouteScopedUDPOutcomeFacts struct {
 	RouteScopedUDPAssociationFacts
-	Kind                       string
+	Kind, ErrorKind            string
 	ObservedAtUnixMS           int64
 	UploadBytes, DownloadBytes uint64
+	FirstReplyElapsedMS        uint32
+	QUICInitialState           string
 }
 
-// Constructed only by the real pc's successful full WriteTo and pre-DNAT
-// actual ReadFrom. A facts literal/JSON/association-created event cannot mint
-// the independent bidirectional receipt behind MatchedBidirectional.
+type routeScopedUDPFailedSetup struct {
+	actor    *routeScopedProxy
+	metadata *C.Metadata
+}
+
+// Bidirectional receipts require a real full write and matching pre-DNAT
+// read. Setup failures have their own custody and never own an association.
 type RouteScopedUDPOutcome struct {
 	association *RouteScopedUDPAssociation
+	failedSetup *routeScopedUDPFailedSetup
 	facts       RouteScopedUDPOutcomeFacts
 	matched     bool
 	claimed     atomic.Bool
@@ -519,47 +534,81 @@ func (o *RouteScopedUDPOutcome) Association() *RouteScopedUDPAssociation {
 	return o.association
 }
 func (o *RouteScopedUDPOutcome) ObservationCustody() RouteScopedObservationCustody {
-	if o == nil || o.association == nil || o.association.actor == nil {
-		return nil
+	if o != nil {
+		if o.failedSetup != nil {
+			return o.failedSetup.actor.observationCustody
+		}
+		if o.association != nil && o.association.actor != nil {
+			return o.association.actor.observationCustody
+		}
 	}
-	return o.association.actor.observationCustody
+	return nil
 }
 func (o *RouteScopedUDPOutcome) Current() bool {
-	return o != nil && o.association != nil && o.association.admitted && o.association.NativeCurrent() &&
-		o.facts.Permit == o.association.facts.Permit && o.facts.AttemptID == o.association.facts.AttemptID &&
-		o.facts.ObservedAtUnixMS >= o.facts.StartedAtUnixMS
+	if o == nil || o.facts.ObservedAtUnixMS < o.facts.StartedAtUnixMS {
+		return false
+	}
+	if failure := o.failedSetup; failure != nil {
+		p := failure.actor
+		return p.leafInvoked.Load() && p.network == C.UDP && o.facts.Permit == p.execution.facts && o.facts.CandidateIdentity == p.execution.candidateIdentity &&
+			o.facts.AttemptID == p.udpAttemptID() && p.current(context.Background(), failure.metadata)
+	}
+	return o.association != nil && o.association.admitted && o.association.NativeCurrent() &&
+		o.facts.Permit == o.association.facts.Permit && o.facts.AttemptID == o.association.facts.AttemptID
+}
+func (o *RouteScopedUDPOutcome) ConcreteSetupFailure() bool {
+	return o != nil && o.failedSetup != nil && o.facts.Kind == "adapter_error" && o.Current()
 }
 func (o *RouteScopedUDPOutcome) Claim() bool {
 	return o.Current() && o.claimed.CompareAndSwap(false, true)
 }
 func (o *RouteScopedUDPOutcome) MatchedBidirectional() bool {
-	return o.Current() && o.matched && o.facts.Kind == "datagram_bidirectional" && o.facts.UploadBytes > 0 && o.facts.DownloadBytes > 0 &&
+	return o != nil && o.association != nil && o.matched && o.Current() && o.facts.Kind == "datagram_bidirectional" && o.facts.UploadBytes > 0 && o.facts.DownloadBytes > 0 &&
 		o.facts.PeerIP == o.association.peer.Addr().String() && o.facts.PeerPort == o.association.peer.Port()
 }
 
 type routeScopedUDPPacketConn struct {
 	C.PacketConn
-	association    *RouteScopedUDPAssociation
-	mu             sync.Mutex
-	pending        bool
-	pendingBytes   uint64
-	sent, received uint64
-	published      bool
-	closeOnce      sync.Once
-	mappingPin     resolver.FakeIPMappingPin
+	association          *RouteScopedUDPAssociation
+	writeMu              sync.Mutex
+	mu                   sync.Mutex
+	pendingWrite         time.Time
+	firstWrite           time.Time
+	firstReply           time.Time
+	firstPacketInspected bool
+	quicInitialState     string
+	sent, received       uint64
+	published            bool
+	closeOnce            sync.Once
+	mappingPin           resolver.FakeIPMappingPin
 }
 
+// outcome is called under mu or before the wrapper is shared with the sender.
 func (c *routeScopedUDPPacketConn) outcome(kind string, matched bool, up, down uint64) *RouteScopedUDPOutcome {
 	return &RouteScopedUDPOutcome{association: c.association, matched: matched,
 		facts: RouteScopedUDPOutcomeFacts{RouteScopedUDPAssociationFacts: c.association.Facts(), Kind: kind,
-			ObservedAtUnixMS: time.Now().UnixMilli(), UploadBytes: up, DownloadBytes: down}}
+			ObservedAtUnixMS: time.Now().UnixMilli(), UploadBytes: up, DownloadBytes: down,
+			FirstReplyElapsedMS: c.firstReplyElapsedMS(), QUICInitialState: c.quicInitialState}}
 }
-func (c *routeScopedUDPPacketConn) publish(o *RouteScopedUDPOutcome) {
+func (c *routeScopedUDPPacketConn) firstReplyElapsedMS() uint32 {
+	if c.firstWrite.IsZero() || c.firstReply.IsZero() {
+		return 0
+	}
+	ms := c.firstReply.Sub(c.firstWrite).Milliseconds()
+	if ms < 1 {
+		return 1 // Reserve zero for an unobserved reply.
+	}
+	if ms > 120000 {
+		return 120000
+	}
+	return uint32(ms)
+}
+func (p *routeScopedProxy) publishUDPOutcome(o *RouteScopedUDPOutcome) {
 	if o == nil {
 		return
 	}
 	defer func() { _ = recover() }()
-	if observer, ok := c.association.actor.execution.permit.(routeScopedUDPObserver); ok {
+	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok {
 		observer.ObserveRouteScopedUDPOutcome(o)
 	}
 }
@@ -573,38 +622,55 @@ func (c *routeScopedUDPPacketConn) matchedLocked() *RouteScopedUDPOutcome {
 	return outcome
 }
 func (c *routeScopedUDPPacketConn) WriteTo(data []byte, addr net.Addr) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	peer, ok := routePacketPeer(addr)
 	if !ok || peer != c.association.peer || c.association.closedAt.Load() != 0 {
 		return 0, C.ErrScopedExecutionRevoked
 	}
 	c.mu.Lock()
-	c.pending, c.pendingBytes = true, uint64(len(data))
+	if !c.firstPacketInspected {
+		info, _ := sniffer.InspectQUICInitial(data)
+		c.quicInitialState = info.State
+		c.firstPacketInspected = true
+	}
+	if len(data) > 0 {
+		c.pendingWrite = time.Now()
+	}
 	c.mu.Unlock()
 	n, err := c.PacketConn.WriteTo(data, addr)
 	c.mu.Lock()
-	c.pending, c.pendingBytes = false, 0
 	if err == nil && n == len(data) && n > 0 {
+		if c.firstWrite.IsZero() {
+			c.firstWrite = c.pendingWrite
+		}
 		c.sent += uint64(n)
 	} else if c.sent == 0 {
 		c.received = 0
+		c.firstReply = time.Time{}
 	}
+	c.pendingWrite = time.Time{}
 	o := c.matchedLocked()
 	c.mu.Unlock()
-	c.publish(o)
+	c.association.actor.publishUDPOutcome(o)
 	return n, err
 }
 func (c *routeScopedUDPPacketConn) observeReply(n int, addr net.Addr) {
+	now := time.Now()
 	peer, ok := routePacketPeer(addr)
 	if n <= 0 || !ok || peer != c.association.peer {
 		return
 	}
 	c.mu.Lock()
-	if c.sent > 0 || c.pending && c.pendingBytes > 0 {
+	if c.sent > 0 && !now.Before(c.firstWrite) || !c.pendingWrite.IsZero() && !now.Before(c.pendingWrite) {
+		if c.firstReply.IsZero() {
+			c.firstReply = now
+		}
 		c.received += uint64(n)
 	}
 	o := c.matchedLocked()
 	c.mu.Unlock()
-	c.publish(o)
+	c.association.actor.publishUDPOutcome(o)
 }
 func (c *routeScopedUDPPacketConn) ReadFrom(data []byte) (int, net.Addr, error) {
 	n, peer, err := c.PacketConn.ReadFrom(data)
@@ -629,31 +695,70 @@ func (c *routeScopedUDPPacketConn) Close() (err error) {
 		}()
 		err = c.PacketConn.Close()
 		c.association.closedAt.Store(time.Now().UnixMilli())
-		c.publish(c.outcome("association_closed", false, 0, 0))
+		c.mu.Lock()
+		outcome := c.outcome("association_closed", false, 0, 0)
+		c.mu.Unlock()
+		c.association.actor.publishUDPOutcome(outcome)
 	})
 	return err
 }
 
-func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Metadata) (C.PacketConn, error) {
+func (p *routeScopedProxy) udpAttemptID() string {
+	return fmt.Sprintf("native-scoped-udp-v1:%d", p.attemptID.Load())
+}
+
+func (p *routeScopedProxy) udpAttemptFacts(bindingOrdinal uint32, started time.Time) RouteScopedUDPAssociationFacts {
+	return RouteScopedUDPAssociationFacts{
+		Permit: p.execution.facts, Resolution: p.resolution, BindingOrdinal: bindingOrdinal,
+		CandidateIdentity: p.execution.candidateIdentity, AttemptID: p.udpAttemptID(),
+		StartedAtUnixMS: started.UnixMilli(), Candidates: append([]RouteScopedCandidateFact(nil), p.candidateFacts...),
+	}
+}
+
+func (p *routeScopedProxy) udpSetupError(m *C.Metadata, started time.Time, err error) *RouteScopedUDPOutcome {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, C.ErrScopedExecutionRevoked) || errors.Is(err, C.ErrTransferPathChanged) {
+		return nil
+	}
+	binding, ok := LookupRouteAuthorityBinding(p.resolution)
+	if !ok {
+		return nil
+	}
+	kind := routeAttemptFailureKind(err)
+	if kind != "connection_refused" && kind != "proxy_connect_rejected" {
+		kind = "dial_error"
+	}
+	return &RouteScopedUDPOutcome{
+		failedSetup: &routeScopedUDPFailedSetup{actor: p, metadata: m.Clone()},
+		facts: RouteScopedUDPOutcomeFacts{RouteScopedUDPAssociationFacts: p.udpAttemptFacts(binding.BindingOrdinal, started),
+			Kind: "adapter_error", ErrorKind: kind, ObservedAtUnixMS: time.Now().UnixMilli()},
+	}
+}
+
+func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Metadata) (C.PacketConn, *RouteScopedUDPOutcome, error) {
 	if p == nil || p.network != C.UDP || !p.allocationCurrent(ctx, m) || m.RouteScopedExecution != p ||
 		!p.attemptID.CompareAndSwap(0, routeScopedTCPAttemptSequence.Add(1)) {
-		return nil, C.ErrScopedExecutionRevoked
+		return nil, nil, C.ErrScopedExecutionRevoked
 	}
 	ctx = C.WithScopedExecutionGuard(ctx, p)
 	if !p.touchRoot(ctx, m) {
-		return nil, C.ErrScopedExecutionRevoked
+		return nil, nil, C.ErrScopedExecutionRevoked
 	}
 	started := time.Now()
 	pc, err := p.entry.ListenPacketContext(ctx, m)
-	if err != nil || pc == nil || !p.allocationCurrent(ctx, m) || ctx.Err() != nil || !p.leafInvoked.Load() {
+	current := p.leafInvoked.Load() && p.allocationCurrent(ctx, m) && ctx.Err() == nil
+	if err != nil || pc == nil || !current {
 		if pc != nil {
 			_ = pc.Close()
-			return nil, errors.Join(errRouteScopedUDPReturnedConnection, err, C.ErrScopedExecutionRevoked)
+			return nil, nil, errors.Join(errRouteScopedUDPReturnedConnection, err, C.ErrScopedExecutionRevoked)
 		}
 		if err != nil {
-			return nil, err
+			if current {
+				return nil, p.udpSetupError(m, started, err), err
+			}
+			return nil, nil, err
 		}
-		return nil, C.ErrScopedExecutionRevoked
+		return nil, nil, C.ErrScopedExecutionRevoked
 	}
 	if p.entry != p.execution.candidateRoot {
 		pc.AppendToChains(p.execution.candidateRoot)
@@ -661,24 +766,23 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 	peer := m.AddrPort()
 	if !peer.IsValid() || peer.Addr().Zone() != "" || !peer.Addr().IsGlobalUnicast() || peer.Addr().IsPrivate() || peer.Addr().IsLoopback() || peer.Addr().IsLinkLocalUnicast() {
 		_ = pc.Close()
-		return nil, errors.Join(errRouteScopedUDPReturnedConnection, C.ErrScopedExecutionRevoked)
+		return nil, nil, errors.Join(errRouteScopedUDPReturnedConnection, C.ErrScopedExecutionRevoked)
 	}
 	binding, ok := LookupRouteAuthorityBinding(p.resolution)
 	if !ok {
 		_ = pc.Close()
-		return nil, errors.Join(errRouteScopedUDPReturnedConnection, C.ErrScopedExecutionRevoked)
+		return nil, nil, errors.Join(errRouteScopedUDPReturnedConnection, C.ErrScopedExecutionRevoked)
 	}
-	a := &RouteScopedUDPAssociation{actor: p, metadata: m.Clone(), peer: peer,
-		facts: RouteScopedUDPAssociationFacts{Permit: p.execution.facts, Resolution: p.resolution, BindingOrdinal: binding.BindingOrdinal,
-			CandidateIdentity: p.execution.candidateIdentity, AttemptID: fmt.Sprintf("native-scoped-udp-v1:%d", p.attemptID.Load()),
-			StartedAtUnixMS: started.UnixMilli(), AdapterChain: append([]string(nil), pc.Chains()...), RequestedAddress: peer.Addr().String(),
-			PeerIP: peer.Addr().String(), PeerPort: peer.Port(), Candidates: append([]RouteScopedCandidateFact(nil), p.candidateFacts...)}}
+	facts := p.udpAttemptFacts(binding.BindingOrdinal, started)
+	facts.AdapterChain = append([]string(nil), pc.Chains()...)
+	facts.RequestedAddress, facts.PeerIP, facts.PeerPort = peer.Addr().String(), peer.Addr().String(), peer.Port()
+	a := &RouteScopedUDPAssociation{actor: p, metadata: m.Clone(), peer: peer, facts: facts}
 	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok && a.NativeCurrent() {
 		a.admitted = observer.AdmitRouteScopedUDPAssociation(a)
 	}
 	result := &routeScopedUDPPacketConn{PacketConn: pc, association: a}
-	result.publish(result.outcome("datagram_association_created", false, 0, 0))
-	return result, nil
+	p.publishUDPOutcome(result.outcome("datagram_association_created", false, 0, 0))
+	return result, nil, nil
 }
 
 func PrepareRouteScopedUDPSequence(ctx context.Context, ordered []*RouteScopedSelection) *RouteScopedSelection {
@@ -702,6 +806,16 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 	if len(actors) > MaxRouteScopedUDPAttempts {
 		return nil, C.ErrScopedExecutionRevoked
 	}
+	// Publish only after the already chosen setup sequence settles. Control
+	// ingestion can then inform later associations without interrupting this one.
+	var failures [MaxRouteScopedUDPAttempts]*RouteScopedUDPOutcome
+	defer func() {
+		for i, failure := range failures {
+			if failure != nil {
+				actors[i].publishUDPOutcome(failure)
+			}
+		}
+	}()
 	var last error
 	for index, actor := range actors {
 		if actor == nil || ctx.Err() != nil || !sameScopedPermit(actor.execution.permit, p.execution.permit) || actor.resolution != p.resolution {
@@ -710,8 +824,9 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 		attemptMetadata := m.Clone()
 		attemptMetadata.RouteScopedExecution = actor
 		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		pc, err := listenRouteScopedPacket(attemptCtx, actor, attemptMetadata)
+		pc, failure, err := listenRouteScopedPacket(attemptCtx, actor, attemptMetadata)
 		cancel()
+		failures[index] = failure
 		if pc != nil {
 			*m = *attemptMetadata
 			return pc, err

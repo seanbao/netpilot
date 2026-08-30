@@ -12,6 +12,9 @@ import app.netpilot.contract.v1.RuntimeLogLevel
 import app.netpilot.contract.v1.RuntimePolicy
 import app.netpilot.contract.v1.RuntimeStrategy
 import app.netpilot.contract.v1.SchemaMetadata
+import app.netpilot.contract.v1.SelectorGroupOverridesSnapshot
+import app.netpilot.contract.v1.SelectorGroupSelection
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -61,6 +64,50 @@ class AndroidRuntimeSnapshotProviderTest {
             "DOMAIN|example.com|proxy_group|Proxy|balanced",
             snapshot.decisionCacheSignature(),
         )
+    }
+
+    @Test
+    fun `engine start and reload replay active profile OP110 before starting TUN or returning to monitor`() {
+        val events = mutableListOf<String>()
+        var controlRevision = 4L
+        var member = "東京 \"edge\""
+        val provider = AndroidControlV1RuntimeSnapshotProvider(
+            ensureCoreInitialized = {},
+            executeCoreControlV1 = { raw ->
+                val request = RequestEnvelope.parseFrom(raw)
+                events += "read:${request.execute.getRuntimeConfig.profileId}"
+                success(request, runtimeResponse().toBuilder().setSelectorOverrides(
+                    SelectorGroupOverridesSnapshot.newBuilder().setControlRevision(controlRevision).addSelections(
+                        SelectorGroupSelection.newBuilder().setGroupName("Gateway").setSelectedMember(member),
+                    ),
+                )).toByteArray()
+            },
+            nowMs = { NOW },
+            requestID = { "native-selector-overrides" },
+        )
+        val handle = AndroidMihomoEngineRuntimeHandle(
+            platformOwner = Any(), attachPlatform = {}, detachPlatform = {},
+            validateConfig = {}, loadConfig = { events += "load" }, reloadConfig = { events += "reload" },
+            openTun = { 3 }, startTun = { events += "start-tun" }, releaseTunAfterFailedStart = {},
+            stopTun = {}, shutdown = {},
+            selectorControl = AndroidMihomoSelectorControl(runtimeSnapshots = provider, applyInitial = { json ->
+                val overrides = JSONObject(json)
+                assertEquals(1, overrides.length())
+                events += "selection:${overrides.getString("Gateway")}"
+                "{}"
+            }),
+        )
+
+        handle.startWithObservation("config", null, "profile-1")
+        assertEquals(listOf("load", "read:profile-1", "selection:$member", "start-tun"), events)
+        assertEquals(4L, handle.selectorControlRevision)
+        events.clear()
+        member = "DIRECT"
+        controlRevision++
+        handle.reload("new config", "profile-1")
+        assertEquals(listOf("reload", "read:profile-1", "selection:DIRECT"), events)
+        assertEquals(5L, handle.selectorControlRevision)
+        handle.close()
     }
 
     @Test

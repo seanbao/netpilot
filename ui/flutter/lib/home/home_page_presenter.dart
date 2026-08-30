@@ -572,8 +572,22 @@ class HomePagePresenter {
                   snapshotAuthorityConfirmed: liveOwner != null,
                   minimumStateVersion: liveVersion,
                   profile: profile,
+                  runtimeConfig: workspace.runtimeConfig,
                   sessionNodeTraffic: liveOwner == null ? null : traffic,
                   pathProbeResult: workspace.pathProbeResult,
+                  onSelectGroupMember: liveOwner == null || profile == null
+                      ? null
+                      : (action, {required closeExistingConnections}) async {
+                          if (!currentLiveScope()) return null;
+                          return controller.setSelectorGroupSelection(action,
+                              closeExistingConnections:
+                                  closeExistingConnections);
+                        },
+                  hasSavedSelectorGroupGrant: profile == null ||
+                          controller.enhancementGrants == null
+                      ? null
+                      : (groupName) => controller.hasSavedSelectorGroupGrant(
+                          profile.id, groupName),
                   probeInProgress: probeInProgress,
                   onProbePaths: liveOwner == null ||
                           interactionsBlocked && !probeInProgress

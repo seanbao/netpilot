@@ -63,10 +63,18 @@ func (o *ScopedEnhancementUDPOutcome) TargetDatagramExchange() (appservice.Runti
 	if o == nil || !o.Current() || !o.native.MatchedBidirectional() {
 		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
 	}
-	f := o.native.Facts()
+	return scopedUDPExchange(o.native.Facts()), true
+}
+
+func scopedUDPExchange(f tunnel.RouteScopedUDPOutcomeFacts) appservice.RuntimeEnhancementTargetDatagramExchange {
 	return appservice.RuntimeEnhancementTargetDatagramExchange{AttemptID: f.AttemptID, CandidateIdentity: f.CandidateIdentity,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, SentBytes: f.UploadBytes,
-		ReceivedBytes: f.DownloadBytes, PeerIP: f.PeerIP, PeerPort: f.PeerPort}, true
+		ReceivedBytes: f.DownloadBytes, PeerIP: f.PeerIP, PeerPort: f.PeerPort,
+		FirstReplyElapsedMS: f.FirstReplyElapsedMS, QUICInitialState: f.QUICInitialState}
+}
+
+func (o *ScopedEnhancementUDPOutcome) TargetDatagramSetupFailed() bool {
+	return o != nil && o.facts.Kind == "adapter_error" && o.native.ConcreteSetupFailure()
 }
 
 func (s *ScopedEnhancementExecution) ObserveRouteScopedUDPOutcome(native *tunnel.RouteScopedUDPOutcome) {
@@ -80,7 +88,7 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 	// Association allocation and silence/close carry no target-learning fact.
 	// Retain their private slot, not an unlearnable Core transaction competing
 	// with this association's unique actual matched reply.
-	if f.Kind != "datagram_bidirectional" {
+	if f.Kind != "datagram_bidirectional" && f.Kind != "adapter_error" {
 		if scopedTCPOutcomeQueue.mu.TryLock() {
 			if f.Kind == "association_closed" && native.Association().MatchedOutcome() == nil {
 				delete(scopedTCPOutcomeQueue.udpPending, native.Association())
@@ -113,7 +121,7 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 		return
 	}
 	o := &ScopedEnhancementUDPOutcome{session: s, native: native, facts: appservice.RuntimeEnhancementTargetOutcome{
-		Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind,
+		Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind, ErrorKind: f.ErrorKind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS,
 		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, AdapterChain: append([]string(nil), f.AdapterChain...),
 		RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.Resolution.DestinationIsFakeIP}}
@@ -161,10 +169,19 @@ func (o *ScopedEnhancementUDPOutcome) SettleTargetDatagramExchange(exact appserv
 		return
 	}
 	f := o.native.Facts()
-	original := appservice.RuntimeEnhancementTargetDatagramExchange{AttemptID: f.AttemptID, CandidateIdentity: f.CandidateIdentity, StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, SentBytes: f.UploadBytes, ReceivedBytes: f.DownloadBytes, PeerIP: f.PeerIP, PeerPort: f.PeerPort}
-	if f.Kind == "datagram_bidirectional" && original == exact {
+	if f.Kind == "datagram_bidirectional" && scopedUDPExchange(f) == exact {
 		o.settled.Store(true)
 	}
+}
+
+func (o *ScopedEnhancementUDPOutcome) AcknowledgeCommittedTargetObservation() {
+	if o != nil && o.facts.Kind == "adapter_error" {
+		o.settled.Store(true)
+	}
+}
+
+func (o *ScopedEnhancementUDPOutcome) TargetObservationPending() bool {
+	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) DatagramObservationPending() bool {
 	return o != nil && o.native != nil && !o.settled.Load() && o.facts.Kind == "datagram_bidirectional" && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
@@ -177,6 +194,17 @@ func (o *ScopedEnhancementUDPOutcome) TerminalObservationRetryUntilUnixMS() int6
 }
 
 func DrainScopedEnhancementUDPOutcomes(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
+	return drainScopedEnhancementUDPObservations(limit, false)
+}
+
+// DrainScopedEnhancementUDPObservations delivers setup failures and matched
+// exchanges to the existing control worker under the shared outcome budget.
+// Exchange readers can still drain only the original reply receipts.
+func DrainScopedEnhancementUDPObservations(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
+	return drainScopedEnhancementUDPObservations(limit, true)
+}
+
+func drainScopedEnhancementUDPObservations(limit int, includeSetupFailures bool) []appservice.RuntimeEnhancementTargetOutcomeWitness {
 	if limit <= 0 {
 		return nil
 	}
@@ -200,9 +228,22 @@ func DrainScopedEnhancementUDPOutcomes(limit int) []appservice.RuntimeEnhancemen
 	if !scopedTCPOutcomeQueue.mu.TryLock() {
 		return nil
 	}
-	n := min(limit, len(scopedTCPOutcomeQueue.udpRows))
-	rows := append([]*ScopedEnhancementUDPOutcome(nil), scopedTCPOutcomeQueue.udpRows[:n]...)
-	scopedTCPOutcomeQueue.udpRows = append([]*ScopedEnhancementUDPOutcome(nil), scopedTCPOutcomeQueue.udpRows[n:]...)
+	now := time.Now().UnixMilli()
+	rows := make([]*ScopedEnhancementUDPOutcome, 0, min(limit, len(scopedTCPOutcomeQueue.udpRows)))
+	kept := scopedTCPOutcomeQueue.udpRows[:0]
+	for _, row := range scopedTCPOutcomeQueue.udpRows {
+		setupFailure := row.facts.Kind == "adapter_error"
+		if setupFailure && now >= row.facts.ObservedAtUnixMS+500 {
+			continue
+		}
+		if len(rows) < limit && (includeSetupFailures || !setupFailure) {
+			rows = append(rows, row)
+		} else {
+			kept = append(kept, row)
+		}
+	}
+	clear(scopedTCPOutcomeQueue.udpRows[len(kept):])
+	scopedTCPOutcomeQueue.udpRows = kept
 	remaining := len(scopedTCPOutcomeQueue.udpRows) != 0
 	scopedTCPOutcomeQueue.mu.Unlock()
 	if remaining {
@@ -276,12 +317,16 @@ func init() {
 			return false
 		}
 		for _, s := range set.sessions {
-			if s != nil && !s.retired.Load() && s.selectionLearner() != nil && len(s.networks["udp"].branches) != 0 {
+			if s.hasScopedUDPLane() {
 				return true
 			}
 		}
 		return false
 	})
+}
+
+func (s *ScopedEnhancementExecution) hasScopedUDPLane() bool {
+	return s != nil && !s.retired.Load() && s.selectionLearner() != nil && len(s.networks["udp"].branches) != 0
 }
 
 // Observation admission is independent from transport continuation. Expired

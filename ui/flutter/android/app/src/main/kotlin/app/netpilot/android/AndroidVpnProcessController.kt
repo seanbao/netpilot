@@ -135,6 +135,13 @@ internal object AndroidVpnProcessController {
         )
     } ?: false
 
+    fun applySelectorGroupSelection(
+        expectedSession: AndroidTunnelSessionRef,
+        command: app.netpilot.contract.v1.SetSelectorGroupSelectionRequest,
+    ): Boolean = state.captureActiveOwner { owner, lease ->
+        owner.applySelectorGroupSelectionFromProcess(lease, expectedSession, command)
+    } ?: false
+
     /**
      * One Service-generation-fenced data-plane bundle for OP218.
      *

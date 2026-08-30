@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.netpilot.contract.v1.TunnelRuntimeSnapshot
 
 /** Codec/read contract only: fake native metadata cannot establish execution authority. */
 class AndroidScopedEnhancementExecutionStatusTest {
@@ -16,6 +17,8 @@ class AndroidScopedEnhancementExecutionStatusTest {
         assertFalse(status.current)
         assertEquals(0, status.scopeCount)
         assertTrue(status.tcpOnly)
+        assertFalse(status.udpEnabled)
+        assertFalse(status.udpSniffBlocked)
     }
 
     @Test
@@ -43,16 +46,42 @@ class AndroidScopedEnhancementExecutionStatusTest {
     }
 
     @Test
+    fun `native capability flags round trip through control v1 for TCP and UDP`() {
+        for ((udp, sniffBlocked) in listOf(false to false, true to false, false to true, true to true)) {
+            val status = AndroidScopedEnhancementExecutionStatus.decode(installed()
+                .put("tcp_only", !udp).put("udp_enabled", udp).put("udp_sniff_blocked", sniffBlocked).toString())
+            val monitor = AndroidRuntimeMonitorSnapshot(
+                connectionState = AndroidRuntimeMonitorConnectionState.Connected,
+                eventCount = 0, observationReports = 0, observationsReported = 0, metricReports = 0,
+                metricSamplesReported = 0, successfulMetricSamplesSkipped = 0, skippedEventCount = 0,
+                probeQueued = 0, probeRun = 0, snapshotStages = 0, reportFailures = 0, lastError = "",
+                pendingEventBatches = 0, droppedEventBatches = 0, scopedEnhancement = status,
+            )
+            val runtime = AndroidTunnelStatusProjector.runtime(tunnelRuntimeFixture(monitor = monitor))
+            val wire = TunnelRuntimeSnapshot.parseFrom(runtime.toByteArray()).monitor.scopedEnhancement
+            assertTrue(wire.hasTcpOnly() && wire.hasUdpEnabled() && wire.hasUdpSniffBlocked())
+            assertEquals(!udp, wire.tcpOnly)
+            assertEquals(udp, wire.udpEnabled)
+            assertEquals(sniffBlocked, wire.udpSniffBlocked)
+        }
+    }
+
+    @Test
     fun `actual Android network may narrow native current but cannot renew a stale collection`() {
         val network = AndroidRoutingNetworkContext(1, 2, AndroidRoutingNetworkTransport.WIFI,
             false, true, false, 3, 4)
-        val status = AndroidScopedEnhancementExecutionStatus.decode(installed().toString())
+        val status = AndroidScopedEnhancementExecutionStatus.decode(installed()
+            .put("tcp_only", false).put("udp_enabled", true).put("udp_sniff_blocked", true).toString())
         assertTrue(status.fencedToAndroidNetwork(network).current)
+        assertTrue(status.fencedToAndroidNetwork(network).udpEnabled)
         for (changed in listOf(network.copy(androidNetworkGeneration = 2), network.copy(revision = 3),
             network.copy(dnsEpoch = 5), network.copy(routeEpoch = 5))) {
             val narrowed = status.fencedToAndroidNetwork(changed)
             assertTrue(narrowed.installed)
             assertFalse(narrowed.current)
+            assertFalse(narrowed.udpEnabled)
+            assertFalse(narrowed.udpSniffBlocked)
+            assertTrue(narrowed.tcpOnly)
             assertEquals(status.validUntilUnixMS, narrowed.validUntilUnixMS)
         }
         assertFalse(status.copy(current = false).fencedToAndroidNetwork(network).current)
@@ -62,6 +91,8 @@ class AndroidScopedEnhancementExecutionStatusTest {
     fun `unsupported capability coercion overflow and inconsistent shapes are rejected`() {
         val corruptions: List<(JSONObject) -> Unit> = listOf(
             { it.put("schema_version", 2) }, { it.put("tcp_only", false) },
+            { it.put("udp_enabled", true) }, { it.put("udp_sniff_blocked", "true") },
+            { it.remove("udp_enabled") },
             { it.put("current", "true") }, { it.put("scope_count", 65) },
             { it.put("scope_count", 1.5) }, { it.put("native_epoch", "7") },
             { it.put("native_epoch", -1) }, { it.put("native_epoch", java.math.BigInteger("18446744073709551616")) },
@@ -111,4 +142,5 @@ class AndroidScopedEnhancementExecutionStatusTest {
         .put("valid_until_unix_ms", 0).put("tcp_only", true).put("network_context_id", "")
         .put("android_network_generation", 0).put("network_generation", 0).put("dns_epoch", 0)
         .put("route_epoch", 0).put("native_epoch", 0).put("rule_revision", "").put("proxy_revision", "")
+        .put("udp_enabled", false).put("udp_sniff_blocked", false)
 }

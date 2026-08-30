@@ -84,6 +84,10 @@ func (s *Selector) Now() string {
 	return s.selectedProxy(false).Name()
 }
 
+func (s *Selector) RouteDefaultSelected() string {
+	return s.routeDefaultSelected
+}
+
 func (s *Selector) Set(name string) error {
 	for _, proxy := range s.GetProxies(false) {
 		if proxy.Name() == name {

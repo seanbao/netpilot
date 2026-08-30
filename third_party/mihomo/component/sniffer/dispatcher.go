@@ -34,6 +34,10 @@ type Dispatcher struct {
 }
 
 func (sd *Dispatcher) shouldOverride(metadata *C.Metadata) bool {
+	return sd.shouldOverrideHost(metadata, metadata.Host)
+}
+
+func (sd *Dispatcher) shouldOverrideHost(metadata *C.Metadata, host string) bool {
 	for _, matcher := range sd.skipDstAddress {
 		if matcher.MatchIp(metadata.DstIP) {
 			return false
@@ -44,30 +48,36 @@ func (sd *Dispatcher) shouldOverride(metadata *C.Metadata) bool {
 			return false
 		}
 	}
-	if metadata.Host == "" && sd.parsePureIp {
+	if host == "" && sd.parsePureIp {
 		return true
 	}
 	if metadata.DNSMode == C.DNSMapping && sd.forceDnsMapping {
 		return true
 	}
-	return sd.forceSniff(metadata)
+	return sd.ForceDomain(host)
 }
 
-func (sd *Dispatcher) forceSniff(metadata *C.Metadata) bool {
+// ForceDomain reports a match against the configured force-domain list.
+func (sd *Dispatcher) ForceDomain(host string) bool {
 	for _, matcher := range sd.forceDomain {
-		if matcher.MatchDomain(metadata.Host) {
+		if matcher.MatchDomain(host) {
 			return true
 		}
 	}
 	return false
 }
 
+// RequiresUDPSniff checks the override policy using an already known target.
+func (sd *Dispatcher) RequiresUDPSniff(metadata *C.Metadata, host string) bool {
+	return sd.shouldOverrideHost(metadata, host)
+}
+
 // UDPSniff is called when a UDP NAT is created and passed the first initialization packet.
 // It may return a wrapped packetSender if the sniffer process needs to wait for multiple packets.
 // This function must be non-blocking, and any blocking operations should be done in the wrapped packetSender.
-func (sd *Dispatcher) UDPSniff(packet C.PacketAdapter, packetSender C.PacketSender) C.PacketSender {
+func (sd *Dispatcher) UDPSniff(packet C.PacketAdapter, packetSender C.PacketSender, knownHost string) C.PacketSender {
 	metadata := packet.Metadata()
-	if sd.shouldOverride(metadata) {
+	if sd.shouldOverride(metadata) || knownHost != "" && sd.shouldOverrideHost(metadata, knownHost) {
 		for current, config := range sd.sniffers {
 			if current.SupportNetwork() == C.UDP || current.SupportNetwork() == C.ALLNet {
 				inWhitelist := current.SupportPort(metadata.DstPort)
@@ -119,7 +129,7 @@ func (sd *Dispatcher) TCPSniff(conn *N.BufferedConn, metadata *C.Metadata) bool 
 		if !inWhitelist {
 			return false
 		}
-		forceSniffer := sd.forceSniff(metadata)
+		forceSniffer := sd.ForceDomain(metadata.Host)
 
 		dst := metadata.AddrPort()
 		if !forceSniffer {

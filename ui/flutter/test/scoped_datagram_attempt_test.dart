@@ -28,6 +28,8 @@ pb.RuntimeEnhancementTargetCacheEntry datagramEntry() {
       peerPort: value.target.port,
       sentBytes: Int64(-1),
       receivedBytes: Int64(-1),
+      firstReplyElapsedMs: 19,
+      quicInitialState: 'quic_v2_initial',
       startedAtUnixMs: Int64(cacheNow - 1000),
       observedAtUnixMs: Int64(cacheNow - 1),
       validUntilUnixMs: Int64(cacheNow + 30000),
@@ -93,6 +95,8 @@ void main() {
     expect(view.facts.sentBytes.toStringUnsigned(), '18446744073709551615');
     expect(view.facts.receivedBytes.toStringUnsigned(), '18446744073709551615');
     expect(view.facts.validUntilUnixMs, Int64(cacheNow + 30000));
+    expect(view.firstReplyElapsedMs, 19);
+    expect(view.quicInitialState, 'quic_v2_initial');
     entry.datagramAttempts.single.adapterChain[0] = 'changed';
     expect(view.facts.adapterChain, ['DIRECT']);
     expect(() => view.facts.peerPort = 80, throwsUnsupportedError);
@@ -108,6 +112,10 @@ void main() {
     'wrong stage': (v) =>
         v.datagramAttempts.single.stage = 'application_success',
     'zero bytes': (v) => v.datagramAttempts.single.receivedBytes = Int64.ZERO,
+    'unsupported QUIC state': (v) =>
+        v.datagramAttempts.single.quicInitialState = 'quic_guess',
+    'out-of-range first reply': (v) =>
+        v.datagramAttempts.single.firstReplyElapsedMs = 120001,
     'future observation': (v) =>
         v.datagramAttempts.single.observedAtUnixMs = Int64(cacheNow + 1),
     'expired': (v) =>
@@ -138,6 +146,25 @@ void main() {
     expect(validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
         isEmpty);
     entry.target.protocol = 'tcp';
+    expect(
+        () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+        throwsA(isA<NetPilotControlV1Exception>()));
+  });
+  test('adapter setup failure can only project an empty dial diagnostic', () {
+    final entry = datagramEntry()..paths.single.level = 'dial';
+    final attempt = entry.datagramAttempts.single
+      ..stage = 'adapter_error'
+      ..clearPeerIp()
+      ..clearPeerPort()
+      ..clearSentBytes()
+      ..clearReceivedBytes()
+      ..clearFirstReplyElapsedMs()
+      ..clearQuicInitialState()
+      ..adapterChain.clear();
+    final failure =
+        validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow).single;
+    expect(failure.setupFailed, isTrue);
+    attempt.firstReplyElapsedMs = 1;
     expect(
         () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
         throwsA(isA<NetPilotControlV1Exception>()));
@@ -184,6 +211,11 @@ void main() {
       expect(find.byKey(ValueKey('scoped-datagram-attempts:${entry.id}')),
           findsOneWidget);
       expect(find.textContaining('18446744073709551615'), findsOneWidget);
+      expect(find.text('QUIC v2'), findsOneWidget);
+      expect(
+          find.text(
+              language == AppLanguage.zh ? '首包回应 19 ms' : 'First reply 19 ms'),
+          findsOneWidget);
       expect(
           find.textContaining(language == AppLanguage.zh
               ? '不是 RTT、TLS、HTTP 或应用任务成功'

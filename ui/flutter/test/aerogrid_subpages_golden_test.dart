@@ -19,6 +19,7 @@ import 'package:netpilot/help/netpilot_help_center.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/home_status_explanation.dart';
+import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/profile/profile_lifecycle_page.dart';
 import 'package:netpilot/profile/profile_editor_state.dart';
 import 'package:netpilot/profile/profile_source_sheet.dart';
@@ -34,6 +35,7 @@ import 'scoped_persistent_repair_journey_test.dart'
 import 'support/enhancement_cache_fixtures.dart'
     show CacheFixtureClient, CacheIntentStore, cacheNow;
 import 'support/product_test_fonts.dart';
+import 'support/selector_group_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 import 'temporary_target_route_page_test.dart' show RouteHarness;
 
@@ -288,6 +290,47 @@ const _status = HomeStatusExplanation(
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets('AeroGrid selector sheet shows the active route and grant notice',
+      (tester) async {
+    const open = Key('selector-golden-open');
+    await _show(
+        tester,
+        Scaffold(
+          body: ConnectionControlsScope(
+            controlsBuilder: _sessionStrip,
+            child: Center(
+              child: Builder(
+                builder: (context) => TextButton(
+                  key: open,
+                  onPressed: () => showSelectorGroupSheet(
+                    context,
+                    group: selectorFixtureGroup,
+                    overrides: SelectorGroupOverridesView(
+                        controlRevision: BigInt.one,
+                        selections: const {'Gateway': 'Edge Japan'}),
+                    probeSession: selectorProbeFixture(),
+                    savedGrant: Future.value(true),
+                    onSelectGroupMember:
+                        (_, {required closeExistingConnections}) async => null,
+                  ),
+                  child: const Text('Gateway'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        size: const Size(393, 873),
+        reduceMotion: true);
+    await tester.tap(find.byKey(open));
+    await tester.pumpAndSettle();
+    expect(find.text('当前'), findsOneWidget);
+    expect(find.text('34 ms'), findsOneWidget);
+    expect(find.text('恢复默认'), findsOneWidget);
+    expect(find.text('同时断开该组旧连接'), findsOneWidget);
+    await expectLater(find.byKey(_frame),
+        matchesGoldenFile('goldens/aerogrid_selector_sheet.png'));
+  });
 
   testWidgets('wide enhancement grants shows the context, slot and session',
       (tester) async {

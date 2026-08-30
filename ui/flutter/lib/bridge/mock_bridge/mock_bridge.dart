@@ -1136,6 +1136,32 @@ class MockBridge {
   ]) =>
       _executeOperation(operation, request);
 
+  static String configurationRevision(
+      String profileId, Object? policy, Object? overlays) {
+    final profile = _savedProfiles[profileId]?['profile'] as Map?;
+    if (profile == null) return '';
+    final identity = [
+      profileId,
+      profile['content_sha256'],
+      profile['source_name'],
+      policy,
+      overlays
+    ];
+    return 'sha256:${sha256.convert(utf8.encode(jsonEncode(identity)))}';
+  }
+
+  static Map<String, List<String>>? savedSelectorMembers(String profileId) {
+    final profile = _savedProfiles[profileId]?['profile'] as Map?;
+    if (profile == null) return null;
+    return {
+      for (final group in jsonMapList(profile['proxy_groups']))
+        if ((group['type'] as String).toLowerCase() == 'select')
+          group['name'] as String: group['dynamic_members'] == true
+              ? const <String>[]
+              : jsonStringList(group['proxies']),
+    };
+  }
+
   static Map<String, dynamic> prepareTunnelArtifact(
     String profileId, {
     required bool smartRouting,

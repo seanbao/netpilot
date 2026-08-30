@@ -20,28 +20,33 @@ internal data class AndroidScopedEnhancementExecutionStatus(
     val nativeEpoch: String,
     val ruleRevision: String,
     val proxyRevision: String,
+    val udpEnabled: Boolean,
+    val udpSniffBlocked: Boolean,
 ) {
-    val tcpOnly: Boolean get() = true
+    val tcpOnly: Boolean get() = !udpEnabled
 
     /** Host observation may only narrow native Current, never create or renew it. */
-    fun fencedToAndroidNetwork(network: AndroidRoutingNetworkContext): AndroidScopedEnhancementExecutionStatus =
-        copy(current = current && installed &&
+    fun fencedToAndroidNetwork(network: AndroidRoutingNetworkContext): AndroidScopedEnhancementExecutionStatus {
+        val stillCurrent = current && installed &&
             androidNetworkGeneration == network.androidNetworkGeneration &&
             networkGeneration == network.revision && dnsEpoch == network.dnsEpoch &&
-            routeEpoch == network.routeEpoch)
+            routeEpoch == network.routeEpoch
+        return copy(current = stillCurrent, udpEnabled = stillCurrent && udpEnabled,
+            udpSniffBlocked = stillCurrent && udpSniffBlocked)
+    }
 
     companion object {
         fun decode(payload: String): AndroidScopedEnhancementExecutionStatus {
             require(payload.isNotEmpty() && payload.toByteArray(Charsets.UTF_8).size <= 4_096)
             val value = JSONObject(payload)
             val actualKeys = value.keys().asSequence().toSet()
-            require(actualKeys == KEYS) { "scoped execution status keys differ" }
+            val hasUdpStatus = actualKeys == KEYS + UDP_KEYS
+            require(hasUdpStatus || actualKeys == KEYS) { "scoped execution status keys differ" }
             // The native wire has scalar fields and literal canonical keys. Do not permit
             // duplicate-key collapse or escaped aliases to create a different status.
             val literalKeys = Regex("\"([a-z_0-9]+)\"\\s*:").findAll(payload).map { it.groupValues[1] }.toList()
-            require(literalKeys.size == KEYS.size && literalKeys.toSet() == KEYS)
+            require(literalKeys.size == actualKeys.size && literalKeys.toSet() == actualKeys)
             require(value.uintText("schema_version") == "1")
-            require(value.strictBoolean("tcp_only")) { "scoped UDP execution is unsupported" }
             val status = AndroidScopedEnhancementExecutionStatus(
                 installed = value.strictBoolean("installed"), current = value.strictBoolean("current"),
                 scopeCount = value.nonnegativeLong("scope_count").also { require(it <= 64) }.toInt(),
@@ -54,7 +59,11 @@ internal data class AndroidScopedEnhancementExecutionStatus(
                 dnsEpoch = value.nonnegativeLong("dns_epoch"), routeEpoch = value.nonnegativeLong("route_epoch"),
                 nativeEpoch = value.uintText("native_epoch", payload),
                 ruleRevision = value.strictString("rule_revision"), proxyRevision = value.strictString("proxy_revision"),
+                udpEnabled = hasUdpStatus && value.strictBoolean("udp_enabled"),
+                udpSniffBlocked = hasUdpStatus && value.strictBoolean("udp_sniff_blocked"),
             )
+            require(value.strictBoolean("tcp_only") == status.tcpOnly)
+            require(status.current || !status.udpEnabled && !status.udpSniffBlocked)
             if (!status.installed) {
                 require(!status.current && status.scopeCount == 0 && status.ownerEpoch.isEmpty() &&
                     status.loadedArtifactSHA256.isEmpty() && status.validUntilUnixMS == 0L &&
@@ -102,6 +111,7 @@ internal data class AndroidScopedEnhancementExecutionStatus(
             "loaded_artifact_sha256", "valid_until_unix_ms", "tcp_only", "network_context_id",
             "android_network_generation", "network_generation", "dns_epoch", "route_epoch", "native_epoch",
             "rule_revision", "proxy_revision")
+        private val UDP_KEYS = setOf("udp_enabled", "udp_sniff_blocked")
     }
 }
 

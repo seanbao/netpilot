@@ -3,6 +3,8 @@ package app.netpilot.android
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.Operation
+import app.netpilot.contract.v1.ResetGroupSelection
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
@@ -203,6 +205,59 @@ class AndroidCoreRuntimeCommitStagerTest {
                 assertTrue(store.current.host.commands.isEmpty())
             }
         }
+    }
+
+    @Test
+    fun `committed selector applies to the active owner before RoutePlan refresh without staging Reload`() {
+        val state = activeAuthority()
+        val store = FakeStore(state)
+        val wakes = RecordingWakes()
+        val effects = mutableListOf<String>()
+        var hasNativeOwner = true
+        val operation = Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION
+        val command = SetSelectorGroupSelectionRequest.newBuilder()
+            .setProfileId(PROFILE_ID)
+            .setExpectedControlRevision(1)
+            .setCloseExistingConnections(true)
+            .setResetGroup(ResetGroupSelection.newBuilder().setGroupName("Gateway"))
+            .build()
+        val mutation = commit().copy(operation = operation, ref = CORE_REF.copy(operation = operation), selectorSelection = command)
+        fun routerFor(store: FakeStore) = AndroidAdaptiveRoutingEffectRouter(
+            repository = AndroidPlatformStateRepository(store),
+            coreArtifactSnapshot = AndroidCoreExecutableArtifactSnapshotPort { error("selector must not compile an artifact") },
+            artifactReload = stager(store, wakes),
+            routePlanRefresh = AndroidRoutePlanSnapshotRefreshPort { profile, version ->
+                assertEquals(PROFILE_ID, profile)
+                assertEquals(CORE_TARGET, version)
+                effects += "refresh"
+                true
+            },
+            applySelectorSelection = { ref, selection ->
+                assertEquals(APPLIED_CURSOR.ref, ref)
+                assertEquals(command, selection)
+                effects += "select"
+                hasNativeOwner
+            },
+        )
+
+        val router = routerFor(store)
+        assertEquals(AndroidRuntimeMutationEffectResult.RoutePlanRefresh(CORE_TARGET), router.route(mutation))
+        assertEquals(listOf("select", "refresh"), effects)
+        effects.clear()
+        hasNativeOwner = false
+        assertEquals(AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred, router.route(mutation))
+        assertEquals(listOf("select", "refresh"), effects)
+        effects.clear()
+        val stopped = FakeStore(state.copy(
+            host = state.host.copy(artifactLifecycle = AndroidTunnelArtifactLifecycle.restoreStopped(APPLIED_CURSOR),
+                tunnelPhase = AndroidTunnelSessionPhase.Stopped), tunnelSession = stoppedSession(),
+        ))
+        assertEquals(AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred, routerFor(stopped).route(mutation))
+        assertTrue(effects.isEmpty())
+        assertEquals(0, store.commitCount)
+        assertTrue(store.current.host.commands.isEmpty())
+        assertEquals(0, stopped.commitCount)
+        assertTrue(wakes.tickets.isEmpty())
     }
 
     @Test
@@ -891,6 +946,7 @@ class AndroidCoreRuntimeCommitStagerTest {
 
     private companion object {
         val SCOPED_COLLECTION_OPERATIONS = listOf(
+            Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
             Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
             Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
             Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,

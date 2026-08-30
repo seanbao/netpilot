@@ -272,6 +272,15 @@ abstract interface class NetPilotControlV1ClientPort {
     String? expectedBaseProfileContentSha256,
   });
 
+  Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(
+    String profileId, {
+    required String expectedConfigurationRevision,
+    required BigInt expectedControlRevision,
+    required SelectorGroupSelectionAction action,
+    bool? closeExistingConnections,
+    NetPilotMutationHandle? resumeHandle,
+  });
+
   Future<RuntimeMutationCommit> upsertRuntimePolicy(
     String profileId,
     RuntimePolicyView policy, {
@@ -654,6 +663,17 @@ abstract class NetPilotControlV1ClientPortStub
     String? expectedPolicySha256,
     String? baseProfileId,
     String? expectedBaseProfileContentSha256,
+  }) =>
+      _unsupportedProfileOperation();
+
+  @override
+  Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(
+    String profileId, {
+    required String expectedConfigurationRevision,
+    required BigInt expectedControlRevision,
+    required SelectorGroupSelectionAction action,
+    bool? closeExistingConnections,
+    NetPilotMutationHandle? resumeHandle,
   }) =>
       _unsupportedProfileOperation();
 
@@ -2670,6 +2690,38 @@ class NetPilotControlV1Client
       result: result,
       routingPolicyImpact: policyImpact,
     );
+  }
+
+  @override
+  Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(
+    String profileId, {
+    required String expectedConfigurationRevision,
+    required BigInt expectedControlRevision,
+    required SelectorGroupSelectionAction action,
+    bool? closeExistingConnections,
+    NetPilotMutationHandle? resumeHandle,
+  }) async {
+    _validateProfileId(profileId);
+    final command = controlV1SelectorGroupSelectionRequest(
+      profileId: profileId,
+      expectedConfigurationRevision: expectedConfigurationRevision,
+      expectedControlRevision: expectedControlRevision,
+      action: action,
+      closeExistingConnections: closeExistingConnections,
+    );
+    late SelectorGroupSelectionCommit commit;
+    await _execute(
+      common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
+      control.ExecuteRequest(setSelectorGroupSelection: command),
+      control.ExecuteResponse_Result.setSelectorGroupSelection,
+      mutation: true,
+      resumeHandle: resumeHandle,
+      validateMutationResult: (response) {
+        commit = controlV1SelectorGroupSelectionCommit(
+            response.setSelectorGroupSelection, command);
+      },
+    );
+    return commit;
   }
 
   @override
@@ -5141,6 +5193,8 @@ class NetPilotControlV1Client
       return temporaryTargetMutationFingerprint(execute);
     }
     final message = switch (execute.whichOperation()) {
+      control.ExecuteRequest_Operation.setSelectorGroupSelection =>
+        execute.setSelectorGroupSelection,
       control.ExecuteRequest_Operation.saveProfile => execute.saveProfile,
       control.ExecuteRequest_Operation.activateProfile =>
         execute.activateProfile,
@@ -5229,6 +5283,9 @@ class NetPilotControlV1Client
       return (value! as protobuf.ProtobufEnum).name;
     }
     if (value is Int64) {
+      if (field.type == protobuf.PbFieldType.OU6) {
+        return BigInt.parse(value.toStringUnsigned());
+      }
       return value.toInt();
     }
     if (value is Uint8List) {
@@ -5244,7 +5301,7 @@ class NetPilotControlV1Client
     if (value is String) {
       return _goJsonString(value);
     }
-    if (value is bool || value is num) {
+    if (value is bool || value is num || value is BigInt) {
       return value.toString();
     }
     if (value is List) {
@@ -5266,6 +5323,8 @@ class NetPilotControlV1Client
     control.ExecuteResponse_Result result,
   ) {
     switch (result) {
+      case control.ExecuteResponse_Result.setSelectorGroupSelection:
+        return response.setSelectorGroupSelection.mutation;
       case control.ExecuteResponse_Result.setRuntimeTargetTransferPaused:
         return response.setRuntimeTargetTransferPaused.mutation;
       case control.ExecuteResponse_Result.clearRuntimeEnhancementTargetCache:
@@ -6084,6 +6143,7 @@ class NetPilotControlV1Client
   static final _payloadFingerprintPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
   static final _profileContentSha256Pattern = RegExp(r'^sha256:[0-9a-f]{64}$');
   static const _coreMutationOperations = <common.Operation>{
+    common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
     common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
     common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
     common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,

@@ -137,6 +137,8 @@ final class _MockControlV1Host {
 
   final _MockControlV1Service _service;
   final Map<String, common.MutationReceipt> _coreMutations = {};
+  final Map<String, control.SetSelectorGroupSelectionResponse>
+      _selectorCommits = {};
   final Map<String, String> _saveMutationProfileIds = {};
   final Map<String, _MockRuntimeObservationSnapshot>
       _runtimeObservationSnapshots = {};
@@ -346,6 +348,7 @@ final class _MockControlV1Host {
               : null,
           resumeHandle: NetPilotMutationHandle(ref),
         );
+        _service._pruneSelectorOverrides(commit.profileId);
         final receipt = _commitCore(
           ref,
           stateVersion: commit.stateVersion,
@@ -465,6 +468,7 @@ final class _MockControlV1Host {
           _profileCatalogMutationOwnerView(value.owner),
           resumeHandle: NetPilotMutationHandle(ref),
         );
+        _service._selectorOverrides.remove(profileId);
         return control.ExecuteResponse(
           deleteProfile: reads.DeleteProfileResponse(
             profileId: profileId,
@@ -476,8 +480,16 @@ final class _MockControlV1Host {
         );
       case control.ExecuteRequest_Operation.queryMutation:
         final ref = request.queryMutation.ref;
+        final selector = _selectorCommits[ref.logicalId];
+        if (selector != null && selector.mutation.ref != ref) {
+          throw const NetPilotControlV1Exception(
+              'mock selector mutation reference does not match',
+              code: common.ErrorCode.ERROR_CODE_CONFLICT,
+              origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+        }
         return control.ExecuteResponse(
           queryMutation: control.QueryMutationResponse(
+            committedProfileId: selector?.profileId,
             receipt: _coreMutations[ref.logicalId]?.clone() ??
                 common.MutationReceipt(
                   ref: ref.clone(),
@@ -804,6 +816,11 @@ final class _MockControlV1Host {
       case control.ExecuteRequest_Operation.restoreDecisionCache:
       case control.ExecuteRequest_Operation.clearRuntimeDiagnostics:
         return _runtimeMutation(request, mutationRef!);
+      case control.ExecuteRequest_Operation.setSelectorGroupSelection:
+        return control.ExecuteResponse(
+          setSelectorGroupSelection: _setSelectorGroupSelection(
+              request.setSelectorGroupSelection, mutationRef!),
+        );
       case control.ExecuteRequest_Operation.reportUiHeartbeat:
         return _reportHeartbeat(request.reportUiHeartbeat);
       case control.ExecuteRequest_Operation.reportUiSessionEnd:
@@ -1420,6 +1437,81 @@ final class _MockControlV1Host {
     );
   }
 
+  control.SetSelectorGroupSelectionResponse _setSelectorGroupSelection(
+    control.SetSelectorGroupSelectionRequest command,
+    common.MutationRef ref,
+  ) {
+    Never reject(common.ErrorCode code, String message) =>
+        throw NetPilotControlV1Exception(message,
+            code: code, origin: common.ErrorOrigin.ERROR_ORIGIN_CORE);
+
+    final replay = _selectorCommits[ref.logicalId];
+    if (replay != null && replay.mutation.ref == ref) return replay.clone();
+    if (_coreMutations.containsKey(ref.logicalId)) {
+      reject(common.ErrorCode.ERROR_CODE_CONFLICT,
+          'mock selector mutation reference is already bound');
+    }
+    final profileId = command.profileId;
+    final groups = MockBridge.savedSelectorMembers(profileId);
+    if (groups == null) {
+      reject(common.ErrorCode.ERROR_CODE_NOT_FOUND,
+          'mock selector profile is unavailable');
+    }
+    final current = _service._readRuntimeConfig(profileId, 1, 1, 1);
+    final overrides = current.selectorOverrides;
+    final controlRevision = overrides.controlRevision;
+    if (!command.hasExpectedControlRevision() ||
+        current.configurationRevision !=
+            command.expectedConfigurationRevision ||
+        controlRevision.toString() !=
+            command.expectedControlRevision.toStringUnsigned()) {
+      reject(common.ErrorCode.ERROR_CODE_CONFLICT,
+          'mock selector revision changed');
+    }
+    if (controlRevision == (BigInt.one << 64) - BigInt.one) {
+      reject(common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          'mock selector revision exhausted');
+    }
+
+    final selections = Map<String, String>.of(overrides.selections);
+    switch (command.whichAction()) {
+      case control.SetSelectorGroupSelectionRequest_Action.select:
+        final selection = command.select;
+        final members = groups[selection.groupName];
+        if (members == null ||
+            selection.memberName.trim().isEmpty ||
+            (members.isNotEmpty && !members.contains(selection.memberName))) {
+          reject(common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+              'mock selector member is invalid');
+        }
+        selections[selection.groupName] = selection.memberName;
+      case control.SetSelectorGroupSelectionRequest_Action.resetGroup:
+        if (!groups.containsKey(command.resetGroup.groupName)) {
+          reject(common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+              'mock selector group is invalid');
+        }
+        selections.remove(command.resetGroup.groupName);
+      case control.SetSelectorGroupSelectionRequest_Action.resetAll:
+        selections.clear();
+      case control.SetSelectorGroupSelectionRequest_Action.notSet:
+        reject(common.ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+            'mock selector action is required');
+    }
+    final next = controlRevision + BigInt.one;
+    _service._selectorOverrides[profileId] = SelectorGroupOverridesView(
+        controlRevision: next, selections: selections);
+    _service._runtimeGeneration++;
+    final result = control.SetSelectorGroupSelectionResponse(
+      profileId: profileId,
+      mutation: _commitCore(ref),
+      controlRevision: Int64.parseInt(next.toString()),
+      appliesToNewConnections: true,
+      closeExistingConnections: command.closeExistingConnections,
+    );
+    _selectorCommits[ref.logicalId] = result.clone();
+    return result;
+  }
+
   Future<control.ExecuteResponse> _runtimeMutation(
     control.ExecuteRequest request,
     common.MutationRef ref,
@@ -1668,6 +1760,7 @@ const _unimplementedTargetEvidenceOperations = <common.Operation>{
 };
 
 const _mutationOperations = <common.Operation>{
+  common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
   common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
   common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
   common.Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
@@ -1723,6 +1816,8 @@ common.Operation _operationFor(control.ExecuteRequest_Operation operation) =>
         common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT,
       control.ExecuteRequest_Operation.getRuntimeConfig =>
         common.Operation.OPERATION_GET_RUNTIME_CONFIG,
+      control.ExecuteRequest_Operation.setSelectorGroupSelection =>
+        common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
       control.ExecuteRequest_Operation.listRuntimeObservations =>
         common.Operation.OPERATION_LIST_RUNTIME_OBSERVATIONS,
       control.ExecuteRequest_Operation.listRuntimeMetricSamples =>
@@ -1867,6 +1962,8 @@ reads.Profile _profileProto(ProfileView value) => reads.Profile(
       proxyGroups: value.proxyGroups.map((group) => reads.ProfileProxyGroup(
             name: group.name,
             type: group.type,
+            proxies: group.proxies,
+            defaultSelected: group.defaultSelected,
           )),
       rules: value.rules.map((rule) => reads.ProfileRouteRule(
             raw: rule.raw,
@@ -2559,6 +2656,19 @@ reads.RuntimeChange _runtimeChangeProto(
 reads.RuntimeConfigResponse _runtimeConfigProto(RuntimeConfigView value) =>
     reads.RuntimeConfigResponse(
       profileId: value.profileId,
+      configurationRevision: value.configurationRevision,
+      selectorOverrides: value.selectorOverrides.controlRevision == BigInt.zero
+          ? null
+          : reads.SelectorGroupOverridesSnapshot(
+              controlRevision: Int64.parseInt(
+                  value.selectorOverrides.controlRevision.toString()),
+              selections: (value.selectorOverrides.selections.keys.toList()
+                    ..sort())
+                  .map((group) => reads.SelectorGroupSelection(
+                      groupName: group,
+                      selectedMember:
+                          value.selectorOverrides.selections[group])),
+            ),
       runtimePolicy: _runtimePolicyProto(value.profileId, value.runtimePolicy),
       availablePaths: value.availablePaths.map(_pathProto),
       ruleOverlays: value.ruleOverlays.map(
@@ -3581,6 +3691,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
 
   final Map<String, Map<String, dynamic>> _pendingRuntimeSnapshots = {};
   final Map<String, List<Map<String, dynamic>>> _runtimeRuleOverlays = {};
+  final Map<String, SelectorGroupOverridesView> _selectorOverrides = {};
   final Map<String, HostCommandReceiptView> _hostCommands = {};
   final Map<String, HostCommandTerminalErrorView> _hostCommandFailures = {};
   final Map<String, _MockProfileContentStage> _profileContentStages = {};
@@ -4704,7 +4815,12 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
     required int observationLimit,
     required int metricSampleLimit,
     required int changeHistoryLimit,
-  }) async {
+  }) async =>
+      _readRuntimeConfig(
+          profileId, observationLimit, metricSampleLimit, changeHistoryLimit);
+
+  RuntimeConfigView _readRuntimeConfig(String profileId, int observationLimit,
+      int metricSampleLimit, int changeHistoryLimit) {
     final snapshot = _pendingRuntimeSnapshots.remove(profileId) ??
         _invoke(common.Operation.OPERATION_GET_RUNTIME_CONFIG, {
           'profile_id': profileId,
@@ -4721,14 +4837,43 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
                 .map((rule) => Map<String, dynamic>.from(rule))
                 .toList(),
           };
+    final overrides = _selectorOverrides[profileId];
+    final hasSelectorGroups =
+        MockBridge.savedSelectorMembers(profileId)?.isNotEmpty ?? false;
+    // Fixtures with selector controls exercise the editable revision fence.
+    // Other mock profiles still model StateVersion-only hosts.
+    final configurationRevision = hasSelectorGroups || overrides != null
+        ? MockBridge.configurationRevision(
+            profileId, data['runtime_policy'], data['rule_overlays'])
+        : '';
     return RuntimeConfigView.fromJson({
       ...data,
       'profile_id': profileId,
+      'configuration_revision': configurationRevision,
       'state_version': {
         'lineage': _runtimeLineage,
         'generation': _runtimeGeneration,
       },
-    });
+    }).copyWith(selectorOverrides: overrides);
+  }
+
+  void _pruneSelectorOverrides(String profileId) {
+    final overrides = _selectorOverrides[profileId];
+    if (overrides == null || overrides.selections.isEmpty) return;
+    final groups = MockBridge.savedSelectorMembers(profileId) ??
+        const <String, List<String>>{};
+    final selections = Map<String, String>.of(overrides.selections)
+      ..removeWhere((group, member) {
+        final allowed = groups[group];
+        return allowed == null ||
+            (allowed.isNotEmpty && !allowed.contains(member));
+      });
+    if (selections.length == overrides.selections.length) return;
+    final next = overrides.controlRevision + BigInt.one;
+    _selectorOverrides[profileId] = SelectorGroupOverridesView(
+      controlRevision: next.bitLength <= 64 ? next : overrides.controlRevision,
+      selections: selections,
+    );
   }
 
   @override

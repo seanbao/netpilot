@@ -7,6 +7,11 @@ pb.EnhancementGrantRuleChoice? _ordinaryChoice(
         .singleOrNull;
 
 extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
+  bool get _scopedUDPActive {
+    final status = _tunnel?.runtime.monitor?.scopedEnhancement;
+    return status != null && status.current && status.udpEnabled;
+  }
+
   void _returnFromOrdinarySetup() {
     final finish = widget.onOrdinarySetupFinished;
     if (finish != null &&
@@ -37,9 +42,13 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                   icon: Icons.check_circle_outline,
                   tone: ExperienceTone.positive,
                   title: zh ? '换线许可已保存' : 'Rerouting permission saved',
-                  body: zh
-                      ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
-                      : 'New TCP connections matching the selected rules may try backup paths. The map shows when a connection switches.',
+                  body: _scopedUDPActive
+                      ? zh
+                          ? '符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用线路。'
+                          : 'Matching new TCP connections and eligible new UDP/QUIC sessions may try backup paths.'
+                      : zh
+                          ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
+                          : 'New TCP connections matching the selected rules may try backup paths. The map shows when a connection switches.',
                 ),
               ],
             ),
@@ -180,11 +189,14 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
               icon: Icons.alt_route_rounded,
               tone: ExperienceTone.action,
               title: widget.profileName,
-              body: guided
-                  ? s('核对默认规则可以使用的线路。授权后，未命中前面 YAML 规则的新 TCP 连接才可换线。',
-                      'Review the paths for the default rule. Approval lets new TCP connections that miss the earlier YAML rules switch paths.')
-                  : s('此处授权适用于命中默认规则的新 TCP 连接。专用出口、内网和拒绝规则按原有优先级执行。',
-                      'This permission covers new TCP connections reaching the default rule. Specific exits, local traffic and blocks follow the original priorities.'),
+              body: _scopedUDPActive
+                  ? s('命中默认规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可换线。专用出口、内网和拒绝规则按原有优先级执行。',
+                      'New TCP connections and eligible new UDP/QUIC sessions reaching the default rule may switch paths. Specific exits, local traffic and blocks follow the original priorities.')
+                  : guided
+                      ? s('核对默认规则可以使用的线路。授权后，未命中前面 YAML 规则的新 TCP 连接才可换线。',
+                          'Review the paths for the default rule. Approval lets new TCP connections that miss the earlier YAML rules switch paths.')
+                      : s('此处授权适用于命中默认规则的新 TCP 连接。专用出口、内网和拒绝规则按原有优先级执行。',
+                          'This permission covers new TCP connections reaching the default rule. Specific exits, local traffic and blocks follow the original priorities.'),
             ),
             const SizedBox(height: 16),
             if (_pending)
@@ -259,9 +271,11 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                             '可选线路：${rule.originalAdapter} 和直连。直连时，网站可能看到当前网络的公网 IP。',
                             'Available paths: ${rule.originalAdapter} and direct. A direct connection may expose your network’s public IP to the site.')),
                       const SizedBox(height: 8),
-                      Text(s(
-                          'NetPilot 根据当前网络上同一目标的连接和传输表现，为后续新 TCP 连接选择线路。已有连接继续原路。',
-                          'NetPilot uses connection and transfer evidence for the same destination and network to select paths for new TCP connections. Existing connections stay on their path.')),
+                      Text(_scopedUDPActive
+                          ? s('NetPilot 根据当前网络上同一目标的传输记录和 UDP 报文记录为后续新会话选路。已有会话继续原路。',
+                              'NetPilot uses transfer and UDP datagram evidence for the same destination and network to select paths for new sessions. Existing sessions stay on their path.')
+                          : s('NetPilot 根据当前网络上同一目标的连接和传输表现，为后续新 TCP 连接选择线路。已有连接继续原路。',
+                              'NetPilot uses connection and transfer evidence for the same destination and network to select paths for new TCP connections. Existing connections stay on their path.')),
                       if (_ordinaryPaused)
                         Text(s('当前选路策略已关闭。请先在选路设置中开启。',
                             'Routing is switched off in the current policy. Enable it in routing settings first.')),

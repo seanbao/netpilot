@@ -207,7 +207,7 @@ class AndroidAppliedArtifactSourceReceiptTest {
         private var tun = AndroidVpnTunResourceSnapshot(false, null, false)
         private val nativeHandle = object : AndroidEngineRuntimeHandle {
             override fun start(config: String) = Unit
-            override fun reload(config: String) = Unit
+            override fun reload(config: String, profileID: String?) = Unit
             override fun close() = Unit
         }
         private val bridge = AndroidOrdinaryRouteObservationBridge({ encoded ->
@@ -230,14 +230,14 @@ class AndroidAppliedArtifactSourceReceiptTest {
             }
         })
         val controller = AndroidPlatformVpnServiceResourceController(
-            startCommandServer = {
+            startCommandServer = { _, _ ->
                 events += "apply:start"
                 check(!failApply) { "controlled actual apply failure" }
                 handle = nativeHandle
                 tun = AndroidVpnTunResourceSnapshot(true, requireNotNull(operation), false, tunGeneration = 1, lastTunGeneration = 1)
                 nativeHandle
             },
-            reloadCommandServer = {
+            reloadCommandServer = { _, _ ->
                 events += "apply:reload"
                 check(!failApply) { "controlled actual replacement failure" }
             },

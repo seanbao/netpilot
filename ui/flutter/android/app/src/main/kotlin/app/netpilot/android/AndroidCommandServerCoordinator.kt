@@ -4,9 +4,11 @@ import io.nekohasekai.mihomo.Mihomo
 
 /** One exact embedded-engine instance owned by a VpnService generation. */
 internal interface AndroidEngineRuntimeHandle {
+    val selectorControlRevision: Long get() = 0L
+
     fun start(config: String)
-    fun startWithObservation(config: String, context: AndroidPrestackObservationContext?) = start(config)
-    fun reload(config: String)
+    fun startWithObservation(config: String, context: AndroidPrestackObservationContext?, profileID: String? = null) = start(config)
+    fun reload(config: String, profileID: String? = null)
     fun close()
 }
 
@@ -44,14 +46,17 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val shutdown: () -> Unit = Mihomo::shutdown,
     private val reportStartStage: (AndroidMihomoNativeStartStage) -> Unit = {},
     private val startTunWithObservation: ((Int, AndroidPrestackObservationContext) -> Unit)? = null,
+    private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
 ) : AndroidEngineRuntimeHandle {
     private val lock = Any()
     private var started = false
     private var closed = false
+    override var selectorControlRevision: Long = 0L
+        private set
 
     override fun start(config: String) = startWithObservation(config, null)
 
-    override fun startWithObservation(config: String, context: AndroidPrestackObservationContext?) {
+    override fun startWithObservation(config: String, context: AndroidPrestackObservationContext?, profileID: String?) {
         synchronized(lock) {
             check(!closed) { "Mihomo runtime handle is closed" }
             check(!started) { "Mihomo runtime handle is already started" }
@@ -69,6 +74,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 nativeApplyAttempted = true
                 reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
                 loadConfig(config)
+                if (profileID != null) selectorControlRevision = selectorControl.replay(profileID)
                 reportStage(AndroidMihomoNativeStartStage.StartingTun)
                 if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
                     "source-aware TUN start port unavailable"
@@ -102,11 +108,12 @@ internal class AndroidMihomoEngineRuntimeHandle(
         runCatching { reportStartStage(stage) }
     }
 
-    override fun reload(config: String) {
+    override fun reload(config: String, profileID: String?) {
         synchronized(lock) {
             check(started && !closed) { "Mihomo runtime is inactive" }
             validateConfig(config)
             reloadConfig(config)
+            if (profileID != null) selectorControlRevision = selectorControl.replay(profileID)
         }
     }
 
@@ -182,7 +189,7 @@ internal class AndroidCommandServerCoordinator(
         currentLease?.handle
     }
 
-    fun start(config: String, context: AndroidPrestackObservationContext? = null): AndroidEngineRuntimeHandle {
+    fun start(config: String, context: AndroidPrestackObservationContext? = null, profileID: String? = null): AndroidEngineRuntimeHandle {
         val (attempt, previous) = synchronized(stateLock) {
             attemptGeneration += 1
             currentAttempt = attemptGeneration
@@ -234,7 +241,7 @@ internal class AndroidCommandServerCoordinator(
                 error("stale Mihomo runtime start attempt")
             }
 
-            handle.startWithObservation(config, context)
+            handle.startWithObservation(config, context, profileID)
             if (!owns(attempt, handle)) {
                 closeHandle(handle)
                 created = null
@@ -262,10 +269,10 @@ internal class AndroidCommandServerCoordinator(
         }
     }
 
-    fun reload(config: String) {
+    fun reload(config: String, profileID: String? = null) {
         synchronized(reloadLock) {
             val lease = synchronized(stateLock) { currentLease } ?: error("inactive service")
-            lease.handle.reload(config)
+            lease.handle.reload(config, profileID)
             if (!owns(lease.attempt, lease.handle)) closeHandle(lease.handle)
         }
     }

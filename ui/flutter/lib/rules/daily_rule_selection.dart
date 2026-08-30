@@ -548,8 +548,11 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         icon: Icons.alt_route_rounded,
         tone: ExperienceTone.action,
         title: msg('哪些规则允许自动换线？', 'Which rules may switch paths?'),
-        body: msg('保存后，匹配所选规则的新 TCP 连接可尝试备用出口。',
-            'Once saved, new TCP connections matching these rules may try a backup path.'),
+        body: owner._scopedUDPActive
+            ? msg('保存后，符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用出口。',
+                'Once saved, matching new TCP connections and eligible new UDP/QUIC sessions may try a backup path.')
+            : msg('保存后，匹配所选规则的新 TCP 连接可尝试备用出口。',
+                'Once saved, new TCP connections matching these rules may try a backup path.'),
       ),
       const SizedBox(height: 12),
       if (missingHint)

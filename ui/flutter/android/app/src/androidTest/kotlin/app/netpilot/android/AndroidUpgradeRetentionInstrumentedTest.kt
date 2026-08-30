@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidUpgradeRetentionInstrumentedTest {
     private companion object {
-        const val EXPECTED_CORE_STORAGE_SCHEMA = 29
+        const val EXPECTED_CORE_STORAGE_SCHEMA = 30
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
         const val MAX_HISTORY_BYTES = 32L * 1024 * 1024

@@ -914,7 +914,9 @@ final class ScopedEnhancementExecutionStatusView {
       required this.ownerEpoch,
       required this.artifactSha256,
       required this.validUntilUnixMs,
-      required this.tcpOnly});
+      required this.tcpOnly,
+      this.udpEnabled = false,
+      this.udpSniffBlocked = false});
   final bool installed;
   final bool current;
   final int scopeCount;
@@ -922,6 +924,8 @@ final class ScopedEnhancementExecutionStatusView {
   final String artifactSha256;
   final int validUntilUnixMs;
   final bool tcpOnly;
+  final bool udpEnabled;
+  final bool udpSniffBlocked;
 }
 
 enum TunnelRuntimeEventKindView {

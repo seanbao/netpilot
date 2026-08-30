@@ -313,6 +313,8 @@ class SimpleHomePage extends StatelessWidget {
         );
       } else if (guideIncludesRouting) {
         final configure = busy ? null : onConfigureIntroducedProfileRouting;
+        final scoped = tunnelStatus.runtime.monitor?.scopedEnhancement;
+        final udpActive = scoped != null && scoped.current && scoped.udpEnabled;
         final instruction = busy
             ? t.isZh
                 ? 'VPN 已连接。当前操作完成后，就可以选择规则。'
@@ -321,9 +323,13 @@ class SimpleHomePage extends StatelessWidget {
                 ? t.isZh
                     ? 'VPN 已连接，暂时无法读取这份配置的换线规则。'
                     : 'The VPN is connected. Routing rules are temporarily unavailable.'
-                : t.isZh
-                    ? '允许符合所选规则的新 TCP 连接换线。未授权的连接按原配置。'
-                    : 'Allow new TCP connections matching the selected rules to switch paths. Other connections follow the original rules.';
+                : udpActive
+                    ? t.isZh
+                        ? '允许符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话换线。'
+                        : 'Allow matching new TCP connections and eligible new UDP/QUIC sessions to switch paths.'
+                    : t.isZh
+                        ? '允许符合所选规则的新 TCP 连接换线。未授权的连接按原配置。'
+                        : 'Allow new TCP connections matching the selected rules to switch paths. Other connections follow the original rules.';
         introduction = _HomeSetupStep(
           key: const Key('home-first-connection-next-step'),
           title:

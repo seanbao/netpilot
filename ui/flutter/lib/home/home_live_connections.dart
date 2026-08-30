@@ -10,6 +10,7 @@ import '../design/experience_components.dart';
 import '../diagnostics/value_formatters.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
+import 'home_selector_group_sheet.dart';
 
 enum _ConnectionFilter { all, rerouted, attention }
 
@@ -122,6 +123,8 @@ class HomeLiveConnections extends StatefulWidget {
     this.probeInProgress = false,
     this.onProbePaths,
     this.onConfigureAdaptiveRouting,
+    this.selectorOverrides,
+    this.onSwitchSelector,
   });
 
   final HomeNetworkScene scene;
@@ -137,6 +140,8 @@ class HomeLiveConnections extends StatefulWidget {
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
   final VoidCallback? onConfigureAdaptiveRouting;
+  final SelectorGroupOverridesView? selectorOverrides;
+  final ValueChanged<HomeNetworkNode>? onSwitchSelector;
 
   @override
   State<HomeLiveConnections> createState() => _HomeLiveConnectionsState();
@@ -510,6 +515,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                       maxTrafficBytes: maxNodeBytes,
                       current: current,
                       onTap: () => widget.onInspectNode(node),
+                      selectorControl: node.selectorGroup == null
+                          ? null
+                          : HomeSelectorGroupControl(
+                              group: node.selectorGroup!,
+                              manualSelection: widget
+                                  .selectorOverrides?.selections[node.name],
+                              onSwitch: widget.onSwitchSelector == null
+                                  ? null
+                                  : () => widget.onSwitchSelector!(node),
+                            ),
                     ),
                   ),
               ],
@@ -1214,6 +1229,7 @@ class _NodeCell extends StatelessWidget {
     required this.maxTrafficBytes,
     required this.current,
     required this.onTap,
+    this.selectorControl,
   });
 
   final HomeNetworkNode node;
@@ -1223,6 +1239,7 @@ class _NodeCell extends StatelessWidget {
   final int maxTrafficBytes;
   final bool current;
   final VoidCallback onTap;
+  final Widget? selectorControl;
 
   @override
   Widget build(BuildContext context) {
@@ -1257,7 +1274,7 @@ class _NodeCell extends StatelessWidget {
     final measurement = probe;
     final latency =
         measurement != null && (!measurement.ok || measurement.delayMs >= 0)
-            ? _ProbeLatencyPill(measurement: measurement)
+            ? HomeProbeLatencyPill(measurement: measurement)
             : null;
     final statuses = [
       if (rerouted)
@@ -1347,6 +1364,10 @@ class _NodeCell extends StatelessWidget {
                       child: status,
                     ),
                 ]),
+              if (selectorControl != null) ...[
+                const SizedBox(height: 5),
+                selectorControl!,
+              ],
               if (current && traffic != null) ...[
                 const SizedBox(height: 5),
                 ClipRRect(
@@ -1384,67 +1405,6 @@ class _NodeCell extends StatelessWidget {
               ],
             ]),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProbeLatencyPill extends StatelessWidget {
-  const _ProbeLatencyPill({required this.measurement});
-
-  final PathProbeItemView measurement;
-
-  @override
-  Widget build(BuildContext context) {
-    final delay = measurement.delayMs;
-    final error = measurement.error.toLowerCase();
-    final timeout = error.contains('timeout') ||
-        error.contains('timed out') ||
-        error.contains('deadline exceeded');
-    final t = context.t;
-    final (label, surface, ink, border) = !measurement.ok
-        ? (
-            timeout ? (t.isZh ? '超时' : 'Timeout') : (t.isZh ? '失败' : 'Failed'),
-            NetPilotTheme.problemSurface,
-            NetPilotTheme.problem,
-            NetPilotTheme.problemBorder,
-          )
-        : delay < 100
-            ? (
-                '$delay ms',
-                NetPilotTheme.healthySurface,
-                NetPilotTheme.healthy,
-                NetPilotTheme.healthyBorder
-              )
-            : delay < 220
-                ? (
-                    '$delay ms',
-                    NetPilotTheme.graphBlue,
-                    NetPilotTheme.brand,
-                    const Color(0xffbfdbfe)
-                  )
-                : (
-                    '$delay ms',
-                    NetPilotTheme.cautionSurface,
-                    NetPilotTheme.caution,
-                    NetPilotTheme.cautionBorder
-                  );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: surface,
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(NetPilotRadii.pill),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: ink,
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.w700,
-              ),
         ),
       ),
     );

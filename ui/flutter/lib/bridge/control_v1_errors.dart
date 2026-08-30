@@ -113,6 +113,22 @@ class RuntimeMutationCommit {
   final CoreStateVersionView stateVersion;
 }
 
+/// The durable selector intent and its control revision.
+final class SelectorGroupSelectionCommit extends RuntimeMutationCommit {
+  const SelectorGroupSelectionCommit({
+    required super.profileId,
+    required super.handle,
+    required super.stateVersion,
+    required this.controlRevision,
+    required this.appliesToNewConnections,
+    required this.closeExistingConnections,
+  });
+
+  final BigInt controlRevision;
+  final bool appliesToNewConnections;
+  final bool closeExistingConnections;
+}
+
 /// Durable result of one committed profile mutation.
 ///
 /// The compact receipt is the causal fence for every authoritative profile

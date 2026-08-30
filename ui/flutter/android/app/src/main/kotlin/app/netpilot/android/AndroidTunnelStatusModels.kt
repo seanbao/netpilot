@@ -388,6 +388,7 @@ internal object AndroidTunnelStatusProjector {
         scopedEnhancement?.let { s -> builder.scopedEnhancement = app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.newBuilder()
             .setInstalled(s.installed).setCurrent(s.current).setScopeCount(s.scopeCount).setOwnerEpoch(s.ownerEpoch)
             .setLoadedArtifactSha256(s.loadedArtifactSHA256).setValidUntilUnixMs(s.validUntilUnixMS).setTcpOnly(s.tcpOnly)
+            .setUdpEnabled(s.udpEnabled).setUdpSniffBlocked(s.udpSniffBlocked)
             .setNetworkContextId(s.networkContextID).setAndroidNetworkGeneration(s.androidNetworkGeneration).setNetworkGeneration(s.networkGeneration)
             .setDnsEpoch(s.dnsEpoch).setRouteEpoch(s.routeEpoch).setNativeEpoch(java.lang.Long.parseUnsignedLong(s.nativeEpoch))
             .setRuleRevision(s.ruleRevision).setProxyRevision(s.proxyRevision).build() }

@@ -68,6 +68,12 @@ func TestOrdinaryPendingSourceRetirementRequiresStablePublication(t *testing.T) 
 func ordinaryManualSelectorSourceActual(t *testing.T, authenticatedHTTP bool, failureCase ...bool) {
 	captureFailure := len(failureCase) > 0 && failureCase[0]
 	retainedPending := len(failureCase) > 1 && failureCase[1]
+	ordinarySelectorSourceActual(t, authenticatedHTTP, captureFailure, retainedPending, nil)
+}
+
+func ordinarySelectorSourceActual(t *testing.T, authenticatedHTTP, captureFailure, retainedPending bool,
+	applySelector func(*testing.T, enhancementGrantNativeFixture, string)) {
+	t.Helper()
 	body := bytes.Repeat([]byte("ordinary manual source complete body\n"), 1024)
 	var origins, connects, queries atomic.Int64
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -213,6 +219,9 @@ func ordinaryManualSelectorSourceActual(t *testing.T, authenticatedHTTP bool, fa
 		}
 		readSelected("local-proxy")
 		selectMember = func(member string) { t.Helper(); control(http.MethodPut, member, true, 204); readSelected(member) }
+	}
+	if applySelector != nil {
+		selectMember = func(member string) { t.Helper(); applySelector(t, f, member) }
 	}
 	planning := scopedEnhancementDNSPlanning(t, f)
 	config := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
@@ -400,6 +409,11 @@ func ordinaryManualSelectorSourceActual(t *testing.T, authenticatedHTTP bool, fa
 		if currentOrdinaryCoreObservationBinding.Load() != x.binding || !x.binding.current() || x.binding.owner != currentRouteAuthorityOwner.Load() || x.binding.dns != dnsCapture || now.ConfigurationRevision != config.ConfigurationRevision || !reflect.DeepEqual(now.RoutingPolicy, config.RoutingPolicy) || !reflect.DeepEqual(now.RuntimePolicy, config.RuntimePolicy) {
 			t.Fatal("manual action changed owner/DNS/configuration/consent")
 		}
+		for _, observation := range now.Observations {
+			if observation.RouteSource != model.RuntimeRouteSourceYAML {
+				t.Fatalf("manual selector observation reported route source %q", observation.RouteSource)
+			}
+		}
 	}
 	unchanged()
 	if captureFailure {
@@ -412,12 +426,12 @@ func ordinaryManualSelectorSourceActual(t *testing.T, authenticatedHTTP bool, fa
 		if status.Dropped != (routeAttemptLoss{}) || status.Retained != 0 || status.PendingBatch {
 			t.Fatal("capture-failure telemetry cleanup unknown", status)
 		}
-		t.Logf("actual capacity failure after authenticated PUT: direct=%d/%d reverse=%d/%d old_authentic=%t old_current=%t origin=%d CONNECT=%d", a1, r1, a2, r2, oldRow.Authentic(), oldRow.NativeCurrent(), origins.Load(), connects.Load())
+		t.Logf("actual capacity failure after manual selection: direct=%d/%d reverse=%d/%d old_authentic=%t old_current=%t origin=%d CONNECT=%d", a1, r1, a2, r2, oldRow.Authentic(), oldRow.NativeCurrent(), origins.Load(), connects.Load())
 		return
 	}
 	// Only the independent low-level Set diagnostic gets this causal control.
 	// The actual authenticated HTTP journey must succeed without a test refresh.
-	if !authenticatedHTTP {
+	if !authenticatedHTTP && applySelector == nil {
 		if a1 != 0 || a2 != 0 {
 			t.Fatal("direct Set diagnostic did not reproduce stale structural metadata", a1, a2)
 		}
@@ -439,7 +453,7 @@ func ordinaryManualSelectorSourceActual(t *testing.T, authenticatedHTTP bool, fa
 	t.Logf("ordinary accepted/rejected initial=%d/%d direct=%d/%d reverse=%d/%d capture-control=%d/%d origin=%d CONNECT=%d DNS=%d", a0, r0, a1, r1, a2, r2, a3, r3, origins.Load(), connects.Load(), queries.Load())
 	// Pending dial-start rows are not completed-history proofs and may be
 	// rejected. Newly completed/settled ordinary rows must still be admitted.
-	if authenticatedHTTP && (a1 == 0 || a2 == 0) {
+	if (authenticatedHTTP || applySelector != nil) && (a1 == 0 || a2 == 0) {
 		t.Fatal("actual authenticated manual PUT lost fresh ordinary observation custody")
 	}
 }

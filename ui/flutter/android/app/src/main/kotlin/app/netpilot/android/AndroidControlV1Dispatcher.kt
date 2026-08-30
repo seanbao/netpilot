@@ -1332,6 +1332,7 @@ internal class AndroidControlV1Dispatcher(
             Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
             Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
             Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
             Operation.OPERATION_GET_PROFILE_LIFECYCLE,
             Operation.OPERATION_GET_PROFILE_REVISION,
             Operation.OPERATION_PREVIEW_PROFILE_UPDATE,
@@ -1401,6 +1402,7 @@ internal class AndroidControlV1Dispatcher(
         )
         private val MUTATION_OPERATIONS = setOf(
             Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+            Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
             Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,
             Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT,
             Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
@@ -1441,6 +1443,7 @@ internal class AndroidControlV1Dispatcher(
         private val DURABLE_REF_OPERATIONS = MUTATION_OPERATIONS + HOST_MUTATION_OPERATIONS
         private fun ExecuteRequest.OperationCase.mutationOperation(): Operation? =
             when (this) {
+                ExecuteRequest.OperationCase.SET_SELECTOR_GROUP_SELECTION -> Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION
                 ExecuteRequest.OperationCase.SET_RUNTIME_TARGET_TRANSFER_PAUSED -> Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED
                 ExecuteRequest.OperationCase.CONFIRM_ENHANCEMENT_GRANT -> Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT
                 ExecuteRequest.OperationCase.REVOKE_ENHANCEMENT_GRANT -> Operation.OPERATION_REVOKE_ENHANCEMENT_GRANT

@@ -89,6 +89,103 @@ extension HomeRuntimeActions on HomeController {
     );
   }
 
+  Future<RuntimeConfigView?> setSelectorGroupSelection(
+    SelectorGroupSelectionAction action, {
+    bool closeExistingConnections = false,
+  }) async {
+    final profile = _workspace.profile;
+    final config = _workspace.runtimeConfig;
+    if (!isActive ||
+        _operation.busy ||
+        _selectorGroupSelectionInProgress ||
+        profile == null ||
+        config == null ||
+        config.profileId != profile.id ||
+        config.configurationRevision.isEmpty) {
+      return null;
+    }
+    final profileEpoch = _profileSwitchEpoch;
+    bool currentProfile() =>
+        isActive &&
+        _profileSwitchEpoch == profileEpoch &&
+        _workspace.profile?.id == profile.id &&
+        _workspace.profile?.contentSha256 == profile.contentSha256;
+
+    _selectorGroupSelectionInProgress = true;
+    RuntimeConfigView? confirmed;
+    try {
+      await runOperation(() async {
+        final commit = await _bridge.setSelectorGroupSelection(
+          profile.id,
+          expectedConfigurationRevision: config.configurationRevision,
+          expectedControlRevision: config.selectorOverrides.controlRevision,
+          action: action,
+          closeExistingConnections: closeExistingConnections,
+        );
+        final refreshed =
+            await _bridge.runtimeConfig(profile.id, preview: true);
+        if (!currentProfile()) return;
+        if (commit.profileId != profile.id ||
+            refreshed.profileId != profile.id ||
+            !refreshed.stateVersion.covers(commit.stateVersion) ||
+            refreshed.selectorOverrides.controlRevision <
+                commit.controlRevision) {
+          throw StateError('selector selection could not be confirmed');
+        }
+        final latest = _workspace.runtimeConfig;
+        final snapshot = latest != null &&
+                !refreshed.stateVersion.covers(latest.stateVersion)
+            ? latest
+            : refreshed;
+        if (identical(snapshot, refreshed)) {
+          _commit(() {
+            _workspace = _workspace.updateRuntimeConfig(refreshed);
+            _runtimeConfigRefreshedAt = DateTime.now();
+          });
+        }
+        final selections = snapshot.selectorOverrides.selections;
+        final matches = switch (action) {
+          SelectGroupMemberAction(:final groupName, :final memberName) =>
+            selections[groupName] == memberName,
+          ResetGroupSelectionAction(:final groupName) =>
+            !selections.containsKey(groupName),
+          ResetAllGroupSelectionsAction() => selections.isEmpty,
+        };
+        if (!matches ||
+            !snapshot.stateVersion.covers(commit.stateVersion) ||
+            snapshot.selectorOverrides.controlRevision <
+                commit.controlRevision) {
+          throw StateError('selector selection changed before confirmation');
+        }
+        confirmed = snapshot;
+      },
+          busyPhase: 'set_selector_group_selection',
+          shouldReportError: currentProfile);
+    } finally {
+      _selectorGroupSelectionInProgress = false;
+    }
+    return confirmed;
+  }
+
+  Future<bool> hasSavedSelectorGroupGrant(
+      String profileId, String groupName) async {
+    final client = enhancementGrants;
+    final configurationRevision =
+        _workspace.runtimeConfig?.configurationRevision;
+    if (client == null || _workspace.profile?.id != profileId) return false;
+    final grants = await client.read(profileId);
+    return isActive &&
+        _workspace.profile?.id == profileId &&
+        _workspace.runtimeConfig?.configurationRevision ==
+            configurationRevision &&
+        grants.profileId == profileId &&
+        grants.configurationRevision == configurationRevision &&
+        grants.slots.any((slot) =>
+            const {'active', 'needs_review'}.contains(slot.desiredState) &&
+            slot.record.scope.hasGroup() &&
+            slot.record.scope.group.name == groupName);
+  }
+
   Future<void> acknowledgeQuickSettingsHint() async {
     if (_quickSettingsHintAcknowledged) return;
     await runOperation(() async {

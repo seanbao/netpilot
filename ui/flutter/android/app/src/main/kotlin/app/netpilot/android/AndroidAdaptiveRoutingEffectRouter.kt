@@ -3,6 +3,7 @@ package app.netpilot.android
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.Operation
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 
 internal sealed interface AndroidRuntimeMutationEffectResult {
     // Core already owns the durable directive; the next active publication will reconcile it.
@@ -20,7 +21,7 @@ internal sealed interface AndroidRuntimeMutationEffectResult {
 /**
  * Routes one committed Core mutation to exactly one Host effect.
  *
- * Temporary directives change only the separate route collection and can never reload a TUN.
+ * Temporary directives and selector choices stay on the live control path.
  * For configuration mutations, the decision is made from the candidate artifact produced by the same OP109 compiler used by
  * Start/Reload. Mutation names, strategy names, DecisionCache content, and global generation gaps
  * are never treated as executable-config evidence.
@@ -30,6 +31,8 @@ internal class AndroidAdaptiveRoutingEffectRouter(
     private val coreArtifactSnapshot: AndroidCoreExecutableArtifactSnapshotPort,
     private val artifactReload: AndroidCoreRuntimeCommitStager,
     private val routePlanRefresh: AndroidRoutePlanSnapshotRefreshPort,
+    private val applySelectorSelection: (AndroidTunnelSessionRef, SetSelectorGroupSelectionRequest) -> Boolean =
+        AndroidVpnProcessController::applySelectorGroupSelection,
 ) {
     fun route(commit: AndroidCommittedCoreMutation): AndroidRuntimeMutationEffectResult {
         if (commit.operation == Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT ||
@@ -37,6 +40,7 @@ internal class AndroidAdaptiveRoutingEffectRouter(
             commit.operation == Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE ||
             commit.operation == Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE ||
             commit.operation == Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED ||
+            commit.operation == Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION ||
             commit.operation == Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE ||
             commit.operation == Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE ||
             commit.operation == Operation.OPERATION_APPLY_RUNTIME_PERSISTENT_REPAIR ||
@@ -44,9 +48,13 @@ internal class AndroidAdaptiveRoutingEffectRouter(
             commit.operation == Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED
         ) {
             val profileID = commit.profileID ?: return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
-            stableActiveMaterialization(repository.snapshotAuthority(), profileID)
+            val active = stableActiveMaterialization(repository.snapshotAuthority(), profileID)
                 ?: return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
-            if (!routePlanRefresh.request(profileID, commit.stateVersion)) {
+            if (commit.selectorSelection != null && !commit.stateVersion.sameLineage(active.descriptor.sourceStateVersion)) {
+                return AndroidRuntimeMutationEffectResult.TemporaryRouteDeferred
+            }
+            val selectorApplied = commit.selectorSelection?.let { applySelectorSelection(active.cursor.ref, it) } ?: true
+            if (!routePlanRefresh.request(profileID, commit.stateVersion) || !selectorApplied) {
                 // A publication already in flight, a replaced monitor or a stale
                 // runtime read cannot undo the committed Core directive. Preserve
                 // its receipt; the normal publisher reconciles current Core state.

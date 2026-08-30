@@ -743,7 +743,7 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	}
 	// UDP is enabled only with the genuine Core learner/ticket pipeline, not
 	// a synthetic health reader or a TCP transfer trial/sequence.
-	if resolution.Network == C.UDP.String() && (s.selectionLearner() == nil || !tunnel.RouteScopedUDPAssociationLaneAvailable()) {
+	if resolution.Network == C.UDP.String() && (s.selectionLearner() == nil || !resolution.ScopedUDPAssociationLane()) {
 		return tunnel.RouteResolutionSelection{DiagnosticReason: "scoped_udp_lane_unavailable"}
 	}
 	// Inherit the Native occurrence's remaining deadline, never renew it here.

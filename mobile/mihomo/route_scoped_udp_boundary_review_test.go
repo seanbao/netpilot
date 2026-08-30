@@ -83,7 +83,8 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 			disabled, _ := componentSniffer.NewDispatcher(&componentSniffer.Config{Enable: old})
 			tunnel.UpdateSniffer(disabled)
 		})
-		if !tunnel.IsSniffing() || tunnel.RouteScopedUDPAssociationLaneAvailable() {
+		if !tunnel.IsSniffing() || tunnel.RouteScopedUDPAssociationLaneAvailable("") ||
+			!tunnel.RouteScopedUDPAssociationLaneAvailable("blocked.example") {
 			t.Fatal("actual active native sniff counterfactual missing")
 		}
 		packet := &scopedIngressPacket{payload: body, local: local.LocalAddr(), reply: make(chan []byte, 1), dropped: make(chan struct{})}

@@ -1,6 +1,7 @@
 package sniffer
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/buf"
-	"github.com/metacubex/mihomo/common/pool"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/constant"
 	C "github.com/metacubex/mihomo/constant"
@@ -26,9 +26,17 @@ import (
 const (
 	versionDraft29 uint32 = 0xff00001d
 	version1       uint32 = 0x1
+	version2       uint32 = 0x6b3343cf
 
 	quicPacketTypeInitial = 0x00
 	quicPacketType0RTT    = 0x01
+	quicPacketTypeRetry   = 0x03
+
+	maxQUICDatagramSize = 65535
+
+	QUICInitialV1      = "quic_v1_initial"
+	QUICInitialV2      = "quic_v2_initial"
+	QUICInitialNonQUIC = "non_quic"
 
 	// Timeout before quic sniffer all packets
 	quicWaitConn = time.Second * 3
@@ -41,6 +49,7 @@ const (
 var (
 	quicSaltOld       = []byte{0xaf, 0xbf, 0xec, 0x28, 0x99, 0x93, 0xd2, 0x4c, 0x9e, 0x97, 0x86, 0xf1, 0x9c, 0x61, 0x11, 0xe0, 0x43, 0x90, 0xa8, 0x99}
 	quicSalt          = []byte{0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a}
+	quicSaltV2        = []byte{0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9}
 	errNotQuic        = errors.New("not QUIC")
 	errNotQuicInitial = errors.New("not QUIC initial packet")
 )
@@ -86,8 +95,7 @@ var _ constant.PacketSender = (*quicPacketSender)(nil)
 
 type quicPacketSender struct {
 	lock   sync.RWMutex
-	ranges utils.IntRanges[uint64]
-	buffer []byte
+	stream quicCryptoStream
 	result *string
 
 	replaceDomain sniffer.ReplaceDomain
@@ -151,296 +159,302 @@ func (q *quicPacketSender) closeLocked() {
 	if !q.closed {
 		close(q.chClose)
 		q.closed = true
-		if q.buffer != nil {
-			_ = pool.Put(q.buffer)
-			q.buffer = nil
-		}
-		q.ranges = nil
+		q.stream = quicCryptoStream{}
 	}
 }
 
-func (q *quicPacketSender) readQuicData(b []byte) error {
-	buffer := buf.As(b)
-	typeByte, err := buffer.ReadByte()
+// QUICInitialInfo describes only the observed first datagram. The SNI, if
+// present, is the name advertised by the client and carries no routing authority.
+type QUICInitialInfo struct {
+	State            string
+	CoalescedZeroRTT bool
+	SNI              string
+}
+
+// InspectQUICInitial inspects one UDP payload without modifying it or waiting
+// for more packets. The boolean reports an authenticated v1/v2 client Initial.
+// Empty, unsupported or malformed QUIC-like payloads have an empty state.
+// Zero-RTT detection checks headers only, since its keys require a TLS session.
+func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
+	if len(data) == 0 || len(data) > maxQUICDatagramSize {
+		return QUICInitialInfo{}, false
+	}
+	if data[0]&0xc0 != 0xc0 {
+		return QUICInitialInfo{State: QUICInitialNonQUIC}, false
+	}
+
+	first, err := parseQUICLongPacket(data)
+	if err != nil || first.version == versionDraft29 {
+		return QUICInitialInfo{}, false
+	}
+	var initial quicLongPacket
+	var zeroRTT bool
+	for packet, rest := first, data[len(first.data):]; ; {
+		switch packet.kind {
+		case quicPacketTypeInitial:
+			if initial.data == nil {
+				initial = packet
+			}
+		case quicPacketType0RTT:
+			zeroRTT = true
+		}
+		if len(rest) == 0 {
+			break
+		}
+		packet, err = parseQUICLongPacket(rest)
+		if err != nil || packet.version != first.version || !bytes.Equal(packet.dcid, first.dcid) {
+			break
+		}
+		rest = rest[len(packet.data):]
+	}
+	if initial.data == nil {
+		return QUICInitialInfo{}, false
+	}
+	payload, err := initial.decryptInitial()
 	if err != nil {
-		return errNotQuic
+		return QUICInitialInfo{}, false
 	}
-	isLongHeader := typeByte&0x80 > 0
-	if !isLongHeader || typeByte&0x40 == 0 {
-		return errNotQuicInitial
+	info := QUICInitialInfo{State: QUICInitialV1, CoalescedZeroRTT: zeroRTT}
+	if initial.version == version2 {
+		info.State = QUICInitialV2
 	}
+	var stream quicCryptoStream
+	if visitQUICCryptoFrames(payload, stream.add) == nil {
+		if sni, err := stream.serverName(); err == nil && sni != nil {
+			info.SNI = *sni
+		}
+	}
+	return info, true
+}
 
-	vb, err := buffer.ReadBytes(4)
-	if err != nil {
-		return errNotQuic
-	}
+type quicLongPacket struct {
+	version uint32
+	kind    byte
+	dcid    []byte
+	data    []byte
+	pnStart int
+}
 
-	versionNumber := binary.BigEndian.Uint32(vb)
-
-	if versionNumber != 0 && typeByte&0x40 == 0 {
-		return errNotQuic
-	} else if versionNumber != versionDraft29 && versionNumber != version1 {
-		return errNotQuic
+func parseQUICLongPacket(data []byte) (quicLongPacket, error) {
+	if len(data) < 6 || len(data) > maxQUICDatagramSize || data[0]&0xc0 != 0xc0 {
+		return quicLongPacket{}, errNotQuic
 	}
-
-	connIdLen, err := buffer.ReadByte()
-	if err != nil || connIdLen == 0 {
-		return errNotQuic
-	}
-	destConnID := make([]byte, int(connIdLen))
-	if _, err := io.ReadFull(buffer, destConnID); err != nil {
-		return errNotQuic
-	}
-
-	packetType := (typeByte & 0x30) >> 4
-	if packetType != quicPacketTypeInitial {
-		return nil
-	}
-
-	if l, err := buffer.ReadByte(); err != nil {
-		return errNotQuic
-	} else if _, err := buffer.ReadBytes(int(l)); err != nil {
-		return errNotQuic
+	version := binary.BigEndian.Uint32(data[1:5])
+	kind := (data[0] >> 4) & 0x3
+	switch version {
+	case versionDraft29, version1:
+	case version2:
+		// RFC 9369 rotates Retry, Initial, 0-RTT and Handshake.
+		kind = (kind - 1) & 0x3
+	default:
+		return quicLongPacket{}, errNotQuic
 	}
 
-	tokenLen, err := quicvarint.Read(buffer)
-	if err != nil || tokenLen > uint64(len(b)) {
-		return errNotQuic
+	dcidLen := int(data[5])
+	if dcidLen > 20 || 7+dcidLen > len(data) {
+		return quicLongPacket{}, errNotQuic
 	}
-
-	if _, err = buffer.ReadBytes(int(tokenLen)); err != nil {
-		return errNotQuic
+	dcid := data[6 : 6+dcidLen]
+	scidLen := int(data[6+dcidLen])
+	headerLen := 7 + dcidLen + scidLen
+	if scidLen > 20 || headerLen > len(data) {
+		return quicLongPacket{}, errNotQuic
 	}
-
-	packetLen, err := quicvarint.Read(buffer)
-	if err != nil {
-		return errNotQuic
+	packet := quicLongPacket{version: version, kind: kind, dcid: dcid, data: data}
+	if kind == quicPacketTypeRetry {
+		// Retry has no Length field and consumes the datagram.
+		return packet, nil
 	}
+	if kind == quicPacketTypeInitial {
+		tokenLen, width, err := quicvarint.Parse(data[headerLen:])
+		headerLen += width
+		if len(dcid) == 0 || err != nil || tokenLen > uint64(len(data)-headerLen) {
+			return quicLongPacket{}, errNotQuic
+		}
+		headerLen += int(tokenLen)
+	}
+	packetLen, width, err := quicvarint.Parse(data[headerLen:])
+	headerLen += width
+	if err != nil || packetLen < 4+aes.BlockSize || packetLen > uint64(len(data)-headerLen) {
+		return quicLongPacket{}, errNotQuic
+	}
+	packet.pnStart = headerLen
+	packet.data = data[:packet.pnStart+int(packetLen)]
+	return packet, nil
+}
 
-	hdrLen := len(b) - buffer.Len()
-
-	var salt []byte
-	if versionNumber == version1 {
-		salt = quicSalt
-	} else {
+func (p quicLongPacket) decryptInitial() ([]byte, error) {
+	salt, labelPrefix := quicSalt, "quic "
+	switch p.version {
+	case versionDraft29:
 		salt = quicSaltOld
+	case version2:
+		salt, labelPrefix = quicSaltV2, "quicv2 "
 	}
-	initialSecret := hkdf.Extract(crypto.SHA256.New, destConnID, salt)
-	secret := hkdfExpandLabel(crypto.SHA256, initialSecret, []byte{}, "client in", crypto.SHA256.Size())
-	hpKey := hkdfExpandLabel(crypto.SHA256, secret, []byte{}, "quic hp", 16)
-	block, err := aes.NewCipher(hpKey)
+	secret := hkdf.Extract(crypto.SHA256.New, p.dcid, salt)
+	client := hkdfExpandLabel(crypto.SHA256, secret, nil, "client in", crypto.SHA256.Size())
+	hp := hkdfExpandLabel(crypto.SHA256, client, nil, labelPrefix+"hp", 16)
+	block, err := aes.NewCipher(hp)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	cache := buf.NewPacket()
-	defer cache.Release()
-
-	if hdrLen+4+16 > len(b) {
-		return errNotQuic
+	var mask [aes.BlockSize]byte
+	block.Encrypt(mask[:], p.data[p.pnStart+4:p.pnStart+4+aes.BlockSize])
+	first := p.data[0] ^ (mask[0] & 0x0f)
+	if first&0x0c != 0 { // Reserved bits are zero after removing header protection.
+		return nil, errNotQuicInitial
 	}
-	
-	mask := cache.Extend(block.BlockSize())
-	block.Encrypt(mask, b[hdrLen+4:hdrLen+4+16])
-	firstByte := b[0]
-	// Encrypt/decrypt first byte.
+	pnLen := int(first&0x3) + 1
+	headerLen := p.pnStart + pnLen
+	scratch := make([]byte, len(p.data))
+	header := scratch[:headerLen]
+	copy(header, p.data)
+	header[0] = first
 
-	if isLongHeader {
-		// Long header: 4 bits masked
-		// High 4 bits are not protected.
-		firstByte ^= mask[0] & 0x0f
-	} else {
-		// Short header: 5 bits masked
-		// High 3 bits are not protected.
-		firstByte ^= mask[0] & 0x1f
+	key := hkdfExpandLabel(crypto.SHA256, client, nil, labelPrefix+"key", 16)
+	iv := hkdfExpandLabel(crypto.SHA256, client, nil, labelPrefix+"iv", 12)
+	for i := 0; i < pnLen; i++ {
+		header[p.pnStart+i] ^= mask[i+1]
+		iv[len(iv)-pnLen+i] ^= header[p.pnStart+i]
 	}
-	packetNumberLength := int(firstByte&0x3 + 1) // max = 4 (64-bit sequence number)
-	extHdrLen := hdrLen + packetNumberLength
-
-	// copy to avoid modify origin data
-	extHdr := cache.Extend(extHdrLen)
-	copy(extHdr, b)
-	extHdr[0] = firstByte
-
-	packetNumber := extHdr[hdrLen:extHdrLen]
-	// Encrypt/decrypt packet number.
-	for i := range packetNumber {
-		packetNumber[i] ^= mask[1+i]
-	}
-
-	if int(packetLen)+hdrLen > len(b) || extHdrLen > len(b) {
-		return errNotQuic
-	}
-
-	data := b[extHdrLen : int(packetLen)+hdrLen]
-
-	key := hkdfExpandLabel(crypto.SHA256, secret, []byte{}, "quic key", 16)
-	iv := hkdfExpandLabel(crypto.SHA256, secret, []byte{}, "quic iv", 12)
-	aesCipher, err := aes.NewCipher(key)
+	block, err = aes.NewCipher(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	aead, err := cipher.NewGCM(aesCipher)
+	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	// We only decrypt once, so we do not need to XOR it back.
-	// https://github.com/quic-go/qtls-go1-20/blob/e132a0e6cb45e20ac0b705454849a11d09ba5a54/cipher_suites.go#L496
-	for i, b := range packetNumber {
-		iv[len(iv)-len(packetNumber)+i] ^= b
-	}
-	dst := cache.Extend(len(data))
-	decrypted, err := aead.Open(dst[:0], iv, data, extHdr)
-	if err != nil {
-		return err
-	}
-
-	buffer = buf.As(decrypted)
-
-	for i := 0; !buffer.IsEmpty(); i++ {
-		q.lock.RLock()
-		if q.closed {
-			q.lock.RUnlock()
-			// close() was called, just return
-			return nil
-		}
-		q.lock.RUnlock()
-
-		frameType := byte(0x0) // Default to PADDING frame
-		for frameType == 0x0 && !buffer.IsEmpty() {
-			frameType, _ = buffer.ReadByte()
-		}
-		switch frameType {
-		case 0x00: // PADDING frame
-		case 0x01: // PING frame
-		case 0x02, 0x03: // ACK frame
-			if _, err = quicvarint.Read(buffer); err != nil { // Field: Largest Acknowledged
-				return io.ErrUnexpectedEOF
-			}
-			if _, err = quicvarint.Read(buffer); err != nil { // Field: ACK Delay
-				return io.ErrUnexpectedEOF
-			}
-			ackRangeCount, err := quicvarint.Read(buffer) // Field: ACK Range Count
-			if err != nil {
-				return io.ErrUnexpectedEOF
-			}
-			if _, err = quicvarint.Read(buffer); err != nil { // Field: First ACK Range
-				return io.ErrUnexpectedEOF
-			}
-			for i := 0; i < int(ackRangeCount); i++ { // Field: ACK Range
-				if _, err = quicvarint.Read(buffer); err != nil { // Field: ACK Range -> Gap
-					return io.ErrUnexpectedEOF
-				}
-				if _, err = quicvarint.Read(buffer); err != nil { // Field: ACK Range -> ACK Range Length
-					return io.ErrUnexpectedEOF
-				}
-			}
-			if frameType == 0x03 {
-				if _, err = quicvarint.Read(buffer); err != nil { // Field: ECN Counts -> ECT0 Count
-					return io.ErrUnexpectedEOF
-				}
-				if _, err = quicvarint.Read(buffer); err != nil { // Field: ECN Counts -> ECT1 Count
-					return io.ErrUnexpectedEOF
-				}
-				if _, err = quicvarint.Read(buffer); err != nil { //nolint:misspell // Field: ECN Counts -> ECT-CE Count
-					return io.ErrUnexpectedEOF
-				}
-			}
-		case 0x06: // CRYPTO frame, we will use this frame
-			offset, err := quicvarint.Read(buffer) // Field: Offset
-			if err != nil {
-				return io.ErrUnexpectedEOF
-			}
-			length, err := quicvarint.Read(buffer) // Field: Length
-			if err != nil || length > uint64(buffer.Len()) {
-				return io.ErrUnexpectedEOF
-			}
-
-			end := offset + length
-			if end > maxCryptoStreamOffset {
-				return io.ErrShortBuffer
-			}
-
-			q.lock.Lock()
-			if q.closed {
-				q.lock.Unlock()
-				// close() was called, just return
-				return nil
-			}
-			if q.buffer == nil {
-				q.buffer = pool.Get(maxCryptoStreamOffset)[:end]
-			} else if end > uint64(len(q.buffer)) {
-				q.buffer = q.buffer[:end]
-			}
-			target := q.buffer[offset:end]
-			if _, err := buffer.Read(target); err != nil { // Field: Crypto Data
-				q.lock.Unlock()
-				return io.ErrUnexpectedEOF
-			}
-			q.ranges = append(q.ranges, utils.NewRange(offset, end))
-			q.ranges = q.ranges.Merge()
-			q.lock.Unlock()
-		case 0x1c: // CONNECTION_CLOSE frame, only 0x1c is permitted in initial packet
-			if _, err = quicvarint.Read(buffer); err != nil { // Field: Error Code
-				return io.ErrUnexpectedEOF
-			}
-			if _, err = quicvarint.Read(buffer); err != nil { // Field: Frame Type
-				return io.ErrUnexpectedEOF
-			}
-			length, err := quicvarint.Read(buffer) // Field: Reason Phrase Length
-			if err != nil {
-				return io.ErrUnexpectedEOF
-			}
-			if _, err := buffer.ReadBytes(int(length)); err != nil { // Field: Reason Phrase
-				return io.ErrUnexpectedEOF
-			}
-		default:
-			// Only above frame types are permitted in initial packet.
-			// See https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2.2-8
-			return errNotQuicInitial
-		}
-	}
-
-	return q.tryAssemble()
+	return aead.Open(scratch[headerLen:headerLen], iv, p.data[headerLen:], header)
 }
 
-func (q *quicPacketSender) tryAssemble() error {
-	q.lock.RLock()
-
-	if q.closed {
-		q.lock.RUnlock()
-		// close() was called, just return
-		return nil
+func (q *quicPacketSender) readQuicData(data []byte) error {
+	packet, err := parseQUICLongPacket(data)
+	if err != nil || packet.kind != quicPacketTypeInitial {
+		return err
 	}
-
-	if len(q.ranges) != 1 || q.ranges[0].Start() != 0 || q.ranges[0].End() != uint64(len(q.buffer)) {
-		q.lock.RUnlock()
-		// incomplete fragment, just return
-		return nil
-	}
-
-	if len(q.buffer) <= 4 ||
-		// Handshake Type (1) + uint24 Length (3) + ClientHello body
-		// maxCryptoStreamOffset is in the valid range of uint16 so just ignore the q.buffer[1]
-		int(binary.BigEndian.Uint16([]byte{q.buffer[2], q.buffer[3]})+4) != len(q.buffer) {
-		q.lock.RUnlock()
-		// end of segment not reached, just return
-		return nil
-	}
-
-	domain, err := ReadClientHello(q.buffer)
-	q.lock.RUnlock()
+	payload, err := packet.decryptInitial()
 	if err != nil {
 		return err
 	}
 
 	q.lock.Lock()
-	q.result = domain
-	q.closeLocked()
-	q.lock.Unlock()
+	defer q.lock.Unlock()
+	if q.closed {
+		return nil
+	}
+	if err := visitQUICCryptoFrames(payload, q.stream.add); err != nil {
+		return err
+	}
+	domain, err := q.stream.serverName()
+	if domain != nil && err == nil {
+		q.result = domain
+		q.closeLocked()
+	}
+	return err
+}
 
+func visitQUICCryptoFrames(payload []byte, add func(uint64, []byte)) error {
+	buffer := buf.As(payload)
+	for !buffer.IsEmpty() {
+		frameType, _ := buffer.ReadByte()
+		switch frameType {
+		case 0x00, 0x01: // PADDING and PING
+		case 0x02, 0x03: // ACK, ACK_ECN
+			if err := skipQUICACK(buffer, frameType == 0x03); err != nil {
+				return err
+			}
+		case 0x06: // CRYPTO
+			offset, err := quicvarint.Read(buffer)
+			if err != nil {
+				return io.ErrUnexpectedEOF
+			}
+			length, err := quicvarint.Read(buffer)
+			if err != nil || length > uint64(buffer.Len()) {
+				return io.ErrUnexpectedEOF
+			}
+			if offset+length > maxCryptoStreamOffset {
+				return io.ErrShortBuffer
+			}
+			frame, _ := buffer.ReadBytes(int(length))
+			if len(frame) > 0 {
+				add(offset, frame)
+			}
+		case 0x1c: // CONNECTION_CLOSE
+			if err := skipQUICVarints(buffer, 2); err != nil { // Error code and frame type.
+				return err
+			}
+			length, err := quicvarint.Read(buffer)
+			if err != nil || length > uint64(buffer.Len()) {
+				return io.ErrUnexpectedEOF
+			}
+			_, _ = buffer.ReadBytes(int(length))
+		default:
+			return errNotQuicInitial
+		}
+	}
 	return nil
+}
+
+func skipQUICACK(buffer *buf.Buffer, ecn bool) error {
+	if err := skipQUICVarints(buffer, 2); err != nil { // Largest acknowledged and ACK delay.
+		return err
+	}
+	count, err := quicvarint.Read(buffer)
+	if err != nil || count > uint64(buffer.Len()/2) {
+		return io.ErrUnexpectedEOF
+	}
+	fields := 1 + 2*int(count) // First ACK range, then gap and length for each range.
+	if ecn {
+		fields += 3
+	}
+	return skipQUICVarints(buffer, fields)
+}
+
+func skipQUICVarints(buffer *buf.Buffer, count int) error {
+	for i := 0; i < count; i++ {
+		if _, err := quicvarint.Read(buffer); err != nil {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
+}
+
+type quicCryptoStream struct {
+	buffer []byte
+	// One bit per CRYPTO byte keeps allocation and reassembly work bounded even
+	// when a ClientHello is spread across many overlapping fragments.
+	present    [maxCryptoStreamOffset / 64]uint64
+	contiguous int
+}
+
+func (s *quicCryptoStream) add(offset uint64, data []byte) {
+	if s.buffer == nil {
+		s.buffer = make([]byte, maxCryptoStreamOffset)
+	}
+	start := int(offset)
+	copy(s.buffer[start:], data)
+	for i := start; i < start+len(data); i++ {
+		s.present[i/64] |= uint64(1) << (i % 64)
+	}
+	for s.contiguous < len(s.buffer) && s.present[s.contiguous/64]&(uint64(1)<<(s.contiguous%64)) != 0 {
+		s.contiguous++
+	}
+}
+
+func (s *quicCryptoStream) serverName() (*string, error) {
+	if s.contiguous < 4 {
+		return nil, nil
+	}
+	length := 4 + (int(s.buffer[1]) << 16) + (int(s.buffer[2]) << 8) + int(s.buffer[3])
+	if length > s.contiguous {
+		return nil, nil
+	}
+	if s.buffer[0] != 1 { // TLS ClientHello
+		return nil, errNotClientHello
+	}
+	return ReadClientHello(s.buffer[:length])
 }
 
 func hkdfExpandLabel(hash crypto.Hash, secret, context []byte, label string, length int) []byte {

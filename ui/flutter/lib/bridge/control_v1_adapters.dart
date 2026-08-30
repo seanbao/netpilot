@@ -3,8 +3,10 @@ import 'package:fixnum/fixnum.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as pb;
 
+import 'control_v1_errors.dart';
 import 'models.dart';
 
 const _maximumReadableProfileBytes = 1024 * 1024;
@@ -39,7 +41,13 @@ ProfileView controlV1ProfileView(pb.Profile profile) {
         )
         .toList(growable: false),
     proxyGroups: profile.proxyGroups
-        .map((group) => ProxyGroupView(name: group.name, type: group.type))
+        .map((group) => ProxyGroupView(
+              name: group.name,
+              type: group.type,
+              proxies: group.proxies,
+              defaultSelected:
+                  group.defaultSelected.isEmpty ? null : group.defaultSelected,
+            ))
         .toList(growable: false),
     rules: profile.rules
         .map(
@@ -490,6 +498,88 @@ MihomoExecutionSummaryView _controlV1MihomoExecutionSummary(
   );
 }
 
+control.SetSelectorGroupSelectionRequest
+    controlV1SelectorGroupSelectionRequest({
+  required String profileId,
+  required String expectedConfigurationRevision,
+  required BigInt expectedControlRevision,
+  required SelectorGroupSelectionAction action,
+  bool? closeExistingConnections,
+}) {
+  final validAction = switch (action) {
+    SelectGroupMemberAction() =>
+      action.groupName.trim().isNotEmpty && action.memberName.trim().isNotEmpty,
+    ResetGroupSelectionAction() => action.groupName.trim().isNotEmpty,
+    ResetAllGroupSelectionsAction() => true,
+  };
+  if (!_profileContentSha256Pattern.hasMatch(expectedConfigurationRevision) ||
+      expectedControlRevision.isNegative ||
+      expectedControlRevision.bitLength > 64 ||
+      !validAction) {
+    throw const NetPilotControlV1Exception(
+        'selector override command is invalid');
+  }
+  final command = control.SetSelectorGroupSelectionRequest(
+    profileId: profileId,
+    expectedConfigurationRevision: expectedConfigurationRevision,
+    expectedControlRevision: Int64.parseInt(expectedControlRevision.toString()),
+    closeExistingConnections: closeExistingConnections,
+  );
+  switch (action) {
+    case SelectGroupMemberAction():
+      command.select = control.SelectGroupMember(
+          groupName: action.groupName, memberName: action.memberName);
+    case ResetGroupSelectionAction():
+      command.resetGroup =
+          control.ResetGroupSelection(groupName: action.groupName);
+    case ResetAllGroupSelectionsAction():
+      command.resetAll = control.ResetAllGroupSelections();
+  }
+  return command;
+}
+
+SelectorGroupSelectionCommit controlV1SelectorGroupSelectionCommit(
+  control.SetSelectorGroupSelectionResponse response,
+  control.SetSelectorGroupSelectionRequest command,
+) {
+  final controlRevision =
+      BigInt.parse(response.controlRevision.toStringUnsigned());
+  final expectedRevision =
+      BigInt.parse(command.expectedControlRevision.toStringUnsigned());
+  if (response.profileId != command.profileId ||
+      !response.hasMutation() ||
+      controlRevision != expectedRevision + BigInt.one ||
+      !response.appliesToNewConnections ||
+      response.closeExistingConnections != command.closeExistingConnections) {
+    throw const NetPilotControlV1Exception(
+        'selector override commit does not match its command');
+  }
+  return SelectorGroupSelectionCommit(
+    profileId: response.profileId,
+    handle: NetPilotMutationHandle(response.mutation.ref),
+    stateVersion: controlV1StateVersionView(response.mutation.stateVersion),
+    controlRevision: controlRevision,
+    appliesToNewConnections: response.appliesToNewConnections,
+    closeExistingConnections: response.closeExistingConnections,
+  );
+}
+
+SelectorGroupOverridesView _selectorGroupOverridesView(
+  pb.SelectorGroupOverridesSnapshot snapshot,
+) {
+  final selections = <String, String>{};
+  for (final selection in snapshot.selections) {
+    if (selections.containsKey(selection.groupName)) {
+      throw const FormatException('selector override group is duplicated');
+    }
+    selections[selection.groupName] = selection.selectedMember;
+  }
+  return SelectorGroupOverridesView(
+    controlRevision: BigInt.parse(snapshot.controlRevision.toStringUnsigned()),
+    selections: selections,
+  );
+}
+
 RuntimeConfigView controlV1RuntimeConfigView(
   pb.RuntimeConfigResponse response,
 ) {
@@ -551,6 +641,9 @@ RuntimeConfigView controlV1RuntimeConfigView(
     profileId: profileId,
     stateVersion: controlV1StateVersionView(response.stateVersion),
     configurationRevision: response.configurationRevision,
+    selectorOverrides: response.hasSelectorOverrides()
+        ? _selectorGroupOverridesView(response.selectorOverrides)
+        : null,
     runtimePolicy: _runtimePolicyView(response.runtimePolicy),
     routingPolicy: response.hasRoutingPolicy()
         ? _routingPolicyBundleView(response.routingPolicy, profileId)
@@ -1336,7 +1429,8 @@ ScopedEnhancementExecutionStatusView _scopedEnhancementStatusView(
   if (!s.hasInstalled() ||
       !s.hasCurrent() ||
       !s.hasTcpOnly() ||
-      !s.tcpOnly ||
+      s.tcpOnly == s.udpEnabled ||
+      !s.current && (s.udpEnabled || s.udpSniffBlocked) ||
       !(s.installed ? loaded : empty)) {
     throw const FormatException(
         'scoped enhancement collection status is invalid');
@@ -1348,7 +1442,9 @@ ScopedEnhancementExecutionStatusView _scopedEnhancementStatusView(
       ownerEpoch: s.ownerEpoch,
       artifactSha256: s.loadedArtifactSha256,
       validUntilUnixMs: s.validUntilUnixMs.toInt(),
-      tcpOnly: s.tcpOnly);
+      tcpOnly: s.tcpOnly,
+      udpEnabled: s.udpEnabled,
+      udpSniffBlocked: s.udpSniffBlocked);
 }
 
 AdaptiveRoutePlanStatusView _adaptiveRoutePlanStatusView(

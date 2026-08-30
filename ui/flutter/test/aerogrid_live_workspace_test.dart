@@ -3,17 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
+import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 
 import 'home_traffic_overview_test.dart'
     show disableMotion, trafficOwner, trafficSnapshot;
+import 'support/control_v1_test_support.dart';
 import 'support/product_test_fonts.dart';
+import 'support/selector_group_fixtures.dart';
 import 'support/target_evidence_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 
@@ -21,6 +25,216 @@ const _impactAction = Key('live-connections-impact-report');
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets(
+      'Home and Nodes switch a selector through OP166 and read back the choice',
+      (tester) async {
+    MockBridge.reset();
+    final client = RecordingSelectorClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    await bridge.saveProfile(selectorProfileYaml, sourceName: 'Daily.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final profile = controller.state.profile!;
+    final initial = controller.state.runtimeConfig!;
+    final owner = RuntimeEvidenceOwner(
+      profileId: profile.id,
+      session: trafficOwner('8').session,
+      artifact: TunnelArtifactIdentityView(
+        configSha256: 'a' * 64,
+        sourceStateVersion: initial.stateVersion,
+        smartRouting: true,
+      ),
+    );
+    var grantReads = 0;
+    await _showSelectorWorkspace(
+      tester,
+      size: const Size(393, 873),
+      scale: 1,
+      profile: profile,
+      child: AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => HomeTrafficOverview(
+          owner: owner,
+          profile: profile,
+          minimumStateVersion: initial.stateVersion,
+          liveWorkspace: true,
+          read: (id) => bridge.runtimeConfig(id, preview: true),
+          runtimeConfig: controller.state.runtimeConfig,
+          onSelectGroupMember: controller.setSelectorGroupSelection,
+          hasSavedSelectorGroupGrant: (name) async {
+            expect(name, 'Gateway');
+            grantReads++;
+            return true;
+          },
+          pathProbeResult: selectorProbeFixture(owner: owner),
+        ),
+      ),
+    );
+    final card = find.byKey(const Key('group:Gateway'));
+    final switchGroup = find.byKey(const Key('home-selector-switch:Gateway'));
+    Finder inCard(String label) =>
+        find.descendant(of: card, matching: find.text(label));
+    final close = find
+        .bySemanticsIdentifier(homeNetworkInspectionCloseSemanticsIdentifier);
+    final closeConnections =
+        find.byKey(const Key('home-selector-close-existing'));
+    final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+    final reset = find.byKey(const Key('home-selector-reset'));
+    Finder member(String name) =>
+        find.byKey(ValueKey('home-selector-member:$name'));
+    Finder current(String name) =>
+        find.descendant(of: member(name), matching: find.text('当前'));
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    expect(inCard('Edge Japan'), findsOneWidget);
+    await tap(switchGroup);
+    expect(find.text('策略组切换'), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(close.hitTestable(), findsOneWidget);
+    expect(current('Edge Japan'), findsOneWidget);
+    expect(find.text('34 ms'), findsOneWidget);
+    expect(find.text('超时'), findsOneWidget);
+    expect(find.text('失败'), findsOneWidget);
+    expect(find.textContaining('已保存的自动换线授权将暂停生效'), findsOneWidget);
+    expect(reset, findsNothing);
+    expect(tester.widget<SwitchListTile>(closeConnections).value, isFalse);
+
+    await tap(member('Edge West'));
+    final first = client.calls.single;
+    expect(first.closeExisting, isFalse);
+    expect(first.controlRevision, BigInt.zero);
+    expect(
+        first.action,
+        isA<SelectGroupMemberAction>()
+            .having((action) => action.groupName, 'group', 'Gateway')
+            .having((action) => action.memberName, 'member', 'Edge West'));
+    expect(current('Edge West'), findsOneWidget);
+    expect(find.text('已切换至 Edge West · 作用于新连接'), findsOneWidget);
+    await tap(close.hitTestable());
+    expect(inCard('Edge West'), findsOneWidget);
+    expect(inCard('手动'), findsOneWidget);
+
+    await tap(find.byTooltip('全部节点'));
+    final inventory = find.byType(BottomSheet);
+    expect(find.text('线路节点'), findsOneWidget);
+    final rowSwitch = find.descendant(of: inventory, matching: switchGroup);
+    await tap(rowSwitch);
+    expect(grantReads, 2);
+    expect(current('Edge West'), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(closeConnections).value, isFalse);
+    await tap(closeConnections);
+    expect(tester.widget<SwitchListTile>(closeConnections).value, isTrue);
+    await tap(member('Edge Japan'));
+    expect(client.calls[1].closeExisting, isTrue);
+    expect(current('Edge Japan'), findsOneWidget);
+    await tap(reset);
+    expect(
+        client.calls[2].action,
+        isA<ResetGroupSelectionAction>()
+            .having((action) => action.groupName, 'group', 'Gateway'));
+    expect(client.calls[2].closeExisting, isTrue);
+    expect(current('Edge Japan'), findsOneWidget);
+    expect(find.text('已恢复默认 · 作用于新连接'), findsOneWidget);
+    expect(reset, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in const [
+    Size(360, 640),
+    Size(393, 873),
+    Size(844, 390),
+    Size(1070, 760),
+    Size(1280, 800),
+  ]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets('selector card, Nodes and picker fit $size at ${scale}x',
+          (tester) async {
+        final owner = trafficOwner('8');
+        final group = ProxyGroupView(
+          name: '国际线路与备用出口 International Gateway',
+          type: 'Select',
+          proxies: [
+            ...selectorFixtureGroup.proxies,
+            'A long member label for an existing edge in the current configuration'
+          ],
+          defaultSelected: selectorFixtureGroup.defaultSelected,
+        );
+        final profile = ProfileView(
+          id: owner.profileId,
+          sourceName: 'Daily.yaml',
+          configHash: 'profile',
+          engine: 'mihomo',
+          nodes: const [],
+          proxyGroups: [group],
+          rules: const [],
+          warnings: const [],
+        );
+        final runtime = trafficSnapshot(owner, const []).copyWith(
+          selectorOverrides: SelectorGroupOverridesView(
+              controlRevision: BigInt.one,
+              selections: {group.name: 'Edge West'}),
+        );
+        await _showSelectorWorkspace(
+          tester,
+          size: size,
+          scale: scale,
+          profile: profile,
+          child: HomeTrafficOverview(
+            owner: owner,
+            profile: profile,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            read: (_) async => runtime,
+            pathProbeResult: selectorProbeFixture(owner: owner),
+            hasSavedSelectorGroupGrant: (_) async => true,
+            onSelectGroupMember:
+                (action, {required closeExistingConnections}) async => runtime,
+          ),
+        );
+        final switchGroup =
+            find.byKey(ValueKey('home-selector-switch:${group.name}'));
+        await tester.ensureVisible(find.byTooltip('全部节点'));
+        await tester.tap(find.byTooltip('全部节点'));
+        await tester.pumpAndSettle();
+        final row = find.descendant(
+            of: find.byType(BottomSheet), matching: switchGroup);
+        await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+        await tester.pumpAndSettle();
+        expect(row.hitTestable(), findsOneWidget);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.text('策略组切换').hitTestable(), findsOneWidget);
+        expect(
+            find
+                .bySemanticsIdentifier(
+                    homeNetworkInspectionCloseSemanticsIdentifier)
+                .hitTestable(),
+            findsOneWidget);
+        expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+            findsOneWidget);
+        expect(
+            find.byKey(const Key('home-selector-close-existing')).hitTestable(),
+            findsOneWidget);
+        final pickerList = find
+            .descendant(
+                of: find.byType(BottomSheet).last,
+                matching: find.byType(Scrollable))
+            .last;
+        await tester.scrollUntilVisible(find.text(group.proxies.last), 85,
+            scrollable: pickerList);
+        expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+            findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   const preview = Key('aerogrid-live-preview');
   for (final (posture, size) in [
@@ -904,6 +1118,56 @@ RuntimeConfigView _impactSnapshot(RuntimeEvidenceOwner owner,
       ],
     ],
   );
+}
+
+Future<void> _showSelectorWorkspace(
+  WidgetTester tester, {
+  required Size size,
+  required double scale,
+  required ProfileView profile,
+  required Widget child,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  disableMotion(tester);
+  await tester.pumpWidget(AppStringsScope(
+    language: AppLanguage.zh,
+    onLanguageChanged: (_) {},
+    child: MaterialApp(
+      theme: NetPilotTheme.data(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: ConnectionControlsScope(
+          controlsBuilder: (context,
+                  {required compact, required localOperationInProgress}) =>
+              ConnectionControlBar(
+            compact: compact,
+            profile: profile,
+            tunnelStatus: tunnelStatusFixture(
+              state: TunnelLifecycleStateView.running,
+              profileId: profile.id,
+              hostRuntimeActive: true,
+              ingressActive: true,
+              controlEndpointActive: true,
+              nativeOwnerConfirmed: true,
+            ),
+            busy: false,
+            stopInProgress: false,
+            failureResolutionInProgress: false,
+            onStartTunnel: () {},
+            onRunSecondaryTunnelAction: () {},
+          ),
+          child: ListView(padding: const EdgeInsets.all(10), children: [child]),
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
 }
 
 PathProbeResultView _probe(

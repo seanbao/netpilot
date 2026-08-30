@@ -66,18 +66,26 @@ func (r RouteResolution) ScopedValidationContext() context.Context {
 	return r.nativeRuleContext.validation
 }
 
+// ScopedUDPAssociationLane identifies a live match for a target-bound UDP
+// association. Native source-key NAT matches cannot select a scoped actor.
+func (r RouteResolution) ScopedUDPAssociationLane() bool {
+	m := r.nativeRuleContext
+	return r.Network == C.UDP.String() && m != nil && m.active.Load() && m.udpAssociation
+}
+
 type routeNativeRuleContext struct {
-	validation context.Context
-	active     atomic.Bool
-	inMatch    atomic.Bool
-	lastMatch  atomic.Pointer[routeNativeRuleMatch]
-	resolution RouteResolution
-	metadata   *C.Metadata
-	original   C.Proxy
-	target     C.RouteTargetIdentity
-	port       uint16
-	network    C.NetWork
-	helper     C.RuleMatchHelper
+	validation     context.Context
+	active         atomic.Bool
+	inMatch        atomic.Bool
+	lastMatch      atomic.Pointer[routeNativeRuleMatch]
+	resolution     RouteResolution
+	metadata       *C.Metadata
+	original       C.Proxy
+	target         C.RouteTargetIdentity
+	port           uint16
+	network        C.NetWork
+	udpAssociation bool
+	helper         C.RuleMatchHelper
 }
 
 type routeNativeRuleMatch struct{ adapter string }
@@ -140,6 +148,7 @@ func applyRouteResolutionSelectionWithNativeRulesContext(parent context.Context,
 	defer cancelValidation() // Only this Native caller owns validation lifetime.
 	ctx := &routeNativeRuleContext{validation: validation, resolution: resolution, metadata: metadata, original: original, helper: helper,
 		target: metadata.RouteTargetIdentity(), port: metadata.DstPort, network: metadata.NetWork}
+	ctx.udpAssociation, _ = parent.Value(routeScopedUDPSelectionContextKey{}).(bool)
 	ctx.active.Store(true)
 	resolution.nativeRuleContext = ctx
 	defer ctx.active.Store(false)

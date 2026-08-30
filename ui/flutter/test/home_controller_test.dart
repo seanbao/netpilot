@@ -29,10 +29,72 @@ import 'package:netpilot/profile/profile_hydration_state.dart';
 import 'package:netpilot/profile/profile_import_state.dart';
 
 import 'support/control_v1_test_support.dart';
+import 'support/selector_group_fixtures.dart';
 import 'support/target_evidence_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test('selector actions use current CAS revisions and read back each commit',
+      () async {
+    MockBridge.reset();
+    final client = RecordingSelectorClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved = await bridge.saveProfile(selectorProfileYaml,
+        sourceName: 'selectors.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final initial = controller.state.runtimeConfig!;
+    final barrier = Completer<void>();
+    client.beforeSelection = barrier.future;
+    client.operations.clear();
+
+    const choose = SelectorGroupSelectionAction.select(
+        groupName: 'Gateway', memberName: 'Edge West');
+    final selecting = controller.setSelectorGroupSelection(choose);
+    expect(controller.state.operation.busy, isTrue);
+    expect(await controller.setSelectorGroupSelection(choose), isNull);
+    expect(client.calls, hasLength(1));
+    barrier.complete();
+    final selected = await selecting;
+    client.beforeSelection = null;
+    expect(client.operations, ['OP166', 'OP110']);
+    expect(client.calls.single.profileId, saved.profileId);
+    expect(client.calls.single.configurationRevision,
+        initial.configurationRevision);
+    expect(client.calls.single.controlRevision, BigInt.zero);
+    expect(client.calls.single.closeExisting, isFalse);
+    expect(selected?.selectorOverrides.selections, {'Gateway': 'Edge West'});
+    expect(controller.state.runtimeConfig, same(selected));
+    expect(controller.state.operation.busy, isFalse);
+
+    await controller.setSelectorGroupSelection(
+        const SelectorGroupSelectionAction.resetGroup(groupName: 'Gateway'),
+        closeExistingConnections: true);
+    expect(
+        controller.state.runtimeConfig?.selectorOverrides.selections, isEmpty);
+    expect(client.calls[1].closeExisting, isTrue);
+    await controller.setSelectorGroupSelection(choose);
+    await controller.setSelectorGroupSelection(
+        const SelectorGroupSelectionAction.resetAll());
+    expect(
+        controller.state.runtimeConfig?.selectorOverrides.selections, isEmpty);
+    expect(controller.state.runtimeConfig?.selectorOverrides.controlRevision,
+        BigInt.from(4));
+    expect(client.calls.map((call) => call.controlRevision),
+        [BigInt.zero, BigInt.one, BigInt.two, BigInt.from(3)]);
+    expect(client.operations, [
+      'OP166',
+      'OP110',
+      'OP166',
+      'OP110',
+      'OP166',
+      'OP110',
+      'OP166',
+      'OP110'
+    ]);
+  });
+
   test(
       'Home traffic refresh scopes presentation but publishes authority changes',
       () async {

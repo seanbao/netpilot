@@ -21,6 +21,24 @@ void main() {
       expect(status.tcpOnly, isTrue);
     }
   });
+  test('UDP availability and partial sniff blocking survive the wire', () {
+    for (final (enabled, blocked) in [
+      (true, false),
+      (true, true),
+      (false, true)
+    ]) {
+      final response = _response(_installed()
+        ..tcpOnly = !enabled
+        ..udpEnabled = enabled
+        ..udpSniffBlocked = blocked);
+      final wire = pb.TunnelStatusResponse.fromBuffer(response.writeToBuffer());
+      final status =
+          controlV1TunnelStatusView(wire).runtime.monitor!.scopedEnhancement!;
+      expect(status.tcpOnly, !enabled);
+      expect(status.udpEnabled, enabled);
+      expect(status.udpSniffBlocked, blocked);
+    }
+  });
   test('empty metadata remains distinct from absent optional status', () {
     final response = _response(pb.ScopedEnhancementExecutionStatus(
         installed: false, current: false, tcpOnly: true));
@@ -60,6 +78,10 @@ void main() {
       (s) => s.clearCurrent(),
       (s) => s.clearTcpOnly(),
       (s) => s.tcpOnly = false,
+      (s) => s.udpEnabled = true,
+      (s) => s
+        ..current = false
+        ..udpSniffBlocked = true,
       (s) => s.scopeCount = 0,
       (s) => s.scopeCount = 65,
       (s) => s.ownerEpoch = 'guessed',

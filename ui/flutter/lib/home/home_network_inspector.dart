@@ -4,6 +4,7 @@ import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
+import '../bridge/models/diagnostic_models.dart';
 import '../bridge/models/runtime_models.dart';
 import '../bridge/models/tunnel_models.dart';
 import '../bridge/target_evidence_models.dart';
@@ -673,6 +674,8 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
     required this.closeLabel,
     this.subtitle,
     this.monospaceSubtitle = false,
+    this.titleMaxLines,
+    this.trailingAction,
   });
 
   final IconData icon;
@@ -680,6 +683,8 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
   final String closeLabel;
   final String? subtitle;
   final bool monospaceSubtitle;
+  final int? titleMaxLines;
+  final Widget? trailingAction;
 
   @override
   Widget build(BuildContext context) {
@@ -693,7 +698,13 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Semantics(
-                header: true, child: Text(title, style: style.titleLarge)),
+              header: true,
+              child: Text(title,
+                  maxLines: titleMaxLines,
+                  overflow:
+                      titleMaxLines == null ? null : TextOverflow.ellipsis,
+                  style: style.titleLarge),
+            ),
             if (subtitle != null)
               Text(subtitle!,
                   style: style.bodyMedium?.copyWith(
@@ -704,6 +715,7 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
         ),
       ),
       const SizedBox(width: NetPilotSpacing.xxs),
+      if (trailingAction != null) trailingAction!,
       HomeNetworkInspectionCloseButton(label: closeLabel),
     ]);
   }
@@ -729,6 +741,68 @@ class HomeNetworkInspectionCloseButton extends StatelessWidget {
         onPressed: close,
         style: IconButton.styleFrom(foregroundColor: NetPilotTheme.graphMuted),
         icon: const Icon(Icons.close, size: 20),
+      ),
+    );
+  }
+}
+
+class HomeProbeLatencyPill extends StatelessWidget {
+  const HomeProbeLatencyPill({super.key, required this.measurement});
+
+  final PathProbeItemView measurement;
+
+  @override
+  Widget build(BuildContext context) {
+    final delay = measurement.delayMs;
+    final error = measurement.error.toLowerCase();
+    final timeout = error.contains('timeout') ||
+        error.contains('timed out') ||
+        error.contains('deadline exceeded');
+    final (label, surface, ink, border) = !measurement.ok
+        ? (
+            timeout
+                ? targetText(context, '超时', 'Timeout')
+                : targetText(context, '失败', 'Failed'),
+            NetPilotTheme.problemSurface,
+            NetPilotTheme.problem,
+            NetPilotTheme.problemBorder,
+          )
+        : delay < 100
+            ? (
+                '$delay ms',
+                NetPilotTheme.healthySurface,
+                NetPilotTheme.healthy,
+                NetPilotTheme.healthyBorder
+              )
+            : delay < 220
+                ? (
+                    '$delay ms',
+                    NetPilotTheme.graphBlue,
+                    NetPilotTheme.brand,
+                    const Color(0xffbfdbfe)
+                  )
+                : (
+                    '$delay ms',
+                    NetPilotTheme.cautionSurface,
+                    NetPilotTheme.caution,
+                    NetPilotTheme.cautionBorder
+                  );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: ink,
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+              ),
+        ),
       ),
     );
   }

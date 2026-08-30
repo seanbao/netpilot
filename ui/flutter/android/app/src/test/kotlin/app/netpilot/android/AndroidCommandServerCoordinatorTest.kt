@@ -759,7 +759,7 @@ private class RecordingEngineHandle(
         startFailure?.let { throw it }
     }
 
-    override fun reload(config: String) {
+    override fun reload(config: String, profileID: String?) {
         reloads += config
         events += "$name-reload:$config"
     }

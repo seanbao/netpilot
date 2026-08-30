@@ -18,6 +18,7 @@ import '../profile/profile_name_presentation.dart';
 import 'home_live_connections.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
+import 'home_selector_group_sheet.dart';
 
 class HomeRoutingGuideScope extends InheritedWidget {
   const HomeRoutingGuideScope({
@@ -62,7 +63,10 @@ class HomeTrafficOverview extends StatefulWidget {
       this.onAdjustRouting,
       this.onRestoreRouting,
       this.onViewConfiguredNodeConnections,
-      this.onOpenConfiguration});
+      this.onOpenConfiguration,
+      this.runtimeConfig,
+      this.onSelectGroupMember,
+      this.hasSavedSelectorGroupGrant});
 
   final RuntimeEvidenceOwner owner;
   final CoreStateVersionView minimumStateVersion;
@@ -82,6 +86,9 @@ class HomeTrafficOverview extends StatefulWidget {
   final ValueChanged<HomeNetworkConnection>? onRestoreRouting;
   final ValueChanged<NodeView>? onViewConfiguredNodeConnections;
   final VoidCallback? onOpenConfiguration;
+  final RuntimeConfigView? runtimeConfig;
+  final HomeSelectorSelectionAction? onSelectGroupMember;
+  final Future<bool> Function(String groupName)? hasSavedSelectorGroupGrant;
 
   @override
   State<HomeTrafficOverview> createState() => _HomeTrafficOverviewState();
@@ -191,6 +198,18 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       widget.snapshotAuthorityConfirmed &&
       !_needsFreshRead &&
       _snapshot?.stateVersion.covers(widget.minimumStateVersion) == true;
+
+  SelectorGroupOverridesView get _selectorOverrides {
+    final config = widget.runtimeConfig;
+    final observed = _snapshot;
+    if (config != null &&
+        config.profileId == widget.owner.profileId &&
+        (observed == null ||
+            config.stateVersion.covers(observed.stateVersion))) {
+      return config.selectorOverrides;
+    }
+    return observed?.selectorOverrides ?? SelectorGroupOverridesView.empty;
+  }
 
   @override
   void initState() {
@@ -351,10 +370,14 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         Text(text('近期记录中暂无已换线连接', 'No recent rerouted connections')),
       ]);
     }
+    final showSelectors = widget.snapshotAuthorityConfirmed &&
+        widget.onSelectGroupMember != null &&
+        projection.scene.nodes.any((node) => node.selectorGroup != null);
     final showLiveControls = widget.liveWorkspace &&
-        _hasFreshSnapshot &&
-        (widget.onProbePaths != null ||
-            widget.onConfigureAdaptiveRouting != null);
+        (showSelectors ||
+            _hasFreshSnapshot &&
+                (widget.onProbePaths != null ||
+                    widget.onConfigureAdaptiveRouting != null));
     if (ordered.isEmpty && !showLiveControls) {
       final title = !widget.snapshotAuthorityConfirmed
           ? text('等待确认 VPN 会话', 'Waiting to confirm the VPN session')
@@ -465,7 +488,40 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           onAdjustRouting: adjust,
           onRestoreRouting: restore,
         );
-    Future<void> browseNodes() async {
+    PathProbeResultView? currentProbe() {
+      final probe = widget.pathProbeResult;
+      return _hasFreshSnapshot &&
+              probe != null &&
+              probe.profileId == widget.profile?.id &&
+              runtimeEvidenceProvenanceMatchesOwner(probe.provenance, owner)
+          ? probe
+          : null;
+    }
+
+    Future<void> inspectSelector(
+        BuildContext sheetContext, HomeNetworkNode node) async {
+      final group = node.selectorGroup;
+      if (group == null ||
+          widget.onSelectGroupMember == null ||
+          !sameSceneOwner()) {
+        return;
+      }
+      await showSelectorGroupSheet(
+        sheetContext,
+        group: group,
+        overrides: _selectorOverrides,
+        probeSession: currentProbe(),
+        savedGrant: widget.hasSavedSelectorGroupGrant?.call(group.name),
+        onSelectGroupMember: (action,
+            {required closeExistingConnections}) async {
+          if (!sameSceneOwner()) return null;
+          return widget.onSelectGroupMember?.call(action,
+              closeExistingConnections: closeExistingConnections);
+        },
+      );
+    }
+
+    Future<void> showHomeNodesSheet() async {
       final inventory = projection.scene.nodes.toList()
         ..sort((a, b) {
           final traffic = (counts[b.id] ?? 0).compareTo(counts[a.id] ?? 0);
@@ -485,6 +541,22 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           return count == 0
               ? text('暂无近期连接', 'No recent connections')
               : text('$count 条近期连接', '$count recent connections');
+        },
+        supplementary: (node) {
+          final group = node.selectorGroup;
+          if (group == null) return null;
+          return StatefulBuilder(
+              builder: (context, updateRow) => HomeSelectorGroupControl(
+                    group: group,
+                    manualSelection: _selectorOverrides.selections[node.name],
+                    onSwitch: widget.onSelectGroupMember == null
+                        ? null
+                        : () async {
+                            FocusScope.of(context).unfocus();
+                            await inspectSelector(context, node);
+                            if (context.mounted) updateRow(() {});
+                          },
+                  ));
         },
       );
       if (node != null && context.mounted && sameSceneOwner()) {
@@ -637,7 +709,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             ),
             if (nodes.isNotEmpty)
               TextButton(
-                onPressed: browseNodes,
+                onPressed: showHomeNodesSheet,
                 child: Text(text('浏览节点', 'Browse nodes')),
               ),
             ...reroutedControls,
@@ -667,7 +739,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             onAdjustRouting: adjust,
             initialTarget: ordered.reduce((a, b) =>
                 _attention(targets[b]!) > _attention(targets[a]!) ? b : a),
-            onBrowseRelays: nodes.isEmpty ? null : browseNodes,
+            onBrowseRelays: nodes.isEmpty ? null : showHomeNodesSheet,
             onBrowseLines: browseLines,
             connectionFilter: reroutedControls.isEmpty
                 ? null
@@ -720,18 +792,15 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             ],
           );
       if (widget.liveWorkspace) {
-        final probe = widget.pathProbeResult;
-        final currentProbe = _hasFreshSnapshot &&
-                probe != null &&
-                probe.profileId == widget.profile?.id &&
-                runtimeEvidenceProvenanceMatchesOwner(probe.provenance, owner)
-            ? probe
-            : null;
         return HomeLiveConnections(
           key: ValueKey(mapScope),
           scene: projection.scene,
           sessionTraffic: _hasFreshSnapshot ? widget.sessionNodeTraffic : null,
-          pathProbeResult: currentProbe,
+          pathProbeResult: currentProbe(),
+          selectorOverrides: _selectorOverrides,
+          onSwitchSelector: widget.onSelectGroupMember == null
+              ? null
+              : (node) => unawaited(inspectSelector(context, node)),
           probeInProgress: widget.probeInProgress,
           onProbePaths: widget.onProbePaths,
           onConfigureAdaptiveRouting: HomeRoutingGuideScope.isVisible(context)
@@ -753,7 +822,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               onCheck: check,
               onAdjustRouting: adjust,
               onRestoreRouting: restore),
-          onBrowseNodes: browseNodes,
+          onBrowseNodes: showHomeNodesSheet,
           onBrowseLines: browseLines,
           onOpenTarget: widget.onOpenWorkspaceTarget ?? open,
           onOpenProfile: widget.onOpenConfiguration,
@@ -811,6 +880,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     required ({String label, bool technical}) Function(T) tag,
     String Function(T)? description,
     String Function(T)? count,
+    Widget? Function(T)? supplementary,
     bool monospaceName = false,
   }) {
     final hasConnectionControls =
@@ -833,6 +903,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           searchPath: searchPath,
           tag: tag,
           count: count,
+          supplementary: supplementary,
           monospaceName: monospaceName,
         ),
       ),
@@ -876,6 +947,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     required this.monospaceName,
     this.count,
     this.description,
+    this.supplementary,
   });
 
   final String title, closeLabel, searchLabel;
@@ -884,6 +956,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final String Function(T) name, searchPath;
   final ({String label, bool technical}) Function(T) tag;
   final String Function(T)? description, count;
+  final Widget? Function(T)? supplementary;
   final bool monospaceName;
 
   @override
@@ -1031,6 +1104,12 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                                       Padding(
                                         padding: const EdgeInsets.only(top: 3),
                                         child: Text(description),
+                                      ),
+                                    if (widget.supplementary?.call(item)
+                                        case final details?)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 6),
+                                        child: details,
                                       ),
                                   ],
                                 ),

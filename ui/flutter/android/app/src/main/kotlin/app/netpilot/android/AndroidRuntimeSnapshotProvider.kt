@@ -62,6 +62,8 @@ internal data class AndroidRuntimeSnapshot(
     val decisionCaches: List<AndroidRuntimeDecisionSnapshot>,
     val configurationRevision: String = "",
     val profileContentSHA256: String = "",
+    val selectorOverrides: Map<String, String> = emptyMap(),
+    val selectorControlRevision: Long = 0L,
 ) {
     fun decisionCacheSignature(): String = decisionCaches
         .map { cache ->
@@ -138,6 +140,8 @@ internal class AndroidControlV1RuntimeSnapshotProvider(
             profileID = response.profileId,
             profileContentSHA256 = response.profileContentSha256.takeIf { Regex("sha256:[0-9a-f]{64}").matches(it) }.orEmpty(),
             configurationRevision = response.configurationRevision,
+            selectorOverrides = response.selectorOverrides.selectionsList.associate { it.groupName to it.selectedMember },
+            selectorControlRevision = response.selectorOverrides.controlRevision,
             stateVersion = if (response.hasStateVersion()) {
                 AndroidCoreStateVersion.fromProto(
                     response.stateVersion,

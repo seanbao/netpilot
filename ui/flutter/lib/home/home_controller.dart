@@ -303,6 +303,7 @@ class HomeController extends ChangeNotifier {
   late final TunnelCommandCoordinator _tunnelCommand;
   late final PathProbeActionCoordinator _pathProbeAction;
   bool _pathProbeInProgress = false;
+  bool _selectorGroupSelectionInProgress = false;
   late final StartupSelfTestActionCoordinator _startupSelfTestAction;
   late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
 

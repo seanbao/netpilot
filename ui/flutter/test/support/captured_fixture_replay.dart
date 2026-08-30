@@ -53,10 +53,13 @@ import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 // recovers the exact 8250 descriptor. The unchanged replay allowlist excludes
 // OP228, and historical OP134 responses carry no subscription source identity.
 // Replay never supplies that identity or establishes background-check consent.
+// Wave V2-1 adds OP166, selector projections and UDP diagnostic fields.
+// The descriptor compatibility suite recovers the exact previous descriptor
+// and compares decoded bodies for every pinned pair. The allowlist excludes OP166.
 const capturedFixtureFingerprint =
     'sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46';
 const _targetFingerprint =
-    'sha256:fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee';
+    'sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa';
 const _root = 'android/app/src/test/resources';
 const _bindings = <String, (String, Set<String>)>{
   'ordinary_datagram_six_current': (

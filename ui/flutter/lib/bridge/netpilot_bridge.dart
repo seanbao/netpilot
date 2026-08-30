@@ -857,6 +857,23 @@ class NetPilotBridge {
         minimumStateVersion: minimumStateVersion,
       );
 
+  Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(
+    String profileId, {
+    required String expectedConfigurationRevision,
+    required BigInt expectedControlRevision,
+    required SelectorGroupSelectionAction action,
+    bool? closeExistingConnections,
+    NetPilotMutationHandle? resumeHandle,
+  }) =>
+      _controlV1Client.setSelectorGroupSelection(
+        profileId,
+        expectedConfigurationRevision: expectedConfigurationRevision,
+        expectedControlRevision: expectedControlRevision,
+        action: action,
+        closeExistingConnections: closeExistingConnections,
+        resumeHandle: resumeHandle,
+      );
+
   Future<RuntimeMutationCommit> upsertRuntimePolicy(
     String profileId,
     RuntimePolicyView policy, {

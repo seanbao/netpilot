@@ -330,6 +330,7 @@ pb.ProfileContentLease _lease() => pb.ProfileContentLease(
 
 const Set<common.Operation> _mutationOperations = {
   common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
+  common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
   common.Operation.OPERATION_CLEAR_RUNTIME_ENHANCEMENT_TARGET_CACHE,
   common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
   common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,

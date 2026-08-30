@@ -43,14 +43,18 @@ class ScopedTargetResultPanel extends StatelessWidget {
         snapshotUnixMs: readUnixMs);
     final datagramAttempts = validateScopedDatagramAttempts(record.facts,
         snapshotUnixMs: readUnixMs);
+    final hasDatagramReply = datagramAttempts.any((a) => !a.setupFailed);
+    final hasDatagramSetupFailure = datagramAttempts.any((a) => a.setupFailed);
     final now = nowUnixMs ?? DateTime.now().millisecondsSinceEpoch;
     final expired = transfer != null &&
         (now < transfer.createdAtUnixMs.toInt() ||
             now >= transfer.validUntilUnixMs.toInt());
     final state = transfer?.state;
     final title = transfer == null && datagramAttempts.isNotEmpty
-        ? text('已有双向 UDP 报文，访问结果未确认',
-            'Bidirectional UDP observed; access result unconfirmed')
+        ? hasDatagramReply
+            ? text('已有双向 UDP 报文，访问结果未确认',
+                'Bidirectional UDP observed; access result unconfirmed')
+            : text('UDP 代理通道建立失败', 'UDP proxy setup failed')
         : expired
             ? text('这份传输历史已过期', 'This transfer history expired')
             : switch (state) {
@@ -429,12 +433,16 @@ class ScopedTargetResultPanel extends StatelessWidget {
                 if (datagramAttempts.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                      text('匹配的双向 UDP 报文',
-                          'Matched bidirectional UDP datagrams'),
+                      hasDatagramSetupFailure
+                          ? text(
+                              'UDP 报文与通道建立记录', 'UDP datagram and setup records')
+                          : text('匹配的双向 UDP 报文',
+                              'Matched bidirectional UDP datagrams'),
                       key: ValueKey(
                           'scoped-datagram-attempts:${record.facts.id}')),
-                  Text(text('这是同一实际对端的收发记录，不是 RTT、TLS、HTTP 或应用任务成功；不授予选路权限。',
-                      'These are sent/received facts for the same actual peer, not RTT, TLS, HTTP or application-task success; they grant no routing permission.')),
+                  if (hasDatagramReply)
+                    Text(text('这是同一实际对端的收发记录，不是 RTT、TLS、HTTP 或应用任务成功；不授予选路权限。',
+                        'These are sent/received facts for the same actual peer, not RTT, TLS, HTTP or application-task success; they grant no routing permission.')),
                   if (record.facts.datagramAttemptsTruncated)
                     Text(text('仅保留最近的有界报文记录；不是完整访问历史。',
                         'Only bounded recent datagram records are retained; this is not the complete access history.')),
@@ -442,10 +450,27 @@ class ScopedTargetResultPanel extends StatelessWidget {
                     const SizedBox(height: 8),
                     SelectableText(
                         '${attempt.facts.attemptId} · ${attempt.facts.candidateIdentity}'),
-                    SelectableText(
-                        '${attempt.facts.peerIp}:${attempt.facts.peerPort}'),
-                    Text(
-                        '${text('发送 / 接收字节', 'Sent / received bytes')}: ${attempt.facts.sentBytes.toStringUnsigned()} / ${attempt.facts.receivedBytes.toStringUnsigned()}'),
+                    if (attempt.setupFailed)
+                      Text(text('代理通道建立失败', 'Proxy setup failed'))
+                    else ...[
+                      SelectableText(
+                          '${attempt.facts.peerIp}:${attempt.facts.peerPort}'),
+                      Text(
+                          '${text('发送 / 接收字节', 'Sent / received bytes')}: ${attempt.facts.sentBytes.toStringUnsigned()} / ${attempt.facts.receivedBytes.toStringUnsigned()}'),
+                      if (attempt.quicInitialState.startsWith('quic_') ||
+                          attempt.firstReplyElapsedMs > 0)
+                        Wrap(spacing: 8, children: [
+                          if (attempt.quicInitialState == 'quic_v1_initial')
+                            const Chip(label: Text('QUIC v1')),
+                          if (attempt.quicInitialState == 'quic_v2_initial')
+                            const Chip(label: Text('QUIC v2')),
+                          if (attempt.firstReplyElapsedMs > 0)
+                            Chip(
+                                label: Text(text(
+                                    '首包回应 ${attempt.firstReplyElapsedMs} ms',
+                                    'First reply ${attempt.firstReplyElapsedMs} ms'))),
+                        ]),
+                    ],
                     Text(
                         '${text('原始开始 / 观察时间', 'Original start / observation')}: ${time(attempt.facts.startedAtUnixMs.toInt())} / ${time(attempt.facts.observedAtUnixMs.toInt())}'),
                     Text(

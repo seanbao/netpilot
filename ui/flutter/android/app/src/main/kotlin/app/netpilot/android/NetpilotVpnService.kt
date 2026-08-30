@@ -1503,17 +1503,17 @@ class NetpilotVpnService : VpnService() {
         get() = physicalUnderlayRuntimeOwner.value
     private val durableResourceControllerOwner: Lazy<AndroidPlatformVpnServiceResourceController> = lazy {
         AndroidPlatformVpnServiceResourceController(
-            startCommandServer = { config ->
+            startCommandServer = { config, profileID ->
                 tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
                     app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
                 ))
-                commandServerCoordinator.start(config)
+                commandServerCoordinator.start(config, profileID = profileID)
             },
-            startCommandServerWithObservation = { config, context ->
+            startCommandServerWithObservation = { config, context, profileID ->
                 tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
                     app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
                 ))
-                commandServerCoordinator.start(config, context)
+                commandServerCoordinator.start(config, context, profileID)
             },
             reloadCommandServer = commandServerCoordinator::reload,
             currentCommandServer = commandServerCoordinator::currentHandle,
@@ -1818,6 +1818,7 @@ class NetpilotVpnService : VpnService() {
                 routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(),
                 routeCatalogOwner = AndroidRuntimeRouteCatalogOwner,
                 ordinaryObservations = AndroidOrdinaryRouteObservation,
+                initialSelectorControlRevision = request.selectorControlRevision,
             )
         },
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,
@@ -4603,6 +4604,15 @@ class NetpilotVpnService : VpnService() {
         )
         val after = instanceComposition.snapshot()
         return accepted && after.ownerLease == expectedLease && activeService === this
+    }
+
+    internal fun applySelectorGroupSelectionFromProcess(
+        expectedLease: AndroidVpnServiceOwnerLease,
+        expectedSession: AndroidTunnelSessionRef,
+        command: app.netpilot.contract.v1.SetSelectorGroupSelectionRequest,
+    ): Boolean {
+        if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return false
+        return runtimeMonitorCoordinator.applySelectorGroupSelection(expectedSession, command)
     }
 
     /**

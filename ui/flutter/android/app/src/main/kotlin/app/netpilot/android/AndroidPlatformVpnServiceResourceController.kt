@@ -15,8 +15,8 @@ internal data class AndroidPlatformVpnServiceDiagnosticResourceSnapshot(
  * empty runtime.
  */
 internal class AndroidPlatformVpnServiceResourceController(
-    private val startCommandServer: (String) -> AndroidEngineRuntimeHandle,
-    private val reloadCommandServer: (String) -> Unit,
+    private val startCommandServer: (String, String) -> AndroidEngineRuntimeHandle,
+    private val reloadCommandServer: (String, String) -> Unit,
     private val currentCommandServer: () -> AndroidEngineRuntimeHandle?,
     private val stopCommandServer: (AndroidEngineRuntimeHandle) -> Boolean,
     private val startRuntimeMonitor: (AndroidRuntimeMonitorRequest) -> AndroidRuntimeMonitorLease?,
@@ -33,7 +33,7 @@ internal class AndroidPlatformVpnServiceResourceController(
     private val beginTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
     private val endTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
     private val requiresTunRestart: (String) -> Boolean = { false },
-    private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?) -> AndroidEngineRuntimeHandle)? = null,
+    private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?, String) -> AndroidEngineRuntimeHandle)? = null,
 ) : AndroidPlatformVpnServiceExactOwnerResources {
     private val mutationStateLock = Any()
 
@@ -153,7 +153,8 @@ internal class AndroidPlatformVpnServiceResourceController(
         ) {
             val context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                 command.profileID, command.desiredOwner, command.appliedSourceReceipt) else null
-            val handle = startCommandServerWithObservation?.invoke(config, context) ?: startCommandServer(config)
+            val handle = startCommandServerWithObservation?.invoke(config, context, command.profileID)
+                ?: startCommandServer(config, command.profileID)
             commandHandle = handle
             try {
                 check(currentCommandServer() === handle) {
@@ -168,6 +169,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                         artifactOwner = command.desiredOwner,
                         appliedSourceReceipt = command.appliedSourceReceipt,
                         observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
+                        selectorControlRevision = handle.selectorControlRevision,
                     ),
                 ) ?: error("native start did not create a runtime monitor")
                 monitorLease = monitor
@@ -350,9 +352,10 @@ internal class AndroidPlatformVpnServiceResourceController(
                     declaredOwner = desired
                     context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                         profileID, desired, appliedSourceReceipt) else null
-                    (startCommandServerWithObservation?.invoke(config, context) ?: startCommandServer(config)).also { commandHandle = it }
+                    (startCommandServerWithObservation?.invoke(config, context, profileID)
+                        ?: startCommandServer(config, profileID)).also { commandHandle = it }
                 } else {
-                    reloadCommandServer(config)
+                    reloadCommandServer(config, profileID)
                     handle
                 }
                 // A returned reload acknowledgement is the first point at which the command
@@ -371,6 +374,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                         artifactOwner = desired,
                         appliedSourceReceipt = appliedSourceReceipt,
                         observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
+                        selectorControlRevision = replacementHandle.selectorControlRevision,
                     ),
                 ) ?: error("native replacement did not create a runtime monitor")
                 monitorLease = monitor

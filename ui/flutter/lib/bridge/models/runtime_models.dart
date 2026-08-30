@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import '../json_helpers.dart';
@@ -361,15 +362,24 @@ class NodeView {
 }
 
 class ProxyGroupView {
-  ProxyGroupView({required this.name, required this.type});
+  ProxyGroupView({
+    required this.name,
+    required this.type,
+    List<String> proxies = const [],
+    this.defaultSelected,
+  }) : proxies = List.unmodifiable(proxies);
 
   final String name;
   final String type;
+  final List<String> proxies;
+  final String? defaultSelected;
 
   factory ProxyGroupView.fromJson(Map<String, dynamic> json) {
     return ProxyGroupView(
       name: json['name'] as String? ?? '',
       type: json['type'] as String? ?? '',
+      proxies: jsonStringList(json['proxies']),
+      defaultSelected: json['default_selected'] as String?,
     );
   }
 }
@@ -397,11 +407,82 @@ class RouteRuleView {
   }
 }
 
+final class SelectorGroupOverridesView {
+  SelectorGroupOverridesView({
+    required this.controlRevision,
+    required Map<String, String> selections,
+  }) : selections = UnmodifiableMapView(Map.of(selections)) {
+    if (controlRevision.isNegative ||
+        controlRevision.bitLength > 64 ||
+        (controlRevision == BigInt.zero && selections.isNotEmpty) ||
+        selections.entries.any((selection) =>
+            selection.key.trim().isEmpty || selection.value.trim().isEmpty)) {
+      throw const FormatException('selector override snapshot is invalid');
+    }
+  }
+
+  static final empty = SelectorGroupOverridesView(
+    controlRevision: BigInt.zero,
+    selections: const {},
+  );
+
+  final BigInt controlRevision;
+  final Map<String, String> selections;
+
+  factory SelectorGroupOverridesView.fromJson(Map<String, dynamic> json) {
+    final selections = <String, String>{};
+    for (final row in jsonMapList(json['selections'])) {
+      final group = row['group_name'] as String;
+      if (selections.containsKey(group)) {
+        throw const FormatException('selector override group is duplicated');
+      }
+      selections[group] = row['selected_member'] as String;
+    }
+    return SelectorGroupOverridesView(
+      controlRevision: BigInt.parse('${json['control_revision'] ?? 0}'),
+      selections: selections,
+    );
+  }
+}
+
+sealed class SelectorGroupSelectionAction {
+  const SelectorGroupSelectionAction();
+
+  const factory SelectorGroupSelectionAction.select({
+    required String groupName,
+    required String memberName,
+  }) = SelectGroupMemberAction;
+  const factory SelectorGroupSelectionAction.resetGroup({
+    required String groupName,
+  }) = ResetGroupSelectionAction;
+  const factory SelectorGroupSelectionAction.resetAll() =
+      ResetAllGroupSelectionsAction;
+}
+
+final class SelectGroupMemberAction extends SelectorGroupSelectionAction {
+  const SelectGroupMemberAction(
+      {required this.groupName, required this.memberName});
+
+  final String groupName;
+  final String memberName;
+}
+
+final class ResetGroupSelectionAction extends SelectorGroupSelectionAction {
+  const ResetGroupSelectionAction({required this.groupName});
+
+  final String groupName;
+}
+
+final class ResetAllGroupSelectionsAction extends SelectorGroupSelectionAction {
+  const ResetAllGroupSelectionsAction();
+}
+
 class RuntimeConfigView {
   RuntimeConfigView({
     this.profileId = '',
     required this.stateVersion,
     this.configurationRevision = '',
+    SelectorGroupOverridesView? selectorOverrides,
     required this.runtimePolicy,
     this.routingPolicy,
     this.adaptiveRoutingPolicy,
@@ -418,7 +499,9 @@ class RuntimeConfigView {
     RuntimeObservationCoverageView? observationCoverage,
     RuntimeMetricSampleCoverageView? metricSampleCoverage,
     RuntimeChangeCoverageView? changeHistoryCoverage,
-  })  : availablePaths = List<PathRefView>.unmodifiable(availablePaths),
+  })  : selectorOverrides =
+            selectorOverrides ?? SelectorGroupOverridesView.empty,
+        availablePaths = List<PathRefView>.unmodifiable(availablePaths),
         ruleOverlays = List<RuleOverlayView>.unmodifiable(ruleOverlays),
         decisionCache = List<DecisionCacheView>.unmodifiable(decisionCache),
         observations = List<RuntimeObservationView>.unmodifiable(observations),
@@ -502,6 +585,7 @@ class RuntimeConfigView {
   /// Core-issued editable-content identity; telemetry does not advance it.
   /// Empty is reserved for older Hosts and retains their StateVersion fence.
   final String configurationRevision;
+  final SelectorGroupOverridesView selectorOverrides;
   final RuntimePolicyView runtimePolicy;
   final RoutingPolicyBundleView? routingPolicy;
   final AdaptiveRoutingPolicySummaryView? adaptiveRoutingPolicy;
@@ -539,6 +623,7 @@ class RuntimeConfigView {
     String? profileId,
     CoreStateVersionView? stateVersion,
     String? configurationRevision,
+    SelectorGroupOverridesView? selectorOverrides,
     RuntimePolicyView? runtimePolicy,
     RoutingPolicyBundleView? routingPolicy,
     AdaptiveRoutingPolicySummaryView? adaptiveRoutingPolicy,
@@ -561,6 +646,7 @@ class RuntimeConfigView {
         stateVersion: stateVersion ?? this.stateVersion,
         configurationRevision:
             configurationRevision ?? this.configurationRevision,
+        selectorOverrides: selectorOverrides ?? this.selectorOverrides,
         runtimePolicy: runtimePolicy ?? this.runtimePolicy,
         routingPolicy: routingPolicy ?? this.routingPolicy,
         adaptiveRoutingPolicy:
@@ -592,9 +678,15 @@ class RuntimeConfigView {
     final changeHistory = jsonMapList(
       json['change_history'],
     ).map(RuntimeChangeView.fromJson).toList();
+    final selectorOverrides = json['selector_overrides'];
     return RuntimeConfigView(
       profileId: json['profile_id'] as String? ?? '',
       stateVersion: CoreStateVersionView.fromJson(json['state_version']),
+      configurationRevision: json['configuration_revision'] as String? ?? '',
+      selectorOverrides: selectorOverrides is Map
+          ? SelectorGroupOverridesView.fromJson(
+              selectorOverrides.cast<String, dynamic>())
+          : null,
       runtimePolicy: RuntimePolicyView.fromJson(
         (json['runtime_policy'] as Map?)?.cast<String, dynamic>() ?? const {},
       ),

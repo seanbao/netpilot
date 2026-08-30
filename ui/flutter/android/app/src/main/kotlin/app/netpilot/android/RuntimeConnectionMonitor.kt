@@ -4,6 +4,7 @@ import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.FlowAttemptSource
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.RuntimeObservation
+import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -61,6 +62,8 @@ internal class RuntimeConnectionMonitor(
     private val logError: (String, Throwable) -> Unit = { message, error ->
         NetpilotLog.e(TAG, message, error)
     },
+    initialSelectorControlRevision: Long = 0L,
+    private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
     init {
         require(observationOwnerEpoch.isEmpty() || appliedSourceReceipt != null && AndroidPrestackObservationContext.validEpoch(observationOwnerEpoch))
@@ -95,6 +98,7 @@ internal class RuntimeConnectionMonitor(
     private var client: RuntimeCommandClientConnection? = null
     private var connectionTicket: AndroidRuntimeMonitorConnectionTicket? = null
     private var telemetryLease: AndroidRuntimeMonitorTelemetryLease? = null
+    private var selectorControlRevision = initialSelectorControlRevision
 
     @Volatile
     private var stopped = false
@@ -248,6 +252,13 @@ internal class RuntimeConnectionMonitor(
         // prevent the command connection or enable policy/grants/probes.
         prepareOrdinaryObservationSource()
         synchronized(lifecycleLock) {
+            // Selector control needs the exact native owner even when ordinary
+            // evidence or scoped RoutePlan publication is unavailable.
+            val artifactSHA256 = artifactOwner?.artifact?.sha256
+            if (!stopped && !ordinaryNetworkObserved && artifactSHA256 != null) {
+                runCatching { routeCatalogOwner?.bind("$connectionProducerID:1", artifactSHA256) }
+                    .onFailure { logWarning("native selector owner unavailable") }
+            }
             if (!stopped && routeNetworkSubscription == null && (ordinaryObservations != null || routePlanControlEnabled()))
                 routeNetworkSubscription = routePlanNetworkChanges.subscribe(::refreshRouteSnapshotAfterNetworkChange)
         }
@@ -350,6 +361,27 @@ internal class RuntimeConnectionMonitor(
         if (prepareRouteSnapshotAuthority(refreshed) == null) return false
         return scheduleRoutePlanSnapshotInstall(checkNotNull(refreshed))
     }
+
+    override fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean =
+        synchronized(lifecycleLock) {
+            if (stopped || connectionState != ConnectionState.Connected || routeCatalogOwner == null ||
+                artifactOwner == null || command.profileId != profileID
+            ) return@synchronized false
+
+            // Core can return a committed receipt again after a retry. Its old action must
+            // never replace a newer selection or close another set of connections.
+            if (java.lang.Long.compareUnsigned(command.expectedControlRevision, selectorControlRevision) < 0) {
+                return@synchronized true
+            }
+            try {
+                selectorControl.apply("$connectionProducerID:1", command)
+                selectorControlRevision = command.expectedControlRevision + 1L
+                true
+            } catch (_: Exception) {
+                logWarning("committed selector selection deferred")
+                false
+            }
+        }
 
     /** Revoke before rebuilding; diagnostic cache fallback is never authority. */
     private fun prepareRouteSnapshotAuthority(
