@@ -1,11 +1,10 @@
 package mihomo
 
 import (
-	"encoding/json"
 	"errors"
-	"reflect"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
@@ -94,9 +93,9 @@ func (w *ordinaryCoreObservationWitness) Current() bool {
 	if w == nil || w.self != w || w.batch == nil || !w.binding.current() || !w.batch.rowNativeCurrent(w.index) {
 		return false
 	}
-	rows := w.batch.Rows()
+	row := w.batch.rowAt(w.index)
 	source, ok := w.batch.rowSourceFacts(w.index)
-	return ok && w.index >= 0 && w.index < len(rows) && rows[w.index] == w.row && reflect.DeepEqual(source, w.original) && w.row.NativeCurrent()
+	return ok && row != nil && row == w.row && source == w.original && row.NativeCurrent()
 }
 func (w *ordinaryCoreObservationWitness) Source() appservice.RuntimeOrdinaryTargetObservationSource {
 	if w == nil || w.self != w {
@@ -121,18 +120,18 @@ func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, 
 	if batch == nil || !binding.current() || !batch.rowNativeCurrent(index) {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	rows := batch.Rows()
-	if index < 0 || index >= len(rows) {
+	row := batch.rowAt(index)
+	if row == nil {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	original, ok := batch.rowSourceFacts(index)
 	if !ok {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	row := rows[index]
 	match := original.Match
 	retained := batch.facts.Entries[index]
-	if retained.owner != binding.owner || retained.dns != binding.dns || row.Facts().StartedUnixNS < binding.createdUnixNS {
+	observation := row.Facts()
+	if retained.owner != binding.owner || retained.dns != binding.dns || observation.StartedUnixNS < binding.createdUnixNS {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	source := appservice.RuntimeOrdinaryTargetObservationSource{Profile: binding.profile, ConfigurationRevision: binding.configurationRevision,
@@ -148,14 +147,7 @@ func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, 
 	}
 	// Public DTO conversion is only a detached copy of this retained row.
 	// Admission still calls Current on the same private batch and row.
-	raw, err := json.Marshal(row.Facts())
-	if err != nil {
-		return nil, err
-	}
-	var event appservice.RuntimeTargetEvent
-	if err := json.Unmarshal(raw, &event); err != nil {
-		return nil, err
-	}
+	event := runtimeTargetEventFromDetachedAttempt(observation)
 	event.OwnerEpoch, event.NativeEpoch = original.OwnerEpoch, match.Authority.NativeEpoch
 	event.RuleSpace, event.RuleIndex, event.RuleIndexKnown = match.RuleSpace, match.RuleIndex, true
 	event.RuleFingerprint, event.RuleRevision, event.ProxyRevision = match.RuleFingerprint, match.Authority.RuleRevision, match.Authority.ProxyRevision
@@ -176,4 +168,83 @@ func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, 
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	return w, nil
+}
+
+// The caller owns the detached facts returned by row.Facts(). An empty
+// adapter chain is omitted in the Native JSON representation.
+func runtimeTargetEventFromDetachedAttempt(o tunnel.RouteAttemptObservation) appservice.RuntimeTargetEvent {
+	chain := o.AdapterChain
+	if len(chain) == 0 {
+		chain = nil
+	}
+	for i, adapter := range chain {
+		chain[i] = runtimeTargetEventText(adapter)
+	}
+	return appservice.RuntimeTargetEvent{
+		TransferTrialIdentitySHA256:       runtimeTargetEventText(o.TransferTrialIdentitySHA256),
+		PersistentRecordID:                runtimeTargetEventText(o.PersistentRecordID),
+		PersistentRecordRevision:          o.PersistentRecordRevision,
+		PersistentExecutionIdentitySHA256: runtimeTargetEventText(o.PersistentExecutionIdentitySHA256),
+		PersistentRoutesEpoch:             o.PersistentRoutesEpoch,
+		RouteSelectionKind:                runtimeTargetEventText(o.RouteSelectionKind),
+		TemporaryRecordID:                 runtimeTargetEventText(o.TemporaryRecordID),
+		TemporaryRecordRevision:           o.TemporaryRecordRevision,
+		TemporaryExecutionIdentitySHA256:  runtimeTargetEventText(o.TemporaryExecutionIdentitySHA256),
+		TemporaryRoutesEpoch:              o.TemporaryRoutesEpoch,
+		CatalogIdentitySHA256:             runtimeTargetEventText(o.CatalogIdentitySHA256),
+		TemplateIdentitySHA256:            runtimeTargetEventText(o.TemplateIdentitySHA256),
+		RuleSpace:                         runtimeTargetEventText(o.RuleSpace),
+		RuleIndex:                         o.RuleIndex,
+		RuleIndexKnown:                    o.RuleIndexKnown,
+		NativeEpoch:                       o.NativeEpoch,
+		RuleRevision:                      runtimeTargetEventText(o.RuleRevision),
+		ProxyRevision:                     runtimeTargetEventText(o.ProxyRevision),
+		OwnerEpoch:                        runtimeTargetEventText(o.OwnerEpoch),
+		SchemaVersion:                     o.SchemaVersion,
+		AttemptID:                         runtimeTargetEventText(o.AttemptID),
+		Stage:                             runtimeTargetEventText(o.Stage),
+		Host:                              runtimeTargetEventText(o.Host),
+		HostSource:                        runtimeTargetEventText(o.HostSource),
+		HostConfidence:                    runtimeTargetEventText(o.HostConfidence),
+		DNSValidUntilUnixMS:               o.DNSValidUntilUnixMS,
+		OriginalIP:                        runtimeTargetEventText(o.OriginalIP),
+		DestinationIsFakeIP:               o.DestinationIsFakeIP,
+		DestinationIP:                     runtimeTargetEventText(o.DestinationIP),
+		DestinationPort:                   o.DestinationPort,
+		Transport:                         runtimeTargetEventText(o.Transport),
+		InboundType:                       runtimeTargetEventText(o.InboundType),
+		ResolutionKind:                    runtimeTargetEventText(o.ResolutionKind),
+		ResolutionMode:                    runtimeTargetEventText(o.ResolutionMode),
+		RuleFingerprint:                   runtimeTargetEventText(o.RuleFingerprint),
+		OriginalAdapter:                   runtimeTargetEventText(o.OriginalAdapter),
+		PlanIdentity:                      runtimeTargetEventText(o.PlanIdentity),
+		PlanGeneration:                    o.PlanGeneration,
+		TargetScopeIdentity:               runtimeTargetEventText(o.TargetScopeIdentity),
+		TargetScopeEpoch:                  o.TargetScopeEpoch,
+		TargetEpoch:                       o.TargetEpoch,
+		CandidateAdapter:                  runtimeTargetEventText(o.CandidateAdapter),
+		ActualAdapter:                     runtimeTargetEventText(o.ActualAdapter),
+		AdapterChain:                      chain,
+		StartedUnixNS:                     o.StartedUnixNS,
+		ObservedUnixNS:                    o.ObservedUnixNS,
+		EndedUnixNS:                       o.EndedUnixNS,
+		ElapsedNS:                         o.ElapsedNS,
+		DialOutcome:                       runtimeTargetEventText(o.DialOutcome),
+		FailureKind:                       runtimeTargetEventText(o.FailureKind),
+		ContextState:                      runtimeTargetEventText(o.ContextState),
+		Disposition:                       runtimeTargetEventText(o.Disposition),
+		CancellationReason:                runtimeTargetEventText(o.CancellationReason),
+		ConnectionCloseRequested:          o.ConnectionCloseRequested,
+		CloseFailureKind:                  runtimeTargetEventText(o.CloseFailureKind),
+		IdentityOmitted:                   o.IdentityOmitted,
+	}
+}
+
+// Match the wire representation for malformed UTF-8, replacing each
+// invalid byte while reusing valid strings directly.
+func runtimeTargetEventText(value string) string {
+	if utf8.ValidString(value) {
+		return value
+	}
+	return string([]rune(value))
 }

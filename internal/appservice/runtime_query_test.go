@@ -869,4 +869,15 @@ func TestRuntimeConfigReturnsDetachedSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(after, before) {
 		t.Fatal("mutating returned runtime config changed stored state")
 	}
+	again, err := svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Profile.SourceName != profile.SourceName ||
+		again.RuntimePolicy.CandidatePaths[0].Type == "mutated" ||
+		again.RuleOverlays[0].CandidatePaths[0].Type != "direct" ||
+		again.RuleOverlays[0].FixedPath.Type != "direct" ||
+		again.Observations[0].Chain[0] != "one" {
+		t.Fatal("mutating returned runtime config changed the next cached read")
+	}
 }

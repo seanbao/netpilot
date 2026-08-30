@@ -142,10 +142,7 @@ func (s *Service) ListRuntimeObservationPage(
 		return nil, err
 	}
 
-	config := projectRuntimeConfigSnapshot(
-		snapshot,
-		model.ListRuntimeConfigRequest{ProfileID: owner.ProfileID},
-	)
+	config := projectRuntimeConfigSnapshot(snapshot)
 	if err := validateRuntimeEvidenceOwner(
 		owner,
 		config.ProfileID,

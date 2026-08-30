@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,16 +15,18 @@ import (
 var ErrProfileNotFound = errors.New("profile not found")
 
 type runtimeConfigSnapshot struct {
-	profileID string
-	state     stateFile
-	// liveObservations is telemetry captured at query linearization. The
-	// StateVersion below names durable Core configuration/evidence only; it does
-	// not claim content-addressed identity for this process-local realtime view.
-	liveObservations      []model.RuntimeObservation
-	stateVersion          model.StateVersion
-	configurationRevision string
-	// The snapshot still freezes all currently retained records when saturated;
-	// this flag prevents callers from mislabeling that window as full history.
+	static       *runtimeConfigStaticProjection
+	stateVersion model.StateVersion
+	// Evidence is captured at query linearization. StateVersion covers the
+	// durable state; live observations may advance at that same version.
+	observations      []model.RuntimeObservation
+	observationTotal  int
+	metricSamples     []model.MetricSample
+	metricSampleTotal int
+	changes           []model.RuntimeChange
+	changeTotal       int
+	decisionCache     []model.DecisionCache
+	// A complete retained window can still represent truncated history.
 	observationRetentionSaturated bool
 }
 
@@ -41,10 +44,13 @@ func (s *Service) RuntimeConfig(ctx context.Context, req model.ListRuntimeConfig
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	config := projectRuntimeConfigSnapshot(snapshot, req)
-	if err := populateAdaptiveRoutingPresentation(config); err != nil {
+	presentation, err := snapshot.static.adaptiveRouting()
+	if err != nil {
 		return nil, err
 	}
+	config := projectRuntimeConfigSnapshot(snapshot)
+	config.AdaptiveRoutingPolicy = &presentation.policy
+	config.AdaptiveRoutingMigration = model.CloneAdaptiveRoutingMigrationPreview(presentation.migration)
 	return config, nil
 }
 
@@ -81,115 +87,143 @@ func captureRuntimeConfigSnapshotAtLocked(
 	if !ok {
 		return runtimeConfigSnapshot{}, fmt.Errorf("%w: profile %q", ErrProfileNotFound, profileID)
 	}
-	configurationRevision, err := profileConfigurationRevision(sourceState, profileID, store.version.Lineage)
+	static, err := store.runtimeConfigProjectionLocked(sourceState, profileID, stored)
 	if err != nil {
 		return runtimeConfigSnapshot{}, err
 	}
+	history := sourceState.Observations[profileID]
+	live := store.liveObservations[profileID]
+	observations, observationTotal := captureRuntimeObservationWindow(
+		history, live, static.policy.LogLevel, req.MaxObservations, now.Unix(),
+	)
+	samples, sampleTotal := captureRuntimeMetricWindow(sourceState.MetricSamples[profileID], static, req)
+	changes := sourceState.RuntimeChanges[profileID]
 	return runtimeConfigSnapshot{
-		profileID: profileID,
-		state:     runtimeConfigStateSnapshotLocked(sourceState, profileID, stored),
-		liveObservations: cloneLiveRuntimeObservations(
-			store.liveObservations[profileID],
-			now.Unix(),
-		),
-		stateVersion:          store.versionLocked(),
-		configurationRevision: configurationRevision,
-		observationRetentionSaturated: len(sourceState.Observations[profileID]) >= maxObservations ||
-			len(store.liveObservations[profileID]) >= maxLiveRuntimeObservations,
+		static:                        static,
+		stateVersion:                  static.key.stateVersion,
+		observations:                  observations,
+		observationTotal:              observationTotal,
+		metricSamples:                 samples,
+		metricSampleTotal:             sampleTotal,
+		changes:                       captureRuntimeChangeWindow(changes, req.MaxChangeHistory),
+		changeTotal:                   len(changes),
+		decisionCache:                 cloneDecisionCaches(sourceState.DecisionCache[profileID]),
+		observationRetentionSaturated: len(history) >= maxObservations || len(live) >= maxLiveRuntimeObservations,
 	}, nil
 }
 
-func projectRuntimeConfigSnapshot(
-	snapshot runtimeConfigSnapshot,
-	req model.ListRuntimeConfigRequest,
-) *model.RuntimeConfig {
-	// RuntimeConfig is a query. Normalize legacy or malformed values only in a
-	// detached snapshot so a read cannot advance the generation, write a file,
-	// or expose mutable aliases into the live state.
-	profileID := snapshot.profileID
-	stateVersion := snapshot.stateVersion
-	snapshotStore := &stateStore{state: snapshot.state, version: stateVersion}
-	stored := snapshotStore.state.Profiles[profileID]
-	stored.Profile = projectProfileReadModel(stored.Profile, stored.Content)
-	snapshotStore.state.Profiles[profileID] = stored
-	paths := availablePaths(stored.Profile)
-	policy := runtimePolicyForProfile(snapshotStore, profileID, paths)
-	routingPolicy := routingPolicyForProfile(snapshotStore, profileID, stored.Profile, policy)
-	snapshotStore.state.MetricSamples[profileID] = compactMetricSamples(
-		snapshotStore.state.MetricSamples[profileID],
-		profileID,
-		knownPathMap(paths),
-	)
-	overlays := ruleOverlaysForProfileAt(snapshotStore, profileID, paths, 0)
-	caches := normalizeRequestDecisionCaches(
-		profileID,
-		paths,
-		cloneDecisionCaches(snapshotStore.state.DecisionCache[profileID]),
-	)
+func projectRuntimeConfigSnapshot(snapshot runtimeConfigSnapshot) *model.RuntimeConfig {
+	static := snapshot.static
+	profileID := static.key.profileID
+	caches := normalizeRequestDecisionCaches(profileID, static.paths, snapshot.decisionCache)
 	sortCaches(caches)
-	filteredObservations := filterRuntimeObservationsForLogLevel(snapshotStore.state.Observations[profileID], policy.LogLevel)
-	filteredObservations = mergeLiveRuntimeObservations(filteredObservations, snapshot.liveObservations)
-	filteredSamples := filterMetricSamplesForLogLevel(snapshotStore.state.MetricSamples[profileID], policy.LogLevel)
-	if req.IncludeHealthEvidence {
-		filteredSamples = append([]model.MetricSample{}, snapshotStore.state.MetricSamples[profileID]...)
-	}
-	observations := limitRuntimeObservations(filteredObservations, req.MaxObservations)
-	samples := limitMetricSamples(filteredSamples, req.MaxMetricSamples)
+	bundle := model.CloneRoutingPolicyBundle(*static.routingPolicy)
 	return &model.RuntimeConfig{
 		ProfileID:             profileID,
-		StateVersion:          stateVersion,
-		ConfigurationRevision: snapshot.configurationRevision,
-		Profile:               stored.Profile,
-		RuntimePolicy:         cloneRuntimePolicy(policy),
-		RoutingPolicy:         routingPolicy,
-		RuleOverlays:          overlays,
+		StateVersion:          snapshot.stateVersion,
+		ConfigurationRevision: static.configurationRevision,
+		Profile:               cloneProfile(static.profile),
+		RuntimePolicy:         cloneRuntimePolicy(static.policy),
+		RoutingPolicy:         &bundle,
+		RuleOverlays:          cloneStateRuleOverlays(static.overlays),
 		DecisionCache:         caches,
-		Observations:          observations,
-		ObservationTotal:      len(filteredObservations),
-		MetricSamples:         samples,
-		MetricSampleTotal:     len(filteredSamples),
-		ChangeHistory:         runtimeChangesForProfile(snapshotStore, profileID, req.MaxChangeHistory),
-		ChangeHistoryTotal:    len(snapshotStore.state.RuntimeChanges[profileID]),
-		AvailablePaths:        append([]model.PathRef(nil), paths...),
+		Observations:          snapshot.observations,
+		ObservationTotal:      snapshot.observationTotal,
+		MetricSamples:         snapshot.metricSamples,
+		MetricSampleTotal:     snapshot.metricSampleTotal,
+		ChangeHistory:         snapshot.changes,
+		ChangeHistoryTotal:    snapshot.changeTotal,
+		AvailablePaths:        append([]model.PathRef(nil), static.paths...),
 	}
 }
 
-func cloneLiveRuntimeObservations(
+// captureRuntimeObservationWindow keeps the committed order with live updates
+// at the tail. A live update supersedes the last matching visible history row
+// and inherits fields from it. Only rows in the returned window are detached.
+func captureRuntimeObservationWindow(
+	history []model.RuntimeObservation,
 	live map[string]processRuntimeObservation,
+	logLevel string,
+	limit int,
 	nowUnixSeconds int64,
-) []model.RuntimeObservation {
-	if len(live) == 0 {
-		return nil
-	}
-	cloned := make([]model.RuntimeObservation, 0, len(live))
+) ([]model.RuntimeObservation, int) {
+	active := make([]model.RuntimeObservation, 0, len(live))
+	liveIDs := make(map[string]bool, len(live))
+	matches := make(map[string]int, len(live))
 	for _, entry := range live {
 		if runtimeObservationIsExpired(entry, nowUnixSeconds) {
 			continue
 		}
 		observation := entry.observation
-		observation.Chain = append([]string(nil), observation.Chain...)
-		observation.Provenance = cloneRuntimeEvidenceProvenance(observation.Provenance)
-		observation.Transfer = model.CloneRuntimeTransferObservation(observation.Transfer)
-		cloned = append(cloned, observation)
+		if len(observation.Chain) == 0 {
+			observation.Chain = nil
+		}
+		active = append(active, observation)
+		if observation.ID != "" {
+			liveIDs[observation.ID] = true
+			matches[runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)] = -1
+		}
 	}
-	sortRuntimeObservations(cloned)
-	return cloned
+	size := len(history) + len(active)
+	if limit <= 0 || limit > size {
+		limit = size
+	}
+	if len(active) == 0 && logLevel == "debug" && limit != 0 {
+		return cloneRuntimeObservations(history[len(history)-limit:]), len(history)
+	}
+	window := make([]model.RuntimeObservation, 0, limit)
+	total := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		observation := history[i]
+		if !runtimeObservationVisibleAtLogLevel(observation, logLevel) {
+			continue
+		}
+		if liveIDs[observation.ID] {
+			key := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
+			if index, ok := matches[key]; ok && index == -1 {
+				matches[key] = i
+				continue
+			}
+		}
+		total++
+		if len(window) < limit {
+			window = append(window, observation)
+		}
+	}
+	if len(active) != 0 {
+		sortRuntimeObservations(active)
+		upserts := runtimeObservationUpserts{}
+		for _, index := range matches {
+			if index >= 0 {
+				upserts.base = append(upserts.base, history[index])
+			}
+		}
+		for _, observation := range active {
+			key := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
+			upserts.upsertRuntimeObservation(key, observation)
+		}
+		active = upserts.ordered()
+	}
+	total += len(active)
+	slices.Reverse(window)
+	if len(active) >= limit {
+		window = active[len(active)-limit:]
+	} else {
+		if start := len(window) + len(active) - limit; start > 0 {
+			kept := copy(window, window[start:])
+			window = window[:kept]
+		}
+		window = append(window, active...)
+	}
+	if len(window) == 0 {
+		return []model.RuntimeObservation{}, total
+	}
+	return cloneRuntimeObservations(window), total
 }
 
 func runtimeObservationIsExpired(observation processRuntimeObservation, nowUnixSeconds int64) bool {
 	return observation.seenAt > 0 &&
 		nowUnixSeconds-observation.seenAt > liveRuntimeObservationTTLSeconds
-}
-
-func mergeLiveRuntimeObservations(
-	history []model.RuntimeObservation,
-	live []model.RuntimeObservation,
-) []model.RuntimeObservation {
-	merged := cloneRuntimeObservations(history)
-	for _, observation := range live {
-		merged = upsertRuntimeObservation(merged, observation)
-	}
-	return merged
 }
 
 func sortRuntimeObservations(observations []model.RuntimeObservation) {
@@ -204,98 +238,49 @@ func sortRuntimeObservations(observations []model.RuntimeObservation) {
 	})
 }
 
-func runtimeConfigStateSnapshotLocked(state stateFile, profileID string, stored storedProfile) stateFile {
-	snapshot := emptyState()
-	snapshot.LastProfileID = profileID
-	snapshot.Profiles[profileID] = cloneStoredProfile(stored)
-	if policy, ok := state.RuntimePolicy[profileID]; ok {
-		snapshot.RuntimePolicy[profileID] = cloneRuntimePolicy(policy)
-	}
-	if bundle, ok := state.RoutingPolicy[profileID]; ok {
-		snapshot.RoutingPolicy[profileID] = model.CloneRoutingPolicyBundle(bundle)
-	}
-	snapshot.RoutingPolicyAuthority = state.RoutingPolicyAuthority
-	snapshot.RuleOverlays[profileID] = cloneStateRuleOverlays(state.RuleOverlays[profileID])
-	if scope, exists := state.AppVpnScopes[profileID]; exists {
-		snapshot.AppVpnScopes[profileID] = scope.Clone()
-	}
-	snapshot.DecisionCache[profileID] = cloneStateSlice(state.DecisionCache[profileID])
-	snapshot.Observations[profileID] = cloneRuntimeObservations(state.Observations[profileID])
-	snapshot.MetricSamples[profileID] = cloneMetricSamples(state.MetricSamples[profileID])
-	snapshot.RuntimeChanges[profileID] = cloneRuntimeChanges(state.RuntimeChanges[profileID])
-	return snapshot
+func runtimeObservationVisibleAtLogLevel(observation model.RuntimeObservation, level string) bool {
+	return level == "debug" || observation.Suspect || strings.TrimSpace(observation.Reason) != "" ||
+		level == "info" && strings.EqualFold(strings.TrimSpace(observation.State), "closed")
 }
 
-func limitRuntimeObservations(observations []model.RuntimeObservation, limit int) []model.RuntimeObservation {
-	if limit > 0 && len(observations) > limit {
-		observations = observations[len(observations)-limit:]
+func captureRuntimeMetricWindow(
+	samples []model.MetricSample,
+	static *runtimeConfigStaticProjection,
+	req model.ListRuntimeConfigRequest,
+) ([]model.MetricSample, int) {
+	limit := req.MaxMetricSamples
+	if limit <= 0 || limit > len(samples) {
+		limit = len(samples)
 	}
-	return append([]model.RuntimeObservation{}, observations...)
-}
-
-func filterRuntimeObservationsForLogLevel(observations []model.RuntimeObservation, level string) []model.RuntimeObservation {
-	switch normalizeRuntimeLogLevel(level) {
-	case "debug":
-		return append([]model.RuntimeObservation{}, observations...)
-	case "info":
-		filtered := make([]model.RuntimeObservation, 0, len(observations))
-		for _, observation := range observations {
-			if observation.Suspect ||
-				strings.TrimSpace(observation.Reason) != "" ||
-				strings.EqualFold(strings.TrimSpace(observation.State), "closed") {
-				filtered = append(filtered, observation)
-			}
+	logLevel := static.policy.LogLevel
+	includeSuccessful := req.IncludeHealthEvidence || logLevel == "debug" || logLevel == "info"
+	window := make([]model.MetricSample, 0, limit)
+	total := 0
+	for i := len(samples) - 1; i >= 0; i-- {
+		sample := samples[i]
+		normalized, ok := normalizeMetricSampleFields(sample, static.key.profileID, static.knownPaths, sample.RecordedAt)
+		if !ok || !includeSuccessful && normalized.Success && strings.TrimSpace(normalized.FailureReason) == "" {
+			continue
 		}
-		return filtered
-	default:
-		filtered := make([]model.RuntimeObservation, 0, len(observations))
-		for _, observation := range observations {
-			if observation.Suspect || strings.TrimSpace(observation.Reason) != "" {
-				filtered = append(filtered, observation)
-			}
+		total++
+		if len(window) < limit {
+			normalized.Provenance = cloneRuntimeEvidenceProvenance(normalized.Provenance)
+			window = append(window, normalized)
 		}
-		return filtered
 	}
+	slices.Reverse(window)
+	return window, total
 }
 
-func limitMetricSamples(samples []model.MetricSample, limit int) []model.MetricSample {
-	if limit > 0 && len(samples) > limit {
-		samples = samples[len(samples)-limit:]
-	}
-	return append([]model.MetricSample{}, samples...)
-}
-
-func filterMetricSamplesForLogLevel(samples []model.MetricSample, level string) []model.MetricSample {
-	switch normalizeRuntimeLogLevel(level) {
-	case "debug", "info":
-		return append([]model.MetricSample{}, samples...)
-	default:
-		filtered := make([]model.MetricSample, 0, len(samples))
-		for _, sample := range samples {
-			if !sample.Success || strings.TrimSpace(sample.FailureReason) != "" {
-				filtered = append(filtered, sample)
-			}
-		}
-		return filtered
-	}
-}
-
-func runtimeChangesForProfile(store *stateStore, profileID string, limit int) []model.RuntimeChange {
-	changes := store.state.RuntimeChanges[profileID]
+func captureRuntimeChangeWindow(changes []model.RuntimeChange, limit int) []model.RuntimeChange {
 	if len(changes) == 0 {
 		return nil
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 50
 	}
-	start := len(changes) - limit
-	if start < 0 {
-		start = 0
-	}
-	result := make([]model.RuntimeChange, 0, len(changes)-start)
-	for index := len(changes) - 1; index >= start; index-- {
-		result = append(result, changes[index])
-	}
+	result := cloneRuntimeChanges(changes[max(0, len(changes)-limit):])
+	slices.Reverse(result)
 	return result
 }
 

@@ -32,20 +32,20 @@ internal object MihomoRuntimeCommandClientFactory : RuntimeCommandClientFactory 
     override fun create(handler: RuntimeConnectionSnapshotHandler): RuntimeCommandClientConnection =
         MihomoRuntimeCommandClientConnection(
             handler = handler,
-            connectionsJSON = Mihomo::connectionsJSON,
+            connectionsDeltaJSON = Mihomo::connectionsMonitorDeltaJSON,
         )
 }
 
 /** Blocking snapshot poller; its process-owned thread is bounded by RuntimeConnectionMonitor. */
 internal class MihomoRuntimeCommandClientConnection(
     private val handler: RuntimeConnectionSnapshotHandler,
-    private val connectionsJSON: () -> String,
+    private val connectionsDeltaJSON: (String) -> String,
     private val pollIntervalMs: Long = 1_000L,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) : RuntimeCommandClientConnection {
     private val stopped = AtomicBoolean(false)
     private val wakeSignal = Semaphore(0)
-    private val differ = MihomoConnectionSnapshotDiffer(nowMs)
+    private val cursor = MihomoConnectionDeltaCursor(nowMs)
 
     init {
         require(pollIntervalMs > 0L) { "Mihomo connection poll interval must be positive" }
@@ -73,13 +73,13 @@ internal class MihomoRuntimeCommandClientConnection(
     }
 
     private fun readSnapshot(initial: Boolean) {
-        val root = JSONObject(connectionsJSON())
-        val snapshots = differ.accept(root)
+        val delta = cursor.accept(connectionsDeltaJSON(cursor.token))
+        check(!initial || cursor.token.isNotEmpty()) { "Mihomo connection monitor did not return an initial snapshot" }
         if (stopped.get()) return
         if (initial) handler.connected()
-        handler.writeSessionNodeTraffic(parseMihomoNodeTraffic(root))
+        delta.nodeTraffic?.let(handler::writeSessionNodeTraffic)
         // Empty polls are retry ticks for a preserved failed observation batch.
-        handler.writeConnectionSnapshots(snapshots)
+        handler.writeConnectionSnapshots(delta.snapshots)
     }
 
     override fun disconnect() {
@@ -88,91 +88,77 @@ internal class MihomoRuntimeCommandClientConnection(
     }
 }
 
-internal class MihomoConnectionSnapshotDiffer(
+internal data class MihomoConnectionDelta(
+    val snapshots: List<RuntimeConnectionSnapshot> = emptyList(),
+    val nodeTraffic: Map<String, AndroidNodeTraffic>? = null,
+)
+
+/** Consumes native events. Only a full catchup needs to reconcile the active set. */
+internal class MihomoConnectionDeltaCursor(
     private val nowMs: () -> Long = System::currentTimeMillis,
-    private val activeHeartbeatIntervalMs: Long = ACTIVE_HEARTBEAT_INTERVAL_MS,
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val parseTimestamp: (String, Long) -> Long = MihomoConnectionTimestampCache()::parse,
 ) {
-    private var active = emptyMap<String, RuntimeConnectionSnapshot>()
-    private var retainedClosedIDs = emptySet<String>()
-    private val lastEmittedAtByID = mutableMapOf<String, Long>()
-    private val lastEmittedTransferSequenceByID = mutableMapOf<String, Long>()
+    var token = ""
+        private set
+    private var epoch: String? = null
+    private val active = mutableMapOf<String, RuntimeConnectionSnapshot>()
+    private val recentlyClosed = linkedMapOf<String, Long>()
 
-    init {
-        require(activeHeartbeatIntervalMs > 0L) {
-            "Mihomo connection heartbeat interval must be positive"
-        }
-    }
-
-    fun accept(json: String): List<RuntimeConnectionSnapshot> = accept(JSONObject(json))
-
-    fun accept(root: JSONObject): List<RuntimeConnectionSnapshot> {
+    fun accept(json: String): MihomoConnectionDelta {
+        if (json.isEmpty()) return EMPTY_DELTA
+        val root = JSONObject(json)
+        val nextEpoch = root.getString("epoch")
+        val nextToken = root.getString("cursor")
+        val full = root.getBoolean("full")
+        check(nextEpoch.isNotEmpty() && nextToken.isNotEmpty() && (epoch != null || full))
+        // The Host replaces the poller when the TUN owner changes. A retired
+        // poller must never attribute a successor's full catchup to its owner.
+        check(epoch == null || nextEpoch == epoch) { "Mihomo connection monitor session changed" }
+        val nodes = parseMihomoNodeTraffic(root)
+        check(!(full || root.has("nodeTraffic")) || nodes != null) { "Mihomo node totals are invalid" }
         val now = nowMs().coerceAtLeast(1L)
+        val elapsed = elapsedMs()
+        val expired = recentlyClosed.entries.iterator()
+        while (expired.hasNext()) {
+            if (elapsed - expired.next().value <= TERMINAL_RETENTION_MS) break
+            expired.remove()
+        }
         val parsed = parseMihomoConnections(root, now, parseTimestamp)
-        val current = parsed
-            .asSequence()
-            .filterNot(RuntimeConnectionSnapshot::closed)
-            .associateBy(RuntimeConnectionSnapshot::id)
-        val retainedClosed = parsed
-            .asSequence()
-            .filter(RuntimeConnectionSnapshot::closed)
-            .associateBy(RuntimeConnectionSnapshot::id)
-        val events = ArrayList<RuntimeConnectionSnapshot>(
-            current.size + retainedClosed.size + active.size,
-        )
-        current.toSortedMap().forEach { (id, snapshot) ->
-            val previous = active[id]
-            val state = if (previous == null) "new" else "active"
-            val lastEmittedAt = lastEmittedAtByID[id]
-            val heartbeatDue = lastEmittedAt != null && (
-                now < lastEmittedAt || now - lastEmittedAt >= activeHeartbeatIntervalMs
-                )
-            val sequence = snapshot.transferWindows.lastOrNull()?.sequence
-            val lastSequence = lastEmittedTransferSequenceByID[id] ?: 0L
-            // The native ring retains eight one-second windows. Waiting for the
-            // ordinary ten-second heartbeat can evict an idle trial's evidence.
-            // Flush four new windows together during its bounded lifetime; do
-            // not add polls, probes, or per-second full telemetry for idle flows.
-            val trialProgressDue = snapshot.routeTransferTrialIdentitySHA256.isNotEmpty() &&
-                snapshot.routeAttemptBinding != null && snapshot.routeAttemptBindingIssue.isEmpty() &&
-                snapshot.transferWindowIssue.isEmpty() && now >= snapshot.createdAt &&
-                now - snapshot.createdAt < MAX_TRIAL_PROGRESS_AGE_MS && sequence != null &&
-                sequence >= lastSequence && sequence - lastSequence >= TRIAL_PROGRESS_WINDOW_BATCH
-            if (
-                previous == null ||
-                // Idle sampling alone must not turn the existing heartbeat into
-                // a per-second full Core/report refresh. Byte changes still emit.
-                previous != snapshot.copy(state = previous.state, transferWindows = previous.transferWindows) ||
-                heartbeatDue || trialProgressDue
-            ) {
-                events += snapshot.copy(state = state, closed = false, closedAt = 0L)
-                lastEmittedAtByID[id] = now
-                lastEmittedTransferSequenceByID[id] = sequence ?: 0L
+        val missing = if (full) active.keys.toMutableSet() else null
+        val events = buildList {
+            for (snapshot in parsed) {
+                missing?.remove(snapshot.id)
+                if (snapshot.closed) {
+                    active.remove(snapshot.id)
+                    if (snapshot.id !in recentlyClosed) {
+                        recentlyClosed[snapshot.id] = elapsed
+                        add(snapshot)
+                    }
+                    continue
+                }
+                val event = if (snapshot.state == "new" && snapshot.id in active) {
+                    snapshot.copy(state = "active")
+                } else snapshot
+                active[event.id] = event
+                add(event)
+            }
+            // A reset can outlast native retention. Settle flows the Host
+            // already saw using its last counters, as the full poller did.
+            missing?.sorted()?.forEach { id ->
+                val previous = checkNotNull(active.remove(id))
+                recentlyClosed[id] = elapsed
+                add(previous.copy(state = "closed", closed = true, closedAt = now))
             }
         }
-        retainedClosed.toSortedMap().forEach { (id, snapshot) ->
-            if (id !in retainedClosedIDs) {
-                events += snapshot.copy(state = "closed", closed = true)
-            }
-            lastEmittedAtByID.remove(id)
-            lastEmittedTransferSequenceByID.remove(id)
-        }
-        active.toSortedMap().forEach { (id, previous) ->
-            if (id !in current && id !in retainedClosed) {
-                events += previous.copy(state = "closed", closed = true, closedAt = now)
-                lastEmittedAtByID.remove(id)
-                lastEmittedTransferSequenceByID.remove(id)
-            }
-        }
-        active = current
-        retainedClosedIDs = retainedClosed.keys
-        return events
+        token = nextToken
+        epoch = nextEpoch
+        return MihomoConnectionDelta(events, nodes)
     }
 
     private companion object {
-        const val ACTIVE_HEARTBEAT_INTERVAL_MS = 10_000L
-        const val TRIAL_PROGRESS_WINDOW_BATCH = 4L
-        const val MAX_TRIAL_PROGRESS_AGE_MS = 60_000L
+        val EMPTY_DELTA = MihomoConnectionDelta()
+        const val TERMINAL_RETENTION_MS = 10_000L
     }
 }
 
@@ -250,7 +236,11 @@ private fun parseMihomoConnections(
             add(
                 RuntimeConnectionSnapshot(
                     id = id,
-                    state = if (closed) "closed" else "active",
+                    state = when {
+                        closed -> "closed"
+                        value.optString("state") == "new" -> "new"
+                        else -> "active"
+                    },
                     closed = closed,
                     host = host,
                     destination = destination,
@@ -319,7 +309,7 @@ private fun joinMihomoDestination(host: String, port: String): String {
 }
 
 /**
- * One snapshot poller owns this cache until disconnect; it shares the differ's single-thread scope.
+ * One snapshot poller owns this cache until disconnect; it shares the cursor's single-thread scope.
  * Two timestamps for each of the monitor's 512 tracked connections fit without eviction. Native
  * bursts can exceed that count, so the capacity is still a hard bound. Failed parses always keep
  * the current poll's fallback, including after wall-clock changes.

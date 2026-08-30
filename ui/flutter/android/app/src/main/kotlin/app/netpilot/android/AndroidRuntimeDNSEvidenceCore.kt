@@ -9,6 +9,9 @@ import app.netpilot.contract.v1.RuntimeDNSBufferedEvent
 import app.netpilot.contract.v1.RuntimeDNSEventReceipt
 import app.netpilot.contract.v1.RuntimeDNSReportScope
 
+// ReportRuntimeDNSEvidenceRequest in control.proto fixes the Core envelope at eight entries.
+internal const val MAX_RUNTIME_DNS_REPORT_ENTRIES = 8
+
 internal data class AndroidRuntimeDNSEvidenceReceipt(
     val batchID: String,
     val stateVersion: AndroidCoreStateVersion,
@@ -32,7 +35,7 @@ internal fun AndroidHostInternalCoreClient.prepareRuntimeDNSEvidence(
     entries: List<RuntimeDNSBufferedEvent>,
     batchID: String,
 ): AndroidPreparedHostInternalCoreCall<AndroidRuntimeDNSEvidenceReceipt> {
-    require(entries.size in 0..8 && Regex("[A-Za-z0-9._:-]{1,64}").matches(batchID))
+    require(entries.size <= MAX_RUNTIME_DNS_REPORT_ENTRIES && Regex("[A-Za-z0-9._:-]{1,64}").matches(batchID))
     require(scope.profileId == provenance.profileID && scope.hasCurrentCaptureSource())
     val source = scope.currentCaptureSource.toAndroid()
     require(source.ownerEpoch == "${provenance.producer.opaqueID}:${provenance.producer.generation}")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -191,6 +192,177 @@ func (w *ordinaryObservationTestWitness) Source() RuntimeOrdinaryTargetObservati
 }
 func (w *ordinaryObservationTestWitness) Facts() RuntimeOrdinaryTargetObservationFacts {
 	return cloneOrdinaryFacts(w.facts)
+}
+
+func TestOrdinarySourceProjectionCacheVerifiesEachExactPublicationOnce(t *testing.T) {
+	svc, w, now := newOrdinaryObservationFixture(t, nil)
+	store := svc.stateStore()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	cache := make(ordinarySourceConfigCache)
+	projections := 0
+	verify := func(source RuntimeOrdinaryTargetObservationSource) bool {
+		projections++
+		return ordinarySourceConfigMatchesLocked(store, source, now)
+	}
+	for i := range 128 {
+		source := w.source
+		source.DNSContextID = fmt.Sprintf("native-dns:%d", i)
+		if !cache.accepts(source, now, verify) {
+			t.Fatalf("row %d lost an issued configuration", i)
+		}
+	}
+	if projections != 1 {
+		t.Fatalf("projected configuration %d times for 128 rows", projections)
+	}
+	expired := w.source
+	expired.ValidUntilUnixMS = now
+	if cache.accepts(expired, now, verify) || projections != 1 {
+		t.Fatalf("cache bypassed exact expiry: %d projections", projections)
+	}
+	differentHash := "sha256:" + strings.Repeat("d", 64)
+	for _, change := range []struct {
+		mutate func(*RuntimeOrdinaryTargetObservationSource)
+		want   bool
+	}{
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Profile.ID += "-unissued" }, false},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Profile.ContentSHA256 = differentHash }, false},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.ConfigurationRevision = differentHash }, false},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Publication.ArtifactSHA256 = differentHash }, false},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Publication.OwnerEpoch += "-next" }, true},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Publication.NativeEpoch++ }, true},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Publication.RuleRevision = differentHash }, true},
+		{func(s *RuntimeOrdinaryTargetObservationSource) { s.Publication.ProxyRevision = differentHash }, true},
+	} {
+		source := w.source
+		change.mutate(&source)
+		before := projections
+		for range 2 {
+			if accepted := cache.accepts(source, now, verify); accepted != change.want {
+				t.Fatalf("configuration %v accepted=%t, want %t", source, accepted, change.want)
+			}
+		}
+		if projections != before+1 {
+			t.Fatalf("exact publication lookup projected %d times", projections-before)
+		}
+	}
+}
+
+func TestOrdinaryTargetObservationMixedBatchPreservesExactReceipts(t *testing.T) {
+	svc, valid, now := newOrdinaryObservationFixture(t, nil)
+	expired, badNetwork, wrongConfig, wrongFacts, conflict, retired, other := *valid, *valid, *valid, *valid, *valid, *valid, *valid
+	expired.source.ValidUntilUnixMS = now
+	badNetwork.source.NetworkContext.DNSEpoch = 0
+	wrongConfig.source.Publication.ArtifactSHA256 = "sha256:" + strings.Repeat("d", 64)
+	wrongFacts.facts.Event.OwnerEpoch = "unbound-owner"
+	conflict.facts.SentBytes++
+	retired.live = false
+	other.source.DNSContextID = "other-original-dns"
+	other.facts.Event.AttemptID = "original-native:2"
+
+	type row struct {
+		witness     *ordinaryObservationTestWitness
+		disposition string
+		reason      string
+	}
+	rows := []row{
+		{&wrongConfig, "rejected", "ordinary_source_unavailable"},
+		{valid, "accepted", "ordinary_native_history_only"},
+		{&expired, "rejected", "ordinary_source_unavailable"},
+		{&badNetwork, "rejected", "ordinary_source_unavailable"},
+		{&wrongFacts, "rejected", "ordinary_source_unavailable"},
+		{&retired, "rejected", "ordinary_source_unavailable"},
+		{&other, "accepted", "ordinary_native_history_only"},
+		{&conflict, "rejected", "conflicting_duplicate"},
+		{valid, "duplicate", "ordinary_already_recorded"},
+	}
+	var witnesses []RuntimeOrdinaryTargetObservationWitness
+	for _, row := range rows {
+		witnesses = append(witnesses, row.witness)
+	}
+	got, err := svc.ReportRuntimeOrdinaryTargetObservations(t.Context(), witnesses, time.UnixMilli(now))
+	if err != nil || got.AcceptedCount != 2 || got.RejectedCount != 6 || got.DuplicateCount != 1 ||
+		got.ConfigurationRevision != valid.source.ConfigurationRevision || len(got.Receipts) != len(rows) {
+		t.Fatalf("mixed report: %+v, %v", got, err)
+	}
+	for i, want := range rows {
+		receipt := got.Receipts[i]
+		if receipt.Disposition != want.disposition || receipt.ReasonCode != want.reason || receipt.AcceptedTargetEpoch != 0 {
+			t.Errorf("receipt %d: %+v, want %s/%s", i, receipt, want.disposition, want.reason)
+		}
+		if want.witness.live && (receipt.AttemptID != want.witness.facts.Event.AttemptID || receipt.Stage != "settled") {
+			t.Errorf("receipt %d lost attempt identity: %+v", i, receipt)
+		}
+	}
+}
+
+func BenchmarkOrdinarySourceProjection128Rows(b *testing.B) {
+	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
+	if err != nil {
+		b.Fatal(err)
+	}
+	beforeMatch, match, _ := strings.Cut(string(content), "  - MATCH,SELECT")
+	var yaml strings.Builder
+	yaml.WriteString(beforeMatch)
+	for i := range 600 {
+		fmt.Fprintf(&yaml, "  - DOMAIN,site%d.example.invalid,SELECT\n", i)
+	}
+	yaml.WriteString("  - MATCH,SELECT" + match)
+	store := newMemoryStore()
+	svc := newServiceWithStore(store)
+	b.Cleanup(func() { _ = svc.Close() })
+	profile, err := svc.SaveProfile(b.Context(), model.ImportProfileRequest{SourceName: "ordinary.yaml", Content: yaml.String()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	config, err := svc.RuntimeConfig(b.Context(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+	if err != nil {
+		b.Fatal(err)
+	}
+	artifact, err := svc.PrepareTunnelArtifact(b.Context(), model.PrepareTunnelArtifactRequest{
+		ProfileID: profile.ID, MinimumStateVersion: config.StateVersion, Target: model.TunnelArtifactTargetMihomo,
+		HostExecutionCapability: testTunnelArtifactHostExecutionCapability(), SmartRouting: legacySmartRoutingForTunnelArtifactTest(),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	source := RuntimeOrdinaryTargetObservationSource{
+		Profile: routing.ProfileIdentity{ID: profile.ID, ContentSHA256: profile.ContentSHA256}, ConfigurationRevision: config.ConfigurationRevision,
+		Publication: RuntimeCatalogPublication{OwnerEpoch: "original-owner", ArtifactSHA256: "sha256:" + artifact.ConfigHash, NativeEpoch: 2,
+			RuleRevision: "sha256:" + strings.Repeat("a", 64), ProxyRevision: "sha256:" + strings.Repeat("b", 64)},
+		NetworkContext: model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 3, Revision: 2, Transport: "wifi", IPv4Available: true, DNSEpoch: 1, RouteEpoch: 1},
+		DNSContextID:   "native-dns", IssuedAtUnixMS: now - 10, ValidUntilUnixMS: now + 30_000,
+	}
+	for _, cached := range []bool{false, true} {
+		name := "PerRow"
+		if cached {
+			name = "PerBatch"
+		}
+		b.Run(name, func(b *testing.B) {
+			const rows = 128
+			projections := 0
+			verify := func(source RuntimeOrdinaryTargetObservationSource) bool {
+				projections++
+				return ordinarySourceConfigMatchesLocked(store, source, now)
+			}
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			b.ReportAllocs()
+			for b.Loop() {
+				cache := make(ordinarySourceConfigCache)
+				for range rows {
+					if !cached {
+						clear(cache)
+					}
+					if !cache.accepts(source, now, verify) {
+						b.Fatal("issued configuration rejected")
+					}
+				}
+			}
+			b.ReportMetric(float64(projections)/float64(b.N), "projections/batch")
+		})
+	}
 }
 
 func newOrdinaryObservationFixture(t *testing.T, store *stateStore) (*Service, *ordinaryObservationTestWitness, int64) {

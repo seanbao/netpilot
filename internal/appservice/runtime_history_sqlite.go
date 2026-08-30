@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -1069,11 +1070,14 @@ func applyRuntimeHistoryDelta(tx *sql.Tx, delta runtimeHistoryDelta) error {
 		if fields, ok := delta.ChangedFields[profileID]; ok {
 			changedFields = fields
 		}
+		previousObservations, exactBaseline := delta.ObservationBaselines[profileID]
 		if err := upsertRuntimeHistoryProfile(
 			tx,
 			profileID,
 			*profile,
 			changedFields,
+			previousObservations,
+			exactBaseline,
 		); err != nil {
 			return err
 		}
@@ -1086,6 +1090,8 @@ func upsertRuntimeHistoryProfile(
 	profileID string,
 	profile runtimeHistoryProfile,
 	changedFields runtimeHistoryProfileFields,
+	previousObservations []model.RuntimeObservation,
+	exactBaseline bool,
 ) error {
 	if len(profile.Observations) > maxObservations ||
 		len(profile.MetricSamples) > maxMetricSamples ||
@@ -1115,7 +1121,11 @@ WHERE runtime_history_profiles.metric_retention_saturated <> excluded.metric_ret
 		return fmt.Errorf("runtime history: upsert profile %q: %w", profileID, err)
 	}
 
-	if changedFields&runtimeHistoryObservationsChanged != 0 {
+	if exactBaseline {
+		if err := syncSQLiteRuntimeObservationDelta(tx, profileID, previousObservations, profile.Observations); err != nil {
+			return err
+		}
+	} else if changedFields&runtimeHistoryObservationsChanged != 0 {
 		observations, err := sqliteRuntimeObservationRecords(profileID, profile.Observations)
 		if err != nil {
 			return err
@@ -1188,25 +1198,156 @@ func sqliteRuntimeObservationRecords(
 ) ([]runtimeHistorySQLiteRecord, error) {
 	records := make([]runtimeHistorySQLiteRecord, 0, len(observations))
 	for index, observation := range observations {
-		if err := model.ValidateRuntimeTransfer(observation); err != nil {
-			return nil, fmt.Errorf("runtime history: invalid observation transfer %q[%d]: %w", profileID, index, err)
-		}
-		payload, err := marshalRuntimeHistoryRecord(observation)
+		record, err := sqliteRuntimeObservationRecord(profileID, observation)
 		if err != nil {
-			return nil, fmt.Errorf("runtime history: encode observation %q[%d]: %w", profileID, index, err)
+			return nil, fmt.Errorf("runtime history: observation %q[%d]: %w", profileID, index, err)
 		}
-		records = append(records, runtimeHistorySQLiteRecord{
-			key: runtimeHistoryRecordKey(
-				profileID + "\x00" + runtimeEvidenceIdentityKey(observation.Provenance, observation.ID),
-			),
-			itemID:        observation.ID,
-			ownerKey:      runtimeHistoryOwnerKey(observation.Provenance),
-			primaryTime:   observation.ObservedAt,
-			secondaryTime: observation.CreatedAt,
-			payload:       payload,
-		})
+		records = append(records, record)
 	}
 	return records, nil
+}
+
+func sqliteRuntimeObservationRecord(profileID string, observation model.RuntimeObservation) (runtimeHistorySQLiteRecord, error) {
+	if err := model.ValidateRuntimeTransfer(observation); err != nil {
+		return runtimeHistorySQLiteRecord{}, fmt.Errorf("invalid transfer: %w", err)
+	}
+	payload, err := marshalRuntimeHistoryRecord(observation)
+	if err != nil {
+		return runtimeHistorySQLiteRecord{}, err
+	}
+	return runtimeHistorySQLiteRecord{
+		key:           sqliteRuntimeObservationKey(profileID, observation),
+		itemID:        observation.ID,
+		ownerKey:      runtimeHistoryOwnerKey(observation.Provenance),
+		primaryTime:   observation.ObservedAt,
+		secondaryTime: observation.CreatedAt,
+		payload:       payload,
+	}, nil
+}
+
+func sqliteRuntimeObservationKey(profileID string, observation model.RuntimeObservation) string {
+	return runtimeHistoryRecordKey(profileID + "\x00" + runtimeEvidenceIdentityKey(observation.Provenance, observation.ID))
+}
+
+// Compare the same identity fields as sqliteRuntimeObservationKey without
+// formatting and hashing the unchanged rows of the committed predecessor.
+type runtimeHistoryObservationIdentity struct {
+	id         string
+	provenance model.RuntimeEvidenceProvenance
+	scoped     bool
+}
+
+func sqliteObservationIdentity(observation *model.RuntimeObservation) runtimeHistoryObservationIdentity {
+	identity := runtimeHistoryObservationIdentity{id: observation.ID}
+	if observation.Provenance != nil {
+		identity.provenance = *observation.Provenance
+		identity.scoped = true
+	}
+	return identity
+}
+
+type sqliteRuntimeObservationDelta struct {
+	remove, update []int
+	appendFrom     int
+}
+
+func planSQLiteRuntimeObservationDelta(previous, next []model.RuntimeObservation) (sqliteRuntimeObservationDelta, error) {
+	indices := make(map[runtimeHistoryObservationIdentity]int, len(previous))
+	for i := range previous {
+		identity := sqliteObservationIdentity(&previous[i])
+		if _, duplicate := indices[identity]; duplicate {
+			return sqliteRuntimeObservationDelta{}, errors.New("duplicate predecessor observation identity")
+		}
+		indices[identity] = i
+	}
+	plan := sqliteRuntimeObservationDelta{appendFrom: len(next)}
+	retained := make([]bool, len(previous))
+	seen := make(map[runtimeHistoryObservationIdentity]struct{}, len(next))
+	lastRetained := -1
+	for i := range next {
+		identity := sqliteObservationIdentity(&next[i])
+		if _, duplicate := seen[identity]; duplicate {
+			return sqliteRuntimeObservationDelta{}, errors.New("duplicate observation identity")
+		}
+		seen[identity] = struct{}{}
+		if i >= plan.appendFrom {
+			continue
+		}
+		index, exists := indices[identity]
+		if !exists || index <= lastRetained {
+			plan.appendFrom = i
+			continue
+		}
+		lastRetained = index
+		retained[index] = true
+		if !reflect.DeepEqual(&previous[index], &next[i]) {
+			plan.update = append(plan.update, i)
+		}
+	}
+	for i, keep := range retained {
+		if !keep {
+			plan.remove = append(plan.remove, i)
+		}
+	}
+	return plan, nil
+}
+
+// The metadata CAS has already verified this committed predecessor. Keep the
+// ordered prefix at its existing sparse ordinals and append the changed tail.
+// No retained payload needs to be read from SQLite to compare it.
+func syncSQLiteRuntimeObservationDelta(tx *sql.Tx, profileID string, previous, next []model.RuntimeObservation) error {
+	plan, err := planSQLiteRuntimeObservationDelta(previous, next)
+	if err != nil {
+		return fmt.Errorf("runtime history: observations %q: %w", profileID, err)
+	}
+	lastOrdinal := int64(-1)
+	if appends := len(next) - plan.appendFrom; appends != 0 {
+		err := tx.QueryRow(`SELECT COALESCE((
+    SELECT ordinal FROM runtime_history_observations WHERE profile_id = ? ORDER BY ordinal DESC LIMIT 1
+), -1)`, profileID).Scan(&lastOrdinal)
+		if err != nil {
+			return fmt.Errorf("runtime history: observation tail %q: %w", profileID, err)
+		}
+		if lastOrdinal > maxRuntimeHistoryOrdinal-int64(appends) {
+			records, err := sqliteRuntimeObservationRecords(profileID, next)
+			if err != nil {
+				return err
+			}
+			return syncSQLiteRuntimeHistoryRecords(tx, runtimeHistoryObservationRecord, profileID, records)
+		}
+	}
+	for _, index := range plan.remove {
+		result, err := tx.Exec(
+			"DELETE FROM runtime_history_observations WHERE profile_id = ? AND record_key = ?",
+			profileID, sqliteRuntimeObservationKey(profileID, previous[index]),
+		)
+		if err != nil {
+			return fmt.Errorf("runtime history: delete observation for %q: %w", profileID, err)
+		}
+		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+			return fmt.Errorf("runtime history: delete observation for %q: affected %d rows: %v", profileID, rows, err)
+		}
+	}
+	for _, index := range plan.update {
+		record, err := sqliteRuntimeObservationRecord(profileID, next[index])
+		if err != nil {
+			return err
+		}
+		if err := updateSQLiteRuntimeHistoryRecord(tx, runtimeHistoryObservationRecord, profileID, record); err != nil {
+			return err
+		}
+	}
+	for _, observation := range next[plan.appendFrom:] {
+		record, err := sqliteRuntimeObservationRecord(profileID, observation)
+		if err != nil {
+			return err
+		}
+		lastOrdinal++
+		if err := insertSQLiteRuntimeHistoryRecord(tx, runtimeHistoryObservationRecord, profileID, lastOrdinal, record); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sqliteRuntimeMetricRecords(
@@ -1464,10 +1605,11 @@ func updateSQLiteRuntimeHistoryRecord(
 	profileID string,
 	record runtimeHistorySQLiteRecord,
 ) error {
+	var result sql.Result
 	var err error
 	switch kind {
 	case runtimeHistoryObservationRecord:
-		_, err = tx.Exec(`
+		result, err = tx.Exec(`
 UPDATE runtime_history_observations
 SET item_id = ?, owner_key = ?, observed_at = ?, created_at = ?, payload = ?
 WHERE profile_id = ? AND record_key = ?`,
@@ -1480,7 +1622,7 @@ WHERE profile_id = ? AND record_key = ?`,
 			record.key,
 		)
 	case runtimeHistoryMetricRecord:
-		_, err = tx.Exec(`
+		result, err = tx.Exec(`
 UPDATE runtime_history_metric_samples
 SET item_id = ?, owner_key = ?, recorded_at = ?, payload = ?
 WHERE profile_id = ? AND record_key = ?`,
@@ -1492,7 +1634,7 @@ WHERE profile_id = ? AND record_key = ?`,
 			record.key,
 		)
 	case runtimeHistoryChangeRecord:
-		_, err = tx.Exec(`
+		result, err = tx.Exec(`
 UPDATE runtime_history_changes
 SET created_at = ?, payload = ?
 WHERE profile_id = ? AND change_id = ?`,
@@ -1504,9 +1646,12 @@ WHERE profile_id = ? AND change_id = ?`,
 	default:
 		panic("unknown runtime history SQLite record kind")
 	}
+	table, _ := sqliteRuntimeHistoryTable(kind)
 	if err != nil {
-		table, _ := sqliteRuntimeHistoryTable(kind)
 		return fmt.Errorf("runtime history: update %s record for %q: %w", table, profileID, err)
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+		return fmt.Errorf("runtime history: update %s record for %q: affected %d rows: %v", table, profileID, rows, err)
 	}
 	return nil
 }

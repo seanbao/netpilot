@@ -1,7 +1,6 @@
 package appservice
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -23,10 +22,13 @@ func cloneRuntimeDNSEvidence(value *runtimeDNSEvidenceState) *runtimeDNSEvidence
 	if value == nil {
 		return nil
 	}
-	payload, _ := json.Marshal(value)
-	var clone runtimeDNSEvidenceState
-	if err := json.Unmarshal(payload, &clone); err != nil {
-		panic(err)
+	clone := *value
+	clone.Sources = cloneStateSlice(value.Sources)
+	clone.Buffers = cloneStateSlice(value.Buffers)
+	clone.Snapshot.Records = cloneStateSlice(value.Snapshot.Records)
+	for i := range clone.Snapshot.Records {
+		event := &clone.Snapshot.Records[i].Event
+		event.Addresses = cloneStateSlice(event.Addresses)
 	}
 	return &clone
 }

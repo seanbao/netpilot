@@ -1240,6 +1240,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         context.packageManager.getLaunchIntentForPackage(context.packageName),
     ) { "target package has no launch activity" }.apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        putStringArrayListExtra(DART_ENTRYPOINT_ARGS_EXTRA, arrayListOf(UI_HEARTBEAT_ARGUMENT))
     }
 
     private fun enableInteractiveWindowRetrieval(uiAutomation: UiAutomation) {
@@ -1275,7 +1276,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                     uiAutomation = instrumentation.uiAutomation,
                     command =
                         "am start -f 0x10008000 -n " +
-                            "$TARGET_PACKAGE/${MainActivity::class.java.name}",
+                            "$TARGET_PACKAGE/${MainActivity::class.java.name} $HEARTBEAT_SHELL_EXTRA",
                 )
                 assertFalse(
                     "reference API 29 shell launch failed: $output",
@@ -1316,7 +1317,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 uiAutomation = uiAutomation,
                 command =
                     "am start -f 0x18000000 -n " +
-                        "$TARGET_PACKAGE/${MainActivity::class.java.name}",
+                        "$TARGET_PACKAGE/${MainActivity::class.java.name} $HEARTBEAT_SHELL_EXTRA",
             )
             assertFalse(
                 "reference API 29 separate-task foreground reentry failed: $output",
@@ -1473,6 +1474,8 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         var lastSummary = describeRoot(root)
         var lastColorOsTitleCandidateCount = 0
         var lastColorOsTitleCandidates = emptyList<String>()
+        var exactRowBounds: Rect? = null
+        var exactRowStableSince = 0L
         while (SystemClock.elapsedRealtime() < deadline) {
             val current = uiAutomation.rootInActiveWindow
             if (current != null) {
@@ -1522,7 +1525,9 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                                 node = named,
                                 resourceID =
                                     "$systemPickerPackage:id/$DOCUMENTS_UI_ITEM_ROOT_RESOURCE_NAME",
-                            )?.takeIf { row -> row.isEnabled && row.isFocusable }
+                            )?.takeIf { row ->
+                                row.isEnabled && row.isFocusable && row.isVisibleToUser
+                            }
                         }
                     }
                     .distinct()
@@ -1533,7 +1538,24 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                             "selectableRows=${exactSelectableRows.size}",
                     )
                 }
-                exactSelectableRows.singleOrNull()?.let { selectable ->
+                val selectable = exactSelectableRows.singleOrNull()
+                if (selectable == null) {
+                    exactRowBounds = null
+                } else {
+                    if (systemPickerPackage != COLOROS_SYSTEM_PICKER_PACKAGE) {
+                        // DocumentsUI can expose a title while RecyclerView is still scrolling.
+                        // Keep the tap bound to the exact row once its visible position settles.
+                        val bounds = Rect().also(selectable::getBoundsInScreen)
+                        val now = SystemClock.elapsedRealtime()
+                        if (bounds != exactRowBounds) {
+                            exactRowBounds = bounds
+                            exactRowStableSince = now
+                        }
+                        if (now - exactRowStableSince < UI_TOUCH_SETTLE_MS) {
+                            SystemClock.sleep(POLL_INTERVAL_MS)
+                            continue
+                        }
+                    }
                     val activated = if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {
                         selectable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     } else {
@@ -2666,6 +2688,10 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                     container.performAction(
                         AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id,
                     )
+                    if (semanticsID == PROFILE_ARTIFACT_PREVIEW_ID) {
+                        SystemClock.sleep(UI_TOUCH_SETTLE_MS)
+                        if (!container.refresh() || !container.isVisibleToUser) continue
+                    }
                     val actions = clickableSelfOrDescendants(container)
                     lastNode =
                         "enabled=${container.isEnabled} clickable=${container.isClickable} " +
@@ -2675,7 +2701,11 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                         actions = actions,
                         description = "Flutter $controlLabel identifier $semanticsID",
                     )
-                    if (action != null &&
+                    if (action != null && semanticsID == PROFILE_ARTIFACT_PREVIEW_ID) {
+                        if (tapExactAccessibilityNode(uiAutomation, root, action, controlLabel)) {
+                            return
+                        }
+                    } else if (action != null &&
                         action.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     ) {
                         return
@@ -3074,7 +3104,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                     terminalErrors.singleOrNull()?.let { terminalError ->
                         throw AssertionError(
                             "$description failed before rendering: " +
-                                subtreeText(terminalError).take(500),
+                                "terminalErrorTextLength=${subtreeText(terminalError).length}",
                         )
                     }
                 }
@@ -3148,7 +3178,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         }
         throw AssertionError(
             "$description did not expose the required accessibility text; " +
-                "lastText=${lastText.take(500)} lastRoot=$lastRoot " +
+                "lastTextLength=${lastText.length} lastRoot=$lastRoot " +
                 "lastScrollState=$lastScrollState",
         )
     }
@@ -5888,6 +5918,9 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
 
     private companion object {
         const val ARG_FULL_UI_JOURNEY = "netpilotFullPhysicalUiJourney"
+        const val DART_ENTRYPOINT_ARGS_EXTRA = "dart_entrypoint_args"
+        const val UI_HEARTBEAT_ARGUMENT = "netpilot-ui-heartbeat"
+        const val HEARTBEAT_SHELL_EXTRA = "--esal $DART_ENTRYPOINT_ARGS_EXTRA $UI_HEARTBEAT_ARGUMENT"
         const val ARG_REFERENCE_API29 = "netpilotFullPhysicalUiReferenceApi29"
         const val ARG_REFERENCE_API29_FILE_NAME =
             "netpilotFullPhysicalUiReferenceApi29FileName"
@@ -6169,6 +6202,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         const val XIAOMI_BROWSER_NAVIGATION_RETRY_GRACE_MS = 3_000L
         const val RUNTIME_OBSERVATION_POLL_MS = 500L
         const val POLL_INTERVAL_MS = 100L
+        const val UI_TOUCH_SETTLE_MS = 350L
         const val MAX_DIAGNOSTICS_FILTER_TEXT_LENGTH = 253
         const val MAX_DIAGNOSTICS_FILTER_PRIMARY_SCROLL_ATTEMPTS = 20
         const val MAX_DIAGNOSTICS_FILTER_SCROLL_ATTEMPTS = 24

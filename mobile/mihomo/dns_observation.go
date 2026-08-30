@@ -22,6 +22,7 @@ const dnsBatchByteLimit = 256 * 1024
 type dnsBufferEntry struct {
 	Sequence    uint64                  `json:"sequence"`
 	Observation resolver.DNSObservation `json:"observation"`
+	jsonBound   int
 }
 
 type dnsLoss struct {
@@ -73,6 +74,7 @@ type dnsObservationBuffer struct {
 	nextSequence, acknowledgedThrough uint64
 	pending                           *dnsBatch
 	lastAck                           *dnsAcknowledgement
+	retained                          atomic.Int32
 	offered                           atomic.Uint64
 	droppedCapacity                   atomic.Uint64
 	droppedContended                  atomic.Uint64
@@ -104,11 +106,13 @@ func init() {
 // it never fabricates a DNS or node failure and never overwrites an unacknowledged item.
 func (b *dnsObservationBuffer) offer(observation resolver.DNSObservation) {
 	b.offered.Add(1)
-	if !boundedDNSObservation(observation) {
+	bound := dnsEntryJSONBound(observation)
+	if bound == 0 {
 		b.droppedInvalid.Add(1)
 		return
 	}
 	noteDNSRecoveryTrigger(observation)
+	observation.Addresses = append([]string(nil), observation.Addresses...)
 	if !b.mu.TryLock() {
 		b.droppedContended.Add(1)
 		return
@@ -123,42 +127,48 @@ func (b *dnsObservationBuffer) offer(observation resolver.DNSObservation) {
 		return
 	}
 	b.nextSequence++
-	observation.Addresses = append([]string(nil), observation.Addresses...)
-	b.ring[(b.head+b.size)%len(b.ring)] = dnsBufferEntry{Sequence: b.nextSequence, Observation: observation}
+	b.ring[(b.head+b.size)%len(b.ring)] = dnsBufferEntry{Sequence: b.nextSequence, Observation: observation, jsonBound: bound}
 	b.size++
+	b.retained.Store(int32(b.size))
 }
 
-func boundedDNSObservation(o resolver.DNSObservation) bool {
+// dnsEntryJSONBound validates the observation and returns its conservative wire bound.
+func dnsEntryJSONBound(o resolver.DNSObservation) int {
 	if !resolver.ValidDNSObservationSource(o.DNSObservationSource) {
-		return false
+		return 0
 	}
 	if o.SchemaVersion != resolver.DNSObservationSchemaVersion || o.OperationID == "" || len(o.OperationID) > 64 || len(o.ParentOperationID) > 64 || len(o.Addresses) > 16 {
-		return false
+		return 0
 	}
 	if o.Stage != "started" && o.Stage != "completed" {
-		return false
+		return 0
 	}
 	switch o.Phase {
 	case "dns_exchange", "dns_upstream", "pre_match_mapping", "pre_match_resolve", "pre_match_sniff", "dns_recovery":
 	default:
-		return false
+		return 0
 	}
 	if len(o.Host) > 253 || len(o.OriginalIP) > 64 || len(o.DestinationIP) > 64 || len(o.CorrelationKey) > 64 {
-		return false
+		return 0
 	}
 	for _, value := range []string{o.HostSource, o.HostConfidence, o.Phase, o.Stage, o.ResolverKind, o.CacheState, o.Outcome, o.FailureKind, o.ContextState, o.Transport} {
 		if len(value) > 64 {
-			return false
+			return 0
 		}
 	}
 	total := 0
 	for _, value := range dnsObservationStrings(o) {
 		if len(value) > 253 {
-			return false
+			return 0
 		}
 		total += len(value)
 	}
-	return total <= 8*1024
+	if total > 8*1024 {
+		return 0
+	}
+	// Every input byte expands to at most six JSON bytes. Fixed keys and
+	// numbers are covered by the base bound.
+	return 4096 + 6*(total)
 }
 
 func dnsObservationStrings(o resolver.DNSObservation) []string {
@@ -186,45 +196,40 @@ func (b *dnsObservationBuffer) read(limit int) (dnsBatch, error) {
 		return dnsBatch{}, errors.New("DNS batch limit must be 1..128")
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	batch := b.freezeBatchLocked(limit)
+	b.mu.Unlock()
+	return cloneDNSBatch(batch), nil
+}
+
+// The pending batch owns its entry slice. Ring entries and their address
+// slices are immutable after publication, even when ACK reuses a ring slot.
+func (b *dnsObservationBuffer) freezeBatchLocked(limit int) dnsBatch {
 	if b.pending != nil {
-		return cloneDNSBatch(*b.pending), nil
+		return *b.pending
 	}
 	batch := dnsBatch{BufferEpoch: b.epoch, Entries: []dnsBufferEntry{}, Status: b.statusLocked()}
 	if b.size == 0 {
-		return batch, nil
+		return batch
 	}
-	count := b.size
-	if count > limit {
-		count = limit
-	}
+	count := min(b.size, limit)
 	encodedBound := 4096 // envelope, cursor, counters and token
 	for index := 0; index < count; index++ {
 		entry := b.ring[(b.head+index)%len(b.ring)]
-		// Every input byte expands to at most six JSON bytes. A conservative
-		// upper bound avoids JSON work in the producer and caps the native reply.
-		bound := dnsEntryJSONBound(entry.Observation)
-		if encodedBound+bound > dnsBatchByteLimit {
+		if encodedBound+entry.jsonBound > dnsBatchByteLimit {
 			break
 		}
-		encodedBound += bound
+		encodedBound += entry.jsonBound
+		if index == 0 {
+			batch.Entries = make([]dnsBufferEntry, 0, min(count, dnsBatchByteLimit/4096))
+		}
 		batch.Entries = append(batch.Entries, entry)
 	}
 	batch.FirstSequence = batch.Entries[0].Sequence
 	batch.LastSequence = batch.Entries[len(batch.Entries)-1].Sequence
 	batch.BatchToken = b.epoch + ":" + strconv.FormatUint(batch.FirstSequence, 10) + ":" + strconv.FormatUint(batch.LastSequence, 10)
 	batch.Status.PendingBatch = true
-	stable := cloneDNSBatch(batch)
-	b.pending = &stable
-	return cloneDNSBatch(batch), nil
-}
-
-func dnsEntryJSONBound(o resolver.DNSObservation) int {
-	bound := 4096
-	for _, value := range dnsObservationStrings(o) {
-		bound += 6 * len(value)
-	}
-	return bound
+	b.pending = &batch
+	return batch
 }
 
 func (b *dnsObservationBuffer) ack(ack dnsAcknowledgement) (dnsAckResult, error) {
@@ -248,11 +253,18 @@ func (b *dnsObservationBuffer) ack(ack dnsAcknowledgement) (dnsAckResult, error)
 	}
 	b.head = (b.head + count) % len(b.ring)
 	b.size -= count
+	b.retained.Store(int32(b.size))
 	b.acknowledgedThrough = ack.LastSequence
 	b.pending = nil
 	copyAck := ack
 	b.lastAck = &copyAck
 	return dnsAckResult{BufferEpoch: b.epoch, AcknowledgedThrough: ack.LastSequence}, nil
+}
+
+// HasPendingDNSObservations is a non-blocking hint for the monitor's wake.
+// A regular safety sweep also reads loss counters and refreshes capture.
+func HasPendingDNSObservations() bool {
+	return dnsObservations != nil && dnsObservations.retained.Load() != 0
 }
 
 // ReadDNSObservationsJSON peeks one immutable batch. A failed Host/Core

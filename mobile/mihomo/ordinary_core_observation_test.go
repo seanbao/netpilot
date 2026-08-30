@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,90 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 	"google.golang.org/protobuf/proto"
 )
+
+func fullOrdinaryAttempt(tb testing.TB) tunnel.RouteAttemptObservation {
+	tb.Helper()
+	var event tunnel.RouteAttemptObservation
+	fields := reflect.ValueOf(&event).Elem()
+	for i := range fields.NumField() {
+		field := fields.Field(i)
+		switch field.Kind() {
+		case reflect.String:
+			field.SetString(fields.Type().Field(i).Name + ":雪\n\"")
+		case reflect.Bool:
+			field.SetBool(true)
+		case reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			field.SetUint(uint64(100 + i))
+		case reflect.Int64:
+			field.SetInt(1_800_000_000_000_000_000 + int64(i))
+		case reflect.Slice:
+			if fields.Type().Field(i).Name != "AdapterChain" {
+				tb.Fatalf("fixture must cover %s", fields.Type().Field(i).Name)
+			}
+			field.Set(reflect.ValueOf([]string{"京", "Proxy:Group", "DIRECT"}))
+		default:
+			tb.Fatalf("fixture must cover %s", fields.Type().Field(i).Name)
+		}
+	}
+	return event
+}
+
+func TestOrdinaryAttemptConversionMatchesJSON(t *testing.T) {
+	malformed := fullOrdinaryAttempt(t)
+	malformed.Host = "example\xff\xfe"
+	malformed.AdapterChain = []string{"node\xff\xfe", ""}
+	for name, observation := range map[string]tunnel.RouteAttemptObservation{
+		"all fields":      fullOrdinaryAttempt(t),
+		"zero values":     {},
+		"empty chain":     {AdapterChain: []string{}},
+		"malformed UTF-8": malformed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			wire, err := json.Marshal(observation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want appservice.RuntimeTargetEvent
+			if err := json.Unmarshal(wire, &want); err != nil {
+				t.Fatal(err)
+			}
+			got := runtimeTargetEventFromDetachedAttempt(observation)
+			gotFields, wantFields := reflect.ValueOf(got), reflect.ValueOf(want)
+			for i := range gotFields.NumField() {
+				if !reflect.DeepEqual(gotFields.Field(i).Interface(), wantFields.Field(i).Interface()) {
+					t.Errorf("%s = %v, legacy JSON = %v", gotFields.Type().Field(i).Name,
+						gotFields.Field(i).Interface(), wantFields.Field(i).Interface())
+				}
+			}
+		})
+	}
+}
+
+var benchmarkOrdinaryAttemptEvent appservice.RuntimeTargetEvent
+
+func BenchmarkOrdinaryAttemptConversion(b *testing.B) {
+	observation := fullOrdinaryAttempt(b)
+	b.Run("JSON", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			wire, err := json.Marshal(observation)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var event appservice.RuntimeTargetEvent
+			if err := json.Unmarshal(wire, &event); err != nil {
+				b.Fatal(err)
+			}
+			benchmarkOrdinaryAttemptEvent = event
+		}
+	})
+	b.Run("Typed", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			benchmarkOrdinaryAttemptEvent = runtimeTargetEventFromDetachedAttempt(observation)
+		}
+	})
+}
 
 // A reply reaching the caller does not join the producer's successful send
 // return. Notify only after the original private row offer has completed; the

@@ -64,8 +64,9 @@ type runtimeHistorySnapshot struct {
 }
 
 type runtimeHistoryDelta struct {
-	Profiles      map[string]*runtimeHistoryProfile
-	ChangedFields map[string]runtimeHistoryProfileFields
+	Profiles             map[string]*runtimeHistoryProfile
+	ChangedFields        map[string]runtimeHistoryProfileFields
+	ObservationBaselines map[string][]model.RuntimeObservation
 }
 
 type runtimeHistoryProfileFields uint8
@@ -222,23 +223,24 @@ func runtimeHistoryProfileIsEmpty(profile runtimeHistoryProfile) bool {
 }
 
 func runtimeHistoryDeltaBetween(before, after stateFile) runtimeHistoryDelta {
+	return buildRuntimeHistoryDelta(before, after, false)
+}
+
+// Core applies the delta synchronously under the state lock. Its committed
+// predecessor provides exact observation order and payloads without a SQLite
+// payload scan. Legacy history may retain the delta for staged promotion.
+func buildRuntimeHistoryDelta(before, after stateFile, coreCommit bool) runtimeHistoryDelta {
 	profileIDs := runtimeHistoryProfileIDs(before)
 	for profileID := range runtimeHistoryProfileIDs(after) {
 		profileIDs[profileID] = struct{}{}
 	}
-	profiles := make(map[string]*runtimeHistoryProfile)
-	changedFields := make(map[string]runtimeHistoryProfileFields)
+	delta := runtimeHistoryDelta{
+		Profiles:      make(map[string]*runtimeHistoryProfile),
+		ChangedFields: make(map[string]runtimeHistoryProfileFields),
+	}
 	for profileID := range profileIDs {
 		previous := runtimeHistoryProfileViewFromState(before, profileID)
 		next := runtimeHistoryProfileViewFromState(after, profileID)
-		if reflect.DeepEqual(previous, next) {
-			continue
-		}
-		if runtimeHistoryProfileIsEmpty(next) {
-			profiles[profileID] = nil
-			changedFields[profileID] = runtimeHistoryAllFieldsChanged
-			continue
-		}
 		var fields runtimeHistoryProfileFields
 		if !reflect.DeepEqual(previous.Observations, next.Observations) {
 			fields |= runtimeHistoryObservationsChanged
@@ -252,11 +254,28 @@ func runtimeHistoryDeltaBetween(before, after stateFile) runtimeHistoryDelta {
 			previous.RuntimeChangeSequence != next.RuntimeChangeSequence {
 			fields |= runtimeHistoryChangesChanged
 		}
-		cloned := cloneRuntimeHistoryProfile(next)
-		profiles[profileID] = &cloned
-		changedFields[profileID] = fields
+		if fields == 0 {
+			continue
+		}
+		if runtimeHistoryProfileIsEmpty(next) {
+			delta.Profiles[profileID] = nil
+			delta.ChangedFields[profileID] = runtimeHistoryAllFieldsChanged
+			continue
+		}
+		if coreCommit {
+			if fields&runtimeHistoryObservationsChanged != 0 {
+				if delta.ObservationBaselines == nil {
+					delta.ObservationBaselines = make(map[string][]model.RuntimeObservation)
+				}
+				delta.ObservationBaselines[profileID] = previous.Observations
+			}
+		} else {
+			next = cloneRuntimeHistoryProfile(next)
+		}
+		delta.Profiles[profileID] = &next
+		delta.ChangedFields[profileID] = fields
 	}
-	return runtimeHistoryDelta{Profiles: profiles, ChangedFields: changedFields}
+	return delta
 }
 
 func runtimeHistoryDeltaFromSnapshot(

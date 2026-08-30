@@ -34,6 +34,7 @@ type TrackerInfo struct {
 	RulePayload     string           `json:"rulePayload"`
 	TransferWindows []TransferWindow `json:"transferWindows,omitempty"`
 	transfer        *transferSampler
+	monitorEpoch    uint64
 }
 
 type tcpTracker struct {
@@ -108,6 +109,7 @@ func (tt *tcpTracker) Upstream() any {
 }
 
 func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool) *tcpTracker {
+	epoch := manager.monitor.epoch.Load()
 	metadata.RemoteDst = conn.RemoteDestination()
 
 	t := &tcpTracker{
@@ -122,9 +124,10 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 			Rule:          "",
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
+			monitorEpoch:  epoch,
 		},
 	}
-	t.traffic = manager.trackTraffic(t.Chain, pushToManager)
+	t.traffic = manager.trackTraffic(t.Chain, pushToManager, epoch)
 	t.traffic.uploaded(uploadTotal)
 	t.traffic.downloaded(downloadTotal)
 
@@ -188,6 +191,7 @@ func (ut *udpTracker) Upstream() any {
 }
 
 func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool) *udpTracker {
+	epoch := manager.monitor.epoch.Load()
 	metadata.RemoteDst = conn.RemoteDestination()
 
 	ut := &udpTracker{
@@ -202,9 +206,10 @@ func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 			Rule:          "",
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
+			monitorEpoch:  epoch,
 		},
 	}
-	ut.traffic = manager.trackTraffic(ut.Chain, pushToManager)
+	ut.traffic = manager.trackTraffic(ut.Chain, pushToManager, epoch)
 	ut.traffic.uploaded(uploadTotal)
 	ut.traffic.downloaded(downloadTotal)
 

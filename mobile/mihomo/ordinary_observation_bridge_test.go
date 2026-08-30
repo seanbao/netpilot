@@ -431,7 +431,9 @@ func TestOrdinaryObservationBridgeIngressBusyKeepsOriginalHistory(t *testing.T) 
 	// occurrence lose its source on the bridge's next read.
 	operations.Lock()
 	for _, row := range batch.Rows() {
-		delete(nativeObservedTargetMatches, row.SourceFacts().MatchReference)
+		if observed := nativeObservedTargetMatches[row.SourceFacts().MatchReference]; observed != nil {
+			nativeTargetMatchRetention.remove(observed)
+		}
 	}
 	operations.Unlock()
 	result := ordinaryBridgePersist(t, x, batch)

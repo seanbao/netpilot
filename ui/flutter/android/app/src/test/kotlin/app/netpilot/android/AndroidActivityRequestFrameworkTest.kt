@@ -15,6 +15,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1454,6 +1455,47 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
+    fun `OP211 reports denial of the selected file read grant without uploading`() {
+        val fixture = fixture()
+        val activity = fixture.owner.attachActivity(FakeFrameworkPort())
+        activity.onResume()
+        val request = intent(AndroidActivityRequestPayload.PickProfileFile, index = 1)
+        accepted(fixture.owner.broker.begin(request))
+        val claim = (
+            activity.onProfileFileActivityResult(
+                AndroidActivityRequestFrameworkLauncher.PROFILE_FILE_REQUEST_CODE,
+                successful = true,
+                sourceURI = "content://profiles/private",
+            ) as AndroidProfileFileReadClaimResult.Claimed
+            ).claim
+        var uploaded = false
+        val io = AndroidProfileFileReadIoCoordinator(
+            broker = fixture.owner.broker,
+            executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+            uploader = AndroidProfileContentUploader {
+                uploaded = true
+                error("file read must succeed before upload")
+            },
+            clock = fixture.clock,
+        )
+        io.submit(
+            claim = claim,
+            reader = AndroidProfileFileDocumentReader {
+                throw AndroidProfileFilePermissionDeniedException()
+            },
+        )
+
+        val failed = found(fixture.owner.broker.query(request.ref))
+        assertEquals(AndroidActivityRequestState.Failed, failed.state)
+        val failure = requireNotNull(failed.terminalFailure)
+        assertEquals("PROFILE_FILE_PERMISSION_DENIED", failure.code)
+        assertEquals("Android denied read access to the selected profile file", failure.message)
+        assertTrue(failure.retryable)
+        assertFalse(uploaded)
+        fixture.owner.close()
+    }
+
+    @Test
     fun `OP211 oversized read reports safe terminal transfer failure without upload`() {
         val fixture = fixture()
         val activity = fixture.owner.attachActivity(FakeFrameworkPort())
@@ -1733,84 +1775,32 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
-    fun `OP211 metadata policy accepts YAML and JSON backups while rejecting known binary content`() {
-        assertTrue(AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(null, null))
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "text/plain",
-                "profile.txt",
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "text/yaml; charset=utf-8",
-                null,
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/x-yaml",
-                null,
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/json",
-                "netpilot-backup.json",
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                " Application/JSON; charset=utf-8 ",
-                null,
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/octet-stream",
-                "profile.yaml",
-            ),
-        )
-        assertTrue(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/octet-stream",
-                "PROFILE.YML",
-            ),
-        )
-        assertFalse(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/octet-stream",
-                null,
-            ),
-        )
-        assertFalse(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/octet-stream",
-                "profile.txt",
-            ),
-        )
-        assertFalse(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/octet-stream",
-                "backup.json",
-            ),
-        )
-        assertFalse(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "image/png",
-                "profile.yaml",
-            ),
-        )
-        assertFalse(
-            AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                "application/pdf",
-                "profile.yml",
-            ),
-        )
-        assertTrue(AndroidProfileFileSourceMetadataPolicy.hasYamlExtension("folder/profile.YAML"))
-        assertTrue(AndroidProfileFileSourceMetadataPolicy.hasYamlExtension("folder\\profile.yml "))
-        assertFalse(AndroidProfileFileSourceMetadataPolicy.hasYamlExtension(null))
-        assertFalse(AndroidProfileFileSourceMetadataPolicy.hasYamlExtension("profile.yaml.txt"))
+    fun `OP211 reads selected YAML when the provider omits the name or extension`() {
+        val yaml = "mode: rule\nrules:\n  - MATCH,DIRECT\n".toByteArray()
+        val directory = stagingDirectory()
+        try {
+            val decoder = AndroidProfileFileDocumentDecoder(stagingDirectory = directory)
+            for ((displayName, expectedName) in listOf(null to "profile.yaml", "clash" to "clash")) {
+                val document = AndroidCancelableProfileFileDocument(
+                    readDisplayName = { displayName },
+                    open = { ByteArrayInputStream(yaml) },
+                    decode = decoder::decode,
+                    cancelPlatform = {},
+                )
+                document.read().use { staged ->
+                    assertEquals(expectedName, staged.sourceName)
+                    assertEquals(yaml.size.toLong(), staged.contentSizeBytes)
+                    assertArrayEquals(yaml, staged.stagedFile.readBytes())
+                }
+            }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `OP211 display name policy sanitizes provider names and supplies a fallback`() {
         assertEquals(
             "profile_.yaml",
             AndroidProfileFileSourceMetadataPolicy.safeDisplayName("../profile\n.yaml"),

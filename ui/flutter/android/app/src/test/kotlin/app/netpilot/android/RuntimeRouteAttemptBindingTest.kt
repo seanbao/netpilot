@@ -71,15 +71,15 @@ class RuntimeRouteAttemptBindingTest {
 
     @Test
     fun `legacy and unbound snapshots do not infer or inherit a prior attempt`() {
-        val differ = MihomoConnectionSnapshotDiffer(nowMs = { 1_000L })
-        assertEquals(OWNER, differ.accept(connection(metadata())).single().routeAttemptBinding!!.nativeOwnerEpoch)
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { 1_000L })
+        assertEquals(OWNER, cursor.accept(mihomoTestFrame(1, connection(metadata()))).snapshots.single().routeAttemptBinding!!.nativeOwnerEpoch)
         val unbound = metadata().apply { remove("routeAttemptId"); remove("routeAttemptOwnerEpoch") }
-        val next = differ.accept(connection(unbound)).single()
+        val next = cursor.accept(mihomoTestFrame(2, connection(unbound))).snapshots.single()
         assertNull(next.routeAttemptBinding)
         assertEquals("", next.routeAttemptBindingIssue)
         assertEquals(1_000L, next.download)
         assertEquals(1, next.transferWindows.size)
-        assertTrue(differ.accept(connection(unbound)).isEmpty())
+        assertTrue(cursor.accept("").snapshots.isEmpty())
     }
 
     private fun metadata(): JSONObject = JSONObject()

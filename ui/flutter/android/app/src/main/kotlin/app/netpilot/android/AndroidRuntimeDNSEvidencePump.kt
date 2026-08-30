@@ -1,8 +1,11 @@
 package app.netpilot.android
 
 import app.netpilot.contract.v1.ErrorCode
+import app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest
+import app.netpilot.contract.v1.RuntimeDNSBufferSnapshot
 import app.netpilot.contract.v1.RuntimeDNSBufferedEvent
 import app.netpilot.contract.v1.RuntimeDNSReportScope
+import com.google.protobuf.CodedOutputStream
 import java.util.UUID
 
 internal data class AndroidRuntimeDNSPumpStatus(
@@ -28,12 +31,13 @@ internal class AndroidRuntimeDNSEvidencePump(
     )
     private data class Pending(
         val batch: AndroidNativeDNSBatch,
+        val buffer: RuntimeDNSBufferSnapshot,
         val provenance: AndroidRuntimeEvidenceProvenance,
         val scope: RuntimeDNSReportScope,
         val chunks: List<Chunk>,
     )
     private var pending: Pending? = null
-    private var lastEmptySnapshot: app.netpilot.contract.v1.RuntimeDNSBufferSnapshot? = null
+    private var lastEmptySnapshot: RuntimeDNSBufferSnapshot? = null
     @Volatile private var status = AndroidRuntimeDNSPumpStatus()
     fun status(): AndroidRuntimeDNSPumpStatus = status
 
@@ -55,30 +59,34 @@ internal class AndroidRuntimeDNSEvidencePump(
             val batch = AndroidNativeDNSBatch.decode(native.read(128))
             if (!isCurrent()) return false
             status = status.copy(nativeDropped = batch.dropped)
-            if (batch.entries.isEmpty() && batch.toBufferSnapshot() == lastEmptySnapshot) return true
+            val buffer = batch.toBufferSnapshot()
+            if (batch.entries.isEmpty() && buffer == lastEmptySnapshot) return true
             // A new scope may reject mixed old/unbound rows; it never rewrites queued facts.
             val scope = prepareScope() ?: return false
             if (!isCurrent()) return false
             val id = batchID().also { require(Regex("[A-Za-z0-9._:-]{1,58}").matches(it)) }
-            val buffer = batch.toBufferSnapshot()
             val chunks = mutableListOf<Chunk>()
             var entries = mutableListOf<RuntimeDNSBufferedEvent>()
-            fun fits(rows: List<RuntimeDNSBufferedEvent>): Boolean = rows.size <= 8 &&
-                app.netpilot.contract.v1.ReportRuntimeDNSEvidenceRequest.newBuilder().setReportScope(scope)
-                    .setProvenance(provenance.toProto()).setEvidenceBatchId("$id:${chunks.size}")
-                    .setBufferSnapshot(buffer).addAllEntries(rows).build().serializedSize <= TARGET_REPORT_MAX_PAYLOAD_BYTES
+            val header = ReportRuntimeDNSEvidenceRequest.newBuilder().setReportScope(scope)
+                .setProvenance(provenance.toProto()).setBufferSnapshot(buffer)
+            fun chunkID() = "$id:${chunks.size}"
+            fun headerBytes() = header.setEvidenceBatchId(chunkID()).build().serializedSize
+            var bytes = headerBytes()
             for (entry in batch.entries) {
                 val row = RuntimeDNSBufferedEvent.newBuilder().setSequence(entry.sequence).setEvent(entry.event).build()
-                if (!fits(entries + row)) {
+                val rowBytes = CodedOutputStream.computeMessageSize(ReportRuntimeDNSEvidenceRequest.ENTRIES_FIELD_NUMBER, row)
+                if (entries.size == MAX_RUNTIME_DNS_REPORT_ENTRIES || bytes + rowBytes > TARGET_REPORT_MAX_PAYLOAD_BYTES) {
                     require(entries.isNotEmpty()) { "single DNS event exceeds the control envelope budget" }
-                    chunks += Chunk("$id:${chunks.size}", entries.toList())
+                    chunks += Chunk(chunkID(), entries)
                     entries = mutableListOf()
+                    bytes = headerBytes()
                 }
+                bytes += rowBytes
+                require(bytes <= TARGET_REPORT_MAX_PAYLOAD_BYTES) { "single DNS event exceeds the control envelope budget" }
                 entries += row
-                require(fits(entries)) { "single DNS event exceeds the control envelope budget" }
             }
-            if (entries.isNotEmpty() || chunks.isEmpty()) chunks += Chunk("$id:${chunks.size}", entries.toList())
-            work = Pending(batch, provenance, scope, chunks)
+            if (entries.isNotEmpty() || chunks.isEmpty()) chunks += Chunk(chunkID(), entries)
+            work = Pending(batch, buffer, provenance, scope, chunks)
             pending = work
             status = status.copy(pendingItems = batch.entries.size)
         }
@@ -89,7 +97,7 @@ internal class AndroidRuntimeDNSEvidencePump(
         for (chunk in work.chunks) {
             if (chunk.receipt != null) continue
             if (!isCurrent() || attempts++ >= 4) return false
-            val call = chunk.call ?: core.prepareDNSEvidence(work.provenance, work.scope, work.batch.toBufferSnapshot(), chunk.entries, chunk.id).also { chunk.call = it }
+            val call = chunk.call ?: core.prepareDNSEvidence(work.provenance, work.scope, work.buffer, chunk.entries, chunk.id).also { chunk.call = it }
             val receipt = try { call.execute(isCurrent) } catch (error: AndroidControlV1OperationException) {
                 if (error is AndroidDefinitiveHostInternalCoreException && error.code == ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED) chunk.call = null
                 throw error
@@ -106,7 +114,7 @@ internal class AndroidRuntimeDNSEvidencePump(
         }
         if (!isCurrent()) return false
         if (work.batch.entries.isEmpty()) {
-            lastEmptySnapshot = work.batch.toBufferSnapshot()
+            lastEmptySnapshot = work.buffer
         } else {
             work.batch.validateAcknowledgement(native.acknowledge(work.batch.acknowledgement()))
         }

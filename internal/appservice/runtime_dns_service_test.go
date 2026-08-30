@@ -235,6 +235,45 @@ func TestRuntimeDNSPersistenceFailureHasNoReceiptAndRetryCommitsOnce(t *testing.
 	}
 }
 
+func TestRuntimeDNSFullChunkReplayPreservesEachReceiptWithoutSQLiteWrites(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, plan := runtimeTargetTestService(t, store)
+	req := runtimeDNSTestRequest(t, svc, plan.ProfileID, 8)
+	req.Entries[3].Event.Capture = dnsevidence.Capture{} // explicitly unbound
+	req.Entries[6].Event.Stage, req.Entries[6].Event.Outcome = "started", "pending"
+	req.Entries[6].Event.EndedUnixNS, req.Entries[6].Event.ElapsedNS = 0, 0
+	committed := runtimeDNSTestReport(t, svc, req)
+	if committed.AcceptedCount != 6 || committed.RejectedCount != 1 || committed.IgnoredCount != 1 {
+		t.Fatalf("mixed report = %#v", committed)
+	}
+	db := store.coreState.history.db
+	readChanges := func() (changes int64) {
+		t.Helper()
+		if err := db.QueryRow("SELECT total_changes()").Scan(&changes); err != nil {
+			t.Fatal(err)
+		}
+		return changes
+	}
+	before := readChanges()
+	replayed := runtimeDNSTestReport(t, svc, req)
+	if after := readChanges(); after != before || replayed.SourceStateVersion != committed.SourceStateVersion ||
+		replayed.DuplicateCount != 6 || replayed.RejectedCount != 1 || replayed.IgnoredCount != 1 {
+		t.Fatalf("no-op replay changed SQLite by %d rows or lost receipts: %#v", after-before, replayed)
+	}
+	for i, receipt := range replayed.Receipts {
+		original := committed.Receipts[i]
+		if original.Disposition == "accepted" {
+			original.Disposition, original.ReasonCode = "duplicate", "already_retained"
+		}
+		if receipt != original {
+			t.Fatalf("receipt %d = %#v, want %#v", i, receipt, original)
+		}
+	}
+}
+
 func TestRuntimeDNSPaginationBoundedRowsAndIndependentBufferTruncation(t *testing.T) {
 	svc, plan := runtimeTargetTestService(t, nil)
 	for i := 0; i < 5; i++ {

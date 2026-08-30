@@ -3,7 +3,6 @@ package appservice
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sort"
 
 	"github.com/seanbao/netpilot/internal/dnsevidence"
@@ -19,12 +18,11 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 		return RuntimeDNSReportResult{}, ErrRuntimeDNSRequest
 	}
 	events := make([]dnsevidence.Event, len(req.Entries))
-	seen := map[uint64]bool{}
 	for i, entry := range req.Entries {
-		if entry.Sequence < req.BufferSnapshot.FirstSequence || entry.Sequence > req.BufferSnapshot.LastSequence || seen[entry.Sequence] || i > 0 && entry.Sequence != req.Entries[i-1].Sequence+1 {
+		if entry.Sequence < req.BufferSnapshot.FirstSequence || entry.Sequence > req.BufferSnapshot.LastSequence ||
+			i > 0 && (entry.Sequence <= req.Entries[i-1].Sequence || entry.Sequence-req.Entries[i-1].Sequence != 1) {
 			return RuntimeDNSReportResult{}, ErrRuntimeDNSRequest
 		}
-		seen[entry.Sequence] = true
 		events[i] = entry.Event
 	}
 	store := s.stateStore()
@@ -37,64 +35,73 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 	if err != nil {
 		return RuntimeDNSReportResult{}, err
 	}
-	value := cloneRuntimeDNSEvidence(runtimeDNSCommittedState(store))
-	if value == nil {
-		value = &runtimeDNSEvidenceState{}
+	var previous runtimeDNSEvidenceState
+	if committed := runtimeDNSCommittedState(store); committed != nil {
+		previous = *committed
 	}
-	for _, buffer := range value.Buffers {
+	bufferIndex := -1
+	for i, buffer := range previous.Buffers {
 		if buffer.RetainedAtUnixMS > req.NowUnixMS {
 			return RuntimeDNSReportResult{}, dnsevidence.ErrClock
 		}
+		if buffer.Snapshot.BufferEpoch == req.BufferSnapshot.BufferEpoch {
+			bufferIndex = i
+		}
 	}
-	applied, err := dnsevidence.Apply(value.Snapshot, req.ReportScope, events, req.NowUnixMS)
+	applied, err := dnsevidence.Apply(previous.Snapshot, req.ReportScope, events, req.NowUnixMS)
 	if err != nil {
 		return RuntimeDNSReportResult{}, err
 	}
 	store.runtimeDNSClockUnixMS = req.NowUnixMS
-	sourceByID := map[string]RuntimeDNSRecordSource{}
-	for _, source := range value.Sources {
-		sourceByID[source.OperationID+":"+source.Stage] = source
-	}
 	result := RuntimeDNSReportResult{SourceStateVersion: config.StateVersion, ConfigurationRevision: config.ConfigurationRevision, AcceptedCount: applied.Accepted, DuplicateCount: applied.Duplicate, IgnoredCount: applied.Ignored, RejectedCount: applied.Rejected, Receipts: make([]RuntimeDNSEventReceipt, 0, len(req.Entries))}
 	for i, receipt := range applied.Receipts {
 		result.Receipts = append(result.Receipts, RuntimeDNSEventReceipt{Sequence: req.Entries[i].Sequence, OperationID: receipt.OperationID, Stage: receipt.Stage, Disposition: receipt.Disposition, ReasonCode: receipt.Reason})
-		if receipt.Disposition == "accepted" {
-			sourceByID[receipt.OperationID+":"+receipt.Stage] = RuntimeDNSRecordSource{OperationID: receipt.OperationID, Stage: receipt.Stage, BufferEpoch: req.BufferSnapshot.BufferEpoch, BatchToken: req.BufferSnapshot.BatchToken, Sequence: req.Entries[i].Sequence}
-		}
-	}
-	value.Snapshot = applied.Snapshot
-	value.Sources = nil
-	for _, record := range value.Snapshot.Records {
-		value.Sources = append(value.Sources, sourceByID[record.Event.OperationID+":"+record.Event.Stage])
 	}
 	// Preserve an exact cumulative buffer snapshot, never sum overlapping reports
 	// or reinterpret dropped telemetry as a DNS failure. Older deliveries can be
 	// acknowledged without replacing a newer snapshot of the same native buffer.
-	updated := RuntimeDNSRetainedBufferSnapshot{ReportScope: req.ReportScope, Snapshot: req.BufferSnapshot, RetainedAtUnixMS: req.NowUnixMS}
-	changed := applied.Changed
-	index := -1
-	for i, buffer := range value.Buffers {
-		if buffer.Snapshot.BufferEpoch == req.BufferSnapshot.BufferEpoch {
-			index = i
-			break
+	bufferChanged := bufferIndex < 0 || (previous.Buffers[bufferIndex].Snapshot != req.BufferSnapshot &&
+		runtimeDNSBufferNotOlder(req.BufferSnapshot, previous.Buffers[bufferIndex].Snapshot))
+	if !applied.Changed && !bufferChanged {
+		return result, nil
+	}
+	if applied.Changed {
+		sourceByID := make(map[string]RuntimeDNSRecordSource, len(previous.Sources)+int(applied.Accepted))
+		for _, source := range previous.Sources {
+			sourceByID[source.OperationID+":"+source.Stage] = source
+		}
+		for _, receipt := range result.Receipts {
+			if receipt.Disposition == "accepted" {
+				sourceByID[receipt.OperationID+":"+receipt.Stage] = RuntimeDNSRecordSource{
+					OperationID: receipt.OperationID, Stage: receipt.Stage, Sequence: receipt.Sequence,
+					BufferEpoch: req.BufferSnapshot.BufferEpoch, BatchToken: req.BufferSnapshot.BatchToken,
+				}
+			}
+		}
+		previous.Snapshot = applied.Snapshot
+		previous.Sources = make([]RuntimeDNSRecordSource, 0, len(applied.Snapshot.Records))
+		for _, record := range applied.Snapshot.Records {
+			previous.Sources = append(previous.Sources, sourceByID[record.Event.OperationID+":"+record.Event.Stage])
 		}
 	}
-	if index < 0 {
-		value.Buffers = append(value.Buffers, updated)
-		changed = true
-	} else if !reflect.DeepEqual(value.Buffers[index].Snapshot, req.BufferSnapshot) && runtimeDNSBufferNotOlder(req.BufferSnapshot, value.Buffers[index].Snapshot) {
-		value.Buffers[index] = updated
-		changed = true
-	}
-	sort.SliceStable(value.Buffers, func(i, j int) bool { return value.Buffers[i].RetainedAtUnixMS > value.Buffers[j].RetainedAtUnixMS })
-	if len(value.Buffers) > runtimeDNSBufferLimit {
-		value.Buffers = value.Buffers[:runtimeDNSBufferLimit]
-	}
-	if changed {
-		if err := store.mutateAndSaveLocked(func() { store.state.RuntimeDNSEvidence = value }); err != nil {
-			return RuntimeDNSReportResult{}, err
+	if bufferChanged {
+		previous.Buffers = cloneStateSlice(previous.Buffers)
+		updated := RuntimeDNSRetainedBufferSnapshot{ReportScope: req.ReportScope, Snapshot: req.BufferSnapshot, RetainedAtUnixMS: req.NowUnixMS}
+		if bufferIndex < 0 {
+			previous.Buffers = append(previous.Buffers, updated)
+		} else {
+			previous.Buffers[bufferIndex] = updated
 		}
-		result.SourceStateVersion = store.versionLocked()
+		sort.SliceStable(previous.Buffers, func(i, j int) bool {
+			return previous.Buffers[i].RetainedAtUnixMS > previous.Buffers[j].RetainedAtUnixMS
+		})
+		if len(previous.Buffers) > runtimeDNSBufferLimit {
+			previous.Buffers = previous.Buffers[:runtimeDNSBufferLimit]
+		}
 	}
+	if err := store.mutateAndSaveLocked(func() { store.state.RuntimeDNSEvidence = &previous }); err != nil {
+		return RuntimeDNSReportResult{}, err
+	}
+	result.SourceStateVersion = store.versionLocked()
 	return result, nil
 }

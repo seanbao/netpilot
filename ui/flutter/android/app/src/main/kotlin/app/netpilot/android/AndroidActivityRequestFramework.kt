@@ -110,11 +110,14 @@ internal fun interface AndroidProfileFileReadCancellation {
     fun cancel()
 }
 
-/** A provider body or declared type is invalid, as distinct from a Host invariant/I/O failure. */
+/** The provider returned invalid file content before Core validation. */
 internal class AndroidProfileFileSourceInvalidException(
     message: String,
     cause: Throwable? = null,
 ) : IllegalArgumentException(message, cause)
+
+internal class AndroidProfileFilePermissionDeniedException :
+    SecurityException("Android denied read access to the selected profile file")
 
 private const val PROFILE_FILE_TOO_LARGE_MESSAGE =
     "selected profile file exceeds ${AndroidStagedProfileFileActivityResult.MAX_CONTENT_BYTES} byte transfer limit"
@@ -162,6 +165,7 @@ internal class AndroidProfileFileReadIoCoordinator(
         }
         fun failureFor(error: Throwable): AndroidActivityRequestFailure = when (error) {
             is AndroidProfileFileTooLargeException -> TOO_LARGE_FAILURE
+            is AndroidProfileFilePermissionDeniedException -> PERMISSION_DENIED_FAILURE
             is CharacterCodingException,
             is AndroidProfileFileSourceInvalidException,
             -> SOURCE_INVALID_FAILURE
@@ -226,6 +230,11 @@ internal class AndroidProfileFileReadIoCoordinator(
             code = "PROFILE_FILE_SOURCE_INVALID",
             message = "selected profile file is invalid",
             retryable = false,
+        )
+        val PERMISSION_DENIED_FAILURE = AndroidActivityRequestFailure(
+            code = "PROFILE_FILE_PERMISSION_DENIED",
+            message = "Android denied read access to the selected profile file",
+            retryable = true,
         )
         val READ_FAILURE = AndroidActivityRequestFailure(
             code = "PROFILE_FILE_READ_FAILED",
@@ -488,43 +497,10 @@ internal class AndroidProfileFileDocumentDecoder(
     }
 }
 
-/** OP211 stages YAML or portable JSON backups; Core still validates the selected content. */
+/** Keeps an optional OP211 display name safe to show without interpreting its extension. */
 internal object AndroidProfileFileSourceMetadataPolicy {
     private const val FALLBACK_NAME = "profile.yaml"
-    private const val GENERIC_BINARY_MIME_TYPE = "application/octet-stream"
-    private val YAML_APPLICATION_MIME_TYPES = setOf(
-        "application/yaml",
-        "application/x-yaml",
-        "application/yml",
-        "application/x-yml",
-    )
     private val UNSAFE_NAME_CHARACTERS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
-
-    fun acceptsProviderMetadata(
-        mimeType: String?,
-        rawDisplayName: String?,
-    ): Boolean {
-        val normalized = mimeType
-            ?.substringBefore(';')
-            ?.trim()
-            ?.lowercase()
-            .orEmpty()
-        return normalized.isEmpty() ||
-            normalized.startsWith("text/") ||
-            normalized == "application/json" ||
-            normalized in YAML_APPLICATION_MIME_TYPES ||
-            (normalized == GENERIC_BINARY_MIME_TYPE && hasYamlExtension(rawDisplayName))
-    }
-
-    fun hasYamlExtension(rawDisplayName: String?): Boolean {
-        val baseName = rawDisplayName
-            ?.trim()
-            ?.substringAfterLast('/')
-            ?.substringAfterLast('\\')
-            .orEmpty()
-        return baseName.endsWith(".yaml", ignoreCase = true) ||
-            baseName.endsWith(".yml", ignoreCase = true)
-    }
 
     fun safeDisplayName(value: String?): String {
         val baseName = value

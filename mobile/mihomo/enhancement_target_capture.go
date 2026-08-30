@@ -1,6 +1,7 @@
 package mihomo
 
 import (
+	"container/heap"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +19,8 @@ import (
 const maxNativeObservedTargetMatches = 256
 
 type nativeObservedTargetMatch struct {
+	reference      string
+	orderIndex     [2]int
 	native         *tunnel.RouteObservedTargetMatch
 	owner          *routeAuthorityOwner
 	dns            *dnsCaptureState
@@ -28,7 +31,97 @@ type nativeObservedTargetMatch struct {
 	captures map[string]appservice.RuntimeEnhancementTargetCapture
 }
 
-var nativeObservedTargetMatches = map[string]*nativeObservedTargetMatch{}
+var nativeTargetMatchRetention = newNativeTargetMatchTable()
+
+// Read-only lookup index. All removals and publications go through the table.
+var nativeObservedTargetMatches = nativeTargetMatchRetention.byReference
+
+const (
+	nativeTargetBySeen = iota
+	nativeTargetByDeadline
+)
+
+type nativeTargetMatchHeap struct {
+	order int
+	rows  []*nativeObservedTargetMatch
+}
+
+func (h nativeTargetMatchHeap) Len() int { return len(h.rows) }
+func (h nativeTargetMatchHeap) Less(i, j int) bool {
+	a, b := h.rows[i], h.rows[j]
+	left, right := a.seen, b.seen
+	if h.order == nativeTargetByDeadline {
+		left, right = a.deadline, b.deadline
+	}
+	if left.Equal(right) {
+		return a.reference < b.reference
+	}
+	return left.Before(right)
+}
+func (h nativeTargetMatchHeap) Swap(i, j int) {
+	h.rows[i], h.rows[j] = h.rows[j], h.rows[i]
+	h.rows[i].orderIndex[h.order], h.rows[j].orderIndex[h.order] = i, j
+}
+func (h *nativeTargetMatchHeap) Push(value any) {
+	row := value.(*nativeObservedTargetMatch)
+	row.orderIndex[h.order] = len(h.rows)
+	h.rows = append(h.rows, row)
+}
+func (h *nativeTargetMatchHeap) Pop() any {
+	i := len(h.rows) - 1
+	row := h.rows[i]
+	h.rows[i] = nil
+	h.rows = h.rows[:i]
+	return row
+}
+
+// Admission uses two bounded orders because DNS can shorten a newer match's
+// deadline independently of its original observation order. Each heap walks
+// at most eight levels, and every expired row is removed once.
+type nativeTargetMatchTable struct {
+	byReference map[string]*nativeObservedTargetMatch
+	seen        nativeTargetMatchHeap
+	deadline    nativeTargetMatchHeap
+	owner       *routeAuthorityOwner
+	dns         *dnsCaptureState
+}
+
+func newNativeTargetMatchTable() nativeTargetMatchTable {
+	return nativeTargetMatchTable{
+		byReference: make(map[string]*nativeObservedTargetMatch, maxNativeObservedTargetMatches),
+		seen:        nativeTargetMatchHeap{order: nativeTargetBySeen, rows: make([]*nativeObservedTargetMatch, 0, maxNativeObservedTargetMatches)},
+		deadline:    nativeTargetMatchHeap{order: nativeTargetByDeadline, rows: make([]*nativeObservedTargetMatch, 0, maxNativeObservedTargetMatches)},
+	}
+}
+
+func (table *nativeTargetMatchTable) remove(row *nativeObservedTargetMatch) {
+	delete(table.byReference, row.reference)
+	heap.Remove(&table.seen, row.orderIndex[nativeTargetBySeen])
+	heap.Remove(&table.deadline, row.orderIndex[nativeTargetByDeadline])
+}
+
+func (table *nativeTargetMatchTable) retain(row *nativeObservedTargetMatch, now time.Time) {
+	if table.owner != row.owner || table.dns != row.dns {
+		clear(table.byReference)
+		clear(table.seen.rows)
+		clear(table.deadline.rows)
+		table.seen.rows, table.deadline.rows = table.seen.rows[:0], table.deadline.rows[:0]
+		table.owner, table.dns = row.owner, row.dns
+	}
+	for table.deadline.Len() != 0 && !now.Before(table.deadline.rows[0].deadline) {
+		table.remove(table.deadline.rows[0])
+	}
+	// Preserve capacity eviction before replacement, including a repeated ref.
+	if len(table.byReference) >= maxNativeObservedTargetMatches {
+		table.remove(table.seen.rows[0])
+	}
+	if previous := table.byReference[row.reference]; previous != nil {
+		table.remove(previous)
+	}
+	table.byReference[row.reference] = row
+	heap.Push(&table.seen, row)
+	heap.Push(&table.deadline, row)
+}
 
 // Control-lane custody join, called only with operations held. This reads the
 // original native atomically settled adapter attempt and never re-matches a
@@ -72,23 +165,8 @@ func recordNativeObservedTargetMatch(native *tunnel.RouteObservedTargetMatch) {
 	if !now.Before(deadline) {
 		return
 	}
-	for ref, old := range nativeObservedTargetMatches {
-		if old == nil || !now.Before(old.deadline) || old.owner != owner || old.dns != dns || old.dns.revoked.Load() {
-			delete(nativeObservedTargetMatches, ref)
-		}
-	}
-	if len(nativeObservedTargetMatches) >= maxNativeObservedTargetMatches {
-		oldestRef := ""
-		var oldest time.Time
-		for ref, old := range nativeObservedTargetMatches {
-			if oldestRef == "" || old.seen.Before(oldest) || old.seen.Equal(oldest) && ref < oldestRef {
-				oldestRef, oldest = ref, old.seen
-			}
-		}
-		delete(nativeObservedTargetMatches, oldestRef)
-	}
-	nativeObservedTargetMatches[facts.Reference] = &nativeObservedTargetMatch{native: native, owner: owner, dns: dns, target: target,
-		seen: time.UnixMilli(facts.ObservedAtUnixMS), deadline: deadline, captures: make(map[string]appservice.RuntimeEnhancementTargetCapture)}
+	nativeTargetMatchRetention.retain(&nativeObservedTargetMatch{reference: facts.Reference, native: native, owner: owner, dns: dns, target: target,
+		seen: time.UnixMilli(facts.ObservedAtUnixMS), deadline: deadline, captures: make(map[string]appservice.RuntimeEnhancementTargetCapture)}, now)
 }
 
 func currentRouteNativeSource() (source ruleauthority.Source) { return ruleauthority.Read().Source() }

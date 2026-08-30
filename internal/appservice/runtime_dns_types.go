@@ -5,6 +5,8 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 )
 
+// ReportRuntimeDNSEvidenceRequest in control.proto fixes the Core envelope at
+// eight entries. A native batch can span multiple exact-receipt envelopes.
 const MaxRuntimeDNSEntries = 8
 const MaxRuntimeDNSPageSize uint32 = 8
 const runtimeDNSBufferLimit = 16

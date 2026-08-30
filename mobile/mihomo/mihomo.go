@@ -818,15 +818,44 @@ func requireInitialized() error {
 // ConnectionsJSON returns Mihomo's current connection snapshot, including
 // metadata, selected chains, matched rule, and the embedded session's node totals.
 func ConnectionsJSON() (string, error) {
+	return connectionsJSON(true)
+}
+
+// ConnectionsMonitorJSON returns the connection and node evidence consumed by
+// the periodic Android monitor without sampling process RSS.
+func ConnectionsMonitorJSON() (string, error) {
+	return connectionsJSON(false)
+}
+
+// ConnectionsMonitorDeltaJSON returns a cursor-bound connection delta for the
+// Android monitor. An empty result leaves the cursor unchanged.
+func ConnectionsMonitorDeltaJSON(cursor string) (string, error) {
 	if err := requireInitialized(); err != nil {
 		return "", err
 	}
-	_ = statistic.DefaultManager.Memory()
+	snapshot := statistic.DefaultManager.SnapshotConnectionMonitor(cursor)
+	if snapshot == nil {
+		return "", nil
+	}
+	payload, err := json.Marshal(snapshot)
+	return string(payload), err
+}
+
+func connectionsJSON(sampleMemory bool) (string, error) {
+	if err := requireInitialized(); err != nil {
+		return "", err
+	}
+	var memory *uint64
+	if sampleMemory {
+		rss := statistic.DefaultManager.Memory()
+		memory = &rss
+	}
 	snapshot := statistic.DefaultManager.SnapshotWithRecentlyClosed(connectionObservationRetention)
 	payload, err := json.Marshal(struct {
 		*statistic.Snapshot
+		Memory      *uint64                          `json:"memory,omitempty"`
 		NodeTraffic map[string]statistic.NodeTraffic `json:"nodeTraffic"`
-	}{Snapshot: snapshot, NodeTraffic: snapshot.NodeTraffic})
+	}{Snapshot: snapshot, Memory: memory, NodeTraffic: snapshot.NodeTraffic})
 	return string(payload), err
 }
 

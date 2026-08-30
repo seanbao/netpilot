@@ -25,12 +25,12 @@ func legacyRoutingPolicyBundle(
 }
 
 func routingPolicyForProfile(
-	store *stateStore,
+	state stateFile,
 	profileID string,
 	profile *model.Profile,
 	policy model.RuntimePolicy,
 ) *model.RoutingPolicyBundle {
-	if bundle, exists := store.state.RoutingPolicy[profileID]; exists {
+	if bundle, exists := state.RoutingPolicy[profileID]; exists {
 		cloned := model.CloneRoutingPolicyBundle(bundle)
 		return &cloned
 	}

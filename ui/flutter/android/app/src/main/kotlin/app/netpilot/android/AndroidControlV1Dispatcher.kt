@@ -206,6 +206,19 @@ internal fun ExecuteRequest.OperationCase.hostControlExecutionClass(): AndroidCo
         else -> AndroidControlV1ExecutionClass.Ordinary
     }
 
+internal enum class AndroidControlV1DecodeFailure(val message: String, val violation: String) {
+    Empty("bridge request is empty", "a binary RequestEnvelope is required"),
+    Oversize("bridge request exceeds the transport limit", "maximum size is ${AndroidControlV1Dispatcher.MAX_REQUEST_BYTES} bytes"),
+    Malformed("bridge request is not a valid RequestEnvelope", "protobuf decoding failed"),
+}
+
+internal data class AndroidControlV1DecodedRequest(
+    val envelope: RequestEnvelope? = null,
+    val failure: AndroidControlV1DecodeFailure? = null,
+)
+
+internal data class AndroidControlV1RequestCorrelation(val requestID: String, val trace: TraceContext?)
+
 internal class AndroidControlV1Dispatcher(
     private val providers: AndroidControlV1ReadProviders,
     private val hostInfo: AndroidControlV1HostInfo,
@@ -221,44 +234,26 @@ internal class AndroidControlV1Dispatcher(
     private val negotiated = AtomicBoolean(false)
 
     fun exchange(requestBytes: ByteArray?): ByteArray {
-        if (requestBytes == null || requestBytes.isEmpty()) {
-            return errorResponse(
-                request = null,
-                requestID = FALLBACK_REQUEST_ID,
-                code = ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
-                origin = ErrorOrigin.ERROR_ORIGIN_TRANSPORT,
-                message = "bridge request is empty",
-                violations = listOf(violation("request", "a binary RequestEnvelope is required")),
-            ).toBoundedByteArray(expectedRequest = null)
+        val decoded = try {
+            decodeRequest(requestBytes)
+        } finally {
+            requestBytes?.fill(0)
         }
-        if (requestBytes.size > MAX_REQUEST_BYTES) {
-            requestBytes.fill(0)
-            return errorResponse(
-                request = null,
-                requestID = FALLBACK_REQUEST_ID,
-                code = ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
-                origin = ErrorOrigin.ERROR_ORIGIN_TRANSPORT,
-                message = "bridge request exceeds the transport limit",
-                violations = listOf(violation("request", "maximum size is $MAX_REQUEST_BYTES bytes")),
-            ).toBoundedByteArray(expectedRequest = null)
-        }
+        return exchangeDecoded(decoded)
+    }
 
-        val request = try {
-            RequestEnvelope.parseFrom(requestBytes)
-        } catch (_: InvalidProtocolBufferException) {
-            requestBytes.fill(0)
+    internal fun exchangeDecoded(decoded: AndroidControlV1DecodedRequest): ByteArray {
+        val request = decoded.envelope ?: run {
+            val failure = requireNotNull(decoded.failure)
             return errorResponse(
                 request = null,
                 requestID = FALLBACK_REQUEST_ID,
                 code = ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
                 origin = ErrorOrigin.ERROR_ORIGIN_TRANSPORT,
-                message = "bridge request is not a valid RequestEnvelope",
-                violations = listOf(violation("request", "protobuf decoding failed")),
+                message = failure.message,
+                violations = listOf(violation("request", failure.violation)),
             ).toBoundedByteArray(expectedRequest = null)
         }
-        // RequestEnvelope parsing owns its decoded values. Release the coordinator's dispatch copy
-        // before any provider call can block indefinitely.
-        requestBytes.fill(0)
         val requestID = request.requestId.takeIf(REQUEST_ID_PATTERN::matches) ?: FALLBACK_REQUEST_ID
         val observableOperation = request
             .takeIf { it.requestCase == RequestEnvelope.RequestCase.EXECUTE }
@@ -407,14 +402,6 @@ internal class AndroidControlV1Dispatcher(
             observer.failed(operation, response.error)
         }
         return response
-    }
-
-    internal fun hostDeadlineExceededResponse(requestBytes: ByteArray?): ByteArray {
-        return transportDeadlineExceededResponse(requestBytes, nowMs())
-    }
-
-    internal fun hostUnavailableResponse(requestBytes: ByteArray?, message: String): ByteArray {
-        return transportUnavailableResponse(requestBytes, message, nowMs())
     }
 
     private fun dispatch(request: RequestEnvelope, requestID: String): ResponseEnvelope =
@@ -1549,24 +1536,42 @@ internal class AndroidControlV1Dispatcher(
         private fun violation(field: String, description: String): FieldViolation =
             FieldViolation.newBuilder().setField(field).setDescription(description).build()
 
+        internal fun decodeRequest(bytes: ByteArray?): AndroidControlV1DecodedRequest {
+            val failure = when {
+                bytes == null || bytes.isEmpty() -> AndroidControlV1DecodeFailure.Empty
+                bytes.size > MAX_REQUEST_BYTES -> AndroidControlV1DecodeFailure.Oversize
+                else -> try {
+                    return AndroidControlV1DecodedRequest(envelope = RequestEnvelope.parseFrom(bytes))
+                } catch (_: InvalidProtocolBufferException) {
+                    AndroidControlV1DecodeFailure.Malformed
+                }
+            }
+            return AndroidControlV1DecodedRequest(failure = failure)
+        }
+
+        internal fun transportCorrelation(request: RequestEnvelope?): AndroidControlV1RequestCorrelation {
+            val requestID = request?.requestId?.takeIf(REQUEST_ID_PATTERN::matches) ?: FALLBACK_REQUEST_ID
+            val trace = request?.takeIf(RequestEnvelope::hasTraceContext)?.traceContext
+            return AndroidControlV1RequestCorrelation(requestID, trace)
+        }
+
         /** Provider-free terminal response used by coordinator close/deadline/capacity paths. */
         internal fun transportUnavailableResponse(
-            requestBytes: ByteArray?,
+            correlation: AndroidControlV1RequestCorrelation,
             message: String,
-            completedUnixMs: Long = System.currentTimeMillis(),
+            completedUnixMs: Long,
         ): ByteArray = transportBoundaryErrorResponse(
-            requestBytes = requestBytes,
+            correlation = correlation,
             code = ErrorCode.ERROR_CODE_UNAVAILABLE,
             message = message,
             completedUnixMs = completedUnixMs,
         )
 
-        /** Provider-free deadline response; constructing it can never bootstrap platform state. */
         internal fun transportDeadlineExceededResponse(
-            requestBytes: ByteArray?,
-            completedUnixMs: Long = System.currentTimeMillis(),
+            correlation: AndroidControlV1RequestCorrelation,
+            completedUnixMs: Long,
         ): ByteArray = transportBoundaryErrorResponse(
-            requestBytes = requestBytes,
+            correlation = correlation,
             code = ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
             message = "bridge request deadline elapsed while awaiting the Android host",
             completedUnixMs = completedUnixMs,
@@ -1576,18 +1581,16 @@ internal class AndroidControlV1Dispatcher(
         )
 
         private fun transportBoundaryErrorResponse(
-            requestBytes: ByteArray?,
+            correlation: AndroidControlV1RequestCorrelation,
             code: ErrorCode,
             message: String,
             completedUnixMs: Long,
             violations: List<FieldViolation> = emptyList(),
         ): ByteArray {
-            val request = requestBytes.hostBoundaryEnvelope()
-            val requestID = request.hostBoundaryRequestID()
             val envelope = ResponseEnvelope.newBuilder()
                 .setProtocolVersion(PROTOCOL_VERSION)
                 .setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
-                .setRequestId(requestID)
+                .setRequestId(correlation.requestID)
                 .setCompletedUnixMs(completedUnixMs)
                 .setError(
                     StructuredError.newBuilder()
@@ -1598,30 +1601,13 @@ internal class AndroidControlV1Dispatcher(
                         .addAllFieldViolations(violations)
                         .putMetadata("channel", AndroidControlV1Registrar.CHANNEL),
                 )
-            val trace = request?.traceContext
-            if (
-                request?.hasTraceContext() == true &&
-                trace != null &&
-                TRACEPARENT_PATTERN.matches(trace.traceparent) &&
-                !trace.traceparent.substring(3, 35).all { it == '0' } &&
-                !trace.traceparent.substring(36, 52).all { it == '0' }
-            ) {
-                envelope.traceContext = trace
-            }
+            correlation.trace?.takeIf {
+                TRACEPARENT_PATTERN.matches(it.traceparent) &&
+                    !it.traceparent.substring(3, 35).all { digit -> digit == '0' } &&
+                    !it.traceparent.substring(36, 52).all { digit -> digit == '0' }
+            }?.let { envelope.traceContext = it }
             return envelope.build().toByteArray()
         }
-
-        private fun ByteArray?.hostBoundaryEnvelope(): RequestEnvelope? {
-            if (this == null || isEmpty() || size > MAX_REQUEST_BYTES) return null
-            return try {
-                RequestEnvelope.parseFrom(this)
-            } catch (_: InvalidProtocolBufferException) {
-                null
-            }
-        }
-
-        private fun RequestEnvelope?.hostBoundaryRequestID(): String =
-            this?.requestId?.takeIf(REQUEST_ID_PATTERN::matches) ?: FALLBACK_REQUEST_ID
     }
 }
 

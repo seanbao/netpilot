@@ -11,6 +11,7 @@ import app.netpilot.contract.v1.Platform
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.ResponseEnvelope
 import app.netpilot.contract.v1.SchemaMetadata
+import app.netpilot.contract.v1.TraceContext
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -24,6 +25,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidControlV1HostCoordinatorTest {
+    @Test
+    fun `deadline keeps admitted trace after raw bytes have been scrubbed`() {
+        val loaderStarted = CountDownLatch(1)
+        val releaseLoader = CountDownLatch(1)
+        val owned = AtomicReference<ByteArray>()
+        val trace = TraceContext.newBuilder().setTraceparent("00-${"a".repeat(32)}-${"b".repeat(16)}-01").build()
+        val coordinator = AndroidControlV1HostCoordinator(
+            nowMs = { NOW },
+            deferredDispatcherLoader = {
+                loaderStarted.countDown()
+                awaitIgnoringInterrupts(releaseLoader)
+                dispatcher(::preferences)
+            },
+            requestCopy = { bytes -> bytes.copyOf().also(owned::set) },
+        )
+        try {
+            val request = envelope("admitted-trace", NOW + 500).setTraceContext(trace).build().toByteArray()
+            val result = submit(coordinator, request)
+            assertEquals(AndroidControlV1Admission.ACCEPTED, result.admission)
+            assertTrue(loaderStarted.await(1, TimeUnit.SECONDS))
+            assertTrue(requireNotNull(owned.get()).all { it == 0.toByte() })
+            request.fill(0)
+
+            val response = result.response.get(2, TimeUnit.SECONDS)
+            assertEquals("admitted-trace", response.requestId)
+            assertEquals(trace, response.traceContext)
+            assertError(response, ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED)
+        } finally {
+            releaseLoader.countDown()
+            coordinator.close()
+        }
+        assertTrue(coordinator.awaitTermination(2_000L))
+    }
+
     @Test
     fun `blocked Flutter reply cannot stall deadline delivery or coordinator close`() {
         val providerCalls = AtomicInteger(0)

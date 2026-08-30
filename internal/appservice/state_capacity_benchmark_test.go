@@ -884,7 +884,7 @@ func BenchmarkRuntimeSnapshotProjectionProductionScaleState(b *testing.B) {
 	fixture := productionScaleStateFixture()
 	assertProductionScaleFixture(b, fixture)
 	profileID := fixture.activeProfileID
-	stored := fixture.state.Profiles[profileID]
+	store := &stateStore{state: fixture.state, version: fixture.version}
 	request := model.ListRuntimeConfigRequest{
 		ProfileID:        profileID,
 		MaxObservations:  maxObservations,
@@ -895,12 +895,13 @@ func BenchmarkRuntimeSnapshotProjectionProductionScaleState(b *testing.B) {
 	b.SetBytes(int64(fixture.snapshotBytes))
 	b.ResetTimer()
 	for range b.N {
-		stateSnapshot := runtimeConfigStateSnapshotLocked(fixture.state, profileID, stored)
-		projected := projectRuntimeConfigSnapshot(runtimeConfigSnapshot{
-			profileID:    profileID,
-			state:        stateSnapshot,
-			stateVersion: model.StateVersion{Lineage: statePersistenceTestLineage, Generation: 1},
-		}, request)
+		store.mu.Lock()
+		snapshot, err := captureRuntimeConfigSnapshotLocked(store, request)
+		store.mu.Unlock()
+		if err != nil {
+			b.Fatal(err)
+		}
+		projected := projectRuntimeConfigSnapshot(snapshot)
 		runtime.KeepAlive(projected)
 	}
 	reportProductionScaleFixture(b, fixture)

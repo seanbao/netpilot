@@ -8,40 +8,45 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
-// populateAdaptiveRoutingPresentation projects the desired policy through the
-// same PathGraph and CanonicalPolicySpec compiler used by OP123/OP133. The UI
-// receives a typed summary and never reimplements strategy translation.
-func populateAdaptiveRoutingPresentation(config *model.RuntimeConfig) error {
-	if config == nil || config.Profile == nil || config.Profile.ID != config.ProfileID {
-		return fmt.Errorf("adaptive routing presentation: Profile identity is invalid")
+type adaptiveRoutingPresentation struct {
+	graph     routing.PathGraph
+	policy    model.AdaptiveRoutingPolicySummary
+	migration *model.AdaptiveRoutingMigrationPreview
+}
+
+// populateAdaptiveRoutingPresentation fills the cached Core projection with a
+// PathGraph, a canonical policy summary, and the migration preview. It uses the
+// same PathGraph and CanonicalPolicySpec compiler as OP123/OP133.
+func populateAdaptiveRoutingPresentation(
+	profileID string,
+	profile *model.Profile,
+	policy model.RuntimePolicy,
+	bundle *model.RoutingPolicyBundle,
+) (adaptiveRoutingPresentation, error) {
+	var presentation adaptiveRoutingPresentation
+	if profile == nil || profile.ID != profileID {
+		return presentation, fmt.Errorf("adaptive routing presentation: Profile identity is invalid")
 	}
-	current, err := adaptiveRoutingPolicySummary(config.Profile, config.RuntimePolicy)
+	graph, err := routing.BuildPathGraph(profile, runtimeProfileGraphGeneration(profile.ContentSHA256))
 	if err != nil {
-		return err
+		return presentation, fmt.Errorf("adaptive routing presentation: build PathGraph: %w", err)
 	}
-	config.AdaptiveRoutingPolicy = &current
-	preview, err := adaptiveRoutingMigrationPreview(config, current)
+	current, err := adaptiveRoutingPolicySummary(profile, graph, policy)
 	if err != nil {
-		return err
+		return presentation, err
 	}
-	config.AdaptiveRoutingMigration = preview
-	return nil
+	preview, err := adaptiveRoutingMigrationPreview(profile, bundle, graph, current)
+	if err != nil {
+		return presentation, err
+	}
+	return adaptiveRoutingPresentation{graph: graph, policy: current, migration: preview}, nil
 }
 
 func adaptiveRoutingPolicySummary(
 	profile *model.Profile,
+	graph routing.PathGraph,
 	policy model.RuntimePolicy,
 ) (model.AdaptiveRoutingPolicySummary, error) {
-	graph, err := routing.BuildPathGraph(
-		profile,
-		runtimeProfileGraphGeneration(profile.ContentSHA256),
-	)
-	if err != nil {
-		return model.AdaptiveRoutingPolicySummary{}, fmt.Errorf(
-			"adaptive routing presentation: build PathGraph: %w",
-			err,
-		)
-	}
 	spec, err := runtimeCanonicalPolicy(profile, graph, policy, nil)
 	if err != nil {
 		return model.AdaptiveRoutingPolicySummary{}, fmt.Errorf(
@@ -71,10 +76,11 @@ func adaptiveRoutingPolicySummary(
 }
 
 func adaptiveRoutingMigrationPreview(
-	config *model.RuntimeConfig,
+	profile *model.Profile,
+	bundle *model.RoutingPolicyBundle,
+	graph routing.PathGraph,
 	current model.AdaptiveRoutingPolicySummary,
 ) (*model.AdaptiveRoutingMigrationPreview, error) {
-	bundle := config.RoutingPolicy
 	if bundle == nil || bundle.Mode != model.RoutingPolicyModeBuiltIn || bundle.BuiltIn == nil {
 		return &model.AdaptiveRoutingMigrationPreview{
 			State:                        model.AdaptiveRoutingMigrationNotRequired,
@@ -106,8 +112,8 @@ func adaptiveRoutingMigrationPreview(
 		}, nil
 	}
 	resolution, available, err := policycatalog.ResolveMigrationTarget(
-		config.Profile,
-		*config.RoutingPolicy,
+		profile,
+		*bundle,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("adaptive routing presentation: resolve migration target: %w", err)
@@ -117,7 +123,8 @@ func adaptiveRoutingMigrationPreview(
 		return nil, fmt.Errorf("adaptive routing presentation: built-in migration target is unavailable")
 	}
 	target, err := adaptiveRoutingPolicySummary(
-		config.Profile,
+		profile,
+		graph,
 		resolution.Bundle.RuntimePolicy,
 	)
 	if err != nil {

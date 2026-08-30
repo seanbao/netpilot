@@ -490,24 +490,14 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
                 null,
             ),
         )
-        val runtimeLost = map(
-            start,
-            AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
-                externalWitnessID = "native-proof:runtime-lost",
-                detail = "native process disappeared",
-                expectedOwnerBefore = null,
-                desiredOwner = owner,
-            ),
+        val runtimeLost = AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
+            externalWitnessID = "native-proof:runtime-lost",
+            detail = "native process disappeared",
+            expectedOwnerBefore = null,
+            desiredOwner = owner,
         )
-        val recoverableRuntimeLost = map(
-            restoreStart,
-            AndroidPlatformNativeRuntimeProofObservation.RuntimeLost(
-                externalWitnessID = "native-proof:restore-runtime-lost",
-                detail = "background restore process disappeared",
-                expectedOwnerBefore = null,
-                desiredOwner = owner,
-            ),
-        )
+        val startFence = supersededProcessFence(start, runtimeLost.externalWitnessID)
+        val restoreFence = supersededProcessFence(restoreStart, runtimeLost.externalWitnessID)
         val unknown = map(
             start,
             AndroidPlatformNativeRuntimeProofObservation.Unknown(
@@ -522,14 +512,29 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         assertEquals(null, appliedCleanup.desiredArtifact)
         assertTrue(failed is AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal)
         assertTrue(notObserved is AndroidPlatformOutboxAuthoritativeObservation.NotApplied)
-        val failedStart = runtimeLost as AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal
         assertEquals(
-            AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied,
-            failedStart.nativeOwnerObservation,
+            AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost(
+                externalWitnessID = runtimeLost.externalWitnessID,
+                detail = runtimeLost.detail,
+            ),
+            map(start, runtimeLost),
         )
-        assertEquals("native process disappeared", failedStart.detail)
-        assertTrue(
-            recoverableRuntimeLost is AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost,
+        assertEquals(
+            AndroidPlatformOutboxAuthoritativeObservation.FailedTerminal(
+                externalWitnessID = runtimeLost.externalWitnessID,
+                detail = runtimeLost.detail,
+                nativeOwnerObservation = AndroidHostCommandNativeOwnerObservation.DesiredOwnerNotApplied,
+                nativeRuntimeFence = startFence,
+            ),
+            map(start, runtimeLost.copy(commitFence = startFence)),
+        )
+        assertEquals(
+            AndroidPlatformOutboxAuthoritativeObservation.RuntimeLost(
+                externalWitnessID = runtimeLost.externalWitnessID,
+                detail = runtimeLost.detail,
+                nativeRuntimeFence = restoreFence,
+            ),
+            map(restoreStart, runtimeLost.copy(commitFence = restoreFence)),
         )
         assertTrue(unknown is AndroidPlatformOutboxAuthoritativeObservation.StillUnknown)
     }
@@ -561,6 +566,42 @@ class AndroidPlatformNativeRuntimeProductionWiringTest {
         assertEquals(
             "native receipt settlement raced another durable state transition; retrying observation",
             unknown.detail,
+        )
+    }
+
+    private fun supersededProcessFence(
+        request: AndroidPlatformOutboxObservationRequest,
+        witness: String,
+    ): AndroidPlatformNativeRuntimeCommitFence {
+        val effect = request.effect
+        val claim = AndroidHostCommandEffectClaim(
+            effectID = effect.effectID,
+            ordinal = effect.ordinal,
+            commandRef = effect.commandRef,
+            kind = effect.kind,
+            attempt = effect.attempt,
+            leaseOwner = requireNotNull(effect.leaseOwner),
+            leaseUntilUnixMs = requireNotNull(effect.leaseUntilUnixMs),
+            targetSession = effect.targetSession,
+            desiredSession = effect.desiredSession,
+            desiredArtifact = effect.desiredArtifact,
+            appliedArtifact = effect.appliedArtifact,
+            cleanupTarget = effect.cleanupTarget,
+        )
+        return AndroidPlatformNativeRuntimeCommitFence(
+            receiptKey = AndroidPlatformNativeRuntimeReceiptKey.forClaim(
+                claim,
+                AndroidPlatformNativeRuntimeProcessEpoch.fromLeaseOwner(claim.leaseOwner),
+                serviceGeneration = 7,
+            ),
+            receiptPhase = AndroidPlatformNativeRuntimeReceiptPhase.RuntimeLost,
+            receiptRecordedUnixMs = request.nowUnixMs,
+            processEpoch = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"a".repeat(64)}"),
+            serviceGeneration = null,
+            runtimeLifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.Detached,
+            resourceRevision = 4,
+            runtimeUpdatedUnixMs = request.nowUnixMs,
+            externalWitnessID = witness,
         )
     }
 

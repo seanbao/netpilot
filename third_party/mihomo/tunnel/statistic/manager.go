@@ -2,6 +2,7 @@ package statistic
 
 import (
 	"os"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -12,23 +13,20 @@ import (
 var DefaultManager *Manager
 
 func init() {
-	DefaultManager = &Manager{
-		uploadTemp:    atomic.NewInt64(0),
-		downloadTemp:  atomic.NewInt64(0),
-		uploadBlip:    atomic.NewInt64(0),
-		downloadBlip:  atomic.NewInt64(0),
-		uploadTotal:   atomic.NewInt64(0),
-		downloadTotal: atomic.NewInt64(0),
-		pid:           int32(os.Getpid()),
-	}
-
-	go DefaultManager.handle()
+	DefaultManager = &Manager{pid: int32(os.Getpid())}
+	DefaultManager.wakeChannel()
+	go DefaultManager.handle(nil, newManagerTicker)
 }
 
 type Manager struct {
 	connections    xsync.Map[string, Tracker]
-	recentlyClosed xsync.Map[string, recentlyClosedTracker]
+	recentlyClosed xsync.Map[string, *recentlyClosedTracker]
+	closedMu       sync.Mutex // Guards writes to recentlyClosed and closedByTime.
+	closedByTime   recentlyClosedHeap
 	nodeTraffic    nodeTrafficBook
+	monitor        connectionMonitor
+	wakeOnce       sync.Once
+	wakeCh         chan struct{}
 	uploadTemp     atomic.Int64
 	downloadTemp   atomic.Int64
 	uploadBlip     atomic.Int64
@@ -36,22 +34,20 @@ type Manager struct {
 	uploadTotal    atomic.Int64
 	downloadTotal  atomic.Int64
 	pid            int32
-	memory         uint64
-}
-
-type recentlyClosedTracker struct {
-	info     *TrackerInfo
-	closedAt time.Time
+	memory         atomic.Uint64
 }
 
 func (m *Manager) Join(c Tracker) {
-	m.recentlyClosed.Delete(c.ID())
-	m.connections.Store(c.ID(), c)
+	id := c.ID()
+	m.deleteRecentlyClosed(id)
+	m.connections.Store(id, c)
+	m.wake()
 }
 
 func (m *Manager) Leave(c Tracker) {
-	m.rememberClosed(c.ID(), c.Info(), time.Now())
-	m.connections.Delete(c.ID())
+	id := c.ID()
+	m.rememberClosed(id, c.Info(), time.Now())
+	m.connections.Delete(id)
 }
 
 // RememberClosedInfo publishes a bounded terminal dial record that never reached a live Tracker.
@@ -60,7 +56,9 @@ func (m *Manager) RememberClosedInfo(info *TrackerInfo, closedAt time.Time) {
 	if info == nil {
 		return
 	}
-	m.rememberClosed(info.UUID.String(), info, closedAt)
+	// Bare terminal records do not pass through a tracker constructor. The
+	// monitor also fences their original dial start against this epoch.
+	m.rememberClosedInEpoch(info.UUID.String(), info, closedAt, m.monitor.epoch.Load())
 }
 
 func (m *Manager) Get(id string) (c Tracker) {
@@ -77,13 +75,20 @@ func (m *Manager) Range(f func(c Tracker) bool) {
 }
 
 func (m *Manager) PushUploaded(size int64) {
-	m.uploadTemp.Add(size)
+	pending := m.uploadTemp.Add(size)
 	m.uploadTotal.Add(size)
+	// The first bytes in a sampling interval can wake an idle manager.
+	if size != 0 && pending == size {
+		m.wake()
+	}
 }
 
 func (m *Manager) PushDownloaded(size int64) {
-	m.downloadTemp.Add(size)
+	pending := m.downloadTemp.Add(size)
 	m.downloadTotal.Add(size)
+	if size != 0 && pending == size {
+		m.wake()
+	}
 }
 
 func (m *Manager) Now() (up int64, down int64) {
@@ -96,7 +101,7 @@ func (m *Manager) Total() (up, down int64) {
 
 func (m *Manager) Memory() uint64 {
 	m.updateMemory()
-	return m.memory
+	return m.memory.Load()
 }
 
 func (m *Manager) Snapshot() *Snapshot {
@@ -109,7 +114,7 @@ func (m *Manager) Snapshot() *Snapshot {
 		UploadTotal:   m.uploadTotal.Load(),
 		DownloadTotal: m.downloadTotal.Load(),
 		Connections:   connections,
-		Memory:        m.memory,
+		Memory:        m.memory.Load(),
 	}
 }
 
@@ -120,7 +125,7 @@ func (m *Manager) SnapshotWithRecentlyClosed(retention time.Duration) *Snapshot 
 }
 
 func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.Time) *Snapshot {
-	if retention <= 0 {
+	if retention <= 0 || m.recentlyClosedLen() == 0 {
 		snapshot := m.Snapshot()
 		snapshot.NodeTraffic = m.nodeTrafficSnapshot()
 		return snapshot
@@ -133,9 +138,8 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 		return true
 	})
 	cutoff := now.Add(-retention)
-	m.recentlyClosed.Range(func(id string, closed recentlyClosedTracker) bool {
+	m.recentlyClosed.Range(func(id string, closed *recentlyClosedTracker) bool {
 		if closed.info == nil || closed.closedAt.Before(cutoff) {
-			m.recentlyClosed.Delete(id)
 			return true
 		}
 		if _, active := activeIDs[id]; !active {
@@ -147,7 +151,7 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 		UploadTotal:   m.uploadTotal.Load(),
 		DownloadTotal: m.downloadTotal.Load(),
 		Connections:   connections,
-		Memory:        m.memory,
+		Memory:        m.memory.Load(),
 		NodeTraffic:   m.nodeTrafficSnapshot(),
 	}
 }
@@ -155,31 +159,29 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 // ResetRecentlyClosed prevents one embedded runtime session from leaking closed observations into
 // its successor after Shutdown.
 func (m *Manager) ResetRecentlyClosed() {
-	m.recentlyClosed.Range(func(id string, _ recentlyClosedTracker) bool {
-		m.recentlyClosed.Delete(id)
-		return true
-	})
+	m.monitor.mu.Lock()
+	defer m.monitor.mu.Unlock()
+	m.monitor.cursor = ""
+	m.clearRecentlyClosed()
 }
 
 func (m *Manager) rememberClosed(id string, info *TrackerInfo, closedAt time.Time) {
-	if id == "" || info == nil || closedAt.IsZero() {
+	if info != nil {
+		m.rememberClosedInEpoch(id, info, closedAt, info.monitorEpoch)
+	}
+}
+
+func (m *Manager) rememberClosedInEpoch(id string, info *TrackerInfo, closedAt time.Time, epoch uint64) {
+	if id == "" || closedAt.IsZero() {
 		return
 	}
 	// Freeze the terminal counters and metadata. Besides making the closure timestamp explicit to
 	// embedded snapshot consumers, this prevents a late writer from changing already-published
 	// terminal evidence after Leave won the tracker lifecycle.
 	terminal := info.snapshot(&closedAt)
-	m.recentlyClosed.Store(id, recentlyClosedTracker{info: terminal, closedAt: *terminal.ClosedAt})
-}
-
-func (m *Manager) pruneRecentlyClosed(now time.Time) {
-	cutoff := now.Add(-recentlyClosedMaximumRetention)
-	m.recentlyClosed.Range(func(id string, closed recentlyClosedTracker) bool {
-		if closed.info == nil || closed.closedAt.Before(cutoff) {
-			m.recentlyClosed.Delete(id)
-		}
-		return true
-	})
+	terminal.monitorEpoch = epoch
+	m.storeRecentlyClosed(id, terminal)
+	m.wake()
 }
 
 func (m *Manager) updateMemory() {
@@ -187,7 +189,7 @@ func (m *Manager) updateMemory() {
 	if err != nil {
 		return
 	}
-	m.memory = stat.RSS
+	m.memory.Store(stat.RSS)
 }
 
 func (m *Manager) ResetStatistic() {
@@ -199,17 +201,62 @@ func (m *Manager) ResetStatistic() {
 	m.downloadTotal.Store(0)
 }
 
-func (m *Manager) handle() {
-	ticker := time.NewTicker(time.Second)
+func (m *Manager) wakeChannel() chan struct{} {
+	m.wakeOnce.Do(func() {
+		m.wakeCh = make(chan struct{}, 1)
+	})
+	return m.wakeCh
+}
 
-	for range ticker.C {
-		m.uploadBlip.Store(m.uploadTemp.Swap(0))
-		m.downloadBlip.Store(m.downloadTemp.Swap(0))
-		m.pruneRecentlyClosed(time.Now())
+func (m *Manager) wake() {
+	select {
+	case m.wakeChannel() <- struct{}{}:
+	default:
 	}
 }
 
-const recentlyClosedMaximumRetention = 10 * time.Second
+func (m *Manager) hasWork() bool {
+	return m.uploadTemp.Load() != 0 || m.downloadTemp.Load() != 0 ||
+		m.uploadBlip.Load() != 0 || m.downloadBlip.Load() != 0 ||
+		m.connections.Size() != 0 || m.recentlyClosedLen() != 0
+}
+
+func newManagerTicker() (<-chan time.Time, func()) {
+	ticker := time.NewTicker(time.Second)
+	return ticker.C, ticker.Stop
+}
+
+func (m *Manager) handle(stop <-chan struct{}, startTicker func() (<-chan time.Time, func())) {
+	wakeCh := m.wakeChannel()
+	for {
+		// Writers publish work before signalling. A buffered signal covers
+		// activity that starts between this check and the blocking receive.
+		for !m.hasWork() {
+			select {
+			case <-stop:
+				return
+			case <-wakeCh:
+			}
+		}
+
+		ticks, stopTicker := startTicker()
+		for {
+			select {
+			case <-stop:
+				stopTicker()
+				return
+			case <-ticks:
+				m.uploadBlip.Store(m.uploadTemp.Swap(0))
+				m.downloadBlip.Store(m.downloadTemp.Swap(0))
+				m.pruneRecentlyClosed(time.Now())
+			}
+			if !m.hasWork() {
+				stopTicker()
+				break
+			}
+		}
+	}
+}
 
 type Snapshot struct {
 	DownloadTotal int64                  `json:"downloadTotal"`

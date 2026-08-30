@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type routeAttemptBufferEntry struct {
 	witness     *tunnel.RouteAttemptObservationWitness
 	owner       *routeAuthorityOwner
 	dns         *dnsCaptureState
+	jsonBound   int
 }
 
 type routeAttemptLoss struct {
@@ -72,12 +74,15 @@ type routeAttemptAckResult struct {
 
 type routeAttemptObservationBuffer struct {
 	mu                                sync.Mutex
+	witnessMu                         sync.Mutex
 	epoch                             string
 	ring                              []routeAttemptBufferEntry
 	head, size                        int
 	nextSequence, acknowledgedThrough uint64
 	pending                           *routeAttemptBatch
+	pendingWitnessEntries             []routeAttemptBufferEntry
 	lastAck                           *routeAttemptAcknowledgement
+	retained                          atomic.Int32
 	offered                           atomic.Uint64
 	droppedCapacity                   atomic.Uint64
 	droppedContended                  atomic.Uint64
@@ -129,10 +134,12 @@ func (b *routeAttemptObservationBuffer) offerWitness(w *tunnel.RouteAttemptObser
 
 func (b *routeAttemptObservationBuffer) offerEntry(observation tunnel.RouteAttemptObservation, w *tunnel.RouteAttemptObservationWitness, owner *routeAuthorityOwner, dns *dnsCaptureState) {
 	b.offered.Add(1)
-	if !boundedRouteAttemptObservation(observation) {
+	bound := routeAttemptEntryJSONBound(observation)
+	if bound == 0 {
 		b.droppedInvalid.Add(1)
 		return
 	}
+	observation.AdapterChain = append([]string(nil), observation.AdapterChain...)
 	if !b.mu.TryLock() {
 		b.droppedContended.Add(1)
 		return
@@ -147,9 +154,9 @@ func (b *routeAttemptObservationBuffer) offerEntry(observation tunnel.RouteAttem
 		return
 	}
 	b.nextSequence++
-	observation.AdapterChain = append([]string(nil), observation.AdapterChain...)
-	b.ring[(b.head+b.size)%len(b.ring)] = routeAttemptBufferEntry{Sequence: b.nextSequence, Observation: observation, witness: w, owner: owner, dns: dns}
+	b.ring[(b.head+b.size)%len(b.ring)] = routeAttemptBufferEntry{Sequence: b.nextSequence, Observation: observation, witness: w, owner: owner, dns: dns, jsonBound: bound}
 	b.size++
+	b.retained.Store(int32(b.size))
 }
 
 // Batch custody resolves only the existing exact pending ring entries. There
@@ -222,6 +229,12 @@ func (w *RouteAttemptObservationBatchWitness) Rows() []*tunnel.RouteAttemptObser
 	}
 	return rows
 }
+func (w *RouteAttemptObservationBatchWitness) rowAt(index int) *tunnel.RouteAttemptObservationWitness {
+	if w == nil || w.self != w || index < 0 || index >= len(w.facts.Entries) {
+		return nil
+	}
+	return w.facts.Entries[index].witness
+}
 func (w *RouteAttemptObservationBatchWitness) Authentic() bool {
 	if w == nil || w.self != w || w.buffer == nil || w.pending == nil || len(w.facts.Entries) == 0 {
 		return false
@@ -288,22 +301,37 @@ func (w *RouteAttemptObservationBatchWitness) rowSourceFacts(index int) (RouteAt
 		NetworkGeneration: s.NetworkGeneration, DNSEpoch: s.DNSEpoch, Match: row.witness.SourceFacts()}, true
 }
 func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObservationBatchWitness, error) {
-	facts, err := b.read(limit)
-	if err != nil {
-		return nil, err
+	if limit < 1 || limit > routeAttemptBatchLimit {
+		return nil, errors.New("route attempt batch limit must be 1..128")
 	}
+	// Serialize custody enrichment independently of producers and ACK.
+	b.witnessMu.Lock()
+	defer b.witnessMu.Unlock()
+	b.mu.Lock()
+	facts := b.freezeBatchLocked(limit)
+	pending := b.pending
+	if b.pendingWitnessEntries != nil {
+		facts.Entries = b.pendingWitnessEntries
+	}
+	b.mu.Unlock()
 	if len(facts.Entries) == 0 {
 		return nil, nil
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.pending == nil || b.pending.BatchToken != facts.BatchToken || b.pending.LastSequence != facts.LastSequence {
-		return nil, errors.New("ordinary observation pending batch changed")
-	}
-	if err := b.retainPendingOriginalSourcesLocked(); err != nil {
+	entries, err := resolvePendingOriginalSources(facts.Entries)
+	if err != nil {
 		return nil, err
 	}
-	w := &RouteAttemptObservationBatchWitness{buffer: b, pending: b.pending, facts: cloneRouteAttemptBatch(*b.pending)}
+	b.mu.Lock()
+	if b.pending != pending {
+		b.mu.Unlock()
+		return nil, errors.New("ordinary observation pending batch changed")
+	}
+	if entries != nil {
+		b.pendingWitnessEntries = entries
+		facts.Entries = entries
+	}
+	b.mu.Unlock()
+	w := &RouteAttemptObservationBatchWitness{buffer: b, pending: pending, facts: facts}
 	w.self = w
 	return w, nil
 }
@@ -312,10 +340,10 @@ func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObs
 // was busy, the consumer can still retain the exact original native match.
 // This fills private custody once in the existing pending batch; it does not
 // change public rows, sequence, token, time or any already captured source.
-func (b *routeAttemptObservationBuffer) retainPendingOriginalSourcesLocked() error {
+func resolvePendingOriginalSources(entries []routeAttemptBufferEntry) ([]routeAttemptBufferEntry, error) {
 	var missing []int
 	now := time.Now().UnixMilli()
-	for i, row := range b.pending.Entries {
+	for i, row := range entries {
 		if row.owner != nil || row.dns != nil || row.witness == nil || !row.witness.Authentic() {
 			continue
 		}
@@ -328,20 +356,24 @@ func (b *routeAttemptObservationBuffer) retainPendingOriginalSourcesLocked() err
 		missing = append(missing, i)
 	}
 	if len(missing) == 0 {
-		return nil
+		return nil, nil
 	}
 	if !operations.TryLock() {
-		return context.DeadlineExceeded
+		return nil, context.DeadlineExceeded
 	}
 	defer operations.Unlock()
+	var enriched []routeAttemptBufferEntry
 	for _, i := range missing {
-		row := &b.pending.Entries[i]
+		row := entries[i]
 		original := nativeObservedTargetMatches[row.witness.SourceFacts().MatchReference]
 		if original != nil && row.witness.MatchesObservedContext(original.native) {
-			row.owner, row.dns = original.owner, original.dns
+			if enriched == nil {
+				enriched = slices.Clone(entries)
+			}
+			enriched[i].owner, enriched[i].dns = original.owner, original.dns
 		}
 	}
-	return nil
+	return enriched, nil
 }
 
 func ReadRouteAttemptObservationWitness(limit int32) (*RouteAttemptObservationBatchWitness, error) {
@@ -351,15 +383,16 @@ func ReadRouteAttemptObservationWitness(limit int32) (*RouteAttemptObservationBa
 	return routeAttemptObservations.readWitness(int(limit))
 }
 
-func boundedRouteAttemptObservation(o tunnel.RouteAttemptObservation) bool {
+// routeAttemptEntryJSONBound validates the observation and returns its conservative wire bound.
+func routeAttemptEntryJSONBound(o tunnel.RouteAttemptObservation) int {
 	if o.SchemaVersion != tunnel.RouteAttemptObservationSchemaVersion || o.AttemptID == "" || len(o.AttemptID) > 64 || len(o.AdapterChain) > 8 {
-		return false
+		return 0
 	}
 	if len(o.OwnerEpoch) > 64 || len(o.HostSource) > 64 || len(o.HostConfidence) > 64 || len(o.OriginalIP) > 64 {
-		return false
+		return 0
 	}
 	if o.Stage != "started" && o.Stage != "completed" && o.Stage != "settled" && o.Stage != "cancel_requested" {
-		return false
+		return 0
 	}
 	values := []string{o.OwnerEpoch, o.Host, o.HostSource, o.HostConfidence, o.OriginalIP, o.DestinationIP, o.Transport, o.InboundType, o.ResolutionKind, o.ResolutionMode, o.RuleFingerprint, o.OriginalAdapter, o.PlanIdentity, o.TargetScopeIdentity, o.CandidateAdapter, o.ActualAdapter, o.DialOutcome, o.FailureKind, o.ContextState, o.Disposition, o.CancellationReason, o.CloseFailureKind}
 	values = append(values, o.AdapterChain...)
@@ -368,11 +401,16 @@ func boundedRouteAttemptObservation(o tunnel.RouteAttemptObservation) bool {
 	total := 0
 	for _, value := range values {
 		if len(value) > 512 {
-			return false
+			return 0
 		}
 		total += len(value)
 	}
-	return total <= 8*1024
+	if total > 8*1024 {
+		return 0
+	}
+	// Every input byte expands to at most six JSON bytes. Fixed keys and
+	// numbers are covered by the base bound.
+	return 4096 + 6*(total+len(o.AttemptID)+len(o.Stage))
 }
 
 func (b *routeAttemptObservationBuffer) statusLocked() routeAttemptBufferStatus {
@@ -395,49 +433,43 @@ func (b *routeAttemptObservationBuffer) read(limit int) (routeAttemptBatch, erro
 		return routeAttemptBatch{}, errors.New("route attempt batch limit must be 1..128")
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	batch := b.freezeBatchLocked(limit)
+	if b.pendingWitnessEntries != nil {
+		// Preserve the private custody returned by in-process readers without
+		// mutating the frozen batch or any older witness.
+		batch.Entries = b.pendingWitnessEntries
+	}
+	b.mu.Unlock()
+	return cloneRouteAttemptBatch(batch), nil
+}
+
+func (b *routeAttemptObservationBuffer) freezeBatchLocked(limit int) routeAttemptBatch {
 	if b.pending != nil {
-		return cloneRouteAttemptBatch(*b.pending), nil
+		return *b.pending
 	}
 	batch := routeAttemptBatch{BufferEpoch: b.epoch, Entries: []routeAttemptBufferEntry{}, Status: b.statusLocked()}
 	if b.size == 0 {
-		return batch, nil
+		return batch
 	}
-	count := b.size
-	if count > limit {
-		count = limit
-	}
+	count := min(b.size, limit)
 	encodedBound := 4096 // envelope, cursor, counters and token
 	for index := 0; index < count; index++ {
 		entry := b.ring[(b.head+index)%len(b.ring)]
-		// Every input byte expands to at most six JSON bytes. A conservative
-		// upper bound avoids JSON work in the producer and caps the native reply.
-		bound := routeAttemptEntryJSONBound(entry.Observation)
-		if encodedBound+bound > routeAttemptBatchByteLimit {
+		if encodedBound+entry.jsonBound > routeAttemptBatchByteLimit {
 			break
 		}
-		encodedBound += bound
+		encodedBound += entry.jsonBound
+		if index == 0 {
+			batch.Entries = make([]routeAttemptBufferEntry, 0, min(count, routeAttemptBatchByteLimit/4096))
+		}
 		batch.Entries = append(batch.Entries, entry)
 	}
 	batch.FirstSequence = batch.Entries[0].Sequence
 	batch.LastSequence = batch.Entries[len(batch.Entries)-1].Sequence
 	batch.BatchToken = b.epoch + ":" + strconv.FormatUint(batch.FirstSequence, 10) + ":" + strconv.FormatUint(batch.LastSequence, 10)
 	batch.Status.PendingBatch = true
-	stable := cloneRouteAttemptBatch(batch)
-	b.pending = &stable
-	return cloneRouteAttemptBatch(batch), nil
-}
-
-func routeAttemptEntryJSONBound(o tunnel.RouteAttemptObservation) int {
-	values := []string{o.OwnerEpoch, o.AttemptID, o.Stage, o.Host, o.HostSource, o.HostConfidence, o.OriginalIP, o.DestinationIP, o.Transport, o.InboundType, o.ResolutionKind, o.ResolutionMode, o.RuleFingerprint, o.OriginalAdapter, o.PlanIdentity, o.TargetScopeIdentity, o.CandidateAdapter, o.ActualAdapter, o.DialOutcome, o.FailureKind, o.ContextState, o.Disposition, o.CancellationReason, o.CloseFailureKind}
-	values = append(values, o.AdapterChain...)
-	values = append(values, o.CatalogIdentitySHA256, o.TemplateIdentitySHA256, o.RuleSpace, o.RuleRevision, o.ProxyRevision,
-		o.RouteSelectionKind, o.PersistentRecordID, o.PersistentExecutionIdentitySHA256, o.TemporaryRecordID, o.TemporaryExecutionIdentitySHA256)
-	bound := 4096 // all fixed keys, number fields, booleans and array punctuation
-	for _, value := range values {
-		bound += 6 * len(value)
-	}
-	return bound
+	b.pending = &batch
+	return batch
 }
 
 func (b *routeAttemptObservationBuffer) ack(ack routeAttemptAcknowledgement) (routeAttemptAckResult, error) {
@@ -461,11 +493,18 @@ func (b *routeAttemptObservationBuffer) ack(ack routeAttemptAcknowledgement) (ro
 	}
 	b.head = (b.head + count) % len(b.ring)
 	b.size -= count
+	b.retained.Store(int32(b.size))
 	b.acknowledgedThrough = ack.LastSequence
 	b.pending = nil
+	b.pendingWitnessEntries = nil
 	copyAck := ack
 	b.lastAck = &copyAck
 	return routeAttemptAckResult{BufferEpoch: b.epoch, AcknowledgedThrough: ack.LastSequence}, nil
+}
+
+// HasPendingRouteAttemptObservations also sees failed dials with no live tracker.
+func HasPendingRouteAttemptObservations() bool {
+	return routeAttemptObservations != nil && routeAttemptObservations.retained.Load() != 0
 }
 
 // ReadRouteAttemptObservationsJSON peeks one immutable batch. A failed Host/Core

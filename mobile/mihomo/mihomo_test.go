@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/sys/unix"
 )
 
@@ -650,6 +652,111 @@ func TestTrafficJSONHasStableCounters(t *testing.T) {
 		if _, ok := counters[key]; !ok {
 			t.Fatalf("TrafficJSON omitted %q: %s", key, payload)
 		}
+	}
+}
+
+func TestConnectionsMonitorJSONPreservesConnectionEvidenceWithoutMemory(t *testing.T) {
+	state.mu.Lock()
+	initialized := state.initialized
+	state.initialized = false
+	state.mu.Unlock()
+	t.Cleanup(func() {
+		state.mu.Lock()
+		state.initialized = initialized
+		state.mu.Unlock()
+	})
+	if payload, err := ConnectionsMonitorJSON(); err == nil || payload != "" {
+		t.Fatalf("monitor snapshot read before initialization: %q, %v", payload, err)
+	}
+	state.mu.Lock()
+	state.initialized = true
+	state.mu.Unlock()
+
+	read := func(snapshot func() (string, error)) map[string]json.RawMessage {
+		t.Helper()
+		wire, err := snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(wire), &result); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"downloadTotal", "uploadTotal", "connections", "nodeTraffic"} {
+			if _, ok := result[key]; !ok {
+				t.Fatalf("missing %s in connection snapshot", key)
+			}
+		}
+		return result
+	}
+	full, monitor := read(ConnectionsJSON), read(ConnectionsMonitorJSON)
+	if _, ok := full["memory"]; !ok {
+		t.Fatal("public connection snapshot lost memory")
+	}
+	if _, ok := monitor["memory"]; ok {
+		t.Fatal("monitor snapshot includes memory")
+	}
+}
+
+func TestConnectionsMonitorDeltaJSONCatchupAndShortTerminal(t *testing.T) {
+	state.mu.Lock()
+	initialized := state.initialized
+	state.initialized = false
+	state.mu.Unlock()
+	manager := statistic.DefaultManager
+	t.Cleanup(func() {
+		manager.ResetRecentlyClosed()
+		manager.ResetNodeTraffic()
+		state.mu.Lock()
+		state.initialized = initialized
+		state.mu.Unlock()
+	})
+	if wire, err := ConnectionsMonitorDeltaJSON(""); err == nil || wire != "" {
+		t.Fatalf("uninitialized monitor returned %q, %v", wire, err)
+	}
+	state.mu.Lock()
+	state.initialized = true
+	state.mu.Unlock()
+	manager.ResetRecentlyClosed()
+	manager.ResetNodeTraffic()
+	type frame struct {
+		Epoch, Cursor string
+		Full          bool
+		NodeTraffic   map[string]statistic.NodeTraffic
+		Connections   []struct {
+			ID, State string
+			ClosedAt  time.Time
+		}
+	}
+	read := func(cursor string) frame {
+		t.Helper()
+		wire, err := ConnectionsMonitorDeltaJSON(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result frame
+		if err := json.Unmarshal([]byte(wire), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := read("")
+	now := time.Now()
+	info := &statistic.TrackerInfo{UUID: utils.NewUUIDV4(), Start: now}
+	manager.RememberClosedInfo(info, now)
+	terminal := read(first.Cursor)
+	if !first.Full || first.NodeTraffic == nil || terminal.Full || terminal.NodeTraffic != nil ||
+		len(terminal.Connections) != 1 || terminal.Connections[0].ID != info.UUID.String() ||
+		terminal.Connections[0].State != "closed" || !terminal.Connections[0].ClosedAt.Equal(now) {
+		t.Fatalf("unexpected monitor frames: %#v, %#v", first, terminal)
+	}
+	if idle, err := ConnectionsMonitorDeltaJSON(terminal.Cursor); err != nil || idle != "" {
+		t.Fatalf("steady-state payload = %q, %v", idle, err)
+	}
+	manager.ResetNodeTraffic()
+	catchup := read(terminal.Cursor)
+	if !catchup.Full || catchup.Epoch == terminal.Epoch || catchup.NodeTraffic == nil || len(catchup.Connections) != 0 {
+		t.Fatalf("successor catchup = %#v", catchup)
 	}
 }
 

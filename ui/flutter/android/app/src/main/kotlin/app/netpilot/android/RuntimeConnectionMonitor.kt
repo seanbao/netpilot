@@ -139,6 +139,7 @@ internal class RuntimeConnectionMonitor(
     private val targetWakeLock = Any()
     private var targetWake: AndroidBoundedDeadlineHandle? = null
     private var targetWakeGeneration = 0L
+    private var targetWakeTicks = 0
     private val routeSnapshotLock = Any()
     private var pendingRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
     private var installedRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
@@ -714,8 +715,7 @@ internal class RuntimeConnectionMonitor(
             return
         }
         // The independent target-evidence wake covers native target/DNS facts when there are no
-        // active Mihomo connections (including failed dials). Do not duplicate that one-second
-        // drain from the connection poller's empty tick. A real connection event still requests
+        // active Mihomo connections (including failed dials). A real connection event requests
         // an immediate drain so learning is not delayed until the next wake.
         scheduleTargetEvidenceDrain()
         eventCount.addAndGet(snapshots.size.toLong())
@@ -1187,11 +1187,12 @@ internal class RuntimeConnectionMonitor(
             if (targetWake != null || !active) return
             val generation = ++targetWakeGeneration
             targetWake = routePlanDeadlines.schedule(TARGET_EVIDENCE_WAKE_INTERVAL_MS) {
-                synchronized(targetWakeLock) {
+                val safetySweep = synchronized(targetWakeLock) {
                     if (generation != targetWakeGeneration) return@schedule
                     targetWake = null
+                    (++targetWakeTicks >= TARGET_EVIDENCE_SWEEP_TICKS).also { if (it) targetWakeTicks = 0 }
                 }
-                scheduleTargetEvidenceDrain()
+                scheduleTargetEvidenceDrain(force = safetySweep)
                 armTargetEvidenceWake()
             }
             if (targetWake == null) recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "target evidence wake unavailable")
@@ -1206,10 +1207,16 @@ internal class RuntimeConnectionMonitor(
         handle?.cancelAndAwait(telemetryStopTimeoutMs)
     }
 
-    private fun scheduleTargetEvidenceDrain() {
-        scheduleDNSEvidenceDrain()
+    private fun scheduleTargetEvidenceDrain(force: Boolean = true) {
+        if (artifactOwner == null || currentTelemetryLease() == null) return
+        val dnsPump = dnsEvidencePump
+        if (dnsPump != null && (force || dnsPump.status().pendingItems > 0 ||
+                runCatching(nativeDNSObservations::hasPending).getOrDefault(true))) {
+            scheduleDNSEvidenceDrain()
+        }
         val pump = targetEvidencePump ?: return
-        if (artifactOwner == null) return
+        if (!force && pump.status().pendingItems == 0 && targetLearningReceipt.get() == null &&
+            !runCatching(nativeRouteAttempts::hasPending).getOrDefault(true)) return
         val lease = currentTelemetryLease() ?: return
         telemetryOwner.admit(
             lease = lease,
@@ -2204,10 +2211,10 @@ internal class RuntimeConnectionMonitor(
         const val EVENT_DRAIN_COALESCE_KEY = "connection-events"
         const val ROUTE_SNAPSHOT_INSTALL_COALESCE_KEY = "route-plan-snapshot-install"
         const val MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS = 3
-        // Real connection events still drain immediately. This bounded fallback covers failed
-        // dials that never enter Mihomo's connection list without spending a JNI/Core wake every
-        // second while an otherwise idle VPN remains connected.
+        // Cheap native hints detect failed dials with no live tracker. The safety sweep also
+        // refreshes capture and loss counters when no observation reached either ring.
         const val TARGET_EVIDENCE_WAKE_INTERVAL_MS = 2_000L
+        const val TARGET_EVIDENCE_SWEEP_TICKS = 5
     }
 }
 

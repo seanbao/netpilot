@@ -20,7 +20,7 @@ func runtimeTargetConfigLocked(store *stateStore, profileID string, now int64) (
 	if err != nil {
 		return nil, err
 	}
-	return projectRuntimeConfigSnapshot(frozen, request), nil
+	return projectRuntimeConfigSnapshot(frozen), nil
 }
 
 func runtimeTargetScopeFromPlan(config *model.RuntimeConfig, plan routing.RoutePlanSnapshot) routing.TargetEvidenceScope {

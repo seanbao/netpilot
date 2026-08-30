@@ -45,6 +45,20 @@ class AndroidRuntimeDNSEvidencePumpTest {
         assertArrayEquals(f.wires[5], f.wires[6])
         assertEquals(78L, f.pump.status().acknowledgedItems)
     }
+    @Test fun `packs the maximum schema permitted rows and freezes one buffer identity`() {
+        val f = Fixture((1..128).map { event(it) })
+        repeat(3) {
+            assertFalse(f.drain())
+            assertEquals(0, f.native.acks)
+        }
+        assertTrue(f.drain())
+        val chunks = f.requests.map { it.execute.reportRuntimeDnsEvidence }
+        assertEquals(List(16) { 8 }, chunks.map { it.entriesCount })
+        assertEquals(1, chunks.map { it.bufferSnapshot }.distinct().size)
+        assertEquals((1L..128L).toList(), chunks.flatMap { it.entriesList }.map { it.sequence })
+        assertTrue(f.requests.all { it.serializedSize < AndroidControlV1Dispatcher.MAX_REQUEST_BYTES })
+        assertEquals(1, f.native.acks)
+    }
     @Test fun `only an explicit Core deadline permits envelope renewal`() {
         val f = Fixture(listOf(event(1)))
         f.deadline = true

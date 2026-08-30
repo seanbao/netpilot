@@ -267,7 +267,7 @@ func seedExpiryStateForTest(t *testing.T, store *stateStore, profileID string, n
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := projectRuntimeConfigSnapshot(snapshot, request)
+	config := projectRuntimeConfigSnapshot(snapshot)
 	// Derive the historical tuple through the real Core OP123 composition and
 	// an explicit test underlay observation. It is not native match-time custody
 	// attestation, but does not invent tags or turn unknown closes into evidence.

@@ -4,12 +4,14 @@ import app.netpilot.contract.v1.RuntimeDNSEvent
 import io.nekohasekai.mihomo.Mihomo
 
 internal interface AndroidNativeDNSPort {
+    fun hasPending(): Boolean = true
     fun read(limit: Int): String
     fun acknowledge(encoded: String): String
     fun status(): String
 }
 
 internal object AndroidNativeDNSObservations : AndroidNativeDNSPort {
+    override fun hasPending(): Boolean = Mihomo.hasPendingDNSObservations()
     override fun read(limit: Int): String = Mihomo.readDNSObservationsJSON(limit)
     override fun acknowledge(encoded: String): String = Mihomo.ackDNSObservationsJSON(encoded)
     override fun status(): String = Mihomo.dnsObservationStatusJSON()

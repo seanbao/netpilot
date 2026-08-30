@@ -347,7 +347,7 @@ func (s *Service) reportMetricSamplesWithEvidenceAtHook(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	config := projectRuntimeConfigSnapshot(snapshot, configRequest)
+	config := projectRuntimeConfigSnapshot(snapshot)
 	return &model.ReportMetricSamplesResult{
 		EvidenceBatchID:        req.EvidenceBatchID,
 		Provenance:             cloneRuntimeEvidenceProvenance(provenance),
@@ -420,13 +420,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	}
 	observedNow := time.Now()
 	now := observedNow.Unix()
-	nextObservations := append([]model.RuntimeObservation(nil), store.state.Observations[profileID]...)
-	byID := make(map[string]model.RuntimeObservation, len(nextObservations)+len(req.Observations))
-	for _, observation := range nextObservations {
-		if observation.ID != "" {
-			byID[runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)] = observation
-		}
-	}
+	history := runtimeObservationUpserts{base: store.state.Observations[profileID]}
 	nextLive := cloneLiveRuntimeObservationMap(store.liveRuntimeObservationsLocked(profileID))
 	logLevel := defaultRuntimeLogLevel
 	if policy, ok := store.state.RuntimePolicy[profileID]; ok {
@@ -446,7 +440,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		livePrevious, exists := nextLive[evidenceKey]
 		previous := livePrevious.observation
 		if !exists {
-			previous, exists = byID[evidenceKey]
+			previous, exists = history.lookup(evidenceKey)
 		}
 		normalized, ok := normalizeRuntimeObservation(observation, previous, exists, profileID, now)
 		if !ok {
@@ -469,21 +463,19 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		if processChanged {
 			nextLive[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
 		}
-		stored, wasStored := byID[evidenceKey]
+		stored, wasStored := history.lookup(evidenceKey)
 		durableChanged := false
 		// Every close belongs in the bounded process-local view. Durable history is
 		// governed only by the logging policy, even when an upstream keyed buffer
 		// coalesced away the active event and Core first observes the close.
 		if shouldRetainRuntimeObservationHistory(logLevel, normalized) {
 			if !wasStored || !reflect.DeepEqual(stored, normalized) {
-				nextObservations = upsertRuntimeObservation(nextObservations, normalized)
-				byID[evidenceKey] = normalized
+				history.upsertRuntimeObservation(evidenceKey, normalized)
 				historyChanged = true
 				durableChanged = true
 			}
 		} else if wasStored {
-			nextObservations = removeRuntimeObservation(nextObservations, normalized.Provenance, normalized.ID)
-			delete(byID, evidenceKey)
+			history.remove(evidenceKey)
 			historyChanged = true
 			durableChanged = true
 		}
@@ -494,12 +486,12 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		acceptedCount++
 	}
 	nextLive = compactLiveRuntimeObservations(nextLive, now)
-	if len(nextObservations) > maxObservations {
-		nextObservations = nextObservations[len(nextObservations)-maxObservations:]
-		historyChanged = true
-	}
 	var err error
-	if historyChanged {
+	if historyChanged || len(history.base) > maxObservations {
+		nextObservations := history.ordered()
+		if len(nextObservations) > maxObservations {
+			nextObservations = nextObservations[len(nextObservations)-maxObservations:]
+		}
 		err = store.mutateAndSaveRuntimeLocked(func() {
 			store.state.Observations[profileID] = nextObservations
 		})
@@ -553,7 +545,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		DuplicateCount:  duplicateCount,
 	}
 	if !req.ReceiptOnly {
-		result.RuntimeConfig = projectRuntimeConfigSnapshot(snapshot, configRequest)
+		result.RuntimeConfig = projectRuntimeConfigSnapshot(snapshot)
 	}
 	return result, nil
 }
@@ -613,21 +605,6 @@ func shouldRetainRuntimeObservationHistory(logLevel string, observation model.Ru
 	default:
 		return observation.Suspect || strings.TrimSpace(observation.Reason) != ""
 	}
-}
-
-func removeRuntimeObservation(
-	observations []model.RuntimeObservation,
-	provenance *model.RuntimeEvidenceProvenance,
-	id string,
-) []model.RuntimeObservation {
-	key := runtimeEvidenceIdentityKey(provenance, id)
-	for index := len(observations) - 1; index >= 0; index-- {
-		if runtimeEvidenceIdentityKey(observations[index].Provenance, observations[index].ID) != key {
-			continue
-		}
-		return append(observations[:index], observations[index+1:]...)
-	}
-	return observations
 }
 
 func runtimeConfigRequestForReport(profileID string, maxObservations int, maxMetricSamples int) model.ListRuntimeConfigRequest {
@@ -770,21 +747,90 @@ func runtimeObservationLifecycleRank(state string) int {
 	}
 }
 
-func upsertRuntimeObservation(observations []model.RuntimeObservation, next model.RuntimeObservation) []model.RuntimeObservation {
-	if next.ID == "" {
-		return append(observations, next)
+// Replacements move to the tail with their merged payload. Keep the original
+// slice immutable for rollback and compact superseded positions once per batch.
+type runtimeObservationUpserts struct {
+	base, appended []model.RuntimeObservation
+	byID           map[string]int
+	removed        map[int]bool
+	reported       map[string]model.RuntimeObservation
+}
+
+func (h *runtimeObservationUpserts) index() {
+	if h.byID != nil {
+		return
 	}
-	key := runtimeEvidenceIdentityKey(next.Provenance, next.ID)
-	for index := len(observations) - 1; index >= 0; index-- {
-		if runtimeEvidenceIdentityKey(observations[index].Provenance, observations[index].ID) != key {
-			continue
+	h.byID = make(map[string]int, len(h.base))
+	for index, row := range h.base {
+		if row.ID != "" {
+			h.byID[runtimeEvidenceIdentityKey(row.Provenance, row.ID)] = index
 		}
-		merged := mergeRuntimeObservation(observations[index], next)
-		copy(observations[index:], observations[index+1:])
-		observations[len(observations)-1] = merged
-		return observations
 	}
-	return append(observations, next)
+}
+
+func (h *runtimeObservationUpserts) row(index int) model.RuntimeObservation {
+	if index < len(h.base) {
+		return h.base[index]
+	}
+	return h.appended[index-len(h.base)]
+}
+
+func (h *runtimeObservationUpserts) lookup(key string) (model.RuntimeObservation, bool) {
+	// A repeated input in this report compares against the preceding
+	// normalized input, including when persistence retained extra fields.
+	if row, exists := h.reported[key]; exists {
+		return row, true
+	}
+	h.index()
+	index, exists := h.byID[key]
+	if !exists {
+		return model.RuntimeObservation{}, false
+	}
+	return h.row(index), true
+}
+
+func (h *runtimeObservationUpserts) remove(key string) {
+	if h.removed == nil {
+		h.removed = make(map[int]bool)
+	}
+	h.removed[h.byID[key]] = true
+	delete(h.byID, key)
+	delete(h.reported, key)
+}
+
+func (h *runtimeObservationUpserts) upsertRuntimeObservation(key string, next model.RuntimeObservation) {
+	merged := next
+	if next.ID != "" {
+		h.index()
+		if index, exists := h.byID[key]; exists {
+			merged = mergeRuntimeObservation(h.row(index), next)
+			h.remove(key)
+		}
+		h.byID[key] = len(h.base) + len(h.appended)
+		if h.reported == nil {
+			h.reported = make(map[string]model.RuntimeObservation)
+		}
+		h.reported[key] = next
+	}
+	h.appended = append(h.appended, merged)
+}
+
+func (h *runtimeObservationUpserts) ordered() []model.RuntimeObservation {
+	var result []model.RuntimeObservation
+	if count := len(h.base) + len(h.appended) - len(h.removed); count > 0 {
+		result = make([]model.RuntimeObservation, 0, count)
+	}
+	for index, row := range h.base {
+		if !h.removed[index] {
+			result = append(result, row)
+		}
+	}
+	for index, row := range h.appended {
+		if !h.removed[len(h.base)+index] {
+			result = append(result, row)
+		}
+	}
+	return result
 }
 
 func mergeRuntimeObservation(previous model.RuntimeObservation, next model.RuntimeObservation) model.RuntimeObservation {

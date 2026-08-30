@@ -149,7 +149,9 @@ func (s *stateStore) mutateAndSaveRuntimeLocked(mutate func()) error {
 	// clone the potentially large business snapshot and journal again.
 	var before stateFile
 	if immediate || !s.runtimeSavePending {
-		before = cloneStateFile(s.state)
+		// Reports replace per-profile observation slices; their previously
+		// published rows are immutable across the deferred rollback window.
+		before = cloneStateFileWithObservations(s.state, cloneStateMap(s.state.Observations))
 	}
 	mutate()
 	invalidateRuntimeTargetConfiguration(&s.state, s.version.Lineage)
@@ -198,7 +200,16 @@ func (s *stateStore) takeRuntimeSaveErrorLocked() error {
 }
 
 func cloneStateFile(state stateFile) stateFile {
+	observations := cloneStateMap(state.Observations)
+	for id, rows := range observations {
+		observations[id] = cloneRuntimeObservations(rows)
+	}
+	return cloneStateFileWithObservations(state, observations)
+}
+
+func cloneStateFileWithObservations(state stateFile, observations map[string][]model.RuntimeObservation) stateFile {
 	clone := stateFile{
+		Observations:                 observations,
 		EnhancementGrants:            cloneEnhancementGrants(state.EnhancementGrants),
 		RuntimeScopedTargetCache:     cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache),
 		RuntimePersistentRepairs:     cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs),
@@ -249,12 +260,6 @@ func cloneStateFile(state stateFile) stateFile {
 		clone.DecisionCache = make(map[string][]model.DecisionCache, len(state.DecisionCache))
 		for id, caches := range state.DecisionCache {
 			clone.DecisionCache[id] = cloneStateSlice(caches)
-		}
-	}
-	if state.Observations != nil {
-		clone.Observations = make(map[string][]model.RuntimeObservation, len(state.Observations))
-		for id, observations := range state.Observations {
-			clone.Observations[id] = cloneRuntimeObservations(observations)
 		}
 	}
 	if state.MetricSamples != nil {

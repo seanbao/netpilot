@@ -133,6 +133,9 @@ type stateStore struct {
 	// can associate its raw transfer windows with target evidence.
 	liveObservations map[string]map[string]processRuntimeObservation
 	version          model.StateVersion
+	// The most recently read committed configuration. Access is under mu;
+	// captures may keep using the frozen projection after it is replaced.
+	runtimeConfigProjection *runtimeConfigStaticProjection
 	// businessVersion names the JSON snapshot in committedSnapshot. Runtime
 	// history can advance the combined Core version independently in SQLite.
 	businessVersion     model.StateVersion

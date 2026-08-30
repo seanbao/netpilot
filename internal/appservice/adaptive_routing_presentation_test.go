@@ -7,6 +7,7 @@ import (
 
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/policycatalog"
+	"github.com/seanbao/netpilot/internal/routing"
 )
 
 func TestBuiltInV1AdaptiveRoutingMigrationIsExplicitEquivalentAndAtomic(t *testing.T) {
@@ -135,16 +136,17 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 		t.Fatalf("custom adaptive routing presentation = %#v", custom)
 	}
 
-	if err := populateAdaptiveRoutingPresentation(nil); err == nil {
+	if _, err := populateAdaptiveRoutingPresentation(profileID, nil, custom.RuntimePolicy, nil); err == nil {
 		t.Fatal("nil adaptive routing presentation unexpectedly succeeded")
 	}
-	if _, err := adaptiveRoutingPolicySummary(
-		&model.Profile{ID: profileID},
-		custom.RuntimePolicy,
-	); err == nil {
+	if _, err := populateAdaptiveRoutingPresentation(profileID, &model.Profile{ID: profileID}, custom.RuntimePolicy, nil); err == nil {
 		t.Fatal("invalid Profile adaptive routing summary unexpectedly succeeded")
 	}
 
+	graph, err := routing.BuildPathGraph(custom.Profile, runtimeProfileGraphGeneration(custom.Profile.ContentSHA256))
+	if err != nil {
+		t.Fatal(err)
+	}
 	current := *custom.AdaptiveRoutingPolicy
 	incompatible := model.CloneRoutingPolicyBundle(*custom.RoutingPolicy)
 	incompatible.Mode = model.RoutingPolicyModeBuiltIn
@@ -154,7 +156,7 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 	}
 	incompatible.Compatibility = model.RoutingPolicyCompatibilityProfileChanged
 	custom.RoutingPolicy = &incompatible
-	preview, err := adaptiveRoutingMigrationPreview(custom, current)
+	preview, err := adaptiveRoutingMigrationPreview(custom.Profile, custom.RoutingPolicy, graph, current)
 	if err != nil || preview.State != model.AdaptiveRoutingMigrationNotRequired ||
 		preview.SourceModelVersion != policycatalog.LegacyBuiltInPolicyModelVersion {
 		t.Fatalf("incompatible built-in migration = %#v err=%v", preview, err)
@@ -164,7 +166,7 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 	unknown.Compatibility = model.RoutingPolicyCompatibilityApplicable
 	unknown.BuiltIn = &model.BuiltInPolicyRef{ID: "unknown-v1", Version: 1}
 	custom.RoutingPolicy = &unknown
-	if _, err := adaptiveRoutingMigrationPreview(custom, current); err == nil {
+	if _, err := adaptiveRoutingMigrationPreview(custom.Profile, custom.RoutingPolicy, graph, current); err == nil {
 		t.Fatal("unknown legacy built-in migration target unexpectedly succeeded")
 	}
 
@@ -191,6 +193,7 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 	}
 	preferenceSummary, err := adaptiveRoutingPolicySummary(
 		custom.Profile,
+		graph,
 		legacyPreference.Bundle.RuntimePolicy,
 	)
 	if err != nil {
@@ -198,7 +201,7 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 	}
 	custom.RuntimePolicy = legacyPreference.Bundle.RuntimePolicy
 	custom.RoutingPolicy = legacyPreference.Bundle
-	preferencePreview, err := adaptiveRoutingMigrationPreview(custom, preferenceSummary)
+	preferencePreview, err := adaptiveRoutingMigrationPreview(custom.Profile, custom.RoutingPolicy, graph, preferenceSummary)
 	if err != nil || preferencePreview.SelectedProxyPath == nil ||
 		*preferencePreview.SelectedProxyPath != selected ||
 		!preferencePreview.BehaviorEquivalent {

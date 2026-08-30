@@ -14,10 +14,10 @@ import org.junit.Test
 
 class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
     @Test
-    fun `Android v6 execution capability captures both address families and is presence complete`() {
+    fun `Android v7 execution capability captures both address families and is presence complete`() {
         val expected = TunnelArtifactHostExecutionCapability.newBuilder()
             .setCapabilityId("netpilot.android.mihomo")
-            .setRevision(6)
+            .setRevision(7)
             .setPlatform(Platform.PLATFORM_ANDROID)
             .setIngressMode(TunnelArtifactIngressMode.TUNNEL_ARTIFACT_INGRESS_MODE_TUN)
             .setTun(
@@ -75,6 +75,13 @@ class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
             listOf(AndroidTunRoutePrefixSpec("0.0.0.0", 0), AndroidTunRoutePrefixSpec("::", 0)),
             plan.routes,
         )
+    }
+
+    @Test
+    fun `previous dual-stack revision cannot authorize a v7 artifact`() {
+        val current = AndroidTunnelArtifactHostExecutionCapabilityProvider.capability
+        val previous = current.toBuilder().setRevision(6).build()
+        assertFalse(AndroidTunnelArtifactHostExecutionCapabilityProvider.isExact(previous))
     }
 
     @Test

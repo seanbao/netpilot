@@ -165,6 +165,11 @@ class AndroidControlV1ActivityRequestOperationsTest {
                 retryable = false,
             ) to ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
             AndroidActivityRequestFailure(
+                code = "PROFILE_FILE_PERMISSION_DENIED",
+                message = "Android denied read access to the selected profile file",
+                retryable = true,
+            ) to ErrorCode.ERROR_CODE_PERMISSION_DENIED,
+            AndroidActivityRequestFailure(
                 code = "PROFILE_FILE_READ_FAILED",
                 message = "profile file document read failed",
                 retryable = true,

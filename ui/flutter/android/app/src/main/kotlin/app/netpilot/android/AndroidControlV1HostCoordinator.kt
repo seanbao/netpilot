@@ -1,7 +1,6 @@
 package app.netpilot.android
 
 import app.netpilot.contract.v1.RequestEnvelope
-import com.google.protobuf.InvalidProtocolBufferException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
@@ -118,20 +117,20 @@ internal class AndroidControlV1HostCoordinator(
         reply: (ByteArray) -> Unit,
     ): AndroidControlV1Admission {
         val ownedRequest = requestBytes?.let(requestCopy)
-        val lane = dispatchLane(ownedRequest)
+        val decoded = AndroidControlV1Dispatcher.decodeRequest(ownedRequest)
+        val correlation = AndroidControlV1Dispatcher.transportCorrelation(decoded.envelope)
+        val lane = dispatchLane(decoded.envelope)
         val result = synchronized(lifecycleLock) {
-            if (closed.get()) {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CLOSED,
-                    closedReply(ownedRequest, reply),
-                )
-            } else if (!tryAcquireAdmission(lane)) {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CAPACITY,
-                    capacityReply(ownedRequest, reply),
-                )
-            } else {
-                admit(ownedRequest, reply, lane)
+            when {
+                closed.get() -> {
+                    ownedRequest?.fill(0)
+                    rejectAdmission(correlation, reply, closed = true)
+                }
+                !tryAcquireAdmission(lane) -> {
+                    ownedRequest?.fill(0)
+                    rejectAdmission(correlation, reply, closed = false)
+                }
+                else -> admit(ownedRequest, decoded, correlation, reply, lane)
             }
         }
         result.terminalReply?.let(::dispatchTerminalReply)
@@ -140,6 +139,8 @@ internal class AndroidControlV1HostCoordinator(
 
     private fun admit(
         requestBytes: ByteArray?,
+        decoded: AndroidControlV1DecodedRequest,
+        correlation: AndroidControlV1RequestCorrelation,
         reply: (ByteArray) -> Unit,
         dispatchLane: AndroidControlV1DispatchLane,
     ): AdmissionResult {
@@ -147,42 +148,27 @@ internal class AndroidControlV1HostCoordinator(
         val pendingRequest = PendingRequest(
             number = requestNumber,
             requestBytes = requestBytes,
+            correlation = correlation,
             reply = reply,
             releaseAdmission = { releaseAdmission(dispatchLane) },
         )
         pending[requestNumber] = pendingRequest
 
-        val task = DispatchTask(pendingRequest, dispatchLane)
-        val deadline = deadlineLane.schedule(effectiveDeadlineDelayMs(requestBytes)) {
-            val correlationBytes = pendingRequest.copyRequestBytes()
+        val task = DispatchTask(pendingRequest, decoded, dispatchLane)
+        val deadline = deadlineLane.schedule(effectiveDeadlineDelayMs(decoded.envelope)) {
             try {
                 dispatchPendingReply(
                     pendingRequest,
-                    AndroidControlV1Dispatcher.transportDeadlineExceededResponse(
-                        correlationBytes,
-                        nowMs(),
-                    ),
+                    AndroidControlV1Dispatcher.transportDeadlineExceededResponse(correlation, nowMs()),
                 )
             } finally {
-                correlationBytes?.fill(0)
                 pendingRequest.clearRequestBytes()
             }
             executionLane(dispatchLane)?.recoverAfterUnresponsiveTask(task)
         }
         if (deadline == null) {
-            val correlationBytes = pendingRequest.copyRequestBytes()
             task.cancelBeforeRun()
-            return if (closed.get()) {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CLOSED,
-                    closedReply(correlationBytes, reply),
-                )
-            } else {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CAPACITY,
-                    capacityReply(correlationBytes, reply),
-                )
-            }
+            return rejectAdmission(correlation, reply, closed.get())
         }
         pendingRequest.installDeadline(deadline)
 
@@ -214,79 +200,33 @@ internal class AndroidControlV1HostCoordinator(
             }
             AdmissionResult(AndroidControlV1Admission.ACCEPTED)
         } catch (_: RejectedExecutionException) {
-            val correlationBytes = pendingRequest.copyRequestBytes()
             task.cancelBeforeRun()
-            if (closed.get()) {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CLOSED,
-                    TerminalReplyTask(requestNumber = pendingRequest.number) {
-                        try {
-                            pendingRequest.claimTerminalReply(
-                                AndroidControlV1Dispatcher.transportUnavailableResponse(
-                                    correlationBytes,
-                                    "control.v1 host is closed",
-                                    nowMs(),
-                                ),
-                            )
-                        } finally {
-                            correlationBytes?.fill(0)
-                        }
-                    },
-                )
-            } else {
-                AdmissionResult(
-                    AndroidControlV1Admission.REJECTED_CAPACITY,
-                    TerminalReplyTask(requestNumber = pendingRequest.number) {
-                        try {
-                            pendingRequest.claimTerminalReply(
-                                AndroidControlV1Dispatcher.transportUnavailableResponse(
-                                    correlationBytes,
-                                    "control.v1 host capacity is exhausted",
-                                    nowMs(),
-                                ),
-                            )
-                        } finally {
-                            correlationBytes?.fill(0)
-                        }
-                    },
-                )
-            }
+            val hostClosed = closed.get()
+            AdmissionResult(
+                rejectedAdmission(hostClosed),
+                TerminalReplyTask(requestNumber = pendingRequest.number) {
+                    pendingRequest.claimTerminalReply(unavailableResponse(correlation, hostClosed))
+                },
+            )
         }
     }
 
-    private fun dispatchLane(requestBytes: ByteArray?): AndroidControlV1DispatchLane {
-        if (
-            requestBytes == null ||
-            requestBytes.isEmpty() ||
-            requestBytes.size > AndroidControlV1Dispatcher.MAX_REQUEST_BYTES
-        ) {
-            return AndroidControlV1DispatchLane.Fast
-        }
-        return try {
-            val request = RequestEnvelope.parseFrom(requestBytes)
-            if (request.requestCase != RequestEnvelope.RequestCase.EXECUTE) {
-                AndroidControlV1DispatchLane.Fast
-            } else if (!request.hasDeadlineUnixMs()) {
-                AndroidControlV1DispatchLane.Fast
-            } else {
-                val now = nowMs()
-                val invalidDeadline = request.deadlineUnixMs <= now ||
-                    saturatedSubtract(request.deadlineUnixMs, now) >
-                    AndroidControlV1Dispatcher.MAX_DEADLINE_AHEAD_MS
-                when {
-                    invalidDeadline -> AndroidControlV1DispatchLane.Fast
-                    request.execute.operationCase.hostControlExecutionClass() ==
-                        AndroidControlV1ExecutionClass.Stop -> AndroidControlV1DispatchLane.Stop
-                    request.execute.operationCase.hostControlExecutionClass() ==
-                        AndroidControlV1ExecutionClass.HostRead -> AndroidControlV1DispatchLane.HostRead
-                    request.execute.operationCase ==
-                        app.netpilot.contract.v1.ExecuteRequest.OperationCase.PROBE_PATHS ->
-                        AndroidControlV1DispatchLane.PathProbe
-                    else -> AndroidControlV1DispatchLane.Provider
-                }
-            }
-        } catch (_: InvalidProtocolBufferException) {
-            AndroidControlV1DispatchLane.Fast
+    private fun dispatchLane(request: RequestEnvelope?): AndroidControlV1DispatchLane {
+        if (request == null || request.requestCase != RequestEnvelope.RequestCase.EXECUTE ||
+            !request.hasDeadlineUnixMs()) return AndroidControlV1DispatchLane.Fast
+        val now = nowMs()
+        val invalidDeadline = request.deadlineUnixMs <= now ||
+            saturatedSubtract(request.deadlineUnixMs, now) > AndroidControlV1Dispatcher.MAX_DEADLINE_AHEAD_MS
+        if (invalidDeadline) return AndroidControlV1DispatchLane.Fast
+        val operation = request.execute.operationCase
+        return when {
+            operation.hostControlExecutionClass() == AndroidControlV1ExecutionClass.Stop ->
+                AndroidControlV1DispatchLane.Stop
+            operation.hostControlExecutionClass() == AndroidControlV1ExecutionClass.HostRead ->
+                AndroidControlV1DispatchLane.HostRead
+            operation == app.netpilot.contract.v1.ExecuteRequest.OperationCase.PROBE_PATHS ->
+                AndroidControlV1DispatchLane.PathProbe
+            else -> AndroidControlV1DispatchLane.Provider
         }
     }
 
@@ -300,23 +240,9 @@ internal class AndroidControlV1HostCoordinator(
         AndroidControlV1DispatchLane.HostRead -> AndroidControlV1HostReadExecutionLane
     }
 
-    private fun effectiveDeadlineDelayMs(requestBytes: ByteArray?): Long {
+    private fun effectiveDeadlineDelayMs(request: RequestEnvelope?): Long {
         val now = nowMs()
-        val requestedDeadline = if (
-            requestBytes != null &&
-            requestBytes.isNotEmpty() &&
-            requestBytes.size <= AndroidControlV1Dispatcher.MAX_REQUEST_BYTES
-        ) {
-            try {
-                RequestEnvelope.parseFrom(requestBytes)
-                    .takeIf(RequestEnvelope::hasDeadlineUnixMs)
-                    ?.deadlineUnixMs
-            } catch (_: InvalidProtocolBufferException) {
-                null
-            }
-        } else {
-            null
-        }
+        val requestedDeadline = request?.takeIf(RequestEnvelope::hasDeadlineUnixMs)?.deadlineUnixMs
         val deadline = requestedDeadline ?: saturatedAdd(
             now,
             AndroidControlV1Dispatcher.DEFAULT_DEADLINE_MS.toLong(),
@@ -396,51 +322,43 @@ internal class AndroidControlV1HostCoordinator(
         }
     }
 
-    private fun capacityReply(
-        requestBytes: ByteArray?,
+    private fun rejectAdmission(
+        correlation: AndroidControlV1RequestCorrelation,
         reply: (ByteArray) -> Unit,
-    ): TerminalReplyTask = TerminalReplyTask(requestNumber = 0L) {
-        val response = try {
-            AndroidControlV1Dispatcher.transportUnavailableResponse(
-                requestBytes,
-                "control.v1 host capacity is exhausted",
-                nowMs(),
-            )
-        } finally {
-            requestBytes?.fill(0)
-        }
-        ByteArrayReplyAction(response, reply)
-    }
+        closed: Boolean,
+    ): AdmissionResult = AdmissionResult(
+        rejectedAdmission(closed),
+        TerminalReplyTask(requestNumber = 0L) {
+            ByteArrayReplyAction(unavailableResponse(correlation, closed), reply)
+        },
+    )
 
-    private fun closedReply(
-        requestBytes: ByteArray?,
-        reply: (ByteArray) -> Unit,
-    ): TerminalReplyTask = TerminalReplyTask(requestNumber = 0L) {
-        val response = try {
-            AndroidControlV1Dispatcher.transportUnavailableResponse(
-                requestBytes,
-                "control.v1 host is closed",
-                nowMs(),
-            )
-        } finally {
-            requestBytes?.fill(0)
-        }
-        ByteArrayReplyAction(response, reply)
-    }
+    private fun rejectedAdmission(closed: Boolean): AndroidControlV1Admission =
+        if (closed) AndroidControlV1Admission.REJECTED_CLOSED else AndroidControlV1Admission.REJECTED_CAPACITY
+
+    private fun unavailableResponse(correlation: AndroidControlV1RequestCorrelation, closed: Boolean): ByteArray =
+        AndroidControlV1Dispatcher.transportUnavailableResponse(
+            correlation,
+            if (closed) "control.v1 host is closed" else "control.v1 host capacity is exhausted",
+            nowMs(),
+        )
 
     /** The deferred loader is reachable only from a coordinator dispatch task. */
-    private fun exchangeOnBackgroundLane(requestBytes: ByteArray?): ByteArray {
+    private fun exchangeOnBackgroundLane(
+        decoded: AndroidControlV1DecodedRequest,
+        correlation: AndroidControlV1RequestCorrelation,
+    ): ByteArray {
         val dispatcher = try {
             loadDispatcher()
         } catch (failure: Throwable) {
             runCatching { bootstrapFailureReporter(failure) }
             return AndroidControlV1Dispatcher.transportUnavailableResponse(
-                requestBytes,
+                correlation,
                 "control.v1 platform bootstrap failed",
                 nowMs(),
             )
         }
-        return dispatcher.exchange(requestBytes)
+        return dispatcher.exchangeDecoded(decoded)
     }
 
     /** Successful construction is cached; a failed all-or-nothing bootstrap remains retryable. */
@@ -467,19 +385,7 @@ internal class AndroidControlV1HostCoordinator(
         }
 
         admitted.forEach { request ->
-            val correlationBytes = request.copyRequestBytes()
-            try {
-                dispatchPendingReply(
-                    request,
-                    AndroidControlV1Dispatcher.transportUnavailableResponse(
-                        correlationBytes,
-                        "control.v1 host is closed",
-                        nowMs(),
-                    ),
-                )
-            } finally {
-                correlationBytes?.fill(0)
-            }
+            dispatchPendingReply(request, unavailableResponse(request.correlation, closed = true))
         }
         deadlineLane.close()
         admitted.forEach { request ->
@@ -525,9 +431,11 @@ internal class AndroidControlV1HostCoordinator(
 
     private inner class DispatchTask(
         private val pendingRequest: PendingRequest,
+        decoded: AndroidControlV1DecodedRequest,
         private val dispatchLane: AndroidControlV1DispatchLane,
     ) : AndroidBoundedAsyncTask {
-        private val dispatchRequestBytes = pendingRequest.copyRequestBytes()
+        // The task state grants this reference to either run or cancellation.
+        private var admittedRequest: AndroidControlV1DecodedRequest? = decoded
         private val state = AtomicReference(AndroidControlV1ProcessTaskState.PENDING)
         private val lane = AtomicReference<ThreadPoolExecutor?>()
 
@@ -545,14 +453,19 @@ internal class AndroidControlV1HostCoordinator(
                 currentThread.interrupt()
             }
             try {
+                val decoded = checkNotNull(admittedRequest)
+                admittedRequest = null
+                // Parsing already owns the decoded values. Scrub the raw copy
+                // before a deferred loader or provider can block the lane.
+                val dispatchRequestBytes = pendingRequest.takeRequestBytes()
+                dispatchRequestBytes?.fill(0)
                 // Always let exchange return, even after the reply deadline won. Dispatcher finalizers
                 // are responsible for completing request and mutation journal state.
                 dispatchPendingReply(
                     pendingRequest,
-                    exchangeOnBackgroundLane(dispatchRequestBytes),
+                    exchangeOnBackgroundLane(decoded, pendingRequest.correlation),
                 )
             } finally {
-                dispatchRequestBytes?.fill(0)
                 state.set(AndroidControlV1ProcessTaskState.FINISHED)
                 runner.compareAndSet(currentThread, null)
                 executionLane(dispatchLane)?.taskFinished(this)
@@ -578,7 +491,7 @@ internal class AndroidControlV1HostCoordinator(
                 AndroidControlV1ProcessTaskState.CANCELLED,
             )
             if (cancelled) {
-                dispatchRequestBytes?.fill(0)
+                admittedRequest = null
                 complete(pendingRequest)
             }
         }
@@ -630,6 +543,7 @@ internal class AndroidControlV1HostCoordinator(
     private class PendingRequest(
         val number: Long,
         requestBytes: ByteArray?,
+        val correlation: AndroidControlV1RequestCorrelation,
         private val reply: (ByteArray) -> Unit,
         private val releaseAdmission: () -> Unit,
     ) {
@@ -648,8 +562,8 @@ internal class AndroidControlV1HostCoordinator(
             deadline.getAndSet(null)?.cancelAndAwait(DEADLINE_CANCELLATION_TIMEOUT_MS)
         }
 
-        fun copyRequestBytes(): ByteArray? = synchronized(requestLock) {
-            ownedRequestBytes?.copyOf()
+        fun takeRequestBytes(): ByteArray? = synchronized(requestLock) {
+            ownedRequestBytes.also { ownedRequestBytes = null }
         }
 
         fun clearRequestBytes() {

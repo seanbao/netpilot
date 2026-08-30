@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -142,17 +143,58 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
-    fun `disappeared connection closes with previous metadata and byte counters`() {
-        val differ = MihomoConnectionSnapshotDiffer(nowMs = { 2_000L })
-        val first = differ.accept(
-            """{"connections":[{"id":"gone","metadata":{"host":"example.com","routeSource":"netpilot"},"upload":7,"download":11,"chains":["node","GROUP"]}]}""",
-        ).single()
+    fun `the polling loop forwards deltas and empty retry ticks without resending totals`() {
+        val row = """{"connections":[{"id":"live","metadata":{"host":"example.com"},"download":2,"start":"2026-07-16T09:00:00Z"}]}"""
+        val changed = row.replace("\"download\":2", "\"download\":9")
+        val nodes = JSONObject().put("edge", JSONObject().put("upload", 2).put("download", 9))
+        val frames = listOf(
+            mihomoTestFrame(1, row),
+            "", // idle
+            mihomoTestFrame(2, changed, nodes = nodes),
+            "", // idle until the native ten-second heartbeat
+            mihomoTestFrame(3, changed),
+        )
+        val tokens = mutableListOf<String>()
+        val framesSeen = mutableListOf<List<RuntimeConnectionSnapshot>>()
+        val trafficUpdates = mutableListOf<Map<String, AndroidNodeTraffic>?>()
+        val errors = mutableListOf<String>()
+        var connected = 0
+        lateinit var client: MihomoRuntimeCommandClientConnection
+        client = MihomoRuntimeCommandClientConnection(
+            handler = object : RuntimeConnectionSnapshotHandler {
+                override fun connected() { connected++ }
+                override fun disconnected(message: String) { errors += message }
+                override fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) { trafficUpdates += traffic }
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
+                    framesSeen += snapshots
+                    if (framesSeen.size == frames.size) client.disconnect()
+                }
+            },
+            connectionsDeltaJSON = { token -> frames[tokens.size].also { tokens += token } },
+            pollIntervalMs = 1L,
+        )
+        client.connect()
 
-        val closed = differ.accept("""{"connections":[]}""").single()
+        assertTrue(errors.toString(), errors.isEmpty())
+        assertEquals(1, connected)
+        assertEquals(listOf("", "1:1", "1:1", "1:2", "1:2"), tokens)
+        assertEquals(listOf("new", null, "active", null, "active"), framesSeen.map { it.singleOrNull()?.state })
+        assertEquals(listOf(2L, null, 9L, null, 9L), framesSeen.map { it.singleOrNull()?.download })
+        assertEquals(listOf(emptyMap(), mapOf("edge" to AndroidNodeTraffic(2L, 9L))), trafficUpdates)
+    }
 
-        assertFalse(first.closed)
-        assertTrue(closed.closed)
-        assertEquals("closed", closed.state)
+    @Test
+    fun `full catchup settles missing known connections and publishes new connections`() {
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { 2_000L })
+        val first = """{"connections":[{"id":"gone","metadata":{"host":"example.com","routeSource":"netpilot"},"upload":7,"download":11,"chains":["node","GROUP"]},{"id":"known"}]}"""
+        assertEquals(listOf("new", "new"), cursor.accept(mihomoTestFrame(1, first)).snapshots.map { it.state })
+
+        val caughtUp = cursor.accept(mihomoTestFrame(3, """{"connections":[{"id":"known"},{"id":"fresh"}]}""", full = true))
+
+        assertEquals("1:3", cursor.token)
+        assertEquals(listOf("active", "new", "closed"), caughtUp.snapshots.map { it.state })
+        val closed = caughtUp.snapshots.last()
+        assertEquals("gone", closed.id)
         assertEquals("example.com", closed.host)
         assertEquals("GROUP", closed.outbound)
         assertEquals("netpilot", closed.routeSource)
@@ -162,92 +204,57 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
-    fun `explicit recently closed record is terminal immediately and never closes twice`() {
-        var now = 2_000L
-        val differ = MihomoConnectionSnapshotDiffer(nowMs = { now })
-        val active =
-            """{"connections":[{"id":"gone","metadata":{"host":"example.com"},"upload":7,"download":0,"start":"2026-07-16T09:00:00Z","chains":["DIRECT"]}]}"""
-        val closed =
-            """{"connections":[{"id":"gone","metadata":{"host":"example.com"},"upload":7,"download":0,"start":"2026-07-16T09:00:00Z","closedAt":"2026-07-16T09:00:01.250Z","chains":["DIRECT"]}]}"""
-
-        assertFalse(differ.accept(active).single().closed)
-        val terminal = differ.accept(closed).single()
+    fun `short lived explicit terminals are delivered once even across a cursor reset`() {
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { 2_000L })
+        cursor.accept(mihomoTestFrame(1))
+        val closed = """{"connections":[{"id":"short","metadata":{"host":"example.com"},"upload":7,"start":"2026-07-16T09:00:00Z","closedAt":"2026-07-16T09:00:01.250Z","chains":["DIRECT"]}]}"""
+        val terminal = cursor.accept(mihomoTestFrame(2, closed)).snapshots.single()
         assertTrue(terminal.closed)
-        assertEquals("closed", terminal.state)
+        assertEquals(7L, terminal.upload)
         assertEquals(1_784_192_401_250L, terminal.closedAt)
-
-        now += 1_000L
-        assertTrue(differ.accept(closed).isEmpty())
-        now += 6_000L
-        assertTrue(differ.accept("""{"connections":[]}""").isEmpty())
+        assertTrue(cursor.accept("").snapshots.isEmpty())
+        assertTrue(cursor.accept(mihomoTestFrame(3, closed, full = true)).snapshots.isEmpty())
     }
 
     @Test
-    fun `unchanged active connection is periodically re-emitted as reconciliation heartbeat`() {
-        var now = 1_000L
-        val differ = MihomoConnectionSnapshotDiffer(
-            nowMs = { now },
-            activeHeartbeatIntervalMs = 5_000L,
-        )
-        val json =
-            """{"connections":[{"id":"steady","metadata":{"host":"example.com"},"upload":7,"download":11,"start":"2026-07-16T09:00:00Z","chains":["DIRECT"]}]}"""
-
-        assertEquals("new", differ.accept(json).single().state)
-        now = 5_999L
-        assertTrue(differ.accept(json).isEmpty())
-        now = 6_000L
-        val heartbeat = differ.accept(json).single()
-
-        assertEquals("active", heartbeat.state)
-        assertFalse(heartbeat.closed)
-        assertEquals(7L, heartbeat.upload)
-        assertEquals(11L, heartbeat.download)
+    fun `the successor full catchup is accepted only by its own poller`() {
+        val retired = MihomoConnectionDeltaCursor()
+        retired.accept(mihomoTestFrame(1, """{"connections":[{"id":"old"}]}"""))
+        val successor = mihomoTestFrame(2, """{"connections":[{"id":"successor"}]}""", full = true, epoch = "2")
+        assertThrows(IllegalStateException::class.java) { retired.accept(successor) }
+        assertEquals("1:1", retired.token)
+        val fresh = MihomoConnectionDeltaCursor().accept(successor)
+        assertEquals("successor", fresh.snapshots.single().id)
+        assertEquals(emptyMap<String, AndroidNodeTraffic>(), fresh.nodeTraffic)
     }
 
     @Test
-    fun `wall clock rollback does not suppress active reconciliation heartbeat`() {
-        var now = 10_000L
-        val differ = MihomoConnectionSnapshotDiffer(
-            nowMs = { now },
-            activeHeartbeatIntervalMs = 5_000L,
-        )
-        val json =
-            """{"connections":[{"id":"rollback","metadata":{"host":"example.com"},"start":"2026-07-16T09:00:00Z"}]}"""
-        differ.accept(json)
-
-        now = 9_000L
-
-        assertEquals("active", differ.accept(json).single().state)
-    }
-
-    @Test
-    fun `repeated polls reuse valid timestamps while bytes heartbeat and closure stay fresh`() {
+    fun `timestamp caching is shared between delivered byte heartbeat and terminal deltas`() {
         var now = 1_000L
         var parses = 0
         val cache = MihomoConnectionTimestampCache(parseValidTimestamp = {
             parses++
             standaloneTimestamp(it, 0L).takeIf { value -> value > 0L }
         })
-        val differ = MihomoConnectionSnapshotDiffer(nowMs = { now }, parseTimestamp = cache::parse)
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { now }, parseTimestamp = cache::parse)
         fun snapshot(download: Long, closed: Boolean = false): String = JSONObject()
             .put("connections", JSONArray().put(JSONObject().put("id", "cached")
                 .put("start", "2026-07-16T09:00:00Z").put("download", download)
                 .apply { if (closed) put("closedAt", "2026-07-16T09:00:01Z") }))
             .toString()
 
-        assertEquals("new", differ.accept(snapshot(1L)).single().state)
-        repeat(8) { now += 1_000L; assertTrue(differ.accept(snapshot(1L)).isEmpty()) }
+        assertEquals("new", cursor.accept(mihomoTestFrame(1, snapshot(1L))).snapshots.single().state)
+        repeat(8) { now += 1_000L; assertTrue(cursor.accept("").snapshots.isEmpty()) }
         now += 1_000L
-        assertEquals(2L, differ.accept(snapshot(2L)).single().download)
+        assertEquals(2L, cursor.accept(mihomoTestFrame(2, snapshot(2L))).snapshots.single().download)
         now += 10_000L
-        assertEquals("active", differ.accept(snapshot(2L)).single().state)
+        assertEquals("active", cursor.accept(mihomoTestFrame(3, snapshot(2L))).snapshots.single().state)
         assertEquals(1, parses)
-        val terminal = differ.accept(snapshot(2L, closed = true)).single()
+        val terminal = cursor.accept(mihomoTestFrame(4, snapshot(2L, closed = true))).snapshots.single()
         assertTrue(terminal.closed)
         assertEquals(1_784_192_401_000L, terminal.closedAt)
-        repeat(4) { now += 1_000L; assertTrue(differ.accept(snapshot(2L, closed = true)).isEmpty()) }
+        repeat(4) { now += 1_000L; assertTrue(cursor.accept("").snapshots.isEmpty()) }
         assertEquals(2, parses)
-        assertTrue(differ.accept("""{"connections":[]}""").isEmpty())
     }
 
     @Test
@@ -290,11 +297,11 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
-    fun `cached and uncached differ emit identical snapshots through eviction and malformed clocks`() {
+    fun `cached and uncached cursors emit identical snapshots through eviction and malformed clocks`() {
         var now = 1_000L
         val cache = MihomoConnectionTimestampCache(maxEntries = 2)
-        val cached = MihomoConnectionSnapshotDiffer(nowMs = { now }, parseTimestamp = cache::parse)
-        val uncached = MihomoConnectionSnapshotDiffer(nowMs = { now }, parseTimestamp = ::standaloneTimestamp)
+        val cached = MihomoConnectionDeltaCursor(nowMs = { now }, parseTimestamp = cache::parse)
+        val uncached = MihomoConnectionDeltaCursor(nowMs = { now }, parseTimestamp = ::standaloneTimestamp)
         fun snapshot(start: String, closed: String = ""): String = JSONObject()
             .put("connections", JSONArray().put(JSONObject().put("id", "equivalent")
                 .put("start", start).apply { if (closed.isNotEmpty()) put("closedAt", closed) }))
@@ -314,7 +321,8 @@ class MihomoConnectionsSnapshotClientTest {
         )
         for ((index, input) in inputs.withIndex()) {
             now = if (index == 6) 500L else now + 1_000L
-            assertEquals("poll $index", uncached.accept(input), cached.accept(input))
+            val frame = mihomoTestFrame(index + 1, input)
+            assertEquals("poll $index", uncached.accept(frame), cached.accept(frame))
         }
     }
 
@@ -325,3 +333,22 @@ class MihomoConnectionsSnapshotClientTest {
     ).single().createdAt
 
 }
+
+internal fun mihomoTestFrame(
+    sequence: Int,
+    snapshot: String = "{}",
+    full: Boolean = sequence == 1,
+    epoch: String = "1",
+    nodes: JSONObject? = null,
+): String = JSONObject(snapshot).apply {
+    put("epoch", epoch)
+    put("cursor", "$epoch:$sequence")
+    put("full", full)
+    if (full || nodes != null) put("nodeTraffic", nodes ?: JSONObject())
+    if (full) optJSONArray("connections")?.let { rows ->
+        for (index in 0 until rows.length()) {
+            val row = rows.getJSONObject(index)
+            if (!row.has("closedAt")) row.put("state", "new")
+        }
+    }
+}.toString()

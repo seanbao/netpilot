@@ -1770,9 +1770,14 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                 "ColorOS exact picker selection is missing required source token",
             ),
             (
-                "                    continue",
-                "                    break",
-                "ColorOS exact picker selection is missing required source token",
+                "                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                "                    SystemClock.sleep(POLL_INTERVAL_MS)\n"
+                "                    continue\n",
+                "                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                "                    SystemClock.sleep(POLL_INTERVAL_MS)\n"
+                "                    break\n",
+                "ColorOS result loop must verify the same current root, reselect 全部 and "
+                "continue before scanning exact filename candidates",
             ),
         )
         for original, replacement, expected_error in mutations:

@@ -127,7 +127,14 @@ def collect_readiness(
         ["shell", "dumpsys", "power"],
         timeout_seconds=timeout_seconds,
     )
-    wakefulness = _one_value(WAKEFULNESS, power, "wakefulness")
+    wakefulness_values = WAKEFULNESS.findall(power)
+    # ColorOS appends the numeric wakefulness enum after the framework's text.
+    # Accept that extra field only when it independently confirms Awake.
+    if len(wakefulness_values) != 1 and wakefulness_values != ["Awake", "1"]:
+        raise DeviceUiReadinessError(
+            "selected-device wakefulness evidence was missing or ambiguous"
+        )
+    wakefulness = wakefulness_values[0]
     if wakefulness != "Awake":
         raise DeviceUiReadinessError("selected-device screen is not awake")
 

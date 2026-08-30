@@ -49,9 +49,13 @@ func newTransferSampler(start time.Time, upload, download int64) *transferSample
 func (s *transferSampler) capture(info *TrackerInfo, terminal bool) (int64, int64, *time.Time, []TransferWindow) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	upload, download := s.sampleLocked(info, terminal)
+	return upload, download, s.closedAt, append([]TransferWindow(nil), s.windows...)
+}
+
+func (s *transferSampler) sampleLocked(info *TrackerInfo, terminal bool) (int64, int64) {
 	if s.closedAt != nil {
-		at := *s.closedAt
-		return s.upload, s.download, &at, append([]TransferWindow(nil), s.windows...)
+		return s.upload, s.download
 	}
 	now := time.Now()
 	if s.clock != nil {
@@ -84,15 +88,11 @@ func (s *transferSampler) capture(info *TrackerInfo, terminal bool) (int64, int6
 		}
 	}
 	if terminal {
-		s.closedAt = &now
+		closedAt := now
+		s.closedAt = &closedAt
 		s.upload, s.download = upload, download
 	}
-	var closedAt *time.Time
-	if s.closedAt != nil {
-		at := *s.closedAt
-		closedAt = &at
-	}
-	return upload, download, closedAt, append([]TransferWindow(nil), s.windows...)
+	return upload, download
 }
 
 // snapshot detaches both active and terminal facts. A closed sampler freezes its
@@ -100,12 +100,19 @@ func (s *transferSampler) capture(info *TrackerInfo, terminal bool) (int64, int6
 func (info *TrackerInfo) snapshot(terminalAt *time.Time) *TrackerInfo {
 	upload, download := info.UploadTotal.Load(), info.DownloadTotal.Load()
 	closedAt := info.ClosedAt
-	windows := append([]TransferWindow(nil), info.TransferWindows...)
+	windows := info.TransferWindows
 	if info.transfer != nil {
 		upload, download, closedAt, windows = info.transfer.capture(info, terminalAt != nil)
-	} else if terminalAt != nil {
-		closedAt = terminalAt
+	} else {
+		windows = append([]TransferWindow(nil), windows...)
+		if terminalAt != nil {
+			closedAt = terminalAt
+		}
 	}
+	return info.detachedSnapshot(upload, download, closedAt, windows)
+}
+
+func (info *TrackerInfo) detachedSnapshot(upload, download int64, closedAt *time.Time, windows []TransferWindow) *TrackerInfo {
 	if closedAt != nil {
 		at := *closedAt
 		closedAt = &at
@@ -114,7 +121,7 @@ func (info *TrackerInfo) snapshot(terminalAt *time.Time) *TrackerInfo {
 		UploadTotal: atomic.NewInt64(upload), DownloadTotal: atomic.NewInt64(download),
 		Start: info.Start, ClosedAt: closedAt, Chain: append(info.Chain[:0:0], info.Chain...),
 		ProviderChain: append(info.ProviderChain[:0:0], info.ProviderChain...),
-		Rule:          info.Rule, RulePayload: info.RulePayload, TransferWindows: windows}
+		Rule:          info.Rule, RulePayload: info.RulePayload, TransferWindows: windows, monitorEpoch: info.monitorEpoch}
 }
 
 // Freeze stream identity at tracker creation and detach each published copy.

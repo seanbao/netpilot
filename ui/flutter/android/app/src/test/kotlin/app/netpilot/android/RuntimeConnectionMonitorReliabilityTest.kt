@@ -5,6 +5,7 @@ import app.netpilot.contract.v1.RuntimeObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -34,13 +35,16 @@ class RuntimeConnectionMonitorReliabilityTest {
     }
 
     @Test
-    fun `empty connection poll does not duplicate independent target evidence wake`() {
+    fun `idle wake skips empty evidence but drains pending facts and sweeps on schedule`() {
         val reads = AtomicInteger(0)
+        val pendingNative = AtomicBoolean(false)
         val epoch = "f".repeat(32)
         val native = object : AndroidNativeRouteAttemptPort {
+            override fun hasPending(): Boolean = pendingNative.get()
             override fun read(limit: Int): String {
                 assertEquals(128, limit)
                 reads.incrementAndGet()
+                pendingNative.set(false)
                 return """{"buffer_epoch":"$epoch","batch_token":"","first_sequence":0,"last_sequence":0,
                   "entries":[],"status":{"buffer_epoch":"$epoch","capacity":512,"max_batch_bytes":262144,
                   "retained":0,"acknowledged_through":0,"last_sequence":0,"offered":0,"pending_batch":false,
@@ -85,10 +89,24 @@ class RuntimeConnectionMonitorReliabilityTest {
         monitor.writeConnectionSnapshots(emptyList())
 
         assertEquals(0, reads.get())
-        val wake = deadlines.latest
-        assertEquals(2_000L, wake.delayMs)
-        wake.action()
+        repeat(4) {
+            val wake = deadlines.latest
+            assertEquals(2_000L, wake.delayMs)
+            wake.action()
+            assertEquals(0, reads.get())
+        }
+        deadlines.latest.action()
         assertEquals(1, reads.get())
+        deadlines.latest.action()
+        assertEquals(1, reads.get())
+        // Failed dials can publish native evidence without any connection row.
+        pendingNative.set(true)
+        deadlines.latest.action()
+        assertEquals(2, reads.get())
+        deadlines.latest.action()
+        assertEquals(2, reads.get())
+        monitor.writeConnectionSnapshots(listOf(snapshot(state = "new", upload = 1L)))
+        assertEquals(3, reads.get())
         assertEquals(1, deadlines.pendingCount)
         monitor.stop()
         assertEquals(0, deadlines.pendingCount)

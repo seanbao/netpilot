@@ -555,7 +555,7 @@ func (store *sqliteCoreStateStore) Commit(
 		after.MutationJournalGeneration != before.MutationJournalGeneration+1) {
 		return errors.New("core state: mutation journal generation is not the exact successor")
 	}
-	historyDelta := runtimeHistoryDeltaBetween(before, after)
+	historyDelta := buildRuntimeHistoryDelta(before, after, true)
 	var businessPayload []byte
 	var err error
 	if businessChanged {

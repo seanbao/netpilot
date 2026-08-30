@@ -77,15 +77,14 @@ class RuntimeTransferWindowTest {
     @Test
     fun `idle windows do not increase full telemetry frequency but later byte progress carries fresh windows`() {
         var now = 1_000L
-        val differ = MihomoConnectionSnapshotDiffer(nowMs = { now })
-        val first = differ.accept(connection(window(downloadEnd = 0), download = 0)).single()
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { now })
+        val first = cursor.accept(mihomoTestFrame(1, connection(window(downloadEnd = 0), download = 0))).snapshots.single()
         assertEquals("new", first.state)
-        val idle = window(sequence = 2, start = START + 1_000_000_000L, uploadStart = 100, downloadEnd = 0)
         now += 1_000L
-        assertTrue(differ.accept(connection(idle, download = 0)).isEmpty())
+        assertTrue(cursor.accept("").snapshots.isEmpty())
         val progress = window(sequence = 3, start = START + 2_000_000_000L, uploadStart = 100)
         now += 1_000L
-        val next = differ.accept(connection(progress)).single()
+        val next = cursor.accept(mihomoTestFrame(2, connection(progress))).snapshots.single()
         assertEquals("active", next.state)
         assertEquals(3L, next.transferWindows.single().sequence)
         assertEquals(1_000L, next.transferWindows.single().downloadEndBytes)

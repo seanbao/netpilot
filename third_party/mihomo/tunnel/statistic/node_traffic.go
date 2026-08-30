@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	C "github.com/metacubex/mihomo/constant"
 )
@@ -27,6 +28,10 @@ func (m *Manager) nodeTrafficSnapshot() map[string]NodeTraffic {
 	book := &m.nodeTraffic
 	book.mu.RLock()
 	defer book.mu.RUnlock()
+	return book.snapshotLocked()
+}
+
+func (book *nodeTrafficBook) snapshotLocked() map[string]NodeTraffic {
 	totals := make(map[string]NodeTraffic, len(book.nodes))
 	for name, counter := range book.nodes {
 		totals[name] = NodeTraffic{Upload: counter.upload.Load(), Download: counter.download.Load()}
@@ -38,8 +43,15 @@ func (m *Manager) nodeTrafficSnapshot() map[string]NodeTraffic {
 // retain the counters they joined with, so their final I/O cannot add to
 // the next session's totals.
 func (m *Manager) ResetNodeTraffic() {
+	m.monitor.mu.Lock()
+	defer m.monitor.mu.Unlock()
 	m.nodeTraffic.mu.Lock()
 	m.nodeTraffic.nodes = nil
+	m.monitor.startsAt = time.Now()
+	m.monitor.epoch.Add(1)
+	m.monitor.cursor = ""
+	m.monitor.rows = nil
+	m.monitor.nodeTotals = nil
 	m.nodeTraffic.mu.Unlock()
 }
 
@@ -48,7 +60,7 @@ type trackerTraffic struct {
 	nodes   []*nodeTrafficCounter
 }
 
-func (m *Manager) trackTraffic(chain C.Chain, enabled bool) trackerTraffic {
+func (m *Manager) trackTraffic(chain C.Chain, enabled bool, epoch uint64) trackerTraffic {
 	if !enabled {
 		return trackerTraffic{}
 	}
@@ -56,6 +68,9 @@ func (m *Manager) trackTraffic(chain C.Chain, enabled bool) trackerTraffic {
 	book := &m.nodeTraffic
 	book.mu.Lock()
 	defer book.mu.Unlock()
+	if epoch != m.monitor.epoch.Load() {
+		return traffic
+	}
 	if book.nodes == nil {
 		book.nodes = make(map[string]*nodeTrafficCounter)
 	}

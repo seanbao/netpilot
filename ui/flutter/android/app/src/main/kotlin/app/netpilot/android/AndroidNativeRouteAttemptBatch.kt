@@ -7,6 +7,7 @@ private val nativeUnsignedIntegerPattern = Regex("0|[1-9][0-9]*")
 private val routeAttemptEpochPattern = Regex("[0-9a-f]{32}")
 
 internal interface AndroidNativeRouteAttemptPort {
+    fun hasPending(): Boolean = true
     fun read(limit: Int): String
     fun acknowledge(encoded: String): String
     fun status(): String
@@ -15,6 +16,7 @@ internal interface AndroidNativeRouteAttemptPort {
 }
 
 internal object AndroidNativeRouteAttempts : AndroidNativeRouteAttemptPort {
+    override fun hasPending(): Boolean = Mihomo.hasPendingRouteAttemptObservations()
     override fun read(limit: Int): String = Mihomo.readRouteAttemptObservationsJSON(limit)
     override fun acknowledge(encoded: String): String = Mihomo.ackRouteAttemptObservationsJSON(encoded)
     override fun status(): String = Mihomo.routeAttemptObservationStatusJSON()

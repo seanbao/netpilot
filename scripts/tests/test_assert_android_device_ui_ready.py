@@ -51,6 +51,9 @@ class AndroidDeviceUiReadinessTest(unittest.TestCase):
                         if [[ "${FAKE_DUPLICATE_WAKEFULNESS:-0}" == "1" ]]; then
                             printf '  mWakefulness=Awake\n'
                         fi
+                        if [[ -n "${FAKE_VENDOR_WAKEFULNESS:-}" ]]; then
+                            printf 'mWakefulness=%s\n' "$FAKE_VENDOR_WAKEFULNESS"
+                        fi
                         ;;
                     "-s physical-serial shell dumpsys activity activities")
                         printf '    mKeyguardShowing=%s\n' \
@@ -157,6 +160,8 @@ class AndroidDeviceUiReadinessTest(unittest.TestCase):
         cases = (
             {"FAKE_DEVICE_STATE": "offline"},
             {"FAKE_WAKEFULNESS": "Asleep"},
+            {"FAKE_WAKEFULNESS": "Asleep", "FAKE_VENDOR_WAKEFULNESS": "1"},
+            {"FAKE_WAKEFULNESS": "1"},
             {"FAKE_KEYGUARD_SHOWING": "true"},
             {"FAKE_AOD_SHOWING": "true"},
             {"FAKE_DEVICE_LOCKED": "1"},
@@ -171,6 +176,8 @@ class AndroidDeviceUiReadinessTest(unittest.TestCase):
     def test_missing_or_ambiguous_framework_state_fails_closed(self) -> None:
         cases = (
             {"FAKE_DUPLICATE_WAKEFULNESS": "1"},
+            {"FAKE_VENDOR_WAKEFULNESS": "0"},
+            {"FAKE_DUPLICATE_WAKEFULNESS": "1", "FAKE_VENDOR_WAKEFULNESS": "1"},
             {"FAKE_CURRENT_USER": "not-a-user"},
             {"FAKE_ADB_FAIL": "1"},
             {"FAKE_TRUST_CURRENT_MARKER": "0"},
@@ -181,6 +188,13 @@ class AndroidDeviceUiReadinessTest(unittest.TestCase):
                 completed, output, _ = self._run(Path(temporary), **overrides)
                 self.assertNotEqual(0, completed.returncode)
                 self.assertFalse(output.exists())
+
+    def test_oppo_numeric_wakefulness_corroborates_framework_awake_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            completed, output, _ = self._run(Path(temporary), FAKE_VENDOR_WAKEFULNESS="1")
+
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            self.assertIn("android_device_ui_wakefulness=Awake\n", output.read_text())
 
     def test_aosp_and_oppo_current_user_lock_formats_are_supported(self) -> None:
         cases = (

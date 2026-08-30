@@ -327,24 +327,13 @@ internal object AndroidNetpilotActivityRequestProcessRuntime {
             ).absoluteFile,
         )
         val document = AndroidCancelableProfileFileDocument(
-            prepare = {
-                val mimeType = runCatching { resolver.getType(source) }.getOrNull()
-                val rawDisplayName = rawDisplayName(resolver, source, cancellationSignal)
-                if (
-                    !AndroidProfileFileSourceMetadataPolicy.acceptsProviderMetadata(
-                        mimeType,
-                        rawDisplayName,
-                    )
-                ) {
-                    throw AndroidProfileFileSourceInvalidException(
-                        "selected profile file MIME type is unsupported",
-                    )
-                }
-                AndroidProfileFileSourceMetadataPolicy.safeDisplayName(rawDisplayName)
-            },
+            readDisplayName = { rawDisplayName(resolver, source, cancellationSignal) },
             open = {
-                val descriptor = resolver.openAssetFileDescriptor(source, "r", cancellationSignal)
-                    ?: throw IllegalStateException("failed to open selected profile file")
+                val descriptor = try {
+                    resolver.openAssetFileDescriptor(source, "r", cancellationSignal)
+                } catch (_: SecurityException) {
+                    throw AndroidProfileFilePermissionDeniedException()
+                } ?: throw IllegalStateException("failed to open selected profile file")
                 try {
                     descriptor.createInputStream()
                 } catch (error: Throwable) {
@@ -409,9 +398,9 @@ internal object AndroidNetpilotActivityRequestProcessRuntime {
     private const val PROFILE_IMPORT_STAGING_DIRECTORY = "profile-import-host-staging"
 }
 
-/** Closes an active provider stream when the bounded OP211 execution deadline wins. */
-private class AndroidCancelableProfileFileDocument(
-    private val prepare: () -> String,
+/** Reads the selected file and closes the provider stream when the OP211 deadline wins. */
+internal class AndroidCancelableProfileFileDocument(
+    private val readDisplayName: () -> String?,
     private val open: () -> InputStream,
     private val decode: (String, InputStream) -> AndroidStagedProfileFileActivityResult,
     private val cancelPlatform: () -> Unit,
@@ -421,7 +410,9 @@ private class AndroidCancelableProfileFileDocument(
 
     fun read(): AndroidStagedProfileFileActivityResult {
         check(!cancelled.get()) { "profile file read was cancelled before provider access" }
-        val sourceName = prepare()
+        // Providers may omit the name or label YAML as generic binary data.
+        // Use the name for presentation and validate the document from its bytes.
+        val sourceName = AndroidProfileFileSourceMetadataPolicy.safeDisplayName(readDisplayName())
         check(!cancelled.get()) { "profile file read was cancelled during provider metadata access" }
         val input = open()
         check(activeInput.compareAndSet(null, input)) { "profile file input was already opened" }

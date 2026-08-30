@@ -170,16 +170,34 @@ func validateOrdinarySource(source RuntimeOrdinaryTargetObservationSource) error
 	return nil
 }
 
-func ordinarySourceConfigLocked(store *stateStore, source RuntimeOrdinaryTargetObservationSource, now int64) (*model.RuntimeConfig, error) {
+type ordinarySourceConfigIdentity struct {
+	profile     routing.ProfileIdentity
+	revision    string
+	publication RuntimeCatalogPublication
+}
+
+// This cache lives only within one report's store lock and clock sample.
+// Network/DNS custody, source identity and admission time are row-specific.
+type ordinarySourceConfigCache map[ordinarySourceConfigIdentity]bool
+
+func (cache ordinarySourceConfigCache) accepts(source RuntimeOrdinaryTargetObservationSource, now int64, verifyConfig func(RuntimeOrdinaryTargetObservationSource) bool) bool {
 	if validateOrdinarySource(source) != nil || now < source.IssuedAtUnixMS || now >= source.ValidUntilUnixMS {
-		return nil, ErrRuntimeOrdinaryTargetObservation
+		return false
 	}
+	key := ordinarySourceConfigIdentity{source.Profile, source.ConfigurationRevision, source.Publication}
+	verified, found := cache[key]
+	if !found {
+		verified = verifyConfig(source)
+		cache[key] = verified
+	}
+	return verified
+}
+
+func ordinarySourceConfigMatchesLocked(store *stateStore, source RuntimeOrdinaryTargetObservationSource, now int64) bool {
 	config, err := runtimeTargetConfigLocked(store, source.Profile.ID, now)
-	if err != nil || config.Profile.ContentSHA256 != source.Profile.ContentSHA256 || config.ConfigurationRevision != source.ConfigurationRevision ||
-		!runtimeCatalogArtifactIssuedLocked(store, config, source.Publication.ArtifactSHA256) {
-		return nil, ErrRuntimeOrdinaryTargetObservation
-	}
-	return config, nil
+	return err == nil && config.Profile.ContentSHA256 == source.Profile.ContentSHA256 &&
+		config.ConfigurationRevision == source.ConfigurationRevision &&
+		runtimeCatalogArtifactIssuedLocked(store, config, source.Publication.ArtifactSHA256)
 }
 
 func ordinaryMetadata(stored storedProfile, source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts) *RuntimeOrdinaryTargetObservationMetadata {
@@ -431,18 +449,22 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		index int
 		event RuntimeTargetEvent
 	}
+	nowMS := now.UnixMilli()
+	configs := make(ordinarySourceConfigCache)
+	verifyConfig := func(source RuntimeOrdinaryTargetObservationSource) bool {
+		return ordinarySourceConfigMatchesLocked(store, source, nowMS)
+	}
 	for _, w := range witnesses {
 		source, facts, valid := readOrdinaryWitness(w)
 		event := facts.Event
 		receipt := RuntimeTargetEventReceipt{AttemptID: event.AttemptID, Stage: event.Stage, ProducerTargetEpoch: event.TargetEpoch, Disposition: "rejected", ReasonCode: "ordinary_source_unavailable"}
-		config, err := ordinarySourceConfigLocked(store, source, now.UnixMilli())
-		if !valid || err != nil || validateOrdinaryFacts(source, facts, now.UnixMilli()) != nil {
+		if !valid || !configs.accepts(source, nowMS, verifyConfig) || validateOrdinaryFacts(source, facts, nowMS) != nil {
 			result.RejectedCount++
 			result.Receipts = append(result.Receipts, receipt)
 			continue
 		}
 		if result.ConfigurationRevision == "" {
-			result.ConfigurationRevision = config.ConfigurationRevision
+			result.ConfigurationRevision = source.ConfigurationRevision
 		}
 		descriptor, _ := runtimeTargetDescriptor(event)
 		receipt.Target = &descriptor.Identity
@@ -452,7 +474,7 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 			result.Receipts = append(result.Receipts, receipt)
 			continue
 		}
-		// ordinarySourceConfigLocked just checked profile/content/revision and
+		// The configuration cache checked profile/content/revision and
 		// issued artifact under this lock. Callers supply no origin fields.
 		event.OrdinaryObservation = ordinaryMetadata(store.state.Profiles[source.Profile.ID], source, facts)
 		duplicate, conflict := false, false

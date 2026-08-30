@@ -40,6 +40,14 @@ func compactMetricSamples(samples []model.MetricSample, profileID string, knownP
 }
 
 func normalizeMetricSample(sample model.MetricSample, profileID string, knownPaths map[string]model.PathRef, now int64) (model.MetricSample, bool) {
+	normalized, ok := normalizeMetricSampleFields(sample, profileID, knownPaths, now)
+	normalized.Provenance = cloneRuntimeEvidenceProvenance(normalized.Provenance)
+	return normalized, ok
+}
+
+// normalizeMetricSampleFields leaves the provenance attached to the source so
+// bounded queries can detach only the normalized rows that they return.
+func normalizeMetricSampleFields(sample model.MetricSample, profileID string, knownPaths map[string]model.PathRef, now int64) (model.MetricSample, bool) {
 	if sample.ProfileID != "" && sample.ProfileID != profileID {
 		return model.MetricSample{}, false
 	}
@@ -85,7 +93,6 @@ func normalizeMetricSample(sample model.MetricSample, profileID string, knownPat
 	if !shouldKeepMetricSample(sample) {
 		return model.MetricSample{}, false
 	}
-	sample.Provenance = cloneRuntimeEvidenceProvenance(sample.Provenance)
 	return sample, true
 }
 

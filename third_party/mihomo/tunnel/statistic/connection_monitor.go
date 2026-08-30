@@ -1,0 +1,244 @@
+package statistic
+
+import (
+	"bytes"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	C "github.com/metacubex/mihomo/constant"
+)
+
+const (
+	connectionMonitorHeartbeat = 10 * time.Second
+	trialMonitorLifetime       = 60 * time.Second
+	trialMonitorWindowBatch    = 4
+)
+
+// One Android connection monitor owns the latest cursor. Loss, reuse or a
+// mismatch requests a complete catchup without a second retained tracker set.
+type connectionMonitor struct {
+	mu         sync.Mutex
+	epoch      atomic.Uint64
+	startsAt   time.Time
+	cursor     string
+	sequence   uint64
+	scan       uint64
+	rows       map[string]connectionMonitorRow
+	nodeTotals map[string]NodeTraffic
+}
+
+type connectionMonitorRow struct {
+	info             *TrackerInfo
+	seen             uint64
+	terminal         bool
+	emittedAt        time.Time
+	upload, download int64
+	windowSequence   int64
+	trial            bool
+}
+
+type ConnectionMonitorEvent struct {
+	*TrackerInfo
+	State string `json:"state"`
+}
+
+type ConnectionMonitorSnapshot struct {
+	Epoch       string                   `json:"epoch"`
+	Cursor      string                   `json:"cursor"`
+	Full        bool                     `json:"full"`
+	Connections []ConnectionMonitorEvent `json:"connections,omitempty"`
+	NodeTraffic *map[string]NodeTraffic  `json:"nodeTraffic,omitempty"`
+}
+
+// SnapshotConnectionMonitor returns nil when the supplied cursor is still
+// current and there is nothing to publish. Its rows are detached on emission.
+func (m *Manager) SnapshotConnectionMonitor(cursor string) *ConnectionMonitorSnapshot {
+	return m.snapshotConnectionMonitor(cursor, time.Now())
+}
+
+func (m *Manager) snapshotConnectionMonitor(cursor string, now time.Time) *ConnectionMonitorSnapshot {
+	monitor := &m.monitor
+	monitor.mu.Lock()
+	defer monitor.mu.Unlock()
+	epoch := monitor.epoch.Load()
+	full := cursor == "" || cursor != monitor.cursor
+	previousRows := monitor.rows
+	if full {
+		monitor.rows = make(map[string]connectionMonitorRow)
+	}
+	monitor.scan++
+	scan := monitor.scan
+	var events []ConnectionMonitorEvent
+	m.connections.Range(func(id string, tracker Tracker) bool {
+		info := tracker.Info()
+		if info.monitorEpoch != epoch {
+			return true
+		}
+		row := monitor.rows[id]
+		if row.terminal {
+			// Leave publishes its frozen record before removing the live entry.
+			return true
+		}
+		state := "active"
+		if row.info != info || row.emittedAt.IsZero() {
+			row = connectionMonitorRow{info: info, trial: monitorTrialBound(info.Metadata)}
+			state = "new"
+		}
+		if snapshot := info.monitorActive(&row, now); snapshot != nil {
+			events = append(events, ConnectionMonitorEvent{TrackerInfo: snapshot, State: state})
+		}
+		row.seen = scan
+		monitor.rows[id] = row
+		return true
+	})
+
+	if m.recentlyClosedLen() != 0 {
+		cutoff := now.Add(-recentlyClosedMaximumRetention)
+		m.recentlyClosed.Range(func(id string, closed *recentlyClosedTracker) bool {
+			info := closed.info
+			if info == nil || info.monitorEpoch != epoch || info.Start.Before(monitor.startsAt) || closed.closedAt.Before(cutoff) {
+				return true
+			}
+			row := monitor.rows[id]
+			if !row.terminal {
+				events = append(events, ConnectionMonitorEvent{TrackerInfo: info.snapshot(nil), State: "closed"})
+			}
+			monitor.rows[id] = connectionMonitorRow{info: info, seen: scan, terminal: true}
+			return true
+		})
+	}
+	for id, row := range previousRows {
+		if row.seen == scan {
+			continue
+		}
+		if full {
+			if _, seen := monitor.rows[id]; seen {
+				continue
+			}
+		}
+		if row.terminal {
+			delete(monitor.rows, id)
+			continue
+		}
+		// Range is concurrent with Join/Leave. Recheck membership before
+		// settling a missed row. An expired terminal still has its frozen
+		// counters and timestamp in the original tracker's sampler.
+		if _, active := m.connections.Load(id); active {
+			continue
+		}
+		info := row.info
+		if closed, ok := m.recentlyClosed.Load(id); ok {
+			info = closed.info
+		}
+		snapshot := info.snapshot(nil)
+		if snapshot.ClosedAt == nil {
+			closedAt := now
+			snapshot.ClosedAt = &closedAt
+		}
+		events = append(events, ConnectionMonitorEvent{TrackerInfo: snapshot, State: "closed"})
+		monitor.rows[id] = connectionMonitorRow{info: info, seen: scan, terminal: true}
+	}
+
+	nodes := m.monitorNodeTraffic(monitor, full)
+	if !full && len(events) == 0 && nodes == nil {
+		return nil
+	}
+	slices.SortFunc(events, func(left, right ConnectionMonitorEvent) int {
+		if left.ClosedAt == nil && right.ClosedAt != nil {
+			return -1
+		}
+		if left.ClosedAt != nil && right.ClosedAt == nil {
+			return 1
+		}
+		return bytes.Compare(left.UUID[:], right.UUID[:])
+	})
+	monitor.sequence++
+	epochText := strconv.FormatUint(epoch, 10)
+	monitor.cursor = epochText + ":" + strconv.FormatUint(monitor.sequence, 10)
+	return &ConnectionMonitorSnapshot{
+		Epoch: epochText, Cursor: monitor.cursor, Full: full, Connections: events, NodeTraffic: nodes,
+	}
+}
+
+func (m *Manager) monitorNodeTraffic(monitor *connectionMonitor, full bool) *map[string]NodeTraffic {
+	book := &m.nodeTraffic
+	book.mu.RLock()
+	defer book.mu.RUnlock()
+	if !full && len(book.nodes) == len(monitor.nodeTotals) {
+		changed := false
+		for name, counter := range book.nodes {
+			previous, exists := monitor.nodeTotals[name]
+			if !exists || previous.Upload != counter.upload.Load() || previous.Download != counter.download.Load() {
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return nil
+		}
+	}
+	totals := book.snapshotLocked()
+	monitor.nodeTotals = maps.Clone(totals)
+	return &totals
+}
+
+func (info *TrackerInfo) monitorActive(row *connectionMonitorRow, now time.Time) *TrackerInfo {
+	windows := info.TransferWindows
+	var upload, download int64
+	if sampler := info.transfer; sampler != nil {
+		sampler.mu.Lock()
+		defer sampler.mu.Unlock()
+		if sampler.closedAt != nil {
+			return nil // The recently closed scan owns the terminal event.
+		}
+		upload, download = sampler.sampleLocked(info, false)
+		windows = sampler.windows
+	} else {
+		upload, download = info.UploadTotal.Load(), info.DownloadTotal.Load()
+	}
+	var sequence int64
+	if len(windows) != 0 {
+		sequence = windows[len(windows)-1].Sequence
+	}
+	age := now.Sub(info.Start)
+	// Ordinary idle windows ride the heartbeat. A trial needs four-window
+	// updates so its eight-slot ring can never overwrite unreported evidence
+	// during normal one-second polling.
+	trialProgress := row.trial &&
+		age >= 0 && age < trialMonitorLifetime && sequence >= row.windowSequence &&
+		sequence-row.windowSequence >= trialMonitorWindowBatch
+	if !row.emittedAt.IsZero() && now.UnixMilli() >= row.emittedAt.UnixMilli() &&
+		now.Sub(row.emittedAt) < connectionMonitorHeartbeat &&
+		row.upload == upload && row.download == download && !trialProgress &&
+		!(sequence == 0 && row.windowSequence != 0) {
+		return nil
+	}
+	row.emittedAt, row.upload, row.download, row.windowSequence = now, upload, download, sequence
+	return info.detachedSnapshot(upload, download, nil, slices.Clone(windows))
+}
+
+var (
+	monitorTrialIdentity = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	monitorTrialAttempt  = regexp.MustCompile(`^[0-9a-f]{32}:([1-9][0-9]{0,19})$`)
+	monitorTrialOwner    = regexp.MustCompile(`^rm1:([0-9a-f]{32}):([1-9][0-9]{0,18})$`)
+)
+
+func monitorTrialBound(metadata *C.Metadata) bool {
+	if metadata == nil || !monitorTrialIdentity.MatchString(metadata.RouteTransferTrialIdentitySHA256) {
+		return false
+	}
+	attempt := monitorTrialAttempt.FindStringSubmatch(metadata.RouteAttemptID)
+	owner := monitorTrialOwner.FindStringSubmatch(metadata.RouteAttemptOwnerEpoch)
+	if attempt == nil || owner == nil || strings.Trim(owner[1], "0") == "" {
+		return false
+	}
+	_, attemptErr := strconv.ParseUint(attempt[1], 10, 64)
+	_, ownerErr := strconv.ParseUint(owner[2], 10, 63)
+	return attemptErr == nil && ownerErr == nil
+}
