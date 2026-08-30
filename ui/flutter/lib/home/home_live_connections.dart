@@ -57,6 +57,9 @@ class _LiveConnectionProjection {
           line.observation.routeSource == RuntimeRouteSource.unknown;
       for (final node in line.nodeIds) {
         byNode.putIfAbsent(node, () => []).add(line);
+        if (line.observation.active) {
+          activeByNode.update(node, (count) => count + 1, ifAbsent: () => 1);
+        }
       }
       if (line.observation.active) {
         active++;
@@ -69,16 +72,16 @@ class _LiveConnectionProjection {
     }
 
     int compareNodes(HomeNetworkNode a, HomeNetworkNode b) {
+      final selectors = compareHomeSelectorPriority(a, b);
+      if (selectors != 0) return selectors;
       final count =
-          (byNode[b.id]?.length ?? 0).compareTo(byNode[a.id]?.length ?? 0);
+          (activeByNode[b.id] ?? 0).compareTo(activeByNode[a.id] ?? 0);
       if (count != 0) return count;
-      return a.kind == b.kind
-          ? a.name.compareTo(b.name)
-          : a.kind.index.compareTo(b.kind.index);
+      final name = a.name.compareTo(b.name);
+      return name != 0 ? name : a.kind.index.compareTo(b.kind.index);
     }
 
-    // Only the six leading nodes have cells. Select them in one pass using
-    // the same count, kind and name order as the full inventory.
+    // Select the six leading nodes in one pass.
     const limit = 6;
     for (final node in scene.nodes) {
       if (nodes.length == limit && compareNodes(node, nodes.last) >= 0) {
@@ -93,6 +96,7 @@ class _LiveConnectionProjection {
   final List<HomeNetworkConnection> lines;
   final Map<String, HomeNetworkNode> byId;
   final byNode = <String, List<HomeNetworkConnection>>{};
+  final activeByNode = <String, int>{};
   final activeByExit = <String, int>{};
   final nodes = <HomeNetworkNode>[];
   final distinct = <TargetIdentityView, HomeNetworkConnection>{};
@@ -490,9 +494,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   : constraints.maxWidth) -
           20;
       const tileGap = 6.0;
-      final tileWidth = matrixWidth >= 224 && !scaled
-          ? (matrixWidth - tileGap) / 2
-          : matrixWidth;
+      final twoColumns = matrixWidth >= 224 && !scaled;
       final maxNodeBytes = projection.nodes.fold<int>(0, (peak, node) {
         final t = widget.sessionTraffic?[node.name];
         final total = t == null ? 0 : t.upload + t.download;
@@ -505,37 +507,54 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         icon: Icons.hub_outlined,
       );
       final showProbe = current && widget.onProbePaths != null;
+      Widget nodeTile(HomeNetworkNode node) => KeyedSubtree(
+            key: ValueKey((node.kind, node.name)),
+            child: _NodeCell(
+              key: ValueKey(node.id),
+              node: node,
+              lines: projection.byNode[node.id] ?? const [],
+              traffic: widget.sessionTraffic?[node.name],
+              probe: current && node.configured
+                  ? _measurements[(
+                      node.kind == HomeNetworkNodeKind.group
+                          ? 'proxy_group'
+                          : 'node',
+                      node.name
+                    )]
+                  : null,
+              maxTrafficBytes: maxNodeBytes,
+              current: current,
+              onTap: () => widget.onInspectNode(node),
+              selectorControl: _selectorControl(node),
+            ),
+          );
+      final tiles = projection.nodes.map(nodeTile).toList();
       final matrix = AeroGridEntrance(
           order: 1,
           child: panel(
             text('出口与策略组', 'Exits and groups'),
-            Wrap(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: tileGap,
-              runSpacing: tileGap,
               children: [
-                for (final node in projection.nodes)
-                  SizedBox(
-                    key: ValueKey((node.kind, node.name)),
-                    width: tileWidth,
-                    child: _NodeCell(
-                      key: ValueKey(node.id),
-                      node: node,
-                      lines: projection.byNode[node.id] ?? const [],
-                      traffic: widget.sessionTraffic?[node.name],
-                      probe: current && node.configured
-                          ? _measurements[(
-                              node.kind == HomeNetworkNodeKind.group
-                                  ? 'proxy_group'
-                                  : 'node',
-                              node.name
-                            )]
-                          : null,
-                      maxTrafficBytes: maxNodeBytes,
-                      current: current,
-                      onTap: () => widget.onInspectNode(node),
-                      selectorControl: _selectorControl(node),
-                    ),
-                  ),
+                if (twoColumns)
+                  for (var index = 0; index < tiles.length; index += 2)
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: tileGap,
+                        children: [
+                          Expanded(child: tiles[index]),
+                          Expanded(
+                            child: index + 1 < tiles.length
+                                ? tiles[index + 1]
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ),
+                    )
+                else
+                  ...tiles,
               ],
             ),
             showProbe

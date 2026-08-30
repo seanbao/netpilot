@@ -19,6 +19,7 @@ import 'home_live_connections.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
+import 'home_selector_selection_result.dart';
 
 class HomeRoutingGuideScope extends InheritedWidget {
   const HomeRoutingGuideScope({
@@ -202,48 +203,79 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _snapshot?.stateVersion.covers(widget.minimumStateVersion) == true;
 
   SelectorGroupOverridesView get _selectorOverrides {
-    final config = widget.runtimeConfig;
-    final observed = _snapshot;
-    if (config != null &&
-        config.profileId == widget.owner.profileId &&
-        (observed == null ||
-            config.stateVersion.covers(observed.stateVersion))) {
-      return config.selectorOverrides;
+    RuntimeConfigView? latest;
+    for (final config in [widget.runtimeConfig, _selectorReadback, _snapshot]) {
+      if (config != null &&
+          config.profileId == widget.owner.profileId &&
+          (latest == null ||
+              config.stateVersion.covers(latest.stateVersion) &&
+                  config.selectorOverrides.controlRevision >=
+                      latest.selectorOverrides.controlRevision)) {
+        latest = config;
+      }
     }
-    return observed?.selectorOverrides ?? SelectorGroupOverridesView.empty;
+    return latest?.selectorOverrides ?? SelectorGroupOverridesView.empty;
   }
 
+  final _selectorChanges = ValueNotifier(0);
+  RuntimeConfigView? _selectorReadback;
+  PathProbeResultView? _invalidatedSelectorProbe;
   LiveSelectorGroupsView? _liveSelectors;
-  int _selectorRead = 0;
+  Future<LiveSelectorGroupsView?>? _selectorRequest;
+  Timer? _selectorFreshness;
+  int _selectorReadGeneration = 0;
 
-  Future<LiveSelectorGroupsView?> _readLiveSelectors() async {
+  Future<LiveSelectorGroupsView?> _readLiveSelectors({bool force = false}) {
     final read = widget.readLiveSelectorGroups;
-    final profile = widget.profile;
-    if (read == null ||
-        !widget.snapshotAuthorityConfirmed ||
-        profile == null ||
-        !profile.proxyGroups
-            .any((group) => group.type.toLowerCase() == 'select')) {
-      return null;
-    }
-    final owner = widget.owner;
-    final request = ++_selectorRead;
-    LiveSelectorGroupsView? result;
-    try {
-      result = await read().timeout(const Duration(seconds: 5));
-    } catch (_) {
-      // The traffic panel can still display its independently sourced records.
-    }
     if (!mounted ||
-        widget.owner != owner ||
-        widget.profile?.contentSha256 != profile.contentSha256 ||
-        !widget.snapshotAuthorityConfirmed) {
-      return null;
+        !_foreground ||
+        read == null ||
+        !widget.snapshotAuthorityConfirmed ||
+        widget.profile?.proxyGroups
+                .any((group) => group.type.toLowerCase() == 'select') !=
+            true) {
+      return Future.value();
     }
-    if (request != _selectorRead) return _liveSelectors;
-    setState(
-        () => _liveSelectors = result?.tunnelRunning == true ? result : null);
-    return _liveSelectors;
+    if (!force) {
+      if (_selectorRequest case final pending?) return pending;
+      if (_selectorFreshness?.isActive == true) {
+        return Future.value(_liveSelectors);
+      }
+    }
+    _selectorFreshness?.cancel();
+    final request = ++_selectorReadGeneration;
+    return _selectorRequest = _fetchLiveSelectors(read, request);
+  }
+
+  Future<LiveSelectorGroupsView?> _fetchLiveSelectors(
+      Future<LiveSelectorGroupsView?> Function() read, int request) async {
+    try {
+      final result =
+          await Future.sync(read).timeout(const Duration(seconds: 5));
+      if (!mounted || request != _selectorReadGeneration || result == null) {
+        return null;
+      }
+      final previous = _liveSelectors;
+      if (result.tunnelRunning &&
+          previous?.ownerEpoch == result.ownerEpoch &&
+          result.proxyRevision < previous!.proxyRevision) {
+        return null;
+      }
+      setState(() => _liveSelectors = result);
+      _selectorFreshness = Timer(const Duration(seconds: 3), () {});
+      _selectorChanges.value++;
+      return result;
+    } catch (_) {
+      return null;
+    } finally {
+      if (request == _selectorReadGeneration) _selectorRequest = null;
+    }
+  }
+
+  void _invalidateSelectorRead() {
+    _selectorReadGeneration++;
+    _selectorRequest = null;
+    _selectorFreshness?.cancel();
   }
 
   @override
@@ -252,6 +284,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    unawaited(_readLiveSelectors());
   }
 
   @override
@@ -266,21 +299,34 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   @override
   void didUpdateWidget(HomeTrafficOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.owner != widget.owner ||
+    final ownerChanged = oldWidget.owner != widget.owner ||
         oldWidget.profile?.contentSha256 != widget.profile?.contentSha256 ||
-        !widget.minimumStateVersion
-            .sameLineage(oldWidget.minimumStateVersion)) {
-      _restart(clear: true);
-    } else if (oldWidget.snapshotAuthorityConfirmed !=
-        widget.snapshotAuthorityConfirmed) {
+        !widget.minimumStateVersion.sameLineage(oldWidget.minimumStateVersion);
+    final authorityChanged = oldWidget.snapshotAuthorityConfirmed !=
+        widget.snapshotAuthorityConfirmed;
+    if (ownerChanged) {
       _liveSelectors = null;
-      _selectorRead++;
+      _selectorReadback = null;
+      _invalidatedSelectorProbe = null;
+      _invalidateSelectorRead();
+      _restart(clear: true);
+    } else if (authorityChanged) {
+      _invalidateSelectorRead();
       _needsFreshRead = true;
       _restart();
     } else if (oldWidget.minimumStateVersion != widget.minimumStateVersion &&
         !_reading &&
         _snapshot?.stateVersion.covers(widget.minimumStateVersion) == false) {
       _restart();
+    }
+    if (ownerChanged || authorityChanged) unawaited(_readLiveSelectors());
+    if (ownerChanged ||
+        authorityChanged ||
+        oldWidget.runtimeConfig?.selectorOverrides !=
+            widget.runtimeConfig?.selectorOverrides) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _selectorChanges.value++;
+      });
     }
   }
 
@@ -293,6 +339,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _needsFreshRead = true;
       _restart();
     });
+    if (foreground) {
+      unawaited(_readLiveSelectors(force: true));
+    } else {
+      _invalidateSelectorRead();
+    }
   }
 
   void _restart({bool clear = false}) {
@@ -301,8 +352,6 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _reading = false;
     if (clear) {
       _snapshot = null;
-      _liveSelectors = null;
-      _selectorRead++;
       _failed = false;
       _needsFreshRead = true;
       _onlyRerouted = false;
@@ -313,7 +362,6 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   Future<void> _read() async {
     if (!_active || _reading) return;
     _reading = true;
-    unawaited(_readLiveSelectors());
     final generation = _generation;
     bool current() => _active && generation == _generation;
     try {
@@ -338,11 +386,15 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         throw const FormatException(
             'Traffic preview profile or version changed');
       }
+      final previousControlRevision = _selectorOverrides.controlRevision;
       setState(() {
         _snapshot = snapshot;
         _failed = false;
         _needsFreshRead = false;
       });
+      if (_selectorOverrides.controlRevision != previousControlRevision) {
+        _selectorChanges.value++;
+      }
     } catch (_) {
       if (current()) {
         setState(() {
@@ -362,7 +414,13 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   @override
   void dispose() {
     _refresh?.cancel();
+    _invalidateSelectorRead();
     WidgetsBinding.instance.removeObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // A modal can still be open after Home switches to its stopped layout.
+      _selectorChanges.value++;
+      _selectorChanges.dispose();
+    });
     super.dispose();
   }
 
@@ -477,6 +535,12 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         widget.owner == owner &&
         widget.profile?.contentSha256 == profileHash &&
         widget.minimumStateVersion.sameLineage(version);
+    bool currentNodeInventory() =>
+        sameSceneOwner() &&
+        widget.snapshotAuthorityConfirmed &&
+        _liveSelectors?.tunnelRunning != false;
+    bool canSwitchSelector() =>
+        currentNodeInventory() && widget.onSelectGroupMember != null;
     final check = _hasFreshSnapshot && widget.onCheck != null
         ? (TargetIdentityView target) {
             if (sameSceneOwner() && _hasFreshSnapshot) {
@@ -530,41 +594,76 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         );
     PathProbeResultView? currentProbe() {
       final probe = widget.pathProbeResult;
-      return _hasFreshSnapshot &&
-              probe != null &&
-              probe.profileId == widget.profile?.id &&
-              runtimeEvidenceProvenanceMatchesOwner(probe.provenance, owner)
-          ? probe
-          : null;
+      if (!_hasFreshSnapshot ||
+          probe == null ||
+          probe.profileId != widget.profile?.id ||
+          !runtimeEvidenceProvenanceMatchesOwner(probe.provenance, owner)) {
+        return null;
+      }
+      final revision = widget.runtimeConfig?.selectorOverrides.controlRevision;
+      return identical(probe, _invalidatedSelectorProbe) ||
+              revision != null && revision != _selectorOverrides.controlRevision
+          ? probe.withoutGroupMeasurements()
+          : probe;
     }
 
     Future<void> inspectSelector(
         BuildContext sheetContext, HomeNetworkNode node) async {
       final group = node.selectorGroup;
-      if (group == null ||
-          widget.onSelectGroupMember == null ||
-          !sameSceneOwner()) {
-        return;
-      }
+      if (group == null || !canSwitchSelector()) return;
+      final probe = widget.pathProbeResult;
       await showSelectorGroupSheet(
         sheetContext,
         group: group,
         overrides: _selectorOverrides,
-        liveGroup: _liveSelectors?.groups[group.name],
-        readLiveGroup: widget.readLiveSelectorGroups == null
+        selectionChanges: _selectorChanges,
+        currentSelection: () => (
+          canSwitch: canSwitchSelector(),
+          liveGroup:
+              sameSceneOwner() ? _liveSelectors?.groups[group.name] : null,
+          groupProbeCurrent: !identical(probe, _invalidatedSelectorProbe),
+          overrides: sameSceneOwner()
+              ? _selectorOverrides
+              : SelectorGroupOverridesView.empty,
+        ),
+        readLiveSelectors: widget.readLiveSelectorGroups == null
             ? null
-            : () async {
+            : ({required bool force}) async {
                 if (!sameSceneOwner()) return null;
-                final live = await _readLiveSelectors();
-                return live?.groups[group.name];
+                return _readLiveSelectors(force: force);
               },
         probeSession: currentProbe(),
         savedGrant: widget.hasSavedSelectorGroupGrant?.call(group.name),
         onSelectGroupMember: (action,
             {required closeExistingConnections}) async {
-          if (!sameSceneOwner()) return null;
-          return widget.onSelectGroupMember?.call(action,
+          if (!canSwitchSelector()) {
+            return const HomeSelectorSelectionResult(
+                HomeSelectorSelectionStatus.failed);
+          }
+          final result = await widget.onSelectGroupMember!(action,
               closeExistingConnections: closeExistingConnections);
+          if (!sameSceneOwner()) {
+            return const HomeSelectorSelectionResult(
+                HomeSelectorSelectionStatus.failed);
+          }
+          if (result.runtimeConfig != null || result.committed) {
+            setState(() {
+              _selectorReadback = result.runtimeConfig ?? _selectorReadback;
+              if (result.committed) {
+                _invalidatedSelectorProbe = widget.pathProbeResult;
+              }
+            });
+            _selectorChanges.value++;
+          }
+          if (!result.committed &&
+              result.status != HomeSelectorSelectionStatus.conflict) {
+            return result;
+          }
+          final readback = await _readLiveSelectors(force: true);
+          return HomeSelectorSelectionResult(result.status,
+              runtimeConfig: result.runtimeConfig,
+              committed: result.committed,
+              liveReadback: readback);
         },
       );
     }
@@ -572,6 +671,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     Future<void> showHomeNodesSheet() async {
       final inventory = projection.scene.nodes.toList()
         ..sort((a, b) {
+          final selectors = compareHomeSelectorPriority(a, b);
+          if (selectors != 0) return selectors;
           final traffic = (counts[b.id] ?? 0).compareTo(counts[a.id] ?? 0);
           return traffic == 0 ? a.name.compareTo(b.name) : traffic;
         });
@@ -579,6 +680,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         title: text('线路节点', 'Network nodes'),
         closeLabel: text('关闭节点列表', 'Close node list'),
         searchLabel: text('搜索节点或类型', 'Search nodes or types'),
+        changes: _selectorChanges,
+        unavailable: () => currentNodeInventory()
+            ? null
+            : text('VPN 会话暂不可用', 'VPN session unavailable'),
         items: inventory,
         icon: Icons.hub_outlined,
         name: (node) => node.name,
@@ -598,22 +703,22 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   widget.onSelectGroupMember == null)) {
             return null;
           }
-          return StatefulBuilder(
-              builder: (context, updateRow) => HomeSelectorGroupControl(
-                    group: group,
-                    liveGroup: _liveSelectors?.groups[group.name],
-                    manualSelection: _selectorOverrides.selections[node.name],
-                    onSwitch: widget.onSelectGroupMember == null
-                        ? null
-                        : () async {
-                            FocusScope.of(context).unfocus();
-                            await inspectSelector(context, node);
-                            if (context.mounted) updateRow(() {});
-                          },
-                  ));
+          return Builder(
+            builder: (rowContext) => HomeSelectorGroupControl(
+              group: group,
+              liveGroup: _liveSelectors?.groups[group.name],
+              manualSelection: _selectorOverrides.selections[node.name],
+              onSwitch: canSwitchSelector()
+                  ? () {
+                      FocusScope.of(rowContext).unfocus();
+                      unawaited(inspectSelector(rowContext, node));
+                    }
+                  : null,
+            ),
+          );
         },
       );
-      if (node != null && context.mounted && sameSceneOwner()) {
+      if (node != null && context.mounted && currentNodeInventory()) {
         await inspectNode(node);
       }
     }
@@ -853,7 +958,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           pathProbeResult: currentProbe(),
           selectorOverrides: _selectorOverrides,
           liveSelectorGroups: _liveSelectors?.groups ?? const {},
-          onSwitchSelector: widget.onSelectGroupMember == null
+          onSwitchSelector: !canSwitchSelector()
               ? null
               : (node) => unawaited(inspectSelector(context, node)),
           probeInProgress: widget.probeInProgress,
@@ -936,32 +1041,41 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     String Function(T)? description,
     String Function(T)? count,
     Widget? Function(T)? supplementary,
+    Listenable? changes,
+    String? Function()? unavailable,
     bool monospaceName = false,
   }) {
     final hasConnectionControls =
         ConnectionControlsScope.maybeOf(context) != null;
     return showHomeNetworkInspectionSheet<T>(
       context,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-            bottom: hasConnectionControls
-                ? 0
-                : MediaQuery.viewInsetsOf(context).bottom),
-        child: _HomeNetworkChoices<T>(
-          title: title,
-          closeLabel: closeLabel,
-          searchLabel: searchLabel,
-          icon: icon,
-          items: items,
-          name: name,
-          description: description,
-          searchPath: searchPath,
-          tag: tag,
-          count: count,
-          supplementary: supplementary,
-          monospaceName: monospaceName,
-        ),
-      ),
+      builder: (context) {
+        Widget choices() => Padding(
+              padding: EdgeInsets.only(
+                  bottom: hasConnectionControls
+                      ? 0
+                      : MediaQuery.viewInsetsOf(context).bottom),
+              child: _HomeNetworkChoices<T>(
+                title: title,
+                closeLabel: closeLabel,
+                searchLabel: searchLabel,
+                icon: icon,
+                items: items,
+                name: name,
+                description: description,
+                searchPath: searchPath,
+                tag: tag,
+                count: count,
+                supplementary: supplementary,
+                monospaceName: monospaceName,
+                unavailable: unavailable?.call(),
+              ),
+            );
+        return changes == null || !mounted
+            ? choices()
+            : ListenableBuilder(
+                listenable: changes, builder: (context, _) => choices());
+      },
     );
   }
 
@@ -1003,6 +1117,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     this.count,
     this.description,
     this.supplementary,
+    this.unavailable,
   });
 
   final String title, closeLabel, searchLabel;
@@ -1012,6 +1127,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final ({String label, bool technical}) Function(T) tag;
   final String Function(T)? description, count;
   final Widget? Function(T)? supplementary;
+  final String? unavailable;
   final bool monospaceName;
 
   @override
@@ -1030,13 +1146,15 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final matches = query.isEmpty
-        ? widget.items
-        : widget.items
-            .where((item) =>
-                widget.name(item).toLowerCase().contains(query) ||
-                widget.searchPath(item).toLowerCase().contains(query))
-            .toList(growable: false);
+    final matches = widget.unavailable != null
+        ? <T>[]
+        : query.isEmpty
+            ? widget.items
+            : widget.items
+                .where((item) =>
+                    widget.name(item).toLowerCase().contains(query) ||
+                    widget.searchPath(item).toLowerCase().contains(query))
+                .toList(growable: false);
     final zh = context.t.isZh;
     void close() => Navigator.of(context).pop();
     void select(T item) {
@@ -1091,6 +1209,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                         identifier: 'netpilot.home.network_choices.search',
                         child: TextField(
                           controller: _search,
+                          enabled: widget.unavailable == null,
                           textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             isDense: true,
@@ -1116,7 +1235,8 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.all(12),
-                        child: Text(zh ? '没有匹配的记录' : 'No matching records'),
+                        child: Text(widget.unavailable ??
+                            (zh ? '没有匹配的记录' : 'No matching records')),
                       ),
                     ),
                   SliverList.builder(

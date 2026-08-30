@@ -826,6 +826,123 @@ void main() {
       expect(find.text('HTTP/3 内容已核验'), findsNothing);
     });
   }
+  for (final changed in ['host', 'port', 'preset']) {
+    testWidgets(
+        'editing the recorded QUIC $changed unlocks the protocol and presets clear overrides',
+        (tester) async {
+      final host = QUICPageHost();
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            isCurrentOwner: () => host.current,
+            initialTarget: const TargetIdentityView(
+                kind: 'domain',
+                value: 'h3.example',
+                port: 8443,
+                protocol: 'udp',
+                family: 'any'),
+            observedQuic: true,
+            initialFixedDestinationIP: '8.8.8.8',
+            connectionControlsBuilder: controls,
+          ),
+          language: AppLanguage.zh));
+      await tester.pumpAndSettle();
+      final tcp = find.byKey(const Key('verification-protocol-tcp'));
+      final quic = find.byKey(const Key('verification-protocol-quic'));
+      expect(tcp, findsNothing);
+      expect(quic, findsNothing);
+      await enterHTTP3Contract(tester);
+      expect(find.textContaining('ALPN h3）验证 HTTP/3，不回退到 TCP'), findsOneWidget);
+
+      if (changed != 'preset') {
+        final field = find.byKey(Key('verification-$changed'));
+        await tester.ensureVisible(field);
+        await tester.enterText(
+            field, changed == 'host' ? 'other.example' : '9443');
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(quic).selected, isTrue);
+        expect(tester.widget<ChoiceChip>(tcp).onSelected, isNotNull);
+      }
+      final preset = find.text('GitHub · 443');
+      await tester.ensureVisible(preset);
+      await tester.tap(preset);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(tcp).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(quic).selected, isFalse);
+      final fixed = find.byKey(const Key('verification-fixed-address'));
+      expect(tester.widget<TextFormField>(fixed).controller!.text, isEmpty);
+      final content = find.widgetWithText(SwitchListTile, '同时验证已知 HTTP 内容');
+      expect(tester.widget<SwitchListTile>(content).value, isFalse);
+      await tester.ensureVisible(content);
+      await tester.tap(content);
+      await tester.pumpAndSettle();
+      for (final name in ['path', 'sha']) {
+        expect(
+            tester
+                .widget<TextFormField>(
+                    find.byKey(Key('verification-http-$name')))
+                .controller!
+                .text,
+            isEmpty);
+      }
+      await tester.ensureVisible(content);
+      await tester.tap(content);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('verification-start')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      final begin = host.original!;
+      expect(begin.target.value, 'github.com');
+      expect(begin.target.port, 443);
+      expect(begin.target.protocol, 'tcp');
+      expect(begin.hasVerificationMode(), isFalse);
+      expect(begin.fixedDestinationIp, isEmpty);
+      expect(begin.hasHttpContract(), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  for (final (width, scale) in [(340.0, 1.25), (360.0, 1.3)]) {
+    testWidgets('verification comparison deck fits at $width and ${scale}x',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 640);
+      addTearDown(tester.view.reset);
+      final host = PageHost()..comparison = true;
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            isCurrentOwner: () => host.current,
+            initialAddress: 'example.com:443',
+            initialFixedDestinationIP: '8.8.8.8',
+            connectionControlsBuilder: controls,
+          ),
+          scale: scale));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('verification-start')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      final deck = find.byKey(const Key('verification-spatial-deck'));
+      final next = find.byKey(const Key('spatial-deck-next'));
+      expect(deck, findsOneWidget);
+      await tester.ensureVisible(next);
+      await tester.pumpAndSettle();
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(
+          find.byKey(const ValueKey(('route-face', 'DIRECT'))), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final incoming in [null, targetFixtureIdentity]) {
     testWidgets(
         'new check entry preserves requested target with saved pending operation $incoming',

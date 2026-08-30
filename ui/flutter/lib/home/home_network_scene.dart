@@ -27,6 +27,10 @@ final class HomeNetworkNode {
   bool get configured => kind != HomeNetworkNodeKind.observedExit;
 }
 
+int compareHomeSelectorPriority(HomeNetworkNode a, HomeNetworkNode b) =>
+    (a.selectorGroup == null ? 1 : 0)
+        .compareTo(b.selectorGroup == null ? 1 : 0);
+
 final class HomeNetworkConnection {
   const HomeNetworkConnection._({
     required this.id,

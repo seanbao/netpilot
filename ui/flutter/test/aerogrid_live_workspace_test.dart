@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
@@ -13,6 +15,7 @@ import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
+import 'package:netpilot/home/home_selector_selection_result.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 
@@ -38,6 +41,9 @@ void main() {
     final controller = HomeController(bridge: bridge);
     addTearDown(controller.dispose);
     await controller.start();
+    await controller.setSelectorGroupSelection(
+        const SelectorGroupSelectionAction.select(
+            groupName: 'Gateway', memberName: 'Provider Two'));
     disableMotion(tester);
     await tester.pumpWidget(AppStringsScope(
       language: AppLanguage.zh,
@@ -54,13 +60,319 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final switcher = find.byKey(const Key('home-selector-switch:Gateway'));
+    expect(find.text('Provider Two'), findsOneWidget);
+    expect(find.text('手动'), findsOneWidget);
     await tester.ensureVisible(switcher);
     await tester.tap(switcher);
     await tester.pumpAndSettle();
     expect(find.text('该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。'), findsOneWidget);
+    expect(find.text('已保存选择 · Provider Two'), findsOneWidget);
     expect(find.byKey(const Key('home-selector-member:Provider One')),
         findsNothing);
     expect(find.byKey(const Key('home-selector-reset')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'six Home cells pin both Selectors above ten proxies and align their row',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final names = List.generate(10, (index) => 'Edge $index');
+    final profile = ProfileView(
+      id: owner.profileId,
+      sourceName: 'Many nodes.yaml',
+      configHash: 'profile',
+      engine: 'mihomo',
+      nodes: [
+        for (final name in names)
+          NodeView(displayName: name, type: 'ss', endpointHash: name),
+      ],
+      proxyGroups: [
+        ProxyGroupView(name: 'Proxy', type: 'select', proxies: names),
+        ProxyGroupView(name: 'Streaming', type: 'select', proxies: ['DIRECT']),
+      ],
+      rules: const [],
+      warnings: const [],
+    );
+    final runtime = trafficSnapshot(owner, const []).copyWith(
+      selectorOverrides: SelectorGroupOverridesView(
+          controlRevision: BigInt.one, selections: {'Proxy': names.first}),
+    );
+    await _showSelectorWorkspace(
+      tester,
+      size: const Size(1070, 760),
+      scale: 1,
+      profile: profile,
+      child: HomeTrafficOverview(
+        owner: owner,
+        profile: profile,
+        minimumStateVersion: runtime.stateVersion,
+        liveWorkspace: true,
+        read: (_) async => runtime,
+        onSelectGroupMember: (_, {required closeExistingConnections}) async =>
+            HomeSelectorSelectionResult.confirmed(runtime),
+      ),
+    );
+    final proxy = find.byKey(const Key('group:Proxy'));
+    final streaming = find.byKey(const Key('group:Streaming'));
+    expect(proxy, findsOneWidget);
+    expect(streaming, findsOneWidget);
+    expect(tester.getRect(proxy).top, tester.getRect(streaming).top);
+    expect(tester.getRect(proxy).bottom, tester.getRect(streaming).bottom);
+    expect(
+        names.where((name) =>
+            find.byKey(ValueKey('proxy:$name')).evaluate().isNotEmpty),
+        hasLength(4));
+
+    await tester.tap(find.byTooltip('全部节点'));
+    await tester.pumpAndSettle();
+    final rows = find.descendant(
+        of: find.byType(BottomSheet), matching: find.byType(ListTile));
+    expect(tester.widget<ListTile>(rows.at(0)).title,
+        isA<Text>().having((text) => text.data, 'title', 'Proxy'));
+    expect(tester.widget<ListTile>(rows.at(1)).title,
+        isA<Text>().having((text) => text.data, 'title', 'Streaming'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'selector reads follow session events and refresh every visible node row',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final profile = ProfileView(
+      id: owner.profileId,
+      sourceName: 'Hybrid.yaml',
+      configHash: 'profile',
+      engine: 'mihomo',
+      nodes: const [],
+      proxyGroups: [
+        ProxyGroupView(
+            name: 'Gateway',
+            type: 'select',
+            proxies: ['DIRECT', 'Static Relay', 'Nested']),
+        ProxyGroupView(name: 'Streaming', type: 'select'),
+      ],
+      rules: const [],
+      warnings: const [],
+    );
+    var runtime = trafficSnapshot(owner, const []);
+    final probe = _probe(owner, const [
+      ('direct', 'DIRECT', 23, ''),
+      ('node', 'Static Relay', 51, ''),
+      ('proxy_group', 'Nested', 81, ''),
+    ]);
+    var selected = 'Provider One';
+    var sibling = 'Stream One';
+    var reads = 0, trafficReads = 0, writes = 0;
+    var selectionBusy = true;
+    var stopped = false;
+    final background = Completer<LiveSelectorGroupsView>();
+    final connected = ValueNotifier(true);
+    addTearDown(connected.dispose);
+    LiveSelectorGroupsView snapshot() => stopped
+        ? LiveSelectorGroupsView.stopped()
+        : LiveSelectorGroupsView(
+            tunnelRunning: true,
+            ownerEpoch: 'rm1:${'a' * 32}:1',
+            proxyRevision:
+                runtime.selectorOverrides.controlRevision + BigInt.one,
+            groups: {
+              for (final (group, now, members) in [
+                (
+                  'Gateway',
+                  selected,
+                  [
+                    'Provider One',
+                    'Provider Two',
+                    'DIRECT',
+                    'Static Relay',
+                    'Nested'
+                  ]
+                ),
+                ('Streaming', sibling, ['Stream One', 'Stream Two']),
+              ])
+                group: LiveSelectorGroupView(
+                    name: group,
+                    now: now,
+                    defaultSelected: members.first,
+                    effectiveMembers: members,
+                    usesProvider: true),
+            },
+          );
+    final before = snapshot();
+    await _showSelectorWorkspace(
+      tester,
+      size: const Size(393, 873),
+      scale: 1,
+      profile: profile,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: connected,
+        builder: (context, active, _) => !active
+            ? const SizedBox.shrink()
+            : HomeTrafficOverview(
+                owner: owner,
+                profile: profile,
+                minimumStateVersion: runtime.stateVersion,
+                liveWorkspace: true,
+                runtimeConfig: runtime,
+                pathProbeResult: probe,
+                read: (_) async {
+                  trafficReads++;
+                  return runtime;
+                },
+                readLiveSelectorGroups: () async {
+                  reads++;
+                  if (reads == 2) return background.future;
+                  if (reads == 3) throw TimeoutException('fixture OP167');
+                  return snapshot();
+                },
+                onSelectGroupMember: (action,
+                    {required closeExistingConnections}) async {
+                  writes++;
+                  if (selectionBusy) {
+                    return const HomeSelectorSelectionResult(
+                        HomeSelectorSelectionStatus.busy);
+                  }
+                  selected = (action as SelectGroupMemberAction).memberName;
+                  sibling = 'Stream Two';
+                  runtime = runtime.copyWith(
+                      selectorOverrides: SelectorGroupOverridesView(
+                          controlRevision: BigInt.one,
+                          selections: {'Gateway': selected}));
+                  return HomeSelectorSelectionResult.confirmed(runtime);
+                },
+              ),
+      ),
+    );
+    expect(reads, 1);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(trafficReads, greaterThan(1));
+    expect(reads, 1);
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('全部节点'));
+    final modal = find.byType(BottomSheet).last;
+    final gateway = find.descendant(
+        of: modal,
+        matching: find.byKey(const Key('home-selector-switch:Gateway')));
+    await tap(gateway);
+    expect(reads, 2);
+    expect(find.byType(LinearProgressIndicator).hitTestable(), findsOneWidget);
+    expect(find.text('23 ms'), findsOneWidget);
+    expect(find.text('51 ms'), findsOneWidget);
+    expect(find.text('81 ms'), findsOneWidget);
+    Finder member(String name) =>
+        find.byKey(ValueKey('home-selector-member:$name'));
+    Finder current(String name) =>
+        find.descendant(of: member(name), matching: find.text('当前'));
+    await tap(member('Provider Two'));
+    expect(writes, 1);
+    expect(find.text('正在执行其他操作，请稍候'), findsOneWidget);
+    selectionBusy = false;
+    await tap(member('Provider Two'));
+    expect(writes, 2);
+    expect(reads, 3);
+    expect(current('Provider One'), findsOneWidget);
+    expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
+    expect(find.text('暂时无法读取实时节点。'), findsNothing);
+    expect(find.text('81 ms'), findsNothing);
+    expect(find.text('23 ms'), findsOneWidget);
+    expect(find.text('51 ms'), findsOneWidget);
+
+    Future<void> resume() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+
+    await resume();
+    expect(reads, 4);
+    background.complete(before);
+    await tester.pumpAndSettle();
+    expect(current('Provider Two'), findsOneWidget);
+    expect(find.text('已切换至 Provider Two · 作用于新连接'), findsOneWidget);
+    await tap(find.byTooltip('关闭策略组切换'));
+    expect(
+        find
+            .descendant(of: modal, matching: find.text('Stream Two'))
+            .hitTestable(),
+        findsOneWidget);
+    expect(find.descendant(of: modal, matching: find.text('Stream One')),
+        findsNothing);
+
+    await tap(gateway);
+    expect(reads, 4);
+    await tap(find.byTooltip('关闭策略组切换'));
+    expect(reads, 4);
+    stopped = true;
+    await resume();
+    expect(reads, 5);
+    expect(gateway, findsNothing);
+    expect(find.text('VPN 会话暂不可用').hitTestable(), findsOneWidget);
+    connected.value = false;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('关闭节点列表').hitTestable(), findsOneWidget);
+    stopped = false;
+    connected.value = true;
+    await tester.pumpAndSettle();
+    expect(reads, 6);
+    expect(gateway, findsNothing);
+    await tap(find.byTooltip('关闭节点列表'));
+    expect(
+        find.byKey(const Key('home-selector-switch:Gateway')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a bounded OP167 response still shows the current and configured default',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final group = ProxyGroupView(name: 'Large subscription', type: 'select');
+    final profile = ProfileView(
+        id: owner.profileId,
+        sourceName: 'Large.yaml',
+        configHash: 'profile',
+        engine: 'mihomo',
+        nodes: const [],
+        proxyGroups: [group],
+        rules: const [],
+        warnings: const []);
+    const current = 'Current beyond the inventory';
+    const configuredDefault = 'Default beyond the inventory';
+    await _showSelectorWorkspace(
+      tester,
+      size: const Size(393, 873),
+      scale: 1,
+      profile: profile,
+      child: Builder(
+          builder: (context) => TextButton(
+                onPressed: () => showSelectorGroupSheet(context,
+                    group: group,
+                    overrides: SelectorGroupOverridesView.empty,
+                    liveGroup: LiveSelectorGroupView(
+                        name: group.name,
+                        now: current,
+                        defaultSelected: configuredDefault,
+                        usesProvider: true,
+                        effectiveMembers:
+                            List.generate(512, (index) => 'Provider $index'))),
+                child: const Text('Open'),
+              )),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final active = find.byKey(const Key('home-selector-member:$current'));
+    expect(find.descendant(of: active, matching: find.text('当前')).hitTestable(),
+        findsOneWidget);
+    expect(
+        find.text('配置默认节点 · $configuredDefault').hitTestable(), findsOneWidget);
+    expect(find.byKey(const Key('home-selector-member:$configuredDefault')),
+        findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -232,8 +544,9 @@ void main() {
             read: (_) async => runtime,
             pathProbeResult: selectorProbeFixture(owner: owner),
             hasSavedSelectorGroupGrant: (_) async => true,
-            onSelectGroupMember:
-                (action, {required closeExistingConnections}) async => runtime,
+            onSelectGroupMember: (action,
+                    {required closeExistingConnections}) async =>
+                HomeSelectorSelectionResult.confirmed(runtime),
           ),
         );
         final switchGroup =
@@ -353,7 +666,7 @@ void main() {
                 _ => throw StateError('unexpected selector action'),
               };
               revision += BigInt.one;
-              return runtime();
+              return HomeSelectorSelectionResult.confirmed(runtime());
             },
           ),
         );

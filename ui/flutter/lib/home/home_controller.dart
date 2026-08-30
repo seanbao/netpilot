@@ -16,6 +16,7 @@ import '../app_operation_coordinator.dart';
 import '../app_operation_state.dart';
 import '../app_route.dart';
 import '../bridge/control_v1_errors.dart';
+import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../bridge/host_control_coordinator.dart';
 import '../bridge/models.dart';
 import '../bridge/daily_use_models.dart';
@@ -85,6 +86,7 @@ import '../rules/runtime_policy_editor.dart';
 import '../rules/runtime_rule_action_coordinator.dart';
 import '../rules/runtime_rule_command_coordinator.dart';
 import 'home_view_state.dart';
+import 'home_selector_selection_result.dart';
 
 part 'home_controller_profile_actions.dart';
 part 'home_controller_runtime_actions.dart';
@@ -304,6 +306,7 @@ class HomeController extends ChangeNotifier {
   late final PathProbeActionCoordinator _pathProbeAction;
   bool _pathProbeInProgress = false;
   bool _selectorGroupSelectionInProgress = false;
+  int? _selectorConfigRefreshEpoch;
   late final StartupSelfTestActionCoordinator _startupSelfTestAction;
   late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
 

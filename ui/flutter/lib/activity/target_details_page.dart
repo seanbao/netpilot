@@ -1632,7 +1632,7 @@ class _OrdinaryObservationRecord extends StatelessWidget {
             ),
             if (meta.matchedDatagram)
               Text(
-                '${targetText(context, '匹配的 UDP 对端', 'Matched UDP peer')}: ${meta.peerIp}:${meta.peerPort}\n${targetText(context, '发送 / 接收字节', 'Sent / received bytes')}: ${meta.sentBytes} / ${meta.receivedBytes}',
+                '${targetText(context, '匹配的 UDP 对端', 'Matched UDP peer')}: ${formatHostPort(meta.peerIp, meta.peerPort)}\n${targetText(context, '发送 / 接收字节', 'Sent / received bytes')}: ${meta.sentBytes} / ${meta.receivedBytes}',
               ),
             Text(
               '${text('来源捕获有效至', 'Source capture valid until')}: ${targetTimestamp(context, meta.validUntilUnixMs)}',
@@ -1887,8 +1887,8 @@ class _TargetEvidenceChain extends StatelessWidget {
                           message:
                               i == 0 ? targetEndpoint(target) : cells[i].$2,
                           child: Text(cells[i].$2,
-                              maxLines: 2,
-                              softWrap: true,
+                              maxLines: i == 0 ? 1 : 2,
+                              softWrap: i != 0,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelLarge?.copyWith(
                                   fontFamily:
@@ -1917,7 +1917,7 @@ class _TargetEvidenceChain extends StatelessWidget {
               compact: true),
           const SizedBox(height: 6),
           LayoutBuilder(builder: (context, constraints) {
-            final four = constraints.maxWidth >= 440 &&
+            final four = constraints.maxWidth >= 600 &&
                 MediaQuery.textScalerOf(context).scale(1) <= 1.3;
             return four
                 ? row(0, 4, showConnectors: true)

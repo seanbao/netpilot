@@ -126,21 +126,19 @@ extension HomeRuntimeActions on HomeController {
         : null;
   }
 
-  Future<RuntimeConfigView?> setSelectorGroupSelection(
+  Future<HomeSelectorSelectionResult> setSelectorGroupSelection(
     SelectorGroupSelectionAction action, {
     bool closeExistingConnections = false,
   }) async {
-    final profile = _workspace.profile;
-    final config = _workspace.runtimeConfig;
-    if (!isActive ||
-        _operation.busy ||
-        _selectorGroupSelectionInProgress ||
-        profile == null ||
-        config == null ||
-        config.profileId != profile.id ||
-        config.configurationRevision.isEmpty) {
-      return null;
+    const failed =
+        HomeSelectorSelectionResult(HomeSelectorSelectionStatus.failed);
+    if (!isActive) return failed;
+    if (_operation.busy || _selectorGroupSelectionInProgress) {
+      return const HomeSelectorSelectionResult(
+          HomeSelectorSelectionStatus.busy);
     }
+    final profile = _workspace.profile;
+    if (profile == null) return failed;
     final profileEpoch = _profileSwitchEpoch;
     bool currentProfile() =>
         isActive &&
@@ -148,37 +146,82 @@ extension HomeRuntimeActions on HomeController {
         _workspace.profile?.id == profile.id &&
         _workspace.profile?.contentSha256 == profile.contentSha256;
 
-    _selectorGroupSelectionInProgress = true;
-    RuntimeConfigView? confirmed;
-    try {
-      await runOperation(() async {
-        final commit = await _bridge.setSelectorGroupSelection(
-          profile.id,
-          expectedConfigurationRevision: config.configurationRevision,
-          expectedControlRevision: config.selectorOverrides.controlRevision,
-          action: action,
-          closeExistingConnections: closeExistingConnections,
-        );
+    Future<RuntimeConfigView?> refreshConfig({
+      SelectorGroupSelectionCommit? commit,
+    }) async {
+      try {
         final refreshed =
             await _bridge.runtimeConfig(profile.id, preview: true);
-        if (!currentProfile()) return;
-        if (commit.profileId != profile.id ||
-            refreshed.profileId != profile.id ||
-            !refreshed.stateVersion.covers(commit.stateVersion) ||
-            refreshed.selectorOverrides.controlRevision <
-                commit.controlRevision) {
-          throw StateError('selector selection could not be confirmed');
-        }
+        if (!currentProfile()) return null;
         final latest = _workspace.runtimeConfig;
-        final snapshot = latest != null &&
-                !refreshed.stateVersion.covers(latest.stateVersion)
-            ? latest
-            : refreshed;
-        if (identical(snapshot, refreshed)) {
-          _commit(() {
-            _workspace = _workspace.updateRuntimeConfig(refreshed);
-            _runtimeConfigRefreshedAt = DateTime.now();
-          });
+        if (refreshed.profileId == profile.id &&
+            refreshed.configurationRevision.isNotEmpty) {
+          final snapshot = latest != null &&
+                  (!refreshed.stateVersion.covers(latest.stateVersion) ||
+                      refreshed.selectorOverrides.controlRevision <
+                          latest.selectorOverrides.controlRevision)
+              ? latest
+              : refreshed;
+          if (commit == null ||
+              commit.profileId == profile.id &&
+                  snapshot.stateVersion.covers(commit.stateVersion) &&
+                  snapshot.selectorOverrides.controlRevision >=
+                      commit.controlRevision) {
+            if (identical(snapshot, refreshed)) {
+              _commit(() {
+                _workspace = _workspace.updateRuntimeConfig(refreshed);
+                _runtimeConfigRefreshedAt = DateTime.now();
+              });
+            }
+            _selectorConfigRefreshEpoch = null;
+            return snapshot;
+          }
+        }
+      } catch (_) {
+        // A failed read leaves the last confirmed workspace available.
+      }
+      if (currentProfile()) _selectorConfigRefreshEpoch = profileEpoch;
+      return null;
+    }
+
+    _selectorGroupSelectionInProgress = true;
+    var result = failed;
+    try {
+      await runOperation(() async {
+        final config = _selectorConfigRefreshEpoch == profileEpoch
+            ? await refreshConfig()
+            : _workspace.runtimeConfig;
+        if (!currentProfile() ||
+            config == null ||
+            config.profileId != profile.id ||
+            config.configurationRevision.isEmpty) {
+          return;
+        }
+
+        final SelectorGroupSelectionCommit commit;
+        try {
+          commit = await _bridge.setSelectorGroupSelection(
+            profile.id,
+            expectedConfigurationRevision: config.configurationRevision,
+            expectedControlRevision: config.selectorOverrides.controlRevision,
+            action: action,
+            closeExistingConnections: closeExistingConnections,
+          );
+        } on NetPilotControlV1Exception catch (error) {
+          if (error.code != common.ErrorCode.ERROR_CODE_CONFLICT) rethrow;
+          result = HomeSelectorSelectionResult(
+              HomeSelectorSelectionStatus.conflict,
+              runtimeConfig: await refreshConfig());
+          return;
+        }
+        if (!currentProfile()) return;
+        final snapshot = await refreshConfig(commit: commit) ??
+            (currentProfile() ? await refreshConfig(commit: commit) : null);
+        if (snapshot == null) {
+          result = const HomeSelectorSelectionResult(
+              HomeSelectorSelectionStatus.failed,
+              committed: true);
+          return;
         }
         final selections = snapshot.selectorOverrides.selections;
         final matches = switch (action) {
@@ -188,20 +231,17 @@ extension HomeRuntimeActions on HomeController {
             !selections.containsKey(groupName),
           ResetAllGroupSelectionsAction() => selections.isEmpty,
         };
-        if (!matches ||
-            !snapshot.stateVersion.covers(commit.stateVersion) ||
-            snapshot.selectorOverrides.controlRevision <
-                commit.controlRevision) {
-          throw StateError('selector selection changed before confirmation');
-        }
-        confirmed = snapshot;
+        result = matches
+            ? HomeSelectorSelectionResult.confirmed(snapshot)
+            : HomeSelectorSelectionResult(HomeSelectorSelectionStatus.conflict,
+                runtimeConfig: snapshot, committed: true);
       },
           busyPhase: 'set_selector_group_selection',
           shouldReportError: currentProfile);
     } finally {
       _selectorGroupSelectionInProgress = false;
     }
-    return confirmed;
+    return currentProfile() ? result : failed;
   }
 
   Future<bool> hasSavedSelectorGroupGrant(

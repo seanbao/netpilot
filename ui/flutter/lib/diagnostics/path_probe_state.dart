@@ -92,6 +92,10 @@ bool pathProbeWorkspaceVersionMatches({
   required RuntimeConfigView loaded,
   required RuntimeConfigView current,
 }) {
+  if (current.selectorOverrides.controlRevision !=
+      loaded.selectorOverrides.controlRevision) {
+    return false;
+  }
   if (current.configurationRevision.isEmpty &&
       loaded.configurationRevision.isEmpty) {
     return current.stateVersion == start ||

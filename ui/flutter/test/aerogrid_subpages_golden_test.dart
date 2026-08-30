@@ -21,6 +21,7 @@ import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/home_status_explanation.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
+import 'package:netpilot/home/home_selector_selection_result.dart';
 import 'package:netpilot/profile/profile_lifecycle_page.dart';
 import 'package:netpilot/profile/profile_editor_state.dart';
 import 'package:netpilot/profile/profile_source_sheet.dart';
@@ -59,7 +60,8 @@ final _session = tunnelStatusFixture(
   nativeOwnerConfirmed: true,
   monitor: RuntimeMonitorStatusView(
     connectionState: RuntimeMonitorConnectionStateView.connected,
-    scopedEnhancement: grant_fixture.status(_readAt + 90000),
+    scopedEnhancement: grant_fixture.status(_readAt + 90000,
+        udpEnabled: true, udpSniffBlocked: true),
     routeAuthoritySource: RouteAuthoritySourceView(
       ownerEpoch: 'rm1:${'a' * 32}:1',
       artifactSha256: grant_fixture.h(),
@@ -334,7 +336,8 @@ void main() {
         matchesGoldenFile('goldens/aerogrid_verification_quic.png'));
   });
 
-  testWidgets('AeroGrid selector sheet shows the active route and grant notice',
+  testWidgets(
+      'AeroGrid hybrid selector sheet shows the active route and grant notice',
       (tester) async {
     const open = Key('selector-golden-open');
     await _show(
@@ -352,10 +355,23 @@ void main() {
                     overrides: SelectorGroupOverridesView(
                         controlRevision: BigInt.one,
                         selections: const {'Gateway': 'Edge Japan'}),
+                    liveGroup: LiveSelectorGroupView(
+                      name: selectorFixtureGroup.name,
+                      now: 'Edge Japan',
+                      defaultSelected: 'Edge Japan',
+                      effectiveMembers: [
+                        ...selectorFixtureGroup.proxies,
+                        'Provider Asia'
+                      ],
+                      usesProvider: true,
+                      memberLatencyMs: const {'Provider Asia': 46},
+                    ),
                     probeSession: selectorProbeFixture(),
                     savedGrant: Future.value(true),
-                    onSelectGroupMember:
-                        (_, {required closeExistingConnections}) async => null,
+                    onSelectGroupMember: (_,
+                            {required closeExistingConnections}) async =>
+                        const HomeSelectorSelectionResult(
+                            HomeSelectorSelectionStatus.failed),
                   ),
                   child: const Text('Gateway'),
                 ),
@@ -369,6 +385,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('当前'), findsOneWidget);
     expect(find.text('34 ms'), findsOneWidget);
+    expect(find.text('46 ms'), findsOneWidget);
+    expect(find.text('动态组'), findsOneWidget);
     expect(find.text('恢复默认'), findsOneWidget);
     expect(find.text('同时断开该组旧连接'), findsOneWidget);
     await expectLater(find.byKey(_frame),
@@ -382,7 +400,8 @@ void main() {
         find.byKey(const Key('grant-last-read')).hitTestable(), findsOneWidget);
     expect(find.byKey(const Key('grant-status-deadline')).hitTestable(),
         findsOneWidget);
-    expect(find.text('上下文有效 · 仅 TCP'), findsOneWidget);
+    expect(find.text('上下文有效 · TCP 与 UDP/QUIC'), findsOneWidget);
+    expect(find.text('部分 UDP/QUIC 流量的目标识别受限。'), findsOneWidget);
     expect(find.text('跨组'), findsOneWidget);
     expect(find.text('已授权'), findsOneWidget);
     expect(find.byType(ConnectionControlBar), findsOneWidget);

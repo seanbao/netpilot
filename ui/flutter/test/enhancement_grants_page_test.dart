@@ -514,7 +514,8 @@ void expectInViewport(WidgetTester t, Finder finder) {
   expect(rect.right, lessThanOrEqualTo(size.width));
 }
 
-ScopedEnhancementExecutionStatusView status(int until) =>
+ScopedEnhancementExecutionStatusView status(int until,
+        {bool udpEnabled = false, bool udpSniffBlocked = false}) =>
     ScopedEnhancementExecutionStatusView(
         installed: true,
         current: true,
@@ -522,9 +523,41 @@ ScopedEnhancementExecutionStatusView status(int until) =>
         ownerEpoch: 'rm1:${'a' * 32}:1',
         artifactSha256: h(),
         validUntilUnixMs: until,
-        tcpOnly: true);
+        tcpOnly: !udpEnabled,
+        udpEnabled: udpEnabled,
+        udpSniffBlocked: udpSniffBlocked);
 
 void main() {
+  for (final (udp, sniffBlocked, language) in [
+    (true, false, AppLanguage.zh),
+    (true, true, AppLanguage.en),
+    (false, true, AppLanguage.en),
+  ]) {
+    testWidgets(
+        'grant context reports UDP $udp and recognition limit $sniffBlocked in ${language.name}',
+        (tester) async {
+      const now = 1800000000000;
+      await show(tester, Grants(),
+          nowMs: () => now,
+          language: language,
+          scoped: status(now + 60000,
+              udpEnabled: udp, udpSniffBlocked: sniffBlocked));
+      final label = language == AppLanguage.zh
+          ? '上下文有效 · TCP 与 UDP/QUIC'
+          : udp
+              ? 'Context valid · TCP & UDP/QUIC'
+              : 'Context valid · TCP only';
+      expect(find.text(label), findsOneWidget);
+      final snapshot =
+          tester.widget<Text>(find.byKey(const Key('grant-context-snapshot')));
+      expect(snapshot.data, contains(udp ? 'UDP/QUIC' : 'TCP only'));
+      expect(
+          find.text(
+              'Target identification is limited for some UDP/QUIC traffic.'),
+          sniffBlocked ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final nativeContext in ['expired', 'unknown']) {
     testWidgets(
         '$nativeContext Native context still permits one exact saved-record revoke',

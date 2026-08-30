@@ -193,6 +193,10 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       !canVerifyObservedTarget(widget.initialTarget!,
           observedQuic: widget.observedQuic);
   bool get _recordedUDP => widget.initialTarget?.protocol == 'udp';
+  bool _matchesRecordedUDPEndpoint(String? host, int? port) =>
+      _recordedUDP &&
+      host == widget.initialTarget!.value &&
+      port == widget.initialTarget!.port;
   bool get _checkingQUIC => _command == null
       ? _quic && !_scopedEntry
       : _command!.verificationMode != null;
@@ -533,12 +537,10 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     final address = TargetAddressInput.parse(_host.text);
     final port = address?.port ?? int.tryParse(_port.text);
     if (address == null || port == null || port < 1 || port > 65535) return;
-    final target = _checkingQUIC &&
-            _recordedUDP &&
-            address.host == widget.initialTarget!.value &&
-            port == widget.initialTarget!.port
-        ? widget.initialTarget!
-        : address.target(port, protocol: _checkingQUIC ? 'udp' : 'tcp');
+    final target =
+        _checkingQUIC && _matchesRecordedUDPEndpoint(address.host, port)
+            ? widget.initialTarget!
+            : address.target(port, protocol: _checkingQUIC ? 'udp' : 'tcp');
     FocusScope.of(context).unfocus();
     setState(() {
       _starting = true;
@@ -907,6 +909,14 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       _host.value = TextEditingValue(
           text: host, selection: TextSelection.collapsed(offset: host.length));
       _port.text = '443';
+      _editedEndpoint = true;
+      _quic = false;
+      _fixedAddress.clear();
+      _http = false;
+      _httpPath.clear();
+      _httpHash.clear();
+      _httpStatus.text = '200';
+      _httpLimit.text = '65536';
     });
   }
 
@@ -1036,7 +1046,10 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                             effectivePort == 443 ||
                             _editedEndpoint)) ...[
                       const SizedBox(height: 8),
-                      _protocolChoice(),
+                      _protocolChoice(
+                          locked: !_editedEndpoint &&
+                              _matchesRecordedUDPEndpoint(
+                                  address?.host, effectivePort)),
                     ],
                     if (_checkingQUIC) ...[
                       const SizedBox(height: 8),
@@ -1162,8 +1175,12 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                             'Also verify known HTTP/3 content')
                         : text('同时验证已知 HTTP 内容',
                             'Also verify known HTTP content')),
-                    subtitle: Text(text('需要已知路径、状态码和内容 SHA-256',
-                        'Requires a known path, status, and content SHA-256')),
+                    subtitle: Text(_checkingQUIC
+                        ? text(
+                            '仅通过 QUIC（ALPN h3）验证 HTTP/3，不回退到 TCP。需要已知路径、状态码和内容 SHA-256。',
+                            'Uses HTTP/3 over QUIC (ALPN h3) only. TCP fallback is disabled. Requires a known path, status, and content SHA-256.')
+                        : text('需要已知路径、状态码和内容 SHA-256',
+                            'Requires a known path, status, and content SHA-256')),
                     value: _http,
                     onChanged: _editable && !_unsupportedRecent
                         ? (v) => setState(() => _http = v)
@@ -1246,8 +1263,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         ]));
   }
 
-  Widget _protocolChoice() {
-    if (_recordedUDP) {
+  Widget _protocolChoice({required bool locked}) {
+    if (locked) {
       return const Align(
         alignment: AlignmentDirectional.centerStart,
         child: ExperienceStatusPill(
@@ -1624,7 +1641,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         const SizedBox(height: 8),
         SpatialDeck(
           key: const Key('verification-spatial-deck'),
-          height: 214,
+          height: 74 + MediaQuery.textScalerOf(context).scale(140),
           initialId: focused.path,
           onFocused: (id) => setState(() => _focusedRoute = id as String),
           panels: [

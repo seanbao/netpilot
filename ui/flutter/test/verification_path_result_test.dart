@@ -1,11 +1,75 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fixnum/fixnum.dart';
 import 'package:netpilot/activity/verification_path_result.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 
 void main() {
+  for (final (layer, failure, conclusion) in const [
+    ('quic_handshake', 'timeout', VerificationPathConclusion.quicFailed),
+    ('adapter', 'udp_unsupported', VerificationPathConclusion.udpUnsupported),
+    (
+      'quic_handshake',
+      'transport_failed',
+      VerificationPathConclusion.quicFailed
+    ),
+    ('http3', 'content_mismatch', VerificationPathConclusion.http3Failed),
+  ]) {
+    testWidgets('QUIC $failure shows elapsed time and a full error bar',
+        (tester) async {
+      final row = _result()
+        ..ensureTarget().protocol = 'udp'
+        ..elapsedMs = Int64(612)
+        ..layers.clear();
+      if (layer == 'http3') {
+        row.negotiatedAlpn = 'h3';
+        row.quicHandshakeMs = 23;
+        row.layers.addAll([
+          _layer('adapter', 'returned_packet_connection'),
+          _layer('quic_handshake', 'verified'),
+        ]);
+      }
+      row.layers.add(_layer(layer, 'failed', failure));
+      expect(VerificationPathConclusion.from(row), conclusion);
+      await tester.pumpWidget(_quicCard(row));
+      await tester.pumpAndSettle();
+      expect(find.text('This check took 612 ms'), findsOneWidget);
+      final bar = find.descendant(
+          of: find.byType(VerificationPathResultCard),
+          matching: find.byType(FractionallySizedBox));
+      final fill = tester.widget<FractionallySizedBox>(bar);
+      expect(fill.widthFactor, 1);
+      expect(
+          tester
+              .getSize(
+                  find.descendant(of: bar, matching: find.byType(ColoredBox)))
+              .height,
+          6);
+      expect((fill.child as ColoredBox).color,
+          Theme.of(tester.element(bar)).colorScheme.error);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('QUIC handshake reports scoped evidence and monospace timing',
+      (tester) async {
+    final row = _result()
+      ..ensureTarget().protocol = 'udp'
+      ..negotiatedAlpn = 'h3'
+      ..quicHandshakeMs = 23
+      ..layers.clear()
+      ..layers.add(_layer('adapter', 'returned_packet_connection'))
+      ..layers.add(_layer('quic_handshake', 'verified'));
+    await tester.pumpWidget(_quicCard(row));
+    final timing = tester.widget<Text>(find.text('QUIC handshake took 23 ms'));
+    final value = (timing.textSpan as TextSpan).children!.last as TextSpan;
+    expect(value.text, '23 ms');
+    expect(value.style?.fontFamily, 'monospace');
+    expect(
+        find.text('Page or download content was not checked.'), findsOneWidget);
+  });
   test('a returned connection never becomes a verified access result', () {
     final row = _result()..layers.removeLast();
     expect(VerificationPathConclusion.from(row),
@@ -128,6 +192,20 @@ void main() {
     }
   }
 }
+
+Widget _quicCard(pb.RuntimeTargetVerificationResult result) => AppStringsScope(
+    language: AppLanguage.en,
+    onLanguageChanged: (_) {},
+    child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+              child: VerificationPathResultCard(
+                  result: result,
+                  layerLabel: (name) => name,
+                  outcomeLabel: (name) => name,
+                  reasonLabel: (name) => name)),
+        )));
 
 pb.RuntimeTargetVerificationLayer _layer(String name, String outcome,
         [String failure = '']) =>

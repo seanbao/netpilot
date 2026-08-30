@@ -238,6 +238,7 @@ void main() {
         'technical UDP details preserve application unknown ${language.name}',
         (tester) async {
       final entry = datagramEntry()..datagramAttemptsTruncated = true;
+      entry.datagramAttempts.single.peerIp = '2001:db8::1';
       await tester.pumpWidget(AppStringsScope(
           language: language,
           onLanguageChanged: (_) {},
@@ -255,6 +256,7 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('18446744073709551615'), findsOneWidget);
       expect(find.text('QUIC v2'), findsOneWidget);
+      expect(find.text('[2001:db8::1]:${entry.target.port}'), findsOneWidget);
       expect(
           find.text(
               language == AppLanguage.zh ? '首包回应 19 ms' : 'First reply 19 ms'),

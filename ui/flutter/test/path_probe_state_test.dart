@@ -122,6 +122,31 @@ void main() {
 
     expect(workspace.pathProbeResult, isNull);
   });
+
+  test('an in-flight probe cannot restore results across a selector revision',
+      () {
+    final owner = runtimeEvidenceOwnerFixture();
+    final original = _runtimeConfig(timeoutMs: 5000, expected: 'auto')
+        .copyWith(configurationRevision: 'sha256:unchanged');
+    final current = ProfileWorkspaceSnapshot(
+      profile: _profile('profile-a'),
+      catalog: null,
+      runtimeConfig: original.copyWith(
+        selectorOverrides: SelectorGroupOverridesView(
+            controlRevision: BigInt.one,
+            selections: const {'Gateway': 'Edge West'}),
+      ),
+      compiledPreview: const CompiledProfilePreview.empty(),
+      pathProbeResult: null,
+    );
+    final update = pathProbeApplyUpdate(
+        profileId: 'profile-a',
+        startStateVersion: original.stateVersion,
+        runtimeConfig: original,
+        result: pathProbeResultFixtureForOwner(owner),
+        expectedOwner: owner);
+    expect(update.applyTo(current, currentOwner: owner), same(current));
+  });
 }
 
 RuntimeConfigView _runtimeConfig({

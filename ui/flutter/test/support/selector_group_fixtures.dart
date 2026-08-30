@@ -42,7 +42,10 @@ final selectorFixtureGroup = ProxyGroupView(
   defaultSelected: 'Edge Japan',
 );
 
-PathProbeResultView selectorProbeFixture({RuntimeEvidenceOwner? owner}) =>
+PathProbeResultView selectorProbeFixture({
+  RuntimeEvidenceOwner? owner,
+  List<PathProbeItemView>? measurements,
+}) =>
     PathProbeResultView(
       profileId: owner?.profileId ?? 'p',
       url: 'https://example.test/probe',
@@ -67,23 +70,24 @@ PathProbeResultView selectorProbeFixture({RuntimeEvidenceOwner? owner}) =>
               producerGeneration: 1,
               producerKind: 'manual_probe',
             ),
-      results: [
-        for (final (name, delay, error) in const [
-          ('Edge West', 118, ''),
-          ('Edge Japan', 34, ''),
-          ('Edge EU', -1, 'timeout'),
-          ('Edge East', -1, 'connection refused'),
-        ])
-          PathProbeItemView(
-            path: PathRefView(type: 'node', name: name),
-            tag: name,
-            ok: error.isEmpty,
-            delayMs: delay,
-            statusCode: error.isEmpty ? 204 : 0,
-            expected: '204',
-            error: error,
-          ),
-      ],
+      results: measurements ??
+          [
+            for (final (name, delay, error) in const [
+              ('Edge West', 118, ''),
+              ('Edge Japan', 34, ''),
+              ('Edge EU', -1, 'timeout'),
+              ('Edge East', -1, 'connection refused'),
+            ])
+              PathProbeItemView(
+                path: PathRefView(type: 'node', name: name),
+                tag: name,
+                ok: error.isEmpty,
+                delayMs: delay,
+                statusCode: error.isEmpty ? 204 : 0,
+                expected: '204',
+                error: error,
+              ),
+          ],
     );
 
 typedef SelectorCall = ({
@@ -103,6 +107,7 @@ class RecordingSelectorClient extends MockNetPilotControlV1Client {
   Future<void>? beforeSelection;
   Future<LiveSelectorGroupsView> Function(LiveSelectorGroupsView)?
       afterLiveRead;
+  Future<RuntimeConfigView> Function(RuntimeConfigView)? afterRuntimeRead;
 
   @override
   Future<LiveSelectorGroupsView> readLiveSelectorGroups(
@@ -144,11 +149,12 @@ class RecordingSelectorClient extends MockNetPilotControlV1Client {
   Future<RuntimeConfigView> getRuntimeConfig(String profileId,
       {required int observationLimit,
       required int metricSampleLimit,
-      required int changeHistoryLimit}) {
+      required int changeHistoryLimit}) async {
     operations.add('OP110');
-    return super.getRuntimeConfig(profileId,
+    final runtime = await super.getRuntimeConfig(profileId,
         observationLimit: observationLimit,
         metricSampleLimit: metricSampleLimit,
         changeHistoryLimit: changeHistoryLimit);
+    return afterRuntimeRead?.call(runtime) ?? runtime;
   }
 }

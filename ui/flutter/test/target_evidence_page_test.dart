@@ -128,7 +128,7 @@ void main() {
     final client = TargetEvidenceFixtureClient();
     const second = TargetIdentityView(
       kind: 'domain',
-      value: 'docs.example',
+      value: 'www.baidu.com',
       port: 443,
       protocol: 'tcp',
       family: 'any',
@@ -157,23 +157,40 @@ void main() {
     await _tap(
         tester,
         find.descendant(
-            of: list, matching: targetAddressFinder('docs.example:443')));
+            of: list, matching: targetAddressFinder('www.baidu.com:443')));
     expect(tester.widget<TargetDetailsPage>(detail).target, second);
     expect(client.listReads, 1);
     expect(client.clearCalls, isEmpty);
-    final first =
-        tester.getRect(find.byKey(const ValueKey('target-evidence-hop-1')));
+    Finder cell(int index) =>
+        find.byKey(ValueKey('target-evidence-hop-$index'));
     for (final index in [2, 3, 4]) {
-      final cell =
-          tester.getRect(find.byKey(ValueKey('target-evidence-hop-$index')));
-      expect(cell.top, first.top);
-      expect(cell.height, first.height);
+      expect(tester.getTopLeft(cell(index)).dy, tester.getTopLeft(cell(1)).dy);
     }
     expect(find.byKey(const Key('target-details-verify')).hitTestable(),
         findsOneWidget);
     expect(tester.takeException(), isNull);
     await expectLater(find.byKey(preview),
         matchesGoldenFile('goldens/aerogrid_access_wide.png'));
+
+    tester.view.physicalSize = const Size(900, 760);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(cell(1)).dy, tester.getTopLeft(cell(2)).dy);
+    expect(tester.getTopLeft(cell(3)).dy, tester.getTopLeft(cell(4)).dy);
+    expect(tester.getTopLeft(cell(3)).dy,
+        greaterThan(tester.getBottomLeft(cell(1)).dy));
+    final hostname =
+        find.descendant(of: cell(1), matching: find.text('www.baidu.com'));
+    final label = tester.widget<Text>(hostname);
+    expect(label.maxLines, 1);
+    expect(label.softWrap, isFalse);
+    expect(label.overflow, TextOverflow.ellipsis);
+    expect(
+        find.ancestor(
+            of: hostname, matching: find.byTooltip('www.baidu.com:443')),
+        findsOneWidget);
+    expect(find.byKey(const Key('target-details-verify')).hitTestable(),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('folded visit keeps the same open details and selection',
       (t) async {

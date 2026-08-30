@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsProperties;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/target_operation_coordinator.dart';
 import 'package:netpilot/activity/target_operation_outcome.dart';
@@ -271,6 +272,7 @@ class TargetPageClient extends old.Grants {
   bool available = true, ambiguous = true;
   bool wrongMatch = false;
   bool includeAlternateGroup = false;
+  bool fixedAlternative = false;
   int? targetDeadlineUnixMs;
   pb.EnhancementGrantTargetChoice target = choice('native-observation-a');
   CacheIntentStore? store;
@@ -305,6 +307,12 @@ class TargetPageClient extends old.Grants {
     choiceReads++;
     final response = choiceResponse();
     response.sourceStateVersion = r.expectedStateVersion;
+    if (fixedAlternative) {
+      response.targets.last.rule
+        ..originalAdapter = 'DIRECT'
+        ..adapterKind = 'direct'
+        ..adapterIsGroup = false;
+    }
     if (targetDeadlineUnixMs case final deadline?) {
       for (final value in response.targets) {
         value.validUntilUnixMs = Int64(deadline);
@@ -484,6 +492,68 @@ Future<void> showTarget(
 }
 
 void main() {
+  testWidgets(
+      'presets start neutral and fixed targets retire the within-group choice',
+      (tester) async {
+    final client = TargetPageClient()..fixedAlternative = true;
+    final owner = coordinator(client, CacheIntentStore());
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await showTarget(tester, client, owner);
+    final safe = find.byKey(const Key('grant-preset-safe'));
+    final boost = find.byKey(const Key('grant-preset-boost'));
+    final custom = find.byKey(const Key('grant-preset-custom'));
+    final within = find.byKey(const Key('grant-within'));
+    SemanticsProperties semantics(Finder card) =>
+        tester.widget<Semantics>(card).properties;
+    Finder match(String ref) => find
+        .byWidgetPredicate((w) => w is RadioListTile<String> && w.value == ref);
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    for (final card in [safe, boost, custom]) {
+      expect(semantics(card).selected, isFalse);
+    }
+    await tap(match('native-observation-a'));
+    await tap(safe);
+    expect(semantics(safe).selected, isTrue);
+    expect(tester.widget<CheckboxListTile>(within).value, isTrue);
+    await tap(match('native-observation-b'));
+    for (final card in [safe, boost]) {
+      expect(semantics(card).selected, isFalse);
+      expect(semantics(card).enabled, isFalse);
+      expect(
+          find.descendant(
+              of: card, matching: find.byIcon(Icons.lock_outline_rounded)),
+          findsOneWidget);
+    }
+    expect(semantics(custom).selected, isFalse);
+    expect(semantics(custom).enabled, isTrue);
+    expect(tester.widget<CheckboxListTile>(within).value, isFalse);
+    expect(tester.widget<CheckboxListTile>(within).onChanged, isNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
+            .onPressed,
+        isNull);
+
+    await tap(match('native-observation-a'));
+    await tap(boost);
+    expect(semantics(boost).selected, isTrue);
+    for (final key in ['grant-active-probe', 'grant-hedge']) {
+      expect(
+          tester.widget<CheckboxListTile>(find.byKey(Key(key))).value, isTrue);
+    }
+    expect(
+        find.textContaining(
+            'Android currently tries authorized paths in sequence.'),
+        findsOneWidget);
+    expect(client.previews, 0);
+    expect(tester.takeException(), isNull);
+  });
   test(
       'TARGET preview never manufactures endpoint from a suffix or accepts a mismatched filter row',
       () async {
@@ -874,7 +944,7 @@ void main() {
     final preview = keyed('grant-preview');
     final confirm = keyed('grant-confirm');
 
-    expect(selected('custom'), isTrue);
+    expect(selected('custom'), isFalse);
     expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
     await tap(keyed('grant-preset-custom'));
     expect(t.widget<CheckboxListTile>(within).focusNode!.hasFocus, isTrue);

@@ -459,8 +459,8 @@ class ScopedTargetResultPanel extends StatelessWidget {
                     if (attempt.setupFailed)
                       Text(text('代理通道建立失败', 'Proxy setup failed'))
                     else ...[
-                      SelectableText(
-                          '${attempt.facts.peerIp}:${attempt.facts.peerPort}'),
+                      SelectableText(formatHostPort(
+                          attempt.facts.peerIp, attempt.facts.peerPort)),
                       Text(
                           '${text('发送 / 接收字节', 'Sent / received bytes')}: ${attempt.facts.sentBytes.toStringUnsigned()} / ${attempt.facts.receivedBytes.toStringUnsigned()}'),
                       if (attempt.quicInitialState.startsWith('quic_') ||

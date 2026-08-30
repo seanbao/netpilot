@@ -159,6 +159,8 @@ bool _pathProbeVersionTransitionAllowed({
 }) {
   if (result.recordSamples != recordSamples ||
       (result.samplesRecorded && !recordSamples) ||
+      start.selectorOverrides.controlRevision !=
+          loaded.selectorOverrides.controlRevision ||
       !loaded.stateVersion.covers(start.stateVersion)) {
     return false;
   }

@@ -183,6 +183,40 @@ void main() {
     expect(edited.pathProbeResult, isNull);
   });
 
+  test(
+      'a selector revision change drops group latency and retains direct and node measurements',
+      () {
+    final config = _runtimeConfig('balanced', generation: 4, profileId: 'a')
+        .copyWith(configurationRevision: 'sha256:unchanged');
+    final probe = PathProbeResultView.fromJson({
+      'profile_id': 'a',
+      'results': [
+        for (final type in ['direct', 'node', 'proxy_group'])
+          {
+            'path': {'type': type, 'name': type},
+            'ok': true,
+            'delay_ms': 20
+          },
+      ],
+    });
+    final current = ProfileWorkspaceSnapshot(
+      profile:
+          _profileFromSummary(_profileList(profileIds: ['a']).profiles.single),
+      catalog: null,
+      runtimeConfig: config,
+      compiledPreview: const CompiledProfilePreview.empty(),
+      pathProbeResult: probe,
+    );
+    final switched = current.updateRuntimeConfig(config.copyWith(
+      stateVersion: _version(5),
+      selectorOverrides: SelectorGroupOverridesView(
+          controlRevision: BigInt.one,
+          selections: const {'Gateway': 'Edge West'}),
+    ));
+    expect(switched.pathProbeResult?.results, probe.results.take(2).toList());
+    expect(current.pathProbeResult?.results, hasLength(3));
+  });
+
   test('runtime state-version changes invalidate the compiled draft preview',
       () {
     final profileList = _profileList(profileIds: const ['a']);

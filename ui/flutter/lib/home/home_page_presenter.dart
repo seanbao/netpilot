@@ -40,6 +40,7 @@ import 'home_traffic_overview.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
+import 'home_selector_selection_result.dart';
 import '../rules/ordinary_traffic_scope.dart';
 
 /// Maps one immutable controller snapshot to exactly one visible product route.
@@ -559,11 +560,15 @@ class HomePagePresenter {
           controller.enhancementGrants != null &&
           targetOperations != null;
       final probeInProgress = state.pathProbeInProgress;
+      final selectorOverrides = workspace.runtimeConfig?.selectorOverrides;
       final stoppedSelectors = state.tunnelStatus.lifecycle.state ==
                   TunnelLifecycleStateView.stopped &&
               !state.tunnelStatusUnconfirmed
           ? profile?.proxyGroups.where((group) =>
-              group.type.toLowerCase() == 'select' && group.proxies.isEmpty)
+              group.type.toLowerCase() == 'select' &&
+              (group.proxies.isEmpty ||
+                  selectorOverrides?.selections.containsKey(group.name) ==
+                      true))
           : null;
       return SimpleHomePage(
         connectionInHeader: true,
@@ -573,7 +578,9 @@ class HomePagePresenter {
                 ? Column(children: [
                     if (profile!.nodes.isNotEmpty)
                       ConfiguredNodeField(nodes: profile.nodes),
-                    HomeStoppedSelectorGroups(groups: stoppedSelectors!),
+                    HomeStoppedSelectorGroups(
+                        groups: stoppedSelectors!,
+                        overrides: selectorOverrides),
                   ])
                 : profile == null || profile.nodes.isEmpty
                     ? null
@@ -593,7 +600,10 @@ class HomePagePresenter {
                   onSelectGroupMember: liveOwner == null || profile == null
                       ? null
                       : (action, {required closeExistingConnections}) async {
-                          if (!currentLiveScope()) return null;
+                          if (!currentLiveScope()) {
+                            return const HomeSelectorSelectionResult(
+                                HomeSelectorSelectionStatus.failed);
+                          }
                           return controller.setSelectorGroupSelection(action,
                               closeExistingConnections:
                                   closeExistingConnections);

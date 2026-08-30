@@ -168,16 +168,16 @@ void main() {
     final rankedNodes = [
       for (final widget in tester.allWidgets)
         if (widget.key case ValueKey<String>(:final value)
-            when value.startsWith('proxy:node-'))
+            when value == 'group:A group' || value.startsWith('proxy:node-'))
           value,
     ];
     expect(rankedNodes, [
+      'group:A group',
       'proxy:node-520',
       'proxy:node-000',
       'proxy:node-001',
       'proxy:node-002',
       'proxy:node-003',
-      'proxy:node-004',
     ]);
 
     await tester.pumpWidget(app(2048));

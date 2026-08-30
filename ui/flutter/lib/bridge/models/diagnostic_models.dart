@@ -99,6 +99,30 @@ class PathProbeResultView {
   final List<PathProbeItemView> results;
   final RuntimeEvidenceProvenanceView? provenance;
 
+  PathProbeResultView? withoutGroupMeasurements() {
+    final retained =
+        results.where((item) => item.path.type != 'proxy_group').toList();
+    if (retained.length == results.length) return this;
+    if (retained.isEmpty) return null;
+    return PathProbeResultView(
+      profileId: profileId,
+      url: url,
+      expected: expected,
+      pathSource: pathSource,
+      recordSamples: recordSamples,
+      samplesRecorded: samplesRecorded,
+      sampleCount: sampleCount,
+      sampleError: sampleError,
+      cacheUpdated: cacheUpdated,
+      reloadRequested: reloadRequested,
+      pathCountTotal: pathCountTotal,
+      maxPaths: maxPaths,
+      pathsTruncated: pathsTruncated,
+      results: retained,
+      provenance: provenance,
+    );
+  }
+
   factory PathProbeResultView.fromJson(Map<String, dynamic> json) {
     return PathProbeResultView(
       profileId: json['profile_id'] as String? ?? '',

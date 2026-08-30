@@ -362,7 +362,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _activeProbe ||
       _hedge;
 
-  _GrantPreset get _selectedPreset {
+  bool get _hasOriginalGroup => _selectedTarget?.rule.adapterIsGroup != false;
+
+  _GrantPreset? get _selectedPreset {
+    if (!_hasPermission) return null;
     if (!_within ||
         _proxyToDirect ||
         _directToProxy ||
@@ -860,6 +863,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       }
       return;
     }
+    if (!_hasOriginalGroup) return;
     _changePermission(() {
       _within = true;
       _otherGroups.clear();
@@ -1854,6 +1858,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final current = widget.isCurrent() && !_snapshotStale;
     final effective = current && installed && !expired && actual!.current;
     final uninstalled = current && actual != null && !installed;
+    final transport = actual?.udpEnabled == true
+        ? s(' · TCP 与 UDP/QUIC', ' · TCP & UDP/QUIC')
+        : actual?.tcpOnly == true
+            ? s(' · 仅 TCP', ' · TCP only')
+            : '';
     final status = ExperienceStatusPill(
       tone: effective
           ? ExperienceTone.positive
@@ -1861,7 +1870,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               ? ExperienceTone.neutral
               : ExperienceTone.caution,
       label: effective
-          ? s('上下文有效 · 仅 TCP', 'Context valid · TCP only')
+          ? '${s('上下文有效', 'Context valid')}$transport'
           : uninstalled
               ? s('未加载', 'Not loaded')
               : s('待确认', 'Unconfirmed'),
@@ -1921,7 +1930,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     ],
                   ),
                 ),
-                if (wide) status,
+                if (wide) Flexible(child: status),
               ],
             );
           }),
@@ -1945,8 +1954,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                               ? s('最近读取的集合声明已到期，当前执行上下文未确认',
                                   'The last-read collection declaration expired; current execution context is unconfirmed')
                               : effective
-                                  ? s('最近读取时增强集合上下文有效 · 仅 TCP。具体授权和访问结果仍需分别核实。',
-                                      'Collection context was valid at the last read · TCP only. Individual permission and access results require separate evidence.')
+                                  ? s('最近读取时增强集合上下文有效$transport。具体授权和访问结果仍需分别核实。',
+                                      'Collection context was valid at the last read$transport. Individual permission and access results require separate evidence.')
                                   : s('最近读取时集合已加载，但执行上下文未确认',
                                       'A collection was loaded at the last read, but its execution context was unconfirmed'),
               key: const Key('grant-context-snapshot'),
@@ -1954,6 +1963,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 color: status.tone.palette(theme.colorScheme).$2,
               ),
             ),
+          if (effective && actual.udpSniffBlocked)
+            Text(s('部分 UDP/QUIC 流量的目标识别受限。',
+                'Target identification is limited for some UDP/QUIC traffic.')),
           if (exactTarget == null &&
               (_lastSourceReadUnixMs != null || installed))
             DecoratedBox(
@@ -2151,7 +2163,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               key: const Key('grant-within'),
               focusNode: _withinPermissionFocus,
               value: _within,
-              onChanged: enabled
+              onChanged: enabled && _hasOriginalGroup
                   ? (v) => _changePermission(() => _within = v ?? false)
                   : null,
               title: Text(s('允许在原组有效候选内自动改善',
@@ -2451,6 +2463,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         setState(() {
                           _selectedTarget = targetChoices
                               .singleWhere((t) => t.observationRef == ref);
+                          if (!_hasOriginalGroup) _within = false;
                           _selectedGroup = null;
                           _selectedRule = null;
                           _retireEditedReview();
@@ -2476,8 +2489,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         key: const Key('grant-preset-bar'),
                         selected: _selectedPreset,
                         enabled: enabled,
-                        hasOriginalGroup:
-                            _selectedTarget?.rule.adapterIsGroup != false,
+                        hasOriginalGroup: _hasOriginalGroup,
                         onSelect: _selectPreset,
                       ),
                       const SizedBox(height: 8),
@@ -2527,15 +2539,13 @@ class _GrantPresetBar extends StatelessWidget {
     required this.onSelect,
   });
 
-  final _GrantPreset selected;
+  final _GrantPreset? selected;
   final bool enabled, hasOriginalGroup;
   final ValueChanged<_GrantPreset> onSelect;
 
   @override
   Widget build(BuildContext context) {
     String text(String zh, String en) => context.t.isZh ? zh : en;
-    bool canSelect(_GrantPreset preset) =>
-        enabled && (hasOriginalGroup || preset == _GrantPreset.custom);
     final theme = Theme.of(context);
     final options = [
       (
@@ -2551,8 +2561,8 @@ class _GrantPresetBar extends StatelessWidget {
         const Key('grant-preset-boost'),
         Icons.bolt_rounded,
         text('深度加速', 'Turbo boost'),
-        text('开启主动探测与并发回退，缩短慢节点首包等待，不改直连边界',
-            'Enable active probing and hedged fallback without crossing direct boundaries'),
+        text('保存主动探测与并发回退许可。当前 Android 在授权范围内依次尝试线路。',
+            'Save active probing and hedged fallback permissions. Android currently tries authorized paths in sequence.'),
       ),
       (
         _GrantPreset.custom,
@@ -2562,27 +2572,33 @@ class _GrantPresetBar extends StatelessWidget {
         text('逐项选择此范围的选路权限', 'Choose permissions for this scope'),
       ),
     ];
-    final cards = [
-      for (final (preset, key, icon, title, body) in options)
-        Semantics(
-          key: key,
-          button: true,
-          enabled: canSelect(preset),
-          selected: selected == preset,
-          child: ExperienceSection(
-            tone: selected == preset
-                ? ExperienceTone.action
-                : ExperienceTone.neutral,
-            child: InkWell(
-              onTap: canSelect(preset) ? () => onSelect(preset) : null,
+    final cards = options.map((option) {
+      final (preset, key, icon, title, body) = option;
+      final available = hasOriginalGroup || preset == _GrantPreset.custom;
+      final active = available && selected == preset;
+      final canSelect = available && enabled;
+      return Semantics(
+        key: key,
+        button: true,
+        enabled: canSelect,
+        selected: active,
+        child: ExperienceSection(
+          tone: active ? ExperienceTone.action : ExperienceTone.neutral,
+          child: InkWell(
+            onTap: canSelect ? () => onSelect(preset) : null,
+            child: ColoredBox(
+              color: available
+                  ? Colors.transparent
+                  : theme.colorScheme.surfaceContainerLow,
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ExperienceIconTile(icon,
+                    ExperienceIconTile(
+                        available ? icon : Icons.lock_outline_rounded,
                         size: 30,
-                        tone: selected == preset
+                        tone: active
                             ? ExperienceTone.action
                             : ExperienceTone.neutral),
                     const SizedBox(width: 8),
@@ -2592,9 +2608,11 @@ class _GrantPresetBar extends StatelessWidget {
                         children: [
                           Text(title,
                               style: theme.textTheme.titleSmall?.copyWith(
-                                color: selected == preset
+                                color: active
                                     ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurface,
+                                    : available
+                                        ? theme.colorScheme.onSurface
+                                        : theme.colorScheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w700,
                               )),
                           const SizedBox(height: 2),
@@ -2611,7 +2629,8 @@ class _GrantPresetBar extends StatelessWidget {
             ),
           ),
         ),
-    ];
+      );
+    }).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

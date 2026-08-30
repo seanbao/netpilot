@@ -8,7 +8,10 @@ String targetText(BuildContext context, String zh, String en) =>
     context.appLanguage == AppLanguage.zh ? zh : en;
 
 String targetEndpoint(TargetIdentityView target) =>
-    '${target.kind == 'ipv6' ? '[${target.value}]' : target.value}:${target.port}';
+    formatHostPort(target.value, target.port);
+
+String formatHostPort(String host, int port) =>
+    '${host.contains(':') ? '[$host]' : host}:$port';
 
 String targetProtocol(TargetIdentityView target) =>
     '${target.protocol.toUpperCase()} · ${target.family.toUpperCase()}';

@@ -405,6 +405,8 @@ class VerificationPathResultCard extends StatelessWidget {
     String text(String zh, String en) => targetText(context, zh, en);
     final conclusion = VerificationPathConclusion.from(result);
     final quic = result.target.protocol == 'udp';
+    final showHandshake = quic && result.quicHandshakeSucceeded;
+    final showElapsed = quic ? conclusion.failed : result.elapsedMs > 0;
     final title = conclusion.label(context);
     final colors = Theme.of(context).colorScheme;
     final color = conclusion.verified
@@ -414,13 +416,13 @@ class VerificationPathResultCard extends StatelessWidget {
             : colors.onSurfaceVariant;
     const telemetry = TextStyle(fontFamily: 'monospace');
     final metrics = [
-      if (!quic && result.elapsedMs > 0)
+      if (showElapsed)
         TextSpan(children: [
           TextSpan(text: text('本次检查耗时 ', 'This check took ')),
           TextSpan(text: '${result.elapsedMs} ms', style: telemetry),
         ]),
       if (result.readBytes > 0 || result.writtenBytes > 0) ...[
-        if (!quic && result.elapsedMs > 0) const TextSpan(text: ' · '),
+        if (showElapsed) const TextSpan(text: ' · '),
         TextSpan(text: text('本次检查流量 ', 'Traffic from this check ')),
         TextSpan(
             text: '↓ ${result.readBytes} B · ↑ ${result.writtenBytes} B',
@@ -467,7 +469,7 @@ class VerificationPathResultCard extends StatelessWidget {
                 ),
               ),
           ]),
-          if (result.quicHandshakeSucceeded) ...[
+          if (showHandshake) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,
@@ -487,23 +489,21 @@ class VerificationPathResultCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Text(
-                text('QUIC 握手耗时 ${result.quicHandshakeMs} ms',
-                    'QUIC handshake took ${result.quicHandshakeMs} ms'),
+            Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: text('QUIC 握手耗时 ', 'QUIC handshake took ')),
+                  TextSpan(
+                      text: '${result.quicHandshakeMs} ms', style: telemetry),
+                ]),
                 style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 4),
+          ],
+          if (showHandshake || showElapsed || conclusion.failed) ...[
+            SizedBox(height: showHandshake ? 4 : 8),
             ExcludeSemantics(
               child: _ProbeLatencyBar(
-                elapsedMs: result.quicHandshakeMs,
-                failed: false,
-                color: ExperienceColors.positive,
-              ),
-            ),
-          ] else if (!quic && (result.elapsedMs > 0 || conclusion.failed)) ...[
-            const SizedBox(height: 8),
-            ExcludeSemantics(
-              child: _ProbeLatencyBar(
-                elapsedMs: result.elapsedMs.toInt(),
+                elapsedMs: showHandshake && !conclusion.failed
+                    ? result.quicHandshakeMs
+                    : result.elapsedMs.toInt(),
                 failed: conclusion.failed,
                 color: color,
               ),
@@ -528,7 +528,8 @@ class VerificationPathResultCard extends StatelessWidget {
               child: SelectableText(recordedPath,
                   style: Theme.of(context).textTheme.bodySmall),
             ),
-          if (conclusion == VerificationPathConclusion.identityVerified)
+          if (conclusion == VerificationPathConclusion.identityVerified ||
+              conclusion == VerificationPathConclusion.quicVerified)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
@@ -608,6 +609,7 @@ class _ProbeLatencyBar extends StatelessWidget {
                 alignment: AlignmentDirectional.centerStart,
                 child: FractionallySizedBox(
                   widthFactor: factor,
+                  heightFactor: 1,
                   child: ColoredBox(color: color),
                 ),
               ),

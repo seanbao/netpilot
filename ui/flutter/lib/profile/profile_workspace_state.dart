@@ -203,7 +203,12 @@ class ProfileWorkspaceSnapshot {
               compiledPreview.sourceStateVersion == runtimeConfig.stateVersion
           ? compiledPreview
           : const CompiledProfilePreview.empty(),
-      pathProbeResult: probeStillMatchesRuntime ? pathProbeResult : null,
+      pathProbeResult: !probeStillMatchesRuntime
+          ? null
+          : currentRuntimeConfig.selectorOverrides.controlRevision ==
+                  runtimeConfig.selectorOverrides.controlRevision
+              ? pathProbeResult
+              : pathProbeResult?.withoutGroupMeasurements(),
       editorBinding: editorBinding,
     );
   }
