@@ -24,21 +24,25 @@ void main() {
     final launcher = _vector('ic_launcher');
     final tile = _vector('ic_quick_settings_netpilot');
     final foreground = _vector('netpilot_launcher_foreground');
+    final background = _vector('netpilot_launcher_background');
     final monochrome = _vector('netpilot_launcher_monochrome');
     final launcherPaths = _shapes(launcher);
     final tilePaths = _shapes(tile);
-    expect(launcherPaths, hasLength(4));
-    expect(tilePaths, hasLength(3));
-    expect(launcherPaths.first,
-        contains('android:fillColor="@color/netpilot_brand_deep"'));
-    expect(_shapes(foreground), launcherPaths.skip(1).toList());
+    expect(launcherPaths, hasLength(2));
+    expect(tilePaths, hasLength(2));
+    expect(launcher, contains('#FF0A193A'));
+    expect(launcher, contains('#FF1141B8'));
+    expect(launcher, contains('#FF1662FF'));
+    expect(background, contains('#FF0A193A'));
+    expect(background, contains('#FF1141B8'));
+    expect(background, contains('#FF1662FF'));
+    expect(_shapes(foreground), launcherPaths);
     expect(tilePaths, [
-      for (final shape in launcherPaths.skip(1))
-        shape.replaceAll('#FF9ED8FF', '#FFFFFFFF'),
+      for (final shape in launcherPaths)
+        shape.replaceAll('#FF5CE1FF', '#99FFFFFF'),
     ]);
-    expect(_attribute(launcherPaths.last, 'fillColor'), '#FF9ED8FF');
-    expect(_attribute(launcherPaths[1], 'strokeLineCap'), 'round');
-    expect(_attribute(launcherPaths[1], 'strokeLineJoin'), 'round');
+    expect(_attribute(launcherPaths.first, 'fillColor'), '#FFFFFFFF');
+    expect(_attribute(launcherPaths.last, 'fillColor'), '#FF5CE1FF');
     expect(_attribute(foreground, 'pivotX'), '54');
     expect(_attribute(foreground, 'pivotY'), '54');
     expect(_attribute(foreground, 'scaleX'), '0.74');
@@ -46,7 +50,7 @@ void main() {
     expect(_attribute(monochrome, 'inset'), '13%');
     expect(_attribute(monochrome, 'drawable'),
         '@drawable/ic_quick_settings_netpilot');
-    for (final source in [launcher, tile, foreground]) {
+    for (final source in [launcher, tile, foreground, background]) {
       expect(_attribute(source, 'viewportWidth'), '108');
       expect(_attribute(source, 'viewportHeight'), '108');
     }
@@ -62,6 +66,10 @@ void main() {
       final adaptive =
           File('android/app/src/main/res/mipmap-anydpi-v$api/ic_launcher.xml')
               .readAsStringSync();
+      expect(
+          adaptive,
+          contains(
+              '<background android:drawable="@drawable/netpilot_launcher_background"'));
       expect(
           adaptive,
           contains(
@@ -106,8 +114,26 @@ void main() {
           await rendered.toByteData(format: ui.ImageByteFormat.rawRgba);
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      canvas.drawColor(NetPilotTheme.brandDeep, BlendMode.src);
-      for (final shape in _shapes(_vector('ic_launcher')).skip(1)) {
+      final launcherXml = _vector('ic_launcher');
+      final gradientColors = RegExp(r'android:color="(#[0-9A-Fa-f]{8})"')
+          .allMatches(launcherXml)
+          .map((m) => Color(int.parse(m.group(1)!.substring(1), radix: 16)))
+          .toList();
+      final gradientStops = RegExp(r'android:offset="([0-9.]+)"')
+          .allMatches(launcherXml)
+          .map((m) => double.parse(m.group(1)!))
+          .toList();
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 108, 108),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: gradientColors,
+            stops: gradientStops,
+          ).createShader(const Rect.fromLTWH(0, 0, 108, 108)),
+      );
+      for (final shape in _shapes(launcherXml)) {
         final stroke = _optionalAttribute(shape, 'strokeColor');
         final color = stroke ?? _attribute(shape, 'fillColor');
         final paint = Paint()
