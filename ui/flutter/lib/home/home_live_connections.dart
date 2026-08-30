@@ -124,6 +124,7 @@ class HomeLiveConnections extends StatefulWidget {
     this.onProbePaths,
     this.onConfigureAdaptiveRouting,
     this.selectorOverrides,
+    this.liveSelectorGroups = const {},
     this.onSwitchSelector,
   });
 
@@ -141,6 +142,7 @@ class HomeLiveConnections extends StatefulWidget {
   final VoidCallback? onProbePaths;
   final VoidCallback? onConfigureAdaptiveRouting;
   final SelectorGroupOverridesView? selectorOverrides;
+  final Map<String, LiveSelectorGroupView> liveSelectorGroups;
   final ValueChanged<HomeNetworkNode>? onSwitchSelector;
 
   @override
@@ -154,6 +156,22 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   late _LiveConnectionProjection _projection;
   PathProbeResultView? _lastProbe;
   Map<(String, String), PathProbeItemView> _measurements = const {};
+
+  Widget? _selectorControl(HomeNetworkNode node) {
+    final group = node.selectorGroup;
+    final live = widget.liveSelectorGroups[node.name];
+    final onSwitch = widget.onSwitchSelector;
+    if (group == null ||
+        (group.proxies.isEmpty && live == null && onSwitch == null)) {
+      return null;
+    }
+    return HomeSelectorGroupControl(
+      group: group,
+      liveGroup: live,
+      manualSelection: widget.selectorOverrides?.selections[node.name],
+      onSwitch: onSwitch == null ? null : () => onSwitch(node),
+    );
+  }
 
   void _showFilter(_ConnectionFilter filter) {
     setState(() => _filter = filter);
@@ -515,16 +533,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                       maxTrafficBytes: maxNodeBytes,
                       current: current,
                       onTap: () => widget.onInspectNode(node),
-                      selectorControl: node.selectorGroup == null
-                          ? null
-                          : HomeSelectorGroupControl(
-                              group: node.selectorGroup!,
-                              manualSelection: widget
-                                  .selectorOverrides?.selections[node.name],
-                              onSwitch: widget.onSwitchSelector == null
-                                  ? null
-                                  : () => widget.onSwitchSelector!(node),
-                            ),
+                      selectorControl: _selectorControl(node),
                     ),
                   ),
               ],

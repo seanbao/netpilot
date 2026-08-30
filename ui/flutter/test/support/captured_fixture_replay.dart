@@ -56,10 +56,12 @@ import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 // Wave V2-1 adds OP166, selector projections and UDP diagnostic fields.
 // The descriptor compatibility suite recovers the exact previous descriptor
 // and compares decoded bodies for every pinned pair. The allowlist excludes OP166.
+// Wave V3-1 adds OP167 and QUIC fields. The same pinned pairs retain their
+// decoded bodies, and no historical replay can invoke OP167.
 const capturedFixtureFingerprint =
     'sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46';
 const _targetFingerprint =
-    'sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa';
+    'sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951';
 const _root = 'android/app/src/test/resources';
 const _bindings = <String, (String, Set<String>)>{
   'ordinary_datagram_six_current': (

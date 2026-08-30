@@ -1,0 +1,488 @@
+package tunnel
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"os"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/sniffer"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+)
+
+const (
+	maxQUICInitialBufferPackets          = 4
+	maxQUICInitialBufferBytes            = 8192
+	defaultRouteScopedQUICInitialTimeout = 700 * time.Millisecond
+)
+
+var testRouteScopedQUICInitialTimeout atomic.Int64
+
+// SetRouteScopedQUICInitialTimeoutForTesting sets the wait for new associations
+// and returns a function to restore the previous value.
+func SetRouteScopedQUICInitialTimeoutForTesting(timeout time.Duration) func() {
+	previous := testRouteScopedQUICInitialTimeout.Swap(int64(timeout))
+	return func() { testRouteScopedQUICInitialTimeout.Store(previous) }
+}
+
+func routeScopedQUICInitialTimeout() time.Duration {
+	if timeout := time.Duration(testRouteScopedQUICInitialTimeout.Load()); timeout > 0 {
+		return timeout
+	}
+	return defaultRouteScopedQUICInitialTimeout
+}
+
+// Each attempt keeps its own peer receipt, byte counters and monitor tracker.
+// Only the scoped ingress association and its DNS pin span a replacement.
+type routeScopedUDPAttempt struct {
+	raw, io     C.PacketConn
+	association *RouteScopedUDPAssociation
+	tracker     statistic.Tracker
+	ordinal     uint32
+	closeOnce   sync.Once
+	closeErr    error
+
+	// Protected by the owning association's mu.
+	pendingWrite, firstWrite, firstReply time.Time
+	sent, received                       uint64
+	fallbackUsed                         bool
+}
+
+func (a *routeScopedUDPAttempt) closeSocket() error {
+	a.closeOnce.Do(func() {
+		a.closeErr = a.raw.Close()
+		a.association.closedAt.Store(time.Now().UnixMilli())
+		if a.tracker != nil {
+			statistic.DefaultManager.Leave(a.tracker)
+		}
+	})
+	return a.closeErr
+}
+
+func (a *routeScopedUDPAttempt) publish(outcome *RouteScopedUDPOutcome) {
+	a.association.actor.publishUDPOutcome(outcome)
+}
+
+func (a *routeScopedUDPAttempt) outcome(kind, initialState string, up, down uint64) *RouteScopedUDPOutcome {
+	var elapsed uint32
+	if !a.firstWrite.IsZero() && !a.firstReply.IsZero() {
+		ms := a.firstReply.Sub(a.firstWrite).Milliseconds()
+		switch {
+		case ms < 1:
+			elapsed = 1
+		case ms > 120000:
+			elapsed = 120000
+		default:
+			elapsed = uint32(ms)
+		}
+	}
+	return &RouteScopedUDPOutcome{association: a.association, matched: kind == "datagram_bidirectional",
+		facts: RouteScopedUDPOutcomeFacts{RouteScopedUDPAssociationFacts: a.association.Facts(), Kind: kind,
+			ObservedAtUnixMS: time.Now().UnixMilli(), UploadBytes: up, DownloadBytes: down,
+			FirstReplyElapsedMS: elapsed, QUICInitialState: initialState,
+			QUICInitialFallbackUsed: a.fallbackUsed, QUICInitialAttemptCount: a.ordinal}}
+}
+
+func (a *routeScopedUDPAttempt) matchedOutcome(initialState string) *RouteScopedUDPOutcome {
+	if a.association.MatchedOutcome() != nil || a.sent == 0 || a.received == 0 {
+		return nil
+	}
+	outcome := a.outcome("datagram_bidirectional", initialState, a.sent, a.received)
+	a.association.matched.Store(outcome)
+	return outcome
+}
+
+type routeScopedUDPPacketConn struct {
+	peer         netip.AddrPort
+	ctx          context.Context // Bounds new dials, independent of a held socket's lifetime.
+	cancel       context.CancelFunc
+	timeout      time.Duration
+	attemptLimit uint32
+	dialNext     func(context.Context, *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error)
+	track        func(*routeScopedUDPAttempt)
+	mappingPin   resolver.FakeIPMappingPin
+
+	// writeMu serializes client writes and replay. mu arbitrates replies, writes
+	// and expiry. Close never waits for writeMu, and retry closes the old socket
+	// before waiting for its last writer. No packet I/O or observer runs under mu.
+	writeMu   sync.Mutex
+	mu        sync.Mutex
+	active    *routeScopedUDPAttempt
+	closed    bool
+	closeOnce sync.Once
+
+	readDeadline, writeDeadline time.Time
+	transition                  chan struct{} // Readers and writers wait while no socket is usable.
+	inspected, pinned           bool
+	initialState                string
+	buffer                      [][]byte
+	bufferBytes                 int
+	timer                       *time.Timer
+}
+
+var _ C.PacketConn = (*routeScopedUDPPacketConn)(nil)
+
+func (c *routeScopedUDPPacketConn) stopTimerLocked() {
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+}
+
+func (c *routeScopedUDPPacketConn) disarmLocked() {
+	c.pinned = true
+	c.stopTimerLocked()
+	c.buffer = nil
+	c.bufferBytes = 0
+	c.cancel()
+}
+
+func (c *routeScopedUDPPacketConn) fitsInitialBufferLocked(data []byte) bool {
+	return len(c.buffer) < maxQUICInitialBufferPackets && len(data) <= maxQUICInitialBufferBytes-c.bufferBytes
+}
+
+func (c *routeScopedUDPPacketConn) inspectWriteLocked(a *routeScopedUDPAttempt, data []byte) {
+	if c.inspected && c.pinned {
+		return
+	}
+	if c.inspected && !c.fitsInitialBufferLocked(data) {
+		c.disarmLocked()
+		return
+	}
+	info, ok := sniffer.InspectQUICInitial(data)
+	if !c.inspected {
+		c.initialState = info.State
+		c.inspected = true
+		if !info.StartsClientHello {
+			c.disarmLocked()
+			return
+		}
+	}
+	if c.pinned || a.ordinal >= c.attemptLimit || !c.fitsInitialBufferLocked(data) ||
+		!ok || info.CoalescedZeroRTT || !info.InitialOnly || c.initialState != info.State {
+		c.disarmLocked()
+		return
+	}
+	c.buffer = append(c.buffer, bytes.Clone(data))
+	c.bufferBytes += len(data)
+}
+
+func (c *routeScopedUDPPacketConn) beginRetryLocked(a *routeScopedUDPAttempt) bool {
+	if c.closed || c.active != a || c.transition != nil || len(c.buffer) == 0 ||
+		a.ordinal >= c.attemptLimit || c.ctx.Err() != nil {
+		return false
+	}
+	c.stopTimerLocked()
+	c.transition = make(chan struct{})
+	go c.retry(a)
+	return true
+}
+
+func (c *routeScopedUDPPacketConn) retry(prior *routeScopedUDPAttempt) {
+	// A Close error leaves socket custody uncertain. Only an already-closed
+	// error can be treated as a completed close.
+	closeErr := prior.closeSocket()
+	c.writeMu.Lock()
+	c.writeMu.Unlock()
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	closed := closeErr == nil || errors.Is(closeErr, net.ErrClosed)
+	retry := closed && len(c.buffer) > 0 && c.ctx.Err() == nil
+	outcome := prior.outcome("association_closed", c.initialState, 0, 0)
+	if retry && prior.sent > 0 {
+		outcome = prior.outcome("quic_initial_timeout", c.initialState, prior.sent, 0)
+		prior.association.timedOut.Store(outcome)
+	}
+	c.mu.Unlock()
+	prior.publish(outcome)
+	if !retry || c.ctx.Err() != nil {
+		_ = c.Close()
+		return
+	}
+
+	next, err := c.dialNext(c.ctx, prior)
+	if err != nil || next == nil {
+		_ = c.Close()
+		return
+	}
+	c.writeMu.Lock()
+	c.mu.Lock()
+	if c.closed || len(c.buffer) == 0 || c.ctx.Err() != nil || next.association.peer != c.peer {
+		outcome := next.outcome("association_closed", c.initialState, 0, 0)
+		c.mu.Unlock()
+		c.writeMu.Unlock()
+		_ = next.closeSocket()
+		next.publish(outcome)
+		_ = c.Close()
+		return
+	}
+	_ = next.io.SetReadDeadline(c.readDeadline)
+	_ = next.io.SetWriteDeadline(c.writeDeadline)
+	next.fallbackUsed = true
+	c.active = next
+	if c.track != nil {
+		c.track(next)
+	}
+	close(c.transition)
+	c.transition = nil
+	c.mu.Unlock()
+
+	// Make the new socket visible before writing so a real reply can stop
+	// further replay. A client write cannot overtake the buffered Initials.
+	addr := net.UDPAddrFromAddrPort(c.peer)
+	var matched *RouteScopedUDPOutcome
+	for i := 0; ; i++ {
+		c.mu.Lock()
+		if c.closed || c.transition != nil || i >= len(c.buffer) {
+			c.mu.Unlock()
+			break
+		}
+		data := c.buffer[i]
+		next.pendingWrite = time.Now()
+		c.mu.Unlock()
+		n, err, outcome := c.writePacket(next, data, addr)
+		if outcome != nil {
+			matched = outcome
+		}
+		if err != nil || n != len(data) {
+			break
+		}
+	}
+	c.mu.Lock()
+	if next.ordinal == c.attemptLimit {
+		c.disarmLocked()
+	}
+	c.mu.Unlock()
+	c.writeMu.Unlock()
+	next.publish(matched)
+}
+
+func (c *routeScopedUDPPacketConn) writePacket(a *routeScopedUDPAttempt, data []byte, addr net.Addr) (int, error, *RouteScopedUDPOutcome) {
+	n, err := a.io.WriteTo(data, addr)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil && n == len(data) && n > 0 {
+		if a.firstWrite.IsZero() {
+			a.firstWrite = a.pendingWrite
+			if len(c.buffer) > 0 && !c.closed && c.transition == nil && a.ordinal < c.attemptLimit {
+				c.timer = time.AfterFunc(c.timeout, func() {
+					c.mu.Lock()
+					c.beginRetryLocked(a)
+					c.mu.Unlock()
+				})
+			}
+		}
+		a.sent += uint64(n)
+	} else {
+		if a.sent == 0 {
+			a.received, a.firstReply = 0, time.Time{}
+		}
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			c.beginRetryLocked(a)
+		}
+	}
+	a.pendingWrite = time.Time{}
+	return n, err, a.matchedOutcome(c.initialState)
+}
+
+func (c *routeScopedUDPPacketConn) WriteTo(data []byte, addr net.Addr) (int, error) {
+	if peer, ok := routePacketPeer(addr); !ok || peer != c.peer {
+		return 0, C.ErrScopedExecutionRevoked
+	}
+	for {
+		c.mu.Lock()
+		wait := c.transition
+		if len(c.buffer) > 0 {
+			info, _ := sniffer.InspectQUICInitial(data)
+			if !info.InitialOnly || info.CoalescedZeroRTT || info.State != c.initialState || !c.fitsInitialBufferLocked(data) {
+				c.disarmLocked()
+			}
+		}
+		c.mu.Unlock()
+		if wait != nil {
+			<-wait
+			continue
+		}
+
+		c.writeMu.Lock()
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			c.writeMu.Unlock()
+			return 0, net.ErrClosed
+		}
+		if c.transition != nil {
+			c.mu.Unlock()
+			c.writeMu.Unlock()
+			continue
+		}
+		a := c.active
+		c.inspectWriteLocked(a, data)
+		if len(data) > 0 {
+			a.pendingWrite = time.Now()
+		}
+		c.mu.Unlock()
+		n, err, outcome := c.writePacket(a, data, addr)
+		c.writeMu.Unlock()
+		a.publish(outcome)
+		return n, err
+	}
+}
+
+func (c *routeScopedUDPPacketConn) waitActive() (*routeScopedUDPAttempt, error) {
+	for {
+		c.mu.Lock()
+		a, wait, closed := c.active, c.transition, c.closed
+		c.mu.Unlock()
+		if closed {
+			return nil, net.ErrClosed
+		}
+		if wait == nil {
+			return a, nil
+		}
+		<-wait
+	}
+}
+
+func (c *routeScopedUDPPacketConn) readResult(a *routeScopedUDPAttempt, n int, addr net.Addr, err error) (bool, *RouteScopedUDPOutcome) {
+	now := time.Now()
+	peer, ok := routePacketPeer(addr)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.active != a || c.transition != nil {
+		return false, nil
+	}
+	if ok && peer == c.peer && (err == nil || n > 0) {
+		c.disarmLocked()
+		if err == nil && n > 0 && (a.sent > 0 && !now.Before(a.firstWrite) || !a.pendingWrite.IsZero() && !now.Before(a.pendingWrite)) {
+			if a.firstReply.IsZero() {
+				a.firstReply = now
+			}
+			a.received += uint64(n)
+		}
+		return true, a.matchedOutcome(c.initialState)
+	}
+	if err != nil {
+		return errors.Is(err, os.ErrDeadlineExceeded) || !c.beginRetryLocked(a), nil
+	}
+	// A wrong-peer packet must not reach the client while a socket swap is
+	// still possible. After pinning, preserve ordinary UDP forwarding.
+	return c.pinned || a.ordinal == c.attemptLimit, nil
+}
+
+func (c *routeScopedUDPPacketConn) readPacket(read func(C.PacketConn) (int, func(), net.Addr, error)) (int, func(), net.Addr, error) {
+	for {
+		a, err := c.waitActive()
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		n, put, peer, err := read(a.io)
+		deliver, outcome := c.readResult(a, n, peer, err)
+		a.publish(outcome)
+		if deliver {
+			return n, put, peer, err
+		}
+		if put != nil {
+			put()
+		}
+	}
+}
+
+func (c *routeScopedUDPPacketConn) ReadFrom(data []byte) (int, net.Addr, error) {
+	n, _, addr, err := c.readPacket(func(pc C.PacketConn) (int, func(), net.Addr, error) {
+		n, addr, err := pc.ReadFrom(data)
+		return n, nil, addr, err
+	})
+	return n, addr, err
+}
+
+func (c *routeScopedUDPPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, error) {
+	var data []byte
+	_, put, addr, err := c.readPacket(func(pc C.PacketConn) (int, func(), net.Addr, error) {
+		var put func()
+		var addr net.Addr
+		var err error
+		data, put, addr, err = pc.WaitReadFrom()
+		return len(data), put, addr, err
+	})
+	if err != nil {
+		if put != nil {
+			put()
+		}
+		return nil, nil, addr, err
+	}
+	return data, put, addr, nil
+}
+
+func (c *routeScopedUDPPacketConn) Close() (err error) {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.closed = true
+		c.disarmLocked()
+		if c.transition != nil {
+			close(c.transition)
+			c.transition = nil
+		}
+		a := c.active
+		outcome := a.outcome("association_closed", c.initialState, 0, 0)
+		c.mu.Unlock()
+		err = a.closeSocket()
+		if c.mappingPin != nil {
+			c.mappingPin.Release()
+		}
+		a.publish(outcome)
+	})
+	return err
+}
+
+func (c *routeScopedUDPPacketConn) activeConn() C.PacketConn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.active.raw
+}
+
+func (c *routeScopedUDPPacketConn) LocalAddr() net.Addr { return c.activeConn().LocalAddr() }
+func (c *routeScopedUDPPacketConn) RemoteDestination() string {
+	return c.activeConn().RemoteDestination()
+}
+func (c *routeScopedUDPPacketConn) Chains() C.Chain         { return c.activeConn().Chains() }
+func (c *routeScopedUDPPacketConn) ProviderChains() C.Chain { return c.activeConn().ProviderChains() }
+func (c *routeScopedUDPPacketConn) AppendToChains(adapter C.ProxyAdapter) {
+	c.activeConn().AppendToChains(adapter)
+}
+
+func (c *routeScopedUDPPacketConn) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+	return c.activeConn().ResolveUDP(ctx, metadata)
+}
+
+func (c *routeScopedUDPPacketConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readDeadline = t
+	return c.active.raw.SetReadDeadline(t)
+}
+
+func (c *routeScopedUDPPacketConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeDeadline = t
+	return c.active.raw.SetWriteDeadline(t)
+}
+
+func (c *routeScopedUDPPacketConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readDeadline, c.writeDeadline = t, t
+	return c.active.raw.SetDeadline(t)
+}

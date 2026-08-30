@@ -3,6 +3,7 @@ package mihomo
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -40,6 +41,7 @@ type targetVerificationBegin struct {
 	UseRulePaths                     bool                       `json:"use_rule_paths,omitempty"`
 	ScopedCaptureReference           string                     `json:"scoped_capture_reference,omitempty"`
 	ScopedSelectedCandidateReference string                     `json:"scoped_selected_candidate_reference,omitempty"`
+	VerificationMode                 *string                    `json:"verification_mode,omitempty"`
 }
 type targetVerificationResult struct {
 	targetverify.Result
@@ -68,6 +70,7 @@ type targetVerificationReceipt struct {
 	FixedDestinationIP       string                     `json:"fixed_destination_ip,omitempty"`
 	ComparisonIdentitySHA256 string                     `json:"comparison_identity_sha256,omitempty"`
 	RuleExplanation          *targetRuleExplanation     `json:"rule_explanation,omitempty"`
+	VerificationMode         string                     `json:"verification_mode,omitempty"`
 }
 type targetVerificationJob struct {
 	request             targetVerificationBegin
@@ -103,6 +106,13 @@ func targetVerificationBase(request targetVerificationBegin, disposition, reason
 		Disposition: disposition, ReasonCode: reason, ManualScope: manualTargetVerificationScope, Results: []targetVerificationResult{}, FixedDestinationIP: request.FixedDestinationIP}
 }
 
+func (r targetVerificationBegin) mode() string {
+	if r.VerificationMode != nil {
+		return *r.VerificationMode
+	}
+	return ""
+}
+
 // BeginTargetVerificationJSON authorizes one bounded manual diagnostic after
 // exact native admission. Rules/DNS execute asynchronously. No target learning
 // observer, connection tracker, arbitrary CA or adapter-by-UI bypass is used.
@@ -111,7 +121,8 @@ func BeginTargetVerificationJSON(encoded string) (string, error) {
 	if err := decodeTargetVerification(encoded, &request); err != nil {
 		return "", err
 	}
-	if !validTargetVerificationTicket(request.Ticket) || !dnsRecoveryIDPattern.MatchString(request.ProfileID) || request.TimeoutMS < 100 || request.TimeoutMS > 15_000 {
+	if !validTargetVerificationTicket(request.Ticket) || !dnsRecoveryIDPattern.MatchString(request.ProfileID) || request.TimeoutMS < 100 || request.TimeoutMS > 15_000 ||
+		request.VerificationMode != nil && request.mode() == "" {
 		return "", targetverify.ErrInput
 	}
 	scoped := request.ScopedCaptureReference != "" || request.ScopedSelectedCandidateReference != ""
@@ -124,7 +135,7 @@ func BeginTargetVerificationJSON(encoded string) (string, error) {
 		}
 		request.HTTP.ID = targetverify.ContractID(request.Target, *request.HTTP)
 	}
-	verify := targetverify.Request{Target: request.Target, Paths: request.CandidateTags, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, HTTP: request.HTTP}
+	verify := targetverify.Request{Target: request.Target, Paths: request.CandidateTags, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, HTTP: request.HTTP, Mode: request.mode()}
 	// Private branch references replace YAML names only after scoped admission.
 	// The public request still passes target/contract/time validation here.
 	if scoped {
@@ -213,6 +224,7 @@ func BeginTargetVerificationJSON(encoded string) (string, error) {
 	job := &targetVerificationJob{request: request, digest: digest, capture: dnsCapture, mapper: resolver.DefaultHostMapper, installed: installed, ctx: ctx, cancel: cancel,
 		retainUntil: request.DeadlineUnixMS + 120_000, receipt: targetVerificationBase(request, "running", "admitted")}
 	job.receipt.StartedUnixNS = now.UnixNano()
+	job.receipt.VerificationMode = request.mode()
 	if scoped {
 		job.scopedManual = newNativeScopedTargetManualAuthorization(job, preparation)
 		job.receipt.ManualScope = "manual_target_observed_native_context"
@@ -365,8 +377,10 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		job.receipt.Disposition, job.receipt.ReasonCode, job.receipt.EndedUnixNS = disposition, reason, time.Now().UnixNano()
 		job.receipt.NativeCallsPending = false
 		if disposition == "completed" && reason == "checks_finished" {
-			retainFixedAddressComparisonLocked(job)
-			retainTargetRuleExplanationLocked(job)
+			if job.request.Target.Protocol == routing.TargetTCP {
+				retainFixedAddressComparisonLocked(job)
+				retainTargetRuleExplanationLocked(job)
+			}
 		}
 		if ledger.active == job {
 			ledger.active = nil
@@ -386,6 +400,9 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		}
 	}
 	metadata := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DstPort: job.request.Target.Port}
+	if job.request.Target.Protocol == routing.TargetUDP {
+		metadata.NetWork = C.UDP
+	}
 	if job.request.Target.Kind == routing.TargetDomain {
 		metadata.Host = job.request.Target.Value
 		metadata.DstIP = fixed
@@ -460,10 +477,28 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		finish("rejected", "candidate_not_authorized")
 		return
 	}
-	entry, ok := authorizeManualTargetCandidates(job.installed, matched.Resolution, job.request.Target, paths)
+	var alternate tunnel.RouteResolutionSelection
+	authorizedPaths := paths
+	if metadata.NetWork == C.UDP && (job.request.UseRulePaths || len(paths) == 2) {
+		alternate = job.fixedQUICAlternate(matched)
+		if alternate.Adapter != "" {
+			if job.request.UseRulePaths {
+				paths = append(paths, alternate.Adapter)
+			}
+			if len(paths) == 2 && paths[0] == matched.Resolution.OriginalAdapter && paths[1] == alternate.Adapter {
+				authorizedPaths = paths[:1]
+			} else {
+				alternate = tunnel.RouteResolutionSelection{}
+			}
+		}
+	}
+	entry, ok := authorizeManualTargetCandidates(job.installed, matched.Resolution, job.request.Target, authorizedPaths)
 	if !ok {
 		finish("rejected", "candidate_not_authorized")
 		return
+	}
+	if alternate.Adapter != "" {
+		entry.PlanIdentitySHA256 = alternate.PlanIdentitySHA256
 	}
 	adapters := make(map[string]C.Proxy, len(paths))
 	for _, name := range paths {
@@ -476,6 +511,9 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 	}
 	current := func() bool {
 		if !job.sourceCurrent() || !matched.Current() || fixed.IsValid() && job.isFakeIP(fixed) || !expiry.IsZero() && !time.Now().Before(expiry) {
+			return false
+		}
+		if alternate.Adapter != "" && !job.installed.fixed.current(time.Now()) {
 			return false
 		}
 		for name, old := range adapters {
@@ -506,6 +544,19 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 	operations.Unlock()
 	var chainsMu sync.Mutex
 	chains := map[string][]string{}
+	recordChain := func(path string, chain C.Chain) {
+		chain = append([]string(nil), chain[:min(len(chain), 16)]...)
+		chainsMu.Lock()
+		chains[path] = chain
+		chainsMu.Unlock()
+	}
+	destinationForDial := func() *C.Metadata {
+		destination := matched.Metadata()
+		if fixed.IsValid() {
+			destination = destination.WithFixedDialAddress(fixed)
+		}
+		return destination
+	}
 	dial := func(ctx context.Context, path string, _ routing.TargetIdentity) (net.Conn, error) {
 		if !current() {
 			return nil, context.Canceled
@@ -518,19 +569,9 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		// rule matching and group selection by the original domain, but pass an
 		// IP destination to leaf adapters. Engine still verifies domain TLS/Host.
 		// The stream byte budget begins only after this adapter returns.
-		destination := matched.Metadata()
-		if fixed.IsValid() {
-			destination = destination.WithFixedDialAddress(fixed)
-		}
-		conn, err := proxy.DialContext(ctx, destination)
+		conn, err := proxy.DialContext(ctx, destinationForDial())
 		if conn != nil {
-			chain := append([]string(nil), conn.Chains()...)
-			if len(chain) > 16 {
-				chain = chain[:16]
-			}
-			chainsMu.Lock()
-			chains[path] = chain
-			chainsMu.Unlock()
+			recordChain(path, conn.Chains())
 		}
 		return conn, err
 	}
@@ -539,12 +580,34 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		finish("rejected", "deadline_elapsed")
 		return
 	}
-	results, err := ledger.engine.Verify(job.ctx, targetverify.Request{Target: job.request.Target, Paths: paths, Timeout: remaining, HTTP: job.request.HTTP}, dial, current)
+	request := targetverify.Request{Target: job.request.Target, Paths: paths, Timeout: remaining, HTTP: job.request.HTTP, Mode: job.request.mode()}
+	var results []targetverify.Result
+	if metadata.NetWork == C.UDP {
+		results, err = ledger.engine.VerifyQUIC(job.ctx, request, func(ctx context.Context, req targetverify.Request, base targetverify.Result,
+			roots *x509.CertPool, packetReady func()) targetverify.Result {
+			if ctx.Err() != nil || !current() {
+				return base
+			}
+			validAddress := func(address netip.Addr) bool {
+				return address.IsValid() && !job.isFakeIP(address) && (!fixed.IsValid() || address == fixed) &&
+					(req.Target.Family != routing.TargetFamilyIPv4 || address.Is4()) &&
+					(req.Target.Family != routing.TargetFamilyIPv6 || address.Is6())
+			}
+			return verifyTargetQUIC(ctx, req, base, adapters[base.Path], destinationForDial(), roots, packetReady, validAddress, func(chain C.Chain) {
+				recordChain(base.Path, chain)
+			})
+		}, current)
+	} else {
+		results, err = ledger.engine.Verify(job.ctx, request, dial, current)
+	}
 	operations.Lock()
 	for _, result := range results {
 		chainsMu.Lock()
 		chain := append([]string{}, chains[result.Path]...)
 		chainsMu.Unlock()
+		if metadata.NetWork == C.UDP && (len(result.Layers) == 0 || result.Layers[0].Outcome != "returned_packet_connection") {
+			chain = []string{}
+		}
 		job.receipt.Results = append(job.receipt.Results, targetVerificationResult{Result: result, ActualAdapter: result.Path, ActualChain: chain})
 	}
 	operations.Unlock()

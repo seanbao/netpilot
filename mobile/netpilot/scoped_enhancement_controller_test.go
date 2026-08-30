@@ -317,6 +317,33 @@ func TestScopedControllerRejectsInvalidContextAndConcurrentRefreshBeforeIssuance
 
 type scopedControllerTestOutcome struct{}
 
+type scopedControllerDatagramOutcome struct {
+	scopedControllerTestOutcome
+	kind    string
+	pending bool
+}
+
+func (w *scopedControllerDatagramOutcome) Facts() appservice.RuntimeEnhancementTargetOutcome {
+	return appservice.RuntimeEnhancementTargetOutcome{Kind: w.kind}
+}
+
+func (w *scopedControllerDatagramOutcome) DatagramObservationPending() bool { return w.pending }
+
+func TestScopedControllerRetriesUnsettledQUICInitialTimeout(t *testing.T) {
+	witness := &scopedControllerDatagramOutcome{kind: "quic_initial_timeout", pending: true}
+	if !scopedUnsettledTerminal(witness) {
+		t.Fatal("controller dropped a native timeout awaiting durable settlement")
+	}
+	witness.pending = false
+	if scopedUnsettledTerminal(witness) {
+		t.Fatal("controller retried a settled timeout")
+	}
+	witness.kind, witness.pending = "association_closed", true
+	if scopedUnsettledTerminal(witness) || scopedUnsettledNonFlowFailure(witness) {
+		t.Fatal("ordinary UDP closure entered failure settlement")
+	}
+}
+
 type scopedControllerTerminalOutcome struct {
 	until int64
 	flow  *appservice.RuntimeEnhancementTargetFlow

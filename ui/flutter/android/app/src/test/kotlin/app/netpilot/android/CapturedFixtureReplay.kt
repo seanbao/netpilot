@@ -62,7 +62,8 @@ import org.json.JSONObject
 // and compares decoded bodies for every pinned pair. The allowlist excludes OP166.
 internal object CapturedFixtureReplay {
     const val CAPTURE_FINGERPRINT = "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46"
-    private const val TARGET_FINGERPRINT = "sha256:25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
+    // The V3-1 descriptor proof also preserves each original decoded body.
+    private const val TARGET_FINGERPRINT = "sha256:a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
     private const val MAX_BYTES = 4 * 1024 * 1024
     private data class Binding(val provenanceSHA256: String, val operations: Set<Int>)
     // These exact R16 resource families declare and hash the original capture bytes.

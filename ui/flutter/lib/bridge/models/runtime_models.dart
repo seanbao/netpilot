@@ -384,6 +384,47 @@ class ProxyGroupView {
   }
 }
 
+final class LiveSelectorGroupView {
+  LiveSelectorGroupView({
+    required this.name,
+    required this.now,
+    required this.defaultSelected,
+    required Iterable<String> effectiveMembers,
+    required this.usesProvider,
+    Map<String, int> memberLatencyMs = const {},
+  })  : effectiveMembers = List.unmodifiable(effectiveMembers),
+        memberLatencyMs = Map.unmodifiable(memberLatencyMs);
+
+  final String name;
+  final String now;
+  final String defaultSelected;
+  final List<String> effectiveMembers;
+  final bool usesProvider;
+  final Map<String, int> memberLatencyMs;
+
+  String get effectiveDefault => effectiveMembers.contains(defaultSelected)
+      ? defaultSelected
+      : effectiveMembers.first;
+}
+
+final class LiveSelectorGroupsView {
+  LiveSelectorGroupsView({
+    required this.tunnelRunning,
+    required this.ownerEpoch,
+    required this.proxyRevision,
+    Map<String, LiveSelectorGroupView> groups = const {},
+  }) : groups = Map.unmodifiable(groups);
+
+  LiveSelectorGroupsView.stopped()
+      : this(tunnelRunning: false, ownerEpoch: '', proxyRevision: BigInt.zero);
+
+  final bool tunnelRunning;
+  final String ownerEpoch;
+  final BigInt proxyRevision;
+  // Only authored selectors are exposed to the picker.
+  final Map<String, LiveSelectorGroupView> groups;
+}
+
 class RouteRuleView {
   RouteRuleView({
     required this.raw,

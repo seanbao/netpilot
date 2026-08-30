@@ -37,7 +37,7 @@ type ManualTargetMatch struct {
 // is performed. resolve must be a bounded, configured lookup supplied by the
 // native owner; Match calls it only if the actual rule requests resolution.
 func MatchManualTarget(ctx context.Context, metadata *C.Metadata, resolve func() error) (*ManualTargetMatch, error) {
-	if ctx == nil || metadata == nil || metadata.NetWork != C.TCP || metadata.DstPort == 0 ||
+	if ctx == nil || metadata == nil || (metadata.NetWork != C.TCP && metadata.NetWork != C.UDP) || metadata.DstPort == 0 ||
 		metadata.Type != C.INNER || metadata.SrcIP.IsValid() || metadata.SrcPort != 0 ||
 		metadata.Uid != 0 || metadata.Process != "" || metadata.ProcessPath != "" ||
 		metadata.SpecialProxy != "" || metadata.SpecialRules != "" || metadata.InName != "" {
@@ -254,3 +254,24 @@ func manualAdapterRoutable(proxy C.Proxy, metadata *C.Metadata) bool {
 }
 
 func (m *ManualTargetMatch) Metadata() *C.Metadata { return m.metadata.Clone() }
+
+// InspectUDPFixedRule lets the diagnostic owner evaluate an installed fixed
+// instruction with the actual native rule matcher. Its context expires when
+// the callback returns and cannot admit a scoped association or resolve DNS.
+func (m *ManualTargetMatch) InspectUDPFixedRule(ctx context.Context, inspect func(RouteResolution)) {
+	if m == nil || ctx.Err() != nil || m.metadata.NetWork != C.UDP || !m.Current() {
+		return
+	}
+	resolution := m.Resolution
+	metadata := m.Metadata()
+	metadata.RouteOriginalAdapter, metadata.RouteRuleFingerprint = resolution.OriginalAdapter, resolution.RuleFingerprint
+	metadata.RouteResolutionKind, metadata.RouteResolutionMode = string(resolution.Kind), resolution.Mode
+	validation, cancel := context.WithTimeout(ctx, MaxRouteScopedValidationDuration)
+	defer cancel()
+	native := &routeNativeRuleContext{validation: validation, resolution: resolution, metadata: metadata, original: m.original,
+		target: metadata.RouteTargetIdentity(), port: metadata.DstPort, network: C.UDP}
+	native.active.Store(true)
+	defer native.active.Store(false)
+	resolution.nativeRuleContext = native
+	inspect(resolution)
+}

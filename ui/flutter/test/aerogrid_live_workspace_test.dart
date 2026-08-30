@@ -10,6 +10,9 @@ import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/home_controller.dart';
+import 'package:netpilot/home/home_dialogs.dart';
+import 'package:netpilot/home/home_page_presenter.dart';
+import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 
@@ -25,6 +28,41 @@ const _impactAction = Key('live-connections-impact-report');
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets('stopped Home offers a provider selector connection prompt',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    await bridge.saveProfile(providerSelectorProfileYaml,
+        sourceName: 'provider.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    disableMotion(tester);
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.zh,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Builder(
+          builder: (context) => HomePagePresenter(
+            controller: controller,
+            dialogs: HomeDialogs(context),
+          ).build(context),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final switcher = find.byKey(const Key('home-selector-switch:Gateway'));
+    await tester.ensureVisible(switcher);
+    await tester.tap(switcher);
+    await tester.pumpAndSettle();
+    expect(find.text('该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。'), findsOneWidget);
+    expect(find.byKey(const Key('home-selector-member:Provider One')),
+        findsNothing);
+    expect(find.byKey(const Key('home-selector-reset')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
       'Home and Nodes switch a selector through OP166 and read back the choice',
@@ -231,6 +269,133 @@ void main() {
             scrollable: pickerList);
         expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
             findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('provider picker switches and resets at $size and ${scale}x',
+          (tester) async {
+        final owner = trafficOwner('8');
+        final group = ProxyGroupView(
+          name: '订阅节点与动态筛选 Subscription',
+          type: 'select',
+        );
+        const first = 'Provider One';
+        const second =
+            'Provider Two · Long subscription label for the current region';
+        final profile = ProfileView(
+          id: owner.profileId,
+          sourceName: 'Provider.yaml',
+          configHash: 'provider',
+          engine: 'mihomo',
+          nodes: const [],
+          proxyGroups: [group],
+          rules: const [],
+          warnings: const [],
+        );
+        await _showSelectorWorkspace(
+          tester,
+          size: size,
+          scale: scale,
+          profile: profile,
+          connected: false,
+          child: HomeStoppedSelectorGroups(groups: [group]),
+        );
+        await tester
+            .tap(find.byKey(ValueKey('home-selector-switch:${group.name}')));
+        await tester.pumpAndSettle();
+        expect(find.text('该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。'), findsOneWidget);
+        expect(find.byKey(const Key('home-selector-member:Provider One')),
+            findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+
+        final base = trafficSnapshot(owner, const []);
+        var revision = BigInt.one;
+        String? selected;
+        RuntimeConfigView runtime() => base.copyWith(
+              selectorOverrides: SelectorGroupOverridesView(
+                controlRevision: revision,
+                selections: selected == null ? {} : {group.name: selected!},
+              ),
+            );
+        await _showSelectorWorkspace(
+          tester,
+          size: size,
+          scale: scale,
+          profile: profile,
+          child: HomeTrafficOverview(
+            owner: owner,
+            profile: profile,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            read: (_) async => runtime(),
+            readLiveSelectorGroups: () async => LiveSelectorGroupsView(
+              tunnelRunning: true,
+              ownerEpoch: 'rm1:${'a' * 32}:1',
+              proxyRevision: revision,
+              groups: {
+                group.name: LiveSelectorGroupView(
+                  name: group.name,
+                  now: selected ?? first,
+                  defaultSelected: first,
+                  effectiveMembers: const [first, second],
+                  usesProvider: true,
+                  memberLatencyMs: const {first: 31, second: 143},
+                ),
+              },
+            ),
+            onSelectGroupMember: (action,
+                {required closeExistingConnections}) async {
+              expect(closeExistingConnections, isFalse);
+              selected = switch (action) {
+                SelectGroupMemberAction(:final memberName) => memberName,
+                ResetGroupSelectionAction() => null,
+                _ => throw StateError('unexpected selector action'),
+              };
+              revision += BigInt.one;
+              return runtime();
+            },
+          ),
+        );
+        final sheet = find.byType(BottomSheet).last;
+        Future<void> tap(Finder finder) async {
+          await Scrollable.ensureVisible(tester.element(finder), alignment: .5);
+          await tester.pumpAndSettle();
+          expect(finder.hitTestable(), findsOneWidget);
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        Finder member(String name) =>
+            find.byKey(ValueKey('home-selector-member:$name'));
+        Finder current(String name) =>
+            find.descendant(of: member(name), matching: find.text('当前'));
+        await tap(find.byTooltip('全部节点'));
+        await tap(find.descendant(
+            of: sheet,
+            matching:
+                find.byKey(ValueKey('home-selector-switch:${group.name}'))));
+        expect(find.descendant(of: sheet, matching: find.text('动态组')),
+            findsOneWidget);
+        expect(current(first), findsOneWidget);
+        expect(find.text('31 ms'), findsOneWidget);
+        final scrollable =
+            find.descendant(of: sheet, matching: find.byType(Scrollable)).last;
+        await tester.scrollUntilVisible(member(second), 70,
+            scrollable: scrollable);
+        expect(find.text('143 ms'), findsOneWidget);
+        await tap(member(second));
+        expect(selected, second);
+        expect(current(second), findsOneWidget);
+        final reset = find.byKey(const Key('home-selector-reset'));
+        await tester.scrollUntilVisible(reset, -70, scrollable: scrollable);
+        await tap(reset);
+        expect(selected, isNull);
+        expect(revision, BigInt.from(3));
+        await tester.scrollUntilVisible(member(first), -70,
+            scrollable: scrollable);
+        expect(current(first), findsOneWidget);
+        expect(find.text('已恢复默认 · 作用于新连接'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
@@ -1126,6 +1291,7 @@ Future<void> _showSelectorWorkspace(
   required double scale,
   required ProfileView profile,
   required Widget child,
+  bool connected = true,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -1148,14 +1314,16 @@ Future<void> _showSelectorWorkspace(
               ConnectionControlBar(
             compact: compact,
             profile: profile,
-            tunnelStatus: tunnelStatusFixture(
-              state: TunnelLifecycleStateView.running,
-              profileId: profile.id,
-              hostRuntimeActive: true,
-              ingressActive: true,
-              controlEndpointActive: true,
-              nativeOwnerConfirmed: true,
-            ),
+            tunnelStatus: connected
+                ? tunnelStatusFixture(
+                    state: TunnelLifecycleStateView.running,
+                    profileId: profile.id,
+                    hostRuntimeActive: true,
+                    ingressActive: true,
+                    controlEndpointActive: true,
+                    nativeOwnerConfirmed: true,
+                  )
+                : TunnelStatusView.stopped(),
             busy: false,
             stopInProgress: false,
             failureResolutionInProgress: false,

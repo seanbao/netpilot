@@ -33,6 +33,7 @@ const (
 	quicPacketTypeRetry   = 0x03
 
 	maxQUICDatagramSize = 65535
+	minQUICInitialSize  = 1200
 
 	QUICInitialV1      = "quic_v1_initial"
 	QUICInitialV2      = "quic_v2_initial"
@@ -166,9 +167,11 @@ func (q *quicPacketSender) closeLocked() {
 // QUICInitialInfo describes only the observed first datagram. The SNI, if
 // present, is the name advertised by the client and carries no routing authority.
 type QUICInitialInfo struct {
-	State            string
-	CoalescedZeroRTT bool
-	SNI              string
+	State             string
+	CoalescedZeroRTT  bool
+	InitialOnly       bool // The entire datagram consists of valid client Initial packets.
+	StartsClientHello bool // The first Initial includes the start of the TLS CRYPTO stream.
+	SNI               string
 }
 
 // InspectQUICInitial inspects one UDP payload without modifying it or waiting
@@ -189,20 +192,26 @@ func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
 	}
 	var initial quicLongPacket
 	var zeroRTT bool
+	initialOnly := len(data) >= minQUICInitialSize && len(first.dcid) >= 8
 	for packet, rest := first, data[len(first.data):]; ; {
 		switch packet.kind {
 		case quicPacketTypeInitial:
 			if initial.data == nil {
 				initial = packet
+			} else if initialOnly {
+				payload, err := packet.decryptInitial()
+				initialOnly = err == nil && visitQUICCryptoFrames(payload, func(uint64, []byte) {}) == nil
 			}
 		case quicPacketType0RTT:
 			zeroRTT = true
 		}
+		initialOnly = initialOnly && packet.kind == quicPacketTypeInitial
 		if len(rest) == 0 {
 			break
 		}
 		packet, err = parseQUICLongPacket(rest)
 		if err != nil || packet.version != first.version || !bytes.Equal(packet.dcid, first.dcid) {
+			initialOnly = false
 			break
 		}
 		rest = rest[len(packet.data):]
@@ -220,6 +229,8 @@ func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
 	}
 	var stream quicCryptoStream
 	if visitQUICCryptoFrames(payload, stream.add) == nil {
+		info.InitialOnly = initialOnly
+		info.StartsClientHello = stream.contiguous > 0 && stream.buffer[0] == 1
 		if sni, err := stream.serverName(); err == nil && sni != nil {
 			info.SNI = *sni
 		}

@@ -3,6 +3,7 @@ package app.netpilot.android
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.FlowAttemptSource
 import app.netpilot.contract.v1.ErrorCode
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import java.net.URL
@@ -382,6 +383,13 @@ internal class RuntimeConnectionMonitor(
                 false
             }
         }
+
+    override fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse = synchronized(lifecycleLock) {
+        if (stopped || connectionState != ConnectionState.Connected || routeCatalogOwner == null || artifactOwner == null) {
+            return@synchronized ReadLiveSelectorGroupsResponse.getDefaultInstance()
+        }
+        selectorControl.readLiveSelectorGroups("$connectionProducerID:1")
+    }
 
     /** Revoke before rebuilding; diagnostic cache fallback is never authority. */
     private fun prepareRouteSnapshotAuthority(

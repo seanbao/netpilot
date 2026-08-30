@@ -281,6 +281,8 @@ abstract interface class NetPilotControlV1ClientPort {
     NetPilotMutationHandle? resumeHandle,
   });
 
+  Future<LiveSelectorGroupsView> readLiveSelectorGroups({String? profileId});
+
   Future<RuntimeMutationCommit> upsertRuntimePolicy(
     String profileId,
     RuntimePolicyView policy, {
@@ -675,6 +677,10 @@ abstract class NetPilotControlV1ClientPortStub
     bool? closeExistingConnections,
     NetPilotMutationHandle? resumeHandle,
   }) =>
+      _unsupportedProfileOperation();
+
+  @override
+  Future<LiveSelectorGroupsView> readLiveSelectorGroups({String? profileId}) =>
       _unsupportedProfileOperation();
 
   @override
@@ -2722,6 +2728,76 @@ class NetPilotControlV1Client
       },
     );
     return commit;
+  }
+
+  @override
+  Future<LiveSelectorGroupsView> readLiveSelectorGroups(
+      {String? profileId}) async {
+    if (profileId != null && profileId.isNotEmpty) {
+      _validateProfileId(profileId);
+    }
+    final response = await _execute(
+      common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS,
+      control.ExecuteRequest(
+        readLiveSelectorGroups:
+            control.ReadLiveSelectorGroupsRequest(profileId: profileId),
+      ),
+      control.ExecuteResponse_Result.readLiveSelectorGroups,
+    );
+    final snapshot = response.readLiveSelectorGroups;
+    Never invalid() => throw const NetPilotControlV1Exception(
+        'live selector response has invalid owner or membership');
+    if (!snapshot.tunnelRunning) {
+      if (snapshot.ownerEpoch.isNotEmpty ||
+          snapshot.proxyRevision != Int64.ZERO ||
+          snapshot.groups.isNotEmpty) {
+        invalid();
+      }
+      return LiveSelectorGroupsView.stopped();
+    }
+    final epoch = RegExp(r'^rm1:(?!0{32}:)[0-9a-f]{32}:([1-9][0-9]{0,18})$')
+        .firstMatch(snapshot.ownerEpoch);
+    if (epoch == null ||
+        int.tryParse(epoch.group(1)!) == null ||
+        snapshot.proxyRevision == Int64.ZERO) {
+      invalid();
+    }
+    final groups = <String, LiveSelectorGroupView>{};
+    final names = <String>{};
+    for (final group in snapshot.groups) {
+      final members = group.effectiveMembers;
+      final unique = members.toSet();
+      if (group.groupName.trim().isEmpty ||
+          !names.add(group.groupName) ||
+          group.now.trim().isEmpty ||
+          members.isEmpty ||
+          members.length > 512 ||
+          unique.length != members.length ||
+          members.any((member) => member.trim().isEmpty) ||
+          (!unique.contains(group.now) && members.length != 512) ||
+          (group.implicitGlobal && group.groupName != 'GLOBAL') ||
+          group.memberLatencyMs.entries.any((delay) =>
+              !unique.contains(delay.key) ||
+              delay.value < 1 ||
+              delay.value > 65535)) {
+        invalid();
+      }
+      if (group.implicitGlobal) continue;
+      groups[group.groupName] = LiveSelectorGroupView(
+        name: group.groupName,
+        now: group.now,
+        defaultSelected: group.defaultSelected,
+        effectiveMembers: members,
+        usesProvider: group.usesProvider,
+        memberLatencyMs: group.memberLatencyMs,
+      );
+    }
+    return LiveSelectorGroupsView(
+      tunnelRunning: true,
+      ownerEpoch: snapshot.ownerEpoch,
+      proxyRevision: BigInt.parse(snapshot.proxyRevision.toStringUnsigned()),
+      groups: groups,
+    );
   }
 
   @override
@@ -5009,9 +5085,7 @@ class NetPilotControlV1Client
     for (final operation in _requiredOperations) {
       final capability = capabilities[operation];
       final mutation = _durableMutationOperations.contains(operation);
-      final expectedOwner = operation.value >= 100 && operation.value < 200
-          ? common.OperationOwner.OPERATION_OWNER_CORE
-          : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST;
+      final expectedOwner = controlV1OperationOwner(operation);
       if (capability == null ||
           !capability.enabled ||
           capability.owner != expectedOwner ||
@@ -5037,9 +5111,7 @@ class NetPilotControlV1Client
               capability.maxResponseBytes > 0 &&
               capability.maxResponseBytes <= limits.maxResponseBytes
           : capability.maxRequestBytes == 0 && capability.maxResponseBytes == 0;
-      final expectedOwner = operation.value >= 100 && operation.value < 200
-          ? common.OperationOwner.OPERATION_OWNER_CORE
-          : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST;
+      final expectedOwner = controlV1OperationOwner(operation);
       if (capability.owner != expectedOwner ||
           capability.cancellable ||
           capability.mutationRefRequired !=

@@ -43,8 +43,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
         snapshotUnixMs: readUnixMs);
     final datagramAttempts = validateScopedDatagramAttempts(record.facts,
         snapshotUnixMs: readUnixMs);
-    final hasDatagramReply = datagramAttempts.any((a) => !a.setupFailed);
+    final hasDatagramReply = datagramAttempts.any((a) => a.matchedReply);
     final hasDatagramSetupFailure = datagramAttempts.any((a) => a.setupFailed);
+    final hasDatagramTimeout =
+        datagramAttempts.any((a) => a.quicInitialTimedOut);
     final now = nowUnixMs ?? DateTime.now().millisecondsSinceEpoch;
     final expired = transfer != null &&
         (now < transfer.createdAtUnixMs.toInt() ||
@@ -54,7 +56,9 @@ class ScopedTargetResultPanel extends StatelessWidget {
         ? hasDatagramReply
             ? text('已有双向 UDP 报文，访问结果未确认',
                 'Bidirectional UDP observed; access result unconfirmed')
-            : text('UDP 代理通道建立失败', 'UDP proxy setup failed')
+            : hasDatagramTimeout
+                ? text('QUIC 初包回应超时', 'QUIC Initial reply timed out')
+                : text('UDP 代理通道建立失败', 'UDP proxy setup failed')
         : expired
             ? text('这份传输历史已过期', 'This transfer history expired')
             : switch (state) {
@@ -436,8 +440,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
                       hasDatagramSetupFailure
                           ? text(
                               'UDP 报文与通道建立记录', 'UDP datagram and setup records')
-                          : text('匹配的双向 UDP 报文',
-                              'Matched bidirectional UDP datagrams'),
+                          : hasDatagramTimeout
+                              ? text('UDP 报文记录', 'UDP datagram records')
+                              : text('匹配的双向 UDP 报文',
+                                  'Matched bidirectional UDP datagrams'),
                       key: ValueKey(
                           'scoped-datagram-attempts:${record.facts.id}')),
                   if (hasDatagramReply)
@@ -469,6 +475,15 @@ class ScopedTargetResultPanel extends StatelessWidget {
                                 label: Text(text(
                                     '首包回应 ${attempt.firstReplyElapsedMs} ms',
                                     'First reply ${attempt.firstReplyElapsedMs} ms'))),
+                          if (attempt.quicInitialTimedOut)
+                            Chip(
+                                label: Text(
+                                    text('初包回应超时', 'Initial reply timed out'))),
+                          if (attempt.quicInitialFallbackUsed)
+                            Chip(
+                                label: Text(text(
+                                    'QUIC 初包回退 · 尝试 ${attempt.quicInitialAttemptCount} 路',
+                                    'QUIC initial fallback · ${attempt.quicInitialAttemptCount} paths'))),
                         ]),
                     ],
                     Text(

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_host_binding.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
@@ -110,9 +111,7 @@ class _TargetHost {
                     op == common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT;
             return common.OperationCapability(
                 operation: op,
-                owner: op.value >= 100 && op.value < 200
-                    ? common.OperationOwner.OPERATION_OWNER_CORE
-                    : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST,
+                owner: controlV1OperationOwner(op),
                 enabled: enabled,
                 cancellable: false,
                 mutationRefRequired: _mutations.contains(op),

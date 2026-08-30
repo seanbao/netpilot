@@ -72,7 +72,6 @@ class ControlV1TargetVerificationClient
             !RegExp(r'[\s/@?#]').hasMatch(target.value) &&
             target.port > 0 &&
             target.port <= 65535 &&
-            target.protocol == 'tcp' &&
             const {'any', 'ipv4', 'ipv6'}.contains(target.family),
         'target');
   }
@@ -83,6 +82,7 @@ class ControlV1TargetVerificationClient
         begin.hasTicket() && begin.hasTarget() && _id.hasMatch(begin.profileId),
         'command');
     _ticket(begin.ticket, scoped: command.isScoped);
+    _check(validTargetVerificationMode(begin), 'verification mode');
     _target(begin.target);
     _check(
         begin.fixedDestinationIp.isEmpty ||
@@ -155,6 +155,7 @@ class ControlV1TargetVerificationClient
             !raw.nativeCallsPending &&
             raw.fixedDestinationIp.isEmpty &&
             raw.comparisonIdentitySha256.isEmpty &&
+            !raw.hasVerificationMode() &&
             !raw.hasRuleExplanation(),
         'context response');
     if (raw.hasContext()) {
@@ -246,7 +247,8 @@ class ControlV1TargetVerificationClient
       bool useRulePaths = false,
       int timeoutMs = 15000,
       TargetVerificationHTTPContractView? httpContract,
-      String fixedDestinationIp = ''}) {
+      String fixedDestinationIp = '',
+      TargetVerificationMode? verificationMode}) {
     _check(context.ready && context.validUntilUnixMs > _nowMs(),
         'current context');
     final ctx = context.facts.context;
@@ -271,6 +273,7 @@ class ControlV1TargetVerificationClient
                 useRulePaths: useRulePaths ? true : null,
                 fixedDestinationIp:
                     fixedDestinationIp.isEmpty ? null : fixedDestinationIp,
+                verificationMode: verificationMode?.wireName,
                 timeoutMs: timeoutMs,
                 deadlineUnixMs: Int64(deadline),
                 httpContract:
@@ -398,6 +401,22 @@ class ControlV1TargetVerificationClient
     }
     final preCancel = raw.disposition == 'cancelled' &&
         raw.reasonCode == 'cancelled_before_admission';
+    final unadmitted = preCancel ||
+        const {'not_found', 'unknown', 'rejected'}.contains(raw.disposition) &&
+            raw.startedUnixNs == Int64.ZERO &&
+            raw.endedUnixNs == Int64.ZERO &&
+            raw.results.isEmpty;
+    final mode = command.verificationMode;
+    _check(
+        raw.hasVerificationMode()
+            ? mode != null &&
+                raw.verificationMode == mode.wireName &&
+                !unadmitted &&
+                raw.startedUnixNs > Int64.ZERO &&
+                raw.comparisonIdentitySha256.isEmpty &&
+                !raw.hasRuleExplanation()
+            : mode == null || unadmitted,
+        'receipt mode');
     _check(
         preCancel ||
             raw.disposition == 'not_found' ||
@@ -498,6 +517,12 @@ class ControlV1TargetVerificationClient
                 : row.actualChain.isEmpty,
             'scoped concrete chain');
       }
+      if (mode != null) {
+        _quicResult(begin, row, mode);
+        continue;
+      }
+      _check(
+          !row.hasNegotiatedAlpn() && !row.hasQuicHandshakeMs(), 'TCP proof');
       for (final layer in row.layers) {
         _check(
             const {'check', 'adapter', 'tls', 'http'}.contains(layer.name) &&
@@ -557,6 +582,84 @@ class ControlV1TargetVerificationClient
                   selected.layers
                       .any((l) => l.name == 'http' && l.outcome == 'verified')),
           'scoped comparison proof');
+    }
+  }
+
+  void _quicResult(pb.RuntimeTargetVerificationBegin begin,
+      pb.RuntimeTargetVerificationResult row, TargetVerificationMode mode) {
+    final layers =
+        row.layers.takeWhile((layer) => layer.name != 'check').toList();
+    final trailing = row.layers.skip(layers.length);
+    final order = [
+      'adapter',
+      'quic_handshake',
+      if (mode == TargetVerificationMode.http3) 'http3'
+    ];
+    const success = ['returned_packet_connection', 'verified', 'verified'];
+    final failure = RegExp(r'^[a-z_]{1,64}$');
+    _check(
+        layers.length <= order.length &&
+            trailing.length <= 1 &&
+            trailing.every((layer) =>
+                layer.name == 'check' &&
+                layer.outcome == 'unknown' &&
+                failure.hasMatch(layer.failure)),
+        'QUIC layer order');
+    for (var index = 0; index < layers.length; index++) {
+      final layer = layers[index];
+      _check(
+          layer.name == order[index] &&
+              (layer.outcome == success[index]
+                  ? row.contextValid && layer.failure.isEmpty
+                  : index == layers.length - 1 &&
+                      const {'unknown', 'failed'}.contains(layer.outcome) &&
+                      failure.hasMatch(layer.failure) &&
+                      (layer.failure != 'udp_unsupported' ||
+                          index == 0 && layer.outcome == 'failed')),
+          'QUIC layer semantics');
+    }
+    _check(
+        layers.firstOrNull?.outcome == 'returned_packet_connection' ||
+            row.actualChain.isEmpty &&
+                row.readBytes == 0 &&
+                row.writtenBytes == 0,
+        'UDP association proof');
+    final verified = layers.length >= 2 && layers[1].outcome == 'verified';
+    _check(
+        row.hasNegotiatedAlpn() == verified &&
+            row.hasQuicHandshakeMs() == verified &&
+            (verified
+                ? row.negotiatedAlpn == 'h3' &&
+                    row.quicHandshakeMs > 0 &&
+                    row.quicHandshakeMs <= 15000 &&
+                    _rawHash.hasMatch(row.certificateSha256) &&
+                    row.readBytes > 0 &&
+                    row.writtenBytes > 0
+                : row.certificateSha256.isEmpty),
+        'QUIC handshake proof');
+    if (layers.length < 3) {
+      _check(
+          row.httpContractId.isEmpty &&
+              row.httpStatus == 0 &&
+              row.bodyBytes == 0 &&
+              !row.bodyComplete &&
+              row.bodySha256.isEmpty,
+          'HTTP/3 consent');
+      return;
+    }
+    _check(
+        row.httpContractId == _httpContractID(begin) &&
+            row.httpStatus >= 0 &&
+            row.httpStatus <= 599 &&
+            (row.bodySha256.isEmpty || _rawHash.hasMatch(row.bodySha256)),
+        'HTTP/3 contract identity');
+    if (layers[2].outcome == 'verified') {
+      _check(
+          row.bodyComplete &&
+              row.httpStatus == begin.httpContract.statusCode &&
+              row.bodySha256 == begin.httpContract.bodySha256 &&
+              row.bodyBytes <= begin.httpContract.bodyLimit,
+          'HTTP/3 proof');
     }
   }
 

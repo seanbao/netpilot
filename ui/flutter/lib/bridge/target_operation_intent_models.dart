@@ -538,15 +538,13 @@ void validatePendingTargetIntent(pb.TargetOperationIntent intent) {
     }
   }
 
-  void target(pb.RuntimeTargetIdentity value, {bool tcpOnly = false}) =>
+  void target(pb.RuntimeTargetIdentity value) =>
       require({'domain', 'ipv4', 'ipv6'}.contains(value.kind) &&
           text(value.value, 253) &&
           !RegExp(r'[/@?#]').hasMatch(value.value) &&
           value.port > 0 &&
           value.port <= 65535 &&
-          (tcpOnly
-              ? value.protocol == 'tcp'
-              : {'tcp', 'udp'}.contains(value.protocol)) &&
+          {'tcp', 'udp'}.contains(value.protocol) &&
           {'any', 'ipv4', 'ipv6'}.contains(value.family));
   require(RegExp(r'^toi1_[0-9a-f]{32}$').hasMatch(intent.intentId) &&
       intent.createdUnixMs > Int64.ZERO &&
@@ -821,8 +819,9 @@ void validatePendingTargetIntent(pb.TargetOperationIntent intent) {
           begin.candidateTags.length <= 8 &&
           begin.candidateTags.toSet().length == begin.candidateTags.length &&
           begin.candidateTags.every((p) => text(p, 512)) &&
-          begin.writeToBuffer().length <= 8192);
-      target(begin.target, tcpOnly: true);
+          begin.writeToBuffer().length <= 8192 &&
+          validTargetVerificationMode(begin));
+      target(begin.target);
       final source = begin.ticket.source;
       require(text(source.captureId, 64) &&
           text(source.ownerEpoch, 128) &&

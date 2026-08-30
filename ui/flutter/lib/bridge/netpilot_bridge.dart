@@ -857,6 +857,9 @@ class NetPilotBridge {
         minimumStateVersion: minimumStateVersion,
       );
 
+  Future<LiveSelectorGroupsView> readLiveSelectorGroups({String? profileId}) =>
+      _controlV1Client.readLiveSelectorGroups(profileId: profileId);
+
   Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(
     String profileId, {
     required String expectedConfigurationRevision,

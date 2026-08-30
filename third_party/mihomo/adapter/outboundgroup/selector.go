@@ -21,6 +21,7 @@ type Selector struct {
 	selected             atomic.TypedValue[string]
 	testUrl              string
 	routeDefaultSelected string
+	dynamicMembership    bool
 	choiceTracker        nativeAutoChoiceTracker
 }
 
@@ -111,16 +112,29 @@ func (s *Selector) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 }
 
 func (s *Selector) selectedProxy(touch bool) C.Proxy {
-	proxies := s.GetProxies(touch)
+	proxy := s.selectionFrom(s.GetProxies(touch))
+	_, _ = s.choiceTracker.record(proxy, false)
+	return proxy
+}
+
+func (s *Selector) selectionFrom(proxies []C.Proxy) C.Proxy {
+	selected := s.selected.Load()
 	for _, proxy := range proxies {
-		if proxy.Name() == s.selected.Load() {
-			_, _ = s.choiceTracker.record(proxy, false)
+		if proxy.Name() == selected {
 			return proxy
 		}
 	}
-
-	_, _ = s.choiceTracker.record(proxies[0], false)
 	return proxies[0]
+}
+
+// CurrentMember reads the choice over the caller's Proxies snapshot without
+// publishing a choice or touching any providers.
+func (s *Selector) CurrentMember(proxies []C.Proxy) string {
+	return s.selectionFrom(proxies).Name()
+}
+
+func (s *Selector) HasDynamicMembership() bool {
+	return s.dynamicMembership
 }
 
 func (s *Selector) Providers() []P.ProxyProvider {
@@ -152,5 +166,7 @@ func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyF
 		disableUDP:           option.DisableUDP,
 		testUrl:              option.URL,
 		routeDefaultSelected: selectorOption.DefaultSelected,
+		dynamicMembership: len(option.Use) != 0 || option.IncludeAll || option.IncludeAllProxies ||
+			option.IncludeAllProviders || option.Filter != "" || option.ExcludeFilter != "" || option.ExcludeType != "",
 	}, nil
 }

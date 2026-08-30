@@ -20,6 +20,7 @@ internal class AndroidControlV1ProductionBindings(
     hostInfo: AndroidControlV1HostInfo,
     platformState: AndroidControlV1PlatformStateProviderBundle? = null,
     unexpectedFailureReporter: (Throwable) -> Unit = {},
+    liveSelectorGroups: AndroidControlV1LiveSelectorGroups? = null,
 ) {
     internal val dispatcher = AndroidControlV1Dispatcher(
         providers = AndroidControlV1ReadProviders(
@@ -46,6 +47,7 @@ internal class AndroidControlV1ProductionBindings(
             targetOperationIntents = targetOperationIntents,
             dailyUseOperations = dailyUseOperations,
             platformState = platformState,
+            liveSelectorGroups = liveSelectorGroups,
         ),
         hostInfo = hostInfo,
         observer = AndroidControlV1UsageTracker,

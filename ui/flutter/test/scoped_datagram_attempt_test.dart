@@ -97,9 +97,43 @@ void main() {
     expect(view.facts.validUntilUnixMs, Int64(cacheNow + 30000));
     expect(view.firstReplyElapsedMs, 19);
     expect(view.quicInitialState, 'quic_v2_initial');
+    expect(view.quicInitialFallbackUsed, isFalse);
+    expect(view.quicInitialAttemptCount, 0);
     entry.datagramAttempts.single.adapterChain[0] = 'changed';
     expect(view.facts.adapterChain, ['DIRECT']);
     expect(() => view.facts.peerPort = 80, throwsUnsupportedError);
+  });
+  test('QUIC fallback fields cross protobuf and stay frozen', () {
+    final entry = datagramEntry();
+    entry.datagramAttempts.single
+      ..quicInitialFallbackUsed = true
+      ..quicInitialAttemptCount = 2;
+    final decoded =
+        pb.RuntimeEnhancementTargetCacheEntry.fromBuffer(entry.writeToBuffer());
+    final view =
+        validateScopedDatagramAttempts(decoded, snapshotUnixMs: cacheNow)
+            .single;
+    decoded.datagramAttempts.single.clearQuicInitialFallbackUsed();
+    expect(view.quicInitialFallbackUsed, isTrue);
+    expect(view.quicInitialAttemptCount, 2);
+    expect(view.matchedReply, isTrue);
+  });
+  test('an Initial timeout requires QUIC and a zero-reply dial history', () {
+    final entry = datagramEntry()..paths.single.level = 'dial';
+    final timedOut = entry.datagramAttempts.single
+      ..stage = 'quic_initial_timeout'
+      ..clearReceivedBytes()
+      ..clearFirstReplyElapsedMs()
+      ..quicInitialAttemptCount = 1;
+    final view =
+        validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow).single;
+    expect(view.quicInitialTimedOut, isTrue);
+    expect(view.matchedReply, isFalse);
+    expect(view.quicInitialFallbackUsed, isFalse);
+    timedOut.quicInitialState = 'non_quic';
+    expect(
+        () => validateScopedDatagramAttempts(entry, snapshotUnixMs: cacheNow),
+        throwsA(isA<NetPilotControlV1Exception>()));
   });
   final corruptions =
       <String, void Function(pb.RuntimeEnhancementTargetCacheEntry)>{
@@ -116,6 +150,15 @@ void main() {
         v.datagramAttempts.single.quicInitialState = 'quic_guess',
     'out-of-range first reply': (v) =>
         v.datagramAttempts.single.firstReplyElapsedMs = 120001,
+    'unbounded QUIC attempt count': (v) =>
+        v.datagramAttempts.single.quicInitialAttemptCount = 4,
+    'fallback without a second attempt': (v) => v.datagramAttempts.single
+      ..quicInitialFallbackUsed = true
+      ..quicInitialAttemptCount = 1,
+    'fallback without QUIC': (v) => v.datagramAttempts.single
+      ..quicInitialFallbackUsed = true
+      ..quicInitialAttemptCount = 2
+      ..quicInitialState = 'non_quic',
     'future observation': (v) =>
         v.datagramAttempts.single.observedAtUnixMs = Int64(cacheNow + 1),
     'expired': (v) =>
@@ -226,6 +269,51 @@ void main() {
               ? '不是完整访问历史'
               : 'not the complete access history'),
           findsOneWidget);
+      expect(find.textContaining('QUIC initial fallback'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('fallback pill and timeout history appear in ${language.name}',
+        (tester) async {
+      final entry = datagramEntry();
+      final winner = entry.datagramAttempts.single
+        ..quicInitialFallbackUsed = true
+        ..quicInitialAttemptCount = 2;
+      entry.paths.add(entry.paths.single.deepCopy()
+        ..candidateIdentity = 'blackholed-candidate'
+        ..level = 'dial'
+        ..path.name = 'blackholed-path');
+      entry.datagramAttempts.insert(
+          0,
+          winner.deepCopy()
+            ..attemptId = 'blackholed-initial'
+            ..candidateIdentity = 'blackholed-candidate'
+            ..stage = 'quic_initial_timeout'
+            ..clearReceivedBytes()
+            ..clearFirstReplyElapsedMs()
+            ..quicInitialFallbackUsed = false
+            ..quicInitialAttemptCount = 1);
+      final zh = language == AppLanguage.zh;
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: ScopedTargetResultPanel(
+                          record: ScopedTargetTransferRecordView(entry),
+                          readUnixMs: cacheNow,
+                          nowUnixMs: cacheNow))))));
+      await tester.tap(find.text(zh ? '记录来源与范围' : 'Record source and scope'));
+      await tester.pumpAndSettle();
+      expect(
+          find.text(
+              zh ? 'QUIC 初包回退 · 尝试 2 路' : 'QUIC initial fallback · 2 paths'),
+          findsOneWidget);
+      expect(find.text('QUIC v2'), findsNWidgets(2));
+      expect(
+          find.text(zh ? '首包回应 19 ms' : 'First reply 19 ms'), findsOneWidget);
+      expect(
+          find.text(zh ? '初包回应超时' : 'Initial reply timed out'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

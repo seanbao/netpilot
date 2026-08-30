@@ -4,6 +4,7 @@ import 'package:netpilot/activity/enhancement_target_cache_page.dart';
 import 'package:netpilot/activity/runtime_dns_diagnostics_page.dart';
 import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/activity/target_operation_coordinator.dart';
+import 'package:netpilot/activity/target_verification_page.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
@@ -38,6 +39,8 @@ import 'support/product_test_fonts.dart';
 import 'support/selector_group_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 import 'temporary_target_route_page_test.dart' show RouteHarness;
+import 'target_verification_page_test.dart'
+    show QUICPageHost, enterHTTP3Contract;
 
 const _frame = Key('aerogrid-subpage');
 const _wide = Size(1070, 760);
@@ -291,6 +294,46 @@ const _status = HomeStatusExplanation(
 void main() {
   setUpAll(loadProductTestFonts);
 
+  testWidgets('AeroGrid QUIC shows verified HTTP/3 and its handshake evidence',
+      (tester) async {
+    final host = QUICPageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await _show(
+      tester,
+      TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        isCurrentOwner: _current,
+        initialAddress: 'www.cloudflare.com:443',
+        connectionControlsBuilder: _sessionStrip,
+      ),
+      size: const Size(393, 873),
+    );
+    await tester.tap(find.byKey(const Key('verification-protocol-quic')));
+    await tester.pumpAndSettle();
+    await enterHTTP3Contract(tester);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    for (final label in [
+      'HTTP/3 内容已核验',
+      'QUIC 握手通过',
+      'ALPN h3',
+      'QUIC 握手耗时 23 ms',
+    ]) {
+      expect(find.text(label).hitTestable(), findsWidgets);
+    }
+    await tester.tap(find.text('检查详情'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TweenAnimationBuilder<double>), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await expectLater(find.byKey(_frame),
+        matchesGoldenFile('goldens/aerogrid_verification_quic.png'));
+  });
+
   testWidgets('AeroGrid selector sheet shows the active route and grant notice',
       (tester) async {
     const open = Key('selector-golden-open');
@@ -426,6 +469,10 @@ void main() {
 
     final colors = NetPilotTheme.data().colorScheme;
     expect(contrast(Colors.white, NetPilotTheme.brand), greaterThan(5));
+    expect(contrast(colors.onPrimaryContainer, colors.primaryContainer),
+        greaterThanOrEqualTo(4.5));
+    expect(contrast(colors.onSurface, colors.surfaceContainerLow),
+        greaterThanOrEqualTo(4.5));
     for (final tone in ExperienceTone.values) {
       final (fill, ink) = tone.palette(colors);
       expect(contrast(ink, fill), greaterThanOrEqualTo(4.5), reason: tone.name);

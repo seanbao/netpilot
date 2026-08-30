@@ -107,7 +107,8 @@ class VerificationClient implements TargetVerificationClientPort {
           bool useRulePaths = false,
           int timeoutMs = 15000,
           TargetVerificationHTTPContractView? httpContract,
-          String fixedDestinationIp = ''}) =>
+          String fixedDestinationIp = '',
+          TargetVerificationMode? verificationMode}) =>
       throw UnimplementedError();
 }
 

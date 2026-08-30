@@ -162,6 +162,24 @@ class AndroidEnhancementDatagramAttemptValidationTest {
         reject(entry().clearSource())
     }
 
+    @Test fun `QUIC fallback and verified timeout survive the Android cache validator`() {
+        val fallback = attempt().setQuicInitialState("quic_v2_initial").setFirstReplyElapsedMs(19)
+            .setQuicInitialFallbackUsed(true).setQuicInitialAttemptCount(2)
+        val received = valid(entry().setDatagramAttempts(0, fallback)).readRuntimeEnhancementTargetCache
+            .entriesList.single().datagramAttemptsList.single()
+        assertEquals(fallback.build(), received)
+        reject(entry().setDatagramAttempts(0, fallback.clone().setQuicInitialAttemptCount(1)))
+        reject(entry().setDatagramAttempts(0, fallback.clone().setQuicInitialState("non_quic")))
+
+        val timedOut = attempt().setStage("quic_initial_timeout").setQuicInitialState("quic_v1_initial")
+            .setQuicInitialAttemptCount(1).clearReceivedBytes()
+        val history = entry().setPaths(0, path(level = "dial")).setDatagramAttempts(0, timedOut)
+        assertEquals(timedOut.build(), valid(history).readRuntimeEnhancementTargetCache.entriesList.single().datagramAttemptsList.single())
+        reject(history.clone().setDatagramAttempts(0, timedOut.clone().setReceivedBytes(1)))
+        reject(history.clone().setDatagramAttempts(0, timedOut.clone().setQuicInitialAttemptCount(0)))
+        reject(entry().setDatagramAttempts(0, timedOut))
+    }
+
     @Test fun `numeric canonical IPv4 IPv6 mapped and nonprivate unicast match Core spelling only`() {
         for (peer in listOf("198.51.100.10", "240.0.0.1", "0.1.2.3", "2001:db8::1", "2001::1:0:0:1:1", "::ffff:198.51.100.10"))
             valid(entry().setDatagramAttempts(0, attempt(peer = peer)))

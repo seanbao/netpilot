@@ -8,6 +8,7 @@ import '../bridge/models/diagnostic_models.dart';
 import '../bridge/models/runtime_models.dart';
 import '../bridge/models/tunnel_models.dart';
 import '../bridge/target_evidence_models.dart';
+import '../bridge/target_verification_models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/value_formatters.dart';
@@ -497,7 +498,7 @@ Future<void> showHomeLineDetails(
   ValueChanged<TargetIdentityView>? onAdjustRouting,
   ValueChanged<HomeNetworkConnection>? onRestoreRouting,
 }) async {
-  final canCheck = line.target.protocol == 'tcp' && onCheck != null;
+  final canCheck = canVerifyObservedTarget(line.target) && onCheck != null;
   final rerouted = line.observation.routeSource == RuntimeRouteSource.netpilot;
   final canRestore = rerouted &&
       onRestoreRouting != null &&
@@ -747,18 +748,25 @@ class HomeNetworkInspectionCloseButton extends StatelessWidget {
 }
 
 class HomeProbeLatencyPill extends StatelessWidget {
-  const HomeProbeLatencyPill({super.key, required this.measurement});
+  const HomeProbeLatencyPill(
+      {super.key, required PathProbeItemView measurement})
+      : _measurement = measurement,
+        _nativeDelay = null;
+  const HomeProbeLatencyPill.native({super.key, required int delayMs})
+      : _measurement = null,
+        _nativeDelay = delayMs;
 
-  final PathProbeItemView measurement;
+  final PathProbeItemView? _measurement;
+  final int? _nativeDelay;
 
   @override
   Widget build(BuildContext context) {
-    final delay = measurement.delayMs;
-    final error = measurement.error.toLowerCase();
+    final delay = _measurement?.delayMs ?? _nativeDelay!;
+    final error = _measurement?.error.toLowerCase() ?? '';
     final timeout = error.contains('timeout') ||
         error.contains('timed out') ||
         error.contains('deadline exceeded');
-    final (label, surface, ink, border) = !measurement.ok
+    final (label, surface, ink, border) = _measurement?.ok == false
         ? (
             timeout
                 ? targetText(context, '超时', 'Timeout')

@@ -66,7 +66,8 @@ func TestScopedUDPActualReceiptSurvivesPublicWholeWire(t *testing.T) {
 			if row.AttemptId != exact.AttemptID || row.CandidateIdentity != exact.CandidateIdentity || row.PeerIp != destination.String() || row.PeerPort != 80 ||
 				row.SentBytes != uint64(len(payload)) || row.ReceivedBytes != uint64(len(payload)+2) || row.StartedAtUnixMs != exact.StartedAtUnixMS ||
 				row.ObservedAtUnixMs != exact.ObservedAtUnixMS || row.ValidUntilUnixMs <= page.SnapshotUnixMs || row.IdentityKind != "scoped_branch" || row.Stage != "matched_bidirectional" ||
-				row.FirstReplyElapsedMs == 0 || row.FirstReplyElapsedMs != exact.FirstReplyElapsedMS || row.QuicInitialState != "non_quic" || row.QuicInitialState != exact.QUICInitialState {
+				row.FirstReplyElapsedMs == 0 || row.FirstReplyElapsedMs != exact.FirstReplyElapsedMS || row.QuicInitialState != "non_quic" || row.QuicInitialState != exact.QUICInitialState ||
+				row.QuicInitialFallbackUsed || row.QuicInitialAttemptCount != 2 || row.QuicInitialAttemptCount != exact.QUICInitialAttemptCount {
 				t.Fatal("whole wire lost exact actual private peer/bytes/original time", row)
 			}
 			if dir := os.Getenv("NETPILOT_SCOPED_DATAGRAM_RECEIPT_DIR"); dir != "" {

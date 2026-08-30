@@ -13,9 +13,69 @@ import 'package:netpilot/bridge/models.dart';
 import 'support/control_v1_test_support.dart';
 
 const _operation = common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION;
+const _liveRead = common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS;
 
 void main() {
   setUp(MockBridge.reset);
+
+  for (final fixture in ['running', 'stopped']) {
+    test('live selector binary read and Host capability for $fixture',
+        () async {
+      final input = pb.RequestEnvelope()
+        ..mergeFromProto3Json(_fixture(fixture, 'request',
+            operation: 'read_live_selector_groups'));
+      final result = pb.ResponseEnvelope()
+        ..mergeFromProto3Json(_fixture(fixture, 'response',
+            operation: 'read_live_selector_groups'));
+      final expected = input.execute.readLiveSelectorGroups;
+      final client = NetPilotControlV1Client(
+        nowMs: () => result.completedUnixMs.toInt(),
+        hostBinding: ControlV1HostBinding(
+          inlineProfileSourceName: 'test-inline',
+          negotiationTimeout: const Duration(seconds: 5),
+          platform: common.Platform.PLATFORM_ANDROID,
+          requiredOperations: const [
+            common.Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT,
+            common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT,
+          ],
+          optionalOperations: const [_liveRead],
+          exchange: (bytes, _) async {
+            final request = pb.RequestEnvelope.fromBuffer(bytes);
+            final response = pb.ResponseEnvelope(
+              protocolVersion: netPilotProtocolVersion,
+              schemaFingerprint: netPilotSchemaFingerprint,
+              requestId: request.requestId,
+              completedUnixMs: result.completedUnixMs,
+            );
+            if (request.hasNegotiate()) {
+              response.negotiate = _negotiate(request.negotiate);
+            } else {
+              expect(request.hasMutationRef(), isFalse);
+              expect(request.execute.readLiveSelectorGroups, expected);
+              response.execute = result.execute;
+            }
+            return response.writeToBuffer();
+          },
+        ),
+      );
+      final snapshot = await client.readLiveSelectorGroups(
+          profileId: expected.hasProfileId() ? expected.profileId : null);
+      expect(snapshot.tunnelRunning, fixture == 'running');
+      if (fixture == 'running') {
+        expect(snapshot.proxyRevision, BigInt.from(29));
+        expect(snapshot.groups.keys, ['Subscription']);
+        expect(snapshot.groups.values.single.now, 'provider-two');
+        expect(snapshot.groups.values.single.effectiveMembers,
+            ['provider-one', 'provider-two']);
+        expect(snapshot.groups.values.single.memberLatencyMs,
+            {'provider-two': 31});
+      } else {
+        expect(snapshot.groups, isEmpty);
+        expect(snapshot.ownerEpoch, isEmpty);
+        expect(snapshot.proxyRevision, BigInt.zero);
+      }
+    });
+  }
 
   test('selector actions preserve presence and unsigned fixture fingerprints',
       () async {
@@ -165,10 +225,11 @@ rules:
   });
 }
 
-Map<String,
-    dynamic> _fixture(String action, String envelope) => jsonDecode(File('../..'
-        '/contracts/netpilot/v1/testdata/set_selector_group_selection/$action.$envelope.json')
-    .readAsStringSync()) as Map<String, dynamic>;
+Map<String, dynamic> _fixture(String action, String envelope,
+        {String operation = 'set_selector_group_selection'}) =>
+    jsonDecode(File(
+            '../../contracts/netpilot/v1/testdata/$operation/$action.$envelope.json')
+        .readAsStringSync()) as Map<String, dynamic>;
 
 common.NegotiateResponse _negotiate(common.NegotiateRequest request) =>
     common.NegotiateResponse(
@@ -187,12 +248,17 @@ common.NegotiateResponse _negotiate(common.NegotiateRequest request) =>
           .map((operation) => common.OperationCapability(
                 operation: operation,
                 enabled: true,
-                owner: common.OperationOwner.OPERATION_OWNER_CORE,
+                owner: operation == _liveRead
+                    ? common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST
+                    : common.OperationOwner.OPERATION_OWNER_CORE,
                 mutationRefRequired: operation == _operation,
                 maxRequestBytes: 65536,
                 maxResponseBytes: 65536,
-                tunnelArtifactHostExecutionCapability: operation == _operation
-                    ? null
-                    : testTunnelArtifactHostExecutionCapability(),
+                tunnelArtifactHostExecutionCapability: const {
+                  common.Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT,
+                  common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT,
+                }.contains(operation)
+                    ? testTunnelArtifactHostExecutionCapability()
+                    : null,
               )),
     );

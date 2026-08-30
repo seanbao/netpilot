@@ -126,7 +126,7 @@ internal object AndroidEnhancementTargetCacheValidation {
             !(bytes[0] == 169 && bytes[1] == 254)
     } else publicAddress(bytes)
 
-    /** Detached matched-UDP history only; no source/permission/RTT is inferred. */
+    /** Detached scoped UDP history. */
     private fun datagramAttempts(entry: RuntimeEnhancementTargetCacheEntry, capturedAt: Long) {
         check(entry.datagramAttemptsCount <= 16 && entry.datagramAttemptLimit in setOf(0, 16) &&
             (entry.datagramAttemptsCount == 0 || entry.datagramAttemptLimit == 16) &&
@@ -139,29 +139,47 @@ internal object AndroidEnhancementTargetCacheValidation {
             "datagram_attempts.protocol")
         entry.datagramAttemptsList.forEach { attempt ->
             val paths = entry.pathsList.filter { it.candidateIdentity == attempt.candidateIdentity }
+            val setupFailed = attempt.stage == "adapter_error"
+            val timedOut = attempt.stage == "quic_initial_timeout"
+            val quicVersion = attempt.quicInitialState in setOf("quic_v1_initial", "quic_v2_initial")
+            val attemptCount = attempt.quicInitialAttemptCount
             check(attempt.identityKind == "scoped_branch" && text(attempt.attemptId) && text(attempt.candidateIdentity) &&
-                attempt.stage == "matched_bidirectional" && paths.isNotEmpty() &&
+                (setupFailed || timedOut || attempt.stage == "matched_bidirectional") &&
+                paths.any { it.level == if (setupFailed || timedOut) "dial" else "bidirectional" } &&
                 paths.all { it.identityKind == "scoped_branch" && it.path == paths.first().path },
                 "datagram_attempts.candidate")
-            val peer = if (attempt.peerIp.length in 1..64) literalAddress(attempt.peerIp) else null
-            check(peer != null && datagramPublicAddress(peer) &&
-                datagramCanonicalAddress(attempt.peerIp, peer) == attempt.peerIp &&
-                attempt.peerPort == entry.target.port && attempt.peerPort in 1..65535 &&
-                (entry.target.kind == "domain" || entry.target.value == attempt.peerIp &&
-                    (entry.target.kind == "ipv6") == (':' in attempt.peerIp)) &&
-                (entry.target.family == "any" || (entry.target.family == "ipv6") == (':' in attempt.peerIp)),
-                "datagram_attempts.peer")
-            // Protobuf uint64 uses signed Long bits on JVM. Any nonzero bit
-            // pattern is positive unsigned; no signed comparison or Double.
-            check(attempt.sentBytes != 0L && attempt.receivedBytes != 0L,
-                "datagram_attempts.bytes")
+            check(attemptCount in 0..3 && (!attempt.quicInitialFallbackUsed || quicVersion && attemptCount >= 2),
+                "datagram_attempts.fallback")
+            if (setupFailed) {
+                check(attempt.peerIp.isEmpty() && attempt.peerPort == 0 && attempt.sentBytes == 0L &&
+                    attempt.receivedBytes == 0L && attempt.firstReplyElapsedMs == 0 && attempt.quicInitialState.isEmpty() &&
+                    attemptCount == 0 && attempt.adapterChainCount == 0, "datagram_attempts.setup")
+            } else {
+                val peer = if (attempt.peerIp.length in 1..64) literalAddress(attempt.peerIp) else null
+                check(peer != null && datagramPublicAddress(peer) &&
+                    datagramCanonicalAddress(attempt.peerIp, peer) == attempt.peerIp &&
+                    attempt.peerPort == entry.target.port && attempt.peerPort in 1..65535 &&
+                    (entry.target.kind == "domain" || entry.target.value == attempt.peerIp &&
+                        (entry.target.kind == "ipv6") == (':' in attempt.peerIp)) &&
+                    (entry.target.family == "any" || (entry.target.family == "ipv6") == (':' in attempt.peerIp)),
+                    "datagram_attempts.peer")
+                // Any nonzero Long bit pattern is positive in protobuf uint64.
+                check(attempt.sentBytes != 0L, "datagram_attempts.bytes")
+                if (timedOut) {
+                    check(quicVersion && attemptCount in 1..2 && attempt.receivedBytes == 0L &&
+                        attempt.firstReplyElapsedMs == 0, "datagram_attempts.timeout")
+                } else {
+                    check(attempt.receivedBytes != 0L && attempt.firstReplyElapsedMs in 0..120000 &&
+                        (quicVersion || attempt.quicInitialState in setOf("", "non_quic")), "datagram_attempts.reply")
+                }
+                check(attempt.adapterChainCount in 1..8 && attempt.adapterChainList.all(::text),
+                    "datagram_attempts.chain")
+            }
             check(time(attempt.startedAtUnixMs) && attempt.startedAtUnixMs > 0 &&
                 time(attempt.observedAtUnixMs) && attempt.observedAtUnixMs in attempt.startedAtUnixMs..capturedAt &&
                 time(attempt.validUntilUnixMs) && attempt.validUntilUnixMs > capturedAt &&
                 attempt.validUntilUnixMs <= entry.validUntilUnixMs,
                 "datagram_attempts.interval")
-            check(attempt.adapterChainCount in 1..8 && attempt.adapterChainList.all(::text),
-                "datagram_attempts.chain")
         }
     }
 

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_host_binding.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
@@ -963,9 +964,7 @@ final class _HostControlV1Fake {
         final enabled = !optionalHost || hostCapabilitiesEnabled;
         return common.OperationCapability(
           operation: operation,
-          owner: operation.value >= 100 && operation.value < 200
-              ? common.OperationOwner.OPERATION_OWNER_CORE
-              : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST,
+          owner: controlV1OperationOwner(operation),
           enabled: enabled,
           cancellable: false,
           mutationRefRequired: _durableOperations.contains(operation),

@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import android.content.Context
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 
 /** Pure process-wide owner and status state; Android scheduling lives in the controller below. */
 internal class AndroidVpnProcessState<Owner : Any>(
@@ -141,6 +142,11 @@ internal object AndroidVpnProcessController {
     ): Boolean = state.captureActiveOwner { owner, lease ->
         owner.applySelectorGroupSelectionFromProcess(lease, expectedSession, command)
     } ?: false
+
+    fun readLiveSelectorGroups(profileID: String): ReadLiveSelectorGroupsResponse =
+        state.captureActiveOwner { owner, lease ->
+            owner.readLiveSelectorGroupsFromProcess(lease, profileID)
+        } ?: ReadLiveSelectorGroupsResponse.getDefaultInstance()
 
     /**
      * One Service-generation-fenced data-plane bundle for OP218.

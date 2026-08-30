@@ -19,6 +19,22 @@ rules:
   - MATCH,Gateway
 ''';
 
+const providerSelectorProfileYaml = '''
+proxy-providers:
+  Subscription:
+    type: inline
+    payload:
+      - {name: Provider One, type: socks5, server: one.example.test, port: 1080}
+      - {name: Provider Two, type: socks5, server: two.example.test, port: 1080}
+proxy-groups:
+  - name: Gateway
+    type: select
+    use: [Subscription]
+    default-selected: Provider One
+rules:
+  - MATCH,Gateway
+''';
+
 final selectorFixtureGroup = ProxyGroupView(
   name: 'Gateway',
   type: 'select',
@@ -79,11 +95,22 @@ typedef SelectorCall = ({
 });
 
 class RecordingSelectorClient extends MockNetPilotControlV1Client {
-  RecordingSelectorClient() : super(hostBinding: testControlV1HostBinding());
+  RecordingSelectorClient({super.liveSelectorMembers})
+      : super(hostBinding: testControlV1HostBinding());
 
   final calls = <SelectorCall>[];
   final operations = <String>[];
   Future<void>? beforeSelection;
+  Future<LiveSelectorGroupsView> Function(LiveSelectorGroupsView)?
+      afterLiveRead;
+
+  @override
+  Future<LiveSelectorGroupsView> readLiveSelectorGroups(
+      {String? profileId}) async {
+    operations.add('OP167');
+    final live = await super.readLiveSelectorGroups(profileId: profileId);
+    return afterLiveRead?.call(live) ?? live;
+  }
 
   @override
   Future<SelectorGroupSelectionCommit> setSelectorGroupSelection(

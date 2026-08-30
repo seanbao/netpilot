@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"strings"
 	"sync"
@@ -189,7 +188,7 @@ func routeScopedUDPMetadataSlot(source string, m *C.Metadata) (routeScopedUDPSlo
 // Called before the original source-key NAT lookup. A miss or absent scope
 // leaves that native table/path completely unchanged. Existing associations
 // are found before consulting fresh consent/DNS clocks; they keep their real
-// socket and never re-rank or replay application packets.
+// socket after the pre-handshake Initial window and never rerank.
 func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot, needsSniff bool) bool {
 	routeScopedUDPAssociations.Lock()
 	entry := routeScopedUDPAssociations.entries[slot]
@@ -363,16 +362,27 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 		logRouteScopedUDPSetupFailure("actor_binding", 0, errRouteScopedUDPReturnedConnection)
 		return
 	}
-	var observedActor *routeScopedProxy
+	logMetadata(e.metadata, rule, raw)
+	var pc C.PacketConn
 	if ok {
+		conn.mu.Lock()
 		conn.mappingPin = pin
 		transferred = true
-		e.association.Store(conn.association)
-		observedActor = conn.association.actor
+		conn.track = func(attempt *routeScopedUDPAttempt) {
+			association := attempt.association
+			metadata := e.metadata.Clone()
+			recordObservedRouteSource(metadata, attempt.raw.Chains(), association.actor, association.actor != e.actor)
+			tracker := statistic.NewScopedUDPTracker(attempt.raw, conn, statistic.DefaultManager, metadata, rule)
+			attempt.io, attempt.tracker = tracker, tracker
+			e.association.Store(association)
+		}
+		conn.track(conn.active)
+		conn.mu.Unlock()
+		pc = conn
+	} else {
+		recordObservedRouteSource(e.metadata, raw.Chains(), nil, false)
+		pc = statistic.NewUDPTracker(raw, statistic.DefaultManager, e.metadata, rule, 0, 0, true)
 	}
-	logMetadata(e.metadata, rule, raw)
-	recordObservedRouteSource(e.metadata, raw.Chains(), observedActor, observedActor != e.actor)
-	pc := statistic.NewUDPTracker(raw, statistic.DefaultManager, e.metadata, rule, 0, 0, true)
 	e.sender.AddMapping(first.Metadata(), m)
 	writeBack := nat.NewWriteBackProxy(first)
 	go handleUDPToLocalWithCleanup(writeBack, pc, e.sender, m.AddrPort(), nil, func() { e.remove() })
@@ -448,6 +458,7 @@ type RouteScopedUDPAssociation struct {
 	closedAt atomic.Int64
 	admitted bool
 	matched  atomic.Pointer[RouteScopedUDPOutcome]
+	timedOut atomic.Pointer[RouteScopedUDPOutcome]
 }
 
 func (*RouteScopedUDPAssociation) MarshalJSON() ([]byte, error) {
@@ -478,6 +489,15 @@ func (a *RouteScopedUDPAssociation) MatchedOutcome() *RouteScopedUDPOutcome {
 	}
 	return a.matched.Load()
 }
+
+// QUICInitialTimeoutOutcome retains the exact closed pre-handshake attempt for
+// the same bounded observer retry lane as a matching reply.
+func (a *RouteScopedUDPAssociation) QUICInitialTimeoutOutcome() *RouteScopedUDPOutcome {
+	if a == nil {
+		return nil
+	}
+	return a.timedOut.Load()
+}
 func (a *RouteScopedUDPAssociation) NativeCurrent() bool {
 	if a == nil || a.actor == nil || a.actor.execution == nil || !a.actor.leafInvoked.Load() ||
 		a.actor.network != C.UDP || !a.actor.matchesMetadata(a.metadata) || !a.peer.IsValid() {
@@ -499,6 +519,8 @@ type RouteScopedUDPOutcomeFacts struct {
 	UploadBytes, DownloadBytes uint64
 	FirstReplyElapsedMS        uint32
 	QUICInitialState           string
+	QUICInitialFallbackUsed    bool
+	QUICInitialAttemptCount    uint32
 }
 
 type routeScopedUDPFailedSetup struct {
@@ -567,42 +589,10 @@ func (o *RouteScopedUDPOutcome) MatchedBidirectional() bool {
 		o.facts.PeerIP == o.association.peer.Addr().String() && o.facts.PeerPort == o.association.peer.Port()
 }
 
-type routeScopedUDPPacketConn struct {
-	C.PacketConn
-	association          *RouteScopedUDPAssociation
-	writeMu              sync.Mutex
-	mu                   sync.Mutex
-	pendingWrite         time.Time
-	firstWrite           time.Time
-	firstReply           time.Time
-	firstPacketInspected bool
-	quicInitialState     string
-	sent, received       uint64
-	published            bool
-	closeOnce            sync.Once
-	mappingPin           resolver.FakeIPMappingPin
+func (o *RouteScopedUDPOutcome) VerifiedQUICInitialTimeout() bool {
+	return o != nil && o.association != nil && o.association.QUICInitialTimeoutOutcome() == o && o.Current()
 }
 
-// outcome is called under mu or before the wrapper is shared with the sender.
-func (c *routeScopedUDPPacketConn) outcome(kind string, matched bool, up, down uint64) *RouteScopedUDPOutcome {
-	return &RouteScopedUDPOutcome{association: c.association, matched: matched,
-		facts: RouteScopedUDPOutcomeFacts{RouteScopedUDPAssociationFacts: c.association.Facts(), Kind: kind,
-			ObservedAtUnixMS: time.Now().UnixMilli(), UploadBytes: up, DownloadBytes: down,
-			FirstReplyElapsedMS: c.firstReplyElapsedMS(), QUICInitialState: c.quicInitialState}}
-}
-func (c *routeScopedUDPPacketConn) firstReplyElapsedMS() uint32 {
-	if c.firstWrite.IsZero() || c.firstReply.IsZero() {
-		return 0
-	}
-	ms := c.firstReply.Sub(c.firstWrite).Milliseconds()
-	if ms < 1 {
-		return 1 // Reserve zero for an unobserved reply.
-	}
-	if ms > 120000 {
-		return 120000
-	}
-	return uint32(ms)
-}
 func (p *routeScopedProxy) publishUDPOutcome(o *RouteScopedUDPOutcome) {
 	if o == nil {
 		return
@@ -611,96 +601,6 @@ func (p *routeScopedProxy) publishUDPOutcome(o *RouteScopedUDPOutcome) {
 	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok {
 		observer.ObserveRouteScopedUDPOutcome(o)
 	}
-}
-func (c *routeScopedUDPPacketConn) matchedLocked() *RouteScopedUDPOutcome {
-	if c.published || c.sent == 0 || c.received == 0 {
-		return nil
-	}
-	c.published = true
-	outcome := c.outcome("datagram_bidirectional", true, c.sent, c.received)
-	c.association.matched.Store(outcome)
-	return outcome
-}
-func (c *routeScopedUDPPacketConn) WriteTo(data []byte, addr net.Addr) (int, error) {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	peer, ok := routePacketPeer(addr)
-	if !ok || peer != c.association.peer || c.association.closedAt.Load() != 0 {
-		return 0, C.ErrScopedExecutionRevoked
-	}
-	c.mu.Lock()
-	if !c.firstPacketInspected {
-		info, _ := sniffer.InspectQUICInitial(data)
-		c.quicInitialState = info.State
-		c.firstPacketInspected = true
-	}
-	if len(data) > 0 {
-		c.pendingWrite = time.Now()
-	}
-	c.mu.Unlock()
-	n, err := c.PacketConn.WriteTo(data, addr)
-	c.mu.Lock()
-	if err == nil && n == len(data) && n > 0 {
-		if c.firstWrite.IsZero() {
-			c.firstWrite = c.pendingWrite
-		}
-		c.sent += uint64(n)
-	} else if c.sent == 0 {
-		c.received = 0
-		c.firstReply = time.Time{}
-	}
-	c.pendingWrite = time.Time{}
-	o := c.matchedLocked()
-	c.mu.Unlock()
-	c.association.actor.publishUDPOutcome(o)
-	return n, err
-}
-func (c *routeScopedUDPPacketConn) observeReply(n int, addr net.Addr) {
-	now := time.Now()
-	peer, ok := routePacketPeer(addr)
-	if n <= 0 || !ok || peer != c.association.peer {
-		return
-	}
-	c.mu.Lock()
-	if c.sent > 0 && !now.Before(c.firstWrite) || !c.pendingWrite.IsZero() && !now.Before(c.pendingWrite) {
-		if c.firstReply.IsZero() {
-			c.firstReply = now
-		}
-		c.received += uint64(n)
-	}
-	o := c.matchedLocked()
-	c.mu.Unlock()
-	c.association.actor.publishUDPOutcome(o)
-}
-func (c *routeScopedUDPPacketConn) ReadFrom(data []byte) (int, net.Addr, error) {
-	n, peer, err := c.PacketConn.ReadFrom(data)
-	if err == nil {
-		c.observeReply(n, peer)
-	}
-	return n, peer, err
-}
-func (c *routeScopedUDPPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, error) {
-	data, put, peer, err := c.PacketConn.WaitReadFrom()
-	if err == nil {
-		c.observeReply(len(data), peer)
-	}
-	return data, put, peer, err
-}
-func (c *routeScopedUDPPacketConn) Close() (err error) {
-	c.closeOnce.Do(func() {
-		defer func() {
-			if c.mappingPin != nil {
-				c.mappingPin.Release()
-			}
-		}()
-		err = c.PacketConn.Close()
-		c.association.closedAt.Store(time.Now().UnixMilli())
-		c.mu.Lock()
-		outcome := c.outcome("association_closed", false, 0, 0)
-		c.mu.Unlock()
-		c.association.actor.publishUDPOutcome(outcome)
-	})
-	return err
 }
 
 func (p *routeScopedProxy) udpAttemptID() string {
@@ -735,7 +635,7 @@ func (p *routeScopedProxy) udpSetupError(m *C.Metadata, started time.Time, err e
 	}
 }
 
-func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Metadata) (C.PacketConn, *RouteScopedUDPOutcome, error) {
+func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Metadata) (*routeScopedUDPAttempt, *RouteScopedUDPOutcome, error) {
 	if p == nil || p.network != C.UDP || !p.allocationCurrent(ctx, m) || m.RouteScopedExecution != p ||
 		!p.attemptID.CompareAndSwap(0, routeScopedTCPAttemptSequence.Add(1)) {
 		return nil, nil, C.ErrScopedExecutionRevoked
@@ -780,9 +680,7 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok && a.NativeCurrent() {
 		a.admitted = observer.AdmitRouteScopedUDPAssociation(a)
 	}
-	result := &routeScopedUDPPacketConn{PacketConn: pc, association: a}
-	p.publishUDPOutcome(result.outcome("datagram_association_created", false, 0, 0))
-	return result, nil, nil
+	return &routeScopedUDPAttempt{raw: pc, io: pc, association: a}, nil, nil
 }
 
 func PrepareRouteScopedUDPSequence(ctx context.Context, ordered []*RouteScopedSelection) *RouteScopedSelection {
@@ -806,30 +704,54 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 	if len(actors) > MaxRouteScopedUDPAttempts {
 		return nil, C.ErrScopedExecutionRevoked
 	}
-	// Publish only after the already chosen setup sequence settles. Control
-	// ingestion can then inform later associations without interrupting this one.
+	sequence := routeScopedUDPDialSequence{actors: actors}
+	attempt, err := sequence.listen(ctx, m, 0)
+	if attempt == nil {
+		return nil, err
+	}
+	*m = *attempt.association.metadata.Clone()
+	ctx, cancel := context.WithCancel(ctx)
+	conn := &routeScopedUDPPacketConn{
+		active: attempt, peer: attempt.association.peer, attemptLimit: uint32(len(actors)),
+		ctx: ctx, cancel: cancel, timeout: routeScopedQUICInitialTimeout(),
+		dialNext: func(ctx context.Context, prior *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+			return sequence.listen(ctx, prior.association.metadata, int(prior.ordinal))
+		},
+	}
+	attempt.publish(attempt.outcome("datagram_association_created", "", 0, 0))
+	return conn, nil
+}
+
+type routeScopedUDPDialSequence struct {
+	actors []*routeScopedProxy
+}
+
+func (s routeScopedUDPDialSequence) listen(ctx context.Context, m *C.Metadata, from int) (*routeScopedUDPAttempt, error) {
+	// Publish after the already chosen setup sequence settles.
 	var failures [MaxRouteScopedUDPAttempts]*RouteScopedUDPOutcome
 	defer func() {
 		for i, failure := range failures {
 			if failure != nil {
-				actors[i].publishUDPOutcome(failure)
+				s.actors[i].publishUDPOutcome(failure)
 			}
 		}
 	}()
-	var last error
-	for index, actor := range actors {
+	last := C.ErrScopedExecutionRevoked
+	p := s.actors[0]
+	for index := from; index < len(s.actors); index++ {
+		actor := s.actors[index]
 		if actor == nil || ctx.Err() != nil || !sameScopedPermit(actor.execution.permit, p.execution.permit) || actor.resolution != p.resolution {
 			return nil, C.ErrScopedExecutionRevoked
 		}
 		attemptMetadata := m.Clone()
 		attemptMetadata.RouteScopedExecution = actor
 		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		pc, failure, err := listenRouteScopedPacket(attemptCtx, actor, attemptMetadata)
+		attempt, failure, err := listenRouteScopedPacket(attemptCtx, actor, attemptMetadata)
 		cancel()
 		failures[index] = failure
-		if pc != nil {
-			*m = *attemptMetadata
-			return pc, err
+		if attempt != nil {
+			attempt.ordinal = uint32(index + 1)
+			return attempt, nil
 		}
 		logRouteScopedUDPSetupFailure("candidate_setup", index+1, err)
 		if errors.Is(err, C.ErrScopedExecutionRevoked) || errors.Is(err, errRouteScopedUDPReturnedConnection) || ctx.Err() != nil {
@@ -840,8 +762,8 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 	return nil, last
 }
 
-// Same Core decision ticket, never a UDP transfer trial or data replay.
-// Each ordered actor is independently qualified before association allocation.
+// All ordered actors share the same Core decision ticket and are independently
+// qualified before association allocation.
 func BindRouteScopedUDPSelectionTicket(ctx context.Context, s *RouteScopedSelection, ticket RouteScopedTCPSelectionTicket) bool {
 	if ctx == nil || ctx.Err() != nil || s == nil || s.actor == nil || s.actor.network != C.UDP ||
 		s.trial != nil || !s.NativeAdmissionCurrentWithContext(ctx) || s.actor.selectionTicket != nil ||

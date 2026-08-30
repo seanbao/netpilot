@@ -8,6 +8,7 @@ import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
+import '../bridge/target_verification_models.dart';
 import '../design/experience_components.dart';
 import '../rules/ordinary_traffic_scope.dart';
 import 'target_evidence_presentation.dart';
@@ -180,7 +181,10 @@ class _DailyMatchCardState extends State<DailyMatchCard>
             s.config.profileId != w.profile.id ||
             s.config.configurationRevision != w.revision ||
             s.tunnel.lifecycle.state != TunnelLifecycleStateView.running ||
-            w.target.protocol != 'tcp') {
+            !canVerifyObservedTarget(w.target,
+                observedQuic:
+                    recordedQUIC(w.scoped?.datagramAttempts ?? const [])) ||
+            w.target.protocol == 'udp' && known == null) {
           return;
         }
         final owner = s.tunnel.runtime.monitor?.routeAuthoritySource;
@@ -325,7 +329,9 @@ class _DailyMatchCardState extends State<DailyMatchCard>
                   if (returned)
                     Text(t('这次连接实际使用「${e.actualAdapter}」。',
                         'This connection used ${e.actualAdapter}.')),
-                  if (adapter != 'DIRECT' && !paths.contains('direct'))
+                  if (widget.target.protocol == 'tcp' &&
+                      adapter != 'DIRECT' &&
+                      !paths.contains('direct'))
                     Text(t('这份记录里还没有可比较的直连传输。',
                         'This record has no comparable direct transfer yet.')),
                   if (r != null && eligible && widget.current())

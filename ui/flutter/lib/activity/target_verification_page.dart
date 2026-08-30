@@ -60,6 +60,7 @@ class TargetVerificationPage extends StatefulWidget {
       required this.isCurrentOwner,
       this.authority,
       this.initialTarget,
+      this.observedQuic,
       this.initialAddress = '',
       this.initialFixedDestinationIP = '',
       this.initialOriginalPath = '',
@@ -96,6 +97,7 @@ class TargetVerificationPage extends StatefulWidget {
         onOpenEnhancementGrant = null,
         reviewedConfigurationRevision = '',
         nowMs = null,
+        observedQuic = null,
         initialTarget = null;
   static bool _noCurrentOwner() => false;
   final String _historicalProfileID, _historicalProfileName;
@@ -109,6 +111,7 @@ class TargetVerificationPage extends StatefulWidget {
   final bool Function() isCurrentOwner;
   final Listenable? authority;
   final TargetIdentityView? initialTarget;
+  final bool? observedQuic;
 
   /// Unsubmitted text carried from the access search; validated only on Start.
   final String initialAddress;
@@ -149,6 +152,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
   Timer? _scopedTicker;
   int get _now => widget.nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
   bool _comparisonSelected = false;
+  bool _quic = false, _editedEndpoint = false;
   String? _ordinaryHost, _ordinaryPort;
   bool get _comparisonAvailable =>
       widget.allowComparisonReview &&
@@ -184,7 +188,14 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       _finishing ||
       _loadingScoped;
   bool get _unsupportedRecent =>
-      widget.initialTarget?.protocol == 'udp' && _command == null;
+      _command == null &&
+      widget.initialTarget != null &&
+      !canVerifyObservedTarget(widget.initialTarget!,
+          observedQuic: widget.observedQuic);
+  bool get _recordedUDP => widget.initialTarget?.protocol == 'udp';
+  bool get _checkingQUIC => _command == null
+      ? _quic && !_scopedEntry
+      : _command!.verificationMode != null;
   bool get _editable => !_busy && _command == null;
   bool get _newAllowed =>
       _editable &&
@@ -331,6 +342,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     // check must not replace the target supplied by a new-check entry.
     _command = widget.initialCommand;
     final target = _command?.target ?? widget.initialTarget;
+    _quic = target?.protocol == 'udp' && !_unsupportedRecent;
     if (target != null) {
       _host.text = target.value;
       _port.text = '${target.port}';
@@ -521,7 +533,12 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     final address = TargetAddressInput.parse(_host.text);
     final port = address?.port ?? int.tryParse(_port.text);
     if (address == null || port == null || port < 1 || port > 65535) return;
-    final target = address.tcpTarget(port);
+    final target = _checkingQUIC &&
+            _recordedUDP &&
+            address.host == widget.initialTarget!.value &&
+            port == widget.initialTarget!.port
+        ? widget.initialTarget!
+        : address.target(port, protocol: _checkingQUIC ? 'udp' : 'tcp');
     FocusScope.of(context).unfocus();
     setState(() {
       _starting = true;
@@ -562,6 +579,11 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
               candidateTags: const [],
               useRulePaths: true,
               fixedDestinationIp: _fixedAddress.text.trim(),
+              verificationMode: !_checkingQUIC
+                  ? null
+                  : _http
+                      ? TargetVerificationMode.http3
+                      : TargetVerificationMode.quicHandshake,
               httpContract: httpContract);
       setState(() {
         _command = command;
@@ -868,9 +890,11 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       body: _error);
 
   String _settingsSummary(int? addressPort) {
-    final kind = _http
-        ? text('连接、证书与指定内容', 'Connection, certificate and content')
-        : text('连接与证书', 'Connection and certificate');
+    final kind = _checkingQUIC
+        ? (_http ? 'QUIC / HTTP/3' : 'QUIC / UDP')
+        : _http
+            ? text('连接、证书与指定内容', 'Connection, certificate and content')
+            : text('连接与证书', 'Connection and certificate');
     final portText = addressPort?.toString() ?? _port.text;
     final port = text('端口 $portText', 'Port $portText');
     final fixed = _fixedAddress.text.trim();
@@ -931,7 +955,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             effectivePort > 65535 ||
             _unsupportedRecent
         ? null
-        : targetEndpoint(address.tcpTarget(effectivePort));
+        : targetEndpoint(address.target(effectivePort,
+            protocol: _checkingQUIC ? 'udp' : 'tcp'));
     return Form(
         key: _form,
         child:
@@ -964,7 +989,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                 ?.copyWith(color: NetPilotTheme.graphMuted),
                             hintText: text(
                                 '域名、IP 或网址', 'Domain, IP address, or URL')),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) =>
+                            setState(() => _editedEndpoint = true),
                         onFieldSubmitted: (_) => setState(_splitAddress),
                         validator: (value) => TargetAddressInput.parse(
                                     value ?? '') ==
@@ -1004,13 +1030,24 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                       _endpointBadge(endpoint,
                           textKey: const Key('verification-entered-endpoint')),
                     ],
+                    if (!_unsupportedRecent &&
+                        !_scopedEntry &&
+                        (_checkingQUIC ||
+                            effectivePort == 443 ||
+                            _editedEndpoint)) ...[
+                      const SizedBox(height: 8),
+                      _protocolChoice(),
+                    ],
+                    if (_checkingQUIC) ...[
+                      const SizedBox(height: 8),
+                      _quicScope(),
+                    ],
                     if (_unsupportedRecent)
                       Padding(
                           padding: const EdgeInsets.only(top: 12),
                           child: ExperienceInfoStrip(
-                            child: Text(text(
-                                '这是一条 UDP 记录，目前不能用此 TLS/TCP 检查代替验证。',
-                                'This is a UDP record. A TLS/TCP check cannot verify this recorded flow.')),
+                            child: Text(text('这条 UDP 记录没有可用于主动检查的 QUIC 线索。',
+                                'This UDP record has no QUIC indication for an active check.')),
                           )),
                   ],
                 ),
@@ -1028,8 +1065,11 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   title: Text(text('按当前规则检查', 'Use current routing rules'),
                       style: Theme.of(context).textTheme.titleSmall),
-                  subtitle: Text(text('检查 TLS 连接与证书 · 最多 15 秒',
-                      'Check TLS and the certificate · Up to 15 seconds')),
+                  subtitle: Text(_checkingQUIC
+                      ? text('检查 QUIC 握手和证书 · 最多 15 秒',
+                          'Check QUIC and its certificate · Up to 15 seconds')
+                      : text('检查 TLS 连接与证书 · 最多 15 秒',
+                          'Check TLS and the certificate · Up to 15 seconds')),
                 ),
               ],
             ]),
@@ -1058,13 +1098,14 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                   TextFormField(
                       key: const Key('verification-port'),
                       controller: _port,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _editedEndpoint = true),
                       enabled:
                           _editable && !_unsupportedRecent && !_scopedEntry,
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                           labelText: text('端口', 'Port'),
-                          suffixText: 'TLS / TCP'),
+                          suffixText:
+                              _checkingQUIC ? 'QUIC / UDP' : 'TLS / TCP'),
                       validator: (v) {
                         final n = int.tryParse(v ?? '');
                         return n == null || n < 1 || n > 65535
@@ -1116,13 +1157,17 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                 ),
                 SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(text(
-                        '同时验证已知 HTTP 内容', 'Also verify known HTTP content')),
+                    title: Text(_checkingQUIC
+                        ? text('同时验证已知 HTTP/3 内容',
+                            'Also verify known HTTP/3 content')
+                        : text('同时验证已知 HTTP 内容',
+                            'Also verify known HTTP content')),
                     subtitle: Text(text('需要已知路径、状态码和内容 SHA-256',
                         'Requires a known path, status, and content SHA-256')),
                     value: _http,
-                    onChanged:
-                        _editable ? (v) => setState(() => _http = v) : null),
+                    onChanged: _editable && !_unsupportedRecent
+                        ? (v) => setState(() => _http = v)
+                        : null),
                 if (_http) ...[
                   TextFormField(
                       key: const Key('verification-http-path'),
@@ -1167,8 +1212,9 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                       enabled: _editable,
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
-                          labelText:
-                              text('预期 HTTP 状态码', 'Expected HTTP status')),
+                          labelText: _checkingQUIC
+                              ? text('预期 HTTP/3 状态码', 'Expected HTTP/3 status')
+                              : text('预期 HTTP 状态码', 'Expected HTTP status')),
                       validator: (v) {
                         final n = int.tryParse(v ?? '');
                         return !_http || n != null && n >= 200 && n <= 299
@@ -1199,6 +1245,46 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           ),
         ]));
   }
+
+  Widget _protocolChoice() {
+    if (_recordedUDP) {
+      return const Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ExperienceStatusPill(
+          label: 'QUIC / UDP',
+          tone: ExperienceTone.action,
+        ),
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final (quic, label, key) in const [
+          (false, 'TLS / TCP', 'verification-protocol-tcp'),
+          (true, 'QUIC / UDP', 'verification-protocol-quic'),
+        ])
+          ChoiceChip(
+            key: Key(key),
+            label: Text(label),
+            selected: _checkingQUIC == quic,
+            selectedColor: colors.primaryContainer,
+            backgroundColor: colors.surfaceContainerLow,
+            labelStyle: TextStyle(
+                color: _checkingQUIC == quic
+                    ? colors.onPrimaryContainer
+                    : colors.onSurface),
+            onSelected: _editable ? (_) => setState(() => _quic = quic) : null,
+          ),
+      ],
+    );
+  }
+
+  Widget _quicScope() => ExperienceInfoStrip(
+        child: Text(text('使用系统信任证书验证 QUIC TLS 1.3 握手与 ALPN h3。',
+            'Verifies the QUIC TLS 1.3 handshake and ALPN h3 using system trust.')),
+      );
 
   Widget _pathPicker() =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1445,8 +1531,20 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ExperienceStatusPill(
-                  label: title, tone: resultTone, dot: true, maxLines: 2),
+              if (_checkingQUIC)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ExperienceStatusPill(
+                        label: title, tone: resultTone, dot: true, maxLines: 2),
+                    const ExperienceStatusPill(
+                        label: 'QUIC / UDP', tone: ExperienceTone.action),
+                  ],
+                )
+              else
+                ExperienceStatusPill(
+                    label: title, tone: resultTone, dot: true, maxLines: 2),
               const SizedBox(height: 8),
               _endpointBadge(targetEndpoint(_command!.target)),
               if (_command!.facts.fixedDestinationIp.isNotEmpty)
@@ -1715,13 +1813,19 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           outcomeLabel: _outcome,
           reasonLabel: _reason);
   String _layer(String name) => switch (name) {
-        'adapter' => text('路径连接', 'Path connection'),
+        'adapter' => _checkingQUIC
+            ? text('UDP 通道', 'UDP association')
+            : text('路径连接', 'Path connection'),
         'tls' => text('TLS 身份', 'TLS identity'),
         'http' => text('指定内容', 'Specified content'),
+        'quic_handshake' => text('QUIC 握手', 'QUIC handshake'),
+        'http3' => text('HTTP/3 内容', 'HTTP/3 content'),
         _ => text('检查', 'Check')
       };
   String _outcome(String value) => switch (value) {
         'returned_connection' => text('仅返回连接对象', 'Connection object returned'),
+        'returned_packet_connection' =>
+          text('已返回数据报连接', 'Packet connection returned'),
         'verified' => text('本项通过', 'This check passed'),
         'failed' => text('本项失败', 'This check failed'),
         _ => text('尚未确认', 'Unconfirmed')
@@ -1741,6 +1845,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             'No current original-path observation is available. Retry the original app while connected, then reload choices.'),
         'rule_rejected' =>
           text('此目标被当前规则拒绝。', 'The current rules reject this target.'),
+        'udp_unsupported' =>
+          text('该出口不支持 UDP', 'This path does not support UDP'),
         'rule_context_unsupported' => text('当前检查无法安全判定这条规则或其所需上下文，请查看原规则与诊断。',
             'This check cannot safely evaluate the rule or its required context. Review the original rule and diagnostics.'),
         'certificate_invalid' => text('目标证书或名称校验失败。',

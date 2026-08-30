@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import io.nekohasekai.mihomo.Mihomo
 import io.nekohasekai.netpilot.Netpilot
 import java.util.concurrent.ArrayBlockingQueue
@@ -4613,6 +4614,16 @@ class NetpilotVpnService : VpnService() {
     ): Boolean {
         if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return false
         return runtimeMonitorCoordinator.applySelectorGroupSelection(expectedSession, command)
+    }
+
+    internal fun readLiveSelectorGroupsFromProcess(
+        expectedLease: AndroidVpnServiceOwnerLease,
+        profileID: String,
+    ): ReadLiveSelectorGroupsResponse {
+        if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) {
+            return ReadLiveSelectorGroupsResponse.getDefaultInstance()
+        }
+        return runtimeMonitorCoordinator.readLiveSelectorGroups(profileID)
     }
 
     /**

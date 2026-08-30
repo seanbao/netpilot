@@ -43,6 +43,7 @@ import app.netpilot.contract.v1.RenameProfileRequest
 import app.netpilot.contract.v1.RenameProfileResponse
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.ResponseEnvelope
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsRequest
 import app.netpilot.contract.v1.RuntimeMonitorConnectionState
 import app.netpilot.contract.v1.SchemaMetadata
 import app.netpilot.contract.v1.SaveProfileRequest
@@ -64,6 +65,65 @@ import java.security.MessageDigest
 class AndroidControlV1DispatcherTest {
     private var now = 1_735_689_600_000L
     private val mutationIdentities = mutableMapOf<String, Triple<Long, Long, String>>()
+
+    @Test
+    fun `live selectors are a read-only Host capability with native provider membership`() {
+        val epoch = "rm1:${"a".repeat(32)}:1"
+        var running = true
+        var reads = 0
+        val selector = AndroidMihomoSelectorControl(readLive = { owner ->
+            assertEquals(epoch, owner)
+            reads++
+            if (!running) """{"tunnel_running":false,"groups":[]}""" else """
+                {"tunnel_running":true,"owner_epoch":"$epoch","proxy_revision":"13","groups":[
+                  {"group_name":"Subscription","now":"edge-two","default_selected":"edge-one",
+                   "effective_members":["edge-one","edge-two"],"uses_provider":true,"implicit_global":false,
+                   "member_latency_ms":{"edge-two":31}}]}
+            """.trimIndent()
+        })
+        val operation = Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS
+        val dispatcher = dispatcher(providers().copy(liveSelectorGroups = AndroidControlV1LiveSelectorGroups { profileID ->
+            assertTrue(profileID.isEmpty() || profileID == "profile-home")
+            selector.readLiveSelectorGroups(epoch)
+        }))
+        val negotiation = exchange(dispatcher, envelope("selector-negotiation")
+            .setDeadlineUnixMs(now + 5_000)
+            .setNegotiate(app.netpilot.contract.v1.NegotiateRequest.newBuilder()
+                .addSupportedProtocolVersions(1).setSchemaFingerprint(SchemaMetadata.SCHEMA_FINGERPRINT)
+                .setClientName("netpilot-flutter").setClientVersion("test").setPlatform(Platform.PLATFORM_ANDROID)
+                .addRequestedOperations(operation)).build())
+        val capability = negotiation.negotiate.operationsList.single()
+        assertEquals(operation, capability.operation)
+        assertEquals(OperationOwner.OPERATION_OWNER_PLATFORM_HOST, capability.owner)
+        assertTrue(capability.enabled)
+        assertFalse(capability.mutationRefRequired)
+        assertFalse(capability.cancellable)
+
+        fun request(id: String, profile: String? = null): RequestEnvelope = executeEnvelope(id,
+            ExecuteRequest.newBuilder().setReadLiveSelectorGroups(ReadLiveSelectorGroupsRequest.newBuilder()
+                .apply { if (profile != null) profileId = profile }).build())
+
+        val live = exchange(dispatcher, request("selector-running", "profile-home")).execute.readLiveSelectorGroups
+        assertTrue(live.tunnelRunning)
+        assertEquals(epoch, live.ownerEpoch)
+        assertEquals(13L, live.proxyRevision)
+        val group = live.groupsList.single()
+        assertEquals("edge-two", group.now)
+        assertEquals("edge-one", group.defaultSelected)
+        assertEquals(listOf("edge-one", "edge-two"), group.effectiveMembersList)
+        assertEquals(31, group.memberLatencyMsMap["edge-two"])
+        assertTrue(group.usesProvider)
+
+        val invalid = exchange(dispatcher, request("selector-invalid", " "))
+        assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, invalid.error.code)
+        running = false
+        val stopped = exchange(dispatcher, request("selector-stopped")).execute.readLiveSelectorGroups
+        assertFalse(stopped.tunnelRunning)
+        assertTrue(stopped.groupsList.isEmpty())
+        assertEquals("", stopped.ownerEpoch)
+        assertEquals(0L, stopped.proxyRevision)
+        assertEquals(2, reads)
+    }
 
     @Test
     fun `subscription error crosses the real binary dispatcher with only fixed support metadata`() {

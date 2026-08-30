@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_host_binding.dart';
 import 'package:netpilot/bridge/netpilot_bridge.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
@@ -138,9 +139,7 @@ class _DnsWireHost {
                 op == common.Operation.OPERATION_READ_RUNTIME_DNS_EVIDENCE ||
                 op == common.Operation.OPERATION_RECOVER_RUNTIME_DNS &&
                     enableRecovery;
-            final owner = op.value >= 100 && op.value < 200
-                ? common.OperationOwner.OPERATION_OWNER_CORE
-                : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST;
+            final owner = controlV1OperationOwner(op);
             advertisedOwners[op.value] = owner;
             return common.OperationCapability(
                 operation: op,

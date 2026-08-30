@@ -6,6 +6,90 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AndroidTargetVerificationBrokerTest {
+    @Test fun `explicit UDP verification modes send one native request and retain layer proof`() {
+        val f = Fixture()
+        val udp = f.begin.toBuilder().setTarget(f.begin.target.toBuilder().setProtocol("udp"))
+        val handshake = udp.clone().setVerificationMode("quic_handshake")
+        val http = RuntimeTargetVerificationHTTPContract.newBuilder().setPath("/verify")
+            .setStatusCode(200).setBodySha256("a".repeat(64)).setBodyLimit(128)
+        val h3 = udp.clone().setVerificationMode("http3").setHttpContract(http)
+        for (begin in listOf(handshake, h3)) {
+            val request = VerifyRuntimeTargetRequest.newBuilder().setBegin(begin).build()
+            f.native.overrideReceipt = quicReceipt(begin.build())
+            val response = f.broker.execute(request)
+            val row = response.resultsList.single()
+            assertEquals(begin.verificationMode, BoundedNativeJSON(f.native.lastBegin).objectValue().string("verification_mode"))
+            assertEquals(begin.verificationMode, response.verificationMode)
+            assertEquals("h3", row.negotiatedAlpn)
+            assertEquals(23, row.quicHandshakeMs)
+            assertEquals(listOf("returned_packet_connection", "verified") + if (begin.hasHttpContract()) listOf("verified") else emptyList(), row.layersList.map { it.outcome })
+            assertEquals(begin.hasHttpContract(), row.bodyComplete)
+            assertEquals(begin.httpContract.bodySha256, row.bodySha256)
+            for (followup in listOf(VerifyRuntimeTargetRequest.newBuilder().setQuery(begin.ticket),
+                VerifyRuntimeTargetRequest.newBuilder().setCancel(begin.ticket))) {
+                assertEquals(response, f.broker.execute(followup.build()))
+            }
+        }
+        assertEquals(2, f.native.begins)
+        assertEquals(2, f.native.queries)
+        assertEquals(2, f.native.cancels)
+    }
+
+    @Test fun `ordinary UDP cannot reach native verification`() {
+        val f = Fixture()
+        val udp = f.begin.toBuilder().setTarget(f.begin.target.toBuilder().setProtocol("udp"))
+        val handshake = udp.clone().setVerificationMode("quic_handshake")
+        val http = RuntimeTargetVerificationHTTPContract.newBuilder().setPath("/verify")
+            .setStatusCode(200).setBodySha256("a".repeat(64)).setBodyLimit(128)
+        val dns = udp.clone().setTarget(udp.target.toBuilder().setPort(53))
+        for (begin in listOf(udp, dns, f.begin.toBuilder().setVerificationMode("quic_handshake"),
+            udp.clone().setVerificationMode(""), handshake.clone().setHttpContract(http),
+            udp.clone().setVerificationMode("http3"))) {
+            val request = VerifyRuntimeTargetRequest.newBuilder().setBegin(begin).build()
+            assertEquals(ErrorCode.ERROR_CODE_INVALID_ARGUMENT, assertThrows(AndroidControlV1OperationException::class.java) {
+                f.broker.execute(request)
+            }.code)
+        }
+        assertEquals(0, f.native.begins)
+    }
+
+    @Test fun `native QUIC proof fails closed on layer promotion and contract mismatch`() {
+        val f = Fixture()
+        val begin = f.begin.toBuilder().setTarget(f.begin.target.toBuilder().setProtocol("udp")).setVerificationMode("http3")
+            .setHttpContract(RuntimeTargetVerificationHTTPContract.newBuilder().setPath("/verify")
+                .setStatusCode(200).setBodySha256("a".repeat(64)).setBodyLimit(128)).build()
+        val request = VerifyRuntimeTargetRequest.newBuilder().setBegin(begin).build()
+        val raw = quicReceipt(begin)
+        val failed = quicReceipt(begin, unsupported = true)
+        for (invalid in listOf(
+            raw.replace(""","verification_mode":"http3"""", ""),
+            raw.replace("returned_packet_connection", "returned_connection"),
+            raw.replace(""""quic_handshake","outcome":"verified"""", """"quic_handshake","outcome":"unknown""""),
+            raw.replace(""""negotiated_alpn":"h3"""", """"negotiated_alpn":"h2""""),
+            raw.replace(""""quic_handshake_ms":23""", """"quic_handshake_ms":0"""),
+            raw.replace(""""body_sha256":"${"a".repeat(64)}"""", """"body_sha256":"${"b".repeat(64)}""""),
+            failed.replace(""""body_complete":false""", """"body_complete":true"""),
+            failed.replace(""""read_bytes":0""", """"read_bytes":10"""),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { AndroidTargetVerificationCodec.decode(request, invalid) }
+        }
+        val unsupported = AndroidTargetVerificationCodec.decode(request, failed).resultsList.single()
+        assertEquals("udp_unsupported", unsupported.layersList.single().failure)
+        assertFalse(unsupported.hasNegotiatedAlpn())
+    }
+
+    private fun quicReceipt(begin: RuntimeTargetVerificationBegin, unsupported: Boolean = false): String {
+        val http = begin.hasHttpContract() && !unsupported
+        val content = if (!http) "" else """,{"name":"http3","outcome":"verified"}"""
+        val layers = if (unsupported) """{"name":"adapter","outcome":"failed","failure":"udp_unsupported"}"""
+            else """{"name":"adapter","outcome":"returned_packet_connection"},{"name":"quic_handshake","outcome":"verified"}$content"""
+        val quic = if (unsupported) "" else ""","negotiated_alpn":"h3","quic_handshake_ms":23,"certificate_sha256":"${"c".repeat(64)}""""
+        val proof = if (!http) "" else ""","http_contract_id":"${AndroidTargetVerificationCodec.httpContractID(begin)}","http_status":200,"body_bytes":9,"body_sha256":"${begin.httpContract.bodySha256}""""
+        val target = AndroidTargetVerificationCodec.targetJSON(begin.target)
+        val row = """{"path":"DIRECT","target":$target,"layers":[$layers],"context_valid":true,"elapsed_ms":30,"read_bytes":${if (unsupported) 0 else 1432},"written_bytes":${if (unsupported) 0 else 2560},"body_complete":$http$quic$proof,"actual_adapter":"DIRECT","actual_chain":[]}"""
+        return """{"ticket":${AndroidTargetVerificationCodec.ticketJSON(begin.ticket)},"profile_id":"${begin.profileId}","target":$target,"disposition":"completed","reason_code":"checks_finished","started_unix_ns":1800000000000000000,"ended_unix_ns":1800000000030000000,"manual_scope":"manual_target_no_app_identity","rule_fingerprint":"","original_adapter":"DIRECT","constraint_class":"","plan_identity_sha256":"","learning_scope_identity":"","learning_scope_epoch":0,"target_epoch":0,"dns_exchanges":0,"native_calls_pending":false,"results":[$row],"verification_mode":"${begin.verificationMode}"}"""
+    }
+
     @Test fun `scoped comparison requires paired opaque refs and no legacy authority`() {
         val f = Fixture()
         val ticket = f.begin.ticket.toBuilder().clearRouteSnapshotSha256().clearRouteSnapshotGeneration().build()
@@ -224,10 +308,10 @@ class AndroidTargetVerificationBrokerTest {
             begins++; lastBegin = encoded
             if (!cancelled) { admitted++; exists = true }
             if (throwAfterBegin) throw IOException("uncertain")
-            return receipt()
+            return overrideReceipt ?: receipt()
         }
         override fun query(encoded: String): String { queries++; assertEquals(AndroidTargetVerificationCodec.ticketJSON(begin.ticket), encoded); return overrideReceipt ?: receipt() }
-        override fun cancel(encoded: String): String { cancels++; assertEquals(AndroidTargetVerificationCodec.ticketJSON(begin.ticket), encoded); cancelled = true; return receipt() }
+        override fun cancel(encoded: String): String { cancels++; assertEquals(AndroidTargetVerificationCodec.ticketJSON(begin.ticket), encoded); cancelled = true; return overrideReceipt ?: receipt() }
         fun receipt(): String {
             val profile = if (cancelled || !exists) "" else begin.profileId
             val target = if (cancelled || !exists) RuntimeTargetIdentity.getDefaultInstance() else begin.target

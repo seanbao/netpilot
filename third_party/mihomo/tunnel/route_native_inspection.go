@@ -53,6 +53,7 @@ type RouteNativeObject struct {
 	Providers           []RouteNativeProvider `json:"providers"`
 	EmptyFallbackID     string                `json:"empty_fallback_id"`
 	EmptyFallbackUsed   bool                  `json:"empty_fallback_used"`
+	dialerNetwork       string
 }
 
 type RouteNativeProvider struct {
@@ -302,6 +303,7 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 				}
 				row.ConfigurationSHA256, row.Direction, row.TCP, row.UDP = facts.ConfigurationSHA256, facts.Direction, facts.TCP, facts.UDP
 				row.AddressFamily, row.DialerProxy, row.ProviderName = facts.AddressFamily, facts.DialerProxy, facts.ProviderName
+				row.dialerNetwork = facts.DialerNetwork
 			}
 		}
 	}

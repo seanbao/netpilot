@@ -65,6 +65,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.onViewConfiguredNodeConnections,
       this.onOpenConfiguration,
       this.runtimeConfig,
+      this.readLiveSelectorGroups,
       this.onSelectGroupMember,
       this.hasSavedSelectorGroupGrant});
 
@@ -87,6 +88,7 @@ class HomeTrafficOverview extends StatefulWidget {
   final ValueChanged<NodeView>? onViewConfiguredNodeConnections;
   final VoidCallback? onOpenConfiguration;
   final RuntimeConfigView? runtimeConfig;
+  final Future<LiveSelectorGroupsView?> Function()? readLiveSelectorGroups;
   final HomeSelectorSelectionAction? onSelectGroupMember;
   final Future<bool> Function(String groupName)? hasSavedSelectorGroupGrant;
 
@@ -211,6 +213,39 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     return observed?.selectorOverrides ?? SelectorGroupOverridesView.empty;
   }
 
+  LiveSelectorGroupsView? _liveSelectors;
+  int _selectorRead = 0;
+
+  Future<LiveSelectorGroupsView?> _readLiveSelectors() async {
+    final read = widget.readLiveSelectorGroups;
+    final profile = widget.profile;
+    if (read == null ||
+        !widget.snapshotAuthorityConfirmed ||
+        profile == null ||
+        !profile.proxyGroups
+            .any((group) => group.type.toLowerCase() == 'select')) {
+      return null;
+    }
+    final owner = widget.owner;
+    final request = ++_selectorRead;
+    LiveSelectorGroupsView? result;
+    try {
+      result = await read().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // The traffic panel can still display its independently sourced records.
+    }
+    if (!mounted ||
+        widget.owner != owner ||
+        widget.profile?.contentSha256 != profile.contentSha256 ||
+        !widget.snapshotAuthorityConfirmed) {
+      return null;
+    }
+    if (request != _selectorRead) return _liveSelectors;
+    setState(
+        () => _liveSelectors = result?.tunnelRunning == true ? result : null);
+    return _liveSelectors;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -238,6 +273,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _restart(clear: true);
     } else if (oldWidget.snapshotAuthorityConfirmed !=
         widget.snapshotAuthorityConfirmed) {
+      _liveSelectors = null;
+      _selectorRead++;
       _needsFreshRead = true;
       _restart();
     } else if (oldWidget.minimumStateVersion != widget.minimumStateVersion &&
@@ -264,6 +301,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _reading = false;
     if (clear) {
       _snapshot = null;
+      _liveSelectors = null;
+      _selectorRead++;
       _failed = false;
       _needsFreshRead = true;
       _onlyRerouted = false;
@@ -274,6 +313,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   Future<void> _read() async {
     if (!_active || _reading) return;
     _reading = true;
+    unawaited(_readLiveSelectors());
     final generation = _generation;
     bool current() => _active && generation == _generation;
     try {
@@ -510,6 +550,14 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         sheetContext,
         group: group,
         overrides: _selectorOverrides,
+        liveGroup: _liveSelectors?.groups[group.name],
+        readLiveGroup: widget.readLiveSelectorGroups == null
+            ? null
+            : () async {
+                if (!sameSceneOwner()) return null;
+                final live = await _readLiveSelectors();
+                return live?.groups[group.name];
+              },
         probeSession: currentProbe(),
         savedGrant: widget.hasSavedSelectorGroupGrant?.call(group.name),
         onSelectGroupMember: (action,
@@ -544,10 +592,16 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         },
         supplementary: (node) {
           final group = node.selectorGroup;
-          if (group == null) return null;
+          if (group == null ||
+              (group.proxies.isEmpty &&
+                  _liveSelectors?.groups[group.name] == null &&
+                  widget.onSelectGroupMember == null)) {
+            return null;
+          }
           return StatefulBuilder(
               builder: (context, updateRow) => HomeSelectorGroupControl(
                     group: group,
+                    liveGroup: _liveSelectors?.groups[group.name],
                     manualSelection: _selectorOverrides.selections[node.name],
                     onSwitch: widget.onSelectGroupMember == null
                         ? null
@@ -798,6 +852,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           sessionTraffic: _hasFreshSnapshot ? widget.sessionNodeTraffic : null,
           pathProbeResult: currentProbe(),
           selectorOverrides: _selectorOverrides,
+          liveSelectorGroups: _liveSelectors?.groups ?? const {},
           onSwitchSelector: widget.onSelectGroupMember == null
               ? null
               : (node) => unawaited(inspectSelector(context, node)),

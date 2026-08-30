@@ -651,6 +651,22 @@ internal class AndroidControlV1Dispatcher(
                 )
                 observer.executed(Operation.OPERATION_GET_TUNNEL_STATUS)
             }
+            ExecuteRequest.OperationCase.READ_LIVE_SELECTOR_GROUPS -> {
+                val provider = providers.liveSelectorGroups ?: return unavailableOperation(
+                    envelope, requestID, "read_live_selector_groups",
+                )
+                val profileID = request.readLiveSelectorGroups.profileId
+                if (profileID.isNotEmpty() && (profileID != profileID.trim() || profileID.length > 256 ||
+                    profileID.any { it.code in 0..31 || it.code == 127 })) {
+                    throw AndroidControlV1OperationException(
+                        ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                        ErrorOrigin.ERROR_ORIGIN_TRANSPORT,
+                        "Live selector profile ID is invalid",
+                    )
+                }
+                response.readLiveSelectorGroups = provider.readLiveSelectorGroups(profileID)
+                observer.executed(Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS)
+            }
             ExecuteRequest.OperationCase.GET_HOST_DIAGNOSTICS -> {
                 val provider = providers.hostDiagnostics ?: return unavailableOperation(
                     envelope,
@@ -1198,6 +1214,7 @@ internal class AndroidControlV1Dispatcher(
             (providers.pathProbeEnabled && operation == Operation.OPERATION_PROBE_PATHS) ||
             (providers.dnsRecoveryOperations != null && operation == Operation.OPERATION_RECOVER_RUNTIME_DNS) ||
             (providers.targetVerificationOperations != null && operation == Operation.OPERATION_VERIFY_RUNTIME_TARGET) ||
+            (providers.liveSelectorGroups != null && operation == Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS) ||
             (providers.targetOperationIntents != null && operation == Operation.OPERATION_TARGET_OPERATION_INTENT) ||
             (providers.activityRequestsEnabled && operation in ACTIVITY_REQUEST_OPERATIONS) ||
             (providers.dailyUseOperations != null && operation in DAILY_USE_OPERATIONS) ||
@@ -1207,7 +1224,7 @@ internal class AndroidControlV1Dispatcher(
         return OperationCapability.newBuilder()
             .setOperation(operation)
             .setOwner(
-                if (operation.number in 100..199) {
+                if (operation.number in 100..199 && operation != Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS) {
                     OperationOwner.OPERATION_OWNER_CORE
                 } else {
                     OperationOwner.OPERATION_OWNER_PLATFORM_HOST
@@ -1531,6 +1548,8 @@ internal class AndroidControlV1Dispatcher(
                     Operation.OPERATION_PICK_PROFILE_FILE
                 ExecuteRequest.OperationCase.GET_TUNNEL_STATUS ->
                     Operation.OPERATION_GET_TUNNEL_STATUS
+                ExecuteRequest.OperationCase.READ_LIVE_SELECTOR_GROUPS ->
+                    Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS
                 ExecuteRequest.OperationCase.GET_HOST_DIAGNOSTICS ->
                     Operation.OPERATION_GET_HOST_DIAGNOSTICS
                 else -> null

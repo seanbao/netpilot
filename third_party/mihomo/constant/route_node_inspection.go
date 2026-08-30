@@ -15,6 +15,7 @@ type RouteNativeNodeInspection struct {
 	UDP                 bool
 	AddressFamily       string
 	DialerProxy         string
+	DialerNetwork       string // Immutable transport for option-dependent named dialers.
 	ProviderName        string
 	Complete            bool
 }

@@ -2,6 +2,13 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 
 import 'control_v1_transport.dart';
 
+common.OperationOwner controlV1OperationOwner(common.Operation operation) =>
+    operation.value >= 100 &&
+            operation.value < 200 &&
+            operation != common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS
+        ? common.OperationOwner.OPERATION_OWNER_CORE
+        : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST;
+
 /// Immutable description of the platform Host connected to control.v1.
 ///
 /// Shared application code consumes this value without knowing which platform

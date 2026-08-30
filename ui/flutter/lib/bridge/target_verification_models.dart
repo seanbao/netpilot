@@ -3,6 +3,40 @@ import 'gen/netpilot/v1/control.pb.dart' as pb;
 import 'target_evidence_models.dart';
 import 'temporary_target_route_models.dart';
 
+enum TargetVerificationMode {
+  quicHandshake('quic_handshake'),
+  http3('http3');
+
+  const TargetVerificationMode(this.wireName);
+  final String wireName;
+
+  static TargetVerificationMode? fromWire(String wireName) =>
+      values.where((mode) => mode.wireName == wireName).firstOrNull;
+}
+
+bool validTargetVerificationMode(pb.RuntimeTargetVerificationBegin begin) {
+  if (!begin.hasVerificationMode()) return begin.target.protocol == 'tcp';
+  final mode = TargetVerificationMode.fromWire(begin.verificationMode);
+  return begin.target.protocol == 'udp' &&
+      begin.scopedCaptureReference.isEmpty &&
+      begin.scopedSelectedCandidateReference.isEmpty &&
+      mode != null &&
+      begin.hasHttpContract() == (mode == TargetVerificationMode.http3);
+}
+
+bool canVerifyObservedTarget(TargetIdentityView target, {bool? observedQuic}) =>
+    target.protocol == 'tcp' ||
+    target.protocol == 'udp' && (observedQuic ?? (target.port == 443));
+
+bool? recordedQUIC(Iterable<pb.RuntimeEnhancementDatagramAttempt> attempts) {
+  final states = attempts.map((attempt) => attempt.quicInitialState).toSet();
+  if (states.contains('quic_v1_initial') ||
+      states.contains('quic_v2_initial')) {
+    return true;
+  }
+  return states.contains('non_quic') ? false : null;
+}
+
 /// A prepared native branch is separate from the independent one-shot consent
 /// expressed by Begin. Reading choices never starts a verification job.
 abstract interface class ScopedTargetVerificationClientPort {
@@ -31,6 +65,7 @@ abstract interface class TargetVerificationClientPort {
     int timeoutMs = 15000,
     TargetVerificationHTTPContractView? httpContract,
     String fixedDestinationIp = '',
+    TargetVerificationMode? verificationMode,
   });
   Future<TargetVerificationReceiptView> begin(
       TargetVerificationCommandView command,
@@ -92,6 +127,8 @@ class TargetVerificationCommandView {
   String get verificationId => facts.ticket.verificationId;
   String get profileId => facts.profileId;
   int get deadlineUnixMs => facts.deadlineUnixMs.toInt();
+  TargetVerificationMode? get verificationMode =>
+      TargetVerificationMode.fromWire(facts.verificationMode);
   List<String> get candidateTags => List.unmodifiable(facts.candidateTags);
   bool get isScoped =>
       facts.scopedCaptureReference.isNotEmpty ||
@@ -113,6 +150,8 @@ class TargetVerificationReceiptView {
   final TargetVerificationCommandView? command;
   String get disposition => facts.disposition;
   String get reasonCode => facts.reasonCode;
+  TargetVerificationMode? get verificationMode =>
+      TargetVerificationMode.fromWire(facts.verificationMode);
   bool get cleanupPending => facts.nativeCallsPending;
   bool get terminal =>
       const {'completed', 'cancelled', 'rejected'}.contains(disposition) &&
@@ -121,4 +160,23 @@ class TargetVerificationReceiptView {
       const {'unknown', 'not_found'}.contains(disposition);
   List<pb.RuntimeTargetVerificationResult> get results =>
       List.unmodifiable(facts.results);
+}
+
+extension QUICVerificationLayerFacts on pb.RuntimeTargetVerificationResult {
+  bool get udpAssociationReturned =>
+      contextValid &&
+      layers.any((layer) =>
+          layer.name == 'adapter' &&
+          layer.outcome == 'returned_packet_connection');
+  bool get quicHandshakeSucceeded =>
+      udpAssociationReturned &&
+      negotiatedAlpn == 'h3' &&
+      quicHandshakeMs > 0 &&
+      layers.any((layer) =>
+          layer.name == 'quic_handshake' && layer.outcome == 'verified');
+  bool get http3Verified =>
+      quicHandshakeSucceeded &&
+      bodyComplete &&
+      layers
+          .any((layer) => layer.name == 'http3' && layer.outcome == 'verified');
 }

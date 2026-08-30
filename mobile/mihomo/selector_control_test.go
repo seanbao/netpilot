@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +48,120 @@ func TestSelectorControlResetGroupAndAll(t *testing.T) {
 	if f.outer.Now() != "DIRECT" || f.inner.Now() != "local-proxy" || !slices.IsSorted(receipt.AppliedGroups) ||
 		!slices.Contains(receipt.AppliedGroups, "Inner") || !slices.Contains(receipt.AppliedGroups, "Review") || slices.Contains(receipt.AppliedGroups, "DIRECT") {
 		t.Fatalf("reset all did not restore configured and first-member defaults: %+v Review=%s Inner=%s", receipt, f.outer.Now(), f.inner.Now())
+	}
+}
+
+func TestSelectorControlReadsLiveMembershipAndSelection(t *testing.T) {
+	content := strings.Replace(enhancementGrantNativeYAML, "proxy-groups:\n", `  - {name: local-extra, type: socks5, server: 127.0.0.1, port: 10}
+proxy-providers:
+  Demo:
+    type: inline
+    payload:
+      - {name: edge-one, type: socks5, server: 127.0.0.1, port: 11}
+      - {name: edge-two, type: direct}
+      - {name: edge-excluded, type: socks5, server: 127.0.0.1, port: 13}
+      - {name: unrelated, type: socks5, server: 127.0.0.1, port: 14}
+proxy-groups:
+  - {name: Provider, type: select, use: [Demo], filter: '^edge-', exclude-filter: 'excluded', default-selected: edge-two}
+  - {name: Mixed, type: select, use: [Demo], proxies: [DIRECT], filter: '^edge-', exclude-filter: 'excluded'}
+  - {name: Expanded, type: select, include-all: true, filter: '^(local-|edge-)', exclude-filter: 'excluded'}
+  - {name: Local, type: select, include-all-proxies: true, filter: '^local-', exclude-filter: 'extra'}
+  - {name: Auto, type: url-test, proxies: [DIRECT]}
+`, 1)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, content)
+	owner := f.catalog.Catalog.Source.OwnerEpoch
+	// Match the real runtime sequence: initialize providers after parsing.
+	demo := tunnel.Providers()["Demo"]
+	if err := demo.Initial(); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(10 * time.Millisecond)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	index := slices.IndexFunc(demo.Proxies(), func(proxy C.Proxy) bool { return proxy.Name() == "edge-two" })
+	if index == -1 {
+		t.Fatal("provider did not load edge-two")
+	}
+	delay, err := demo.Proxies()[index].URLTest(t.Context(), server.URL, nil)
+	if err != nil || delay == 0 {
+		t.Fatalf("controlled provider latency measurement: %d, %v", delay, err)
+	}
+	read := func() (liveSelectorGroups, map[string]liveSelectorGroup) {
+		t.Helper()
+		encoded, err := ReadLiveSelectorGroupsJSON(owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snapshot liveSelectorGroups
+		if err := json.Unmarshal([]byte(encoded), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		groups := make(map[string]liveSelectorGroup)
+		names := make([]string, 0, len(snapshot.Groups))
+		for _, row := range snapshot.Groups {
+			var group liveSelectorGroup
+			if err := json.Unmarshal(row, &group); err != nil {
+				t.Fatal(err)
+			}
+			groups[group.GroupName] = group
+			names = append(names, group.GroupName)
+		}
+		if !snapshot.TunnelRunning || snapshot.OwnerEpoch != owner || snapshot.ProxyRevision == 0 ||
+			!slices.Equal(names, []string{"Expanded", "GLOBAL", "Inner", "Local", "Mixed", "Provider", "Review"}) {
+			t.Fatalf("unbound or unordered snapshot: %v %v", snapshot.ProxyRevision, names)
+		}
+		return snapshot, groups
+	}
+	initial, groups := read()
+	for name, want := range map[string][]string{
+		"Inner": {"local-proxy", "DIRECT"}, "Provider": {"edge-one", "edge-two"},
+		"Mixed": {"DIRECT", "edge-one", "edge-two"}, "Local": {"local-proxy"},
+		"Expanded": {"local-extra", "local-proxy", "edge-one", "edge-two"},
+	} {
+		group := groups[name]
+		if !slices.Equal(group.EffectiveMembers, want) || group.UsesProvider != (name != "Inner") || group.ImplicitGlobal {
+			t.Fatalf("%s members: %+v, want %v", name, group, want)
+		}
+	}
+	if !groups["GLOBAL"].ImplicitGlobal || groups["Provider"].Now != "edge-two" || groups["Provider"].DefaultSelected != "edge-two" {
+		t.Fatalf("unexpected default or GLOBAL: %+v", groups)
+	}
+	if delays := groups["Provider"].MemberLatencyMS; len(delays) != 1 || delays["edge-two"] != delay {
+		t.Fatalf("provider latency was lost or fabricated: %v, measured %d", delays, delay)
+	}
+	unchanged, _ := read()
+	if unchanged.ProxyRevision != initial.ProxyRevision {
+		t.Fatal("read advanced the native publication")
+	}
+	selectGroupForTest(t, owner, "Provider", "edge-one", false, false, false)
+	selected, groups := read()
+	if groups["Provider"].Now != "edge-one" || selected.ProxyRevision <= initial.ProxyRevision {
+		t.Fatalf("live selection is stale: %+v", groups["Provider"])
+	}
+	selectGroupForTest(t, owner, "Provider", "", true, false, false)
+	reset, groups := read()
+	if groups["Provider"].Now != "edge-two" || reset.ProxyRevision <= selected.ProxyRevision {
+		t.Fatalf("live reset is stale: %+v", groups["Provider"])
+	}
+	if _, err := ReadLiveSelectorGroupsJSON(owner + "-stale"); !errors.Is(err, errRouteAuthorityReadStale) {
+		t.Fatalf("stale owner read failed open: %v", err)
+	}
+	ClearRouteAuthorityOwner(owner)
+	stopped, err := ReadLiveSelectorGroupsJSON("")
+	if err != nil || stopped != `{"tunnel_running":false,"groups":[]}` {
+		t.Fatalf("stopped snapshot = %s, %v", stopped, err)
+	}
+}
+
+func TestSelectorControlDistinguishesAuthoredGlobal(t *testing.T) {
+	content := strings.Replace(enhancementGrantNativeYAML, "proxy-groups:\n",
+		"proxy-groups:\n  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n", 1)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, content)
+	global := readLiveSelectorGroup("GLOBAL", runtimeSelector(tunnel.Proxies()["GLOBAL"]))
+	if global.ImplicitGlobal || global.UsesProvider || global.Now != "DIRECT" {
+		t.Fatalf("authored GLOBAL misclassified for %s: %+v", f.profile.ID, global)
 	}
 }
 

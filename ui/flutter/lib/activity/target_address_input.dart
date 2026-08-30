@@ -70,10 +70,13 @@ class TargetAddressInput {
     return TargetAddressInput._(host, 'domain', port);
   }
 
-  TargetIdentityView tcpTarget(int port) => TargetIdentityView(
-      kind: kind,
-      value: host,
-      port: port,
-      protocol: 'tcp',
-      family: kind == 'domain' ? 'any' : kind);
+  TargetIdentityView tcpTarget(int port) => target(port, protocol: 'tcp');
+
+  TargetIdentityView target(int port, {required String protocol}) =>
+      TargetIdentityView(
+          kind: kind,
+          value: host,
+          port: port,
+          protocol: protocol,
+          family: kind == 'domain' ? 'any' : kind);
 }

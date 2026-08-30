@@ -200,6 +200,7 @@ internal class AndroidMainActivityComposition private constructor(
                     dailyUseOperations = AndroidDailyUseProcessRuntime.acquire(applicationContext),
                     dnsRecoveryOperations = AndroidProductionDNSRecoveryOperations,
                     targetVerificationOperations = AndroidProductionTargetVerificationOperations,
+                    liveSelectorGroups = AndroidControlV1LiveSelectorGroups(AndroidVpnProcessController::readLiveSelectorGroups),
                     targetOperationIntents = AndroidTargetOperationIntentStore(
                         java.io.File(activity.noBackupFilesDir, "netpilot-target-intent/intent.pb"),
                     ),

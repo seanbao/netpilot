@@ -38,6 +38,7 @@ internal data class AndroidControlV1ReadProviders(
     val targetOperationIntents: AndroidControlV1TargetOperationIntentOperations? = null,
     val dailyUseOperations: AndroidControlV1DailyUseOperations? = null,
     val platformState: AndroidControlV1PlatformStateProviderBundle? = null,
+    val liveSelectorGroups: AndroidControlV1LiveSelectorGroups? = null,
 ) {
     val platformStateEnabled: Boolean
         get() = platformState != null

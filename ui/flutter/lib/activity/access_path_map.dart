@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/models/runtime_models.dart';
 import '../bridge/target_evidence_models.dart';
+import '../bridge/target_verification_models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import 'target_evidence_presentation.dart';
@@ -581,7 +582,7 @@ class _AccessPathMapState extends State<AccessPathMap>
     final focusedRelayId = relay == null ? null : relayId;
     final canCheck = focusedTarget != null &&
         selectedBranch.indices.length == 1 &&
-        selected.identity.protocol == 'tcp' &&
+        canVerifyObservedTarget(selected.identity) &&
         widget.onCheckLine != null &&
         (selected.result.category == TargetResultCategory.needsAttention ||
             selectedBranch.group.lowerRate);

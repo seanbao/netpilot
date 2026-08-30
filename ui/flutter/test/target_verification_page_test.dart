@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:crypto/crypto.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -19,6 +20,7 @@ import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/bridge/control_v1_target_verification.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
@@ -26,6 +28,7 @@ import 'package:netpilot/bridge/temporary_target_route_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'support/control_v1_test_support.dart';
 import 'support/target_evidence_fixtures.dart';
 import 'support/product_test_fonts.dart';
 import 'support/tunnel_status_fixtures.dart';
@@ -75,10 +78,12 @@ class PageHost {
   bool comparison = false;
   Completer<pb.VerifyRuntimeTargetResponse>? beginReply;
   pb.RuntimeTargetVerificationBegin? original;
-  late final client = ControlV1TargetVerificationClient(execute, nowMs: () {
-    clockReads++;
-    return expireBeforeBegin && clockReads >= 3 ? now + 16000 : now;
-  });
+  late final client = createClient();
+  TargetVerificationClientPort createClient() =>
+      ControlV1TargetVerificationClient(execute, nowMs: () {
+        clockReads++;
+        return expireBeforeBegin && clockReads >= 3 ? now + 16000 : now;
+      });
   late final operations = TargetOperationCoordinator(
       store: store, clearClient: null, verificationClient: client);
   final authority = ChangeNotifier();
@@ -155,37 +160,38 @@ class PageHost {
   }
 
   Future<pb.ExecuteResponse> execute(common.Operation op,
-      pb.ExecuteRequest execute, pb.ExecuteResponse_Result resultType,
-      {bool mutation = false,
-      Duration? timeout,
-      NetPilotMutationHandle? resumeHandle,
-      ProfileContentLeaseView? profileContentLease,
-      void Function(pb.ExecuteResponse)? validateMutationResult}) async {
-    final request = execute.verifyRuntimeTarget;
+          pb.ExecuteRequest execute, pb.ExecuteResponse_Result resultType,
+          {bool mutation = false,
+          Duration? timeout,
+          NetPilotMutationHandle? resumeHandle,
+          ProfileContentLeaseView? profileContentLease,
+          void Function(pb.ExecuteResponse)? validateMutationResult}) async =>
+      pb.ExecuteResponse(
+          verifyRuntimeTarget: await exchange(execute.verifyRuntimeTarget));
+
+  Future<pb.VerifyRuntimeTargetResponse> exchange(
+      pb.VerifyRuntimeTargetRequest request) async {
     calls.add(request.deepCopy());
     if (request.hasContext()) {
       final fixture = pb.ResponseEnvelope()
         ..mergeFromProto3Json(jsonDecode(File(
                 '../../contracts/netpilot/v1/testdata/verify_runtime_target/context.response.json')
             .readAsStringSync()));
-      return fixture.execute;
+      final reply = fixture.execute.verifyRuntimeTarget;
+      reply.context.validUntilUnixMs = Int64(now + 60000);
+      return reply;
     }
     if (request.hasBegin()) {
       expect(store.value.intent?.verificationCommand.facts, request.begin);
       original = request.begin.deepCopy();
       begins++;
-      return pb.ExecuteResponse(
-          verifyRuntimeTarget: beginReply == null
-              ? result('running')
-              : await beginReply!.future);
+      return beginReply == null ? result('running') : await beginReply!.future;
     }
     if (request.hasCancel()) {
       cancels++;
-      return pb.ExecuteResponse(
-          verifyRuntimeTarget: result('cancelled', request.cancel));
+      return result('cancelled', request.cancel);
     }
-    return pb.ExecuteResponse(
-        verifyRuntimeTarget: result(queryStatus, request.query));
+    return result(queryStatus, request.query);
   }
 
   Future<void> pending() async {
@@ -204,6 +210,106 @@ class PageHost {
     if (!operationsDisposed) operations.dispose();
     authority.dispose();
   }
+}
+
+class QUICPageHost extends PageHost {
+  QUICPageHost() {
+    now = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  bool udpSupported = true;
+  static const latency = 23;
+  static final contentHash =
+      sha256.convert(utf8.encode('HTTP/3 fixture')).toString();
+
+  @override
+  TargetVerificationClientPort createClient() => MockNetPilotControlV1Client(
+        hostBinding: testControlV1HostBinding(),
+        targetVerification: exchange,
+      ).targetVerificationClient!;
+
+  @override
+  pb.VerifyRuntimeTargetResponse result(String status,
+      [pb.RuntimeTargetVerificationTicket? query]) {
+    final reply = super.result(status, query);
+    final begin = original!;
+    if (!begin.hasVerificationMode() || status == 'not_found') return reply;
+    reply.verificationMode = begin.verificationMode;
+    if (status != 'completed') return reply;
+    final contract = begin.httpContract;
+    final content = udpSupported && begin.hasHttpContract();
+    final id = content
+        ? sha256
+            .convert(utf8.encode(jsonEncode({
+              'Target': begin.target.toProto3Json(),
+              'Method': 'GET',
+              'Contract': {
+                'id': '',
+                'path': contract.path,
+                'status_code': contract.statusCode,
+                'body_sha256': contract.bodySha256,
+                'body_limit': contract.bodyLimit,
+              },
+            })))
+            .toString()
+        : '';
+    reply.results
+      ..clear()
+      ..add(pb.RuntimeTargetVerificationResult(
+        path: 'DIRECT',
+        actualAdapter: 'DIRECT',
+        actualChain: udpSupported ? ['DIRECT'] : const [],
+        target: begin.target,
+        contextValid: true,
+        elapsedMs: Int64(47),
+        readBytes: udpSupported ? 3864 : 0,
+        writtenBytes: udpSupported ? 2612 : 0,
+        certificateSha256: udpSupported
+            ? sha256.convert(utf8.encode('QUIC fixture certificate')).toString()
+            : '',
+        negotiatedAlpn: udpSupported ? 'h3' : null,
+        quicHandshakeMs: udpSupported ? latency : null,
+        httpContractId: id,
+        httpStatus: content ? contract.statusCode : 0,
+        bodyBytes: content ? 'HTTP/3 fixture'.length : 0,
+        bodyComplete: content,
+        bodySha256: content ? contract.bodySha256 : '',
+        layers: [
+          pb.RuntimeTargetVerificationLayer(
+            name: 'adapter',
+            outcome: udpSupported ? 'returned_packet_connection' : 'failed',
+            failure: udpSupported ? '' : 'udp_unsupported',
+          ),
+          if (udpSupported)
+            pb.RuntimeTargetVerificationLayer(
+                name: 'quic_handshake', outcome: 'verified'),
+          if (content)
+            pb.RuntimeTargetVerificationLayer(
+                name: 'http3', outcome: 'verified'),
+        ],
+      ));
+    return reply;
+  }
+}
+
+Future<void> enterHTTP3Contract(WidgetTester tester) async {
+  final options = find.byKey(const Key('verification-settings'));
+  await tester.ensureVisible(options);
+  await tester.tap(find.text('检查选项'));
+  await tester.pumpAndSettle();
+  final verifyContent = find.text('同时验证已知 HTTP/3 内容');
+  await tester.ensureVisible(verifyContent);
+  await tester.tap(verifyContent);
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byKey(const Key('verification-http-path')),
+    '/verify',
+  );
+  await tester.enterText(
+    find.byKey(const Key('verification-http-sha')),
+    QUICPageHost.contentHash,
+  );
+  await tester.pumpAndSettle();
 }
 
 Widget controls(BuildContext context,
@@ -248,6 +354,45 @@ Future<void> fill(WidgetTester tester) async {
 }
 
 void main() {
+  test('binary mock transports explicit QUIC and rejects ordinary UDP',
+      () async {
+    final host = QUICPageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    final context = await host.client.context(host.profile.id);
+    expect(context.ready, isTrue);
+    const target = TargetIdentityView(
+      kind: 'domain',
+      value: 'h3.example',
+      port: 443,
+      protocol: 'udp',
+      family: 'any',
+    );
+    TargetVerificationCommandView prepare(TargetVerificationMode? mode) =>
+        host.client.prepare(
+          context: context,
+          verificationId: 'verify:quic',
+          target: target,
+          candidateTags: const ['DIRECT'],
+          verificationMode: mode,
+        );
+    expect(() => prepare(null), throwsFormatException);
+    final command = prepare(TargetVerificationMode.quicHandshake);
+    final receipt = await host.client.begin(command,
+        persistBeforeBegin: (saved) => host.operations
+            .persistVerificationBeforeBegin(saved,
+                profileDisplayName: host.profile.sourceName));
+    expect(receipt.disposition, 'running');
+    expect(receipt.verificationMode, TargetVerificationMode.quicHandshake);
+    final restored = TargetVerificationCommandView.restore(
+        host.store.value.intent!.verificationCommand.encoded);
+    expect(restored.facts, command.facts);
+    final queried = await host.client.query(restored);
+    expect(queried.results.single.quicHandshakeSucceeded, isTrue);
+    expect(queried.results.single.http3Verified, isFalse);
+    expect(host.calls.last.query, command.facts.ticket);
+  });
+
   testWidgets('unavailable scoped choices show the reason beside reload',
       (tester) async {
     final host = PageHost();
@@ -524,7 +669,162 @@ void main() {
         expect(host.store.creates, 0);
         expect(tester.takeException(), isNull);
       });
+      testWidgets('QUIC and HTTP/3 checks fit at $size $scale', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final host = QUICPageHost();
+        addTearDown(host.dispose);
+        await host.operations.refresh();
+        await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            isCurrentOwner: () => host.current,
+            initialAddress: 'h3.example:443',
+            connectionControlsBuilder: (context,
+                    {required compact, required localOperationInProgress}) =>
+                ConnectionControlBar(
+              compact: compact,
+              profile: host.profile,
+              tunnelStatus: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                ingressActive: true,
+                controlEndpointActive: true,
+              ),
+              busy: localOperationInProgress,
+              stopInProgress: false,
+              failureResolutionInProgress: false,
+              onStartTunnel: () {},
+              onRunSecondaryTunnelAction: () {},
+            ),
+          ),
+          scale: scale,
+          language: AppLanguage.zh,
+        ));
+        await tester.pumpAndSettle();
+        final tcp = find.byKey(const Key('verification-protocol-tcp'));
+        final quic = find.byKey(const Key('verification-protocol-quic'));
+        expect(tester.widget<ChoiceChip>(tcp).selected, isTrue);
+        await tester.ensureVisible(quic);
+        await tester.tap(quic);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(quic).selected, isTrue);
+        await enterHTTP3Contract(tester);
+        expect(host.calls, isEmpty);
+        final start = find.byKey(const Key('verification-start'));
+        final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+        expect(start.hitTestable(), findsOneWidget);
+        expect(stop.hitTestable(), findsOneWidget);
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        final begin = host.original!;
+        expect(host.begins, 1);
+        expect(begin.target.protocol, 'udp');
+        expect(begin.verificationMode, 'http3');
+        expect(begin.useRulePaths, isTrue);
+        expect(begin.httpContract.path, '/verify');
+        expect(begin.httpContract.bodySha256, QUICPageHost.contentHash);
+        final result = find.byType(VerificationPathResultCard);
+        for (final label in [
+          'QUIC 握手通过',
+          'HTTP/3 内容已核验',
+          'ALPN h3',
+          'QUIC 握手耗时 23 ms',
+        ]) {
+          final fact = find.descendant(of: result, matching: find.text(label));
+          expect(fact, findsOneWidget);
+          await tester.ensureVisible(fact);
+          expect(fact.hitTestable(), findsOneWidget);
+        }
+        final evidence = find.byKey(const Key('verification-evidence-DIRECT'));
+        await tester.ensureVisible(evidence);
+        await tester.tap(find.text('检查详情'));
+        await tester.pumpAndSettle();
+        expect(find.text('UDP 通道 · 已返回数据报连接'), findsOneWidget);
+        expect(find.text('QUIC 握手 · 本项通过'), findsOneWidget);
+        expect(find.text('HTTP/3 内容 · 本项通过'), findsOneWidget);
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
     }
+  }
+  for (final (port, observedQuic) in [(53, null), (443, false)]) {
+    testWidgets('non-QUIC UDP record cannot be checked on port $port',
+        (tester) async {
+      final host = QUICPageHost();
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        isCurrentOwner: () => host.current,
+        initialTarget: TargetIdentityView(
+            kind: 'domain',
+            value: 'udp.example',
+            port: port,
+            protocol: 'udp',
+            family: 'any'),
+        observedQuic: observedQuic,
+        connectionControlsBuilder: controls,
+      )));
+      await tester.pumpAndSettle();
+      final start = find.byKey(const Key('verification-start'));
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(
+          find.text(
+              'This UDP record has no QUIC indication for an active check.'),
+          findsOneWidget);
+      expect(host.calls, isEmpty);
+    });
+  }
+  for (final supported in [true, false]) {
+    testWidgets('recorded QUIC stays UDP with adapter support $supported',
+        (tester) async {
+      final host = QUICPageHost()..udpSupported = supported;
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            isCurrentOwner: () => host.current,
+            initialTarget: const TargetIdentityView(
+                kind: 'domain',
+                value: 'h3.example',
+                port: 8443,
+                protocol: 'udp',
+                family: 'ipv4'),
+            observedQuic: true,
+            connectionControlsBuilder: controls,
+          ),
+          language: AppLanguage.zh));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('verification-protocol-tcp')), findsNothing);
+      await tester.tap(find.byKey(const Key('verification-start')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(host.original!.verificationMode, 'quic_handshake');
+      expect(host.original!.target.protocol, 'udp');
+      expect(host.original!.target.port, 8443);
+      expect(host.original!.target.family, 'ipv4');
+      expect(host.original!.hasHttpContract(), isFalse);
+      final result = find.byType(VerificationPathResultCard);
+      expect(
+          find.descendant(
+              of: result,
+              matching: find.text(supported ? 'QUIC 握手通过' : '该出口不支持 UDP')),
+          findsOneWidget);
+      expect(find.text('ALPN h3'), supported ? findsOneWidget : findsNothing);
+      expect(find.text('HTTP/3 内容已核验'), findsNothing);
+    });
   }
   for (final incoming in [null, targetFixtureIdentity]) {
     testWidgets(
@@ -1290,7 +1590,8 @@ void main() {
     expect(host.begins, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('invalid URL and UDP records do not invoke context or Begin',
+  testWidgets(
+      'invalid URL and non-QUIC UDP records do not invoke context or Begin',
       (tester) async {
     final host = PageHost();
     addTearDown(host.dispose);
@@ -1308,7 +1609,7 @@ void main() {
         target: const TargetIdentityView(
             kind: 'domain',
             value: 'example.com',
-            port: 443,
+            port: 53,
             protocol: 'udp',
             family: 'any'))));
     await tester.pumpAndSettle();

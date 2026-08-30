@@ -19,7 +19,8 @@ func TestInspectQUICInitialWireVersions(t *testing.T) {
 			packet := decodeQUICClientInitial(t, test.wire)
 			initial := bytes.Clone(packet)
 			info, ok := InspectQUICInitial(packet)
-			if !ok || info.State != test.state || info.SNI != "example.com" || info.CoalescedZeroRTT || !bytes.Equal(packet, initial) {
+			if !ok || info.State != test.state || info.SNI != "example.com" || !info.InitialOnly || !info.StartsClientHello ||
+				info.CoalescedZeroRTT || !bytes.Equal(packet, initial) {
 				t.Fatalf("single Initial: %+v, ok=%v, mutated=%v", info, ok, !bytes.Equal(packet, initial))
 			}
 			got, _, err := testQuicSniffer([]string{hex.EncodeToString(packet)}, true)
@@ -45,13 +46,25 @@ func TestInspectQUICInitialWireVersions(t *testing.T) {
 					datagram := append(bytes.Clone(packet), option.body...)
 					before := bytes.Clone(datagram)
 					info, ok := InspectQUICInitial(datagram)
-					if !ok || info.State != test.state || info.SNI != "example.com" || info.CoalescedZeroRTT != option.early || !bytes.Equal(datagram, before) {
+					if !ok || info.State != test.state || info.SNI != "example.com" || info.InitialOnly || info.CoalescedZeroRTT != option.early || !bytes.Equal(datagram, before) {
 						t.Fatalf("coalesced Initial: %+v, ok=%v, mutated=%v", info, ok, !bytes.Equal(datagram, before))
 					}
 				})
 			}
 			if info, ok := InspectQUICInitial(early); ok || info != (QUICInitialInfo{}) {
 				t.Fatalf("0-RTT without Initial: %+v, ok=%v", info, ok)
+			}
+			handshake := bytes.Clone(early)
+			handshake[0] += 0x10
+			corrupt := bytes.Clone(packet)
+			corrupt[len(corrupt)-1] ^= 1
+			for _, tail := range [][]byte{handshake, {0x40, 0, 1}, []byte("unclassified UDP bytes"), corrupt} {
+				if info, ok := InspectQUICInitial(append(bytes.Clone(packet), tail...)); !ok || info.InitialOnly {
+					t.Fatalf("replay eligibility includes an invalid or non-Initial packet: %+v ok=%v", info, ok)
+				}
+			}
+			if info, ok := InspectQUICInitial(append(bytes.Clone(packet), packet...)); !ok || !info.InitialOnly {
+				t.Fatalf("authenticated coalesced Initials: %+v ok=%v", info, ok)
 			}
 		})
 	}

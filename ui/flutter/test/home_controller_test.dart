@@ -34,6 +34,63 @@ import 'support/target_evidence_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test('live provider selectors follow OP166 and drop the pre-stop snapshot',
+      () async {
+    MockBridge.reset();
+    final client = RecordingSelectorClient(liveSelectorMembers: const {
+      'Gateway': ['Provider One', 'Provider Two'],
+    });
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved = await bridge.saveProfile(providerSelectorProfileYaml,
+        sourceName: 'provider.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    expect(controller.state.profile!.proxyGroups.single.proxies, isEmpty);
+    expect((await controller.readLiveSelectorGroups())?.tunnelRunning, isFalse);
+
+    await controller.startTunnel(confirmRecovery: () async => true);
+    final ready = (await controller.readLiveSelectorGroups())!;
+    final group = ready.groups['Gateway']!;
+    expect(group.usesProvider, isTrue);
+    expect(group.now, 'Provider One');
+    expect(group.effectiveMembers, ['Provider One', 'Provider Two']);
+    client.operations.clear();
+
+    await controller.setSelectorGroupSelection(
+        const SelectorGroupSelectionAction.select(
+            groupName: 'Gateway', memberName: 'Provider Two'));
+    final selected = (await controller.readLiveSelectorGroups())!;
+    expect(selected.ownerEpoch, ready.ownerEpoch);
+    expect(selected.proxyRevision, greaterThan(ready.proxyRevision));
+    expect(selected.groups['Gateway']!.now, 'Provider Two');
+
+    await controller.setSelectorGroupSelection(
+        const SelectorGroupSelectionAction.resetGroup(groupName: 'Gateway'));
+    final reset = (await controller.readLiveSelectorGroups())!;
+    expect(reset.groups['Gateway']!.now, 'Provider One');
+    expect(reset.proxyRevision, greaterThan(selected.proxyRevision));
+    expect(client.calls.map((call) => call.profileId),
+        [saved.profileId, saved.profileId]);
+    expect(client.operations,
+        ['OP166', 'OP110', 'OP167', 'OP166', 'OP110', 'OP167']);
+
+    final captured = Completer<void>();
+    final release = Completer<void>();
+    client.afterLiveRead = (snapshot) async {
+      captured.complete();
+      await release.future;
+      return snapshot;
+    };
+    final old = controller.readLiveSelectorGroups();
+    await captured.future;
+    client.afterLiveRead = null;
+    await controller.stopTunnel();
+    release.complete();
+    expect(await old, isNull);
+    expect((await controller.readLiveSelectorGroups())?.groups, isEmpty);
+  });
+
   test('selector actions use current CAS revisions and read back each commit',
       () async {
     MockBridge.reset();

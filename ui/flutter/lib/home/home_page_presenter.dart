@@ -11,6 +11,7 @@ import '../activity/runtime_dns_diagnostics_page.dart';
 import '../activity/target_operation_pending_card.dart';
 import '../activity/enhancement_target_cache_page.dart';
 import '../bridge/target_evidence_models.dart';
+import '../bridge/target_verification_models.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
@@ -38,6 +39,7 @@ import 'ordinary_traffic_entry.dart';
 import 'home_traffic_overview.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
+import 'home_selector_group_sheet.dart';
 import '../rules/ordinary_traffic_scope.dart';
 
 /// Maps one immutable controller snapshot to exactly one visible product route.
@@ -152,7 +154,7 @@ class HomePagePresenter {
     void openObservedTargetCheck(TargetIdentityView target) {
       if (!context.mounted ||
           !currentLiveScope() ||
-          target.protocol != 'tcp' ||
+          !canVerifyObservedTarget(target) ||
           profile == null ||
           verificationClient == null ||
           targetOperations == null) {
@@ -557,13 +559,25 @@ class HomePagePresenter {
           controller.enhancementGrants != null &&
           targetOperations != null;
       final probeInProgress = state.pathProbeInProgress;
+      final stoppedSelectors = state.tunnelStatus.lifecycle.state ==
+                  TunnelLifecycleStateView.stopped &&
+              !state.tunnelStatusUnconfirmed
+          ? profile?.proxyGroups.where((group) =>
+              group.type.toLowerCase() == 'select' && group.proxies.isEmpty)
+          : null;
       return SimpleHomePage(
         connectionInHeader: true,
         networkWorkspaceActive: mapOwner != null && liveVersion != null,
         trafficOverview: mapOwner == null || liveVersion == null
-            ? profile == null || profile.nodes.isEmpty
-                ? null
-                : ConfiguredNodeField(nodes: profile.nodes)
+            ? stoppedSelectors?.isNotEmpty == true
+                ? Column(children: [
+                    if (profile!.nodes.isNotEmpty)
+                      ConfiguredNodeField(nodes: profile.nodes),
+                    HomeStoppedSelectorGroups(groups: stoppedSelectors!),
+                  ])
+                : profile == null || profile.nodes.isEmpty
+                    ? null
+                    : ConfiguredNodeField(nodes: profile.nodes)
             : ValueListenableBuilder<Map<String, RuntimeNodeTrafficView>?>(
                 valueListenable: controller.sessionNodeTraffic,
                 builder: (context, traffic, _) => HomeTrafficOverview(
@@ -575,6 +589,7 @@ class HomePagePresenter {
                   runtimeConfig: workspace.runtimeConfig,
                   sessionNodeTraffic: liveOwner == null ? null : traffic,
                   pathProbeResult: workspace.pathProbeResult,
+                  readLiveSelectorGroups: controller.readLiveSelectorGroups,
                   onSelectGroupMember: liveOwner == null || profile == null
                       ? null
                       : (action, {required closeExistingConnections}) async {

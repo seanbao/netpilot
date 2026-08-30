@@ -24,8 +24,9 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	}
 
 	var (
-		proxy outbound.ProxyAdapter
-		err   error
+		proxy         outbound.ProxyAdapter
+		err           error
+		dialerNetwork string
 	)
 	switch proxyType {
 	case "ss":
@@ -70,6 +71,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			break
 		}
 		proxy, err = outbound.NewVless(*vlessOption)
+		dialerNetwork = routeNativeVlessDialerNetwork(vlessOption)
 	case "snell":
 		snellOption := &outbound.SnellOption{BasicOption: basicOption}
 		err = decoder.Decode(mapping, snellOption)
@@ -98,6 +100,10 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			break
 		}
 		proxy, err = outbound.NewHysteria2(*hyOption)
+		dialerNetwork = C.UDP.String()
+		if hyOption.RealmOpts.Enable {
+			dialerNetwork = C.ALLNet.String() // The realm HTTP client uses the same dialer.
+		}
 	case "wireguard":
 		wgOption := &outbound.WireGuardOption{BasicOption: basicOption}
 		err = decoder.Decode(mapping, wgOption)
@@ -218,6 +224,9 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		inspection.Complete = false
 	} else if inspection.Direction == "proxy" {
 		inspection.DialerProxy = acceptedBasic.DialerProxy
+		if inspection.DialerProxy != "" {
+			inspection.DialerNetwork = dialerNetwork
+		}
 	}
 	if configurationSHA256 == "" || routeNativeOpaqueAPIConfiguration(proxy, acceptedBasic) ||
 		routeNativeDynamicCertificate(mapping, inspection.Kind) {
@@ -248,6 +257,24 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	wrapped.freezeRouteNativeNodeInspection(inspection)
 	wrapped.routeNodeValidator = inspectionValidator
 	return wrapped, nil
+}
+
+func routeNativeVlessDialerNetwork(option *outbound.VlessOption) string {
+	if option.Network != "xhttp" {
+		return C.TCP.String()
+	}
+	// XHTTP uses QUIC only for exactly alpn: [h3]. The download side may
+	// override the upload ALPN while retaining the same named dialer.
+	isHTTP3 := func(alpn []string) bool { return len(alpn) == 1 && alpn[0] == "h3" }
+	uploadQUIC := isHTTP3(option.ALPN)
+	if download := option.XHTTPOpts.DownloadSettings; download != nil && download.ALPN != nil &&
+		isHTTP3(*download.ALPN) != uploadQUIC {
+		return C.ALLNet.String()
+	}
+	if uploadQUIC {
+		return C.UDP.String()
+	}
+	return C.TCP.String()
 }
 
 type proxyOption struct {

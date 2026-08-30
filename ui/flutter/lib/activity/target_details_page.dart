@@ -655,6 +655,9 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     final client = widget.verificationClient;
     final operations = widget.targetOperations;
     if (client == null || operations == null) return;
+    final observedQuic = recordedQUIC(_scopedEntries
+        .where((entry) => entry.target == enhancementCacheTarget(widget.target))
+        .expand((entry) => entry.datagramAttempts));
     final observations = _items.where((item) {
       final raw = item.detail?.rawEvent;
       return item.target.target.kind == 'domain' &&
@@ -693,6 +696,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                   authority: widget.authority,
                   isCurrentOwner: widget.isCurrentOwner,
                   initialTarget: widget.target,
+                  observedQuic: observedQuic,
                   initialFixedDestinationIP: !canRepair && canPrefillComparison
                       ? observed?.destinationIp ?? ''
                       : '',

@@ -9,6 +9,7 @@ import 'package:netpilot/bridge/control_v1_activity_request_adapter.dart'
     show controlV1ActivityRequestMaxTtlMs;
 import 'package:netpilot/bridge/control_v1_adapters.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_host_binding.dart';
 import 'package:netpilot/bridge/control_v1_path_probe_adapter.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as control;
@@ -4682,9 +4683,7 @@ class _FakeControlV1Host {
                 .map(
                   (operation) => common.OperationCapability(
                     operation: operation,
-                    owner: operation.value >= 100 && operation.value < 200
-                        ? common.OperationOwner.OPERATION_OWNER_CORE
-                        : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST,
+                    owner: controlV1OperationOwner(operation),
                     enabled: true,
                     cancellable: false,
                     mutationRefRequired:

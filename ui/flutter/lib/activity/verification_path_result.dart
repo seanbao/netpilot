@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import '../bridge/target_verification_models.dart';
 import '../app/netpilot_theme.dart';
 import '../design/experience_components.dart';
 import 'target_evidence_presentation.dart';
@@ -16,14 +17,28 @@ enum VerificationPathConclusion {
   identityFailed,
   identityUnknown,
   connectionFailed,
+  udpUnsupported,
+  quicVerified,
+  quicFailed,
+  quicUnknown,
+  http3Verified,
+  http3Failed,
+  http3Unknown,
   unconfirmed;
 
-  bool get verified => this == contentVerified || this == identityVerified;
+  bool get verified =>
+      this == contentVerified ||
+      this == identityVerified ||
+      this == quicVerified ||
+      this == http3Verified;
   bool get failed =>
       this == contentInterrupted ||
       this == contentFailed ||
       this == identityFailed ||
-      this == connectionFailed;
+      this == connectionFailed ||
+      this == udpUnsupported ||
+      this == quicFailed ||
+      this == http3Failed;
   IconData get icon => verified
       ? Icons.check_circle_outline
       : failed
@@ -48,6 +63,13 @@ enum VerificationPathConclusion {
       identityUnknown =>
         text('没有可用的证书检查结果', 'No usable certificate check result'),
       connectionFailed => text('线路连接失败', 'Path connection failed'),
+      udpUnsupported => text('该出口不支持 UDP', 'This path does not support UDP'),
+      quicVerified => text('QUIC 握手通过', 'QUIC handshake verified'),
+      quicFailed => text('QUIC 握手失败', 'QUIC handshake failed'),
+      quicUnknown => text('QUIC 握手待确认', 'QUIC handshake unconfirmed'),
+      http3Verified => text('HTTP/3 内容已核验', 'HTTP/3 content verified'),
+      http3Failed => text('HTTP/3 内容核验失败', 'HTTP/3 content check failed'),
+      http3Unknown => text('HTTP/3 内容待确认', 'HTTP/3 content unconfirmed'),
       unconfirmed => text('这次检查未能判断能否访问', 'This check could not verify access'),
     };
   }
@@ -55,6 +77,22 @@ enum VerificationPathConclusion {
   static VerificationPathConclusion from(
       pb.RuntimeTargetVerificationResult row) {
     if (!row.contextValid) return scopeChanged;
+    if (row.target.protocol == 'udp') {
+      if (row.layers.any((layer) => layer.failure == 'udp_unsupported')) {
+        return udpUnsupported;
+      }
+      final content =
+          row.layers.where((layer) => layer.name == 'http3').singleOrNull;
+      if (content != null) {
+        if (row.http3Verified) return http3Verified;
+        return content.outcome == 'failed' ? http3Failed : http3Unknown;
+      }
+      if (row.quicHandshakeSucceeded) return quicVerified;
+      if (row.layers.any((layer) => layer.outcome == 'failed')) {
+        return quicFailed;
+      }
+      return quicUnknown;
+    }
     final http = row.layers.where((layer) => layer.name == 'http');
     if (http.isNotEmpty) {
       if (http.length != 1) return contentUnknown;
@@ -366,6 +404,7 @@ class VerificationPathResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     String text(String zh, String en) => targetText(context, zh, en);
     final conclusion = VerificationPathConclusion.from(result);
+    final quic = result.target.protocol == 'udp';
     final title = conclusion.label(context);
     final colors = Theme.of(context).colorScheme;
     final color = conclusion.verified
@@ -375,13 +414,13 @@ class VerificationPathResultCard extends StatelessWidget {
             : colors.onSurfaceVariant;
     const telemetry = TextStyle(fontFamily: 'monospace');
     final metrics = [
-      if (result.elapsedMs > 0)
+      if (!quic && result.elapsedMs > 0)
         TextSpan(children: [
           TextSpan(text: text('本次检查耗时 ', 'This check took ')),
           TextSpan(text: '${result.elapsedMs} ms', style: telemetry),
         ]),
       if (result.readBytes > 0 || result.writtenBytes > 0) ...[
-        if (result.elapsedMs > 0) const TextSpan(text: ' · '),
+        if (!quic && result.elapsedMs > 0) const TextSpan(text: ' · '),
         TextSpan(text: text('本次检查流量 ', 'Traffic from this check ')),
         TextSpan(
             text: '↓ ${result.readBytes} B · ↑ ${result.writtenBytes} B',
@@ -419,7 +458,7 @@ class VerificationPathResultCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (result.elapsedMs > 0)
+            if (!quic && result.elapsedMs > 0)
               ExcludeSemantics(
                 child: ExperienceStatusPill(
                   label: '${result.elapsedMs} ms',
@@ -428,7 +467,39 @@ class VerificationPathResultCard extends StatelessWidget {
                 ),
               ),
           ]),
-          if (result.elapsedMs > 0 || conclusion.failed) ...[
+          if (result.quicHandshakeSucceeded) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (conclusion != VerificationPathConclusion.quicVerified)
+                  ExperienceStatusPill(
+                    label:
+                        VerificationPathConclusion.quicVerified.label(context),
+                    tone: ExperienceTone.positive,
+                  ),
+                ExperienceStatusPill(
+                  label: 'ALPN ${result.negotiatedAlpn}',
+                  tone: ExperienceTone.action,
+                  monospace: true,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+                text('QUIC 握手耗时 ${result.quicHandshakeMs} ms',
+                    'QUIC handshake took ${result.quicHandshakeMs} ms'),
+                style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: 4),
+            ExcludeSemantics(
+              child: _ProbeLatencyBar(
+                elapsedMs: result.quicHandshakeMs,
+                failed: false,
+                color: ExperienceColors.positive,
+              ),
+            ),
+          ] else if (!quic && (result.elapsedMs > 0 || conclusion.failed)) ...[
             const SizedBox(height: 8),
             ExcludeSemantics(
               child: _ProbeLatencyBar(
@@ -490,11 +561,15 @@ class VerificationPathResultCard extends StatelessWidget {
               if (showRoute && recordedPath != null)
                 SelectableText(recordedPath),
               if (result.certificateSha256.isNotEmpty)
-                SelectableText('TLS SHA-256: ${result.certificateSha256}',
+                SelectableText(
+                    '${quic ? text('证书 SHA-256', 'Certificate SHA-256') : 'TLS SHA-256'}: ${result.certificateSha256}',
                     style: telemetry),
               if (result.httpContractId.isNotEmpty)
-                SelectableText(
-                    'HTTP ${result.httpStatus} · ${result.bodyBytes} B\n${text('内容完整', 'Body complete')}: ${result.bodyComplete}\nSHA-256: ${result.bodySha256}'),
+                SelectableText(quic
+                    ? 'HTTP/3 ${result.httpStatus} · ${result.bodyBytes} B\n'
+                        '${result.bodyComplete ? text('已读取完整内容', 'Body fully read') : text('内容未完整读取', 'Body incomplete')}\n'
+                        'SHA-256: ${result.bodySha256}'
+                    : 'HTTP ${result.httpStatus} · ${result.bodyBytes} B\n${text('内容完整', 'Body complete')}: ${result.bodyComplete}\nSHA-256: ${result.bodySha256}'),
             ],
           ),
         ],

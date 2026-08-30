@@ -106,10 +106,7 @@ final class HomeNetworkScene {
       }
       for (final group in profile.proxyGroups) {
         addNode(group.name, HomeNetworkNodeKind.group, group.type,
-            selectorGroup:
-                group.type.toLowerCase() == 'select' && group.proxies.isNotEmpty
-                    ? group
-                    : null);
+            selectorGroup: group.type.toLowerCase() == 'select' ? group : null);
       }
     }
 

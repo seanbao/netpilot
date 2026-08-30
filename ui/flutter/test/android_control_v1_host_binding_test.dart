@@ -25,9 +25,9 @@ void main() {
       );
 
       expect(binding.requiredOperations, hasLength(40));
-      expect(binding.optionalOperations, hasLength(43));
-      expect(binding.requestedOperations, hasLength(83));
-      expect(binding.requestedOperations.toSet(), hasLength(83));
+      expect(binding.optionalOperations, hasLength(44));
+      expect(binding.requestedOperations, hasLength(84));
+      expect(binding.requestedOperations.toSet(), hasLength(84));
       expect(
         binding.requiredOperations
             .toSet()
@@ -199,6 +199,7 @@ const _androidOptional = <common.Operation>[
   common.Operation.OPERATION_RESTORE_RUNTIME_ENHANCEMENT_TARGET_CACHE,
   common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
   common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
+  common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS,
   common.Operation.OPERATION_READ_ENHANCEMENT_GRANT_CHOICES,
   common.Operation.OPERATION_PREVIEW_ENHANCEMENT_GRANT,
   common.Operation.OPERATION_CONFIRM_ENHANCEMENT_GRANT,

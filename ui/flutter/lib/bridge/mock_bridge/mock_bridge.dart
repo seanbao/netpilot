@@ -1162,6 +1162,12 @@ class MockBridge {
     };
   }
 
+  static Iterable<ProxyGroupView> savedSelectorGroups(String profileId) =>
+      jsonMapList(
+              (_savedProfiles[profileId]?['profile'] as Map?)?['proxy_groups'])
+          .map(ProxyGroupView.fromJson)
+          .where((group) => group.type.toLowerCase() == 'select');
+
   static Map<String, dynamic> prepareTunnelArtifact(
     String profileId, {
     required bool smartRouting,

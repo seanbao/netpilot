@@ -27,11 +27,18 @@ type scopedEnhancementUDPRetention struct {
 func pruneScopedUDPRetentionLocked(now int64) {
 	for association, item := range scopedTCPOutcomeQueue.udpPending {
 		closed := association.ClosedAtUnixMS()
-		matched := association.MatchedOutcome()
-		if closed > 0 && now-closed >= 500 || matched != nil && now-matched.Facts().ObservedAtUnixMS >= 500 || matched == nil && now >= item.until {
+		receipt := scopedUDPAssociationReceipt(association)
+		if receipt != nil && now-receipt.Facts().ObservedAtUnixMS >= 500 || receipt == nil && (now >= item.until || closed > 0 && now-closed >= 500) {
 			delete(scopedTCPOutcomeQueue.udpPending, association)
 		}
 	}
+}
+
+func scopedUDPAssociationReceipt(a *tunnel.RouteScopedUDPAssociation) *tunnel.RouteScopedUDPOutcome {
+	if matched := a.MatchedOutcome(); matched != nil {
+		return matched
+	}
+	return a.QUICInitialTimeoutOutcome()
 }
 
 func (*ScopedEnhancementUDPOutcome) MarshalJSON() ([]byte, error) {
@@ -66,11 +73,19 @@ func (o *ScopedEnhancementUDPOutcome) TargetDatagramExchange() (appservice.Runti
 	return scopedUDPExchange(o.native.Facts()), true
 }
 
+func (o *ScopedEnhancementUDPOutcome) TargetQUICInitialTimeout() (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
+	if o == nil || !o.Current() || !o.native.VerifiedQUICInitialTimeout() {
+		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
+	}
+	return scopedUDPExchange(o.native.Facts()), true
+}
+
 func scopedUDPExchange(f tunnel.RouteScopedUDPOutcomeFacts) appservice.RuntimeEnhancementTargetDatagramExchange {
 	return appservice.RuntimeEnhancementTargetDatagramExchange{AttemptID: f.AttemptID, CandidateIdentity: f.CandidateIdentity,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, SentBytes: f.UploadBytes,
 		ReceivedBytes: f.DownloadBytes, PeerIP: f.PeerIP, PeerPort: f.PeerPort,
-		FirstReplyElapsedMS: f.FirstReplyElapsedMS, QUICInitialState: f.QUICInitialState}
+		FirstReplyElapsedMS: f.FirstReplyElapsedMS, QUICInitialState: f.QUICInitialState,
+		QUICInitialFallbackUsed: f.QUICInitialFallbackUsed, QUICInitialAttemptCount: f.QUICInitialAttemptCount}
 }
 
 func (o *ScopedEnhancementUDPOutcome) TargetDatagramSetupFailed() bool {
@@ -88,9 +103,9 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 	// Association allocation and silence/close carry no target-learning fact.
 	// Retain their private slot, not an unlearnable Core transaction competing
 	// with this association's unique actual matched reply.
-	if f.Kind != "datagram_bidirectional" && f.Kind != "adapter_error" {
+	if f.Kind != "datagram_bidirectional" && f.Kind != "adapter_error" && f.Kind != routing.TargetFailureQUICInitialTimeout {
 		if scopedTCPOutcomeQueue.mu.TryLock() {
-			if f.Kind == "association_closed" && native.Association().MatchedOutcome() == nil {
+			if f.Kind == "association_closed" && scopedUDPAssociationReceipt(native.Association()) == nil {
 				delete(scopedTCPOutcomeQueue.udpPending, native.Association())
 			}
 			scopedTCPOutcomeQueue.mu.Unlock()
@@ -148,7 +163,7 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 		scopedTCPOutcomeQueue.mu.Unlock()
 		return
 	}
-	if reserved && f.Kind == "datagram_bidirectional" {
+	if reserved {
 		delete(scopedTCPOutcomeQueue.udpPending, native.Association())
 	}
 	scopedTCPOutcomeQueue.udpRows = append(scopedTCPOutcomeQueue.udpRows, o)
@@ -169,7 +184,7 @@ func (o *ScopedEnhancementUDPOutcome) SettleTargetDatagramExchange(exact appserv
 		return
 	}
 	f := o.native.Facts()
-	if f.Kind == "datagram_bidirectional" && scopedUDPExchange(f) == exact {
+	if (f.Kind == "datagram_bidirectional" || f.Kind == routing.TargetFailureQUICInitialTimeout) && scopedUDPExchange(f) == exact {
 		o.settled.Store(true)
 	}
 }
@@ -184,7 +199,8 @@ func (o *ScopedEnhancementUDPOutcome) TargetObservationPending() bool {
 	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) DatagramObservationPending() bool {
-	return o != nil && o.native != nil && !o.settled.Load() && o.facts.Kind == "datagram_bidirectional" && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
+	return o != nil && o.native != nil && !o.settled.Load() &&
+		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) TerminalObservationRetryUntilUnixMS() int64 {
 	if o == nil || o.facts.Kind != "datagram_bidirectional" {
@@ -197,14 +213,14 @@ func DrainScopedEnhancementUDPOutcomes(limit int) []appservice.RuntimeEnhancemen
 	return drainScopedEnhancementUDPObservations(limit, false)
 }
 
-// DrainScopedEnhancementUDPObservations delivers setup failures and matched
+// DrainScopedEnhancementUDPObservations delivers failures and matched
 // exchanges to the existing control worker under the shared outcome budget.
 // Exchange readers can still drain only the original reply receipts.
 func DrainScopedEnhancementUDPObservations(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
 	return drainScopedEnhancementUDPObservations(limit, true)
 }
 
-func drainScopedEnhancementUDPObservations(limit int, includeSetupFailures bool) []appservice.RuntimeEnhancementTargetOutcomeWitness {
+func drainScopedEnhancementUDPObservations(limit int, includeFailures bool) []appservice.RuntimeEnhancementTargetOutcomeWitness {
 	if limit <= 0 {
 		return nil
 	}
@@ -221,8 +237,8 @@ func drainScopedEnhancementUDPObservations(limit int, includeSetupFailures bool)
 	}
 	scopedTCPOutcomeQueue.mu.Unlock()
 	for _, item := range retained {
-		if matched := item.association.MatchedOutcome(); matched != nil && time.Now().UnixMilli()-matched.Facts().ObservedAtUnixMS < 500 {
-			item.session.observeRouteScopedUDPOutcome(matched, false)
+		if receipt := scopedUDPAssociationReceipt(item.association); receipt != nil && time.Now().UnixMilli()-receipt.Facts().ObservedAtUnixMS < 500 {
+			item.session.observeRouteScopedUDPOutcome(receipt, false)
 		}
 	}
 	if !scopedTCPOutcomeQueue.mu.TryLock() {
@@ -232,11 +248,11 @@ func drainScopedEnhancementUDPObservations(limit int, includeSetupFailures bool)
 	rows := make([]*ScopedEnhancementUDPOutcome, 0, min(limit, len(scopedTCPOutcomeQueue.udpRows)))
 	kept := scopedTCPOutcomeQueue.udpRows[:0]
 	for _, row := range scopedTCPOutcomeQueue.udpRows {
-		setupFailure := row.facts.Kind == "adapter_error"
-		if setupFailure && now >= row.facts.ObservedAtUnixMS+500 {
+		failure := row.facts.Kind != "datagram_bidirectional"
+		if failure && now >= row.facts.ObservedAtUnixMS+500 {
 			continue
 		}
-		if len(rows) < limit && (includeSetupFailures || !setupFailure) {
+		if len(rows) < limit && (includeFailures || !failure) {
 			rows = append(rows, row)
 		} else {
 			kept = append(kept, row)
@@ -280,7 +296,7 @@ func ScopedEnhancementUDPObservationPending() bool {
 		return true
 	}
 	for association := range scopedTCPOutcomeQueue.udpPending {
-		if matched := association.MatchedOutcome(); matched != nil && now-matched.Facts().ObservedAtUnixMS < 500 {
+		if receipt := scopedUDPAssociationReceipt(association); receipt != nil && now-receipt.Facts().ObservedAtUnixMS < 500 {
 			return true
 		}
 	}

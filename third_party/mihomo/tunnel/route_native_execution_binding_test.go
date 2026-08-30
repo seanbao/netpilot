@@ -2,6 +2,7 @@ package tunnel_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	AP "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/constant/features"
 	P "github.com/metacubex/mihomo/constant/provider"
 	. "github.com/metacubex/mihomo/tunnel"
 )
@@ -394,5 +396,83 @@ func TestNativeBindingActualUDPDialerTransportAndDisableUDP(t *testing.T) {
 	}
 	if _, err := c.BindExecutionBranch(context.Background(), nativeBindingRequest(nativeInspectionNamed(t, rows, "unknown-transport").ObjectID)); !errors.Is(err, ErrRouteNativeBranchUnsupported) {
 		t.Fatal("unproved configurable dialer transport assumed TCP", err)
+	}
+}
+
+func TestNativeBindingUDPChainedProxyTransports(t *testing.T) {
+	preserveNativeInspectionConfig(t)
+	direct := adapter.NewProxy(outbound.NewDirect())
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	const uuid = "c8bc94c1-b153-4c79-8ccd-d31250dc9910"
+	cases := []struct {
+		name, kind string
+		options    map[string]any
+		needsUDP   bool
+	}{
+		{"hysteria2", "hysteria2", map[string]any{"password": "fixture"}, true},
+		{"hysteria2-realm", "hysteria2", map[string]any{"password": "fixture", "realm-opts": map[string]any{
+			"enable": true, "server-url": "https://realm.example", "token": "fixture", "realm-id": "fixture",
+		}}, true},
+		{"tuic", "tuic", map[string]any{"uuid": uuid, "password": "fixture", "udp-over-stream": true}, true},
+		{"wireguard", "wireguard", map[string]any{"ip": "10.0.0.1", "private-key": key, "public-key": key, "udp": true}, true},
+		{"trojan", "trojan", map[string]any{"password": "fixture", "udp": true}, false},
+		{"vless-xudp", "vless", map[string]any{"uuid": uuid, "udp": true, "packet-encoding": "xudp"}, false},
+		{"vless-xhttp-h3", "vless", map[string]any{"uuid": uuid, "udp": true, "network": "xhttp", "tls": true,
+			"alpn": []string{"h3"}}, true},
+		{"vless-xhttp-mixed", "vless", map[string]any{"uuid": uuid, "udp": true, "network": "xhttp", "tls": true,
+			"xhttp-opts": map[string]any{"download-settings": map[string]any{"alpn": []string{"h3"}}}}, true},
+	}
+	proxies := map[string]C.Proxy{"DIRECT": direct}
+	parse := func(mapping map[string]any) C.Proxy {
+		t.Helper()
+		proxy, err := adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(Tunnel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = proxy.Close() })
+		proxies[proxy.Name()] = proxy
+		return proxy
+	}
+	tcpOnly := parse(map[string]any{"type": "socks5", "name": "tcp-only", "server": "127.0.0.1", "port": 12345})
+	for _, tc := range cases {
+		if tc.kind == "wireguard" && !features.WithGVisor {
+			continue
+		}
+		for _, dialer := range []string{"DIRECT", tcpOnly.Name()} {
+			mapping := map[string]any{"type": tc.kind, "name": tc.name + "-" + dialer,
+				"server": "127.0.0.1", "port": 12345, "dialer-proxy": dialer}
+			for key, value := range tc.options {
+				mapping[key] = value
+			}
+			parse(mapping)
+		}
+	}
+	UpdateProxies(proxies, nil)
+	capture, rows := nativeBindingCapture(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.kind == "wireguard" && !features.WithGVisor {
+				t.Skip("WireGuard's actual constructor requires with_gvisor")
+			}
+			for _, upstream := range []C.Proxy{direct, tcpOnly} {
+				row := nativeInspectionNamed(t, rows, tc.name+"-"+upstream.Name())
+				request := nativeBindingRequest(row.ObjectID)
+				request.Network = C.UDP
+				binding, err := capture.BindExecutionBranch(t.Context(), request)
+				if tc.needsUDP && upstream == tcpOnly {
+					if !errors.Is(err, ErrRouteNativeBranchUnsupported) {
+						t.Fatalf("%s admitted a TCP-only dialer for a UDP transport: %v", tc.name, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal("failed to bind the immutable transport", err)
+				}
+				resolved, err := binding.Resolve(t.Context())
+				if err != nil || len(resolved.DependencyProxies()) != 1 || resolved.DependencyProxies()[0] != upstream {
+					t.Fatal("actual dialer object identity missing", err)
+				}
+			}
+		})
 	}
 }

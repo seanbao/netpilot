@@ -144,7 +144,8 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 type udpTracker struct {
 	C.PacketConn `json:"-"`
 	*TrackerInfo
-	manager *Manager
+	manager     *Manager
+	association C.PacketConn
 
 	traffic trackerTraffic
 }
@@ -182,21 +183,38 @@ func (ut *udpTracker) WriteTo(b []byte, addr net.Addr) (int, error) {
 }
 
 func (ut *udpTracker) Close() error {
+	if ut.association != nil {
+		return ut.association.Close()
+	}
 	ut.manager.Leave(ut)
 	return ut.PacketConn.Close()
 }
 
 func (ut *udpTracker) Upstream() any {
+	if ut.association != nil {
+		return ut.association
+	}
 	return ut.PacketConn
 }
 
 func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool) *udpTracker {
+	return newUDPTracker(conn, manager, metadata, rule, uploadTotal, downloadTotal, pushToManager, nil)
+}
+
+// NewScopedUDPTracker tracks one actual egress. Its association owns socket
+// closure and calls Leave when this egress is retired.
+func NewScopedUDPTracker(conn, association C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule) *udpTracker {
+	return newUDPTracker(conn, manager, metadata, rule, 0, 0, true, association)
+}
+
+func newUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool, association C.PacketConn) *udpTracker {
 	epoch := manager.monitor.epoch.Load()
 	metadata.RemoteDst = conn.RemoteDestination()
 
 	ut := &udpTracker{
-		PacketConn: conn,
-		manager:    manager,
+		PacketConn:  conn,
+		manager:     manager,
+		association: association,
 		TrackerInfo: &TrackerInfo{
 			UUID:          utils.NewUUIDV4(),
 			Start:         time.Now(),

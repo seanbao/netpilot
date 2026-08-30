@@ -35,6 +35,8 @@ type scopedUDPRelayFixture struct {
 	wg               sync.WaitGroup
 	sendMu           sync.Mutex // Explicit fixture joins only; the relay never takes it.
 	received         atomic.Uint64
+	discard          atomic.Bool
+	discarded        chan [32]byte
 	completionArmed  atomic.Bool
 	completions      chan scopedUDPRelayCompletion
 	confirmedReceive uint64 // Protected by sendMu.
@@ -67,6 +69,7 @@ func newScopedUDPRelayFixture(t *testing.T) *scopedUDPRelayFixture {
 		t.Fatal(err)
 	}
 	f := &scopedUDPRelayFixture{tcp: l, connections: make(map[net.Conn]bool), allowed: make(map[string]*net.UDPAddr),
+		discarded:   make(chan [32]byte, 8),
 		completions: make(chan scopedUDPRelayCompletion, 64), completionPeers: make(map[scopedUDPRelaySendKey]scopedUDPRelayCompletion)}
 	f.wg.Add(1)
 	go func() {
@@ -147,6 +150,13 @@ func (f *scopedUDPRelayFixture) serve(c net.Conn) {
 				continue
 			}
 			receiveOrdinal := f.received.Add(1)
+			if f.discard.Load() {
+				select {
+				case f.discarded <- sha256.Sum256(payload):
+				default:
+				}
+				continue
+			}
 			mu.Lock()
 			upstream := upstreams[destination.String()]
 			if upstream == nil {
@@ -246,7 +256,12 @@ func newScopedUDPEchoFixture(t *testing.T, family, prefix string) *scopedUDPEcho
 
 func scopedUDPActualLab(t *testing.T, family string) (enhancementGrantNativeFixture, ScopedEnhancementPlanningContext, *scopedUDPRelayFixture, *scopedUDPRelayFixture, *scopedUDPEchoFixture, *scopedUDPEchoFixture, netip.Addr) {
 	t.Helper()
-	for len(DrainScopedEnhancementUDPOutcomes(64)) != 0 {
+	return scopedUDPActualLabWithPrimary(t, family, nil)
+}
+
+func scopedUDPActualLabWithPrimary(t *testing.T, family string, primary *scopedUDPRelayFixture) (enhancementGrantNativeFixture, ScopedEnhancementPlanningContext, *scopedUDPRelayFixture, *scopedUDPRelayFixture, *scopedUDPEchoFixture, *scopedUDPEchoFixture, netip.Addr) {
+	t.Helper()
+	for len(DrainScopedEnhancementUDPObservations(64)) != 0 {
 	}
 	a, b := newScopedUDPRelayFixture(t), newScopedUDPRelayFixture(t)
 	originA, originB := newScopedUDPEchoFixture(t, family, "A:"), newScopedUDPEchoFixture(t, family, "B:")
@@ -256,12 +271,18 @@ func scopedUDPActualLab(t *testing.T, family string) (enhancementGrantNativeFixt
 	}
 	address := net.JoinHostPort(destination.String(), "80")
 	a.allowed[address], b.allowed[address] = originA.pc.LocalAddr().(*net.UDPAddr), originB.pc.LocalAddr().(*net.UDPAddr)
-	refused, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var primaryAddr string
+	if primary == nil {
+		refused, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		primaryAddr = refused.Addr().String()
+		_ = refused.Close()
+	} else {
+		primaryAddr = primary.tcp.Addr().String()
 	}
-	_, refusedPort, _ := net.SplitHostPort(refused.Addr().String())
-	_ = refused.Close()
+	_, primaryPort, _ := net.SplitHostPort(primaryAddr)
 	_, aPort, _ := net.SplitHostPort(a.tcp.Addr().String())
 	_, bPort, _ := net.SplitHostPort(b.tcp.Addr().String())
 	yaml := fmt.Sprintf(`mode: rule
@@ -280,7 +301,7 @@ rules:
   - DOMAIN,blocked.example,REJECT
   - DOMAIN,localhost,DIRECT
   - MATCH,REJECT
-`, refusedPort, aPort, bPort)
+`, primaryPort, aPort, bPort)
 	f := newEnhancementGrantNativeFixtureWithYAMLStrategy(t, yaml, "RUNTIME_STRATEGY_BALANCED")
 	_ = scopedMigrationBuildCatalog(t, f)
 	scopedMigrationReadmit(t, &f)

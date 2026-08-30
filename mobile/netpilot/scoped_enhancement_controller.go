@@ -374,7 +374,8 @@ func scopedUnsettledTerminal(w appservice.RuntimeEnhancementTargetOutcomeWitness
 		return false
 	}
 	f := w.Facts()
-	if pending, ok := w.(interface{ DatagramObservationPending() bool }); ok && f.Kind == "datagram_bidirectional" {
+	if pending, ok := w.(interface{ DatagramObservationPending() bool }); ok &&
+		(f.Kind == "datagram_bidirectional" || f.Kind == "quic_initial_timeout") {
 		return pending.DatagramObservationPending()
 	}
 	pending, ok := w.(interface{ TerminalObservationPending() bool })

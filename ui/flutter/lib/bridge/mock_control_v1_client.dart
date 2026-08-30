@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -22,6 +23,8 @@ import 'runtime_dns_models.dart';
 import 'profile_catalog_loader.dart';
 
 typedef MockControlBeforeStartTunnel = Future<void> Function();
+typedef MockTargetVerification = FutureOr<control.VerifyRuntimeTargetResponse>
+    Function(control.VerifyRuntimeTargetRequest request);
 
 /// Development client that exercises the same binary control.v1 stack as the
 /// production Android transport. Only the in-process host is mocked.
@@ -37,11 +40,15 @@ class MockNetPilotControlV1Client extends NetPilotControlV1Client {
   MockNetPilotControlV1Client({
     required ControlV1HostBinding hostBinding,
     MockControlBeforeStartTunnel? beforeStartTunnel,
+    Map<String, List<String>> liveSelectorMembers = const {},
+    MockTargetVerification? targetVerification,
     super.profileCatalogPageSize = ProfileCatalogLoader.defaultPageSize,
   }) : super(
           hostBinding: hostBinding.withExchange(
             _MockControlV1Host(
               _MockControlV1Service(beforeStartTunnel: beforeStartTunnel),
+              liveSelectorMembers: liveSelectorMembers,
+              targetVerification: targetVerification,
             ).exchange,
           ),
           clientName: 'netpilot-flutter-mock',
@@ -133,9 +140,18 @@ final class _MockRuntimeChangeSnapshot {
 }
 
 final class _MockControlV1Host {
-  _MockControlV1Host(this._service);
+  _MockControlV1Host(this._service,
+      {required Map<String, List<String>> liveSelectorMembers,
+      required MockTargetVerification? targetVerification})
+      : _liveSelectorMembers = {
+          for (final entry in liveSelectorMembers.entries)
+            entry.key: List.unmodifiable(entry.value),
+        },
+        _targetVerification = targetVerification;
 
   final _MockControlV1Service _service;
+  final Map<String, List<String>> _liveSelectorMembers;
+  final MockTargetVerification? _targetVerification;
   final Map<String, common.MutationReceipt> _coreMutations = {};
   final Map<String, control.SetSelectorGroupSelectionResponse>
       _selectorCommits = {};
@@ -219,33 +235,26 @@ final class _MockControlV1Host {
             operation != common.Operation.OPERATION_UNSPECIFIED &&
             !(operation.value >= 134 && operation.value <= 140) &&
             !(operation.value >= 220 && operation.value <= 224))
-        .map(
-          (operation) => common.OperationCapability(
-            operation: operation,
-            owner: operation.value >= 100 && operation.value < 200
-                ? common.OperationOwner.OPERATION_OWNER_CORE
-                : common.OperationOwner.OPERATION_OWNER_PLATFORM_HOST,
-            enabled:
-                !_unimplementedTargetEvidenceOperations.contains(operation),
-            cancellable: false,
-            mutationRefRequired: _mutationOperations.contains(operation),
-            maxRequestBytes:
-                _unimplementedTargetEvidenceOperations.contains(operation)
-                    ? 0
-                    : 64 * 1024,
-            maxResponseBytes:
-                _unimplementedTargetEvidenceOperations.contains(operation)
-                    ? 0
-                    : 2 * 1024 * 1024,
-            tunnelArtifactHostExecutionCapability: operation ==
-                        common.Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT ||
-                    operation ==
-                        common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT
-                ? tunnelArtifactCapability.clone()
-                : null,
-          ),
-        )
-        .toList(growable: false);
+        .map((operation) {
+      final enabled =
+          operation == common.Operation.OPERATION_VERIFY_RUNTIME_TARGET
+              ? _targetVerification != null
+              : !_unimplementedTargetEvidenceOperations.contains(operation);
+      return common.OperationCapability(
+        operation: operation,
+        owner: controlV1OperationOwner(operation),
+        enabled: enabled,
+        cancellable: false,
+        mutationRefRequired: _mutationOperations.contains(operation),
+        maxRequestBytes: enabled ? 64 * 1024 : 0,
+        maxResponseBytes: enabled ? 2 * 1024 * 1024 : 0,
+        tunnelArtifactHostExecutionCapability: operation ==
+                    common.Operation.OPERATION_PREPARE_TUNNEL_ARTIFACT ||
+                operation == common.Operation.OPERATION_PREVIEW_PROFILE_ARTIFACT
+            ? tunnelArtifactCapability.clone()
+            : null,
+      );
+    }).toList(growable: false);
     return control.ResponseEnvelope(
       negotiate: common.NegotiateResponse(
         selectedProtocolVersion: netPilotProtocolVersion,
@@ -717,6 +726,11 @@ final class _MockControlV1Host {
         return control.ExecuteResponse(
           getTunnelStatus: _tunnelStatusProto(status),
         );
+      case control.ExecuteRequest_Operation.readLiveSelectorGroups:
+        return control.ExecuteResponse(
+          readLiveSelectorGroups:
+              _readLiveSelectorGroups(request.readLiveSelectorGroups.profileId),
+        );
       case control.ExecuteRequest_Operation.getHostDiagnostics:
         return control.ExecuteResponse(
           getHostDiagnostics: reads.HostDiagnosticsResponse(
@@ -825,6 +839,14 @@ final class _MockControlV1Host {
         return _reportHeartbeat(request.reportUiHeartbeat);
       case control.ExecuteRequest_Operation.reportUiSessionEnd:
         return _reportSessionEnd(request.reportUiSessionEnd);
+      case control.ExecuteRequest_Operation.verifyRuntimeTarget:
+        final perform = _targetVerification;
+        if (perform == null) {
+          throw UnsupportedError('mock verification needs a fixture');
+        }
+        return control.ExecuteResponse(
+          verifyRuntimeTarget: await perform(request.verifyRuntimeTarget),
+        );
       default:
         throw UnsupportedError(
           'mock typed operation is not implemented: ${request.whichOperation()}',
@@ -1437,6 +1459,60 @@ final class _MockControlV1Host {
     );
   }
 
+  control.ReadLiveSelectorGroupsResponse _readLiveSelectorGroups(
+      String profileId) {
+    final lifecycle = MockBridge.tunnelStatusSnapshot.lifecycle;
+    final active = lifecycle.profileId;
+    final session = lifecycle.session;
+    if (lifecycle.state != TunnelLifecycleStateView.running ||
+        active == null ||
+        session is! ActiveTunnelSessionIdentityView) {
+      return control.ReadLiveSelectorGroupsResponse();
+    }
+    if (profileId.isNotEmpty && profileId != active) {
+      throw const NetPilotControlV1Exception(
+        'The requested profile does not own the running tunnel',
+        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+      );
+    }
+    final groups = MockBridge.savedSelectorGroups(active).toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    final authored = MockBridge.savedSelectorMembers(active) ?? const {};
+    final selections =
+        _service._selectorOverrides[active]?.selections ?? const {};
+    final rows = <reads.LiveSelectorGroupState>[];
+    for (final group in groups) {
+      final effective =
+          (_liveSelectorMembers[group.name] ?? group.proxies).toSet();
+      if (effective.isEmpty) continue;
+      final override = selections[group.name];
+      final fallback = group.defaultSelected;
+      rows.add(reads.LiveSelectorGroupState(
+        groupName: group.name,
+        now: effective.contains(override)
+            ? override
+            : effective.contains(fallback)
+                ? fallback
+                : effective.first,
+        defaultSelected: fallback,
+        effectiveMembers: effective.take(512),
+        usesProvider: authored[group.name]?.isEmpty == true,
+      ));
+    }
+    final cursor = session.cursor;
+    final nonce = sha256
+        .convert(utf8.encode(cursor.opaqueId))
+        .toString()
+        .substring(0, 32);
+    return control.ReadLiveSelectorGroupsResponse(
+      tunnelRunning: true,
+      ownerEpoch: 'rm1:$nonce:${cursor.generation}',
+      proxyRevision: Int64(_service._runtimeGeneration),
+      groups: rows,
+    );
+  }
+
   control.SetSelectorGroupSelectionResponse _setSelectorGroupSelection(
     control.SetSelectorGroupSelectionRequest command,
     common.MutationRef ref,
@@ -1749,7 +1825,6 @@ const _unimplementedTargetEvidenceOperations = <common.Operation>{
   common.Operation.OPERATION_PREVIEW_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_APPLY_RUNTIME_TEMPORARY_TARGET_ROUTE,
   common.Operation.OPERATION_REVOKE_RUNTIME_TEMPORARY_TARGET_ROUTE,
-  common.Operation.OPERATION_VERIFY_RUNTIME_TARGET,
   common.Operation.OPERATION_TARGET_OPERATION_INTENT,
   common.Operation.OPERATION_REPORT_RUNTIME_TARGET_EVIDENCE,
   common.Operation.OPERATION_READ_RUNTIME_ENHANCEMENT_TARGET_CACHE,
@@ -1818,6 +1893,8 @@ common.Operation _operationFor(control.ExecuteRequest_Operation operation) =>
         common.Operation.OPERATION_GET_RUNTIME_CONFIG,
       control.ExecuteRequest_Operation.setSelectorGroupSelection =>
         common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
+      control.ExecuteRequest_Operation.readLiveSelectorGroups =>
+        common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS,
       control.ExecuteRequest_Operation.listRuntimeObservations =>
         common.Operation.OPERATION_LIST_RUNTIME_OBSERVATIONS,
       control.ExecuteRequest_Operation.listRuntimeMetricSamples =>
@@ -1878,6 +1955,8 @@ common.Operation _operationFor(control.ExecuteRequest_Operation operation) =>
         common.Operation.OPERATION_LIST_HOST_COMMANDS,
       control.ExecuteRequest_Operation.getHostSnapshot =>
         common.Operation.OPERATION_GET_HOST_SNAPSHOT,
+      control.ExecuteRequest_Operation.verifyRuntimeTarget =>
+        common.Operation.OPERATION_VERIFY_RUNTIME_TARGET,
       _ => common.Operation.OPERATION_UNSPECIFIED,
     };
 

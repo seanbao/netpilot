@@ -89,6 +89,43 @@ extension HomeRuntimeActions on HomeController {
     );
   }
 
+  Future<LiveSelectorGroupsView?> readLiveSelectorGroups() async {
+    final profile = _workspace.profile;
+    final profileEpoch = _profileSwitchEpoch;
+    if (profile == null ||
+        !isActive ||
+        state.tunnelStatusUnconfirmed ||
+        _tunnelStopInProgress) {
+      return null;
+    }
+
+    RuntimeEvidenceOwner? owner() => currentRuntimeEvidenceOwner(
+        profileId: profile.id, tunnelStatus: _tunnelStatus);
+    final expected = owner();
+    final lifecycle = _tunnelStatus.lifecycle.state;
+    final reply = await _bridge.readLiveSelectorGroups(profileId: profile.id);
+    if (!isActive ||
+        profileEpoch != _profileSwitchEpoch ||
+        _workspace.profile?.id != profile.id ||
+        _workspace.profile?.contentSha256 != profile.contentSha256 ||
+        state.tunnelStatusUnconfirmed ||
+        _tunnelStopInProgress ||
+        lifecycle != _tunnelStatus.lifecycle.state ||
+        expected != owner()) {
+      return null;
+    }
+    if (!reply.tunnelRunning) return reply;
+    final source = _tunnelStatus.runtime.monitor?.routeAuthoritySource;
+    return expected != null &&
+            (source == null ||
+                source.profileId == profile.id &&
+                    source.ownerEpoch == reply.ownerEpoch &&
+                    source.artifactSha256 ==
+                        'sha256:${expected.artifact.configSha256}')
+        ? reply
+        : null;
+  }
+
   Future<RuntimeConfigView?> setSelectorGroupSelection(
     SelectorGroupSelectionAction action, {
     bool closeExistingConnections = false,

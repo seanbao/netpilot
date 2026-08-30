@@ -1,6 +1,8 @@
 package mihomo
 
 import (
+	"time"
+
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/routing"
 )
@@ -13,4 +15,27 @@ func selectManualRulePaths(installed *installedRoutePlanSnapshotState, resolutio
 		return nil
 	}
 	return original
+}
+
+// A fixed routing instruction has independent user authority. Planning
+// candidates alone cannot authorize a diagnostic on another outlet. Compare
+// only when both paths will dial the same public address.
+func (job *targetVerificationJob) fixedQUICAlternate(matched *tunnel.ManualTargetMatch) (alternate tunnel.RouteResolutionSelection) {
+	if job.installed.fixed == nil || manualCatalogLocalTarget(matched.Resolution) {
+		return alternate
+	}
+	address := job.request.FixedDestinationIP
+	if job.request.Target.Kind != routing.TargetDomain {
+		address = job.request.Target.Value
+	}
+	if ip, ok := routing.PublicTargetAddress(address); !ok || job.isFakeIP(ip) {
+		return alternate
+	}
+	matched.InspectUDPFixedRule(job.ctx, func(resolution tunnel.RouteResolution) {
+		if selected, ok := selectInstalledFixedRouteOperation(job.installed, resolution, time.Now().UnixMilli()); ok &&
+			!sameRoutePlanAdapter(selected.Adapter, resolution.OriginalAdapter) {
+			alternate = selected
+		}
+	})
+	return alternate
 }

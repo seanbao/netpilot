@@ -1,5 +1,8 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.ErrorCode
+import app.netpilot.contract.v1.ErrorOrigin
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 
 internal data class AndroidRuntimeMonitorRequest(
@@ -69,6 +72,8 @@ internal interface AndroidRuntimeMonitorHandle {
         expectedStateVersion: AndroidCoreStateVersion,
     ): Boolean = false
     fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean = false
+    fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse =
+        ReadLiveSelectorGroupsResponse.getDefaultInstance()
     fun statusSnapshot(): AndroidRuntimeMonitorSnapshot? = null
 }
 
@@ -161,6 +166,25 @@ internal class AndroidRuntimeMonitorCoordinator(
             }
         } ?: return@synchronized false
         entry.monitor.active && entry.monitor.applySelectorGroupSelection(command)
+    }
+
+    fun readLiveSelectorGroups(profileID: String): ReadLiveSelectorGroupsResponse = synchronized(operationLock) {
+        val stopped = ReadLiveSelectorGroupsResponse.getDefaultInstance()
+        val entry = synchronized(stateLock) {
+            current?.takeUnless { it.failurePending }
+        } ?: return@synchronized stopped
+        if (!entry.monitor.active) return@synchronized stopped
+        if (profileID.isNotEmpty() && entry.request.profileID != profileID) {
+            throw AndroidControlV1OperationException(
+                ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+                ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                "The requested profile does not own the running tunnel",
+            )
+        }
+        val result = entry.monitor.readLiveSelectorGroups()
+        synchronized(stateLock) {
+            if (current === entry && !entry.failurePending) result else stopped
+        }
     }
 
     /** Strong resource ownership proof used by owner-free/physical-abandon barriers. */

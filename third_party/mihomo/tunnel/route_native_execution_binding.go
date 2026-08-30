@@ -241,7 +241,7 @@ func (b *RouteNativeExecutionBinding) resolveCustody(ctx context.Context, retire
 				return nil, err
 			}
 			if row.DialerObjectID != "" {
-				network, err := routeNativeDialerNetwork(row, b.request.Network)
+				network, err := routeNativeDialerNetwork(row, b.request.Network, b.request.Network == C.UDP)
 				if err != nil {
 					return nil, err
 				}
@@ -338,7 +338,8 @@ func (v *routeNativeBranchValidator) node(id string, depth int) (RouteNativeObje
 	}
 	if !row.IsGroup {
 		if !n.Complete || n.ConfigurationSHA256 != row.ConfigurationSHA256 || n.Direction != row.Direction || n.TCP != row.TCP ||
-			n.UDP != row.UDP || n.AddressFamily != row.AddressFamily || n.DialerProxy != row.DialerProxy || n.ProviderName != row.ProviderName {
+			n.UDP != row.UDP || n.AddressFamily != row.AddressFamily || n.DialerProxy != row.DialerProxy ||
+			n.DialerNetwork != row.dialerNetwork || n.ProviderName != row.ProviderName {
 			return row, nil, ErrRouteAuthorityChanged
 		}
 	} else {
@@ -450,12 +451,10 @@ func (v *routeNativeBranchValidator) leaf(row RouteNativeObject, network C.NetWo
 	return nil
 }
 
-// Derive transport requirements only where actual built-in code establishes
-// them from Kind without reading secret options or virtual methods. Many other
-// protocols have configurable stream/datagram transports; their named-dialer
-// bindings stay unsupported until an actual immutable transport descriptor is
-// available. In particular a UDP target does not imply a TCP-only dialer.
-func routeNativeDialerNetwork(row RouteNativeObject, target C.NetWork) (C.NetWork, error) {
+// Validate the transport to the proxy separately from the proxied traffic.
+// UDP bindings can use the parser's immutable descriptor for options that
+// change that transport. Preserve the existing TCP binding support boundary.
+func routeNativeDialerNetwork(row RouteNativeObject, target C.NetWork, udpBranch bool) (C.NetWork, error) {
 	switch row.Kind {
 	case C.Socks5.String():
 		if target == C.TCP {
@@ -467,6 +466,23 @@ func routeNativeDialerNetwork(row RouteNativeObject, target C.NetWork) (C.NetWor
 	case C.Http.String():
 		if target == C.TCP {
 			return C.TCP, nil
+		}
+	}
+	if udpBranch {
+		switch row.Kind {
+		case C.Tuic.String(), C.WireGuard.String():
+			return C.UDP, nil
+		case C.Trojan.String():
+			return C.TCP, nil
+		case C.Hysteria2.String(), C.Vless.String():
+			switch row.dialerNetwork {
+			case "tcp":
+				return C.TCP, nil
+			case "udp":
+				return C.UDP, nil
+			case "all":
+				return C.ALLNet, nil
+			}
 		}
 	}
 	return C.InvalidNet, ErrRouteNativeBranchUnsupported
@@ -503,7 +519,7 @@ func (v *routeNativeBranchValidator) dialer(id string, depth int, network C.NetW
 		return err
 	}
 	if row.DialerObjectID != "" {
-		required, err := routeNativeDialerNetwork(row, network)
+		required, err := routeNativeDialerNetwork(row, network, v.resolved.facts.Network == C.UDP)
 		if err != nil {
 			return err
 		}
