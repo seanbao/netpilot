@@ -139,9 +139,10 @@ internal object AndroidVpnProcessController {
     fun applySelectorGroupSelection(
         expectedSession: AndroidTunnelSessionRef,
         command: app.netpilot.contract.v1.SetSelectorGroupSelectionRequest,
-    ): Boolean = state.captureActiveOwner { owner, lease ->
-        owner.applySelectorGroupSelectionFromProcess(lease, expectedSession, command)
-    } ?: false
+    ): Boolean {
+        val (owner, lease) = state.captureActiveOwner { owner, lease -> owner to lease } ?: return false
+        return owner.applySelectorGroupSelectionFromProcess(lease, expectedSession, command)
+    }
 
     fun readLiveSelectorGroups(profileID: String): ReadLiveSelectorGroupsResponse =
         state.captureActiveOwner { owner, lease ->

@@ -28,8 +28,13 @@ import (
 
 func manualVerificationFixture(t *testing.T, roots *x509.CertPool) (*mobileDNSRecoveryFixture, targetVerificationBegin) {
 	t.Helper()
+	return manualVerificationFixtureWithIPv6(t, roots, false)
+}
+
+func manualVerificationFixtureWithIPv6(t *testing.T, roots *x509.CertPool, ipv6 bool) (*mobileDNSRecoveryFixture, targetVerificationBegin) {
+	t.Helper()
 	isolateTemporaryTargetNativeFence(t)
-	f := mobileDNSRecovery(t)
+	f := mobileDNSRecoveryWithIPv6(t, ipv6)
 	oldRules, oldRuleProviders, oldProxies, oldProviders, oldMode := tunnel.Rules(), tunnel.RuleProviders(), tunnel.Proxies(), tunnel.Providers(), tunnel.Mode()
 	oldInstalled := installedRoutePlanSnapshot.Load()
 	operations.Lock()

@@ -18,6 +18,7 @@ import (
 
 	http "github.com/metacubex/http"
 	"github.com/metacubex/mihomo/component/sniffer"
+	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	quic "github.com/metacubex/quic-go"
@@ -111,6 +112,51 @@ func TestScopedUDPActualQUICInitialBlackholeRescue(t *testing.T) {
 				t.Fatal("the next association used the cooling candidate", primary.associations.Load(), backup.associations.Load())
 			}
 		})
+	}
+}
+
+func TestScopedUDPActualQUICFallbackOutlivesInitialDialDeadline(t *testing.T) {
+	t.Cleanup(tunnel.SetRouteScopedQUICInitialTimeoutForTesting(C.DefaultUDPTimeout + 100*time.Millisecond))
+	primary := newScopedUDPRelayFixture(t)
+	primary.discard.Store(true)
+	f, planning, backup, _, echo, _, destination := scopedUDPActualLabWithPrimary(t, "udp4", primary)
+	scopedMigrationInstall(t, f, planning, nil, 53204)
+	peer := netip.AddrPortFrom(destination, 443)
+	scopedQUICFallbackAllow(primary, peer, echo.pc)
+	scopedQUICFallbackAllow(backup, peer, echo.pc)
+	front := scopedUDPActualIngress(t, "scope.example", peer)
+	client, err := net.Dial("udp4", front.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	initial := captureScopedQUICInitial(t, "scope.example")
+	started := time.Now()
+	_ = client.SetDeadline(started.Add(C.DefaultUDPTimeout + 3*time.Second))
+	if _, err := client.Write(initial); err != nil {
+		t.Fatal(err)
+	}
+	if got := scopedQUICFallbackTake(t, primary.discarded); got != sha256.Sum256(initial) {
+		t.Fatal("primary did not receive the original Initial")
+	}
+	reply := make([]byte, 8192)
+	n, err := client.Read(reply)
+	if err != nil || !bytes.Equal(reply[:n], append([]byte("A:"), initial...)) || time.Since(started) < C.DefaultUDPTimeout ||
+		primary.associations.Load() != 1 || backup.associations.Load() != 1 {
+		t.Fatalf("fallback did not replay after the initial dial deadline: primary=%d backup=%d read=%v", primary.associations.Load(), backup.associations.Load(), err)
+	}
+}
+
+func TestScopedUDPTerminalObservationRetryWindowIncludesQUICTimeout(t *testing.T) {
+	for _, kind := range []string{"datagram_bidirectional", routing.TargetFailureQUICInitialTimeout, "association_closed"} {
+		outcome := &ScopedEnhancementUDPOutcome{facts: appservice.RuntimeEnhancementTargetOutcome{Kind: kind, ObservedAtUnixMS: 10_000}}
+		want := int64(10_500)
+		if kind == "association_closed" {
+			want = 0
+		}
+		if got := outcome.TerminalObservationRetryUntilUnixMS(); got != want {
+			t.Errorf("retry-until for %q = %d, want %d", kind, got, want)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -48,6 +52,45 @@ func TestSelectorControlResetGroupAndAll(t *testing.T) {
 	if f.outer.Now() != "DIRECT" || f.inner.Now() != "local-proxy" || !slices.IsSorted(receipt.AppliedGroups) ||
 		!slices.Contains(receipt.AppliedGroups, "Inner") || !slices.Contains(receipt.AppliedGroups, "Review") || slices.Contains(receipt.AppliedGroups, "DIRECT") {
 		t.Fatalf("reset all did not restore configured and first-member defaults: %+v Review=%s Inner=%s", receipt, f.outer.Now(), f.inner.Now())
+	}
+}
+
+type changingSelectorProvider struct {
+	P.ProxyProvider
+	members []C.Proxy
+	version uint32
+}
+
+func (p *changingSelectorProvider) Proxies() []C.Proxy       { return p.members }
+func (p *changingSelectorProvider) Version() uint32          { return p.version }
+func (*changingSelectorProvider) VehicleType() P.VehicleType { return P.Inline }
+
+func TestSelectorControlResetsFollowChangedProviderOrder(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	owner := f.catalog.Catalog.Source.OwnerEpoch
+	proxies := maps.Clone(tunnel.Proxies())
+	a, b := proxies["local-proxy"], proxies["DIRECT"]
+	p := &changingSelectorProvider{members: []C.Proxy{a, b}, version: 1}
+	selector, err := outboundgroup.NewSelector(outboundgroup.GroupCommonOption{Name: "Provider", Use: []string{"demo"}},
+		outboundgroup.SelectorOption{}, b, []P.ProxyProvider{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxies[selector.Name()] = adapter.NewProxy(selector)
+	tunnel.UpdateProxies(proxies, tunnel.Providers())
+	for _, resetAll := range []bool{false, true} {
+		p.members = []C.Proxy{a, b}
+		p.version++
+		selectGroupForTest(t, owner, "Provider", b.Name(), false, false, false)
+		selectGroupForTest(t, owner, "Provider", "", !resetAll, resetAll, false)
+		if got := selector.Now(); got != a.Name() {
+			t.Fatalf("reset (all=%v) chose %q, want first provider member %q", resetAll, got, a.Name())
+		}
+		p.members = []C.Proxy{b, a}
+		p.version++
+		if got := selector.Now(); got != b.Name() {
+			t.Fatalf("reset (all=%v) pinned a previous provider member: %q", resetAll, got)
+		}
 	}
 }
 
@@ -233,6 +276,75 @@ func TestSelectorControlStaleOwnerFailsClosed(t *testing.T) {
 	current, err := tunnel.CurrentRouteAuthorityCatalog()
 	if err != nil || current != oldAuthority || f.inner.Now() != oldChoice {
 		t.Fatal("rejected request changed the selection or catalog")
+	}
+}
+
+type gatedSelectorClose struct {
+	net.Conn
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *gatedSelectorClose) Close() error {
+	close(c.entered)
+	<-c.release
+	return c.Conn.Close()
+}
+
+func TestSelectorControlReleasesOperationsBeforeClosingTrackers(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	owner := f.catalog.Catalog.Source.OwnerEpoch
+	client, peer := net.Pipe()
+	defer peer.Close()
+	gated := &gatedSelectorClose{Conn: client, entered: make(chan struct{}), release: make(chan struct{})}
+	defer func() {
+		select {
+		case <-gated.release:
+		default:
+			close(gated.release)
+		}
+	}()
+	conn := outbound.NewConn(gated, f.inner)
+	tracker := statistic.NewTCPTracker(conn, statistic.DefaultManager, &C.Metadata{}, nil, 0, 0, false)
+	t.Cleanup(func() {
+		if statistic.DefaultManager.Get(tracker.ID()) != nil {
+			_ = tracker.Close()
+		}
+	})
+	apply := make(chan error, 1)
+	go func() {
+		_, err := ApplySelectorGroupSelectionJSON(owner, "Inner", "DIRECT", false, false, true)
+		apply <- err
+	}()
+	scopedQUICFallbackTake(t, gated.entered)
+	read := make(chan error, 1)
+	go func() {
+		_, err := ReadLiveSelectorGroupsJSON(owner)
+		read <- err
+	}()
+	if err := scopedQUICFallbackTake(t, read); err != nil {
+		t.Fatal(err)
+	}
+	close(gated.release)
+	if err := scopedQUICFallbackTake(t, apply); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSelectorControlInitialReplayPublishesUpdatedCatalog(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	old, err := tunnel.CurrentRouteAuthorityCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ClearRouteAuthorityOwner(f.catalog.Catalog.Source.OwnerEpoch)
+	encoded, err := ApplyInitialSelectorOverridesJSON(`{"Inner":"DIRECT"}`)
+	if got := selectorTestReceipt(t, encoded, err); !slices.Equal(got.AppliedGroups, []string{"Inner"}) {
+		t.Fatal(got)
+	}
+	current, err := tunnel.CurrentRouteAuthorityCatalog()
+	if err != nil || current == old {
+		t.Fatalf("cold-start selector replay did not publish current route authority: %v", err)
 	}
 }
 

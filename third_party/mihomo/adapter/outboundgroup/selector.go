@@ -100,6 +100,12 @@ func (s *Selector) Set(name string) error {
 	return errors.New("proxy not exist")
 }
 
+// ResetToDefault restores the configured choice, including an empty selection
+// that follows the first effective member as providers update.
+func (s *Selector) ResetToDefault() {
+	s.ForceSet(s.routeDefaultSelected)
+}
+
 func (s *Selector) ForceSet(name string) {
 	endAuthorityChange := ruleauthority.Begin(ruleauthority.Proxies)
 	defer endAuthorityChange()

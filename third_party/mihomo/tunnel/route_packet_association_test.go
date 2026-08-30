@@ -12,6 +12,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/component/nat"
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/trie"
@@ -24,12 +25,13 @@ type associationUDPPacket struct {
 	local       net.Addr
 	message     string
 	replies     chan string
+	dropped     chan struct{}
 	diagnostics chan string
 }
 
 func (p *associationUDPPacket) Data() []byte        { return []byte(p.message) }
 func (p *associationUDPPacket) LocalAddr() net.Addr { return p.local }
-func (p *associationUDPPacket) Drop()               {}
+func (p *associationUDPPacket) Drop()               { close(p.dropped) }
 func (p *associationUDPPacket) WriteBack(b []byte, source net.Addr) (int, error) {
 	if p.diagnostics != nil {
 		p.diagnostics <- fmt.Sprintf("writeback receiver_message=%q local=%s response=%q peer=%s", p.message, p.local, b, source)
@@ -157,7 +159,8 @@ func TestUDPAssociationKeepsSelectedAdapterUntilNewSource(t *testing.T) {
 			}()
 			send := func(message string, sourcePort int) {
 				t.Helper()
-				p := &associationUDPPacket{local: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: sourcePort}, message: message, replies: make(chan string, 1), diagnostics: diagnostics}
+				p := &associationUDPPacket{local: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: sourcePort}, message: message,
+					replies: make(chan string, 1), dropped: make(chan struct{}), diagnostics: diagnostics}
 				metadata := &C.Metadata{NetWork: C.UDP, Type: C.TUN, Host: host, DstIP: peer.Addr(), DstPort: peer.Port()}
 				t.Logf("send message=%q local=%s metadata_source=%s source_valid=%t", message, p.local, metadata.SourceAddress(), metadata.SourceValid())
 				Tunnel.HandleUDPPacket(p, metadata)
@@ -165,6 +168,11 @@ func TestUDPAssociationKeepsSelectedAdapterUntilNewSource(t *testing.T) {
 				case got := <-p.replies:
 					if got != "reply:"+message {
 						t.Fatal(got)
+					}
+					select {
+					case <-p.dropped:
+					case <-time.After(time.Second):
+						t.Fatal("sender did not finish processing the packet")
 					}
 				case <-time.After(3 * time.Second):
 					for len(diagnostics) > 0 {
@@ -180,7 +188,7 @@ func TestUDPAssociationKeepsSelectedAdapterUntilNewSource(t *testing.T) {
 					t.Fatalf("real UDP response missing for %q", message)
 				}
 			}
-			cleanupProxy := func(p *associationUDPProxy) {
+			cleanupProxy := func(p *associationUDPProxy, sourcePort int) {
 				t.Helper()
 				select {
 				case pc := <-p.opened:
@@ -191,20 +199,34 @@ func TestUDPAssociationKeepsSelectedAdapterUntilNewSource(t *testing.T) {
 						case <-time.After(time.Second):
 							t.Error("association did not close")
 						}
+						// The two family fixtures reuse these source keys. Wait for
+						// the reader to retire its NAT entry as well as the socket.
+						table := Tunnel.NatTable().(*nat.Table)
+						key := (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: sourcePort}).String()
+						for deadline := time.Now().Add(time.Second); ; {
+							if _, _, exists := table.LoadNativeSource(key); !exists {
+								return
+							}
+							if time.Now().After(deadline) {
+								t.Errorf("association for %s did not leave NAT", key)
+								return
+							}
+							time.Sleep(time.Millisecond)
+						}
 					})
 				case <-time.After(time.Second):
 					t.Fatal("adapter connection missing")
 				}
 			}
 			send("first", 33001)
-			cleanupProxy(a)
+			cleanupProxy(a, 33001)
 			alternate.Store(true)
 			send("held", 33001)
 			if selections.Load() != 1 || a.calls.Load() != 1 || b.calls.Load() != 0 {
 				t.Fatal("existing association changed adapters")
 			}
 			send("new", 33002)
-			cleanupProxy(b)
+			cleanupProxy(b, 33002)
 			if err := <-served; err != nil {
 				t.Fatal(err)
 			}

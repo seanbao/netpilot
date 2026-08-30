@@ -65,6 +65,7 @@ internal class RuntimeConnectionMonitor(
     },
     initialSelectorControlRevision: Long = 0L,
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
+    initialOverriddenSelectorGroups: Set<String> = emptySet(),
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
     init {
         require(observationOwnerEpoch.isEmpty() || appliedSourceReceipt != null && AndroidPrestackObservationContext.validEpoch(observationOwnerEpoch))
@@ -99,7 +100,10 @@ internal class RuntimeConnectionMonitor(
     private var client: RuntimeCommandClientConnection? = null
     private var connectionTicket: AndroidRuntimeMonitorConnectionTicket? = null
     private var telemetryLease: AndroidRuntimeMonitorTelemetryLease? = null
+    private val selectorControlLock = Any()
     private var selectorControlRevision = initialSelectorControlRevision
+    private var selectorControlMinimumRevision = initialSelectorControlRevision
+    private val overriddenSelectorGroups = initialOverriddenSelectorGroups.toMutableSet()
 
     @Volatile
     private var stopped = false
@@ -255,7 +259,7 @@ internal class RuntimeConnectionMonitor(
         synchronized(lifecycleLock) {
             // Selector control needs the exact native owner even when ordinary
             // evidence or scoped RoutePlan publication is unavailable.
-            val artifactSHA256 = artifactOwner?.artifact?.sha256
+            val artifactSHA256 = artifactOwner?.artifact?.routeAuthorityHash
             if (!stopped && !ordinaryNetworkObserved && artifactSHA256 != null) {
                 runCatching { routeCatalogOwner?.bind("$connectionProducerID:1", artifactSHA256) }
                     .onFailure { logWarning("native selector owner unavailable") }
@@ -344,10 +348,14 @@ internal class RuntimeConnectionMonitor(
     override fun requestRoutePlanSnapshotRefresh(
         expectedStateVersion: AndroidCoreStateVersion,
     ): Boolean {
-        if (!active || routePlanSnapshotCore == null || routePlanSnapshotInstaller == null) {
+        if (!active) {
             return false
         }
         if (!routePlanControlEnabled()) {
+            if (hasLiveSelectorOwner()) {
+                val snapshot = runCatching { runtimeSnapshotProvider.read(profileID) }.getOrNull() ?: return false
+                if (!snapshot.stateVersion.covers(expectedStateVersion) || !reconcileSelectorOverrides(snapshot)) return false
+            }
             return ensureRoutePlanSnapshotDisabled()
         }
         synchronized(lifecycleLock) {
@@ -364,31 +372,103 @@ internal class RuntimeConnectionMonitor(
     }
 
     override fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean =
-        synchronized(lifecycleLock) {
-            if (stopped || connectionState != ConnectionState.Connected || routeCatalogOwner == null ||
-                artifactOwner == null || command.profileId != profileID
-            ) return@synchronized false
+        synchronized(selectorControlLock) {
+            if (!hasLiveSelectorOwner() || command.profileId != profileID) return@synchronized false
 
-            // Core can return a committed receipt again after a retry. Its old action must
-            // never replace a newer selection or close another set of connections.
-            if (java.lang.Long.compareUnsigned(command.expectedControlRevision, selectorControlRevision) < 0) {
-                return@synchronized true
+            val committedRevision = command.expectedControlRevision + 1L
+            val deferred = selectorControlRevision != selectorControlMinimumRevision
+            val newCommand = java.lang.Long.compareUnsigned(committedRevision, selectorControlRevision) > 0
+            if (java.lang.Long.compareUnsigned(committedRevision, selectorControlMinimumRevision) > 0) {
+                selectorControlMinimumRevision = committedRevision
             }
             try {
-                selectorControl.apply("$connectionProducerID:1", command)
-                selectorControlRevision = command.expectedControlRevision + 1L
-                true
+                val ownerEpoch = "$connectionProducerID:1"
+                if (deferred || command.expectedControlRevision != selectorControlRevision) {
+                    val snapshot = runtimeSnapshotProvider.read(profileID)
+                    if (!reconcileSelectorOverridesLocked(snapshot)) return@synchronized false
+                    // The saved map can recover choices. Only a new command that is
+                    // still current can request closure of existing connections.
+                    val requiresAction = command.closeExistingConnections || command.actionCase != SetSelectorGroupSelectionRequest.ActionCase.SELECT
+                    if (newCommand && committedRevision == selectorControlRevision && requiresAction && hasLiveSelectorOwner()) {
+                        selectorControl.apply(ownerEpoch, command)
+                    }
+                } else {
+                    selectorControl.apply(ownerEpoch, command)
+                    when (command.actionCase) {
+                        SetSelectorGroupSelectionRequest.ActionCase.SELECT -> overriddenSelectorGroups.add(command.select.groupName)
+                        SetSelectorGroupSelectionRequest.ActionCase.RESET_GROUP -> overriddenSelectorGroups.remove(command.resetGroup.groupName)
+                        SetSelectorGroupSelectionRequest.ActionCase.RESET_ALL -> overriddenSelectorGroups.clear()
+                        else -> error("committed selector command omitted its action")
+                    }
+                    selectorControlRevision = committedRevision
+                }
+                hasLiveSelectorOwner()
             } catch (_: Exception) {
                 logWarning("committed selector selection deferred")
                 false
             }
         }
 
-    override fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse = synchronized(lifecycleLock) {
-        if (stopped || connectionState != ConnectionState.Connected || routeCatalogOwner == null || artifactOwner == null) {
-            return@synchronized ReadLiveSelectorGroupsResponse.getDefaultInstance()
+    override fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse {
+        if (!hasLiveSelectorOwner()) {
+            return ReadLiveSelectorGroupsResponse.getDefaultInstance()
         }
-        selectorControl.readLiveSelectorGroups("$connectionProducerID:1")
+        val groups = try {
+            selectorControl.readLiveSelectorGroups("$connectionProducerID:1")
+        } catch (failure: Exception) {
+            if (hasLiveSelectorOwner()) throw failure
+            return ReadLiveSelectorGroupsResponse.getDefaultInstance()
+        }
+        return if (hasLiveSelectorOwner()) groups else ReadLiveSelectorGroupsResponse.getDefaultInstance()
+    }
+
+    private fun hasLiveSelectorOwner(): Boolean = synchronized(lifecycleLock) {
+        !stopped && connectionState == ConnectionState.Connected && routeCatalogOwner != null && artifactOwner != null
+    }
+
+    private fun reconcileSelectorOverrides(snapshot: AndroidRuntimeSnapshot): Boolean = synchronized(selectorControlLock) {
+        !hasLiveSelectorOwner() || reconcileSelectorOverridesLocked(snapshot)
+    }
+
+    private fun reconcileSelectorOverridesLocked(snapshot: AndroidRuntimeSnapshot): Boolean {
+        if (java.lang.Long.compareUnsigned(snapshot.selectorControlRevision, selectorControlMinimumRevision) < 0) {
+            return selectorControlRevision == selectorControlMinimumRevision
+        }
+        if (snapshot.selectorControlRevision == selectorControlRevision) return true
+        val artifact = artifactOwner?.artifact ?: return false
+        if (snapshot.profileID != profileID || !snapshot.stateVersion.sameLineage(artifact.sourceStateVersion)) return false
+
+        selectorControlMinimumRevision = snapshot.selectorControlRevision
+        val ownerEpoch = "$connectionProducerID:1"
+        // A failed publication revocation can clear the owner while the monitor
+        // remains active. Rebind the exact loaded artifact before reconciling.
+        try {
+            synchronized(lifecycleLock) {
+                if (!hasLiveSelectorOwner()) return false
+                routeCatalogOwner?.bind(ownerEpoch, artifact.routeAuthorityHash)
+            }
+        } catch (_: Exception) {
+            logWarning("native selector owner unavailable")
+            return false
+        }
+        var applied = true
+        fun applyOverride(group: String, member: String?) {
+            if (!hasLiveSelectorOwner()) {
+                applied = false
+                return
+            }
+            try {
+                selectorControl.applyOverride(ownerEpoch, group, member)
+                if (member == null) overriddenSelectorGroups.remove(group) else overriddenSelectorGroups.add(group)
+            } catch (_: Exception) {
+                applied = false
+                logWarning("committed selector selection deferred")
+            }
+        }
+        for (group in (overriddenSelectorGroups - snapshot.selectorOverrides.keys).sorted()) applyOverride(group, null)
+        for ((group, member) in snapshot.selectorOverrides.toSortedMap()) applyOverride(group, member)
+        if (applied) selectorControlRevision = snapshot.selectorControlRevision
+        return applied && hasLiveSelectorOwner()
     }
 
     /** Revoke before rebuilding; diagnostic cache fallback is never authority. */
@@ -686,6 +766,7 @@ internal class RuntimeConnectionMonitor(
                     // Keep the existing diagnostic cache priming for monitors without
                     // snapshot ports. It cannot build or grant a scoped execution lane.
                     if (artifactOwner?.artifact?.smartRouting == true) runtimeConfigData(force = true)
+                    if (hasLiveSelectorOwner()) reconcileSelectorOverrides(runtimeSnapshotProvider.read(profileID))
                     ensureRoutePlanSnapshotDisabled()
                 }
             }.onFailure { failure ->
@@ -1384,6 +1465,10 @@ internal class RuntimeConnectionMonitor(
         val core = routePlanSnapshotCore ?: return false
         val installer = routePlanSnapshotInstaller ?: return false
         val authorityEpoch = prepareRouteSnapshotAuthority(snapshot) ?: return false
+        if (!reconcileSelectorOverrides(snapshot)) {
+            requestRoutePlanSnapshotRetry(snapshot, routePlanNetworkContextProvider(), authorityEpoch)
+            return false
+        }
         // Core's canonical policy gate also controls catalog admission. Its
         // disabled state has already revoked the old publication above; it is
         // a settled state, not a failed build that should consume retry budget.
@@ -1604,7 +1689,7 @@ internal class RuntimeConnectionMonitor(
             if (!isTelemetryClaimCurrent(claim) || !isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)) return false
             synchronized(lifecycleLock) {
                 if (!isTelemetryClaimCurrent(claim) || !isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)) return false
-                routeCatalogOwner?.bind("$connectionProducerID:1", "sha256:" + requireNotNull(artifactOwner).artifact.configSHA256)
+                routeCatalogOwner?.bind("$connectionProducerID:1", requireNotNull(artifactOwner).artifact.routeAuthorityHash)
                 val actualDNS = if (plannedNetwork != null) dnsCapture?.ensure(
                     connectionEvidenceProvenance(), plannedNetwork,
                     isCurrent = { isTelemetryClaimCurrent(claim) &&
@@ -1634,7 +1719,7 @@ internal class RuntimeConnectionMonitor(
                         .onFailure { logWarning("ordinary observation refreshed capture unavailable") }
                 }
             }
-            val built = core.build(snapshot, "sha256:" + requireNotNull(artifactOwner).artifact.configSHA256) {
+            val built = core.build(snapshot, requireNotNull(artifactOwner).artifact.routeAuthorityHash) {
                 isTelemetryClaimCurrent(claim) && isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)
             }
             if (!built.sourceStateVersion.covers(snapshot.stateVersion) ||
@@ -1948,10 +2033,10 @@ internal class RuntimeConnectionMonitor(
                     routePlanNetworkContextProvider() == network
                 if (!current()) return
                 val provenance = connectionEvidenceProvenance()
-                catalog.bind("$connectionProducerID:1", "sha256:${originalOwner.artifact.configSHA256}")
+                catalog.bind("$connectionProducerID:1", originalOwner.artifact.routeAuthorityHash)
                 val source = capture.ensure(provenance, network, ::current, ::current) ?: return
                 if (!current() || source.ownerEpoch != "$connectionProducerID:1" ||
-                    source.artifactSHA256 != "sha256:${originalOwner.artifact.configSHA256}") return
+                    source.artifactSHA256 != originalOwner.artifact.routeAuthorityHash) return
                 if (port.bindAppliedSource(provenance, originalSource, network)) {
                     ordinaryNetworkObserved = true
                     ordinaryNetworkContext = network
@@ -2050,7 +2135,7 @@ internal class RuntimeConnectionMonitor(
     override fun statusSnapshot(): AndroidRuntimeMonitorSnapshot {
         val networkBefore=routePlanNetworkContextProvider()
         val sourceBefore=if(active && artifactOwner!=null) runCatching { routeCatalogOwner?.read() }.getOrNull()?.takeIf {
-            it.ownerEpoch=="$connectionProducerID:1" && it.artifactSHA256=="sha256:"+artifactOwner.artifact.configSHA256
+            it.ownerEpoch=="$connectionProducerID:1" && it.artifactSHA256==artifactOwner.artifact.routeAuthorityHash
         } else null
         val scoped=sourceBefore?.let { runCatching { scopedEnhancementStatus?.read() }.getOrNull() }
         val routePlan = routePlanSnapshotInstaller?.let { installer ->

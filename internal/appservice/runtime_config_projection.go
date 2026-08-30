@@ -1,19 +1,20 @@
 package appservice
 
 import (
+	"maps"
+	"reflect"
 	"sync"
 
 	"github.com/seanbao/netpilot/internal/model"
 )
 
 type runtimeConfigProjectionKey struct {
-	profileID, contentSHA256 string
-	stateVersion             model.StateVersion
+	profileID, contentSHA256, lineage string
+	configProjectionVersion           uint64
 }
 
-// runtimeConfigStaticProjection owns only committed configuration. The full
-// committed version covers policy, overlays and app scope as well as the raw
-// profile. Runtime histories and process observations are read separately.
+// runtimeConfigStaticProjection owns only committed configuration. Runtime
+// histories, selector overrides and process observations are read separately.
 type runtimeConfigStaticProjection struct {
 	key                   runtimeConfigProjectionKey
 	configurationRevision string
@@ -29,14 +30,15 @@ type runtimeConfigStaticProjection struct {
 func (store *stateStore) runtimeConfigProjectionLocked(
 	state stateFile, profileID string, stored storedProfile,
 ) (*runtimeConfigStaticProjection, error) {
-	key := runtimeConfigProjectionKey{profileID: profileID, stateVersion: store.versionLocked()}
+	key := runtimeConfigProjectionKey{profileID: profileID, lineage: store.version.Lineage,
+		configProjectionVersion: store.configProjectionVersion}
 	if stored.Profile != nil {
 		key.contentSHA256 = stored.Profile.ContentSHA256
 		if cached := store.runtimeConfigProjection; cached != nil && cached.key == key {
 			return cached, nil
 		}
 	}
-	revision, err := profileConfigurationRevision(state, profileID, key.stateVersion.Lineage)
+	revision, err := profileConfigurationRevision(state, profileID, key.lineage)
 	if err != nil {
 		return nil, err
 	}
@@ -66,4 +68,23 @@ func (store *stateStore) runtimeConfigProjectionLocked(
 	}
 	store.runtimeConfigProjection = projection
 	return projection, nil
+}
+
+func sameRuntimeConfigInputs(before, after stateFile) bool {
+	return before.LastProfileID == after.LastProfileID &&
+		maps.EqualFunc(before.Profiles, after.Profiles, func(a, b storedProfile) bool {
+			return reflect.DeepEqual(a.Profile, b.Profile) &&
+				sameProfileSubscriptionConfig(a.Subscription, b.Subscription)
+		}) && reflect.DeepEqual(before.RuntimePolicy, after.RuntimePolicy) &&
+		reflect.DeepEqual(before.RoutingPolicy, after.RoutingPolicy) &&
+		reflect.DeepEqual(before.RoutingPolicyAuthority, after.RoutingPolicyAuthority) &&
+		reflect.DeepEqual(before.RuleOverlays, after.RuleOverlays) &&
+		reflect.DeepEqual(before.AppVpnScopes, after.AppVpnScopes)
+}
+
+func sameProfileSubscriptionConfig(a, b *model.ProfileSubscriptionMetadata) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.URL == b.URL && a.TrustedLANHTTPS == b.TrustedLANHTTPS
 }

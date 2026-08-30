@@ -7,13 +7,16 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/fakeip"
 	"github.com/metacubex/mihomo/component/sniffer"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	quic "github.com/metacubex/quic-go"
 	tls "github.com/metacubex/tls"
 )
@@ -37,6 +40,7 @@ type scopedQUICFixtureSocket struct {
 	closeStarted chan struct{}
 	closed       chan struct{}
 	beforeClose  func()
+	afterWrite   func([]byte)
 	closeErr     error
 }
 
@@ -73,6 +77,9 @@ func (s *scopedQUICFixtureSocket) WriteTo(data []byte, _ net.Addr) (int, error) 
 	case <-s.closed:
 		return 0, net.ErrClosed
 	case s.writes <- bytes.Clone(data):
+		if s.afterWrite != nil {
+			s.afterWrite(data)
+		}
 		return len(data), nil
 	}
 }
@@ -88,6 +95,9 @@ func (s *scopedQUICFixtureSocket) Close() error {
 
 func (*scopedQUICFixtureSocket) SetReadDeadline(time.Time) error  { return nil }
 func (*scopedQUICFixtureSocket) SetWriteDeadline(time.Time) error { return nil }
+func (*scopedQUICFixtureSocket) RemoteDestination() string        { return "" }
+func (*scopedQUICFixtureSocket) Chains() C.Chain                  { return nil }
+func (*scopedQUICFixtureSocket) ProviderChains() C.Chain          { return nil }
 
 func scopedQUICFixtureAttempt(raw C.PacketConn, ordinal uint32) *routeScopedUDPAttempt {
 	return &routeScopedUDPAttempt{raw: raw, io: raw, ordinal: ordinal, association: &RouteScopedUDPAssociation{peer: scopedQUICFixturePeer}}
@@ -116,6 +126,11 @@ func scopedQUICFixtureTake[T any](t *testing.T, ch <-chan T) T {
 
 func scopedQUICFixtureInitial(t *testing.T) []byte {
 	t.Helper()
+	return scopedQUICFixtureInitialFlight(t, []string{"h3"}, 1)[0]
+}
+
+func scopedQUICFixtureInitialFlight(t *testing.T, alpn []string, count int) [][]byte {
+	t.Helper()
 	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +141,7 @@ func scopedQUICFixtureInitial(t *testing.T) []byte {
 	go func() {
 		defer close(done)
 		c, err := quic.DialAddr(ctx, socket.LocalAddr().String(),
-			&tls.Config{ServerName: "scope.example", NextProtos: []string{"h3"}, CurvePreferences: []tls.CurveID{tls.X25519}},
+			&tls.Config{ServerName: "scope.example", NextProtos: alpn, CurvePreferences: []tls.CurveID{tls.X25519}},
 			&quic.Config{Versions: []quic.Version{quic.Version1}})
 		if err == nil {
 			_ = c.CloseWithError(0, "")
@@ -134,16 +149,19 @@ func scopedQUICFixtureInitial(t *testing.T) []byte {
 	}()
 	defer func() { cancel(); <-done }()
 	_ = socket.SetReadDeadline(time.Now().Add(2 * time.Second))
-	data := make([]byte, 8192)
-	n, _, err := socket.ReadFrom(data)
-	if err != nil {
-		t.Fatal(err)
+	flight := make([][]byte, 0, count)
+	for i := 0; i < count; i++ {
+		data := make([]byte, 8192)
+		n, _, err := socket.ReadFrom(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, ok := sniffer.ClassifyQUICInitialForFallback(data[:n]); !ok || !info.InitialOnly {
+			t.Fatalf("quic-go did not emit an Initial-only datagram: %+v", info)
+		}
+		flight = append(flight, data[:n])
 	}
-	initial := data[:n]
-	if info, ok := sniffer.InspectQUICInitial(initial); !ok || !info.InitialOnly {
-		t.Fatalf("quic-go did not emit an Initial-only datagram: %+v", info)
-	}
-	return initial
+	return flight
 }
 
 func TestRouteScopedUDPInitialClosesBeforeDialAndDropsLateReply(t *testing.T) {
@@ -215,13 +233,203 @@ func TestRouteScopedUDPInitialClosesBeforeDialAndDropsLateReply(t *testing.T) {
 			if got := scopedQUICFixtureTake(t, reply); got.err != nil || string(got.data) != "winner" {
 				t.Fatal("wrong socket delivered to the reader", got)
 			}
-			timeout := first.association.QUICInitialTimeoutOutcome().Facts()
+			timeout := first.association.QUICInitialTimeoutOutcome()
 			winner := second.association.MatchedOutcome().Facts()
-			if timeout.Kind != "quic_initial_timeout" || timeout.QUICInitialAttemptCount != 1 || timeout.QUICInitialFallbackUsed ||
-				winner.Kind != "datagram_bidirectional" || winner.QUICInitialAttemptCount != 2 || !winner.QUICInitialFallbackUsed || winner.FirstReplyElapsedMS == 0 {
-				t.Fatalf("unexpected receipts: first=%+v second=%+v", timeout, winner)
+			if socketError && timeout != nil || !socketError && (timeout == nil || timeout.Facts().Kind != "quic_initial_timeout" ||
+				timeout.Facts().QUICInitialAttemptCount != 1 || timeout.Facts().QUICInitialFallbackUsed) {
+				t.Fatalf("incorrect timeout classification: %+v", timeout)
+			}
+			if winner.Kind != "datagram_bidirectional" || winner.QUICInitialAttemptCount != 2 || !winner.QUICInitialFallbackUsed || winner.FirstReplyElapsedMS == 0 {
+				t.Fatalf("unexpected winner receipt: %+v", winner)
 			}
 		})
+	}
+}
+
+func TestRouteScopedUDPWriteWaitsForPendingFallback(t *testing.T) {
+	first, next := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(next, 2)
+	dialing := make(chan context.Context, 1)
+	allowDial := make(chan struct{})
+	c := scopedQUICFixtureConn(t, a, 2, func(ctx context.Context, _ *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		dialing <- ctx
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-allowDial:
+			return b, nil
+		}
+	})
+	addr := net.UDPAddrFromAddrPort(c.peer)
+	initial := scopedQUICFixtureInitial(t)
+	if _, err := c.WriteTo(initial, addr); err != nil {
+		t.Fatal(err)
+	}
+	dialCtx := scopedQUICFixtureTake(t, dialing)
+	writing, written := make(chan struct{}), make(chan error, 1)
+	later := []byte("ordinary UDP after the first Initial")
+	go func() {
+		close(writing)
+		_, err := c.WriteTo(later, addr)
+		written <- err
+	}()
+	<-writing
+	select {
+	case <-dialCtx.Done():
+		t.Fatal("a waiting write canceled the fallback dial")
+	case err := <-written:
+		t.Fatalf("write returned before a new socket was available: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(allowDial)
+	if err := scopedQUICFixtureTake(t, written); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]byte{initial, later} {
+		if got := scopedQUICFixtureTake(t, next.writes); !bytes.Equal(got, want) {
+			t.Fatal("fallback changed or reordered the replay and the waiting write")
+		}
+	}
+}
+
+func TestRouteScopedUDPEarlyBackupReplyKeepsAllInitialFragments(t *testing.T) {
+	alpn := []string{"h3"}
+	for _, ch := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		alpn = append(alpn, strings.Repeat(ch, 240))
+	}
+	flight := scopedQUICFixtureInitialFlight(t, alpn, 2)
+	firstInfo, _ := sniffer.ClassifyQUICInitialForFallback(flight[0])
+	secondInfo, _ := sniffer.ClassifyQUICInitialForFallback(flight[1])
+	if !firstInfo.StartsClientHello || secondInfo.StartsClientHello || firstInfo.Connection != secondInfo.Connection || bytes.Equal(flight[0], flight[1]) {
+		t.Fatal("fixture did not capture two distinct fragments of one ClientHello")
+	}
+	first, next := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(next, 2)
+	continueReplay := make(chan struct{})
+	next.afterWrite = func(data []byte) {
+		if bytes.Equal(data, flight[0]) {
+			select {
+			case <-continueReplay:
+			case <-next.closed:
+			}
+		}
+	}
+	c := scopedQUICFixtureConn(t, a, 3, func(_ context.Context, prior *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		if prior != a {
+			t.Error("a backup reply permitted another retry")
+			return nil, net.ErrClosed
+		}
+		return b, nil
+	})
+	addr := net.UDPAddrFromAddrPort(c.peer)
+	for _, fragment := range flight {
+		if _, err := c.WriteTo(fragment, addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := scopedQUICFixtureTake(t, next.writes); !bytes.Equal(got, flight[0]) {
+		t.Fatal("first backup fragment changed")
+	}
+	next.incoming <- scopedQUICFixtureRead{data: []byte("reply"), peer: addr}
+	reply, _, _, err := c.WaitReadFrom()
+	if err != nil || string(reply) != "reply" {
+		t.Fatal("backup reply did not reach the client", err)
+	}
+	close(continueReplay)
+	if got := scopedQUICFixtureTake(t, next.writes); !bytes.Equal(got, flight[1]) {
+		t.Fatal("backup reply truncated the replay batch")
+	}
+	c.mu.Lock()
+	pinned := c.pinned && c.active == b && c.timer == nil
+	c.mu.Unlock()
+	if !pinned {
+		t.Fatal("early backup reply did not pin attempt 2")
+	}
+}
+
+func TestRouteScopedUDPInitialDisarmsForAnotherQUICConnection(t *testing.T) {
+	first, second := scopedQUICFixtureInitial(t), scopedQUICFixtureInitial(t)
+	a, _ := sniffer.ClassifyQUICInitialForFallback(first)
+	b, _ := sniffer.ClassifyQUICInitialForFallback(second)
+	if a.Connection.Version != b.Connection.Version || a.Connection == b.Connection {
+		t.Fatal("fixture must use two distinct connections of the same version")
+	}
+	socket := newScopedQUICFixtureSocket()
+	attempt := scopedQUICFixtureAttempt(socket, 1)
+	c := scopedQUICFixtureConn(t, attempt, 2, func(context.Context, *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		t.Error("different QUIC connections entered the same replay batch")
+		return nil, net.ErrClosed
+	})
+	addr := net.UDPAddrFromAddrPort(c.peer)
+	for _, want := range [][]byte{first, second} {
+		if _, err := c.WriteTo(want, addr); err != nil {
+			t.Fatal(err)
+		}
+		if got := scopedQUICFixtureTake(t, socket.writes); !bytes.Equal(got, want) {
+			t.Fatal("original socket changed its datagram")
+		}
+	}
+	c.mu.Lock()
+	pinned := c.pinned && len(c.buffer) == 0 && c.timer == nil
+	c.mu.Unlock()
+	if !pinned {
+		t.Fatal("new connection did not disarm replay")
+	}
+	socket.incoming <- scopedQUICFixtureRead{err: syscall.ECONNREFUSED}
+	if _, _, err := c.ReadFrom(nil); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatal("pinned association retried a read error", err)
+	}
+}
+
+func TestRouteScopedUDPShutdownClosesAssociationBetweenTrackers(t *testing.T) {
+	pool, err := fakeip.New(fakeip.Options{IPNet: netip.MustParsePrefix("198.18.0.0/29"), Size: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := pool.Lookup("scope.example")
+	mapping, err := pool.ObserveMapping(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := mapping.AcquirePin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pin.Release()
+	first, next := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(next, 2)
+	dialing := make(chan struct{})
+	c := scopedQUICFixtureConn(t, a, 2, func(ctx context.Context, _ *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		close(dialing)
+		<-ctx.Done()
+		return b, nil // A late adapter return must still be closed without replay.
+	})
+	c.mappingPin = pin
+	tracker := statistic.NewScopedUDPTracker(a.raw, c, statistic.DefaultManager, &C.Metadata{}, nil)
+	a.io, a.tracker = tracker, tracker
+	entry := &routeScopedUDPEntry{slot: routeScopedUDPSlot{source: t.Name()}, actor: &routeScopedProxy{}, sender: newPacketSender()}
+	entry.connection.Store(c)
+	if _, created := retainRouteScopedUDPEntry(entry); !created {
+		t.Fatal("could not register logical association")
+	}
+	defer entry.remove()
+	if _, err := c.WriteTo(scopedQUICFixtureInitial(t), net.UDPAddrFromAddrPort(c.peer)); err != nil {
+		t.Fatal(err)
+	}
+	scopedQUICFixtureTake(t, dialing)
+	if statistic.DefaultManager.Get(tracker.ID()) != nil {
+		t.Fatal("previous egress tracker still live during the fallback gap")
+	}
+	CloseRouteScopedUDPAssociations()
+	scopedQUICFixtureTake(t, next.closed)
+	if len(next.writes) != 0 || !entry.closed.Load() || entry.sender.ctx.Err() == nil {
+		t.Fatal("shutdown left a fallback replay or sender running")
+	}
+	if err := pool.FlushFakeIP(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.Lookup("other.example"); got != address {
+		t.Fatal("the fake IP pin survived logical association shutdown", got)
 	}
 }
 

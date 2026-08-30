@@ -3,6 +3,9 @@ package app.netpilot.android
 import io.nekohasekai.mihomo.Mihomo
 import org.json.JSONObject
 
+internal val AndroidTunnelArtifactDescriptor.routeAuthorityHash: String
+    get() = "sha256:$configSHA256"
+
 internal interface AndroidRuntimeRouteCatalogOwnerPort {
     fun bind(ownerEpoch: String, artifactSHA256: String)
     fun clear(ownerEpoch: String)

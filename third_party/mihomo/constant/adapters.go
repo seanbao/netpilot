@@ -295,6 +295,13 @@ func (s *packetAdapter) Key() string {
 	return s.key
 }
 
+func (s *packetAdapter) WriteBackForNATKey(b []byte, addr net.Addr, key string) (int, error) {
+	if wb, ok := s.UDPPacket.(NATKeyWriteBack); ok {
+		return wb.WriteBackForNATKey(b, addr, key)
+	}
+	return s.WriteBack(b, addr)
+}
+
 func NewPacketAdapter(packet UDPPacket, metadata *Metadata) PacketAdapter {
 	return &packetAdapter{
 		packet,
@@ -305,6 +312,11 @@ func NewPacketAdapter(packet UDPPacket, metadata *Metadata) PacketAdapter {
 
 type WriteBack interface {
 	WriteBack(b []byte, addr net.Addr) (n int, err error)
+}
+
+// NATKeyWriteBack is implemented by inbounds that store reply sockets in NAT.
+type NATKeyWriteBack interface {
+	WriteBackForNATKey(b []byte, addr net.Addr, key string) (int, error)
 }
 
 type WriteBackProxy interface {

@@ -279,6 +279,68 @@ func TestSelectorOverridesPauseOnlyTheManuallySelectedGroupGrant(t *testing.T) {
 	}
 }
 
+func TestSelectorOverrideResetsPauseOnlyGrantsForClearedGroups(t *testing.T) {
+	for _, resetAll := range []bool{false, true} {
+		name := "group"
+		if resetAll {
+			name = "all"
+		}
+		t.Run(name, func(t *testing.T) {
+			svc := New()
+			t.Cleanup(func() { _ = svc.Close() })
+			profile := saveTunnelArtifactProfile(t, svc, selectorProfileYAML)
+			store := svc.stateStore()
+			store.mu.Lock()
+			err := store.mutateAndSaveLocked(func() {
+				stored := store.state.Profiles[profile.ID]
+				stored.SelectorOverrides = &storedSelectorOverrides{Revision: 1, Selections: map[string]string{"Z": "DIRECT"}}
+				store.state.Profiles[profile.ID] = stored
+				collection := store.state.EnhancementGrants
+				for _, name := range []string{"A", "Z"} {
+					record := enhancementFixtureRecord(t, store.state, store.version.Lineage, profile.ID)
+					group := *record.Scope.Rule.OriginalGroup
+					group.Name = name
+					record.ID += "-" + name
+					record.Scope = model.EnhancementGrantScope{Kind: "group", Group: &group}
+					record.IdentitySHA256 = enhancementGrantRecordSHA256(record)
+					collection.Epoch, collection.ClockUnixMS = record.Revision, record.CreatedAtUnixMS
+					collection.Slots = append(collection.Slots, model.EnhancementGrantSlot{
+						ProfileID: profile.ID, ScopeSHA256: enhancementGrantScopeSHA256(record.Scope),
+						Revision: record.Revision, State: model.EnhancementGrantActive, Reason: "saved_fixture",
+						ChangedAtUnixMS: record.CreatedAtUnixMS, Record: &record,
+					})
+				}
+			})
+			store.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := runtimeConfigForMutationTest(t, svc, profile.ID)
+			revision := uint64(1)
+			command := setSelectorGroupSelectionPayload{ProfileID: profile.ID, ExpectedConfigurationRevision: config.ConfigurationRevision,
+				ExpectedControlRevision: &revision, ResetGroup: &selectorGroupReset{GroupName: "Z"}}
+			if resetAll {
+				command.ResetGroup, command.ResetAll = nil, &struct{}{}
+			}
+			now := time.Now()
+			if outcome := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 16652, CoreMutationSetSelectorGroupSelection, command), now); outcome.State != MutationStateCommitted {
+				t.Fatalf("reset did not commit: %+v", outcome)
+			}
+			grants, err := svc.ReadEnhancementGrants(t.Context(), profile.ID)
+			if err != nil || len(grants.Slots) != 2 {
+				t.Fatalf("reset lost saved grants: %+v, %v", grants, err)
+			}
+			for _, slot := range grants.Slots {
+				name := slot.Record.Scope.Group.Name
+				if name == "Z" && (slot.State != model.EnhancementGrantNeedsReview || slot.Reason != "selector_selection_changed") ||
+					name == "A" && slot.State != model.EnhancementGrantActive {
+					t.Fatalf("reset affected the wrong grant: %+v", slot)
+				}
+			}
+		})
+	}
+}
+
 func TestSelectorOverrideSQLiteFailureLeavesNoPartialUpdate(t *testing.T) {
 	store, err := newFileStore(t.TempDir())
 	if err != nil {

@@ -524,9 +524,12 @@ func stopTunLocked() {
 				invalidateDNSCaptureLocked()
 			}
 		}
+	}
+	tunnel.CloseRouteScopedUDPAssociations()
+	if listener != nil {
 		_ = listener.Close()
 	}
-	closeAllConnections()
+	closeTrackedConnections()
 }
 
 // Shutdown is idempotent. It releases Mihomo runtime resources and clears the
@@ -775,6 +778,11 @@ func waitControllerStopped(controller controllerIdentity, timeout time.Duration)
 }
 
 func closeAllConnections() {
+	tunnel.CloseRouteScopedUDPAssociations()
+	closeTrackedConnections()
+}
+
+func closeTrackedConnections() {
 	statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
 		_ = tracker.Close()
 		return true

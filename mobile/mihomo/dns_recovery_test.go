@@ -30,6 +30,11 @@ type mobileDNSRecoveryFixture struct {
 
 func mobileDNSRecovery(t *testing.T) *mobileDNSRecoveryFixture {
 	t.Helper()
+	return mobileDNSRecoveryWithIPv6(t, false)
+}
+
+func mobileDNSRecoveryWithIPv6(t *testing.T, ipv6 bool) *mobileDNSRecoveryFixture {
+	t.Helper()
 	f := &mobileDNSRecoveryFixture{arrived: make(chan struct{}, 8), release: make(chan struct{})}
 	f.answerIP.Store("192.0.2.95")
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -50,6 +55,8 @@ func mobileDNSRecovery(t *testing.T) *mobileDNSRecoveryFixture {
 		if mode == 0 {
 			reply.Rcode = D.RcodeNameError
 			reply.Ns = []D.RR{&D.SOA{Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeSOA, Class: D.ClassINET, Ttl: 120}, Ns: "ns.controlled.test.", Mbox: "admin.controlled.test.", Minttl: 120}}
+		} else if ipv6 && q.Question[0].Qtype == D.TypeAAAA {
+			reply.Answer = []D.RR{&D.AAAA{Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeAAAA, Class: D.ClassINET, Ttl: 60}, AAAA: net.IPv6loopback}}
 		} else {
 			reply.Answer = []D.RR{&D.A{Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 60}, A: net.ParseIP(f.answerIP.Load().(string))}}
 		}
@@ -57,7 +64,7 @@ func mobileDNSRecovery(t *testing.T) *mobileDNSRecoveryFixture {
 	})}
 	go func() { done <- server.ActivateAndServe() }()
 	<-ready
-	f.r = dns.NewResolver(dns.Config{Main: []dns.NameServer{{Net: "udp", Addr: pc.LocalAddr().String()}}})
+	f.r = dns.NewResolver(dns.Config{IPv6: ipv6, Main: []dns.NameServer{{Net: "udp", Addr: pc.LocalAddr().String()}}})
 	operations.Lock()
 	previousPublication := dnsSystemDNSPublicationToken
 	dnsSystemDNSPublicationToken = freshDNSRuntimeToken()

@@ -1819,7 +1819,8 @@ class NetpilotVpnService : VpnService() {
                 routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(),
                 routeCatalogOwner = AndroidRuntimeRouteCatalogOwner,
                 ordinaryObservations = AndroidOrdinaryRouteObservation,
-                initialSelectorControlRevision = request.selectorControlRevision,
+                initialSelectorControlRevision = request.selectorControlState.revision,
+                initialOverriddenSelectorGroups = request.selectorControlState.overriddenGroups,
             )
         },
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,
@@ -4613,7 +4614,8 @@ class NetpilotVpnService : VpnService() {
         command: app.netpilot.contract.v1.SetSelectorGroupSelectionRequest,
     ): Boolean {
         if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return false
-        return runtimeMonitorCoordinator.applySelectorGroupSelection(expectedSession, command)
+        val applied = runtimeMonitorCoordinator.applySelectorGroupSelection(expectedSession, command)
+        return applied && instanceComposition.snapshot().ownerLease == expectedLease && activeService === this
     }
 
     internal fun readLiveSelectorGroupsFromProcess(

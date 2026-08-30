@@ -101,7 +101,7 @@ func captureRuntimeConfigSnapshotAtLocked(
 	changes := sourceState.RuntimeChanges[profileID]
 	return runtimeConfigSnapshot{
 		static:                        static,
-		stateVersion:                  static.key.stateVersion,
+		stateVersion:                  store.versionLocked(),
 		selectorOverrides:             stored.SelectorOverrides.snapshot(),
 		observations:                  observations,
 		observationTotal:              observationTotal,

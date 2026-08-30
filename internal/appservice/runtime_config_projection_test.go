@@ -339,3 +339,109 @@ func BenchmarkRuntimeConfigPreview500Nodes2000Rules(b *testing.B) {
 		})
 	}
 }
+
+func TestRuntimeConfigProjectionReusedAcrossCommittedTelemetryAndSelectorOverrides(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newServiceWithStore(store)
+	t.Cleanup(func() { _ = svc.Close() })
+	profile := saveTunnelArtifactProfile(t, svc, selectorProfileYAML)
+	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{Enabled: true, LogLevel: "info"})
+	// Older saved profiles can require reading YAML for their selector default.
+	store.mu.Lock()
+	err = store.mutateAndSaveLocked(func() {
+		stored := store.state.Profiles[profile.ID]
+		stored.Profile = cloneProfile(stored.Profile)
+		stored.Profile.ProxyGroups[0].DefaultSelected = ""
+		store.state.Profiles[profile.ID] = stored
+	})
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capture := func() runtimeConfigSnapshot {
+		t.Helper()
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		snapshot, err := captureRuntimeConfigSnapshotLocked(store, model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+		if err != nil || snapshot.stateVersion != store.versionLocked() {
+			t.Fatalf("RuntimeConfig state version = %+v, want %+v: %v", snapshot.stateVersion, store.versionLocked(), err)
+		}
+		return snapshot
+	}
+	initial := capture()
+	if initial.static.profile.ProxyGroups[0].DefaultSelected != "DIRECT" {
+		t.Fatal("fixture did not recover the authored YAML default")
+	}
+	version := initial.stateVersion
+	checkCommit := func(kind string) runtimeConfigSnapshot {
+		t.Helper()
+		store.flushRuntimeSave()
+		current := capture()
+		if current.stateVersion.Generation <= version.Generation {
+			t.Fatalf("%s did not advance the committed state version", kind)
+		}
+		if current.static != initial.static {
+			t.Fatalf("%s reparsed the static RuntimeConfig projection", kind)
+		}
+		version = current.stateVersion
+		return current
+	}
+
+	for i := 1; i <= 3; i++ {
+		observation, err := reportRuntimeObservationsWithEvidenceForTest(svc, t.Context(), model.ReportRuntimeObservationRequest{
+			ProfileID: profile.ID, ReceiptOnly: true,
+			Observations: []model.RuntimeObservation{{ID: fmt.Sprintf("projection-flow-%d", i), State: "closed", Network: "tcp",
+				Host: "projection.example", CreatedAt: 100, ObservedAt: 101, ClosedAt: 101}},
+		})
+		if err != nil || observation.AcceptedCount != 1 {
+			t.Fatalf("observation report = %+v, %v", observation, err)
+		}
+		checkCommit("closed observation")
+
+		dns := runtimeDNSTestRequest(t, svc, profile.ID, 1)
+		dns.ReportScope.Capture.CaptureID = fmt.Sprintf("%032x", i)
+		dns.Entries[0].Event.Capture = dns.ReportScope.Capture
+		dns.Entries[0].Event.OperationID = fmt.Sprintf("dns:%d", i)
+		dns.BufferSnapshot.BufferEpoch = fmt.Sprintf("%032x", 100+i)
+		dns.BufferSnapshot.BatchToken = dns.BufferSnapshot.BufferEpoch + ":1:1"
+		if result := runtimeDNSTestReport(t, svc, dns); result.AcceptedCount != 1 {
+			t.Fatalf("DNS report = %+v", result)
+		}
+		checkCommit("DNS evidence")
+
+		metric, err := reportMetricSamplesWithEvidenceForTest(svc, t.Context(), model.ReportMetricSampleRequest{
+			ProfileID: profile.ID,
+			Samples: []model.MetricSample{{ID: fmt.Sprintf("projection-metric-%d", i), MatchKind: "domain",
+				MatchValue: "projection.example", Path: model.PathRef{Type: "direct"}, Success: true, LatencyMS: 20}},
+		})
+		if err != nil || metric.AcceptedCount != 1 {
+			t.Fatalf("metric report = %+v, %v", metric, err)
+		}
+		checkCommit("metric samples")
+	}
+
+	selectorRevision := uint64(0)
+	command := setSelectorGroupSelectionPayload{ProfileID: profile.ID, ExpectedConfigurationRevision: initial.static.configurationRevision,
+		ExpectedControlRevision: &selectorRevision, Select: &selectorGroupSelect{GroupName: "A", MemberName: "DIRECT"}}
+	now := time.Now()
+	if outcome := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 16653, CoreMutationSetSelectorGroupSelection, command), now); outcome.State != MutationStateCommitted {
+		t.Fatalf("selector override did not commit: %+v", outcome)
+	}
+	if overrides := checkCommit("selector override").selectorOverrides; overrides == nil || overrides.ControlRevision != 1 {
+		t.Fatalf("cached configuration omitted the new selector revision: %+v", overrides)
+	}
+
+	policy := runtimePolicyMutationPayloadForTest(t, svc, profile.ID, model.RuntimePolicy{Enabled: true, LogLevel: "debug"})
+	if outcome := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 16654, CoreMutationUpsertRuntimePolicy, policy), now); outcome.State != MutationStateCommitted {
+		t.Fatalf("runtime policy did not commit: %+v", outcome)
+	}
+	after := capture()
+	if after.static == initial.static || after.static.key.configProjectionVersion <= initial.static.key.configProjectionVersion ||
+		after.static.policy.LogLevel != "debug" || after.static.configurationRevision == initial.static.configurationRevision {
+		t.Fatal("configuration commit did not refresh the projection")
+	}
+}

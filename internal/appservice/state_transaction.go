@@ -29,7 +29,7 @@ func (s *stateStore) mutateAndSaveLocked(mutate func()) error {
 		}
 		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
 		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
-		s.version = nextVersion
+		s.advanceCommittedVersionLocked(nextVersion, &before)
 		return nil
 	}
 	if err := s.takeRuntimeSaveErrorLocked(); err != nil {
@@ -88,7 +88,7 @@ func (s *stateStore) mutateAndSaveIfChangedLocked(mutate func() bool) error {
 		}
 		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
 		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
-		s.version = nextVersion
+		s.advanceCommittedVersionLocked(nextVersion, &before)
 		return nil
 	}
 	if err := s.takeRuntimeSaveErrorLocked(); err != nil {

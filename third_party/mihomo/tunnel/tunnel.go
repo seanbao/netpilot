@@ -634,10 +634,17 @@ func handleUDPConn(packet C.PacketAdapter) {
 	packet = ownerBound
 	dispatcher := activeSniffer()
 	slot, slotOK := routeScopedUDPPacketSlot(packet)
-	needsSniff := dispatcher != nil && (!routeScopedUDPHostAvailable(dispatcher, slot.host) ||
-		dispatcher.RequiresUDPSniff(metadata, slot.host) || dispatcher.ForceDomain(metadata.Host))
-	if slotOK && handleRouteScopedUDPPacket(packet, slot, needsSniff) {
-		return
+	needsSniff := dispatcher != nil && dispatcher.RequiresUDPSniff(metadata, slot.host)
+	if slotOK {
+		scopeAllowed := !needsSniff && routeScopedUDPHostAvailable(dispatcher, slot.host)
+		if handleRouteScopedUDPPacket(packet, slot, needsSniff, scopeAllowed) {
+			return
+		}
+	}
+	// A verified FakeIP mapping can be used for scoped admission. On a native
+	// miss, retain the configured sniffing policy for the original packet too.
+	if !needsSniff && dispatcher != nil && metadata.Host == "" && slot.host != "" {
+		needsSniff = dispatcher.RequiresUDPSniff(metadata, "")
 	}
 
 	if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata
@@ -647,13 +654,18 @@ func handleUDPConn(packet C.PacketAdapter) {
 	}
 
 	key := packet.Key()
+	if needsSniff {
+		// Sniffed metadata can choose a different rule even for this same source.
+		// The sniffer and its socket belong to the original destination.
+		key = fmt.Sprintf("sniff/%q/%d/%q/%q/%q/%s/%q", key, metadata.Type, metadata.SpecialProxy,
+			metadata.SpecialRules, slot.host, metadata.DstIP.Unmap(), metadata.RemoteAddress())
+	}
 	var packetSource *packetSender
 	sender, loaded := natTable.GetOrCreateWithNativeSource(key, func() (C.PacketSender, any) {
 		sender := newPacketSender()
 		packetSource = sender
-		if dispatcher != nil {
-			wrapped := dispatcher.UDPSniff(packet, sender, slot.host)
-			return wrapped, pendingRouteNativeUDPSource(key, wrapped, metadata)
+		if needsSniff {
+			return dispatcher.UDPSniff(packet, sender, slot.host), nil
 		}
 		return sender, pendingRouteNativeUDPSource(key, sender, metadata)
 	})
@@ -730,9 +742,14 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 
 			sender.AddMapping(originMetadata, dialMetadata)
-			noteRouteNativeUDPSource(key, sender, proxy, originMetadata, dialMetadata)
 			oAddrPort := dialMetadata.AddrPort()
-			writeBackProxy := nat.NewWriteBackProxy(packet)
+			var writeBackProxy C.WriteBackProxy
+			if needsSniff {
+				writeBackProxy = nat.NewWriteBackProxyForNATKey(packet, key)
+			} else {
+				noteRouteNativeUDPSource(key, sender, proxy, originMetadata, dialMetadata)
+				writeBackProxy = nat.NewWriteBackProxy(packet)
+			}
 			observation := newRoutePacketObservation(attempt, originMetadata, dialMetadata)
 			packetSource.observation = observation
 
@@ -749,15 +766,6 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 			sender.Process(pc, proxy)
 		}()
-	}
-	if loaded && needsSniff {
-		// An existing source NAT entry cannot sniff or apply the original
-		// rules to a different target. Keep its held socket on its own flow.
-		source, ok := loadRouteNativeUDPSource(key)
-		if !slotOK || !ok || source.sender != sender || source.slot != slot {
-			packet.Drop()
-			return
-		}
 	}
 	sender.Send(packet) // nonblocking
 }

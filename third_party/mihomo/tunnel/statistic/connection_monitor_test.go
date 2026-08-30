@@ -150,6 +150,22 @@ func TestConnectionsMonitorResetRecoversKnownTerminalAfterRetention(t *testing.T
 	}
 }
 
+func TestResetRecentlyClosedDoesNotSynthesizePriorSessionClosures(t *testing.T) {
+	m := testManager()
+	now := time.Now()
+	flow := monitorTestTracker(m, now, &C.Metadata{Host: "prior.example"})
+	before := m.snapshotConnectionMonitor("", now)
+	if len(before.Connections) != 1 {
+		t.Fatal("monitor did not retain the active row")
+	}
+	m.Leave(flow)
+	m.ResetRecentlyClosed()
+	after := m.snapshotConnectionMonitor(before.Cursor, now.Add(time.Second))
+	if after == nil || !after.Full || len(after.Connections) != 0 {
+		t.Fatalf("cleared session emitted a terminal row: %#v", after)
+	}
+}
+
 func TestConnectionsMonitorConcurrentResetFencesOldTrackersAndNodes(t *testing.T) {
 	m := testManager()
 	old := monitorTestTracker(m, time.Now(), &C.Metadata{Host: "old.example"})

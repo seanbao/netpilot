@@ -12,7 +12,7 @@ internal data class AndroidRuntimeMonitorRequest(
     val artifactOwner: AndroidTunnelArtifactOwner? = null,
     val appliedSourceReceipt: AndroidAppliedArtifactSourceReceipt? = null,
     val observationOwnerEpoch: String = "",
-    val selectorControlRevision: Long = 0L,
+    val selectorControlState: AndroidSelectorControlState = AndroidSelectorControlState(),
 ) {
     val valid: Boolean
         get() = profileID.isNotBlank() &&
@@ -158,14 +158,15 @@ internal class AndroidRuntimeMonitorCoordinator(
     fun applySelectorGroupSelection(
         expectedSession: AndroidTunnelSessionRef,
         command: SetSelectorGroupSelectionRequest,
-    ): Boolean = synchronized(operationLock) {
+    ): Boolean {
         val entry = synchronized(stateLock) {
             current?.takeIf {
                 !it.failurePending && it.request.sessionRef == expectedSession &&
                     it.request.profileID == command.profileId
             }
-        } ?: return@synchronized false
-        entry.monitor.active && entry.monitor.applySelectorGroupSelection(command)
+        } ?: return false
+        if (!entry.monitor.active || !entry.monitor.applySelectorGroupSelection(command)) return false
+        return synchronized(stateLock) { current === entry && !entry.failurePending }
     }
 
     fun readLiveSelectorGroups(profileID: String): ReadLiveSelectorGroupsResponse = synchronized(operationLock) {

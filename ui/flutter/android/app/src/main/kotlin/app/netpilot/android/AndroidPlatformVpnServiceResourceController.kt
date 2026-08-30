@@ -169,7 +169,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                         artifactOwner = command.desiredOwner,
                         appliedSourceReceipt = command.appliedSourceReceipt,
                         observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
-                        selectorControlRevision = handle.selectorControlRevision,
+                        selectorControlState = handle.selectorControlState,
                     ),
                 ) ?: error("native start did not create a runtime monitor")
                 monitorLease = monitor
@@ -374,7 +374,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                         artifactOwner = desired,
                         appliedSourceReceipt = appliedSourceReceipt,
                         observationOwnerEpoch = context?.ownerEpoch.orEmpty(),
-                        selectorControlRevision = replacementHandle.selectorControlRevision,
+                        selectorControlState = replacementHandle.selectorControlState,
                     ),
                 ) ?: error("native replacement did not create a runtime monitor")
                 monitorLease = monitor

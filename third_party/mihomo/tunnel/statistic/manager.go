@@ -162,6 +162,7 @@ func (m *Manager) ResetRecentlyClosed() {
 	m.monitor.mu.Lock()
 	defer m.monitor.mu.Unlock()
 	m.monitor.cursor = ""
+	m.monitor.rows = nil
 	m.clearRecentlyClosed()
 }
 

@@ -122,10 +122,32 @@ func readLiveSelectorGroup(name string, sel *outboundgroup.Selector) liveSelecto
 // owner in memory. Only subsequent dials use the selection by default.
 func ApplySelectorGroupSelectionJSON(ownerEpoch, groupName, memberName string, resetToDefault, resetAll, closeExisting bool) (string, error) {
 	operations.Lock()
-	defer operations.Unlock()
+	switchStarted := time.Now()
+	receipt, err := applySelectorGroupSelectionLocked(ownerEpoch, groupName, memberName, resetToDefault, resetAll)
+	operations.Unlock()
+	if err != nil {
+		return "", err
+	}
+	if closeExisting && len(receipt.AppliedGroups) > 0 {
+		statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
+			info := tracker.Info()
+			if !info.Start.After(switchStarted) && slices.ContainsFunc(info.Chain, func(name string) bool {
+				_, switched := slices.BinarySearch(receipt.AppliedGroups, name)
+				return switched
+			}) && tracker.Close() == nil {
+				receipt.ClosedConnections++
+			}
+			return true
+		})
+	}
+	return encodeSelectorSelectionReceipt(receipt)
+}
+
+func applySelectorGroupSelectionLocked(ownerEpoch, groupName, memberName string, resetToDefault, resetAll bool) (selectorSelectionReceipt, error) {
+	receipt := selectorSelectionReceipt{AppliedGroups: []string{}}
 	owner := currentRouteAuthorityOwner.Load()
 	if owner == nil || owner.OwnerEpoch != ownerEpoch || !owner.currentLocked() {
-		return "", errRouteAuthorityReadStale
+		return receipt, errRouteAuthorityReadStale
 	}
 
 	proxies := tunnel.Proxies()
@@ -133,25 +155,18 @@ func ApplySelectorGroupSelectionJSON(ownerEpoch, groupName, memberName string, r
 	if resetAll {
 		groups = slices.Sorted(maps.Keys(proxies))
 	}
-	switchStarted := time.Now()
-	receipt := selectorSelectionReceipt{AppliedGroups: []string{}}
 	for _, group := range groups {
 		sel := runtimeSelector(proxies[group])
 		if sel == nil {
 			if resetAll {
 				continue
 			}
-			return "", fmt.Errorf("Mihomo group %q is not a selector", group)
+			return receipt, fmt.Errorf("Mihomo group %q is not a selector", group)
 		}
-		target := memberName
 		if resetToDefault || resetAll {
-			target = selectorDefault(sel)
-		}
-		if err := sel.Set(target); err != nil {
-			if resetAll {
-				continue // A provider can replace members while its selector is being reset.
-			}
-			return "", fmt.Errorf("set Mihomo selector %q: %w", group, err)
+			sel.ResetToDefault()
+		} else if err := sel.Set(memberName); err != nil {
+			return receipt, fmt.Errorf("set Mihomo selector %q: %w", group, err)
 		}
 		receipt.AppliedGroups = append(receipt.AppliedGroups, group)
 	}
@@ -159,20 +174,8 @@ func ApplySelectorGroupSelectionJSON(ownerEpoch, groupName, memberName string, r
 		// Publish structural observation authority for the new selector state.
 		// A failed capture must preserve the successful selection.
 		_, _ = tunnel.CaptureRouteAuthorityCatalog()
-		if closeExisting {
-			statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
-				info := tracker.Info()
-				if !info.Start.After(switchStarted) && slices.ContainsFunc(info.Chain, func(name string) bool {
-					_, switched := slices.BinarySearch(receipt.AppliedGroups, name)
-					return switched
-				}) && tracker.Close() == nil {
-					receipt.ClosedConnections++
-				}
-				return true
-			})
-		}
 	}
-	return encodeSelectorSelectionReceipt(receipt)
+	return receipt, nil
 }
 
 // ApplyInitialSelectorOverridesJSON replays Core's saved choices after a native
@@ -191,6 +194,9 @@ func ApplyInitialSelectorOverridesJSON(overridesJSON string) (string, error) {
 			receipt.AppliedGroups = append(receipt.AppliedGroups, group)
 		}
 	}
+	if len(receipt.AppliedGroups) > 0 {
+		_, _ = tunnel.CaptureRouteAuthorityCatalog()
+	}
 	return encodeSelectorSelectionReceipt(receipt)
 }
 
@@ -200,20 +206,6 @@ func runtimeSelector(proxy C.Proxy) *outboundgroup.Selector {
 	}
 	sel, _ := proxy.Adapter().(*outboundgroup.Selector)
 	return sel
-}
-
-func selectorDefault(sel *outboundgroup.Selector) string {
-	members := sel.Proxies()
-	defaultName := sel.RouteDefaultSelected()
-	for _, member := range members {
-		if member.Name() == defaultName {
-			return defaultName
-		}
-	}
-	if len(members) == 0 {
-		return ""
-	}
-	return members[0].Name()
 }
 
 func encodeSelectorSelectionReceipt(receipt selectorSelectionReceipt) (string, error) {

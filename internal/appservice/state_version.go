@@ -28,6 +28,13 @@ func (s *stateStore) versionLocked() model.StateVersion {
 	return s.version
 }
 
+func (s *stateStore) advanceCommittedVersionLocked(next model.StateVersion, before *stateFile) {
+	if next.Lineage != s.version.Lineage || before == nil || !sameRuntimeConfigInputs(*before, s.state) {
+		s.configProjectionVersion++
+	}
+	s.version = next
+}
+
 func (s *stateStore) nextVersionLocked() (model.StateVersion, error) {
 	validationVersion := s.version
 	if validationVersion.Generation == 0 {

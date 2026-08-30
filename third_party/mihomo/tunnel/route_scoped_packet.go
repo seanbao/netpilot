@@ -46,6 +46,7 @@ type routeScopedUDPEntry struct {
 	actor       *routeScopedProxy
 	original    C.Proxy // Native hard-boundary exception, never an enhanced actor.
 	closed      atomic.Bool
+	connection  atomic.Pointer[routeScopedUDPPacketConn]
 	association atomic.Pointer[RouteScopedUDPAssociation]
 	mapping     resolver.FakeIPMappingObservation
 }
@@ -189,7 +190,7 @@ func routeScopedUDPMetadataSlot(source string, m *C.Metadata) (routeScopedUDPSlo
 // leaves that native table/path completely unchanged. Existing associations
 // are found before consulting fresh consent/DNS clocks; they keep their real
 // socket after the pre-handshake Initial window and never rerank.
-func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot, needsSniff bool) bool {
+func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot, needsSniff, scopeAllowed bool) bool {
 	routeScopedUDPAssociations.Lock()
 	entry := routeScopedUDPAssociations.entries[slot]
 	protectedSource := false
@@ -232,7 +233,7 @@ func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot,
 		return false
 	}
 	ctx := context.Background()
-	if !needsSniff {
+	if scopeAllowed {
 		ctx = context.WithValue(ctx, routeScopedUDPSelectionContextKey{}, true)
 	}
 	proxy, rule, err := resolveMetadataContext(ctx, m)
@@ -307,13 +308,40 @@ func (e *routeScopedUDPEntry) remove() {
 	routeScopedUDPAssociations.Unlock()
 }
 
+// CloseRouteScopedUDPAssociations closes logical associations, including those
+// whose previous egress tracker has been retired while a retry is dialing.
+func CloseRouteScopedUDPAssociations() {
+	routeScopedUDPAssociations.Lock()
+	entries := make([]*routeScopedUDPEntry, 0, len(routeScopedUDPAssociations.entries))
+	for _, e := range routeScopedUDPAssociations.entries {
+		if e.actor != nil {
+			e.closed.Store(true)
+			entries = append(entries, e)
+		}
+	}
+	routeScopedUDPAssociations.Unlock()
+
+	// Cancel all dials before closing any socket, which may block.
+	for _, e := range entries {
+		e.sender.Close()
+		if conn := e.connection.Load(); conn != nil {
+			conn.cancel()
+		}
+	}
+	for _, e := range entries {
+		if conn := e.connection.Load(); conn != nil {
+			_ = conn.Close()
+		}
+	}
+}
+
 func (e *routeScopedUDPEntry) accepts(packet C.PacketAdapter) bool {
 	slot, ok := routeScopedUDPPacketSlot(packet)
 	return e != nil && !e.closed.Load() && ok && slot == e.slot
 }
 
 func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
-	ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
+	ctx, cancel := context.WithTimeout(e.sender.ctx, C.DefaultUDPTimeout)
 	defer cancel()
 	m := e.metadata.Pure()
 	var pin resolver.FakeIPMappingPin
@@ -348,6 +376,7 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 			raw, _, err = listenRoutePacket(ctx, proxy, m)
 		}
 	}
+	cancel()
 	if err != nil || raw == nil {
 		e.remove()
 		e.sender.Close()
@@ -362,12 +391,18 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 		logRouteScopedUDPSetupFailure("actor_binding", 0, errRouteScopedUDPReturnedConnection)
 		return
 	}
-	logMetadata(e.metadata, rule, raw)
 	var pc C.PacketConn
 	if ok {
 		conn.mu.Lock()
 		conn.mappingPin = pin
 		transferred = true
+		e.connection.Store(conn)
+		if e.closed.Load() {
+			conn.mu.Unlock()
+			_ = conn.Close()
+			e.remove()
+			return
+		}
 		conn.track = func(attempt *routeScopedUDPAttempt) {
 			association := attempt.association
 			metadata := e.metadata.Clone()
@@ -383,6 +418,7 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 		recordObservedRouteSource(e.metadata, raw.Chains(), nil, false)
 		pc = statistic.NewUDPTracker(raw, statistic.DefaultManager, e.metadata, rule, 0, 0, true)
 	}
+	logMetadata(e.metadata, rule, raw)
 	e.sender.AddMapping(first.Metadata(), m)
 	writeBack := nat.NewWriteBackProxy(first)
 	go handleUDPToLocalWithCleanup(writeBack, pc, e.sender, m.AddrPort(), nil, func() { e.remove() })
@@ -710,10 +746,10 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 		return nil, err
 	}
 	*m = *attempt.association.metadata.Clone()
-	ctx, cancel := context.WithCancel(ctx)
+	connCtx, cancel := context.WithCancel(context.Background())
 	conn := &routeScopedUDPPacketConn{
 		active: attempt, peer: attempt.association.peer, attemptLimit: uint32(len(actors)),
-		ctx: ctx, cancel: cancel, timeout: routeScopedQUICInitialTimeout(),
+		ctx: connCtx, cancel: cancel, timeout: routeScopedQUICInitialTimeout(),
 		dialNext: func(ctx context.Context, prior *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
 			return sequence.listen(ctx, prior.association.metadata, int(prior.ordinal))
 		},

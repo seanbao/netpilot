@@ -93,7 +93,7 @@ func verifyTargetQUIC(parent context.Context, request targetverify.Request, resu
 		addError("quic_handshake", err)
 		return result
 	}
-	handshakeMS := time.Since(started).Milliseconds()
+	handshakeMS := targetQUICHandshakeMillis(time.Since(started))
 	state := conn.ConnectionState().TLS
 	if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "h3" ||
 		len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
@@ -101,7 +101,7 @@ func verifyTargetQUIC(parent context.Context, request targetverify.Request, resu
 		return result
 	}
 	result.NegotiatedALPN = state.NegotiatedProtocol
-	result.QUICHandshakeMS = uint32(max(1, handshakeMS))
+	result.QUICHandshakeMS = handshakeMS
 	result.CertificateSHA256 = quicVerificationHash(state.PeerCertificates[0].Raw)
 	result.Layers = append(result.Layers, targetverify.Layer{Name: "quic_handshake", Outcome: "verified"})
 	if request.HTTP != nil {
@@ -110,6 +110,10 @@ func verifyTargetQUIC(parent context.Context, request targetverify.Request, resu
 		}
 	}
 	return result
+}
+
+func targetQUICHandshakeMillis(elapsed time.Duration) uint32 {
+	return uint32(min(max(elapsed.Milliseconds(), 1), targetverify.MaxDuration.Milliseconds()))
 }
 
 var errTargetHTTP3Contract = errors.New("HTTP/3 content contract mismatch")

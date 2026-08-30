@@ -128,6 +128,8 @@ func (q *quicPacketSender) Send(current constant.PacketAdapter) {
 
 // DoSniff wait sniffer recv all fragments and update the domain
 func (q *quicPacketSender) DoSniff(metadata *constant.Metadata) error {
+	timer := time.NewTimer(quicWaitConn)
+	defer timer.Stop()
 	select {
 	case <-q.chClose:
 		q.lock.RLock()
@@ -137,7 +139,7 @@ func (q *quicPacketSender) DoSniff(metadata *constant.Metadata) error {
 		}
 		q.lock.RUnlock()
 		break
-	case <-time.After(quicWaitConn):
+	case <-timer.C:
 		q.close()
 	}
 
@@ -179,16 +181,50 @@ type QUICInitialInfo struct {
 // Empty, unsupported or malformed QUIC-like payloads have an empty state.
 // Zero-RTT detection checks headers only, since its keys require a TLS session.
 func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
+	var stream quicCryptoStream
+	info, ok := inspectQUICInitial(data, stream.add)
+	result := QUICInitialInfo{State: info.State, CoalescedZeroRTT: info.CoalescedZeroRTT,
+		InitialOnly: info.InitialOnly, StartsClientHello: info.StartsClientHello}
+	if sni, err := stream.serverName(); err == nil && sni != nil && info.validFrames {
+		result.SNI = *sni
+	}
+	return result, ok
+}
+
+// QUICInitialConnectionID identifies a client Initial flight. The lengths are
+// part of the identity since a connection ID can end with zero bytes.
+type QUICInitialConnectionID struct {
+	Version                uint32
+	DCID, SCID             [20]byte
+	DCIDLength, SCIDLength uint8
+}
+
+type QUICInitialFallbackInfo struct {
+	Connection        QUICInitialConnectionID
+	State             string
+	CoalescedZeroRTT  bool
+	InitialOnly       bool
+	StartsClientHello bool
+	validFrames       bool
+}
+
+// ClassifyQUICInitialForFallback checks Initial packets without allocating or
+// reassembling a TLS CRYPTO stream. Its result retains no packet storage.
+func ClassifyQUICInitialForFallback(data []byte) (QUICInitialFallbackInfo, bool) {
+	return inspectQUICInitial(data, nil)
+}
+
+func inspectQUICInitial(data []byte, add func(uint64, []byte)) (QUICInitialFallbackInfo, bool) {
 	if len(data) == 0 || len(data) > maxQUICDatagramSize {
-		return QUICInitialInfo{}, false
+		return QUICInitialFallbackInfo{}, false
 	}
 	if data[0]&0xc0 != 0xc0 {
-		return QUICInitialInfo{State: QUICInitialNonQUIC}, false
+		return QUICInitialFallbackInfo{State: QUICInitialNonQUIC}, false
 	}
 
 	first, err := parseQUICLongPacket(data)
 	if err != nil || first.version == versionDraft29 {
-		return QUICInitialInfo{}, false
+		return QUICInitialFallbackInfo{}, false
 	}
 	var initial quicLongPacket
 	var zeroRTT bool
@@ -200,12 +236,12 @@ func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
 				initial = packet
 			} else if initialOnly {
 				payload, err := packet.decryptInitial()
-				initialOnly = err == nil && visitQUICCryptoFrames(payload, func(uint64, []byte) {}) == nil
+				initialOnly = err == nil && visitQUICCryptoFrames(payload, nil) == nil
 			}
 		case quicPacketType0RTT:
 			zeroRTT = true
 		}
-		initialOnly = initialOnly && packet.kind == quicPacketTypeInitial
+		initialOnly = initialOnly && packet.kind == quicPacketTypeInitial && bytes.Equal(packet.scid, first.scid)
 		if len(rest) == 0 {
 			break
 		}
@@ -217,23 +253,31 @@ func InspectQUICInitial(data []byte) (QUICInitialInfo, bool) {
 		rest = rest[len(packet.data):]
 	}
 	if initial.data == nil {
-		return QUICInitialInfo{}, false
+		return QUICInitialFallbackInfo{}, false
 	}
 	payload, err := initial.decryptInitial()
 	if err != nil {
-		return QUICInitialInfo{}, false
+		return QUICInitialFallbackInfo{}, false
 	}
-	info := QUICInitialInfo{State: QUICInitialV1, CoalescedZeroRTT: zeroRTT}
+	info := QUICInitialFallbackInfo{State: QUICInitialV1, CoalescedZeroRTT: zeroRTT}
+	info.Connection.Version = initial.version
+	info.Connection.DCIDLength = uint8(copy(info.Connection.DCID[:], initial.dcid))
+	info.Connection.SCIDLength = uint8(copy(info.Connection.SCID[:], initial.scid))
 	if initial.version == version2 {
 		info.State = QUICInitialV2
 	}
-	var stream quicCryptoStream
-	if visitQUICCryptoFrames(payload, stream.add) == nil {
-		info.InitialOnly = initialOnly
-		info.StartsClientHello = stream.contiguous > 0 && stream.buffer[0] == 1
-		if sni, err := stream.serverName(); err == nil && sni != nil {
-			info.SNI = *sni
+	var startsClientHello bool
+	if visitQUICCryptoFrames(payload, func(offset uint64, frame []byte) {
+		if offset == 0 {
+			startsClientHello = frame[0] == 1
 		}
+		if add != nil {
+			add(offset, frame)
+		}
+	}) == nil {
+		info.validFrames = true
+		info.InitialOnly = initialOnly
+		info.StartsClientHello = startsClientHello
 	}
 	return info, true
 }
@@ -242,6 +286,7 @@ type quicLongPacket struct {
 	version uint32
 	kind    byte
 	dcid    []byte
+	scid    []byte
 	data    []byte
 	pnStart int
 }
@@ -271,7 +316,7 @@ func parseQUICLongPacket(data []byte) (quicLongPacket, error) {
 	if scidLen > 20 || headerLen > len(data) {
 		return quicLongPacket{}, errNotQuic
 	}
-	packet := quicLongPacket{version: version, kind: kind, dcid: dcid, data: data}
+	packet := quicLongPacket{version: version, kind: kind, dcid: dcid, scid: data[7+dcidLen : headerLen], data: data}
 	if kind == quicPacketTypeRetry {
 		// Retry has no Length field and consumes the datagram.
 		return packet, nil
@@ -389,7 +434,7 @@ func visitQUICCryptoFrames(payload []byte, add func(uint64, []byte)) error {
 				return io.ErrShortBuffer
 			}
 			frame, _ := buffer.ReadBytes(int(length))
-			if len(frame) > 0 {
+			if len(frame) > 0 && add != nil {
 				add(offset, frame)
 			}
 		case 0x1c: // CONNECTION_CLOSE

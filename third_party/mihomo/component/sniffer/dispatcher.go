@@ -67,9 +67,30 @@ func (sd *Dispatcher) ForceDomain(host string) bool {
 	return false
 }
 
-// RequiresUDPSniff checks the override policy using an already known target.
+// RequiresUDPSniff checks both the override policy and the configured UDP ports.
 func (sd *Dispatcher) RequiresUDPSniff(metadata *C.Metadata, host string) bool {
-	return sd.shouldOverrideHost(metadata, host)
+	if host == "" {
+		host = metadata.Host
+	}
+	if metadata.NetWork != C.UDP || !sd.shouldOverrideHost(metadata, host) &&
+		!(metadata.Host != "" && metadata.Host != host && sd.shouldOverride(metadata)) {
+		return false
+	}
+	for current := range sd.sniffers {
+		if matchesUDPSniffer(current, metadata.DstPort) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sd *Dispatcher) shouldOverrideUDP(metadata *C.Metadata, knownHost string) bool {
+	return sd.shouldOverride(metadata) || knownHost != "" && knownHost != metadata.Host && sd.shouldOverrideHost(metadata, knownHost)
+}
+
+func matchesUDPSniffer(current sniffer.Sniffer, port uint16) bool {
+	network := current.SupportNetwork()
+	return (network == C.UDP || network == C.ALLNet) && current.SupportPort(port)
 }
 
 // UDPSniff is called when a UDP NAT is created and passed the first initialization packet.
@@ -77,34 +98,26 @@ func (sd *Dispatcher) RequiresUDPSniff(metadata *C.Metadata, host string) bool {
 // This function must be non-blocking, and any blocking operations should be done in the wrapped packetSender.
 func (sd *Dispatcher) UDPSniff(packet C.PacketAdapter, packetSender C.PacketSender, knownHost string) C.PacketSender {
 	metadata := packet.Metadata()
-	if sd.shouldOverride(metadata) || knownHost != "" && sd.shouldOverrideHost(metadata, knownHost) {
-		for current, config := range sd.sniffers {
-			if current.SupportNetwork() == C.UDP || current.SupportNetwork() == C.ALLNet {
-				inWhitelist := current.SupportPort(metadata.DstPort)
-				overrideDest := config.OverrideDest
-
-				if inWhitelist {
-					replaceDomain := func(metadata *C.Metadata, host string) {
-						if sd.domainCanReplace(host) {
-							replaceDomain(metadata, host, overrideDest)
-						} else {
-							log.Debugln("[Sniffer] Skip sni[%s]", host)
-						}
-					}
-
-					if wrapable, ok := current.(sniffer.MultiPacketSniffer); ok {
-						return wrapable.WrapperSender(packetSender, replaceDomain)
-					}
-
-					host, err := current.SniffData(packet.Data())
-					if err != nil {
-						continue
-					}
-
-					replaceDomain(metadata, host)
-					return packetSender
-				}
+	if !sd.shouldOverrideUDP(metadata, knownHost) {
+		return packetSender
+	}
+	for current, config := range sd.sniffers {
+		if !matchesUDPSniffer(current, metadata.DstPort) {
+			continue
+		}
+		replaceDomain := func(metadata *C.Metadata, host string) {
+			if sd.domainCanReplace(host) {
+				replaceDomain(metadata, host, config.OverrideDest)
+			} else {
+				log.Debugln("[Sniffer] Skip sni[%s]", host)
 			}
+		}
+		if wrappable, ok := current.(sniffer.MultiPacketSniffer); ok {
+			return wrappable.WrapperSender(packetSender, replaceDomain)
+		}
+		if host, err := current.SniffData(packet.Data()); err == nil {
+			replaceDomain(metadata, host)
+			return packetSender
 		}
 	}
 

@@ -8,11 +8,18 @@ import (
 )
 
 type writeBackProxy struct {
-	wb atomic.TypedValue[C.WriteBack]
+	wb  atomic.TypedValue[C.WriteBack]
+	key string
 }
 
 func (w *writeBackProxy) WriteBack(b []byte, addr net.Addr) (n int, err error) {
-	return w.wb.Load().WriteBack(b, addr)
+	wb := w.wb.Load()
+	if w.key != "" {
+		if keyed, ok := wb.(C.NATKeyWriteBack); ok {
+			return keyed.WriteBackForNATKey(b, addr, w.key)
+		}
+	}
+	return wb.WriteBack(b, addr)
 }
 
 func (w *writeBackProxy) UpdateWriteBack(wb C.WriteBack) {
@@ -20,7 +27,11 @@ func (w *writeBackProxy) UpdateWriteBack(wb C.WriteBack) {
 }
 
 func NewWriteBackProxy(wb C.WriteBack) C.WriteBackProxy {
-	w := &writeBackProxy{}
+	return NewWriteBackProxyForNATKey(wb, "")
+}
+
+func NewWriteBackProxyForNATKey(wb C.WriteBack, key string) C.WriteBackProxy {
+	w := &writeBackProxy{key: key}
 	w.UpdateWriteBack(wb)
 	return w
 }

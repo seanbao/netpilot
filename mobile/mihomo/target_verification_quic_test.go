@@ -24,6 +24,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	RC "github.com/metacubex/mihomo/rules/common"
 	"github.com/metacubex/mihomo/tunnel"
 	quic "github.com/metacubex/quic-go"
 	"github.com/metacubex/quic-go/http3"
@@ -124,6 +125,57 @@ func TestTargetVerificationQUICHandshakeAndHTTP3(t *testing.T) {
 			}
 			assertQUICLayers(t, row, targetQUICAssociation, targetQUICVerified, content)
 		})
+	}
+}
+
+func TestTargetVerificationQUICUsesRequestedDNSAndRuleAddressFamily(t *testing.T) {
+	for _, tc := range []struct {
+		family              routing.TargetAddressFamily
+		network, bind, deny string
+	}{
+		{routing.TargetFamilyIPv6, "udp6", "[::1]:0", "127.0.0.1/32"},
+		{routing.TargetFamilyIPv4, "udp4", "127.0.0.1:0", "::1/128"},
+	} {
+		t.Run(string(tc.family), func(t *testing.T) {
+			origin, cert, _ := targetQUICOriginOn(t, targetQUICFixtureBody, false, tc.network, tc.bind)
+			roots := x509.NewCertPool()
+			roots.AddCert(cert)
+			dns, request := manualVerificationFixtureWithIPv6(t, roots, true)
+			dns.answerIP.Store("127.0.0.1")
+			dns.mode.Store(1)
+			wrongFamily, err := RC.NewIPCIDR(tc.deny, "REJECT")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tunnel.UpdateRules([]C.Rule{wrongFamily, RC.NewMatch("DIRECT")}, nil, nil)
+			request.Target = routing.TargetIdentity{Kind: routing.TargetDomain, Value: targetQUICFixtureHost,
+				Port: origin.LocalAddr().(*net.UDPAddr).AddrPort().Port(), Protocol: routing.TargetUDP, Family: tc.family}
+			mode := routing.TargetVerificationQUICHandshake
+			request.VerificationMode = &mode
+			receipt := runQUICVerification(t, request)
+			if receipt.Disposition != "completed" || receipt.OriginalAdapter != "DIRECT" || len(receipt.Results) != 1 ||
+				receipt.DNSExchanges != 1 || dns.queries.Load() != 1 {
+				t.Fatalf("requested family did not select the matching DNS answer and rule: %+v", receipt)
+			}
+			assertQUICLayers(t, receipt.Results[0], targetQUICAssociation, targetQUICVerified)
+			assertQUICIdentity(t, receipt.Results[0], cert)
+		})
+	}
+}
+
+func TestQUICVerificationHandshakeMillisClampsToReceiptBounds(t *testing.T) {
+	for _, tc := range []struct {
+		elapsed time.Duration
+		want    uint32
+	}{
+		{time.Microsecond, 1},
+		{25 * time.Millisecond, 25},
+		{targetverify.MaxDuration, 15_000},
+		{targetverify.MaxDuration + time.Millisecond, 15_000},
+	} {
+		if got := targetQUICHandshakeMillis(tc.elapsed); got != tc.want {
+			t.Errorf("handshake duration %s = %d ms, want %d ms", tc.elapsed, got, tc.want)
+		}
 	}
 }
 
@@ -375,6 +427,11 @@ func assertQUICIdentity(t *testing.T, row targetVerificationResult, cert *x509.C
 
 func targetQUICOrigin(t *testing.T, body string, loopbackCertificate bool) (net.PacketConn, *x509.Certificate, *atomic.Int64) {
 	t.Helper()
+	return targetQUICOriginOn(t, body, loopbackCertificate, "udp4", "127.0.0.1:0")
+}
+
+func targetQUICOriginOn(t *testing.T, body string, loopbackCertificate bool, network, address string) (net.PacketConn, *x509.Certificate, *atomic.Int64) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +450,7 @@ func targetQUICOrigin(t *testing.T, body string, loopbackCertificate bool) (net.
 	if err != nil {
 		t.Fatal(err)
 	}
-	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	packet, err := net.ListenPacket(network, address)
 	if err != nil {
 		t.Fatal(err)
 	}

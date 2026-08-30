@@ -165,15 +165,22 @@ func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSe
 	if overrides == nil {
 		overrides = &storedSelectorOverrides{}
 	}
+	var affectedGroup string
+	var clearedGroups map[string]string
 	switch {
 	case payload.Select != nil:
 		if overrides.Selections == nil {
 			overrides.Selections = make(map[string]string)
 		}
 		overrides.Selections[payload.Select.GroupName] = payload.Select.MemberName
+		affectedGroup = payload.Select.GroupName
 	case payload.ResetGroup != nil:
+		if _, exists := overrides.Selections[payload.ResetGroup.GroupName]; exists {
+			affectedGroup = payload.ResetGroup.GroupName
+		}
 		delete(overrides.Selections, payload.ResetGroup.GroupName)
 	case payload.ResetAll != nil:
+		clearedGroups = overrides.Selections
 		overrides.Selections = nil
 	}
 	if len(overrides.Selections) == 0 {
@@ -184,11 +191,15 @@ func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSe
 	if err != nil {
 		return reject("internal", "selector override receipt could not be encoded")
 	}
-	if payload.Select != nil {
+	if affectedGroup != "" || len(clearedGroups) > 0 {
 		// A return to the same member can reproduce the native group digest.
 		// Preserve the saved record but require fresh consent after a manual choice.
 		if _, err := suspendProfileEnhancementGrants(state, payload.ProfileID, "selector_selection_changed", now.UnixMilli(), func(scope model.EnhancementGrantScope) bool {
-			return scope.Group != nil && scope.Group.Name == payload.Select.GroupName
+			if scope.Group == nil {
+				return false
+			}
+			_, cleared := clearedGroups[scope.Group.Name]
+			return cleared || scope.Group.Name == affectedGroup
 		}); err != nil {
 			return reject("failed_precondition", "selector group grant could not be paused")
 		}

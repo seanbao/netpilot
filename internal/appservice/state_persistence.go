@@ -831,8 +831,9 @@ func (s *stateStore) installSnapshot(state stateFile, version model.StateVersion
 		panic(fmt.Sprintf("install invalid state version: %v", err))
 	}
 	ensureStateMaps(&state)
+	before := s.state
 	s.state = state
-	s.version = version
+	s.advanceCommittedVersionLocked(version, &before)
 	s.businessVersion = version
 	s.runtimeHistoryRef = runtimeHistoryReference{}
 	if err := validateRuntimeHistoryReference(state.RuntimeHistoryRef); err == nil {
@@ -1232,13 +1233,13 @@ func (s *stateStore) writeLockedFrom(before *stateFile) error {
 				if !runtimeHistoryTransactionMayHaveCommitted(err) {
 					return err
 				}
-				s.version = nextVersion
+				s.advanceCommittedVersionLocked(nextVersion, before)
 				s.state.RuntimeHistoryRef = reference
 				s.durabilityUncertain = true
 				return &runtimeHistoryCommitError{err: err}
 			}
 		}
-		s.version = nextVersion
+		s.advanceCommittedVersionLocked(nextVersion, before)
 		s.state.RuntimeHistoryRef = reference
 		s.durabilityUncertain = false
 		return nil
@@ -1303,7 +1304,12 @@ func (s *stateStore) writeLockedFrom(before *stateFile) error {
 	if commitErr != nil && !snapshotWasReplaced(commitErr) {
 		return errors.Join(commitErr, discardPrepared())
 	}
-	s.version = nextVersion
+	if before == nil && len(s.committedSnapshot) != 0 {
+		if previous, _, _, err := s.decodeStateSnapshot(s.committedSnapshot); err == nil {
+			before = &previous
+		}
+	}
+	s.advanceCommittedVersionLocked(nextVersion, before)
 	s.businessVersion = nextVersion
 	s.state.RuntimeHistoryRef = reference
 	s.committedSnapshot = append(s.committedSnapshot[:0], encoded...)
@@ -1376,14 +1382,14 @@ func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {
 		if !coreStateTransactionMayHaveCommitted(err) {
 			return err
 		}
-		s.version = nextVersion
+		s.advanceCommittedVersionLocked(nextVersion, &baseline)
 		s.businessVersion = nextVersion
 		s.state.RuntimeHistoryRef = s.runtimeHistoryRef
 		s.committedSnapshot = nil
 		s.durabilityUncertain = true
 		return &coreStateCommitError{err: err}
 	}
-	s.version = nextVersion
+	s.advanceCommittedVersionLocked(nextVersion, &baseline)
 	s.businessVersion = nextVersion
 	s.state.RuntimeHistoryRef = s.runtimeHistoryRef
 	s.committedSnapshot = nil

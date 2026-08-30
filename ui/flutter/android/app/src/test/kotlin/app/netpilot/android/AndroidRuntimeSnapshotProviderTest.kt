@@ -101,6 +101,7 @@ class AndroidRuntimeSnapshotProviderTest {
         handle.startWithObservation("config", null, "profile-1")
         assertEquals(listOf("load", "read:profile-1", "selection:$member", "start-tun"), events)
         assertEquals(4L, handle.selectorControlRevision)
+        assertEquals(setOf("Gateway"), handle.selectorControlState.overriddenGroups)
         events.clear()
         member = "DIRECT"
         controlRevision++
@@ -108,6 +109,21 @@ class AndroidRuntimeSnapshotProviderTest {
         assertEquals(listOf("reload", "read:profile-1", "selection:DIRECT"), events)
         assertEquals(5L, handle.selectorControlRevision)
         handle.close()
+    }
+
+    @Test
+    fun `empty cold start selector overrides retain revision without invoking JNI`() {
+        val provider = AndroidControlV1RuntimeSnapshotProvider(
+            ensureCoreInitialized = {},
+            executeCoreControlV1 = { raw ->
+                success(RequestEnvelope.parseFrom(raw), runtimeResponse().toBuilder().setSelectorOverrides(
+                    SelectorGroupOverridesSnapshot.newBuilder().setControlRevision(7),
+                )).toByteArray()
+            },
+            nowMs = { NOW },
+        )
+        val selector = AndroidMihomoSelectorControl(runtimeSnapshots = provider, applyInitial = { error("empty JNI replay") })
+        assertEquals(AndroidSelectorControlState(revision = 7), selector.replay("profile-1"))
     }
 
     @Test

@@ -65,6 +65,113 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `standalone selector binds the canonical native artifact hash`() {
+        val appliedOwner = AtomicReference("")
+        val f = ConfigurationRevocationFixture(smartRouting = false, policyEnabled = false, routePlanPorts = false,
+            selectorControl = AndroidMihomoSelectorControl(applyLive = { epoch, _, _, _, _, _ ->
+                appliedOwner.set(epoch)
+                "{}"
+            }),
+        )
+        try {
+            assertEquals("sha256:${"2".repeat(64)}", f.boundArtifactHash.get())
+            assertTrue(f.boundOwner.get().isNotEmpty())
+            assertTrue(f.monitor.applySelectorGroupSelection(selectorCommand(0, "Gateway", "DIRECT")))
+            assertEquals(f.boundOwner.get(), appliedOwner.get())
+            assertEquals(0, f.installCalls.get())
+        } finally {
+            f.monitor.stop()
+        }
+    }
+
+    @Test
+    fun `a deferred commit and a revision gap reconcile every saved selection and cleared group`() {
+        val native = mutableMapOf("Cleared" to "old")
+        val failOnce = AtomicBoolean(true)
+        val f = ConfigurationRevocationFixture(policyEnabled = false, initialSelectorControlRevision = 1,
+            initialOverriddenSelectorGroups = setOf("Cleared"),
+            selectorControl = AndroidMihomoSelectorControl(applyLive = { _, group, member, reset, _, _ ->
+                if (group == "Missed" && failOnce.compareAndSet(true, false)) error("temporary native failure")
+                if (reset) native.remove(group) else native[group] = member
+                "{}"
+            }),
+        )
+        try {
+            f.commit(2, 'c', enabled = false, selectorRevision = 2, overrides = mapOf("Cleared" to "old", "Missed" to "one"))
+            assertFalse(f.monitor.applySelectorGroupSelection(selectorCommand(1, "Missed", "one")))
+            assertEquals(mapOf("Cleared" to "old"), native)
+            val saved = mapOf("Missed" to "one", "Other" to "two")
+            f.commit(4, 'c', enabled = false, selectorRevision = 4, overrides = saved)
+            assertTrue(f.monitor.applySelectorGroupSelection(selectorCommand(3, "Other", "two")))
+            assertEquals(saved, native)
+            // An old receipt cannot reapply a cleared choice or repeat its close sweep.
+            assertTrue(f.monitor.applySelectorGroupSelection(selectorCommand(0, "Cleared", "old", close = true)))
+            assertEquals(saved, native)
+        } finally {
+            f.monitor.stop()
+        }
+    }
+
+    @Test
+    fun `route plan publication reconciles a higher selector revision before building`() {
+        val native = mutableMapOf("Cleared" to "old")
+        val f = ConfigurationRevocationFixture(initialSelectorControlRevision = 1,
+            initialOverriddenSelectorGroups = setOf("Cleared"),
+            selectorControl = AndroidMihomoSelectorControl(applyLive = { _, group, member, reset, _, _ ->
+                if (reset) native.remove(group) else native[group] = member
+                "{}"
+            }),
+        )
+        try {
+            val saved = mapOf("New" to "member")
+            f.onBuild = { snapshot ->
+                assertEquals(3L, snapshot.selectorControlRevision)
+                assertEquals(saved, native)
+            }
+            f.commit(2, 'c', selectorRevision = 3, overrides = saved)
+            assertTrue(f.refresh(2))
+            f.awaitInstalled(2)
+            assertEquals(saved, native)
+        } finally {
+            f.monitor.stop()
+        }
+    }
+
+    @Test
+    fun `monitor stop does not wait for a selector socket close`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val result = AtomicReference<Boolean>()
+        val stopFailure = AtomicReference<Throwable>()
+        val f = ConfigurationRevocationFixture(policyEnabled = false,
+            selectorControl = AndroidMihomoSelectorControl(applyLive = { _, _, _, _, _, close ->
+                check(close)
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                "{}"
+            }),
+        )
+        val apply = Thread { result.set(f.monitor.applySelectorGroupSelection(selectorCommand(0, "Gateway", "DIRECT", close = true))) }
+        val stop = Thread {
+            runCatching { f.monitor.stop() }.onFailure(stopFailure::set)
+            stopped.countDown()
+        }
+        try {
+            apply.start()
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            stop.start()
+            assertTrue(stopped.await(2, TimeUnit.SECONDS))
+            assertEquals(null, stopFailure.get())
+        } finally {
+            release.countDown()
+            apply.join(5_000)
+            if (stop.state == Thread.State.NEW) f.monitor.stop() else stop.join(5_000)
+        }
+        assertEquals(false, result.get())
+    }
+
+    @Test
     fun `same underlay DNS capture recovery rebinds original ordinary source without a plan refresh`() {
         val f = ConfigurationRevocationFixture(smartRouting = false, ordinaryBinding = true)
         try {
@@ -835,6 +942,8 @@ private class ConfigurationRevocationFixture(
     ordinaryBinding: Boolean = false,
     policyEnabled: Boolean = true,
     initialSelectorControlRevision: Long = 0L,
+    initialOverriddenSelectorGroups: Set<String> = emptySet(),
+    routePlanPorts: Boolean = true,
     selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
 ) {
     init { NetpilotLog.setLevel("error") }
@@ -851,6 +960,7 @@ private class ConfigurationRevocationFixture(
     val clearCalls = AtomicInteger(0)
     val ownerClearCalls = AtomicInteger(0)
     val boundOwner = AtomicReference("")
+    val boundArtifactHash = AtomicReference("")
     val builds: MutableList<Long> = Collections.synchronizedList(mutableListOf())
     @Volatile var onBuild: (AndroidRuntimeSnapshot) -> Unit = {}
     private val nativeInstalled = AtomicReference<AndroidCoreRoutePlanSnapshot?>(null)
@@ -859,6 +969,7 @@ private class ConfigurationRevocationFixture(
     private val network = AtomicReference<AndroidRoutingNetworkContext?>(CUSTODY_WIFI)
     val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = { error(it) })
     private val owner = exactRuntimeTestOwner(smartRouting = smartRouting,
+        sourceStateVersion = testCoreStateVersion(1),
         configSHA256 = if (ordinaryBinding) AndroidTunnelSessionCanonicalPolicy.configHash("{}") else "2".repeat(64))
     val ordinaryDNS = ConfigurationOrdinaryDNSNative("sha256:${owner.artifact.configSHA256}")
     private val ordinaryApplied = AndroidDNSAppliedContextStore(ordinaryDNS).also {
@@ -948,7 +1059,7 @@ private class ConfigurationRevocationFixture(
         commandClientFactory = RuntimeCommandClientFactory { error("manual connected JVM fixture") },
         connectionOwner = ConfigurationRevocationConnectionOwner,
         telemetryOwner = telemetry,
-        routePlanSnapshotCore = AndroidRuntimeRoutePlanSnapshotPort { runtime ->
+        routePlanSnapshotCore = if (routePlanPorts) AndroidRuntimeRoutePlanSnapshotPort { runtime ->
             check(runtime.policy.enabled) { "disabled canonical policy must not enter catalog build" }
             builds += runtime.stateVersion.generation
             if (busyBuildOnce.compareAndSet(true, false)) {
@@ -959,8 +1070,8 @@ private class ConfigurationRevocationFixture(
             }
             onBuild(runtime)
             built(runtime)
-        },
-        routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+        } else null,
+        routePlanSnapshotInstaller = if (routePlanPorts) AndroidMihomoRoutePlanSnapshotInstaller(native) else null,
         ordinaryObservations = ordinaryPort.takeIf { ordinaryBinding },
         dnsCapture = ordinaryCapture.takeIf { ordinaryBinding },
         dnsEvidenceCore = if (ordinaryBinding) object : AndroidRuntimeDNSEvidencePort {
@@ -976,7 +1087,11 @@ private class ConfigurationRevocationFixture(
             override fun acknowledge(encoded: String): String = error("no DNS ACK")
         },
         routeCatalogOwner = object : AndroidRuntimeRouteCatalogOwnerPort {
-            override fun bind(ownerEpoch: String, artifactSHA256: String) { boundOwner.set(ownerEpoch) }
+            override fun bind(ownerEpoch: String, artifactSHA256: String) {
+                require(artifactSHA256 == "sha256:${owner.artifact.configSHA256}")
+                boundArtifactHash.set(artifactSHA256)
+                boundOwner.set(ownerEpoch)
+            }
             override fun clear(ownerEpoch: String) {
                 if (boundOwner.get() == ownerEpoch) boundOwner.set("")
                 ownerClearCalls.incrementAndGet()
@@ -988,14 +1103,17 @@ private class ConfigurationRevocationFixture(
         logWarning = {}, logError = { _, _ -> },
         initialSelectorControlRevision = initialSelectorControlRevision,
         selectorControl = selectorControl,
+        initialOverriddenSelectorGroups = initialOverriddenSelectorGroups,
     )
     init {
         monitor.start()
         monitor.connected()
-        if (policyEnabled) awaitInstalled(1) else awaitIdle()
+        if (policyEnabled && routePlanPorts) awaitInstalled(1) else awaitIdle()
     }
-    fun commit(generation: Long, revision: Char, enabled: Boolean = true) {
-        source.set(snapshot(generation, revision).let { it.copy(policy = it.policy.copy(enabled = enabled)) })
+    fun commit(generation: Long, revision: Char, enabled: Boolean = true, selectorRevision: Long = 0, overrides: Map<String, String> = emptyMap()) {
+        source.set(snapshot(generation, revision).let {
+            it.copy(policy = it.policy.copy(enabled = enabled), selectorControlRevision = selectorRevision, selectorOverrides = overrides)
+        })
     }
     fun dropOrdinaryCapture() = ordinaryDNS.clear(requireNotNull(ordinaryDNS.source).ownerEpoch)
     fun wakeOrdinaryDNS() {
@@ -1127,6 +1245,14 @@ private class ConfigurationRevocationDeadlines : AndroidRuntimeMonitorTelemetryD
         }
     }
 }
+
+private fun selectorCommand(revision: Long, group: String, member: String, close: Boolean = false): SetSelectorGroupSelectionRequest =
+    SetSelectorGroupSelectionRequest.newBuilder()
+        .setProfileId(CUSTODY_PROFILE)
+        .setExpectedControlRevision(revision)
+        .setCloseExistingConnections(close)
+        .setSelect(SelectGroupMember.newBuilder().setGroupName(group).setMemberName(member))
+        .build()
 
 private fun awaitConfigurationCondition(predicate: () -> Boolean) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

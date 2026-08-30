@@ -20,6 +20,7 @@ type packetSender struct {
 	ch          chan C.PacketAdapter
 	observation *routePacketObservation
 	scopedUDP   *routeScopedUDPEntry
+	sendMu      sync.Mutex // Serializes queue admission with cancellation and draining.
 
 	// destination NAT mapping
 	originToTarget map[string]netip.Addr
@@ -135,25 +136,23 @@ func (s *packetSender) dropAll() {
 }
 
 func (s *packetSender) Send(packet C.PacketAdapter) {
-	select {
-	case <-s.ctx.Done():
-		packet.Drop() // sender closed before Send()
-		return
-	default:
+	s.sendMu.Lock()
+	if s.ctx.Err() == nil {
+		select {
+		case s.ch <- packet:
+			s.sendMu.Unlock()
+			return
+		default:
+		}
 	}
-
-	select {
-	case s.ch <- packet:
-		// put ok, so don't drop packet, will process by other side of chan
-	case <-s.ctx.Done():
-		packet.Drop() // sender closed when putting data to chan
-	default:
-		packet.Drop() // chan is full
-	}
+	s.sendMu.Unlock()
+	packet.Drop() // Sender closed or queue full.
 }
 
 func (s *packetSender) Close() {
+	s.sendMu.Lock()
 	s.cancel()
+	s.sendMu.Unlock()
 	s.dropAll()
 }
 

@@ -4,7 +4,8 @@ import io.nekohasekai.mihomo.Mihomo
 
 /** One exact embedded-engine instance owned by a VpnService generation. */
 internal interface AndroidEngineRuntimeHandle {
-    val selectorControlRevision: Long get() = 0L
+    val selectorControlState: AndroidSelectorControlState get() = AndroidSelectorControlState()
+    val selectorControlRevision: Long get() = selectorControlState.revision
 
     fun start(config: String)
     fun startWithObservation(config: String, context: AndroidPrestackObservationContext?, profileID: String? = null) = start(config)
@@ -51,7 +52,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val lock = Any()
     private var started = false
     private var closed = false
-    override var selectorControlRevision: Long = 0L
+    override var selectorControlState = AndroidSelectorControlState()
         private set
 
     override fun start(config: String) = startWithObservation(config, null)
@@ -74,7 +75,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 nativeApplyAttempted = true
                 reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
                 loadConfig(config)
-                if (profileID != null) selectorControlRevision = selectorControl.replay(profileID)
+                if (profileID != null) selectorControlState = selectorControl.replay(profileID)
                 reportStage(AndroidMihomoNativeStartStage.StartingTun)
                 if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
                     "source-aware TUN start port unavailable"
@@ -113,7 +114,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
             check(started && !closed) { "Mihomo runtime is inactive" }
             validateConfig(config)
             reloadConfig(config)
-            if (profileID != null) selectorControlRevision = selectorControl.replay(profileID)
+            if (profileID != null) selectorControlState = selectorControl.replay(profileID)
         }
     }
 

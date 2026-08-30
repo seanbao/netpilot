@@ -2,6 +2,7 @@ package sniffer
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -22,6 +23,14 @@ func TestInspectQUICInitialWireVersions(t *testing.T) {
 			if !ok || info.State != test.state || info.SNI != "example.com" || !info.InitialOnly || !info.StartsClientHello ||
 				info.CoalescedZeroRTT || !bytes.Equal(packet, initial) {
 				t.Fatalf("single Initial: %+v, ok=%v, mutated=%v", info, ok, !bytes.Equal(packet, initial))
+			}
+			classification, classified := ClassifyQUICInitialForFallback(packet)
+			dcidLen, scidLen := int(packet[5]), int(packet[6+int(packet[5])])
+			id := classification.Connection
+			if !classified || !classification.InitialOnly || !classification.StartsClientHello || id.Version != binary.BigEndian.Uint32(packet[1:5]) ||
+				int(id.DCIDLength) != dcidLen || int(id.SCIDLength) != scidLen || !bytes.Equal(id.DCID[:dcidLen], packet[6:6+dcidLen]) ||
+				!bytes.Equal(id.SCID[:scidLen], packet[7+dcidLen:7+dcidLen+scidLen]) {
+				t.Fatalf("fallback classification lost wire identity: %+v", classification)
 			}
 			got, _, err := testQuicSniffer([]string{hex.EncodeToString(packet)}, true)
 			if err != nil || got != info.SNI {
@@ -48,6 +57,10 @@ func TestInspectQUICInitialWireVersions(t *testing.T) {
 					info, ok := InspectQUICInitial(datagram)
 					if !ok || info.State != test.state || info.SNI != "example.com" || info.InitialOnly || info.CoalescedZeroRTT != option.early || !bytes.Equal(datagram, before) {
 						t.Fatalf("coalesced Initial: %+v, ok=%v, mutated=%v", info, ok, !bytes.Equal(datagram, before))
+					}
+					fallback, ok := ClassifyQUICInitialForFallback(datagram)
+					if !ok || fallback.InitialOnly || fallback.CoalescedZeroRTT != option.early || fallback.Connection != id {
+						t.Fatalf("unexpected fallback classification: %+v", fallback)
 					}
 				})
 			}
@@ -101,7 +114,23 @@ func TestInspectQUICInitialMalformedAndNonQUIC(t *testing.T) {
 	}
 }
 
-func decodeQUICClientInitial(t *testing.T, data string) []byte {
+func BenchmarkQUICInitialClassification(b *testing.B) {
+	packet := decodeQUICClientInitial(b, quicV1ClientInitial)
+	b.Run("fallback", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			ClassifyQUICInitialForFallback(packet)
+		}
+	})
+	b.Run("sni", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			InspectQUICInitial(packet)
+		}
+	})
+}
+
+func decodeQUICClientInitial(t testing.TB, data string) []byte {
 	t.Helper()
 	packet, err := hex.DecodeString(strings.Join(strings.Fields(data), ""))
 	if err != nil {

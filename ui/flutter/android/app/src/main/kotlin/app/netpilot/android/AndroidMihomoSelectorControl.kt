@@ -13,6 +13,11 @@ internal fun interface AndroidControlV1LiveSelectorGroups {
     fun readLiveSelectorGroups(profileID: String): ReadLiveSelectorGroupsResponse
 }
 
+internal data class AndroidSelectorControlState(
+    val revision: Long = 0L,
+    val overriddenGroups: Set<String> = emptySet(),
+)
+
 internal class AndroidMihomoSelectorControl(
     private val runtimeSnapshots: AndroidRuntimeSnapshotProvider = AndroidNetpilotRuntimeSnapshotProvider,
     private val applyInitial: (String) -> String = Mihomo::applyInitialSelectorOverridesJSON,
@@ -77,11 +82,17 @@ internal class AndroidMihomoSelectorControl(
             }.build()
     }
 
-    fun replay(profileID: String): Long {
+    fun replay(profileID: String): AndroidSelectorControlState {
         val snapshot = runtimeSnapshots.read(profileID)
         check(snapshot.profileID == profileID) { "selector replay returned a different profile" }
-        applyInitial(JSONObject(snapshot.selectorOverrides).toString())
-        return snapshot.selectorControlRevision
+        if (snapshot.selectorOverrides.isNotEmpty()) {
+            applyInitial(JSONObject(snapshot.selectorOverrides).toString())
+        }
+        return AndroidSelectorControlState(snapshot.selectorControlRevision, snapshot.selectorOverrides.keys.toSet())
+    }
+
+    fun applyOverride(ownerEpoch: String, group: String, member: String?) {
+        applyLive(ownerEpoch, group, member.orEmpty(), member == null, false, false)
     }
 
     fun apply(ownerEpoch: String, command: SetSelectorGroupSelectionRequest) {

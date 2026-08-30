@@ -416,25 +416,39 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 	}
 	var expiry time.Time
 	var dnsCount uint32
+	family := job.request.Target.Family
 	resolve := func() error {
 		if metadata.Host == "" || metadata.Resolved() {
 			return nil
 		}
 		if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
-			ip, _ := node.RandIP()
-			if !ip.IsValid() || job.isFakeIP(ip) {
-				return tunnel.ErrManualTargetUnsupported
+			addresses := node.IPs
+			if family == routing.TargetFamilyAny && len(addresses) > 0 {
+				ip, _ := node.RandIP()
+				addresses = []netip.Addr{ip}
 			}
-			metadata.DstIP = ip
-			return nil
+			for _, ip := range addresses {
+				if targetVerificationMatchesFamily(ip, family) && !job.isFakeIP(ip) {
+					metadata.DstIP = ip
+					return nil
+				}
+			}
+			return tunnel.ErrManualTargetUnsupported
 		}
 		if job.capture.resolver == nil {
 			return tunnel.ErrManualTargetUnsupported
 		}
 		ctx, cancel := context.WithTimeout(job.ctx, 5*time.Second)
 		defer cancel()
+		kinds := []uint16{D.TypeA, D.TypeAAAA}
+		switch family {
+		case routing.TargetFamilyIPv4:
+			kinds = kinds[:1]
+		case routing.TargetFamilyIPv6:
+			kinds = kinds[1:]
+		}
 		var last error
-		for _, kind := range []uint16{D.TypeA, D.TypeAAAA} {
+		for _, kind := range kinds {
 			if dnsCount >= 4 {
 				return tunnel.ErrManualTargetUnsupported
 			}
@@ -453,11 +467,16 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 				last = err
 				continue
 			}
-			if job.isFakeIP(ips[0]) {
-				return tunnel.ErrManualTargetUnsupported
+			if family == routing.TargetFamilyAny {
+				ips = ips[:1]
 			}
-			metadata.DstIP, expiry = ips[0], until
-			return nil
+			for _, ip := range ips {
+				if targetVerificationMatchesFamily(ip, family) && !job.isFakeIP(ip) {
+					metadata.DstIP, expiry = ip, until
+					return nil
+				}
+			}
+			return tunnel.ErrManualTargetUnsupported
 		}
 		return last
 	}
@@ -509,8 +528,22 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		}
 		adapters[name] = proxy
 	}
+	// A domain-only match can require a family-specific address for the dial.
+	// Resolve it after rule evaluation and candidate authorization.
+	dialAddress := fixed
+	if metadata.Host != "" && family != routing.TargetFamilyAny && !fixed.IsValid() {
+		err = resolve()
+		operations.Lock()
+		job.receipt.DNSExchanges = dnsCount
+		operations.Unlock()
+		if err != nil {
+			finish("rejected", manualTargetError(err))
+			return
+		}
+		dialAddress = metadata.DstIP
+	}
 	current := func() bool {
-		if !job.sourceCurrent() || !matched.Current() || fixed.IsValid() && job.isFakeIP(fixed) || !expiry.IsZero() && !time.Now().Before(expiry) {
+		if !job.sourceCurrent() || !matched.Current() || dialAddress.IsValid() && job.isFakeIP(dialAddress) || !expiry.IsZero() && !time.Now().Before(expiry) {
 			return false
 		}
 		if alternate.Adapter != "" && !job.installed.fixed.current(time.Now()) {
@@ -552,8 +585,8 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 	}
 	destinationForDial := func() *C.Metadata {
 		destination := matched.Metadata()
-		if fixed.IsValid() {
-			destination = destination.WithFixedDialAddress(fixed)
+		if dialAddress.IsValid() {
+			destination = destination.WithFixedDialAddress(dialAddress)
 		}
 		return destination
 	}
@@ -589,9 +622,8 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 				return base
 			}
 			validAddress := func(address netip.Addr) bool {
-				return address.IsValid() && !job.isFakeIP(address) && (!fixed.IsValid() || address == fixed) &&
-					(req.Target.Family != routing.TargetFamilyIPv4 || address.Is4()) &&
-					(req.Target.Family != routing.TargetFamilyIPv6 || address.Is6())
+				return targetVerificationMatchesFamily(address, req.Target.Family) && !job.isFakeIP(address) &&
+					(!dialAddress.IsValid() || address == dialAddress)
 			}
 			return verifyTargetQUIC(ctx, req, base, adapters[base.Path], destinationForDial(), roots, packetReady, validAddress, func(chain C.Chain) {
 				recordChain(base.Path, chain)
@@ -626,6 +658,11 @@ func (ledger *targetVerificationLedger) run(job *targetVerificationJob) {
 		return
 	}
 	finish("completed", "checks_finished")
+}
+
+func targetVerificationMatchesFamily(ip netip.Addr, family routing.TargetAddressFamily) bool {
+	return ip.IsValid() && (family != routing.TargetFamilyIPv4 || ip.Is4()) &&
+		(family != routing.TargetFamilyIPv6 || ip.Is6() && !ip.Is4In6())
 }
 
 func authorizeManualTargetCandidates(installed *installedRoutePlanSnapshotState, resolution tunnel.RouteResolution, target routing.TargetIdentity, names []string) (manualTargetCandidateAuthority, bool) {
