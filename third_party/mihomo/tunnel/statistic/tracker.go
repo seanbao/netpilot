@@ -41,7 +41,7 @@ type tcpTracker struct {
 	*TrackerInfo
 	manager *Manager
 
-	pushToManager bool `json:"-"`
+	traffic trackerTraffic
 }
 
 func (tt *tcpTracker) ID() string {
@@ -55,9 +55,7 @@ func (tt *tcpTracker) Info() *TrackerInfo {
 func (tt *tcpTracker) Read(b []byte) (int, error) {
 	n, err := tt.Conn.Read(b)
 	download := int64(n)
-	if tt.pushToManager {
-		tt.manager.PushDownloaded(download)
-	}
+	tt.traffic.downloaded(download)
 	tt.DownloadTotal.Add(download)
 	return n, err
 }
@@ -65,18 +63,14 @@ func (tt *tcpTracker) Read(b []byte) (int, error) {
 func (tt *tcpTracker) ReadBuffer(buffer *buf.Buffer) (err error) {
 	err = tt.Conn.ReadBuffer(buffer)
 	download := int64(buffer.Len())
-	if tt.pushToManager {
-		tt.manager.PushDownloaded(download)
-	}
+	tt.traffic.downloaded(download)
 	tt.DownloadTotal.Add(download)
 	return
 }
 
 func (tt *tcpTracker) UnwrapReader() (io.Reader, []N.CountFunc) {
 	return tt.Conn, []N.CountFunc{func(download int64) {
-		if tt.pushToManager {
-			tt.manager.PushDownloaded(download)
-		}
+		tt.traffic.downloaded(download)
 		tt.DownloadTotal.Add(download)
 	}}
 }
@@ -84,9 +78,7 @@ func (tt *tcpTracker) UnwrapReader() (io.Reader, []N.CountFunc) {
 func (tt *tcpTracker) Write(b []byte) (int, error) {
 	n, err := tt.Conn.Write(b)
 	upload := int64(n)
-	if tt.pushToManager {
-		tt.manager.PushUploaded(upload)
-	}
+	tt.traffic.uploaded(upload)
 	tt.UploadTotal.Add(upload)
 	return n, err
 }
@@ -94,18 +86,14 @@ func (tt *tcpTracker) Write(b []byte) (int, error) {
 func (tt *tcpTracker) WriteBuffer(buffer *buf.Buffer) (err error) {
 	upload := int64(buffer.Len())
 	err = tt.Conn.WriteBuffer(buffer)
-	if tt.pushToManager {
-		tt.manager.PushUploaded(upload)
-	}
+	tt.traffic.uploaded(upload)
 	tt.UploadTotal.Add(upload)
 	return
 }
 
 func (tt *tcpTracker) UnwrapWriter() (io.Writer, []N.CountFunc) {
 	return tt.Conn, []N.CountFunc{func(upload int64) {
-		if tt.pushToManager {
-			tt.manager.PushUploaded(upload)
-		}
+		tt.traffic.uploaded(upload)
 		tt.UploadTotal.Add(upload)
 	}}
 }
@@ -135,17 +123,10 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
 		},
-		pushToManager: pushToManager,
 	}
-
-	if pushToManager {
-		if uploadTotal > 0 {
-			manager.PushUploaded(uploadTotal)
-		}
-		if downloadTotal > 0 {
-			manager.PushDownloaded(downloadTotal)
-		}
-	}
+	t.traffic = manager.trackTraffic(t.Chain, pushToManager)
+	t.traffic.uploaded(uploadTotal)
+	t.traffic.downloaded(downloadTotal)
 
 	if rule != nil {
 		t.TrackerInfo.Rule = rule.RuleType().String()
@@ -162,7 +143,7 @@ type udpTracker struct {
 	*TrackerInfo
 	manager *Manager
 
-	pushToManager bool `json:"-"`
+	traffic trackerTraffic
 }
 
 func (ut *udpTracker) ID() string {
@@ -176,9 +157,7 @@ func (ut *udpTracker) Info() *TrackerInfo {
 func (ut *udpTracker) ReadFrom(b []byte) (int, net.Addr, error) {
 	n, addr, err := ut.PacketConn.ReadFrom(b)
 	download := int64(n)
-	if ut.pushToManager {
-		ut.manager.PushDownloaded(download)
-	}
+	ut.traffic.downloaded(download)
 	ut.DownloadTotal.Add(download)
 	return n, addr, err
 }
@@ -186,9 +165,7 @@ func (ut *udpTracker) ReadFrom(b []byte) (int, net.Addr, error) {
 func (ut *udpTracker) WaitReadFrom() (data []byte, put func(), addr net.Addr, err error) {
 	data, put, addr, err = ut.PacketConn.WaitReadFrom()
 	download := int64(len(data))
-	if ut.pushToManager {
-		ut.manager.PushDownloaded(download)
-	}
+	ut.traffic.downloaded(download)
 	ut.DownloadTotal.Add(download)
 	return
 }
@@ -196,9 +173,7 @@ func (ut *udpTracker) WaitReadFrom() (data []byte, put func(), addr net.Addr, er
 func (ut *udpTracker) WriteTo(b []byte, addr net.Addr) (int, error) {
 	n, err := ut.PacketConn.WriteTo(b, addr)
 	upload := int64(n)
-	if ut.pushToManager {
-		ut.manager.PushUploaded(upload)
-	}
+	ut.traffic.uploaded(upload)
 	ut.UploadTotal.Add(upload)
 	return n, err
 }
@@ -228,17 +203,10 @@ func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 			UploadTotal:   atomic.NewInt64(uploadTotal),
 			DownloadTotal: atomic.NewInt64(downloadTotal),
 		},
-		pushToManager: pushToManager,
 	}
-
-	if pushToManager {
-		if uploadTotal > 0 {
-			manager.PushUploaded(uploadTotal)
-		}
-		if downloadTotal > 0 {
-			manager.PushDownloaded(downloadTotal)
-		}
-	}
+	ut.traffic = manager.trackTraffic(ut.Chain, pushToManager)
+	ut.traffic.uploaded(uploadTotal)
+	ut.traffic.downloaded(downloadTotal)
 
 	if rule != nil {
 		ut.TrackerInfo.Rule = rule.RuleType().String()

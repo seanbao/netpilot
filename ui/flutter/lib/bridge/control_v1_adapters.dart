@@ -752,6 +752,7 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
     throw const FormatException('runtime observation provenance differs');
   }
   final transfer = value.hasTransfer() ? value.transfer : null;
+  final decision = value.routeDecision;
   return RuntimeObservationView(
     id: value.id,
     profileId: value.profileId,
@@ -771,6 +772,31 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
     suspect: value.suspect,
     reason: value.reason,
     provenance: provenance,
+    routeSource: switch (value.routeSource) {
+      pb.RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML =>
+        RuntimeRouteSource.yaml,
+      pb.RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT =>
+        RuntimeRouteSource.netpilot,
+      _ => RuntimeRouteSource.unknown,
+    },
+    routeDecision: decision.originalAdapter.isEmpty
+        ? null
+        : RuntimeRouteDecisionView(
+            originalAdapter: decision.originalAdapter,
+            originalLeaf: decision.originalLeaf,
+            reason: switch (decision.reason) {
+              pb.RuntimeRouteChangeReason
+                    .RUNTIME_ROUTE_CHANGE_REASON_FALLBACK =>
+                RuntimeRouteChangeReason.fallback,
+              pb.RuntimeRouteChangeReason
+                    .RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON =>
+                RuntimeRouteChangeReason.transferComparison,
+              pb.RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_TRIAL =>
+                RuntimeRouteChangeReason.trial,
+              _ => RuntimeRouteChangeReason.unknown,
+            },
+            grantSha256: decision.grantSha256,
+          ),
     transfer: transfer == null ||
             transfer.windows.isEmpty ||
             transfer.windows.length > 8
@@ -1219,6 +1245,15 @@ RuntimeMonitorStatusView _runtimeMonitor(pb.RuntimeMonitorStatus monitor) {
     droppedEventBatches: monitor.droppedEventBatches.toInt(),
     routeAuthoritySource: monitor.hasRouteAuthoritySource()
         ? _routeAuthoritySourceView(monitor.routeAuthoritySource)
+        : null,
+    sessionNodeTraffic: monitor.hasSessionNodeTraffic()
+        ? Map.unmodifiable({
+            for (final entry in monitor.sessionNodeTraffic.nodes.entries)
+              entry.key: (
+                upload: entry.value.uploadBytes.toInt(),
+                download: entry.value.downloadBytes.toInt(),
+              ),
+          })
         : null,
     scopedEnhancement: monitor.hasScopedEnhancement()
         ? _scopedEnhancementStatusView(monitor.scopedEnhancement)

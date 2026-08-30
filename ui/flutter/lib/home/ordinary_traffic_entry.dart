@@ -228,6 +228,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
                 s, d, DateTime.now().millisecondsSinceEpoch))
             .length ??
         0;
+    final ruleCount = enabled == 1 ? '1 rule' : '$enabled rules';
     final waiting = d?.slots.any((s) =>
             s.record.scope.hasRule() &&
             (s.desiredState == 'needs_review' ||
@@ -247,30 +248,30 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     }
 
     final summary = waiting
-        ? t('配置有待核对的选路范围', 'Review changed routing scopes')
+        ? t('有换线规则需要重新确认', 'Some rerouting rules need your review')
         : widget.paused
-            ? t('自动调整已暂停', 'Automatic adjustments are paused')
+            ? t('自动换线已暂停', 'Automatic rerouting is paused')
             : enabled > 0 && !widget.connected
-                ? t('已保存 $enabled 个范围，连接后使用',
-                    'Saved $enabled scopes for the next connection')
+                ? t('已保存 $enabled 条规则的换线许可',
+                    'Saved rerouting permission for $ruleCount')
                 : enabled > 0 &&
                         a != null &&
                         a.until > DateTime.now().millisecondsSinceEpoch
-                    ? t('${a.target} 使用${a.direction == "direct" ? "直连" : "备用代理"} · ${observationTime(a.at)}',
-                        '${a.target} used ${a.direction == "direct" ? "direct access" : "the backup proxy"} · ${observationTime(a.at)}')
+                    ? t('${a.target} 已改走${a.direction == "direct" ? "直连" : "备用代理"} · ${observationTime(a.at)}',
+                        '${a.target} switched to ${a.direction == "direct" ? "direct access" : "the backup proxy"} · ${observationTime(a.at)}')
                     : scopeReadFailed
-                        ? t('选路状态待核对', 'Routing status needs review')
+                        ? t('换线授权或记录暂不可读',
+                            'Rerouting permissions or records are unavailable')
                         : enabled > 0
-                            ? t('已允许 $enabled 个范围自动选路 · 等待实际换线记录',
-                                '$enabled approved scopes · awaiting observed path changes')
+                            ? t('已允许 $enabled 条规则换线，暂无换线记录',
+                                '$ruleCount allowed to reroute · No switches recorded yet')
                             : d == null
-                                ? t('查看当前配置的选路范围',
-                                    'View routing scope for this profile')
+                                ? t('查看换线规则', 'View rerouting rules')
                                 : widget.connected
-                                    ? t('按原配置连接，可选择自动调整的范围',
-                                        'Using original routing. Choose eligible destinations.')
-                                    : t('连接后可设置选路范围',
-                                        'Connect to choose your routing scope');
+                                    ? t('可选择哪些规则允许自动换线',
+                                        'Choose which rules may reroute')
+                                    : t('连接后可选择允许换线的规则',
+                                        'Connect to choose which rules may reroute');
     return Semantics(
         identifier: 'netpilot.home.daily_routing',
         container: true,

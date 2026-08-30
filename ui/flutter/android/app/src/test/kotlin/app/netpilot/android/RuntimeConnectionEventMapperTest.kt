@@ -1,4 +1,6 @@
 package app.netpilot.android
+import app.netpilot.contract.v1.RuntimeRouteSource
+import app.netpilot.contract.v1.RuntimeRouteChangeReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -6,6 +8,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeConnectionEventMapperTest {
+    @Test
+    fun `the original route and actual fallback permission travel together`() {
+        val digest = "sha256:" + "a".repeat(64)
+        val connection = snapshot().copy(
+            routeSource = "netpilot",
+            routeOriginalAdapter = "Gateway",
+            routeOriginalLeaf = "node-a",
+            routeChangeReason = "fallback",
+            routeGrantSHA256 = digest,
+        )
+        val decision = RuntimeConnectionEventMapper.lifecycleObservation("profile-1", connection, false, 3_000).routeDecision
+        assertEquals("Gateway", decision.originalAdapter)
+        assertEquals("node-a", decision.originalLeaf)
+        assertEquals(RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_FALLBACK, decision.reason)
+        assertEquals(digest, decision.grantSha256)
+        val original = RuntimeConnectionEventMapper.lifecycleObservation("profile-1", connection.copy(routeSource = "yaml"), false, 3_000).routeDecision
+        assertEquals("", original.grantSha256)
+        assertEquals(RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED, original.reason)
+    }
+
+    @Test
+    fun `maps native route source and keeps absent or unknown values unspecified`() {
+        val yaml = RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
+        val netpilot = RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT
+        val unknown = RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_UNSPECIFIED
+        val cases = listOf(
+            "" to unknown,
+            "yaml" to yaml,
+            "netpilot" to netpilot,
+            "recommended" to unknown,
+        )
+        for ((source, expected) in cases) {
+            val observation = RuntimeConnectionEventMapper.lifecycleObservation(
+                profileID = "profile-1", snapshot = snapshot().copy(routeSource = source), suspect = false, nowMs = 3_000,
+            )
+            assertEquals(source, expected, observation.routeSource)
+        }
+    }
+
     @Test
     fun `application pause cannot become a download path score`() {
         val bytes = 8_000_000L

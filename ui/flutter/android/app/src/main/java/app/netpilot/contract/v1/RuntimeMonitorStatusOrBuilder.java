@@ -176,4 +176,23 @@ public interface RuntimeMonitorStatusOrBuilder extends
    * @return The routeAuthoritySource.
    */
   app.netpilot.contract.v1.RouteAuthoritySource getRouteAuthoritySource();
+
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   * @return Whether the sessionNodeTraffic field is set.
+   */
+  boolean hasSessionNodeTraffic();
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   * @return The sessionNodeTraffic.
+   */
+  app.netpilot.contract.v1.RuntimeSessionNodeTraffic getSessionNodeTraffic();
 }

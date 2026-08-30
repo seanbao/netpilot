@@ -648,8 +648,11 @@ void main() {
     await tester.pumpWidget(_app(client));
     await tester.pumpAndSettle();
     await _reveal(tester, find.byKey(const Key('target-list-empty')));
-    expect(find.text('No targets retained in this scope'), findsOneWidget);
-    expect(find.textContaining('No records does not prove'), findsOneWidget);
+    expect(find.text('No retained access records'), findsOneWidget);
+    expect(
+        find.textContaining(
+            RegExp('reload after browsing', caseSensitive: false)),
+        findsOneWidget);
     client.listError = StateError('unavailable');
     await _tap(tester, find.byKey(const Key('target-list-refresh')));
     expect(find.byKey(const Key('target-list-error')), findsOneWidget);

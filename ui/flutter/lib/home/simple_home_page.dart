@@ -319,12 +319,12 @@ class SimpleHomePage extends StatelessWidget {
                     ? 'VPN 已连接，暂时无法读取这份配置的换线规则。'
                     : 'The VPN is connected. Routing rules are temporarily unavailable.'
                 : t.isZh
-                    ? '勾选的规则可为新 TCP 连接换线，其余规则按 YAML 连接。'
-                    : 'Choose which rules may switch paths for new TCP connections. The other rules follow your YAML.';
+                    ? '允许符合所选规则的新 TCP 连接换线。未授权的连接按原配置。'
+                    : 'Allow new TCP connections matching the selected rules to switch paths. Other connections follow the original rules.';
         introduction = _HomeSetupStep(
           key: const Key('home-first-connection-next-step'),
           title:
-              t.isZh ? '第 2 步 · 设置自动换线' : 'Step 2 · Set up automatic rerouting',
+              t.isZh ? '第 2 步 · 允许自动换线' : 'Step 2 · Allow automatic rerouting',
           body: onDismissProfileIntroduction == null
               ? instruction
               : '$instruction ${t.reopenAutomaticRerouting}',
@@ -426,6 +426,10 @@ class SimpleHomePage extends StatelessWidget {
                 !showNetworkWorkspace &&
                 constraints.maxWidth >=
                     (largeText ? 860 : NetPilotLayout.dashboardColumnsMinWidth);
+            final workspaceColumns = showNetworkWorkspace &&
+                !largeText &&
+                constraints.maxWidth - NetPilotLayout.pagePadding.horizontal >=
+                    NetPilotLayout.dashboardColumnsMinWidth;
             final roomySetup = !action.hasSecondaryAction &&
                 !largeText &&
                 constraints.maxHeight >= 460;
@@ -594,7 +598,7 @@ class SimpleHomePage extends StatelessWidget {
                             )
                           else
                             overview,
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 10),
                         ],
                         if (introduction != null &&
                             showNetworkWorkspace &&
@@ -614,21 +618,34 @@ class SimpleHomePage extends StatelessWidget {
                           if (!prominent && !showNetworkWorkspace)
                             ExperienceSectionHeading(t.connectionSetup),
                           ExperienceSection(
-                            child: Column(
-                              children: [
-                                if (showNetworkWorkspace &&
-                                    activityLink != null) ...[
-                                  activityLink,
-                                  if (routingEntry != null)
-                                    const Divider(indent: 16, endIndent: 16),
-                                ],
-                                if (setupProfile != null) setupProfile,
-                                if (setupProfile != null &&
-                                    routingEntry != null)
-                                  const Divider(indent: 20, endIndent: 20),
-                                if (routingEntry != null) routingEntry,
-                              ],
-                            ),
+                            child: workspaceColumns &&
+                                    activityLink != null &&
+                                    routingEntry != null
+                                ? Row(children: [
+                                    Expanded(child: activityLink),
+                                    const SizedBox(
+                                      height: NetPilotLayout.minimumTouchTarget,
+                                      child: VerticalDivider(width: 1),
+                                    ),
+                                    Expanded(child: routingEntry),
+                                  ])
+                                : Column(
+                                    children: [
+                                      if (showNetworkWorkspace &&
+                                          activityLink != null) ...[
+                                        activityLink,
+                                        if (routingEntry != null)
+                                          const Divider(
+                                              indent: 16, endIndent: 16),
+                                      ],
+                                      if (setupProfile != null) setupProfile,
+                                      if (setupProfile != null &&
+                                          routingEntry != null)
+                                        const Divider(
+                                            indent: 20, endIndent: 20),
+                                      if (routingEntry != null) routingEntry,
+                                    ],
+                                  ),
                           ),
                         ],
                       ],

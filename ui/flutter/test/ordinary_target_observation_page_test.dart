@@ -135,6 +135,26 @@ Widget controls(BuildContext context,
     const SizedBox(height: 1);
 
 void main() {
+  testWidgets('empty observation-only list has one actionable message',
+      (tester) async {
+    final client = TargetEvidenceFixtureClient()
+      ..firstList = ordinaryDetails(const [], 1740000000000, selected: false);
+    addTearDown(client.targetOperations.dispose);
+    await tester.pumpWidget(shell(Scaffold(
+        body: TargetEvidencePage(
+            client: client,
+            profile: client.profile,
+            onOpenDiagnostics: () {},
+            onOpenConfiguration: () {},
+            connectionControlsBuilder: controls))));
+    await tester.pumpAndSettle();
+    expect(find.text('No retained access records'), findsOneWidget);
+    expect(find.textContaining('Original-route observations'), findsNothing);
+    expect(find.textContaining('Native connection facts'), findsNothing);
+    expect(find.byKey(const Key('target-open-diagnostics')).hitTestable(),
+        findsOneWidget);
+  });
+
   testWidgets(
       'same target groups legacy and ordinary sources without hiding either',
       (tester) async {
@@ -495,13 +515,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(
             find.textContaining(zh
-                ? '不代表已改善线路、当前网络已核对'
-                : 'do not mean routing was improved, the current network was verified'),
+                ? '原配置观察 · 网络待核对 · 应用访问待确认'
+                : 'Original-route observations · Network unverified · App access unconfirmed'),
             findsOneWidget);
         expect(
-            find.textContaining(zh
-                ? '记录可能不完整。容量限制或历史裁剪'
-                : 'Records may be incomplete. Capacity limits or history trimming'),
+            find.textContaining(zh ? '记录可能不完整' : 'Records may be incomplete'),
             limit.isEmpty ? findsNothing : findsOneWidget);
         expect(find.textContaining(snapshotLine), findsNothing);
         final observations = find.byKey(const Key('target-observations'));

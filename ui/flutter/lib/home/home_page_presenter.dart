@@ -174,10 +174,12 @@ class HomePagePresenter {
         bool ordinary = false,
         bool targetOnly = false,
         bool requireLiveScope = false,
+        String? restoreGrantSha256,
         VoidCallback? onOrdinarySetupFinished,
         DailyRuleHint? hint}) async {
       final client = controller.enhancementGrants;
-      final needsLiveScope = targetOnly || requireLiveScope;
+      final needsLiveScope =
+          targetOnly || requireLiveScope || restoreGrantSha256 != null;
       if (!context.mounted ||
           client == null ||
           profile == null ||
@@ -193,6 +195,7 @@ class HomePagePresenter {
                 operations: controller.targetOperations!,
                 initialTarget: target,
                 targetOnly: targetOnly,
+                restoreGrantSha256: restoreGrantSha256,
                 ordinaryTraffic: ordinary,
                 onOrdinarySetupFinished: onOrdinarySetupFinished,
                 suggestedRule: hint,
@@ -237,6 +240,22 @@ class HomePagePresenter {
         ? null
         : (TargetIdentityView target) {
             openEnhancementGrants(target: target, targetOnly: true).ignore();
+          };
+    final restoreObserved = liveOwner == null ||
+            controller.enhancementGrants == null ||
+            targetOperations == null
+        ? null
+        : (HomeNetworkConnection line) {
+            final grant = line.observation.routeDecision?.grantSha256;
+            if (line.observation.routeSource != RuntimeRouteSource.netpilot ||
+                grant == null ||
+                grant.isEmpty ||
+                !currentLiveScope()) {
+              return;
+            }
+            openEnhancementGrants(
+                    target: line.target, restoreGrantSha256: grant)
+                .ignore();
           };
 
     Widget targetConnectionControls(BuildContext context,
@@ -310,11 +329,21 @@ class HomePagePresenter {
             item.protocol == node.type);
         if (matches.length != 1) return null;
         final match = matches.single;
-        return (node: match, connections: scene.connectionsForNode(match.id));
+        final traffic =
+            controller.state.tunnelStatus.runtime.monitor?.sessionNodeTraffic;
+        return (
+          node: match,
+          connections: scene.connectionsForNode(match.id),
+          sessionTraffic: traffic == null
+              ? null
+              : traffic[match.name] ?? (upload: 0, download: 0),
+        );
       }
 
       showHomeNodeDetails(context, read(),
-          onCheck: checkObserved, onOpen: openTarget);
+          onCheck: checkObserved,
+          onOpen: openTarget,
+          onRestoreRouting: restoreObserved);
     }
 
     Future<void> pickFile(HomeRoute route) => controller.pickProfileFile(
@@ -483,10 +512,16 @@ class HomePagePresenter {
                 snapshotAuthorityConfirmed: liveOwner != null,
                 minimumStateVersion: liveVersion,
                 profile: profile,
+                sessionNodeTraffic: liveOwner == null
+                    ? null
+                    : state.tunnelStatus.runtime.monitor?.sessionNodeTraffic,
                 read: controller.readHomeTraffic,
                 onOpen: openTarget,
                 onCheck: checkObserved,
                 onAdjustRouting: adjustObserved,
+                onRestoreRouting: restoreObserved,
+                onViewConfiguredNodeConnections:
+                    liveOwner == null ? null : openConfiguredNodeTraffic,
                 onOpenConfiguration: () =>
                     controller.selectRoute(HomeRoute.advancedProfiles),
               ),
@@ -772,8 +807,8 @@ class HomePagePresenter {
                           style: Theme.of(context).textTheme.bodyMedium),
                       const SizedBox(height: 16),
                       Text(zh
-                          ? '这里只调整策略参数与应用范围。增强授权请从配置的“规则与增强授权”管理；参数或预设不会授予改路权限。'
-                          : 'This page configures strategy parameters and app scope. Manage enhancement permissions under “Rules and enhancement” in Setup; parameters or presets do not grant rerouting permission.'),
+                          ? '这里管理策略和应用分流。换线许可在「规则与授权」中设置。'
+                          : 'Manage strategy and app scope here. Set rerouting permissions under Rules & permissions.'),
                       const SizedBox(height: 12),
                       Card(
                         margin: EdgeInsets.zero,

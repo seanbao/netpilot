@@ -313,7 +313,8 @@ void main() {
         findsOneWidget);
     expect(find.textContaining('application success remains unconfirmed'),
         findsOneWidget);
-    expect(find.textContaining('based on a transfer comparison'), findsNothing);
+    expect(
+        find.textContaining('after comparing transfer records'), findsNothing);
     expect(find.textContaining('whole collection’s Current'), findsOneWidget);
     expect(
         find.textContaining('remote TCP handshake, TLS, HTTP, file completion'),
@@ -340,8 +341,8 @@ void main() {
           expect(
               tip.data,
               contains(language == AppLanguage.zh
-                  ? '本次连接已改走直连'
-                  : 'This connection switched to direct'));
+                  ? '首选线路未能连接，本次改走「直连」'
+                  : 'The first path could not connect. This connection used Direct'));
           expect(tip.data, contains(timestamp));
           expect(
               tip.data,
@@ -368,8 +369,8 @@ void main() {
           capturedSnapshot: true);
       expect(
           find.textContaining(language == AppLanguage.zh
-              ? '已过期的连接记录 · 本次连接已改走直连'
-              : 'Expired connection record · This connection switched to direct'),
+              ? '已过期的连接记录 · 首选线路未能连接，本次改走「直连」'
+              : 'Expired connection record · The first path could not connect. This connection used Direct'),
           findsOneWidget);
       expect(
           find.text(language == AppLanguage.zh
@@ -392,15 +393,15 @@ void main() {
       ..clear()
       ..addAll(['备选节点', '备选代理组']);
     await render(t, entry(value: value), language: AppLanguage.zh);
-    final latest = find.textContaining('首选线路未建连，本次已改用备选 · 备选代理组 → 备选节点');
+    final latest = find.textContaining('首选线路未能连接，本次改走「备选代理组 → 备选节点」');
     expect(latest, findsOneWidget);
     expect(t.getTopLeft(latest).dy,
         lessThan(t.getTopLeft(find.textContaining('原发放上限')).dy));
-    expect(find.textContaining('本次连接按传输比较选用'), findsNothing);
+    expect(find.textContaining('NetPilot 对比传输记录后选了'), findsNothing);
 
     value.adoptions.single.candidateIdentity = baseline;
     await render(t, entry(value: value), language: AppLanguage.zh);
-    expect(find.textContaining('本次已改用备选'), findsNothing);
+    expect(find.textContaining('本次改走'), findsNothing);
   });
   testWidgets('transfer preference needs observed traffic and exact comparison',
       (t) async {
@@ -408,10 +409,11 @@ void main() {
         state: 'comparison_ready', adopted: true, stage: 'transport_progress');
     final selection = value.adoptions.single.selection;
     const confirmed =
-        'This connection used Original Proxy → actual-observed-leaf based on a transfer comparison';
+        'NetPilot chose Original Proxy → actual-observed-leaf after comparing transfer records';
     await render(t, entry(value: value));
     expect(find.textContaining(confirmed), findsOneWidget);
-    expect(find.textContaining('This connection used a backup'), findsNothing);
+    expect(
+        find.textContaining('The first path could not connect'), findsNothing);
 
     selection.comparisonIdentitySha256 = cacheHash('d');
     await render(t, entry(value: value));
@@ -431,10 +433,11 @@ void main() {
         capturedSnapshot: true,
         summarizeConfirmedOutcome: true);
     expect(find.text('已确认换线'), findsOneWidget);
-    expect(find.textContaining('首选线路未建连，已使用获准的备选线路。'), findsOneWidget);
+    expect(find.textContaining('首选线路未能连接，这次用了获准的备用线路。'), findsOneWidget);
+    expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
     expect(find.textContaining('实际出口 · 直连'), findsOneWidget);
     expect(find.textContaining('观察时间 ·'), findsOneWidget);
-    expect(find.textContaining('传输记录仍不代表应用成功'), findsOneWidget);
+    expect(find.textContaining('访问结果待确认'), findsOneWidget);
     final details = find.byKey(ValueKey('scoped-transfer-details:${value.id}'));
     expect(find.textContaining('最近读取时的回执保管'), findsNothing);
     expect(find.textContaining('实际尝试类别'), findsNothing);
@@ -444,7 +447,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('最近读取时的回执保管'), findsOneWidget);
     expect(find.textContaining('实际尝试类别: 业务发送前的有序备选'), findsOneWidget);
-    expect(find.textContaining('原配置出口: Original Proxy'), findsOneWidget);
+    expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets(
@@ -495,7 +498,9 @@ void main() {
       final value = actualDirectFallbackTransfer();
       testCase.value(value);
       await render(t, entry(value: value));
-      expect(find.textContaining('This connection switched to direct'),
+      expect(
+          find.textContaining(
+              'The first path could not connect. This connection used Direct'),
           findsNothing);
     });
   }

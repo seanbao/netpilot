@@ -41,6 +41,34 @@ func TestSnapshotWithRecentlyClosedRetainsThenExpiresShortLivedTracker(t *testin
 	}
 }
 
+func TestNodeTrafficSurvivesConnectionExpirationAndExcludesPreviousSession(t *testing.T) {
+	manager := testManager()
+	flow := manager.trackTraffic([]string{"Edge", "Office", "Edge"}, true)
+	flow.uploaded(7)
+	flow.downloaded(11)
+	now := time.Unix(1_700_000_000, 0)
+	info := &TrackerInfo{
+		UUID: utils.NewUUIDV4(), Start: now,
+		UploadTotal: atomic.NewInt64(7), DownloadTotal: atomic.NewInt64(11),
+	}
+	manager.rememberClosed(info.UUID.String(), info, now)
+	expired := manager.snapshotWithRecentlyClosed(time.Second, now.Add(2*time.Second))
+	if len(expired.Connections) != 0 ||
+		expired.NodeTraffic["Edge"] != (NodeTraffic{Upload: 7, Download: 11}) ||
+		expired.NodeTraffic["Office"] != (NodeTraffic{Upload: 7, Download: 11}) {
+		t.Fatalf("node totals after connection expired: %#v", expired.NodeTraffic)
+	}
+	manager.ResetNodeTraffic()
+	flow.downloaded(100)
+	next := manager.trackTraffic([]string{"Edge"}, true)
+	next.downloaded(3)
+	manager.trackTraffic([]string{"Edge"}, false).downloaded(110)
+	got := manager.nodeTrafficSnapshot()
+	if len(got) != 1 || got["Edge"] != (NodeTraffic{Download: 3}) {
+		t.Fatalf("node totals for the next runtime: %#v", got)
+	}
+}
+
 func TestResetRecentlyClosedFencesTheNextEmbeddedRuntime(t *testing.T) {
 	manager := testManager()
 	now := time.Unix(1_700_000_000, 0)

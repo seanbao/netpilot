@@ -393,6 +393,29 @@ func runtimeObservationMessage(observation model.RuntimeObservation, profileID s
 	if err != nil {
 		return nil, fmt.Errorf("runtime observation provenance: %w", err)
 	}
+	var routeSource contractv1.RuntimeRouteSource
+	switch observation.RouteSource {
+	case model.RuntimeRouteSourceYAML:
+		routeSource = contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML
+	case model.RuntimeRouteSourceNetPilot:
+		routeSource = contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT
+	}
+	var decision *contractv1.RuntimeRouteDecision
+	if routeSource != contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_UNSPECIFIED && observation.RouteOriginalAdapter != "" {
+		decision = &contractv1.RuntimeRouteDecision{
+			OriginalAdapter: observation.RouteOriginalAdapter,
+			OriginalLeaf:    observation.RouteOriginalLeaf,
+			GrantSha256:     observation.RouteGrantSHA256,
+		}
+		switch observation.RouteChangeReason {
+		case model.RuntimeRouteFallback:
+			decision.Reason = contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK
+		case model.RuntimeRouteTransferComparison:
+			decision.Reason = contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON
+		case model.RuntimeRouteTrial:
+			decision.Reason = contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRIAL
+		}
+	}
 	return &contractv1.RuntimeObservation{
 		Id:                  observation.ID,
 		ProfileId:           profileID,
@@ -413,6 +436,8 @@ func runtimeObservationMessage(observation model.RuntimeObservation, profileID s
 		Reason:              observation.Reason,
 		Provenance:          provenance,
 		Transfer:            runtimeTransferMessage(observation.Transfer),
+		RouteSource:         routeSource,
+		RouteDecision:       decision,
 	}, nil
 }
 

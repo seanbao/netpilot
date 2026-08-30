@@ -119,6 +119,7 @@ internal class RuntimeConnectionMonitor(
     private val probeRunCount = AtomicLong(0)
     private val snapshotStageCount = AtomicLong(0)
     private val lastRoutePlanOutcome = AtomicReference<AndroidRoutePlanOutcomeStatus?>(null)
+    private val sessionNodeTraffic = AtomicReference<Map<String, AndroidNodeTraffic>?>(null)
     private val routePlanRefreshState = AtomicReference(AndroidRoutePlanRefreshState.Idle)
     private val reportFailureCount = AtomicLong(0)
     @Volatile
@@ -725,6 +726,10 @@ internal class RuntimeConnectionMonitor(
         // preference. Core separates this complete lifecycle from policy-gated
         // durable history and learning evidence.
         enqueueConnectionSnapshots(captured)
+    }
+
+    override fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) {
+        if (active && traffic != null) sessionNodeTraffic.set(traffic)
     }
 
     private fun enqueueConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
@@ -2029,6 +2034,7 @@ internal class RuntimeConnectionMonitor(
             adaptiveRoutePlanOutcome = outcome,
             adaptiveRoutePlanRefreshState = routePlanRefreshState.get(),
             targetEvidence = targetEvidenceStatus(),
+            sessionNodeTraffic = sessionNodeTraffic.get().takeIf { active },
             routeAuthoritySource = sourceBefore.takeIf { sourceCurrent }?.copy(profileID=profileID),
             scopedEnhancement = scoped?.takeIf { sourceCurrent && (!it.installed || it.ownerEpoch==sourceBefore!!.ownerEpoch && it.loadedArtifactSHA256==sourceBefore.artifactSHA256) }
                 ?.fencedToAndroidNetwork(networkBefore!!),

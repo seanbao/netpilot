@@ -597,6 +597,8 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
   @override
   Widget build(BuildContext context) {
     final page = _page;
+    final empty =
+        page != null && _records.isEmpty && !_reading && _readError == null;
     final reviewable = <int>{
       for (var i = 0; i < _records.length; i++)
         if (_reviewEligible(_records[i])) i,
@@ -617,17 +619,19 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                   Text(_profile.sourceName,
                       style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 8),
-                  Text(text('查看近期解析与映射结果。有效期内的失败记录可审阅一次有限重查。',
-                      'View recent lookup and mapping results. A recent eligible failure can be reviewed for one bounded recheck.')),
-                  if (!_owned) ...[
+                  Text(text('最近的解析结果。符合条件的失败可以审阅后重查。',
+                      'Recent lookups. Review eligible failures before rechecking.')),
+                  if (!_owned && (!empty || _command != null)) ...[
                     const SizedBox(height: 12),
                     ExperienceMessage(
                         icon: Icons.history,
                         title:
                             text('当前连接未确认', 'Current connection not confirmed'),
-                        body: text(
-                            '本页保留原范围的历史，原记录仍可查询或请求结束。请返回诊断并重新打开“DNS 解析记录”，查看当前连接后再审阅新重查。',
-                            'This page retains its original scope. Its ticket remains queryable and cancellable. Return to diagnostics and reopen DNS records to view the current connection before reviewing a new recheck.')),
+                        body: _command == null
+                            ? text('这里显示保留的历史。核对连接后重新打开本页，再审阅新的重查。',
+                                'Retained history is shown. Check the connection and reopen this page before reviewing a new recheck.')
+                            : text('原重查仍可查询或结束。核对连接后重新打开本页，再审阅新的重查。',
+                                'You can query or end the existing recheck. Check the connection and reopen this page before reviewing a new one.')),
                   ],
                   if (_localTrackingClosed) ...[
                     const SizedBox(height: 12),
@@ -652,6 +656,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                     const SizedBox(height: 12),
                     ExperienceMessage(
                         icon: Icons.info_outline,
+                        tone: ExperienceTone.caution,
                         title: text('未能完整读取 DNS 记录',
                             'DNS records could not be fully read'),
                         body: text('已显示的内容仍来自原快照，不代表没有失败。重新读取只读取记录，不重发重查。',
@@ -659,22 +664,26 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                   ],
                   if (page != null) ...[
                     const SizedBox(height: 12),
-                    Text(
-                        '${text('读取快照', 'Read snapshot')}: ${targetTimestamp(context, page.snapshotUnixMs)}'),
-                    Text(
-                        '${text('已加载保留记录', 'Retained records loaded')}: ${_records.length} / ${page.totalRetainedRecords}'),
+                    if (!empty || page.totalRetainedRecords > 0)
+                      Text(
+                          text(
+                              '${_records.length} / ${page.totalRetainedRecords} 条记录 · ${targetTimestamp(context, page.snapshotUnixMs)}',
+                              '${_records.length} / ${page.totalRetainedRecords} records · ${targetTimestamp(context, page.snapshotUnixMs)}'),
+                          style: Theme.of(context).textTheme.bodySmall),
                     if (page.facts.retentionSaturated ||
                         page.facts.bufferSnapshotsPartial)
                       Text(text('记录可能因容量或采集范围而不完整，缺失不代表没有问题。',
                           'Capacity or capture limits may leave records incomplete. Missing records do not establish an absence of problems.')),
-                    if (_records.isEmpty && !_reading && _readError == null)
+                    if (empty)
                       ExperienceMessage(
                           icon: Icons.manage_search,
                           title:
                               text('尚无保留的 DNS 记录', 'No retained DNS records'),
-                          body: text(
-                              '记录可能尚未产生、已到期或未被采集。可以在原应用实际访问后重新读取；本页不会自动探测。',
-                              'Records may not exist yet, may have expired, or may not have been captured. Reload after actual use in the original app; this page does not probe automatically.')),
+                          body: _owned
+                              ? text('在原应用访问后刷新这里的记录。',
+                                  'Use the original app, then reload the records.')
+                              : text('核对 VPN 连接并在原应用访问后，再打开本页。',
+                                  'Check the VPN, use the original app, then reopen this page.')),
                   ],
                   if (reviewable.isNotEmpty) ...[
                     const SizedBox(height: 12),

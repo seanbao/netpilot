@@ -482,26 +482,26 @@ class DiagnosticsOverviewCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
                     color: Color.alphaBlend(
                         colors.primary.withValues(alpha: .1),
                         colors.surfaceContainerLow),
                     border: Border.all(color: colors.outlineVariant),
                     borderRadius: BorderRadius.circular(NetPilotRadii.control)),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(t.diagnosticNext,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelLarge
-                              ?.copyWith(color: colors.primary)),
-                      Text(nextAction ?? t.diagnosticNextTraffic),
-                    ]),
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(
+                      text: '${t.diagnosticNext} · ',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelLarge
+                          ?.copyWith(color: colors.primary)),
+                  TextSpan(text: nextAction ?? t.diagnosticNextTraffic),
+                ])),
               ),
               const SizedBox(height: 10),
               Text(t.diagnosticKnown,

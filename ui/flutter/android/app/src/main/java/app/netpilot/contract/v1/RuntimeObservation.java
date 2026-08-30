@@ -890,6 +890,119 @@ public  final class RuntimeObservation extends
     
   }
 
+  public static final int ROUTE_SOURCE_FIELD_NUMBER = 20;
+  private int routeSource_;
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @return The enum numeric value on the wire for routeSource.
+   */
+  @java.lang.Override
+  public int getRouteSourceValue() {
+    return routeSource_;
+  }
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @return The routeSource.
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeRouteSource getRouteSource() {
+    app.netpilot.contract.v1.RuntimeRouteSource result = app.netpilot.contract.v1.RuntimeRouteSource.forNumber(routeSource_);
+    return result == null ? app.netpilot.contract.v1.RuntimeRouteSource.UNRECOGNIZED : result;
+  }
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @param value The enum numeric value on the wire for routeSource to set.
+   */
+  private void setRouteSourceValue(int value) {
+      routeSource_ = value;
+  }
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @param value The routeSource to set.
+   */
+  private void setRouteSource(app.netpilot.contract.v1.RuntimeRouteSource value) {
+    routeSource_ = value.getNumber();
+    
+  }
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   */
+  private void clearRouteSource() {
+    
+    routeSource_ = 0;
+  }
+
+  public static final int ROUTE_DECISION_FIELD_NUMBER = 21;
+  private app.netpilot.contract.v1.RuntimeRouteDecision routeDecision_;
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   */
+  @java.lang.Override
+  public boolean hasRouteDecision() {
+    return routeDecision_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeRouteDecision getRouteDecision() {
+    return routeDecision_ == null ? app.netpilot.contract.v1.RuntimeRouteDecision.getDefaultInstance() : routeDecision_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   */
+  private void setRouteDecision(app.netpilot.contract.v1.RuntimeRouteDecision value) {
+    value.getClass();
+  routeDecision_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeRouteDecision(app.netpilot.contract.v1.RuntimeRouteDecision value) {
+    value.getClass();
+  if (routeDecision_ != null &&
+        routeDecision_ != app.netpilot.contract.v1.RuntimeRouteDecision.getDefaultInstance()) {
+      routeDecision_ =
+        app.netpilot.contract.v1.RuntimeRouteDecision.newBuilder(routeDecision_).mergeFrom(value).buildPartial();
+    } else {
+      routeDecision_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   */
+  private void clearRouteDecision() {  routeDecision_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeObservation parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1890,6 +2003,124 @@ public  final class RuntimeObservation extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Derived from the original rule and the adapter used by this connection.
+     * Missing observations of either side leave the source unspecified.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+     * @return The enum numeric value on the wire for routeSource.
+     */
+    @java.lang.Override
+    public int getRouteSourceValue() {
+      return instance.getRouteSourceValue();
+    }
+    /**
+     * <pre>
+     * Derived from the original rule and the adapter used by this connection.
+     * Missing observations of either side leave the source unspecified.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+     * @param value The routeSource to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRouteSourceValue(int value) {
+      copyOnWrite();
+      instance.setRouteSourceValue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Derived from the original rule and the adapter used by this connection.
+     * Missing observations of either side leave the source unspecified.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+     * @return The routeSource.
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeRouteSource getRouteSource() {
+      return instance.getRouteSource();
+    }
+    /**
+     * <pre>
+     * Derived from the original rule and the adapter used by this connection.
+     * Missing observations of either side leave the source unspecified.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+     * @param value The enum numeric value on the wire for routeSource to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRouteSource(app.netpilot.contract.v1.RuntimeRouteSource value) {
+      copyOnWrite();
+      instance.setRouteSource(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Derived from the original rule and the adapter used by this connection.
+     * Missing observations of either side leave the source unspecified.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRouteSource() {
+      copyOnWrite();
+      instance.clearRouteSource();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    @java.lang.Override
+    public boolean hasRouteDecision() {
+      return instance.hasRouteDecision();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeRouteDecision getRouteDecision() {
+      return instance.getRouteDecision();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    public Builder setRouteDecision(app.netpilot.contract.v1.RuntimeRouteDecision value) {
+      copyOnWrite();
+      instance.setRouteDecision(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    public Builder setRouteDecision(
+        app.netpilot.contract.v1.RuntimeRouteDecision.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRouteDecision(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    public Builder mergeRouteDecision(app.netpilot.contract.v1.RuntimeRouteDecision value) {
+      copyOnWrite();
+      instance.mergeRouteDecision(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+     */
+    public Builder clearRouteDecision() {  copyOnWrite();
+      instance.clearRouteDecision();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeObservation)
   }
   @java.lang.Override
@@ -1925,12 +2156,14 @@ public  final class RuntimeObservation extends
             "provenance_",
             "network_",
             "transfer_",
+            "routeSource_",
+            "routeDecision_",
           };
           java.lang.String info =
-              "\u0000\u0013\u0000\u0000\u0001\u0013\u0013\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0015\u0000\u0000\u0001\u0015\u0015\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0002" +
               "\u000b\u0002\f\u0002\r\u0002\u000e\u0002\u000f\u0007\u0010\u0208\u0011\t\u0012\u0208" +
-              "\u0013\t";
+              "\u0013\t\u0014\f\u0015\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

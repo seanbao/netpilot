@@ -9,6 +9,19 @@ import org.junit.Test
 
 class MihomoConnectionsSnapshotClientTest {
     @Test
+    fun `session node traffic remains present even without any connections`() {
+        val root = JSONObject().put("connections", JSONArray()).put("nodeTraffic", JSONObject().put(
+            "Edge", JSONObject().put("upload", 15L).put("download", 90L),
+        ))
+        assertTrue(parseMihomoConnections(root.toString(), 100L).isEmpty())
+        assertEquals(mapOf("Edge" to AndroidNodeTraffic(15L, 90L)), parseMihomoNodeTraffic(root))
+        assertEquals(emptyMap<String, AndroidNodeTraffic>(), parseMihomoNodeTraffic(
+            JSONObject().put("nodeTraffic", JSONObject()),
+        ))
+        assertEquals(null, parseMihomoNodeTraffic(JSONObject()))
+    }
+
+    @Test
     fun `confirmed TCP sniff names the target while native destination and host stay unchanged`() {
         for (destinationIP in listOf("8.8.8.8", "")) {
             val metadata = JSONObject().put("network", "tcp").put("host", "beta.example")
@@ -132,7 +145,7 @@ class MihomoConnectionsSnapshotClientTest {
     fun `disappeared connection closes with previous metadata and byte counters`() {
         val differ = MihomoConnectionSnapshotDiffer(nowMs = { 2_000L })
         val first = differ.accept(
-            """{"connections":[{"id":"gone","metadata":{"host":"example.com"},"upload":7,"download":11,"chains":["node","GROUP"]}]}""",
+            """{"connections":[{"id":"gone","metadata":{"host":"example.com","routeSource":"netpilot"},"upload":7,"download":11,"chains":["node","GROUP"]}]}""",
         ).single()
 
         val closed = differ.accept("""{"connections":[]}""").single()
@@ -142,6 +155,7 @@ class MihomoConnectionsSnapshotClientTest {
         assertEquals("closed", closed.state)
         assertEquals("example.com", closed.host)
         assertEquals("GROUP", closed.outbound)
+        assertEquals("netpilot", closed.routeSource)
         assertEquals(7L, closed.upload)
         assertEquals(11L, closed.download)
         assertEquals(2_000L, closed.closedAt)

@@ -54,8 +54,8 @@ void main() {
             findsOneWidget);
         expect(
             find.textContaining(language == AppLanguage.zh
-                ? '没有记录不代表网络正常'
-                : 'No records does not confirm working access'),
+                ? '连接后访问网站或应用'
+                : 'Connect and use a website or app'),
             findsOneWidget);
         await _preview(tester, 'empty-${language.name}-${scale}x');
         if (scale == 1) {
@@ -172,7 +172,7 @@ void main() {
         tunnel: tunnelStatusFixture(state: TunnelLifecycleStateView.running)));
     await tester.pumpAndSettle();
     expect(find.text('No access records yet'), findsOneWidget);
-    expect(find.textContaining('No records does not confirm working access'),
+    expect(find.textContaining('Reload after browsing or check an address'),
         findsOneWidget);
     expect(find.byKey(const Key('target-scope-message')), findsNothing);
   });

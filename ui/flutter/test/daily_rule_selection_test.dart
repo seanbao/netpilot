@@ -623,7 +623,7 @@ void main() {
     expect(host.committed, [1]);
     expect(find.textContaining('已确认完成 1 项'), findsOneWidget);
     expect(find.byKey(const Key('ordinary-guide-finish')), findsNothing);
-    expect(find.text('暂按 YAML 使用'), findsNothing);
+    expect(find.text('暂按原配置'), findsNothing);
     expect(finished, isFalse);
 
     host.replaceBinding = false;

@@ -28,7 +28,7 @@ Future<void> showNetPilotSettingsSheet(
     context: context,
     barrierLabel: context.t.closeSettings,
     isScrollControlled: true,
-    showDragHandle: true,
+    showDragHandle: false,
     builder: (sheetContext) => connectionAwareBottomSheet(
       sheetContext,
       controlsBuilder: controls,
@@ -73,12 +73,18 @@ class AppSettingsSheet extends StatelessWidget {
       container: true,
       child: SafeArea(
         top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          child: Center(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: BoxConstraints(
+                maxWidth: 640,
+                maxHeight: MediaQuery.sizeOf(context).height * .82,
+              ),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
@@ -101,98 +107,111 @@ class AppSettingsSheet extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Card(
-                    child: Column(
-                      children: [
-                        const _LanguageSettingsTile(),
-                        const Divider(),
-                        Semantics(
-                          identifier:
-                              appSettingsQuickSettingsSemanticsIdentifier,
-                          container: true,
-                          child: _SettingsDisclosureTile(
-                            icon: Icons.dashboard_customize_outlined,
-                            title: t.quickSettings,
-                            summary: t.quickSettingsSummary,
-                            initiallyExpanded: openQuickSettingsGuide,
-                            paragraphs: [
-                              t.quickSettingsSettingsBenefit,
-                              t.quickSettingsSettingsSteps,
-                              t.quickSettingsSettingsBoundary,
-                            ],
-                            action: openQuickSettingsGuide
-                                ? FilledButton(
-                                    key: const Key(
-                                        'quick-settings-guide-acknowledge'),
-                                    onPressed: () => Navigator.of(context).pop(
-                                        _SettingsSheetAction
-                                            .acknowledgeQuickSettings),
-                                    child: Text(t.quickSettingsAcknowledge),
-                                  )
-                                : null,
-                          ),
-                        ),
-                        const Divider(),
-                        Semantics(
-                          identifier: appSettingsPrivacySemanticsIdentifier,
-                          container: true,
-                          child: _SettingsDisclosureTile(
-                            icon: Icons.privacy_tip_outlined,
-                            title: t.privacyAndData,
-                            summary: t.privacySummary,
-                            paragraphs: [
-                              t.privacyLocalStorage,
-                              t.privacyRemoteFlows,
-                              t.privacyRedactionBoundary,
-                            ],
-                          ),
-                        ),
-                        const Divider(),
-                        _SettingsDisclosureTile(
-                          icon: Icons.fact_check_outlined,
-                          title: t.diagnosticsData,
-                          summary: t.diagnosticsDataSummary,
-                          paragraphs: [t.diagnosticsDataSettingsBody],
-                          action: onOpenDiagnostics == null
-                              ? null
-                              : Semantics(
-                                  identifier:
-                                      appSettingsOpenDiagnosticsSemanticsIdentifier,
-                                  child: TextButton.icon(
-                                    onPressed: onOpenDiagnostics,
-                                    icon: const Icon(Icons.arrow_forward),
-                                    label: Text(t.openConnectionDiagnostics),
-                                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Card(
+                        child: Column(
+                          children: [
+                            const _LanguageSettingsTile(),
+                            const Divider(height: 1),
+                            Semantics(
+                              identifier:
+                                  appSettingsQuickSettingsSemanticsIdentifier,
+                              container: true,
+                              child: _SettingsDisclosureTile(
+                                icon: Icons.dashboard_customize_outlined,
+                                title: t.quickSettings,
+                                summary: t.quickSettingsSummary,
+                                initiallyExpanded: openQuickSettingsGuide,
+                                paragraphs: [
+                                  t.quickSettingsSettingsBenefit,
+                                  t.quickSettingsSettingsSteps,
+                                  t.quickSettingsSettingsBoundary,
+                                ],
+                                action: openQuickSettingsGuide
+                                    ? FilledButton(
+                                        key: const Key(
+                                            'quick-settings-guide-acknowledge'),
+                                        onPressed: () => Navigator.of(context)
+                                            .pop(_SettingsSheetAction
+                                                .acknowledgeQuickSettings),
+                                        child: Text(t.quickSettingsAcknowledge),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            Semantics(
+                              identifier: appSettingsPrivacySemanticsIdentifier,
+                              container: true,
+                              child: _SettingsDisclosureTile(
+                                icon: Icons.privacy_tip_outlined,
+                                title: t.privacyAndData,
+                                summary: t.privacySummary,
+                                paragraphs: [
+                                  t.privacyLocalStorage,
+                                  t.privacyRemoteFlows,
+                                  t.privacyRedactionBoundary,
+                                ],
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            if (onOpenDiagnostics != null)
+                              Semantics(
+                                identifier:
+                                    appSettingsOpenDiagnosticsSemanticsIdentifier,
+                                child: ListTile(
+                                  dense: true,
+                                  minTileHeight: 48,
+                                  leading:
+                                      const Icon(Icons.fact_check_outlined),
+                                  title: Text(
+                                      t.isZh ? '系统诊断' : 'System diagnostics'),
+                                  subtitle: Text(t.diagnosticsDataSummary),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: onOpenDiagnostics,
                                 ),
+                              )
+                            else
+                              _SettingsDisclosureTile(
+                                icon: Icons.fact_check_outlined,
+                                title: t.diagnosticsData,
+                                summary: t.diagnosticsDataSummary,
+                                paragraphs: [t.diagnosticsDataSettingsBody],
+                              ),
+                            const Divider(height: 1),
+                            Semantics(
+                              identifier:
+                                  appSettingsLicensesSemanticsIdentifier,
+                              button: true,
+                              child: ListTile(
+                                dense: true,
+                                minTileHeight: 48,
+                                leading: const Icon(Icons.gavel_outlined),
+                                title: Text(t.openSourceLicenses),
+                                subtitle: Text(t.openSourceLicensesBody),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => _showLicenses(context),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            Semantics(
+                              identifier: appSettingsVersionSemanticsIdentifier,
+                              container: true,
+                              child: _SettingsDisclosureTile(
+                                icon: Icons.info_outline,
+                                title: t.aboutNetPilot,
+                                summary: _versionLabel(t),
+                                paragraphs: [
+                                  t.previewStageNotice,
+                                  t.productAdvantage,
+                                  t.productBoundary,
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        const Divider(),
-                        Semantics(
-                          identifier: appSettingsLicensesSemanticsIdentifier,
-                          button: true,
-                          child: ListTile(
-                            leading: const Icon(Icons.gavel_outlined),
-                            title: Text(t.openSourceLicenses),
-                            subtitle: Text(t.openSourceLicensesBody),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _showLicenses(context),
-                          ),
-                        ),
-                        const Divider(),
-                        Semantics(
-                          identifier: appSettingsVersionSemanticsIdentifier,
-                          container: true,
-                          child: _SettingsDisclosureTile(
-                            icon: Icons.info_outline,
-                            title: t.aboutNetPilot,
-                            summary: _versionLabel(t),
-                            paragraphs: [
-                              t.previewStageNotice,
-                              t.productAdvantage,
-                              t.productBoundary,
-                            ],
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
@@ -208,7 +227,7 @@ class AppSettingsSheet extends StatelessWidget {
     final t = context.t;
     final controls = ConnectionControlsScope.maybeOf(context);
     final licenses = LicensePage(
-      applicationName: 'NetPilot Preview',
+      applicationName: 'NetPilot ${t.previewLabel}',
       applicationVersion: _versionValue(t),
       applicationLegalese: t.licenseNoWarranty,
     );
@@ -268,18 +287,21 @@ class _SettingsDisclosureTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ExpansionTile(
+      dense: true,
+      minTileHeight: 48,
       initiallyExpanded: initiallyExpanded,
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(summary),
       shape: const Border(),
       collapsedShape: const Border(),
-      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var index = 0; index < paragraphs.length; index += 1) ...[
-          Text(paragraphs[index]),
-          if (index + 1 < paragraphs.length) const SizedBox(height: 10),
+          Text(paragraphs[index],
+              style: Theme.of(context).textTheme.bodyMedium),
+          if (index + 1 < paragraphs.length) const SizedBox(height: 8),
         ],
         if (action != null) ...[
           const SizedBox(height: 12),
@@ -319,7 +341,7 @@ class _LanguageSettingsTile extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: SizedBox(
         width: double.infinity,
         child: Wrap(

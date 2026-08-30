@@ -418,26 +418,46 @@ type RuntimeChange struct {
 	CreatedAt             int64          `json:"created_at,omitempty"`
 }
 
+type RuntimeRouteSource string
+
+const (
+	RuntimeRouteSourceYAML     RuntimeRouteSource = "yaml"
+	RuntimeRouteSourceNetPilot RuntimeRouteSource = "netpilot"
+)
+
+type RuntimeRouteChangeReason string
+
+const (
+	RuntimeRouteFallback           RuntimeRouteChangeReason = "fallback"
+	RuntimeRouteTransferComparison RuntimeRouteChangeReason = "transfer_comparison"
+	RuntimeRouteTrial              RuntimeRouteChangeReason = "trial"
+)
+
 type RuntimeObservation struct {
-	ID            string                      `json:"id,omitempty"`
-	ProfileID     string                      `json:"profile_id,omitempty"`
-	Provenance    *RuntimeEvidenceProvenance  `json:"provenance,omitempty"`
-	State         string                      `json:"state,omitempty"`
-	Network       string                      `json:"network,omitempty"`
-	Host          string                      `json:"host,omitempty"`
-	Destination   string                      `json:"destination,omitempty"`
-	Rule          string                      `json:"rule,omitempty"`
-	Outbound      string                      `json:"outbound,omitempty"`
-	OutboundType  string                      `json:"outbound_type,omitempty"`
-	Chain         []string                    `json:"chain,omitempty"`
-	UploadBytes   int64                       `json:"upload_bytes,omitempty"`
-	DownloadBytes int64                       `json:"download_bytes,omitempty"`
-	CreatedAt     int64                       `json:"created_at,omitempty"`
-	ObservedAt    int64                       `json:"observed_at,omitempty"`
-	ClosedAt      int64                       `json:"closed_at,omitempty"`
-	Suspect       bool                        `json:"suspect,omitempty"`
-	Reason        string                      `json:"reason,omitempty"`
-	Transfer      *RuntimeTransferObservation `json:"transfer,omitempty"`
+	ID                   string                      `json:"id,omitempty"`
+	ProfileID            string                      `json:"profile_id,omitempty"`
+	Provenance           *RuntimeEvidenceProvenance  `json:"provenance,omitempty"`
+	State                string                      `json:"state,omitempty"`
+	Network              string                      `json:"network,omitempty"`
+	Host                 string                      `json:"host,omitempty"`
+	Destination          string                      `json:"destination,omitempty"`
+	Rule                 string                      `json:"rule,omitempty"`
+	Outbound             string                      `json:"outbound,omitempty"`
+	OutboundType         string                      `json:"outbound_type,omitempty"`
+	Chain                []string                    `json:"chain,omitempty"`
+	UploadBytes          int64                       `json:"upload_bytes,omitempty"`
+	DownloadBytes        int64                       `json:"download_bytes,omitempty"`
+	CreatedAt            int64                       `json:"created_at,omitempty"`
+	ObservedAt           int64                       `json:"observed_at,omitempty"`
+	ClosedAt             int64                       `json:"closed_at,omitempty"`
+	Suspect              bool                        `json:"suspect,omitempty"`
+	Reason               string                      `json:"reason,omitempty"`
+	Transfer             *RuntimeTransferObservation `json:"transfer,omitempty"`
+	RouteSource          RuntimeRouteSource          `json:"route_source,omitempty"`
+	RouteOriginalAdapter string                      `json:"route_original_adapter,omitempty"`
+	RouteOriginalLeaf    string                      `json:"route_original_leaf,omitempty"`
+	RouteChangeReason    RuntimeRouteChangeReason    `json:"route_change_reason,omitempty"`
+	RouteGrantSHA256     string                      `json:"route_grant_sha256,omitempty"`
 }
 
 type ClashAPI struct {

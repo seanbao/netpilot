@@ -2507,9 +2507,36 @@ def _validate_runtime_observation_projection(
         "suspect",
         "reason",
         "provenance",
+        "routeSource",
+        "routeDecision",
     }
     if not isinstance(value, dict) or set(value) - allowed:
         raise BridgeContractVerificationError(f"{path} {field} is malformed")
+    if value.get("routeSource", "RUNTIME_ROUTE_SOURCE_UNSPECIFIED") not in (
+        "RUNTIME_ROUTE_SOURCE_UNSPECIFIED",
+        "RUNTIME_ROUTE_SOURCE_YAML",
+        "RUNTIME_ROUTE_SOURCE_NETPILOT",
+    ):
+        raise BridgeContractVerificationError(f"{path} {field}.routeSource is invalid")
+    if "routeDecision" in value:
+        decision = value["routeDecision"]
+        if not isinstance(decision, dict) or set(decision) - {"originalAdapter", "originalLeaf", "reason", "grantSha256"}:
+            raise BridgeContractVerificationError(f"{path} {field}.routeDecision is malformed")
+        _require_nonempty_string(decision.get("originalAdapter"), path, f"{field}.routeDecision.originalAdapter")
+        if "originalLeaf" in decision:
+            _require_nonempty_string(decision["originalLeaf"], path, f"{field}.routeDecision.originalLeaf")
+        if value.get("routeSource") not in ("RUNTIME_ROUTE_SOURCE_YAML", "RUNTIME_ROUTE_SOURCE_NETPILOT"):
+            raise BridgeContractVerificationError(f"{path} {field}.routeDecision requires an observed source")
+        if value["routeSource"] != "RUNTIME_ROUTE_SOURCE_NETPILOT" and set(decision) & {"reason", "grantSha256"}:
+            raise BridgeContractVerificationError(f"{path} {field}.routeDecision presents a change on an original route")
+        if "reason" in decision and decision["reason"] not in (
+            "RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED", "RUNTIME_ROUTE_CHANGE_REASON_FALLBACK",
+            "RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON", "RUNTIME_ROUTE_CHANGE_REASON_TRIAL",
+        ):
+            raise BridgeContractVerificationError(f"{path} {field}.routeDecision.reason is invalid")
+        if "grantSha256" in decision and (not isinstance(decision["grantSha256"], str) or
+            not FINGERPRINT_PATTERN.fullmatch(decision["grantSha256"])):
+            raise BridgeContractVerificationError(f"{path} {field}.routeDecision.grantSha256 is invalid")
     observation_id = _require_nonempty_string(
         value.get("id"),
         path,

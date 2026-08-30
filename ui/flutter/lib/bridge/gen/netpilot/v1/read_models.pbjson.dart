@@ -383,6 +383,40 @@ final $typed_data.Uint8List subscriptionCheckStatusDescriptor = $convert.base64D
     'CipTVUJTQ1JJUFRJT05fQ0hFQ0tfU1RBVFVTX1VQREFURV9BVkFJTEFCTEUQAhIqCiZTVUJTQ1'
     'JJUFRJT05fQ0hFQ0tfU1RBVFVTX0NIRUNLX0ZBSUxFRBAD');
 
+@$core.Deprecated('Use runtimeRouteSourceDescriptor instead')
+const RuntimeRouteSource$json = {
+  '1': 'RuntimeRouteSource',
+  '2': [
+    {'1': 'RUNTIME_ROUTE_SOURCE_UNSPECIFIED', '2': 0},
+    {'1': 'RUNTIME_ROUTE_SOURCE_YAML', '2': 1},
+    {'1': 'RUNTIME_ROUTE_SOURCE_NETPILOT', '2': 2},
+  ],
+};
+
+/// Descriptor for `RuntimeRouteSource`. Decode as a `google.protobuf.EnumDescriptorProto`.
+final $typed_data.Uint8List runtimeRouteSourceDescriptor = $convert.base64Decode(
+    'ChJSdW50aW1lUm91dGVTb3VyY2USJAogUlVOVElNRV9ST1VURV9TT1VSQ0VfVU5TUEVDSUZJRU'
+    'QQABIdChlSVU5USU1FX1JPVVRFX1NPVVJDRV9ZQU1MEAESIQodUlVOVElNRV9ST1VURV9TT1VS'
+    'Q0VfTkVUUElMT1QQAg==');
+
+@$core.Deprecated('Use runtimeRouteChangeReasonDescriptor instead')
+const RuntimeRouteChangeReason$json = {
+  '1': 'RuntimeRouteChangeReason',
+  '2': [
+    {'1': 'RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED', '2': 0},
+    {'1': 'RUNTIME_ROUTE_CHANGE_REASON_FALLBACK', '2': 1},
+    {'1': 'RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON', '2': 2},
+    {'1': 'RUNTIME_ROUTE_CHANGE_REASON_TRIAL', '2': 3},
+  ],
+};
+
+/// Descriptor for `RuntimeRouteChangeReason`. Decode as a `google.protobuf.EnumDescriptorProto`.
+final $typed_data.Uint8List runtimeRouteChangeReasonDescriptor = $convert.base64Decode(
+    'ChhSdW50aW1lUm91dGVDaGFuZ2VSZWFzb24SKwonUlVOVElNRV9ST1VURV9DSEFOR0VfUkVBU0'
+    '9OX1VOU1BFQ0lGSUVEEAASKAokUlVOVElNRV9ST1VURV9DSEFOR0VfUkVBU09OX0ZBTExCQUNL'
+    'EAESMwovUlVOVElNRV9ST1VURV9DSEFOR0VfUkVBU09OX1RSQU5TRkVSX0NPTVBBUklTT04QAh'
+    'IlCiFSVU5USU1FX1JPVVRFX0NIQU5HRV9SRUFTT05fVFJJQUwQAw==');
+
 @$core.Deprecated('Use flowAttemptSourceDescriptor instead')
 const FlowAttemptSource$json = {
   '1': 'FlowAttemptSource',
@@ -3837,6 +3871,31 @@ final $typed_data.Uint8List runtimeTransferObservationDescriptor = $convert.base
     'bmRvd3MYAyADKAsyIi5uZXRwaWxvdC52MS5SdW50aW1lVHJhbnNmZXJXaW5kb3dSB3dpbmRvd3'
     'M=');
 
+@$core.Deprecated('Use runtimeRouteDecisionDescriptor instead')
+const RuntimeRouteDecision$json = {
+  '1': 'RuntimeRouteDecision',
+  '2': [
+    {'1': 'original_adapter', '3': 1, '4': 1, '5': 9, '10': 'originalAdapter'},
+    {'1': 'original_leaf', '3': 2, '4': 1, '5': 9, '10': 'originalLeaf'},
+    {
+      '1': 'reason',
+      '3': 3,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.RuntimeRouteChangeReason',
+      '10': 'reason'
+    },
+    {'1': 'grant_sha256', '3': 4, '4': 1, '5': 9, '10': 'grantSha256'},
+  ],
+};
+
+/// Descriptor for `RuntimeRouteDecision`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeRouteDecisionDescriptor = $convert.base64Decode(
+    'ChRSdW50aW1lUm91dGVEZWNpc2lvbhIpChBvcmlnaW5hbF9hZGFwdGVyGAEgASgJUg9vcmlnaW'
+    '5hbEFkYXB0ZXISIwoNb3JpZ2luYWxfbGVhZhgCIAEoCVIMb3JpZ2luYWxMZWFmEj0KBnJlYXNv'
+    'bhgDIAEoDjIlLm5ldHBpbG90LnYxLlJ1bnRpbWVSb3V0ZUNoYW5nZVJlYXNvblIGcmVhc29uEi'
+    'EKDGdyYW50X3NoYTI1NhgEIAEoCVILZ3JhbnRTaGEyNTY=');
+
 @$core.Deprecated('Use runtimeObservationDescriptor instead')
 const RuntimeObservation$json = {
   '1': 'RuntimeObservation',
@@ -3892,6 +3951,22 @@ const RuntimeObservation$json = {
       '6': '.netpilot.v1.RuntimeTransferObservation',
       '10': 'transfer'
     },
+    {
+      '1': 'route_source',
+      '3': 20,
+      '4': 1,
+      '5': 14,
+      '6': '.netpilot.v1.RuntimeRouteSource',
+      '10': 'routeSource'
+    },
+    {
+      '1': 'route_decision',
+      '3': 21,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeRouteDecision',
+      '10': 'routeDecision'
+    },
   ],
 };
 
@@ -3909,7 +3984,10 @@ final $typed_data.Uint8List runtimeObservationDescriptor = $convert.base64Decode
     'QSFgoGcmVhc29uGBAgASgJUgZyZWFzb24SRgoKcHJvdmVuYW5jZRgRIAEoCzImLm5ldHBpbG90'
     'LnYxLlJ1bnRpbWVFdmlkZW5jZVByb3ZlbmFuY2VSCnByb3ZlbmFuY2USGAoHbmV0d29yaxgSIA'
     'EoCVIHbmV0d29yaxJDCgh0cmFuc2ZlchgTIAEoCzInLm5ldHBpbG90LnYxLlJ1bnRpbWVUcmFu'
-    'c2Zlck9ic2VydmF0aW9uUgh0cmFuc2Zlcg==');
+    'c2Zlck9ic2VydmF0aW9uUgh0cmFuc2ZlchJCCgxyb3V0ZV9zb3VyY2UYFCABKA4yHy5uZXRwaW'
+    'xvdC52MS5SdW50aW1lUm91dGVTb3VyY2VSC3JvdXRlU291cmNlEkgKDnJvdXRlX2RlY2lzaW9u'
+    'GBUgASgLMiEubmV0cGlsb3QudjEuUnVudGltZVJvdXRlRGVjaXNpb25SDXJvdXRlRGVjaXNpb2'
+    '4=');
 
 @$core.Deprecated('Use metricSampleDescriptor instead')
 const MetricSample$json = {
@@ -5708,6 +5786,60 @@ final $typed_data.Uint8List reconcileExpiredDecisionCachesResponseDescriptor = $
     'RXhwaXJ5VW5peFNlY29uZHOIAQFCGQoXX2NvbW1pdHRlZF91bml4X3NlY29uZHNCJAoiX25leH'
     'RfZGVjaXNpb25fZXhwaXJ5X3VuaXhfc2Vjb25kcw==');
 
+@$core.Deprecated('Use runtimeNodeTrafficDescriptor instead')
+const RuntimeNodeTraffic$json = {
+  '1': 'RuntimeNodeTraffic',
+  '2': [
+    {'1': 'upload_bytes', '3': 1, '4': 1, '5': 4, '10': 'uploadBytes'},
+    {'1': 'download_bytes', '3': 2, '4': 1, '5': 4, '10': 'downloadBytes'},
+  ],
+};
+
+/// Descriptor for `RuntimeNodeTraffic`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeNodeTrafficDescriptor = $convert.base64Decode(
+    'ChJSdW50aW1lTm9kZVRyYWZmaWMSIQoMdXBsb2FkX2J5dGVzGAEgASgEUgt1cGxvYWRCeXRlcx'
+    'IlCg5kb3dubG9hZF9ieXRlcxgCIAEoBFINZG93bmxvYWRCeXRlcw==');
+
+@$core.Deprecated('Use runtimeSessionNodeTrafficDescriptor instead')
+const RuntimeSessionNodeTraffic$json = {
+  '1': 'RuntimeSessionNodeTraffic',
+  '2': [
+    {
+      '1': 'nodes',
+      '3': 1,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry',
+      '10': 'nodes'
+    },
+  ],
+  '3': [RuntimeSessionNodeTraffic_NodesEntry$json],
+};
+
+@$core.Deprecated('Use runtimeSessionNodeTrafficDescriptor instead')
+const RuntimeSessionNodeTraffic_NodesEntry$json = {
+  '1': 'NodesEntry',
+  '2': [
+    {'1': 'key', '3': 1, '4': 1, '5': 9, '10': 'key'},
+    {
+      '1': 'value',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeNodeTraffic',
+      '10': 'value'
+    },
+  ],
+  '7': {'7': true},
+};
+
+/// Descriptor for `RuntimeSessionNodeTraffic`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeSessionNodeTrafficDescriptor = $convert.base64Decode(
+    'ChlSdW50aW1lU2Vzc2lvbk5vZGVUcmFmZmljEkcKBW5vZGVzGAEgAygLMjEubmV0cGlsb3Qudj'
+    'EuUnVudGltZVNlc3Npb25Ob2RlVHJhZmZpYy5Ob2Rlc0VudHJ5UgVub2RlcxpZCgpOb2Rlc0Vu'
+    'dHJ5EhAKA2tleRgBIAEoCVIDa2V5EjUKBXZhbHVlGAIgASgLMh8ubmV0cGlsb3QudjEuUnVudG'
+    'ltZU5vZGVUcmFmZmljUgV2YWx1ZToCOAE=');
+
 @$core.Deprecated('Use runtimeMonitorStatusDescriptor instead')
 const RuntimeMonitorStatus$json = {
   '1': 'RuntimeMonitorStatus',
@@ -5815,6 +5947,14 @@ const RuntimeMonitorStatus$json = {
       '6': '.netpilot.v1.RouteAuthoritySource',
       '10': 'routeAuthoritySource'
     },
+    {
+      '1': 'session_node_traffic',
+      '3': 22,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeSessionNodeTraffic',
+      '10': 'sessionNodeTraffic'
+    },
   ],
   '9': [
     {'1': 10, '2': 11},
@@ -5846,7 +5986,9 @@ final $typed_data.Uint8List runtimeMonitorStatusDescriptor = $convert.base64Deco
     'cmVzaFN0YXRlElwKEnNjb3BlZF9lbmhhbmNlbWVudBgUIAEoCzItLm5ldHBpbG90LnYxLlNjb3'
     'BlZEVuaGFuY2VtZW50RXhlY3V0aW9uU3RhdHVzUhFzY29wZWRFbmhhbmNlbWVudBJXChZyb3V0'
     'ZV9hdXRob3JpdHlfc291cmNlGBUgASgLMiEubmV0cGlsb3QudjEuUm91dGVBdXRob3JpdHlTb3'
-    'VyY2VSFHJvdXRlQXV0aG9yaXR5U291cmNlSgQIChALSgQIDxAQUg9yZWxvYWRfcmVxdWVzdHM=');
+    'VyY2VSFHJvdXRlQXV0aG9yaXR5U291cmNlElgKFHNlc3Npb25fbm9kZV90cmFmZmljGBYgASgL'
+    'MiYubmV0cGlsb3QudjEuUnVudGltZVNlc3Npb25Ob2RlVHJhZmZpY1ISc2Vzc2lvbk5vZGVUcm'
+    'FmZmljSgQIChALSgQIDxAQUg9yZWxvYWRfcmVxdWVzdHM=');
 
 @$core.Deprecated('Use routeAuthoritySourceDescriptor instead')
 const RouteAuthoritySource$json = {

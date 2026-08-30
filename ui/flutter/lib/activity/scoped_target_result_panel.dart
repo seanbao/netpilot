@@ -183,13 +183,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
       final route =
           direct ? text('直连', 'Direct') : a.adapterChain.reversed.join(' → ');
       final description = fallback
-          ? direct
-              ? text('本次连接已改走直连（首选线路未建连）',
-                  'This connection switched to direct after the first path failed to connect')
-              : text('首选线路未建连，本次已改用备选 · $route',
-                  'The first path failed to connect. This connection used a backup · $route')
-          : text('本次连接按传输比较选用 · $route',
-              'This connection used $route based on a transfer comparison');
+          ? text('首选线路未能连接，本次改走「$route」',
+              'The first path could not connect. This connection used $route')
+          : text('NetPilot 对比传输记录后选了「$route」',
+              'NetPilot chose $route after comparing transfer records');
       final history = expired
           ? text('已过期的连接记录', 'Expired connection record')
           : text('连接记录', 'Connection record');
@@ -238,10 +235,14 @@ class ScopedTargetResultPanel extends StatelessWidget {
     }
 
     final confirmedOutcome = summarizeConfirmedOutcome ? latestRoute : null;
+    final originalRoute = source.originalAdapter == 'DIRECT'
+        ? text('直连', 'Direct')
+        : source.originalAdapter;
     final readSummary = <Widget>[
-      Text(
-          '${text('原配置出口', 'Original configuration egress')}: ${source.originalAdapter}',
-          style: Theme.of(context).textTheme.titleSmall),
+      if (confirmedOutcome == null)
+        Text(
+            '${text('原配置出口', 'Original configuration egress')}: ${source.originalAdapter}',
+            style: Theme.of(context).textTheme.titleSmall),
       Text(title, key: ValueKey('scoped-transfer-state:${record.facts.id}')),
       if (continuation?.phase == 'comparison_ready') ...[
         Text(text('已有新的可比较记录', 'New transfer records are ready to compare'),
@@ -333,18 +334,20 @@ class ScopedTargetResultPanel extends StatelessWidget {
                       : text(
                           '已按传输表现选路', 'Route selected using transfer evidence'),
               body: [
-                if (result.fallback)
-                  text('首选线路未建连，已使用获准的备选线路。',
-                      'The first path failed to connect. This connection used an allowed backup.')
-                else
-                  text('根据同一目标的传输比较选择这次连接的出口。',
-                      'The transfer comparison for this same destination informed this connection’s route.'),
+                if (originalRoute.isNotEmpty)
+                  text('原配置出口 · $originalRoute',
+                      'Original route · $originalRoute'),
                 text(
                     '实际出口 · ${result.route}', 'Actual route · ${result.route}'),
+                if (result.fallback)
+                  text('首选线路未能连接，这次用了获准的备用线路。',
+                      'The first path could not connect. This connection used an approved backup.')
+                else
+                  text('NetPilot 对比了这个目标的传输记录，再选择本次出口。',
+                      'NetPilot chose this route after comparing transfer records for this destination.'),
                 text('观察时间 · ${time(result.observed.toInt())}',
                     'Observed at · ${time(result.observed.toInt())}'),
-                text('传输记录仍不代表应用成功。',
-                    'Transport was observed, and application success remains unconfirmed.'),
+                text('访问结果待确认。', 'Access result unconfirmed.'),
               ].join('\n'),
             ),
             const SizedBox(height: 8),

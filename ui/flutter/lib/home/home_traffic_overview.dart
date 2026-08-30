@@ -27,9 +27,12 @@ class HomeTrafficOverview extends StatefulWidget {
       required this.read,
       this.snapshotAuthorityConfirmed = true,
       this.profile,
+      this.sessionNodeTraffic,
       this.onOpen,
       this.onCheck,
       this.onAdjustRouting,
+      this.onRestoreRouting,
+      this.onViewConfiguredNodeConnections,
       this.onOpenConfiguration});
 
   final RuntimeEvidenceOwner owner;
@@ -37,9 +40,12 @@ class HomeTrafficOverview extends StatefulWidget {
   final Future<RuntimeConfigView> Function(String profileId) read;
   final bool snapshotAuthorityConfirmed;
   final ProfileView? profile;
+  final Map<String, RuntimeNodeTrafficView>? sessionNodeTraffic;
   final ValueChanged<TargetIdentityView>? onOpen;
   final ValueChanged<TargetIdentityView>? onCheck;
   final ValueChanged<TargetIdentityView>? onAdjustRouting;
+  final ValueChanged<HomeNetworkConnection>? onRestoreRouting;
+  final ValueChanged<NodeView>? onViewConfiguredNodeConnections;
   final VoidCallback? onOpenConfiguration;
 
   @override
@@ -49,10 +55,12 @@ class HomeTrafficOverview extends StatefulWidget {
 class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     with WidgetsBindingObserver {
   RuntimeConfigView? _snapshot;
+  Map<String, RuntimeNodeTrafficView>? _sessionNodeTraffic;
   Timer? _refresh;
   int _generation = 0;
   bool _visible = false, _foreground = true, _reading = false, _failed = false;
   bool _needsFreshRead = true;
+  bool _onlyRerouted = false;
 
   bool get _active =>
       mounted && _visible && _foreground && widget.snapshotAuthorityConfirmed;
@@ -67,6 +75,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _sessionNodeTraffic = widget.sessionNodeTraffic;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
   }
@@ -97,6 +106,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _snapshot?.stateVersion.covers(widget.minimumStateVersion) == false) {
       _restart();
     }
+    if (widget.sessionNodeTraffic case final traffic?) {
+      _sessionNodeTraffic = traffic;
+    }
   }
 
   @override
@@ -116,8 +128,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _reading = false;
     if (clear) {
       _snapshot = null;
+      _sessionNodeTraffic = null;
       _failed = false;
       _needsFreshRead = true;
+      _onlyRerouted = false;
     }
     if (_active) unawaited(_read());
   }
@@ -184,8 +198,25 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     final snapshot = _snapshot;
     final scene = HomeNetworkScene.build(
         profile: widget.profile, snapshot: snapshot, owner: widget.owner);
+    final rerouted = scene.connections
+        .where((line) =>
+            line.observation.routeSource == RuntimeRouteSource.netpilot)
+        .toList();
+    final connections = _onlyRerouted ? rerouted : scene.connections;
+    final filter = rerouted.isEmpty && !_onlyRerouted
+        ? null
+        : FilterChip(
+            key: const Key('home-only-rerouted'),
+            labelStyle: Theme.of(context).textTheme.labelMedium,
+            label: Text(text('只看已换线 · ${rerouted.length} 条',
+                'Rerouted only · ${rerouted.length}')),
+            tooltip: text('本次会话保留的近期换线记录',
+                'Recent rerouted connections retained for this session'),
+            selected: _onlyRerouted,
+            onSelected: (value) => setState(() => _onlyRerouted = value),
+          );
     final targets = <TargetIdentityView, HomeNetworkConnection>{};
-    for (final line in scene.connections) {
+    for (final line in connections) {
       final row = line.observation;
       final existing = targets[line.target]?.observation;
       if (existing == null ||
@@ -206,6 +237,12 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         final endpoint = targetEndpoint(a).compareTo(targetEndpoint(b));
         return endpoint == 0 ? a.protocol.compareTo(b.protocol) : endpoint;
       });
+    if (ordered.isEmpty && _onlyRerouted && _hasFreshSnapshot) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        filter!,
+        Text(text('近期记录中暂无已换线连接', 'No recent rerouted connections')),
+      ]);
+    }
     if (ordered.isEmpty) {
       final title = !widget.snapshotAuthorityConfirmed
           ? text('等待确认 VPN 会话', 'Waiting to confirm the VPN session')
@@ -220,6 +257,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (filter != null) filter,
             Semantics(
                 header: true,
                 child: Text(title, style: theme.textTheme.headlineSmall)),
@@ -241,14 +279,17 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         wait,
         const SizedBox(height: 10),
-        ConfiguredNodeField(nodes: nodes),
+        ConfiguredNodeField(
+          nodes: nodes,
+          onViewNodeConnections: widget.onViewConfiguredNodeConnections,
+        ),
       ]);
     }
 
     final nodes = {for (final node in scene.nodes) node.id: node};
     final counts = <String, int>{};
     var mostRecentObservation = 0;
-    for (final line in scene.connections) {
+    for (final line in connections) {
       if (line.observation.lastEventAt > mostRecentObservation) {
         mostRecentObservation = line.observation.lastEventAt;
       }
@@ -288,6 +329,13 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             }
           }
         : null;
+    final restore = _hasFreshSnapshot && widget.onRestoreRouting != null
+        ? (HomeNetworkConnection line) {
+            if (sameSceneOwner() && _hasFreshSnapshot) {
+              widget.onRestoreRouting?.call(line);
+            }
+          }
+        : null;
     final observationNotice = _hasFreshSnapshot
         ? null
         : mostRecentObservation > 0
@@ -295,13 +343,27 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 'Last observations · ${formatUnixTimestampMinute(mostRecentObservation)}')
             : text('显示上次观察', 'Showing last observations');
 
+    List<HomeNetworkConnection> nodeConnections(String id) =>
+        connections.where((line) => line.nodeIds.contains(id)).toList();
+
+    HomeNodeInspection nodeInspection(HomeNetworkNode node) {
+      final traffic = _sessionNodeTraffic;
+      return (
+        node: node,
+        connections: nodeConnections(node.id),
+        sessionTraffic: traffic == null
+            ? null
+            : traffic[node.name] ?? (upload: 0, download: 0),
+      );
+    }
+
     Future<void> inspectNode(HomeNetworkNode node) => showHomeNodeDetails(
           context,
-          Future.value(
-              (node: node, connections: scene.connectionsForNode(node.id))),
+          Future.value(nodeInspection(node)),
           onOpen: open,
           onCheck: check,
           onAdjustRouting: adjust,
+          onRestoreRouting: restore,
         );
     Future<void> browseNodes() async {
       final inventory = scene.nodes.toList()
@@ -331,12 +393,18 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       }
     }
 
-    Future<void> browseLines() async {
-      final lines = scene.connections.toList()
+    Future<void> browseLines({
+      List<HomeNetworkConnection>? group,
+      String? title,
+    }) async {
+      final lines = (group ?? connections).toList()
         ..sort((a, b) =>
             b.observation.lastEventAt.compareTo(a.observation.lastEventAt));
       final line = await _choose(
-        title: text('近期线路', 'Recent connections'),
+        title: title ??
+            (_onlyRerouted
+                ? text('已换线连接', 'Rerouted connections')
+                : text('近期线路', 'Recent connections')),
         closeLabel: text('关闭线路列表', 'Close connection list'),
         searchLabel: text('搜索目标或出口', 'Search destinations or exits'),
         items: lines,
@@ -350,21 +418,123 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           if (line.observation.lastEventAt > 0)
             formatUnixTimestampMinute(line.observation.lastEventAt),
           homeNetworkConnectionState(context, line),
+          if (targetRouteSourceLabel(context, line.observation.routeSource)
+              case final source?)
+            source,
         ].join(' · '),
       );
       if (line != null && context.mounted && sameSceneOwner()) {
         await showHomeLineDetails(context, line,
-            onOpen: open, onCheck: check, onAdjustRouting: adjust);
+            onOpen: open,
+            onCheck: check,
+            onAdjustRouting: adjust,
+            onRestoreRouting: restore);
       }
     }
+
+    final switchedToDirect = <HomeNetworkConnection>[];
+    final switchedToNodes = <String, List<HomeNetworkConnection>>{};
+    final unresolvedChanges = <HomeNetworkConnection>[];
+    for (final line in rerouted) {
+      if (line.direct) {
+        switchedToDirect.add(line);
+      } else if (line.exitNodeId case final id?) {
+        switchedToNodes.putIfAbsent(id, () => []).add(line);
+      } else {
+        unresolvedChanges.add(line);
+      }
+    }
+    final namedExits = switchedToNodes.keys.toList()
+      ..sort((a, b) => nodes[a]!.name.compareTo(nodes[b]!.name));
+    String switchedToNode(String id) =>
+        text('改走 ${nodes[id]!.name}', 'Switched to ${nodes[id]!.name}');
+    String connectionCount(int count) =>
+        text('$count 条', count == 1 ? '1 connection' : '$count connections');
+
+    Future<void> browseSwitchedNodes() async {
+      final id = namedExits.length == 1
+          ? namedExits.single
+          : await _choose(
+              title: text('改走的节点', 'Switched-to nodes'),
+              closeLabel: text('关闭节点列表', 'Close node list'),
+              searchLabel: text('搜索节点', 'Search nodes'),
+              items: namedExits,
+              icon: Icons.hub_outlined,
+              name: (id) => nodes[id]!.name,
+              searchPath: (id) => nodes[id]!.protocol,
+              description: (id) => connectionCount(switchedToNodes[id]!.length),
+            );
+      if (id != null && context.mounted && sameSceneOwner()) {
+        await browseLines(
+            group: switchedToNodes[id], title: switchedToNode(id));
+      }
+    }
+
+    ActionChip resultGroup(
+        {required String id,
+        required String label,
+        required int count,
+        required VoidCallback onPressed}) {
+      final description = '$label · ${connectionCount(count)}';
+      return ActionChip(
+        key: Key(id),
+        tooltip: description,
+        labelStyle: Theme.of(context).textTheme.labelMedium,
+        label: Text(description, maxLines: 1, overflow: TextOverflow.ellipsis),
+        onPressed: onPressed,
+      );
+    }
+
+    final directTitle = text('改走直连', 'Switched to direct');
+    final unresolvedTitle = text('换线出口未确认', 'Rerouted exit unconfirmed');
+    final reroutedControls = <Widget>[
+      if (filter != null) filter,
+      if (switchedToDirect.isNotEmpty)
+        resultGroup(
+          id: 'home-changed-to-direct',
+          label: directTitle,
+          count: switchedToDirect.length,
+          onPressed: () =>
+              browseLines(group: switchedToDirect, title: directTitle),
+        ),
+      if (namedExits.isNotEmpty)
+        resultGroup(
+          id: 'home-changed-to-node',
+          label: namedExits.length == 1
+              ? switchedToNode(namedExits.single)
+              : text('改走节点', 'Switched to nodes'),
+          count: rerouted.length -
+              switchedToDirect.length -
+              unresolvedChanges.length,
+          onPressed: browseSwitchedNodes,
+        ),
+      if (unresolvedChanges.isNotEmpty)
+        resultGroup(
+          id: 'home-changed-exit-unconfirmed',
+          label: unresolvedTitle,
+          count: unresolvedChanges.length,
+          onPressed: () =>
+              browseLines(group: unresolvedChanges, title: unresolvedTitle),
+        ),
+      if (rerouted.isEmpty && _hasFreshSnapshot)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(text('近期暂无已确认换线', 'No confirmed recent reroutes'),
+              key: const Key('home-rerouting-empty'),
+              style: Theme.of(context).textTheme.bodySmall),
+        ),
+    ];
 
     return LayoutBuilder(builder: (context, constraints) {
       if (constraints.maxWidth < 320 ||
           MediaQuery.textScalerOf(context).scale(1) > 1.3) {
         return ExperienceMessage(
           icon: Icons.hub_outlined,
-          title: text('本次会话的近期记录有 ${ordered.length} 个目标',
-              '${ordered.length} recent destinations in this session'),
+          title: _onlyRerouted
+              ? text('已换线的近期目标有 ${ordered.length} 个',
+                  '${ordered.length} recent rerouted destinations')
+              : text('本次会话的近期记录有 ${ordered.length} 个目标',
+                  '${ordered.length} recent destinations in this session'),
           body: observationNotice,
           action: Wrap(spacing: 8, children: [
             TextButton(
@@ -376,6 +546,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 onPressed: browseNodes,
                 child: Text(text('浏览节点', 'Browse nodes')),
               ),
+            ...reroutedControls,
           ]),
         );
       }
@@ -383,6 +554,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         widget.owner,
         widget.profile?.contentSha256,
         widget.minimumStateVersion.lineage,
+        _onlyRerouted,
       );
       final graph = AccessPathMap(
         liveSession: true,
@@ -396,16 +568,16 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             _attention(targets[b]!) > _attention(targets[a]!) ? b : a),
         onBrowseRelays: nodes.isEmpty ? null : browseNodes,
         onBrowseLines: browseLines,
+        connectionFilter: reroutedControls.isEmpty
+            ? null
+            : Wrap(spacing: 8, children: reroutedControls),
         relayConnectionCounts: counts,
         lineReadings: (identity) =>
             homeInlineLineReadings(context, targets[identity]!),
         relayReadout: (id) {
           final node = nodes[id];
           if (node == null) return null;
-          return homeInlineNodeReadout(
-            context,
-            (node: node, connections: scene.connectionsForNode(id)),
-          );
+          return homeInlineNodeReadout(context, nodeInspection(node));
         },
         deviceReadout: (
           title: text('本机', 'This device'),
@@ -414,8 +586,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               : '${text('当前配置', 'Profile')} · '
                   '${profilePresentationName(widget.profile!.sourceName)}',
           facts: [
-            text('${scene.connections.length} 条近期线路',
-                '${scene.connections.length} recent connections'),
+            text('${connections.length} 条近期线路',
+                '${connections.length} recent connections'),
             text('${ordered.length} 个观测目标',
                 '${ordered.length} observed destinations'),
           ],
@@ -426,7 +598,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         },
         onInspectLine: (identity) => showHomeLineDetails(
             context, targets[identity]!,
-            onOpen: open, onCheck: check, onAdjustRouting: adjust),
+            onOpen: open,
+            onCheck: check,
+            onAdjustRouting: adjust,
+            onRestoreRouting: restore),
         routeVisuals: {
           for (final entry in targets.entries)
             entry.key: (
@@ -514,7 +689,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     };
     return TargetRecentPresentation(
         homeNetworkConnectionState(context, line), category, icon,
-        path: path.isEmpty ? null : path);
+        path: path.isEmpty ? null : path,
+        routeSource: line.observation.routeSource);
   }
 }
 
@@ -560,6 +736,11 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
             .toList(growable: false);
     final zh = context.t.isZh;
     void close() => Navigator.of(context).pop();
+    void select(T item) {
+      FocusScope.of(context).unfocus();
+      Navigator.of(context).pop(item);
+    }
+
     return SafeArea(
       top: false,
       child: SizedBox(
@@ -618,6 +799,9 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                                   ),
                           ),
                           onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) {
+                            if (matches.length == 1) select(matches.single);
+                          },
                         ),
                       ),
                     ),
@@ -638,7 +822,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                         title: Text(widget.name(item)),
                         subtitle: Text(widget.description(item)),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.pop(context, item),
+                        onTap: () => select(item),
                       );
                     },
                   ),

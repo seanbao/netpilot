@@ -32,6 +32,18 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 		exactProvenance,
 		profileID,
 	)
+	yaml := runtimeObservationForOP127Test(profileID, "op127-exact-2", base.Unix()-2)
+	yaml.RouteSource = modelRuntimeObservation(&contractv1.RuntimeObservation{
+		RouteSource: contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML,
+	}).RouteSource
+	rerouted := runtimeObservationForOP127Test(profileID, "op127-exact-3", base.Unix()-1)
+	rerouted.RouteSource = modelRuntimeObservation(&contractv1.RuntimeObservation{
+		RouteSource: contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT,
+	}).RouteSource
+	rerouted.RouteOriginalAdapter = "Gateway"
+	rerouted.RouteOriginalLeaf = "node-a"
+	rerouted.RouteChangeReason = model.RuntimeRouteFallback
+	rerouted.RouteGrantSHA256 = "sha256:" + strings.Repeat("a", 64)
 	reportRuntimeObservationsForOP127Test(
 		t,
 		service,
@@ -39,8 +51,8 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 		exactModelProvenance,
 		[]model.RuntimeObservation{
 			runtimeObservationForOP127Test(profileID, "op127-exact-1", base.Unix()-3),
-			runtimeObservationForOP127Test(profileID, "op127-exact-2", base.Unix()-2),
-			runtimeObservationForOP127Test(profileID, "op127-exact-3", base.Unix()-1),
+			yaml,
+			rerouted,
 		},
 	)
 
@@ -126,6 +138,15 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 	}; !reflect.DeepEqual(got, []string{"op127-exact-3", "op127-exact-2"}) {
 		t.Fatalf("OP127 first-page order = %v", got)
 	}
+	if first.GetObservations()[0].GetRouteSource() != contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT ||
+		first.GetObservations()[1].GetRouteSource() != contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML {
+		t.Fatal("OP127 did not retain the observed route source")
+	}
+	decision := first.GetObservations()[0].GetRouteDecision()
+	if decision.GetOriginalAdapter() != rerouted.RouteOriginalAdapter || decision.GetOriginalLeaf() != rerouted.RouteOriginalLeaf ||
+		decision.GetReason() != contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK || decision.GetGrantSha256() != rerouted.RouteGrantSHA256 {
+		t.Fatalf("OP127 route decision = %#v", decision)
+	}
 	assertRuntimeObservationProtoOwnerForOP127Test(
 		t,
 		first.GetObservations(),
@@ -156,6 +177,7 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 	if second == nil ||
 		len(second.GetObservations()) != 1 ||
 		second.GetObservations()[0].GetId() != "op127-exact-1" ||
+		second.GetObservations()[0].GetRouteSource() != contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_UNSPECIFIED ||
 		second.GetNextPageToken() != "" ||
 		second.GetSourceTotal() != first.GetSourceTotal() ||
 		second.GetMatchedTotal() != first.GetMatchedTotal() ||

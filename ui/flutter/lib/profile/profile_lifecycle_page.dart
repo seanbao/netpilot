@@ -1015,14 +1015,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   Future<void> _importSubscription() async {
     if (_createdProfileName != null) return;
     final url = _importUrl.text.trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasFragment ||
-        (uri.hasPort && uri.port != 443) ||
-        url.length > 4096) {
+    final uri = _subscriptionUri(url);
+    if (uri == null) {
       setState(() {
         _failed = true;
         _message =
@@ -1269,31 +1263,36 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     return [
       if (_createdProfileName == null &&
           widget.creationSource == ProfileCreationSource.subscription) ...[
-        Text(_t('添加一份独立配置。下载后先预览，确认后再保存。',
-            'Add a separate profile. Download and review it before saving.')),
-        const SizedBox(height: 24),
-        TextField(
-          key: const Key('subscription-import-name'),
-          controller: _importName,
-          enabled: !blocked,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-              labelText: _t('配置名称（可选）', 'Profile name (optional)')),
+        Text(
+          _t('从服务商面板复制 Clash/Mihomo 格式的订阅链接，或填写可直接下载 YAML 的地址。',
+              'Copy the Clash/Mihomo subscription link from your provider, or enter a direct YAML URL.'),
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         TextField(
           key: const Key('subscription-import-url'),
           controller: _importUrl,
           onChanged: (_) => setState(() => _importTrustedLanHttps = false),
           enabled: !blocked,
           keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
           autocorrect: false,
           enableSuggestions: false,
           minLines: 1,
           maxLines: 4,
           maxLength: 4096,
           decoration: InputDecoration(
+              counterText: '',
               labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('subscription-import-name'),
+          controller: _importName,
+          enabled: !blocked,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(
+              labelText: _t('配置名称（可选）', 'Profile name (optional)')),
         ),
         _TrustedLanSubscriptionChoice(
             value: _importTrustedLanHttps,
@@ -1305,8 +1304,11 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           key: const Key('subscription-import-download'),
           onPressed: blocked
               ? null
-              : () => _run(_importSubscription,
-                  operation: _ProfileOperation.importSubscription),
+              : () {
+                  FocusScope.of(context).unfocus();
+                  _run(_importSubscription,
+                      operation: _ProfileOperation.importSubscription);
+                },
           icon: const Icon(Icons.cloud_download_outlined),
           label: Text(_t('下载并预览', 'Download and preview')),
         ),
@@ -1390,11 +1392,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           icon: Icons.cloud_download_outlined,
           title: state.subscription?.displayUrl ??
               _t('尚未设置订阅地址', 'No subscription URL configured'),
-          body: trustedLan
-              ? _t('请连接信任的 Wi-Fi 或以太网，再手动检查此订阅。应用前会先展示配置变化。',
-                  'Join trusted Wi-Fi or Ethernet to check this subscription manually. Review changes before applying.')
-              : _t('手动检查 HTTPS 来源，查看变化后再应用。检查失败会保留当前配置。',
-                  'Check the HTTPS source manually, then review changes before applying. A failed check preserves this configuration.'),
+          body: state.subscription == null
+              ? _t('添加 HTTPS 地址后可检查更新。',
+                  'Add an HTTPS URL to check for updates.')
+              : trustedLan
+                  ? _t('请连接信任的 Wi-Fi 或以太网，再手动检查此订阅。应用前会先展示配置变化。',
+                      'Join trusted Wi-Fi or Ethernet to check this subscription manually. Review changes before applying.')
+                  : _t('手动检查 HTTPS 来源，查看变化后再应用。检查失败会保留当前配置。',
+                      'Check the HTTPS source manually, then review changes before applying. A failed check preserves this configuration.'),
           action:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (state.subscription != null &&
@@ -1471,22 +1476,25 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                       .toString()),
               const SizedBox(height: 12),
             ],
-            FilledButton.icon(
-              onPressed: blocked || state.subscription == null
-                  ? null
-                  : () => _run(_checkSubscription,
-                      operation: _ProfileOperation.updateSubscription),
-              icon: const Icon(Icons.sync),
-              label: Text(updateAvailable
-                  ? _t('查看订阅更新', 'Review subscription update')
-                  : _t('检查更新', 'Check for updates')),
-            ),
+            if (state.subscription != null)
+              FilledButton.icon(
+                onPressed: blocked
+                    ? null
+                    : () => _run(_checkSubscription,
+                        operation: _ProfileOperation.updateSubscription),
+                icon: const Icon(Icons.sync),
+                label: Text(updateAvailable
+                    ? _t('查看订阅更新', 'Review subscription update')
+                    : _t('检查更新', 'Check for updates')),
+              ),
             TextButton(
                 onPressed: blocked
                     ? null
                     : () => _run(_editSubscription,
                         operation: _ProfileOperation.editSubscription),
-                child: Text(_t('编辑地址', 'Edit URL'))),
+                child: Text(state.subscription == null
+                    ? _t('添加订阅地址', 'Add subscription URL')
+                    : _t('编辑地址', 'Edit URL'))),
           ]),
         ),
     ];
@@ -1567,6 +1575,23 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
 /// The input owns its controller until the route actually unmounts, including
 /// the exit transition while a pending-save or tunnel status update rebuilds.
+Uri? _subscriptionUri(String url) {
+  if (!url.startsWith('https://') ||
+      utf8.encode(url).length > 4096 ||
+      RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(url)) {
+    return null;
+  }
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.authority.contains('@') ||
+      uri.hasFragment ||
+      (uri.hasPort && uri.port != 443)) {
+    return null;
+  }
+  return uri;
+}
+
 class _SubscriptionUrlDialog extends StatefulWidget {
   const _SubscriptionUrlDialog(
       {required this.initialUrl, required this.initialTrustedLanHttps});
@@ -1580,6 +1605,7 @@ class _SubscriptionUrlDialog extends StatefulWidget {
 class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
   late final _controller = TextEditingController(text: widget.initialUrl);
   late bool _trustedLanHttps = widget.initialTrustedLanHttps;
+  String? _addressError;
 
   @override
   void dispose() {
@@ -1591,6 +1617,16 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
   Widget build(BuildContext context) {
     String text(String zh, String en) =>
         context.appLanguage == AppLanguage.zh ? zh : en;
+    void saveAddress() {
+      final url = _controller.text.trim();
+      if (url.isNotEmpty && _subscriptionUri(url) == null) {
+        setState(() => _addressError = text(
+            '请输入有效的 HTTPS 订阅地址。', 'Enter a valid HTTPS subscription URL.'));
+        return;
+      }
+      Navigator.pop(context, (url: url, trustedLanHttps: _trustedLanHttps));
+    }
+
     return AlertDialog(
       scrollable: true,
       title: Text(text('配置订阅地址', 'Configuration subscription URL')),
@@ -1603,12 +1639,18 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
             const SizedBox(height: 12),
             TextField(
                 controller: _controller,
-                onChanged: (_) => setState(() => _trustedLanHttps = false),
+                onChanged: (_) => setState(() {
+                      _trustedLanHttps = false;
+                      _addressError = null;
+                    }),
                 maxLength: 4096,
                 autocorrect: false,
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(labelText: 'HTTPS URL'),
+                decoration: InputDecoration(
+                    labelText: text('HTTPS 订阅地址', 'HTTPS subscription URL'),
+                    counterText: '',
+                    errorText: _addressError),
                 minLines: 1,
                 maxLines: 4),
             _TrustedLanSubscriptionChoice(
@@ -1622,11 +1664,7 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
             onPressed: () => Navigator.pop(context),
             child: Text(text('取消', 'Cancel'))),
         FilledButton(
-            onPressed: () => Navigator.pop(context, (
-                  url: _controller.text.trim(),
-                  trustedLanHttps: _trustedLanHttps,
-                )),
-            child: Text(text('保存地址', 'Save URL'))),
+            onPressed: saveAddress, child: Text(text('保存地址', 'Save URL'))),
       ],
     );
   }

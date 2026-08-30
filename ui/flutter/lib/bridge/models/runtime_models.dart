@@ -1467,6 +1467,24 @@ final class RuntimeEvidenceProvenanceView {
       };
 }
 
+enum RuntimeRouteSource { unknown, yaml, netpilot }
+
+enum RuntimeRouteChangeReason { unknown, fallback, transferComparison, trial }
+
+final class RuntimeRouteDecisionView {
+  const RuntimeRouteDecisionView({
+    required this.originalAdapter,
+    this.originalLeaf = '',
+    this.reason = RuntimeRouteChangeReason.unknown,
+    this.grantSha256 = '',
+  });
+
+  final String originalAdapter;
+  final String originalLeaf;
+  final RuntimeRouteChangeReason reason;
+  final String grantSha256;
+}
+
 class RuntimeObservationView {
   RuntimeObservationView({
     this.id = '',
@@ -1488,6 +1506,8 @@ class RuntimeObservationView {
     required this.reason,
     this.provenance,
     this.transfer,
+    this.routeSource = RuntimeRouteSource.unknown,
+    this.routeDecision,
   }) : chain = List<String>.unmodifiable(chain);
 
   final String id;
@@ -1509,6 +1529,8 @@ class RuntimeObservationView {
   final String reason;
   final RuntimeEvidenceProvenanceView? provenance;
   final RuntimeTransferObservationView? transfer;
+  final RuntimeRouteSource routeSource;
+  final RuntimeRouteDecisionView? routeDecision;
 
   int get lastEventAt => observedAt > 0
       ? observedAt
@@ -1519,6 +1541,7 @@ class RuntimeObservationView {
   bool get active => state != 'closed';
 
   factory RuntimeObservationView.fromJson(Map<String, dynamic> json) {
+    final original = json['route_original_adapter'] as String? ?? '';
     return RuntimeObservationView(
       id: json['id'] as String? ?? '',
       profileId: json['profile_id'] as String? ?? '',
@@ -1537,6 +1560,25 @@ class RuntimeObservationView {
       closedAt: jsonInt(json['closed_at']),
       suspect: json['suspect'] as bool? ?? false,
       reason: json['reason'] as String? ?? '',
+      routeSource: switch (json['route_source']) {
+        'yaml' => RuntimeRouteSource.yaml,
+        'netpilot' => RuntimeRouteSource.netpilot,
+        _ => RuntimeRouteSource.unknown,
+      },
+      routeDecision: original.isEmpty
+          ? null
+          : RuntimeRouteDecisionView(
+              originalAdapter: original,
+              originalLeaf: json['route_original_leaf'] as String? ?? '',
+              reason: switch (json['route_change_reason']) {
+                'fallback' => RuntimeRouteChangeReason.fallback,
+                'transfer_comparison' =>
+                  RuntimeRouteChangeReason.transferComparison,
+                'trial' => RuntimeRouteChangeReason.trial,
+                _ => RuntimeRouteChangeReason.unknown,
+              },
+              grantSha256: json['route_grant_sha256'] as String? ?? '',
+            ),
       provenance: json['provenance'] == null
           ? null
           : RuntimeEvidenceProvenanceView.fromJson(json['provenance']),

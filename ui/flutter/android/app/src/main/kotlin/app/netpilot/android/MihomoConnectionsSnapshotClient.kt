@@ -14,7 +14,10 @@ internal interface RuntimeConnectionSnapshotHandler {
     fun connected()
     fun disconnected(message: String)
     fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>)
+    fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) = Unit
 }
+
+internal data class AndroidNodeTraffic(val upload: Long, val download: Long)
 
 internal interface RuntimeCommandClientConnection {
     fun connect()
@@ -50,16 +53,11 @@ internal class MihomoRuntimeCommandClientConnection(
 
     override fun connect() {
         try {
-            val initial = differ.accept(connectionsJSON())
-            if (stopped.get()) return
-            handler.connected()
-            handler.writeConnectionSnapshots(initial)
+            readSnapshot(initial = true)
             while (!stopped.get()) {
                 wakeSignal.tryAcquire(pollIntervalMs, TimeUnit.MILLISECONDS)
                 if (stopped.get()) break
-                val snapshots = differ.accept(connectionsJSON())
-                // Empty polls are retry ticks for a preserved failed observation batch.
-                handler.writeConnectionSnapshots(snapshots)
+                readSnapshot(initial = false)
             }
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -72,6 +70,16 @@ internal class MihomoRuntimeCommandClientConnection(
                 )
             }
         }
+    }
+
+    private fun readSnapshot(initial: Boolean) {
+        val root = JSONObject(connectionsJSON())
+        val snapshots = differ.accept(root)
+        if (stopped.get()) return
+        if (initial) handler.connected()
+        handler.writeSessionNodeTraffic(parseMihomoNodeTraffic(root))
+        // Empty polls are retry ticks for a preserved failed observation batch.
+        handler.writeConnectionSnapshots(snapshots)
     }
 
     override fun disconnect() {
@@ -96,9 +104,11 @@ internal class MihomoConnectionSnapshotDiffer(
         }
     }
 
-    fun accept(json: String): List<RuntimeConnectionSnapshot> {
+    fun accept(json: String): List<RuntimeConnectionSnapshot> = accept(JSONObject(json))
+
+    fun accept(root: JSONObject): List<RuntimeConnectionSnapshot> {
         val now = nowMs().coerceAtLeast(1L)
-        val parsed = parseMihomoConnections(json, now, parseTimestamp)
+        val parsed = parseMihomoConnections(root, now, parseTimestamp)
         val current = parsed
             .asSequence()
             .filterNot(RuntimeConnectionSnapshot::closed)
@@ -183,8 +193,26 @@ internal fun parseMihomoConnections(
     json: String,
     nowMs: Long,
     parseTimestamp: (String, Long) -> Long = ::parseMihomoTimestamp,
+): List<RuntimeConnectionSnapshot> = parseMihomoConnections(JSONObject(json), nowMs, parseTimestamp)
+
+internal fun parseMihomoNodeTraffic(root: JSONObject): Map<String, AndroidNodeTraffic>? {
+    val nodes = root.optJSONObject("nodeTraffic") ?: return null
+    val result = mutableMapOf<String, AndroidNodeTraffic>()
+    for (name in nodes.keys()) {
+        val row = nodes.optJSONObject(name) ?: return null
+        val up = row.optLong("upload", -1)
+        val down = row.optLong("download", -1)
+        if (name.isBlank() || up < 0 || down < 0) return null
+        result[name] = AndroidNodeTraffic(up, down)
+    }
+    return result.toMap()
+}
+
+private fun parseMihomoConnections(
+    root: JSONObject,
+    nowMs: Long,
+    parseTimestamp: (String, Long) -> Long,
 ): List<RuntimeConnectionSnapshot> {
-    val root = JSONObject(json)
     val connections = root.optJSONArray("connections") ?: JSONArray()
     return buildList(connections.length()) {
         for (index in 0 until connections.length()) {
@@ -254,6 +282,10 @@ internal fun parseMihomoConnections(
                         .coerceAtLeast(0L),
                     routePlanApplied = metadata.optBoolean("routePlanApplied", false),
                     routePlanHedged = metadata.optBoolean("routePlanHedged", false),
+                    routeSource = metadata.optString("routeSource"),
+                    routeOriginalLeaf = metadata.optString("routeMatchedAdapter").trim(),
+                    routeChangeReason = metadata.optString("routeChangeReason"),
+                    routeGrantSHA256 = metadata.optString("routeGrantSha256"),
                     network = metadata.optString("network").trim().lowercase(),
                     transferWindows = transfer.windows,
                     transferWindowIssue = transfer.issueCode,

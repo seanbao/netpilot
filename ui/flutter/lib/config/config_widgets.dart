@@ -207,6 +207,10 @@ class ConfigPage extends StatelessWidget {
           )
         : null;
     final previewResults = _previewDetails(context);
+    final shortcutStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      textStyle: Theme.of(context).textTheme.labelMedium,
+    );
     final profileActions =
         maintenanceInCatalog && (maintenance != null || previewInCatalog)
             ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -264,7 +268,7 @@ class ConfigPage extends StatelessWidget {
                     color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: NetPilotSpacing.sm),
           if (firstProfile)
             ProfileSetupCard(
               title: t.isZh ? '还没有配置' : 'No profiles yet',
@@ -276,6 +280,42 @@ class ConfigPage extends StatelessWidget {
                   t.isZh ? 'NetPilot 备份' : 'NetPilot backup',
               ].join(' · '),
               action: addProfile,
+            ),
+          if (onOpenRouting != null ||
+              onOpenRules != null ||
+              onOpenLocalDrafts != null)
+            Wrap(
+              spacing: NetPilotSpacing.xxs,
+              children: [
+                if (onOpenRouting != null)
+                  Semantics(
+                    identifier: configRoutingSemanticsIdentifier,
+                    child: TextButton.icon(
+                      style: shortcutStyle,
+                      onPressed: onOpenRouting,
+                      icon: const Icon(Icons.alt_route_rounded, size: 18),
+                      label: Text(t.routingWorkspaceTitle),
+                    ),
+                  ),
+                if (onOpenRules != null)
+                  Semantics(
+                    identifier: configRulesSemanticsIdentifier,
+                    child: TextButton.icon(
+                      style: shortcutStyle,
+                      onPressed: onOpenRules,
+                      icon: const Icon(Icons.rule_outlined, size: 18),
+                      label: Text(t.rulesWorkspaceTitle),
+                    ),
+                  ),
+                if (onOpenLocalDrafts != null)
+                  TextButton.icon(
+                    key: const Key('config-local-drafts'),
+                    style: shortcutStyle,
+                    onPressed: onOpenLocalDrafts,
+                    icon: const Icon(Icons.drafts_outlined, size: 18),
+                    label: Text(t.isZh ? '本机草稿' : 'Local drafts'),
+                  ),
+              ],
             ),
           if (profile == null &&
               profileHydration != null &&
@@ -318,64 +358,7 @@ class ConfigPage extends StatelessWidget {
             const SizedBox(height: 12),
             nodeField,
           ],
-          const SizedBox(height: 20),
-          if (onOpenLocalDrafts != null) ...[
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                key: const Key('config-local-drafts'),
-                leading: const ExperienceIconTile(Icons.drafts_outlined),
-                title: Text(t.isZh ? '本机草稿' : 'Local drafts'),
-                subtitle: Text(t.isZh
-                    ? '查看、复制或丢弃草稿；原配置不可用时仍可管理'
-                    : 'Read, copy or discard drafts, including unavailable profiles'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: onOpenLocalDrafts,
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (onOpenRouting != null || onOpenRules != null) ...[
-            Card(
-              margin: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  if (onOpenRouting != null)
-                    Semantics(
-                      identifier: configRoutingSemanticsIdentifier,
-                      child: ListTile(
-                        leading:
-                            const ExperienceIconTile(Icons.alt_route_rounded),
-                        title: Text(
-                            t.isZh ? '策略参数与应用范围' : 'Strategy and app scope'),
-                        subtitle: Text(t.isZh
-                            ? '性能偏好与 VPN 应用范围，不授予改路权限'
-                            : 'Performance preferences and VPN app scope; no rerouting permission'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: onOpenRouting,
-                      ),
-                    ),
-                  if (onOpenRouting != null && onOpenRules != null)
-                    const Divider(indent: 56, endIndent: 16),
-                  if (onOpenRules != null)
-                    Semantics(
-                      identifier: configRulesSemanticsIdentifier,
-                      child: ListTile(
-                        leading: const ExperienceIconTile(Icons.rule_outlined),
-                        title:
-                            Text(t.isZh ? '规则与增强授权' : 'Rules and enhancement'),
-                        subtitle: Text(t.isZh
-                            ? '原规则授权、附加规则与访问修复'
-                            : 'Original-rule permissions, extra rules and access repairs'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: onOpenRules,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
+          const SizedBox(height: NetPilotSpacing.sm),
           Semantics(
             key: const ValueKey('netpilot.config.raw_yaml.card'),
             identifier: configRawYamlSemanticsIdentifier,

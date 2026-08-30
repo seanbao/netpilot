@@ -130,6 +130,32 @@ class _GuidedMatchHost extends OrdinaryHost {
 }
 
 void main() {
+  testWidgets('restore rereads and revokes only the recorded permission',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')])..saved = true;
+    await show(t, host, restoreGrantSha256: h());
+    expect(find.text('恢复按原配置'), findsOneWidget);
+    expect(find.text('规则 Match'), findsOneWidget);
+    expect(find.textContaining('此范围内的后续新连接'), findsOneWidget);
+    expect(host.sends, 0);
+    expect(host.offsets, isEmpty);
+    await t.tap(find.byKey(const Key('restore-routing-confirm')));
+    await t.pumpAndSettle();
+    final command = host.lastPreparedCommand!.revokeEnhancementGrant;
+    expect(command.expectedRecordSha256, h());
+    expect(command.recordId, 'egr1:${'b' * 32}');
+    expect(host.sends, 1);
+  });
+
+  testWidgets('restore never substitutes a different permission', (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match')])..saved = true;
+    await show(t, host, restoreGrantSha256: h('f'));
+    expect(find.text('本次连接使用的许可已失效或已变更。'), findsOneWidget);
+    expect(find.byKey(const Key('restore-routing-confirm')), findsNothing);
+    expect(host.prepares, 0);
+    expect(host.sends, 0);
+  });
+
   final source = pb.ReadEnhancementGrantChoicesRequest(
       profileId: 'p',
       expectedStateVersion: version(),
@@ -228,12 +254,12 @@ void main() {
                                       child: const Text('返回'))))),
                     ))))));
     await t.pumpAndSettle();
-    expect(find.textContaining('按原配置连接'), findsOneWidget);
+    expect(find.text('可选择哪些规则允许自动换线'), findsOneWidget);
     await t.tap(find.byKey(const Key('home-ordinary-routing')));
     await t.pumpAndSettle();
     await t.tap(find.text('返回'));
     await t.pumpAndSettle();
-    expect(find.textContaining('已允许 1 个范围自动选路'), findsOneWidget);
+    expect(find.text('已允许 1 条规则换线，暂无换线记录'), findsOneWidget);
     expect(host.sends, 0);
   });
   testWidgets(
@@ -299,7 +325,7 @@ void main() {
         ordinaryTraffic: true, onOrdinarySetupFinished: () => finished = true);
     expect(find.text('第 3 步 · 选择并确认'), findsOneWidget);
     expect(find.text('之后可在首页「自动换线」中设置。'), findsOneWidget);
-    final keepYaml = find.text('暂按 YAML 使用');
+    final keepYaml = find.text('暂按原配置');
     await t.ensureVisible(keepYaml);
     await t.tap(keepYaml);
     await t.pumpAndSettle();
@@ -323,8 +349,9 @@ void main() {
     await t.pumpAndSettle();
     expect(host.sends, 1);
     expect(finished, 1);
-    expect(find.text('已保存自动换线规则'), findsOneWidget);
-    expect(find.textContaining('符合已授权规则的新 TCP 连接'), findsOneWidget);
+    expect(find.text('换线许可已保存'), findsOneWidget);
+    expect(find.textContaining('符合所选规则的新 TCP 连接'), findsOneWidget);
+    expect(find.textContaining('实际换线会显示在线路图'), findsOneWidget);
     await t.tap(find.byKey(const Key('ordinary-guide-finish')));
     await t.pumpAndSettle();
     expect(finished, 1);

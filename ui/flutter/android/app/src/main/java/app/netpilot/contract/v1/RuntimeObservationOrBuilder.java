@@ -231,4 +231,36 @@ public interface RuntimeObservationOrBuilder extends
    * @return The transfer.
    */
   app.netpilot.contract.v1.RuntimeTransferObservation getTransfer();
+
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @return The enum numeric value on the wire for routeSource.
+   */
+  int getRouteSourceValue();
+  /**
+   * <pre>
+   * Derived from the original rule and the adapter used by this connection.
+   * Missing observations of either side leave the source unspecified.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSource route_source = 20;</code>
+   * @return The routeSource.
+   */
+  app.netpilot.contract.v1.RuntimeRouteSource getRouteSource();
+
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   * @return Whether the routeDecision field is set.
+   */
+  boolean hasRouteDecision();
+  /**
+   * <code>.netpilot.v1.RuntimeRouteDecision route_decision = 21;</code>
+   * @return The routeDecision.
+   */
+  app.netpilot.contract.v1.RuntimeRouteDecision getRouteDecision();
 }

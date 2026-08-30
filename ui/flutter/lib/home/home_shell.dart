@@ -95,10 +95,8 @@ class HomeShell extends StatelessWidget {
         title: route.isSecondary
             ? Text(
                 switch (route) {
-                  HomeRoute.advancedPolicy =>
-                    t.isZh ? '策略参数与应用范围' : 'Strategy and app scope',
-                  HomeRoute.advancedRules =>
-                    t.isZh ? '规则与增强授权' : 'Rules and enhancement',
+                  HomeRoute.advancedPolicy => t.routingWorkspaceTitle,
+                  HomeRoute.advancedRules => t.rulesWorkspaceTitle,
                   _ => t.diagnostics,
                 },
                 maxLines: 1,

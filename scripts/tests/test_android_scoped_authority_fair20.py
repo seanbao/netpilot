@@ -66,7 +66,7 @@ class AndroidFair20Controls(unittest.TestCase):
             (V.HistoricalSixCountProtocol, (fixture_dir/"six-count-d52e.schema.pb").read_bytes(),
              "historical_six_count_schema_descriptor_hash", V.HISTORICAL_SIX_COUNT_SCHEMA_SHA),
         ]
-        self.assertEqual(V.SCHEMA_SHA, "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0")
+        self.assertEqual(V.SCHEMA_SHA, "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee")
         self.assertEqual(V.HISTORICAL_PRE_TRUSTED_LAN_SUBSCRIPTION_SCHEMA_SHA, "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b")
         self.assertEqual(V.HISTORICAL_PRE_SUBSCRIPTION_CHECK_SCHEMA_SHA, "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504")
         self.assertEqual(V.HISTORICAL_PRE_PROFILE_INTRODUCTION_SCHEMA_SHA, "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8")

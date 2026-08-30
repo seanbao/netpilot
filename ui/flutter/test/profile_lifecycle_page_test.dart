@@ -448,6 +448,11 @@ void main() {
     await h.reveal(tester, find.text('Edit URL'));
     await tester.tap(find.text('Edit URL'));
     await _frame(tester);
+    await tester.enterText(find.byType(TextField), 'http://example.com/plain');
+    await tester.tap(find.text('Save URL'));
+    await _frame(tester);
+    expect(find.text('Enter a valid HTTPS subscription URL.'), findsOneWidget);
+    expect(h.client.subscriptions, isEmpty);
     await tester.enterText(
         find.byType(TextField), 'https://example.com/updated');
     await tester.tap(find.text('Save URL'));

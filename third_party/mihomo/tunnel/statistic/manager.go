@@ -28,6 +28,7 @@ func init() {
 type Manager struct {
 	connections    xsync.Map[string, Tracker]
 	recentlyClosed xsync.Map[string, recentlyClosedTracker]
+	nodeTraffic    nodeTrafficBook
 	uploadTemp     atomic.Int64
 	downloadTemp   atomic.Int64
 	uploadBlip     atomic.Int64
@@ -120,7 +121,9 @@ func (m *Manager) SnapshotWithRecentlyClosed(retention time.Duration) *Snapshot 
 
 func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.Time) *Snapshot {
 	if retention <= 0 {
-		return m.Snapshot()
+		snapshot := m.Snapshot()
+		snapshot.NodeTraffic = m.nodeTrafficSnapshot()
+		return snapshot
 	}
 	var connections []*TrackerInfo
 	activeIDs := make(map[string]struct{})
@@ -145,6 +148,7 @@ func (m *Manager) snapshotWithRecentlyClosed(retention time.Duration, now time.T
 		DownloadTotal: m.downloadTotal.Load(),
 		Connections:   connections,
 		Memory:        m.memory,
+		NodeTraffic:   m.nodeTrafficSnapshot(),
 	}
 }
 
@@ -208,8 +212,9 @@ func (m *Manager) handle() {
 const recentlyClosedMaximumRetention = 10 * time.Second
 
 type Snapshot struct {
-	DownloadTotal int64          `json:"downloadTotal"`
-	UploadTotal   int64          `json:"uploadTotal"`
-	Connections   []*TrackerInfo `json:"connections"`
-	Memory        uint64         `json:"memory"`
+	DownloadTotal int64                  `json:"downloadTotal"`
+	UploadTotal   int64                  `json:"uploadTotal"`
+	Connections   []*TrackerInfo         `json:"connections"`
+	Memory        uint64                 `json:"memory"`
+	NodeTraffic   map[string]NodeTraffic `json:"-"`
 }

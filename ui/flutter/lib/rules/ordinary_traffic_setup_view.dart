@@ -39,10 +39,10 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                   ExperienceMessage(
                     icon: Icons.check_circle_outline,
                     tone: ExperienceTone.positive,
-                    title: zh ? '已保存自动换线规则' : 'Automatic rerouting rules saved',
+                    title: zh ? '换线许可已保存' : 'Rerouting permission saved',
                     body: zh
-                        ? '符合已授权规则的新 TCP 连接可以尝试备用线路。回到线路图，可以查看实际走过的线路。'
-                        : 'New TCP connections matching the approved rules may try another path. The map shows the paths your connections actually used.',
+                        ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
+                        : 'New TCP connections matching the selected rules may try backup paths. The map shows when a connection switches.',
                     action: FilledButton(
                       key: const Key('ordinary-guide-finish'),
                       onPressed: _busy || _pending || !_current

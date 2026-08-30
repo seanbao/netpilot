@@ -622,25 +622,47 @@ func modelRuntimeObservation(observation *contractv1.RuntimeObservation) model.R
 	if id == "" {
 		id = " "
 	}
+	var routeSource model.RuntimeRouteSource
+	switch observation.GetRouteSource() {
+	case contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML:
+		routeSource = model.RuntimeRouteSourceYAML
+	case contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT:
+		routeSource = model.RuntimeRouteSourceNetPilot
+	}
+	decision := observation.GetRouteDecision()
+	var routeReason model.RuntimeRouteChangeReason
+	switch decision.GetReason() {
+	case contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK:
+		routeReason = model.RuntimeRouteFallback
+	case contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON:
+		routeReason = model.RuntimeRouteTransferComparison
+	case contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRIAL:
+		routeReason = model.RuntimeRouteTrial
+	}
 	return model.RuntimeObservation{
-		ID:            id,
-		ProfileID:     observation.GetProfileId(),
-		State:         observation.GetState(),
-		Network:       observation.GetNetwork(),
-		Host:          observation.GetHost(),
-		Destination:   observation.GetDestination(),
-		Rule:          observation.GetRule(),
-		Outbound:      observation.GetOutbound(),
-		OutboundType:  observation.GetOutboundType(),
-		Chain:         append([]string(nil), observation.GetChain()...),
-		UploadBytes:   observation.GetUploadBytes(),
-		DownloadBytes: observation.GetDownloadBytes(),
-		CreatedAt:     observation.GetCreatedUnixSeconds(),
-		ObservedAt:    observation.GetObservedUnixSeconds(),
-		ClosedAt:      observation.GetClosedUnixSeconds(),
-		Suspect:       observation.GetSuspect(),
-		Reason:        observation.GetReason(),
-		Transfer:      modelRuntimeTransfer(observation.GetTransfer()),
+		ID:                   id,
+		ProfileID:            observation.GetProfileId(),
+		State:                observation.GetState(),
+		Network:              observation.GetNetwork(),
+		Host:                 observation.GetHost(),
+		Destination:          observation.GetDestination(),
+		Rule:                 observation.GetRule(),
+		Outbound:             observation.GetOutbound(),
+		OutboundType:         observation.GetOutboundType(),
+		Chain:                append([]string(nil), observation.GetChain()...),
+		UploadBytes:          observation.GetUploadBytes(),
+		DownloadBytes:        observation.GetDownloadBytes(),
+		CreatedAt:            observation.GetCreatedUnixSeconds(),
+		ObservedAt:           observation.GetObservedUnixSeconds(),
+		ClosedAt:             observation.GetClosedUnixSeconds(),
+		Suspect:              observation.GetSuspect(),
+		Reason:               observation.GetReason(),
+		Transfer:             modelRuntimeTransfer(observation.GetTransfer()),
+		RouteSource:          routeSource,
+		RouteOriginalAdapter: decision.GetOriginalAdapter(),
+		RouteOriginalLeaf:    decision.GetOriginalLeaf(),
+		RouteChangeReason:    routeReason,
+		RouteGrantSHA256:     decision.GetGrantSha256(),
 	}
 }
 

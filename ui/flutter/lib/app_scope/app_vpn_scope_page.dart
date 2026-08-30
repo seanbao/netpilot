@@ -325,7 +325,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
       child: Scaffold(
         appBar: AppBar(
             toolbarHeight:
-                MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 104 : 64,
+                MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 104 : 56,
             title: Text(text('VPN 应用范围', 'VPN application scope'))),
         body: SafeArea(
             child: ConnectionPageBody(
@@ -353,15 +353,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                   padding: NetPilotLayout.pagePadding,
                                   children: [
                                     Text(
-                                        text('哪些应用使用 VPN',
-                                            'Which apps use the VPN'),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .headlineSmall),
-                                    const SizedBox(height: 12),
-                                    Text(text(
-                                        '仅控制哪些应用进入 VPN。选中的配置决定 VPN 内的选路规则。',
-                                        'Choose which applications enter the VPN. Routing inside the VPN follows this profile.')),
+                                      text('选择哪些应用进入 VPN。VPN 内按当前配置选路。',
+                                          'Choose which apps use the VPN. Routing follows the active profile.'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium,
+                                    ),
                                     if (errorFeedback != null &&
                                         !settledErrorAtAction) ...[
                                       const SizedBox(height: 16),
@@ -370,57 +367,74 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                     if (_baseline != null) ...[
                                       ExperienceSectionHeading(
                                           text('范围模式', 'Scope mode')),
-                                      for (final (mode, title, description) in [
-                                        (
-                                          'all',
-                                          text('所有应用', 'All applications'),
-                                          text('所有应用都纳入 VPN。',
-                                              'Every application uses the VPN.')
+                                      ExperienceSection(
+                                        child: Column(
+                                          children: [
+                                            for (final (
+                                                  mode,
+                                                  title,
+                                                  description
+                                                ) in [
+                                              (
+                                                'all',
+                                                text(
+                                                    '所有应用', 'All applications'),
+                                                text('所有应用都纳入 VPN。',
+                                                    'Every application uses the VPN.')
+                                              ),
+                                              (
+                                                'include',
+                                                text('仅选中的应用',
+                                                    'Only selected applications'),
+                                                text('名单以外的应用使用系统网络。',
+                                                    'Applications outside this list use the system network.')
+                                              ),
+                                              (
+                                                'exclude',
+                                                text('绕过选中的应用',
+                                                    'Bypass selected applications'),
+                                                text('名单内的应用使用系统网络，其余纳入 VPN。',
+                                                    'Listed applications use the system network; all others use the VPN.')
+                                              ),
+                                            ]) ...[
+                                              if (mode != 'all')
+                                                const Divider(height: 1),
+                                              Semantics(
+                                                checked: _mode == mode,
+                                                inMutuallyExclusiveGroup: true,
+                                                enabled: !_editingBlocked,
+                                                label: '$title. $description',
+                                                onTap: _editingBlocked
+                                                    ? null
+                                                    : () => _selectMode(mode),
+                                                child: ExcludeSemantics(
+                                                    child: ListTile(
+                                                  dense: true,
+                                                  minTileHeight: 48,
+                                                  key: ValueKey(
+                                                      'app-scope-mode-$mode'),
+                                                  leading: Icon(
+                                                      _mode == mode
+                                                          ? Icons
+                                                              .radio_button_checked
+                                                          : Icons
+                                                              .radio_button_off,
+                                                      color: _mode == mode
+                                                          ? Theme.of(context)
+                                                              .colorScheme
+                                                              .primary
+                                                          : null),
+                                                  title: Text(title),
+                                                  subtitle: Text(description),
+                                                  onTap: _editingBlocked
+                                                      ? null
+                                                      : () => _selectMode(mode),
+                                                )),
+                                              ),
+                                            ],
+                                          ],
                                         ),
-                                        (
-                                          'include',
-                                          text('仅选中的应用',
-                                              'Only selected applications'),
-                                          text('名单以外的应用使用系统网络。',
-                                              'Applications outside this list use the system network.')
-                                        ),
-                                        (
-                                          'exclude',
-                                          text('绕过选中的应用',
-                                              'Bypass selected applications'),
-                                          text('名单内的应用使用系统网络，其余纳入 VPN。',
-                                              'Listed applications use the system network; all others use the VPN.')
-                                        ),
-                                      ])
-                                        Semantics(
-                                          checked: _mode == mode,
-                                          inMutuallyExclusiveGroup: true,
-                                          enabled: !_editingBlocked,
-                                          label: '$title. $description',
-                                          onTap: _editingBlocked
-                                              ? null
-                                              : () => _selectMode(mode),
-                                          child: ExcludeSemantics(
-                                              child: ExperienceSection(
-                                                  child: ListTile(
-                                            key: ValueKey(
-                                                'app-scope-mode-$mode'),
-                                            leading: Icon(
-                                                _mode == mode
-                                                    ? Icons.radio_button_checked
-                                                    : Icons.radio_button_off,
-                                                color: _mode == mode
-                                                    ? Theme.of(context)
-                                                        .colorScheme
-                                                        .primary
-                                                    : null),
-                                            title: Text(title),
-                                            subtitle: Text(description),
-                                            onTap: _editingBlocked
-                                                ? null
-                                                : () => _selectMode(mode),
-                                          ))),
-                                        ),
+                                      ),
                                       if (_mode != 'all') ...[
                                         ExperienceSectionHeading(
                                             text('应用名单', 'Applications')),
@@ -437,8 +451,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                         ),
                                         const SizedBox(height: 12),
                                         Text(text(
-                                            '已选择 ${_selected.length} 个应用。列表显示当前可启动的应用；已保存但不可见的包名会保留。',
-                                            '${_selected.length} selected. The list shows launchable apps; saved packages that are not visible are retained.')),
+                                            '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
+                                            '${_selected.length} selected. Saved apps outside this list are kept.')),
                                         if (_mode == 'include' &&
                                             _selected.isEmpty)
                                           Padding(
@@ -453,8 +467,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                           .error))),
                                         const SizedBox(height: 12),
                                         for (final app in visible)
-                                          ExperienceSection(
-                                              child: CheckboxListTile(
+                                          CheckboxListTile(
+                                            dense: true,
                                             key: ValueKey(
                                                 'app-scope-${app.packageName}'),
                                             controlAffinity:
@@ -473,7 +487,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                               app.packageName);
                                                       _saved = false;
                                                     }),
-                                          )),
+                                          ),
                                         if (visible.isEmpty)
                                           ExperienceMessage(
                                               icon: Icons.search_off,

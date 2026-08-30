@@ -2407,7 +2407,18 @@ func TestTypedRuntimeModelsMatchCurrentPayloads(t *testing.T) {
 		"adaptive_route_plan_refresh_state": 19,
 		"scoped_enhancement":                20,
 		"route_authority_source":            21,
+		"session_node_traffic":              22,
 	})
+	assertExactFields(t, messageDescriptor(t, files, "RuntimeNodeTraffic"), map[protoreflect.Name]protoreflect.FieldNumber{
+		"upload_bytes":   1,
+		"download_bytes": 2,
+	})
+	nodeTraffic := messageDescriptor(t, files, "RuntimeSessionNodeTraffic")
+	assertExactFields(t, nodeTraffic, map[protoreflect.Name]protoreflect.FieldNumber{"nodes": 1})
+	if nodes := nodeTraffic.Fields().ByName("nodes"); !nodes.IsMap() ||
+		nodes.MapKey().Kind() != protoreflect.StringKind || nodes.MapValue().Message().Name() != "RuntimeNodeTraffic" {
+		t.Fatal("session node traffic must map observed hop names to typed byte totals")
+	}
 	assertExactFields(t, messageDescriptor(t, files, "AdaptiveRoutingPolicySummary"), map[protoreflect.Name]protoreflect.FieldNumber{
 		"schema_version":              1,
 		"canonical_policy_sha256":     2,

@@ -537,8 +537,16 @@ class HomeController extends ChangeNotifier {
 
   TargetEvidenceClientPort? get targetEvidenceClient =>
       _bridge.targetEvidenceClient;
-  Future<RuntimeConfigView> readHomeTraffic(String profileId) =>
-      _bridge.runtimeConfig(profileId, preview: true);
+  Future<RuntimeConfigView> readHomeTraffic(String profileId) {
+    if (state.workspace.profile?.id == profileId &&
+        _tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running) {
+      // The Host holds cumulative node bytes. Refresh its status alongside
+      // the recent Core rows even after connection startup has settled.
+      unawaited(syncTunnelStatus(ensureFreshAfterActive: true));
+    }
+    return _bridge.runtimeConfig(profileId, preview: true);
+  }
+
   EnhancementTargetCacheClientPort? get enhancementTargetCache =>
       _bridge.enhancementTargetCache;
 

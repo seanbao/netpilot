@@ -307,7 +307,7 @@ void main() {
     expect(find.text('访问'), findsOneWidget);
     expect(find.text('控制'), findsNothing);
     expect(find.text('规则'), findsNothing);
-    expect(find.text('诊断'), findsNothing);
+    expect(find.text('系统诊断'), findsNothing);
     expect(find.text('配置'), findsOneWidget);
     expect(find.text('page-home'), findsOneWidget);
     expect(
@@ -327,7 +327,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('使用帮助'), findsOneWidget);
-    expect(find.textContaining('在“配置”中添加 Clash/mihomo YAML'), findsOneWidget);
+    expect(find.textContaining('在「配置」添加 Clash/Mihomo YAML'), findsOneWidget);
     expect(find.textContaining('只有明确授权的规则、目标或策略组'), findsNothing);
     expect(find.textContaining('跨组与直连/代理互切需独立授权'), findsNothing);
     expect(find.textContaining('所有普通规则的新连接都可参与选路'), findsNothing);
@@ -398,7 +398,7 @@ void main() {
     await tester.tap(find.byTooltip('关闭设置'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(buildShell(HomeRoute.advancedPolicy));
-    expect(find.text('Strategy and app scope'), findsOneWidget);
+    expect(find.text('Routing & apps'), findsOneWidget);
     expect(find.text('Connect'), findsOneWidget);
     expect(find.text('Setup'), findsOneWidget);
 
@@ -456,7 +456,7 @@ void main() {
         onPointerCancel: () {},
       ),
     ));
-    expect(find.text('规则与增强授权'), findsOneWidget);
+    expect(find.text('规则与授权'), findsOneWidget);
     await tester.tap(find.bySemanticsIdentifier(homeBackSemanticsIdentifier));
     expect(backs, 1);
   });
@@ -516,7 +516,7 @@ void main() {
   });
 
   for (final language in AppLanguage.values) {
-    testWidgets('Settings opens diagnostics only on shortcut ${language.name}',
+    testWidgets('Settings shows a direct diagnostics shortcut ${language.name}',
         (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1;
@@ -541,33 +541,27 @@ void main() {
 
       final shortcut = find
           .bySemanticsIdentifier(appSettingsOpenDiagnosticsSemanticsIdentifier);
-      Future<void> openExpandedDiagnostics() async {
+      Future<void> openSettings() async {
         await tester
             .tap(find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier));
         await tester.pumpAndSettle();
-        expect(shortcut, findsNothing);
         final scroll = find.descendant(
             of: find.byType(AppSettingsSheet),
             matching: find.byType(Scrollable));
-        final row = find.text(t.diagnosticsData);
-        await tester.scrollUntilVisible(row, 140, scrollable: scroll);
-        await tester.pumpAndSettle();
-        await tester.tap(row.hitTestable());
-        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(shortcut, 140, scrollable: scroll);
         await tester.pumpAndSettle();
-        expect(find.text(t.diagnosticsDataSettingsBody), findsOneWidget);
-        expect(find.text(t.openConnectionDiagnostics), findsOneWidget);
+        expect(find.text(t.diagnostics).hitTestable(), findsOneWidget);
+        expect(find.byTooltip(t.closeSettings).hitTestable(), findsOneWidget);
       }
 
-      await openExpandedDiagnostics();
+      await openSettings();
       expect(diagnosticsOpens, 0);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(AppSettingsSheet), findsNothing);
       expect(diagnosticsOpens, 0);
 
-      await openExpandedDiagnostics();
+      await openSettings();
       await tester.tap(shortcut.hitTestable());
       await tester.pumpAndSettle();
       expect(find.byType(AppSettingsSheet), findsNothing);

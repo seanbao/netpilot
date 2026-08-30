@@ -378,6 +378,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 		return fmt.Errorf("duplicate borrowed TUN file descriptor: %w", err)
 	}
 	options.FileDescriptor = ownedFD
+	statistic.DefaultManager.ResetNodeTraffic()
 	result, err := create(options)
 	if !result.descriptorOwnershipTransferred {
 		closeErr := closeFileDescriptor(ownedFD)
@@ -573,6 +574,7 @@ func Shutdown() error {
 	}
 	closeAllConnections()
 	statistic.DefaultManager.ResetRecentlyClosed()
+	statistic.DefaultManager.ResetNodeTraffic()
 	state.mu.Lock()
 	state.initialized = false
 	state.configLoaded = false
@@ -814,15 +816,17 @@ func requireInitialized() error {
 }
 
 // ConnectionsJSON returns Mihomo's current connection snapshot, including
-// metadata, selected chains, matched rule and per-connection byte counts.
+// metadata, selected chains, matched rule, and the embedded session's node totals.
 func ConnectionsJSON() (string, error) {
 	if err := requireInitialized(); err != nil {
 		return "", err
 	}
 	_ = statistic.DefaultManager.Memory()
-	payload, err := json.Marshal(
-		statistic.DefaultManager.SnapshotWithRecentlyClosed(connectionObservationRetention),
-	)
+	snapshot := statistic.DefaultManager.SnapshotWithRecentlyClosed(connectionObservationRetention)
+	payload, err := json.Marshal(struct {
+		*statistic.Snapshot
+		NodeTraffic map[string]statistic.NodeTraffic `json:"nodeTraffic"`
+	}{Snapshot: snapshot, NodeTraffic: snapshot.NodeTraffic})
 	return string(payload), err
 }
 

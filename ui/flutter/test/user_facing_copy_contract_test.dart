@@ -51,7 +51,7 @@ void main() {
     expect(zh.pathProbeError(internalValue), isNot(contains(internalValue)));
     expect(
       zh.runtimeFailureReason(internalValue),
-      '未分类失败（原始详情见导出日志）',
+      '未分类失败（原始详情见诊断报告）',
     );
     expect(
       zh.statusMessage(

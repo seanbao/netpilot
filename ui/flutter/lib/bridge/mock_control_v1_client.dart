@@ -3417,6 +3417,17 @@ reads.RuntimeMonitorStatus _runtimeMonitorProto(
       lastError: value.lastError,
       pendingEventBatches: Int64(value.pendingEventBatches),
       droppedEventBatches: Int64(value.droppedEventBatches),
+      sessionNodeTraffic: value.sessionNodeTraffic == null
+          ? null
+          : reads.RuntimeSessionNodeTraffic(nodes: [
+              for (final entry in value.sessionNodeTraffic!.entries)
+                MapEntry(
+                    entry.key,
+                    reads.RuntimeNodeTraffic(
+                      uploadBytes: Int64(entry.value.upload),
+                      downloadBytes: Int64(entry.value.download),
+                    )),
+            ]),
     );
 
 reads.TunnelLifecycleState _tunnelLifecycleStateProto(

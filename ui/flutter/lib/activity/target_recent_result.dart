@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../bridge/models/runtime_models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import 'target_evidence_presentation.dart';
@@ -22,12 +23,22 @@ String targetResultCategoryLabel(
 
 class TargetRecentPresentation {
   const TargetRecentPresentation(this.label, this.category, this.icon,
-      {this.path});
+      {this.path, this.routeSource = RuntimeRouteSource.unknown});
   final String label;
   final TargetResultCategory category;
   final IconData icon;
   final String? path;
+  final RuntimeRouteSource routeSource;
 }
+
+String? targetRouteSourceLabel(
+        BuildContext context, RuntimeRouteSource source) =>
+    switch (source) {
+      RuntimeRouteSource.yaml => targetText(context, '按原配置', 'Original rules'),
+      RuntimeRouteSource.netpilot =>
+        targetText(context, 'NetPilot 已换线', 'NetPilot rerouted'),
+      RuntimeRouteSource.unknown => null,
+    };
 
 TargetRecentPresentation targetRecentPresentation(
     BuildContext context, TargetRecentResultView? value,

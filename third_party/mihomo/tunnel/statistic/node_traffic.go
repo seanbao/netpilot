@@ -1,0 +1,97 @@
+package statistic
+
+import (
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	C "github.com/metacubex/mihomo/constant"
+)
+
+type NodeTraffic struct {
+	Upload   int64 `json:"upload"`
+	Download int64 `json:"download"`
+}
+
+type nodeTrafficCounter struct {
+	upload   atomic.Int64
+	download atomic.Int64
+}
+
+type nodeTrafficBook struct {
+	mu    sync.RWMutex
+	nodes map[string]*nodeTrafficCounter
+}
+
+func (m *Manager) nodeTrafficSnapshot() map[string]NodeTraffic {
+	book := &m.nodeTraffic
+	book.mu.RLock()
+	defer book.mu.RUnlock()
+	totals := make(map[string]NodeTraffic, len(book.nodes))
+	for name, counter := range book.nodes {
+		totals[name] = NodeTraffic{Upload: counter.upload.Load(), Download: counter.download.Load()}
+	}
+	return totals
+}
+
+// ResetNodeTraffic drops the counters for the old embedded TUN. Trackers
+// retain the counters they joined with, so their final I/O cannot add to
+// the next session's totals.
+func (m *Manager) ResetNodeTraffic() {
+	m.nodeTraffic.mu.Lock()
+	m.nodeTraffic.nodes = nil
+	m.nodeTraffic.mu.Unlock()
+}
+
+type trackerTraffic struct {
+	manager *Manager
+	nodes   []*nodeTrafficCounter
+}
+
+func (m *Manager) trackTraffic(chain C.Chain, enabled bool) trackerTraffic {
+	if !enabled {
+		return trackerTraffic{}
+	}
+	traffic := trackerTraffic{manager: m}
+	book := &m.nodeTraffic
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if book.nodes == nil {
+		book.nodes = make(map[string]*nodeTrafficCounter)
+	}
+	seen := make(map[string]bool, len(chain))
+	for _, hop := range chain {
+		name := strings.TrimSpace(hop)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		counter := book.nodes[name]
+		if counter == nil {
+			counter = &nodeTrafficCounter{}
+			book.nodes[name] = counter
+		}
+		traffic.nodes = append(traffic.nodes, counter)
+	}
+	return traffic
+}
+
+func (t trackerTraffic) uploaded(bytes int64) {
+	if t.manager == nil || bytes <= 0 {
+		return
+	}
+	t.manager.PushUploaded(bytes)
+	for _, node := range t.nodes {
+		node.upload.Add(bytes)
+	}
+}
+
+func (t trackerTraffic) downloaded(bytes int64) {
+	if t.manager == nil || bytes <= 0 {
+		return
+	}
+	t.manager.PushDownloaded(bytes)
+	for _, node := range t.nodes {
+		node.download.Add(bytes)
+	}
+}

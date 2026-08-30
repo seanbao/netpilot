@@ -1,0 +1,76 @@
+package tunnel
+
+import (
+	"slices"
+
+	C "github.com/metacubex/mihomo/constant"
+)
+
+// The outermost adapter in the returned chain is the rule's effective exit.
+// For a scoped actor inside the same group, compare the real leaf with the
+// leaf observed during the original rule match.
+func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *routeScopedProxy, scopedFallback bool) {
+	metadata.RouteSource, metadata.RouteChangeReason, metadata.RouteGrantSHA256 = "", "", ""
+	original := metadata.RouteOriginalAdapter
+	if metadata.RouteResolutionMode != Rule.String() || original == "" || len(chain) == 0 {
+		return
+	}
+	actual := chain[len(chain)-1]
+	if actual == "" {
+		return
+	}
+	switch RouteResolutionKind(metadata.RouteResolutionKind) {
+	case RouteResolutionConcreteRule, RouteResolutionProfileFallback:
+	default:
+		return
+	}
+
+	if scoped != nil {
+		if scoped.Name() != actual {
+			return
+		}
+		if actual != original {
+			metadata.RouteSource = "netpilot"
+		} else if matched := metadata.RouteMatchedAdapter; matched != "" {
+			metadata.RouteSource = "yaml"
+			if chain[0] != matched {
+				metadata.RouteSource = "netpilot"
+			}
+		}
+		if metadata.RouteSource == "netpilot" {
+			if scoped.execution != nil {
+				metadata.RouteGrantSHA256 = scoped.execution.facts.RecordSHA256
+			}
+			switch {
+			case scopedFallback || scoped.attemptLane == "ordered_prebusiness_fallback":
+				metadata.RouteChangeReason = "fallback"
+			case scoped.attemptLane == "trial_candidate":
+				metadata.RouteChangeReason = "trial"
+			case scoped.attemptLane == "rank_selected" && scoped.selectionFacts.RankBasis == "target_transfer_preferred":
+				metadata.RouteChangeReason = "transfer_comparison"
+			}
+		}
+		return
+	}
+
+	winner := metadata.RoutePlanWinnerAdapter
+	if winner != "" && winner != actual {
+		return
+	}
+	if actual == original {
+		metadata.RouteSource = "yaml"
+		return
+	}
+	if winner == "" {
+		winner = metadata.RoutePlanRecommendedAdapter
+	}
+	if metadata.RoutePlanApplied && metadata.RoutePlanGeneration > 0 && winner == actual {
+		metadata.RouteSource = "netpilot"
+		if metadata.RoutePlanRecommendedAdapter != actual &&
+			slices.Contains(metadata.RoutePlanFailedAdapters, metadata.RoutePlanRecommendedAdapter) {
+			metadata.RouteChangeReason = "fallback"
+		} else if metadata.RouteTransferTrialIdentitySHA256 != "" {
+			metadata.RouteChangeReason = "trial"
+		}
+	}
+}

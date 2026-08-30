@@ -97,7 +97,7 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
   late final _controller = AnimationController(vsync: this, value: 1);
   late final _progress =
       _controller.drive(CurveTween(curve: ExperienceMotion.curve));
-  late final _opacity = _progress.drive(Tween(begin: .80, end: 1.0));
+  late final _opacity = _progress.drive(Tween(begin: .92, end: 1.0));
   double _travel = 0;
 
   @override
@@ -115,7 +115,7 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.position != widget.position &&
         _controller.duration != Duration.zero) {
-      _travel = widget.position > oldWidget.position ? 16 : -16;
+      _travel = widget.position > oldWidget.position ? 8 : -8;
       _controller.forward(from: 0);
     }
   }
@@ -188,7 +188,7 @@ class ExperienceSectionHeading extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
         header: true,
         child: Padding(
-          padding: const EdgeInsets.only(top: 24, bottom: 12),
+          padding: const EdgeInsets.only(top: 16, bottom: 8),
           child: Text(
             label,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -220,14 +220,14 @@ class ExperienceMessage extends StatelessWidget {
   Widget build(BuildContext context) => ExperienceSection(
         tone: tone,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ExperienceIconTile(icon, tone: tone),
+                  ExperienceIconTile(icon, tone: tone, size: 36),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -252,7 +252,7 @@ class ExperienceMessage extends StatelessWidget {
                 ],
               ),
               if (action != null) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 Align(alignment: Alignment.centerRight, child: action),
               ],
             ],

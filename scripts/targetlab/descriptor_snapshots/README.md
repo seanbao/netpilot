@@ -20,10 +20,13 @@ current source. Each is accepted only by its explicitly named reader:
 
 - `pre-trusted-lan-subscription-75b9.schema.pb`: SHA-256 `75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b`, 195588 bytes. Verified identical to the frozen 8253 build source. `HistoricalPreTrustedLANSubscriptionProtocol` accepts these original bytes.
 
-The default `Protocol` accepts only current schema SHA-256
-`574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0`.
-Removing the five additive subscription consent and source-owner fields reproduces
-the exact frozen 8253 descriptor. Historical profile settings have no LAN consent.
+- `pre-route-source-574d.schema.pb` has SHA-256 `574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0`. It is the exact descriptor used by 8260 and is read by `HistoricalPreRouteSourceProtocol`.
+
+The default `Protocol` accepts current schema SHA-256
+`fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee`.
+Removing `RuntimeMonitorStatus.session_node_traffic` and its two messages reproduces the 8261–8262 descriptor.
+Then removing `RuntimeObservation.route_source` and `route_decision` with their message and enums reproduces the exact 8260 descriptor.
+Removing the five additive subscription consent and source-owner fields from the 8260 descriptor reproduces the exact frozen 8253 descriptor.
 
 In the 8253 descriptor, removing OP228, its two messages and status enum, and `ProfileSubscriptionMetadata.source_id`
 recovers the exact frozen 8250 descriptor. The 225 pinned pairs retain their

@@ -680,6 +680,31 @@ func normalizeRuntimeObservation(
 	observation.ProfileID = profileID
 	observation.State = strings.ToLower(observation.State)
 	observation.Network = strings.ToLower(observation.Network)
+	switch observation.RouteSource {
+	case model.RuntimeRouteSourceYAML, model.RuntimeRouteSourceNetPilot:
+	default:
+		observation.RouteSource = ""
+	}
+	if observation.RouteSource == "" || len(observation.RouteOriginalAdapter) > 512 ||
+		strings.TrimSpace(observation.RouteOriginalAdapter) != observation.RouteOriginalAdapter {
+		observation.RouteOriginalAdapter = ""
+	}
+	if observation.RouteOriginalAdapter == "" || len(observation.RouteOriginalLeaf) > 512 ||
+		strings.TrimSpace(observation.RouteOriginalLeaf) != observation.RouteOriginalLeaf {
+		observation.RouteOriginalLeaf = ""
+	}
+	if observation.RouteSource != model.RuntimeRouteSourceNetPilot || observation.RouteOriginalAdapter == "" {
+		observation.RouteChangeReason, observation.RouteGrantSHA256 = "", ""
+	}
+	if !strings.HasPrefix(observation.RouteGrantSHA256, "sha256:") ||
+		!runtimeEvidenceSHA256Pattern.MatchString(strings.TrimPrefix(observation.RouteGrantSHA256, "sha256:")) {
+		observation.RouteGrantSHA256 = ""
+	}
+	switch observation.RouteChangeReason {
+	case model.RuntimeRouteFallback, model.RuntimeRouteTransferComparison, model.RuntimeRouteTrial:
+	default:
+		observation.RouteChangeReason = ""
+	}
 	switch observation.Network {
 	case "", "tcp", "udp":
 	default:

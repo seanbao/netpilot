@@ -643,7 +643,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
               key: const Key('target-open-diagnostics'),
               onPressed: widget.onOpenDiagnostics,
               icon: const Icon(Icons.monitor_heart_outlined),
-              label: Text(text('连接与系统诊断', 'System diagnostics')))),
+              label: Text(text('系统诊断', 'System diagnostics')))),
     ]);
     return TargetResultClock(
         nowUnixMs: widget.nowUnixMs,
@@ -725,6 +725,12 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           final showResults = hasPage &&
               !initialEmpty &&
               (targets.isNotEmpty || failure == null);
+          final showScope = page != null &&
+              (!page.observationOnly ||
+                  filtered.isNotEmpty ||
+                  page.retention.capacitySaturated ||
+                  page.retention.historyTrimmed ||
+                  page.retention.rawRetentionSaturated);
           final showAttention = showResults &&
               canBrowse &&
               !_filtersExpanded &&
@@ -765,7 +771,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                               onPressed: widget.onOpenDiagnostics,
                               icon: const Icon(Icons.monitor_heart_outlined,
                                   size: 22),
-                              tooltip: text('连接与系统诊断', 'System diagnostics'))),
+                              tooltip: text('系统诊断', 'System diagnostics'))),
                     IconButton(
                         key: const Key('target-list-refresh'),
                         onPressed: canReload ? _load : null,
@@ -888,7 +894,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       icon: Icons.info_outline,
                       title: text('此运行环境未提供目标记录',
                           'Target records are unavailable in this runtime'),
-                      body: text('可以继续查看连接与系统诊断。',
+                      body: text('可以继续查看系统诊断。',
                           'Connection and system diagnostics remain available.')),
                 if (_loading)
                   Padding(
@@ -922,8 +928,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                               child: Text(text('重新读取记录', 'Reload records')))
                           : null),
                 if (showResults) ...[
-                  if (!canBrowse && page != null)
-                    TargetScopeMessage(page: page),
+                  if (!canBrowse && showScope) TargetScopeMessage(page: page),
                   if (canBrowse) ...[
                     Wrap(
                         alignment: WrapAlignment.spaceBetween,
@@ -990,7 +995,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                             key: const Key('target-recent-problems-fallback'),
                             style: Theme.of(context).textTheme.bodySmall),
                       ),
-                    if (page != null)
+                    if (showScope)
                       TargetScopeMessage(page: page, compact: true),
                     if (_scopedEntries.isNotEmpty)
                       Text(
@@ -1011,8 +1016,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                                 : text('当前筛选条件下没有匹配目标',
                                     'No targets match the current filters')
                             : targets.isEmpty && !isNarrowed
-                                ? text('这个范围没有保留目标',
-                                    'No targets retained in this scope')
+                                ? text(
+                                    '暂无保留的访问记录', 'No retained access records')
                                 : text('已加载记录中没有匹配目标',
                                     'No matching targets in loaded records'),
                         action: isNarrowed
@@ -1062,8 +1067,11 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                               ].join('\n')
                             : isNarrowed
                                 ? searchedEndpoint
-                                : text('没有记录并不证明访问正常。可以查看诊断或在实际访问后重新读取。',
-                                    'No records does not prove access is working. View diagnostics or reload after actual traffic.')),
+                                : canVerify
+                                    ? text('检查一个地址，或在实际访问后刷新。',
+                                        'Check an address or reload after browsing.')
+                                    : text('实际访问后刷新，或打开系统诊断。',
+                                        'Reload after browsing or open System diagnostics.')),
                   if (filtered.isNotEmpty)
                     ExperienceViewTransition(
                         position: showSpatial ? 1 : 0,
@@ -1189,15 +1197,15 @@ class _InitialTargetRecords extends StatelessWidget {
     final (title, body) = switch (state) {
       TunnelLifecycleStateView.stopped => (
           text('连接后查看记录', 'Connect to see records'),
-          text('访问网站或应用后，在这里查看记录。没有记录不代表网络正常。',
-              'Use a website or app after connecting, then check its records here. No records does not confirm working access.')
+          text('连接后访问网站或应用，再回这里查看记录。',
+              'Connect and use a website or app, then look here for its records.')
         ),
       TunnelLifecycleStateView.starting ||
       TunnelLifecycleStateView.stopping =>
         (
           text('等待连接状态更新', 'Waiting for the connection state'),
-          text('连接状态正在变化，请稍后刷新记录。诊断仍可查看；没有记录不能说明访问是否正常。',
-              'The connection state is changing. Reload records once it settles, or open diagnostics. No records does not tell us whether access works.')
+          text('连接状态正在变化。稍后刷新，或打开系统诊断。',
+              'The connection is changing. Reload shortly or open System diagnostics.')
         ),
       TunnelLifecycleStateView.failed => (
           text('先检查连接状态', 'Check the connection state'),
@@ -1206,8 +1214,8 @@ class _InitialTargetRecords extends StatelessWidget {
         ),
       _ => (
           text('还没有访问记录', 'No access records yet'),
-          text('访问网站或应用后刷新记录。没有记录不代表网络正常。',
-              'Reload after using a website or app. No records does not confirm working access.')
+          text('访问网站或应用后刷新，也可以检查一个地址。',
+              'Reload after browsing or check an address.')
         ),
     };
     return ExperienceMessage(

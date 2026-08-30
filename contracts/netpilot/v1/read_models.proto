@@ -804,6 +804,28 @@ message RuntimeTransferObservation {
   repeated RuntimeTransferWindow windows = 3;
 }
 
+enum RuntimeRouteSource {
+  RUNTIME_ROUTE_SOURCE_UNSPECIFIED = 0;
+  RUNTIME_ROUTE_SOURCE_YAML = 1;
+  RUNTIME_ROUTE_SOURCE_NETPILOT = 2;
+}
+
+enum RuntimeRouteChangeReason {
+  RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED = 0;
+  RUNTIME_ROUTE_CHANGE_REASON_FALLBACK = 1;
+  RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON = 2;
+  RUNTIME_ROUTE_CHANGE_REASON_TRIAL = 3;
+}
+
+message RuntimeRouteDecision {
+  string original_adapter = 1;
+  string original_leaf = 2;
+  RuntimeRouteChangeReason reason = 3;
+  // Identifies the permission used by this recorded connection. A fresh
+  // permission read and the normal revoke CAS are required before any edit.
+  string grant_sha256 = 4;
+}
+
 message RuntimeObservation {
   string id = 1;
   string profile_id = 2;
@@ -829,6 +851,10 @@ message RuntimeObservation {
   // "tcp" or "udp"; empty means the producer did not record the transport.
   string network = 18;
   RuntimeTransferObservation transfer = 19;
+  // Derived from the original rule and the adapter used by this connection.
+  // Missing observations of either side leave the source unspecified.
+  RuntimeRouteSource route_source = 20;
+  RuntimeRouteDecision route_decision = 21;
 }
 
 enum FlowAttemptSource {
@@ -1244,6 +1270,15 @@ enum RuntimeMonitorConnectionState {
   RUNTIME_MONITOR_CONNECTION_STATE_STOPPED = 5;
 }
 
+message RuntimeNodeTraffic {
+  uint64 upload_bytes = 1;
+  uint64 download_bytes = 2;
+}
+
+message RuntimeSessionNodeTraffic {
+  map<string, RuntimeNodeTraffic> nodes = 1;
+}
+
 message RuntimeMonitorStatus {
   uint64 event_count = 1;
   uint64 observation_reports = 2;
@@ -1271,6 +1306,8 @@ message RuntimeMonitorStatus {
   // Actual still-current native-bound source, including before any grant.
   // No native runtime token or executable capability crosses this boundary.
   RouteAuthoritySource route_authority_source = 21;
+  // Cumulative native counters for actual hops in the current TUN session.
+  RuntimeSessionNodeTraffic session_node_traffic = 22;
 }
 
 message RouteAuthoritySource {

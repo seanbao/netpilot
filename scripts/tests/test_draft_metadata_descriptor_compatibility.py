@@ -14,7 +14,8 @@ PRE_ADDRESS = "5adc43c712acef43c49f40aafd9265576b6b3fb1da39098a4113f4b8b1fb20fa"
 PRE_INTRODUCTION = "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8"
 PRE_SUBSCRIPTION_CHECK = "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504"
 PRE_TRUSTED_LAN = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b"
-CURRENT = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+CURRENT = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
+PRE_ROUTE_SOURCE = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
 # Pins copied from both existing adapters before this descriptor extension.
 BINDINGS = {'ordinary_datagram_six_current': ('5828398c849a710f15fa1a09e47e405e42afef87e457b717d78952e0d72fb266', (142, 143)), 'persistent_repair_core_current': ('561bbab9c8fb104c4de347f708d3d75111fa0738ab4089786bb0b78011631c9f', (120, 150, 151, 152, 153)), 'persistent_repair_toggle_core_current': ('5aebc208a95e6eacd470c881a930ff545341be64353588129e25cfe14e8321bc', (120, 150, 151, 152, 153, 154)), 'profile_repair_input_core_current': ('1fd7b451756c74c5ec8ab9d3e763c57e08c416f2c4f2d20b811cfbe79cafc21c', (120, 134, 135, 136, 137, 155, 156)), 'runtime_transfer_core_current': ('666b732ab09982f1dd5c1ff0ba0c5f809760a4d77da6c2c2001e2914840dd0b4', (118,)), 'scoped_automatic_transfer_core_current': ('0db10c6e60327908018a591891706acbfca67eac9c1d7ad8e477f26528284f52', (162,)), 'scoped_persistent_core_current': ('6aaab6a232590d4c84dc7d273c29ff6477b615a9eb2a6f967ef1e24f4c423b5d', (150, 151, 152, 153)), 'scoped_profile_repair_inputs_core_current': ('bc99233ce3f79d82ce01f9f0b28619e0c157bb5dbe99fa0fb239ab5c1793938a', (120, 134, 135, 136, 137, 155, 156)), 'scoped_target_transfer_core_current': ('b5232fa2003d6dbfd7c5157c60f53c197df9a2d7130a8457853ffb5de93d6fdc', (162,)), 'scoped_temporary_native_core_current': ('bc27b1bd55eca6bb3923320673108d437aa65837e6e94ce104d1f31e153f547b', (146, 147, 148, 149, 158, 159)), 'scoped_temporary_target_core_current': ('520a0713ab419df4cab30400018a7e1a826db725669d41153890e174c1fe498b', (120, 146, 147, 148, 149, 158, 159)), 'scoped_transfer_direction_stop_current': ('3aba1101762e895a42a972a4f1f4dd4f291ef7e88b3bd7df663d441a70574894', (162,)), 'scoped_transfer_page_final_current': ('e556ef85f2879e05d9ab8ac8d0add765e9b731e648d493dec4e48d7e79fe93a2', (142, 162, 163)), 'scoped_transfer_repeated_review_current': ('cb5249ef168cff06db335e4d6396b2cbe15f9f84add6b872bd31b3414bd21a53', (158, 159, 162))}
 
@@ -39,12 +40,14 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
     def setUpClass(cls):
         cls.current_bytes = (ROOT / "contracts/netpilot/v1/schema.pb").read_bytes()
         snapshots = ROOT / "scripts/targetlab/descriptor_snapshots"
+        cls.pre_route_source_bytes = (snapshots / "pre-route-source-574d.schema.pb").read_bytes()
         cls.pre_lan_bytes = (snapshots / "pre-trusted-lan-subscription-75b9.schema.pb").read_bytes()
         cls.pre_subscription_bytes = (snapshots / "pre-subscription-check-ed03.schema.pb").read_bytes()
         cls.pre_introduction_bytes = (snapshots / "pre-profile-introduction-66d6.schema.pb").read_bytes()
         cls.pre_address_bytes = (snapshots / "pre-address-lookup-5adc.schema.pb").read_bytes()
         cls.old_bytes = (snapshots / "pre-draft-metadata-acec.schema.pb").read_bytes()
         cls.current = V.Protocol(cls.current_bytes)
+        cls.pre_route_source = V.HistoricalPreRouteSourceProtocol(cls.pre_route_source_bytes)
         cls.pre_lan = V.HistoricalPreTrustedLANSubscriptionProtocol(cls.pre_lan_bytes)
         cls.pre_subscription = V.HistoricalPreSubscriptionCheckProtocol(cls.pre_subscription_bytes)
         cls.pre_introduction = V.HistoricalPreProfileIntroductionProtocol(cls.pre_introduction_bytes)
@@ -53,6 +56,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
 
     def test_only_exact_named_descriptors_and_envelope_versions_are_selected(self):
         self.assertEqual(V.sha(self.current_bytes), CURRENT)
+        self.assertEqual(V.sha(self.pre_route_source_bytes), PRE_ROUTE_SOURCE)
         self.assertEqual(V.sha(self.pre_lan_bytes), PRE_TRUSTED_LAN)
         self.assertEqual(V.sha(self.pre_subscription_bytes), PRE_SUBSCRIPTION_CHECK)
         self.assertEqual(V.sha(self.pre_introduction_bytes), PRE_INTRODUCTION)
@@ -66,6 +70,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         self.assertEqual(self.old.fingerprint, "sha256:" + OLD)
         versions = [
             (V.Protocol, self.current_bytes),
+            (V.HistoricalPreRouteSourceProtocol, self.pre_route_source_bytes),
             (V.HistoricalPreTrustedLANSubscriptionProtocol, self.pre_lan_bytes),
             (V.HistoricalPreSubscriptionCheckProtocol, self.pre_subscription_bytes),
             (V.HistoricalPreProfileIntroductionProtocol, self.pre_introduction_bytes),
@@ -77,6 +82,75 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 if own != other:
                     with self.assertRaises(V.Rejected): reader(other)
             with self.assertRaises(V.Rejected): reader(own + b"\x00")
+
+    def test_removing_additive_runtime_fields_recovers_exact_descriptors(self):
+        def without_node_traffic(body):
+            if not V.descriptor_text(V.numbered(body), 1).endswith("/read_models.proto"):
+                return body
+            out = bytearray()
+            for n, k, v in V.wire(body):
+                if n == 4:
+                    name = V.descriptor_text(V.numbered(v), 1)
+                    if name in {"RuntimeNodeTraffic", "RuntimeSessionNodeTraffic"}:
+                        continue
+                    if name == "RuntimeMonitorStatus":
+                        v = b"".join(
+                            field(fn, fk, fv) for fn, fk, fv in V.wire(v)
+                            if fn != 2 or V.numbered(fv)[3][0] != 22
+                        )
+                out += field(n, k, v)
+            return bytes(out)
+
+        field_info = self.current.messages["netpilot.v1.RuntimeMonitorStatus"][22]
+        self.assertEqual(field_info["name"], "session_node_traffic")
+        self.assertEqual(field_info["target"], "netpilot.v1.RuntimeSessionNodeTraffic")
+        pre_node_traffic = b"".join(
+            field(n, k, without_node_traffic(v) if n == 1 else v)
+            for n, k, v in V.wire(self.current_bytes)
+        )
+        self.assertEqual(V.sha(pre_node_traffic), "ab2959a403cd571262099da40c7eef4d20d105fce987e4bdda8c99824de59515")
+
+        def message(body):
+            if V.descriptor_text(V.numbered(body), 1) != "RuntimeObservation":
+                return body
+            return b"".join(
+                field(n, k, v)
+                for n, k, v in V.wire(body)
+                if n != 2 or V.numbered(v)[3][0] not in {20, 21}
+            )
+
+        def file(body):
+            if not V.descriptor_text(V.numbered(body), 1).endswith("/read_models.proto"):
+                return body
+            return b"".join(
+                field(n, k, message(v) if n == 4 else v)
+                for n, k, v in V.wire(body)
+                if (n != 4 or V.descriptor_text(V.numbered(v), 1) != "RuntimeRouteDecision")
+                and (n != 5 or V.descriptor_text(V.numbered(v), 1) not in {
+                    "RuntimeRouteSource", "RuntimeRouteChangeReason"
+                })
+            )
+
+        added = self.current.messages["netpilot.v1.RuntimeObservation"][20]
+        self.assertEqual(added["name"], "route_source")
+        self.assertEqual(added["type"], 14)
+        self.assertEqual(added["target"], "netpilot.v1.RuntimeRouteSource")
+        self.assertEqual(self.current.enums["netpilot.v1.RuntimeRouteSource"], {
+            0: "RUNTIME_ROUTE_SOURCE_UNSPECIFIED",
+            1: "RUNTIME_ROUTE_SOURCE_YAML",
+            2: "RUNTIME_ROUTE_SOURCE_NETPILOT",
+        })
+        decision = self.current.messages["netpilot.v1.RuntimeObservation"][21]
+        self.assertEqual(decision["name"], "route_decision")
+        self.assertEqual(decision["target"], "netpilot.v1.RuntimeRouteDecision")
+        self.assertEqual(self.current.enums["netpilot.v1.RuntimeRouteChangeReason"], {
+            0: "RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED",
+            1: "RUNTIME_ROUTE_CHANGE_REASON_FALLBACK",
+            2: "RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON",
+            3: "RUNTIME_ROUTE_CHANGE_REASON_TRIAL",
+        })
+        stripped = b"".join(field(n, k, file(v) if n == 1 else v) for n, k, v in V.wire(pre_node_traffic))
+        self.assertEqual(stripped, self.pre_route_source_bytes)
 
     def test_removing_only_trusted_lan_subscription_fields_recovers_exact_8253_descriptor(self):
         additions = {
@@ -113,7 +187,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 return body
             return b"".join(field(n, k, message(v) if n == 4 else v) for n, k, v in V.wire(body))
 
-        stripped = b"".join(field(n, k, file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        stripped = b"".join(field(n, k, file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_route_source_bytes))
         self.assertEqual(seen, set(additions))
         self.assertEqual(stripped, self.pre_lan_bytes)
 

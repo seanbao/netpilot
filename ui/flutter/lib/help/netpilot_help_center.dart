@@ -32,7 +32,7 @@ Future<void> showNetPilotHelpCenter(
     context: context,
     barrierLabel: context.t.closeHelp,
     isScrollControlled: true,
-    showDragHandle: true,
+    showDragHandle: false,
     builder: (sheetContext) => connectionAwareBottomSheet(
       sheetContext,
       controlsBuilder: controls,
@@ -70,7 +70,7 @@ class NetPilotHelpCenterSheet extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
                       NetPilotSpacing.md,
-                      0,
+                      NetPilotSpacing.xs,
                       NetPilotSpacing.xs,
                       NetPilotSpacing.sm,
                     ),
@@ -324,6 +324,8 @@ class _HelpTopicCard extends StatelessWidget {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
+          dense: true,
+          minTileHeight: 48,
           initiallyExpanded: initiallyExpanded,
           leading: Icon(icon),
           title: Text(title),
@@ -359,13 +361,13 @@ class _NumberedHelpStep extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.sm),
+      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.xs),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 28,
-            height: 28,
+            width: 24,
+            height: 24,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: colors.secondaryContainer,

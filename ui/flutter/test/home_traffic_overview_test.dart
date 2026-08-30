@@ -17,6 +17,13 @@ import 'package:netpilot/home/home_traffic_overview.dart';
 
 import 'support/target_evidence_fixtures.dart';
 
+void disableMotion(WidgetTester tester) {
+  final platform = tester.binding.platformDispatcher;
+  platform.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(platform.clearAccessibilityFeaturesTestValue);
+}
+
 RuntimeEvidenceOwner trafficOwner(String digit) => RuntimeEvidenceOwner(
       profileId: 'profile-home',
       session: TunnelSessionCursorView(
@@ -39,7 +46,10 @@ RuntimeConfigView trafficSnapshot(
                   bool probe
                 })>
             rows,
-        {List<RuntimeObservationView> retained = const []}) =>
+        {List<RuntimeObservationView> retained = const [],
+        RuntimeRouteSource routeSource = RuntimeRouteSource.unknown,
+        Map<String, RuntimeRouteDecisionView> rerouted = const {},
+        Set<String> observedNodes = const {}}) =>
     RuntimeConfigView(
         profileId: owner.profileId,
         stateVersion: targetFixtureVersion,
@@ -63,7 +73,7 @@ RuntimeConfigView trafficSnapshot(
                 rule: 'MATCH',
                 outbound: row.exit,
                 outboundType: row.exit == 'DIRECT' ? 'direct' : 'proxy',
-                chain: [],
+                chain: [if (observedNodes.contains(row.exit)) row.exit],
                 uploadBytes: row.sent,
                 downloadBytes: row.received,
                 createdAt: 994,
@@ -71,6 +81,10 @@ RuntimeConfigView trafficSnapshot(
                 closedAt: 0,
                 suspect: row.concern,
                 reason: '',
+                routeSource: rerouted.containsKey(row.host)
+                    ? RuntimeRouteSource.netpilot
+                    : routeSource,
+                routeDecision: rerouted[row.host],
                 provenance: RuntimeEvidenceProvenanceView(
                     profileId: owner.profileId,
                     tunnelSession: owner.session,
@@ -83,6 +97,181 @@ RuntimeConfigView trafficSnapshot(
         ]);
 
 void main() {
+  testWidgets('filters observed changes and restores the inspected permission',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('5');
+    final decision = RuntimeRouteDecisionView(
+      originalAdapter: 'Gateway',
+      originalLeaf: 'node-a',
+      reason: RuntimeRouteChangeReason.fallback,
+      grantSha256: 'sha256:${'a' * 64}',
+    );
+    final snapshot = trafficSnapshot(
+        owner,
+        const [
+          (
+            host: 'original.example',
+            exit: 'Gateway',
+            sent: 1,
+            received: 2,
+            concern: false,
+            probe: false
+          ),
+          (
+            host: 'rerouted.example',
+            exit: 'DIRECT',
+            sent: 1,
+            received: 2,
+            concern: false,
+            probe: false
+          ),
+          (
+            host: 'rerouted.example',
+            exit: 'DIRECT',
+            sent: 3,
+            received: 4,
+            concern: false,
+            probe: false
+          ),
+        ],
+        routeSource: RuntimeRouteSource.yaml,
+        rerouted: {'rerouted.example': decision});
+    final restored = <HomeNetworkConnection>[];
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              read: (_) async => snapshot,
+              onRestoreRouting: restored.add,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Rerouted only · 2'), findsOneWidget);
+    expect(find.text('original.example'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('home-only-rerouted')));
+    await tester.pumpAndSettle();
+    expect(find.text('original.example'), findsNothing);
+    final target = find.byKey(const ValueKey((
+      'access-map-target',
+      TargetIdentityView(
+          kind: 'domain',
+          value: 'rerouted.example',
+          port: 443,
+          protocol: 'tcp',
+          family: 'any'),
+    )));
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(find.text('Original route · Gateway → node-a'), findsOneWidget);
+    final details = find.byKey(const Key('access-map-line-details'));
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'The first path could not connect. This connection used a backup.'),
+        findsWidgets);
+    expect(find.text('App access is unconfirmed.'), findsOneWidget);
+    final restore = find.byKey(const Key('network-line-restore-routing'));
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(restored.single.observation.routeDecision?.grantSha256,
+        decision.grantSha256);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('confirmed changes are available by actual exit', (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('4');
+    ({
+      String host,
+      String exit,
+      int sent,
+      int received,
+      bool concern,
+      bool probe,
+    }) row(String host, String exit) => (
+          host: host,
+          exit: exit,
+          sent: 3,
+          received: 8,
+          concern: false,
+          probe: false,
+        );
+    final snapshot = trafficSnapshot(
+        owner,
+        [
+          row('original-direct.example', 'DIRECT'),
+          row('original-node.example', 'Alpha'),
+          row('new-direct.example', 'DIRECT'),
+          row('new-alpha.example', 'Alpha'),
+          row('new-beta.example', 'Beta'),
+        ],
+        routeSource: RuntimeRouteSource.yaml,
+        observedNodes: {'Alpha', 'Beta'},
+        rerouted: {
+          'new-direct.example':
+              const RuntimeRouteDecisionView(originalAdapter: 'Alpha'),
+          'new-alpha.example':
+              const RuntimeRouteDecisionView(originalAdapter: 'DIRECT'),
+          'new-beta.example':
+              const RuntimeRouteDecisionView(originalAdapter: 'Alpha'),
+        });
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              read: (_) async => snapshot,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Rerouted only · 3'), findsOneWidget);
+    expect(find.text('Switched to direct · 1 connection'), findsOneWidget);
+    expect(find.text('Switched to nodes · 2 connections'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('home-changed-to-direct')));
+    await tester.pumpAndSettle();
+    expect(find.text('new-direct.example:443'), findsOneWidget);
+    expect(find.text('original-direct.example:443'), findsNothing);
+    expect(find.text('new-alpha.example:443'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'new-direct.example');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('Connection details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close connection details'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('home-changed-to-node')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Beta'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switched to Alpha'), findsOneWidget);
+    expect(find.text('new-alpha.example:443'), findsOneWidget);
+    expect(find.text('original-node.example:443'), findsNothing);
+    expect(find.text('new-beta.example:443'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('inspectors have one usable close button on a narrow screen',
       (tester) async {
     tester.view.physicalSize = const Size(320, 600);
@@ -130,7 +319,11 @@ void main() {
                 TextButton(
                   onPressed: () => showHomeNodeDetails(
                     context,
-                    Future.value((node: node, connections: [line])),
+                    Future.value((
+                      node: node,
+                      connections: [line],
+                      sessionTraffic: null
+                    )),
                   ),
                   child: const Text('Inspect node'),
                 ),
@@ -490,6 +683,7 @@ void main() {
 
   testWidgets('device, relay and line facts share the same map readout',
       (tester) async {
+    disableMotion(tester);
     tester.view.physicalSize = const Size(393, 803);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -502,16 +696,19 @@ void main() {
         {'display_name': 'Gateway', 'type': 'wireguard'},
       ],
     });
-    final snapshot = trafficSnapshot(owner, const [
-      (
-        host: 'service.example',
-        exit: 'Gateway',
-        sent: 20,
-        received: 0,
-        concern: true,
-        probe: false,
-      ),
-    ]);
+    final snapshot = trafficSnapshot(
+        owner,
+        const [
+          (
+            host: 'service.example',
+            exit: 'Gateway',
+            sent: 20,
+            received: 0,
+            concern: true,
+            probe: false,
+          ),
+        ],
+        routeSource: RuntimeRouteSource.netpilot);
     final checks = <TargetIdentityView>[];
     final opened = <TargetIdentityView>[];
     await tester.pumpWidget(AppStringsScope(
@@ -545,6 +742,7 @@ void main() {
     expect(tester.getRect(canvas), before);
     expect(inside('20 B'), findsOneWidget);
     expect(inside('Sent'), findsOneWidget);
+    expect(inside('NetPilot rerouted'), findsOneWidget);
     final relay =
         find.byKey(const ValueKey(('access-map-relay', 'proxy:Gateway')));
     final device = find.byKey(const Key('access-map-device'));
@@ -589,12 +787,78 @@ void main() {
         find.text('Actual route · This device → Gateway → service.example:443'),
         findsOneWidget);
     expect(find.text('Matched rule · MATCH'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text('NetPilot rerouted')),
+        findsOneWidget);
     final viewRoutingRecords = find.byKey(const Key('network-line-target'));
     expect(find.text('View routing records'), findsOneWidget);
     await tester.ensureVisible(viewRoutingRecords);
     await tester.tap(viewRoutingRecords);
     await tester.pumpAndSettle();
     expect(opened.single, checks.single);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('node byte totals survive the last recent connection expiring',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final profile = ProfileView.fromJson({
+      'id': owner.profileId,
+      'nodes': [
+        {'display_name': 'Edge', 'type': 'socks5'},
+      ],
+    });
+    const oldest = (
+      host: 'closed.example',
+      exit: 'Edge',
+      sent: 7,
+      received: 10,
+      concern: false,
+      probe: false,
+    );
+    const current = (
+      host: 'direct.example',
+      exit: 'DIRECT',
+      sent: 1,
+      received: 1,
+      concern: false,
+      probe: false,
+    );
+    var snapshot = trafficSnapshot(owner, const [oldest, current]);
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: HomeTrafficOverview(
+            owner: owner,
+            profile: profile,
+            minimumStateVersion: targetFixtureVersion,
+            sessionNodeTraffic: const {
+              'Edge': (upload: 123, download: 456),
+            },
+            read: (_) async => snapshot,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey(('access-map-relay', 'proxy:Edge'))));
+    await tester.pumpAndSettle();
+    expect(find.text('Recent connections 1'), findsOneWidget);
+    expect(find.text('Session upload  123 B'), findsOneWidget);
+    expect(find.text('Session download  456 B'), findsOneWidget);
+
+    snapshot = trafficSnapshot(owner, const [current]);
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+    expect(find.text('Recent connections 0'), findsOneWidget);
+    expect(find.text('Session upload  123 B'), findsOneWidget);
+    expect(find.text('Session download  456 B'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -731,6 +995,7 @@ void main() {
         retained: retained.observations));
     await tester.pumpAndSettle();
     expect(find.text('Recent connections'), findsOneWidget);
+    expect(find.text('No confirmed recent reroutes'), findsOneWidget);
     expect(find.byKey(const Key('access-map-inline-readout')), findsNothing);
     await tester.tap(find.byKey(const ValueKey((
       'access-map-target',

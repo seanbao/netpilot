@@ -60,8 +60,9 @@ void main() {
       }
       expect(
           t.helpStepStart,
-          contains(
-              language == AppLanguage.zh ? '实际访问' : 'open the site or app'));
+          contains(language == AppLanguage.zh
+              ? '在常用应用里试一次'
+              : 'try using one of your apps'));
       expect(
           t.helpStepImport,
           contains(

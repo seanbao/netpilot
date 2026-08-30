@@ -4114,6 +4114,12 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "daily task navigation is missing",
             ),
             (
+                "config",
+                "onPressed: onOpenRouting",
+                "onPressed: null",
+                "daily task navigation is missing the onOpenRouting action",
+            ),
+            (
                 "navigation",
                 "profilesDestinationIdentifier\n      ),",
                 "activityDestinationIdentifier\n      ),",

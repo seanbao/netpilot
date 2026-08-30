@@ -160,6 +160,10 @@ class AppStrings {
   String get languageSetting => isZh ? '语言' : 'Language';
   String get switchLanguage => isZh ? 'Switch to English' : '切换到中文';
   String get settings => isZh ? '设置' : 'Settings';
+  String get routingWorkspaceTitle => isZh ? '选路与分流' : 'Routing & apps';
+  String get rulesWorkspaceTitle => isZh ? '规则与授权' : 'Rules & permissions';
+  String get reroutingPermissionsTitle =>
+      isZh ? '换线授权' : 'Rerouting permissions';
   String get closeSettings => isZh ? '关闭设置' : 'Close settings';
   String get closeStrategy => isZh ? '关闭策略选择' : 'Close strategy chooser';
   String get helpCenter => isZh ? '使用帮助' : 'Help';
@@ -172,17 +176,17 @@ class AppStrings {
       ? '从导入配置到验证实际访问'
       : 'From importing a profile to verifying real traffic';
   String get helpStepImport => isZh
-      ? '在“配置”中添加 Clash/mihomo YAML、HTTPS 订阅或备份。先查看预览，确认后才保存；原文件不会被改写。'
-      : 'Add a Clash/mihomo YAML, HTTPS subscription, or backup in Setup. Review the preview before saving; the source file is never rewritten.';
+      ? '在「配置」添加 Clash/Mihomo YAML、HTTPS 订阅或备份。预览后确认保存。'
+      : 'In Setup, add a Clash/Mihomo YAML, HTTPS subscription, or backup. Review it before saving.';
   String get helpStepChooseStrategy => isZh
-      ? '在“连接”中核对当前配置和策略。可以保留默认策略直接连接；选择预设只调整参数，不会授予改路权限。'
-      : 'Check the current profile and strategy in Connect. You can use the defaults. Presets adjust settings, and rerouting requires separate permission.';
+      ? '在「连接」核对当前配置。默认按原规则选路，自动换线需要授权。'
+      : 'Check the active profile in Connect. Routing follows its rules by default. Rerouting requires permission.';
   String get helpStepStart => isZh
-      ? '点“连接”。如果 Android 请求 VPN 授权，请在系统弹窗中确认。VPN 运行后，通过实际访问确认网站或 App 是否可用。'
-      : 'Tap Connect. If Android asks for VPN permission, approve the request. Once the VPN is running, open the site or app to confirm it works.';
+      ? '点「连接」，按 Android 提示授予 VPN 权限。连接后在常用应用里试一次。'
+      : 'Tap Connect and approve the Android VPN prompt if it appears. Then try using one of your apps.';
   String get helpStepVerify => isZh
-      ? '在“访问”中打开目标，查看最近结果。需要排查时点“检查访问”。找不到目标时，点列表上的“检查”输入地址，首次空列表显示“检查一个地址”。VPN 或系统问题请打开“访问 > 连接与系统诊断”。'
-      : 'Open the target in Access to see its latest result. Tap Check access to investigate. To enter an address, use Check in the list, or Check an address when the list is empty on first use. For VPN or system issues, open Access > System diagnostics.';
+      ? '在「访问」查看记录或检查地址。VPN 和系统问题可打开「访问 > 系统诊断」。'
+      : 'Open a record or check an address. For VPN or system issues, open Access > System diagnostics.';
   String get helpUnderstandStatus => isZh ? '看懂当前状态' : 'Understand status';
   String get helpUnderstandStatusSummary => isZh
       ? '区分 VPN 资源、配置预估与真实连接证据'
@@ -218,8 +222,8 @@ class AppStrings {
       ? '区分策略参数、规则和增强授权'
       : 'Distinguish strategy parameters, rules, and enhancement permissions';
   String get helpStrategies => isZh
-      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。参数和应用范围在“配置 → 策略参数与应用范围”管理；规则和增强授权在“配置 → 规则与增强授权”管理。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。'
-      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage parameters and app scope in Setup → Strategy and app scope, and permissions in Setup → Rules and enhancement. Editing advanced parameters saves a custom strategy. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams.';
+      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。参数和应用范围在“配置 → 选路与分流”管理；规则和增强授权在“配置 → 规则与授权”管理。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。'
+      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage parameters and app scope in Setup → Routing & apps, and permissions in Setup → Rules & permissions. Editing advanced parameters saves a custom strategy. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams.';
   String get helpFixedRule => isZh
       ? '固定规则命中后只允许指定路径，适合必须直连或必须走某个出口的目标。该路径不可用时不会自动越界。'
       : 'A fixed rule allows only one specified path. Use it when a target must be direct or use a particular outbound; failure does not permit an out-of-scope path.';
@@ -304,15 +308,15 @@ class AppStrings {
   String get diagnosticsDataSummary =>
       isZh ? '导出或清理本机诊断记录' : 'Export or clear local diagnostic records';
   String get diagnosticsDataSettingsBody => isZh
-      ? '在“连接与系统诊断”中可查看记录、选择导出诊断摘要或完整连接证据，也可清除当前配置的诊断记录。'
+      ? '在「系统诊断」查看记录、选择导出范围，或清理当前配置的诊断记录。'
       : 'In System diagnostics, review records, export a summary or full connection evidence, or clear diagnostics for the current profile.';
   String get openConnectionDiagnostics =>
-      isZh ? '打开连接与系统诊断' : 'Open System diagnostics';
+      isZh ? '打开系统诊断' : 'Open System diagnostics';
   String get aboutNetPilot => isZh ? '关于 NetPilot' : 'About NetPilot';
   String get openSourceLicenses => isZh ? '开源许可证' : 'Open-source licenses';
   String get openSourceLicensesBody => isZh
-      ? 'NetPilot 自有代码采用 GPL-3.0-only；完整许可证和第三方声明已包含在 App 中。'
-      : 'NetPilot-owned code uses GPL-3.0-only. The complete license and third-party notices are included in the app.';
+      ? 'NetPilot GPL-3.0-only · 第三方许可证'
+      : 'NetPilot GPL-3.0-only · Third-party licenses';
   String get licenseNoWarranty => isZh
       ? '本软件不提供任何担保；详情见 GPL-3.0-only。'
       : 'This software comes with no warranty; see GPL-3.0-only for details.';
@@ -444,8 +448,8 @@ class AppStrings {
   String get currentStrategy => isZh ? '当前策略' : 'Current strategy';
   String get chooseStrategy => isZh ? '选择策略' : 'Choose a strategy';
   String get chooseStrategyHint => isZh
-      ? '预设调整获准范围内的选择偏好，不授予改路权限。高级参数从“配置 → 策略参数与应用范围”进入。'
-      : 'Presets adjust preferences within permitted scope and do not grant rerouting permission. Advanced parameters are in Setup → Strategy and app scope.';
+      ? '预设调整获准范围内的选择偏好，不授予改路权限。高级参数从“配置 → 选路与分流”进入。'
+      : 'Presets adjust preferences within permitted scope and do not grant rerouting permission. Advanced parameters are in Setup → Routing & apps.';
   String get builtInStrategy => isZh ? '内置策略' : 'Built-in policy';
   String get customStrategy => isZh ? '自定义策略' : 'Custom policy';
   String get customStrategyDescription =>
@@ -489,7 +493,7 @@ class AppStrings {
       : 'Save these strategy parameters for future connections within the existing permitted scope. This does not grant rerouting permission or interrupt the VPN.';
   String get adaptiveRouting => isZh ? '自动选路' : 'Adaptive routing';
   String get automaticRerouting => isZh ? '自动换线' : 'Automatic rerouting';
-  String get keepYamlForNow => isZh ? '暂按 YAML 使用' : 'Use YAML for now';
+  String get keepYamlForNow => isZh ? '暂按原配置' : 'Use original rules for now';
   String get reopenAutomaticRerouting => isZh
       ? '之后可在首页「$automaticRerouting」中设置。'
       : 'You can set it up later under $automaticRerouting on Home.';
@@ -632,7 +636,7 @@ class AppStrings {
         _ => '',
       };
   String get rules => isZh ? '规则' : 'Rules';
-  String get diagnostics => isZh ? '诊断' : 'Diagnostics';
+  String get diagnostics => isZh ? '系统诊断' : 'System diagnostics';
   String get config => isZh ? '配置' : 'Config';
   String get netpilot => 'NetPilot';
   String get import => isZh ? '导入' : 'Import';
@@ -772,7 +776,7 @@ class AppStrings {
         'routing_policy.proxy_path_required' =>
           isZh ? '此策略需要选择一个代理路径' : 'This policy requires a proxy path',
         _ => isZh
-            ? '存在未分类的策略问题，原始代码可在导出日志中查看'
+            ? '存在未分类的策略问题，原始代码可在诊断报告中查看'
             : 'An unclassified policy issue exists; its original code is available in the exported diagnostics',
       };
   String get profileSaveTechnicalEvidence =>
@@ -897,7 +901,7 @@ class AppStrings {
   String get cancelConnection => isZh ? '取消连接' : 'Cancel connection';
   String get disconnect => isZh ? '断开' : 'Disconnect';
   String get disconnecting => isZh ? '正在断开' : 'Disconnecting';
-  String get exportDiagnostics => isZh ? '导出日志' : 'Export log';
+  String get exportDiagnostics => isZh ? '导出诊断' : 'Export diagnostics';
   String get diagnosticExportPrivacyTitle =>
       isZh ? '选择诊断证据范围' : 'Choose diagnostic evidence';
   String get diagnosticExportPrivacyBody => isZh
@@ -1625,7 +1629,7 @@ class AppStrings {
     if (isZh) {
       return detail.isEmpty
           ? 'Android 记录到上一次 App 进程退出：$reasonLabel。'
-          : 'Android 记录到上一次 App 进程退出：$reasonLabel。设备还提供了附加描述，原始内容见导出日志。$vendorStopNote';
+          : 'Android 记录到上一次 App 进程退出：$reasonLabel。设备还提供了附加描述，原始内容见诊断报告。$vendorStopNote';
     }
     return detail.isEmpty
         ? 'Android recorded the previous app-process exit: $reasonLabel.'
@@ -2333,7 +2337,7 @@ class AppStrings {
             : 'Selected using sustained transfer observations for this target';
       default:
         return isZh
-            ? '未分类原因（原始详情见导出日志）'
+            ? '未分类原因（原始详情见诊断报告）'
             : 'Unclassified reason (see exported diagnostics for the original value)';
     }
   }
@@ -2423,7 +2427,7 @@ class AppStrings {
     }
 
     return isZh
-        ? '详细变更可在导出日志中查看'
+        ? '详细变更可在诊断报告中查看'
         : 'Detailed changes are available in the exported diagnostics';
   }
 
@@ -2629,7 +2633,7 @@ class AppStrings {
           return isZh ? '探测接口返回 $normalized' : 'Probe API returned $normalized';
         }
         return isZh
-            ? '路径探测未完成；原始原因可在导出日志中查看'
+            ? '路径探测未完成。导出诊断可查看原始原因。'
             : 'The path probe did not finish; the original cause is available in the exported diagnostics';
     }
   }
@@ -2651,7 +2655,7 @@ class AppStrings {
         return unknown;
       default:
         return isZh
-            ? '未分类失败（原始详情见导出日志）'
+            ? '未分类失败（原始详情见诊断报告）'
             : 'Unclassified failure (see exported diagnostics for the original value)';
     }
   }
@@ -2806,7 +2810,7 @@ class AppStrings {
         }
         if (value.startsWith('open app settings failed:')) {
           return isZh
-              ? '无法打开 Android 应用设置，请从系统设置中手动找到 NetPilot。原始原因可在导出日志中查看。'
+              ? '无法打开 Android 应用设置，请从系统设置中手动找到 NetPilot。原始原因可在诊断报告中查看。'
               : 'Android app settings could not be opened. Find NetPilot manually in system settings; the original cause is available in exported diagnostics.';
         }
         if (value.startsWith('vpn permission request failed:')) {

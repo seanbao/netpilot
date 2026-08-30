@@ -227,6 +227,24 @@ class TargetScopeMessage extends StatelessWidget {
       final limited = page.retention.capacitySaturated ||
           page.retention.historyTrimmed ||
           page.retention.rawRetentionSaturated;
+      if (compact) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            [
+              targetText(context, '原配置观察', 'Original-route observations'),
+              if (!page.currentNetworkVerified)
+                targetText(context, '网络待核对', 'Network unverified'),
+              targetText(context, '应用访问待确认', 'App access unconfirmed'),
+              if (limited)
+                targetText(context, '记录可能不完整', 'Records may be incomplete'),
+            ].join(' · '),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+        );
+      }
       return ExperienceSection(
           child: Padding(
               padding: const EdgeInsets.all(12),
@@ -268,7 +286,7 @@ class TargetScopeMessage extends StatelessWidget {
         ),
       'uninitialized' => (
           targetText(context, '还没有目标学习范围', 'No target learning scope yet'),
-          targetText(context, '尚未取得可用于展示的目标记录。可以查看连接与系统诊断。',
+          targetText(context, '尚未取得可用于展示的目标记录。可以查看系统诊断。',
               'Target records are not available yet. Connection and system diagnostics are still available.')
         ),
       'stale_configuration' => (

@@ -214,6 +214,10 @@ type Metadata struct {
 	RouteResolutionMode  string `json:"routeResolutionMode,omitempty"`
 	RouteOriginalAdapter string `json:"routeOriginalAdapter,omitempty"`
 	RouteRuleFingerprint string `json:"routeRuleFingerprint,omitempty"`
+	// Display-only attribution recorded when the selected connection is tracked.
+	RouteSource       string `json:"routeSource,omitempty"`
+	RouteChangeReason string `json:"routeChangeReason,omitempty"`
+	RouteGrantSHA256  string `json:"routeGrantSha256,omitempty"`
 	// Structural authority is captured across the real match, never supplied by
 	// an observer after matching. Zero means a publication overlapped the match.
 	RouteAuthorityEpoch         uint64 `json:"routeAuthorityEpoch,omitempty"`

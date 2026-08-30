@@ -846,6 +846,8 @@ final class AdaptiveRoutePlanOutcomeView {
   final int observedUnixMs;
 }
 
+typedef RuntimeNodeTrafficView = ({int upload, int download});
+
 final class RuntimeMonitorStatusView {
   const RuntimeMonitorStatusView({
     required this.connectionState,
@@ -867,6 +869,7 @@ final class RuntimeMonitorStatusView {
     this.adaptiveRoutePlanRefreshState = AdaptiveRoutePlanRefreshStateView.idle,
     this.scopedEnhancement,
     this.routeAuthoritySource,
+    this.sessionNodeTraffic,
   });
 
   final RuntimeMonitorConnectionStateView connectionState;
@@ -888,6 +891,7 @@ final class RuntimeMonitorStatusView {
   final AdaptiveRoutePlanRefreshStateView adaptiveRoutePlanRefreshState;
   final ScopedEnhancementExecutionStatusView? scopedEnhancement;
   final RouteAuthoritySourceView? routeAuthoritySource;
+  final Map<String, RuntimeNodeTrafficView>? sessionNodeTraffic;
 }
 
 final class RouteAuthoritySourceView {

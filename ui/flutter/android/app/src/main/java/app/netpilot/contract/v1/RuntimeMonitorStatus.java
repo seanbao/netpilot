@@ -691,6 +691,72 @@ public  final class RuntimeMonitorStatus extends
     
   }
 
+  public static final int SESSION_NODE_TRAFFIC_FIELD_NUMBER = 22;
+  private app.netpilot.contract.v1.RuntimeSessionNodeTraffic sessionNodeTraffic_;
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   */
+  @java.lang.Override
+  public boolean hasSessionNodeTraffic() {
+    return sessionNodeTraffic_ != null;
+  }
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeSessionNodeTraffic getSessionNodeTraffic() {
+    return sessionNodeTraffic_ == null ? app.netpilot.contract.v1.RuntimeSessionNodeTraffic.getDefaultInstance() : sessionNodeTraffic_;
+  }
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   */
+  private void setSessionNodeTraffic(app.netpilot.contract.v1.RuntimeSessionNodeTraffic value) {
+    value.getClass();
+  sessionNodeTraffic_ = value;
+    
+    }
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeSessionNodeTraffic(app.netpilot.contract.v1.RuntimeSessionNodeTraffic value) {
+    value.getClass();
+  if (sessionNodeTraffic_ != null &&
+        sessionNodeTraffic_ != app.netpilot.contract.v1.RuntimeSessionNodeTraffic.getDefaultInstance()) {
+      sessionNodeTraffic_ =
+        app.netpilot.contract.v1.RuntimeSessionNodeTraffic.newBuilder(sessionNodeTraffic_).mergeFrom(value).buildPartial();
+    } else {
+      sessionNodeTraffic_ = value;
+    }
+    
+  }
+  /**
+   * <pre>
+   * Cumulative native counters for actual hops in the current TUN session.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+   */
+  private void clearSessionNodeTraffic() {  sessionNodeTraffic_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeMonitorStatus parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1511,6 +1577,77 @@ public  final class RuntimeMonitorStatus extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    @java.lang.Override
+    public boolean hasSessionNodeTraffic() {
+      return instance.hasSessionNodeTraffic();
+    }
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeSessionNodeTraffic getSessionNodeTraffic() {
+      return instance.getSessionNodeTraffic();
+    }
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    public Builder setSessionNodeTraffic(app.netpilot.contract.v1.RuntimeSessionNodeTraffic value) {
+      copyOnWrite();
+      instance.setSessionNodeTraffic(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    public Builder setSessionNodeTraffic(
+        app.netpilot.contract.v1.RuntimeSessionNodeTraffic.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSessionNodeTraffic(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    public Builder mergeSessionNodeTraffic(app.netpilot.contract.v1.RuntimeSessionNodeTraffic value) {
+      copyOnWrite();
+      instance.mergeSessionNodeTraffic(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Cumulative native counters for actual hops in the current TUN session.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeSessionNodeTraffic session_node_traffic = 22;</code>
+     */
+    public Builder clearSessionNodeTraffic() {  copyOnWrite();
+      instance.clearSessionNodeTraffic();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeMonitorStatus)
   }
   @java.lang.Override
@@ -1546,12 +1683,13 @@ public  final class RuntimeMonitorStatus extends
             "adaptiveRoutePlanRefreshState_",
             "scopedEnhancement_",
             "routeAuthoritySource_",
+            "sessionNodeTraffic_",
           };
           java.lang.String info =
-              "\u0000\u0013\u0000\u0000\u0001\u0015\u0013\u0000\u0000\u0000\u0001\u0003\u0002\u0003" +
+              "\u0000\u0014\u0000\u0000\u0001\u0016\u0014\u0000\u0000\u0000\u0001\u0003\u0002\u0003" +
               "\u0003\u0003\u0004\u0003\u0005\u0003\u0006\u0003\u0007\u0003\b\u0003\t\u0003\u000b" +
               "\u0003\f\u0208\r\u0003\u000e\u0003\u0010\f\u0011\t\u0012\t\u0013\f\u0014\t\u0015" +
-              "\t";
+              "\t\u0016\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

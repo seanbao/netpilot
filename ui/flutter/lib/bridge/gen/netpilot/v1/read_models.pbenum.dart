@@ -703,6 +703,63 @@ class SubscriptionCheckStatus extends $pb.ProtobufEnum {
   const SubscriptionCheckStatus._(super.v, super.n);
 }
 
+class RuntimeRouteSource extends $pb.ProtobufEnum {
+  static const RuntimeRouteSource RUNTIME_ROUTE_SOURCE_UNSPECIFIED =
+      RuntimeRouteSource._(
+          0, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SOURCE_UNSPECIFIED');
+  static const RuntimeRouteSource RUNTIME_ROUTE_SOURCE_YAML =
+      RuntimeRouteSource._(
+          1, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SOURCE_YAML');
+  static const RuntimeRouteSource RUNTIME_ROUTE_SOURCE_NETPILOT =
+      RuntimeRouteSource._(
+          2, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SOURCE_NETPILOT');
+
+  static const $core.List<RuntimeRouteSource> values = <RuntimeRouteSource>[
+    RUNTIME_ROUTE_SOURCE_UNSPECIFIED,
+    RUNTIME_ROUTE_SOURCE_YAML,
+    RUNTIME_ROUTE_SOURCE_NETPILOT,
+  ];
+
+  static final $core.Map<$core.int, RuntimeRouteSource> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static RuntimeRouteSource? valueOf($core.int value) => _byValue[value];
+
+  const RuntimeRouteSource._(super.v, super.n);
+}
+
+class RuntimeRouteChangeReason extends $pb.ProtobufEnum {
+  static const RuntimeRouteChangeReason
+      RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED = RuntimeRouteChangeReason._(
+          0, _omitEnumNames ? '' : 'RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED');
+  static const RuntimeRouteChangeReason RUNTIME_ROUTE_CHANGE_REASON_FALLBACK =
+      RuntimeRouteChangeReason._(
+          1, _omitEnumNames ? '' : 'RUNTIME_ROUTE_CHANGE_REASON_FALLBACK');
+  static const RuntimeRouteChangeReason
+      RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON =
+      RuntimeRouteChangeReason._(
+          2,
+          _omitEnumNames
+              ? ''
+              : 'RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON');
+  static const RuntimeRouteChangeReason RUNTIME_ROUTE_CHANGE_REASON_TRIAL =
+      RuntimeRouteChangeReason._(
+          3, _omitEnumNames ? '' : 'RUNTIME_ROUTE_CHANGE_REASON_TRIAL');
+
+  static const $core.List<RuntimeRouteChangeReason> values =
+      <RuntimeRouteChangeReason>[
+    RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED,
+    RUNTIME_ROUTE_CHANGE_REASON_FALLBACK,
+    RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON,
+    RUNTIME_ROUTE_CHANGE_REASON_TRIAL,
+  ];
+
+  static final $core.Map<$core.int, RuntimeRouteChangeReason> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static RuntimeRouteChangeReason? valueOf($core.int value) => _byValue[value];
+
+  const RuntimeRouteChangeReason._(super.v, super.n);
+}
+
 class FlowAttemptSource extends $pb.ProtobufEnum {
   static const FlowAttemptSource FLOW_ATTEMPT_SOURCE_UNSPECIFIED =
       FlowAttemptSource._(

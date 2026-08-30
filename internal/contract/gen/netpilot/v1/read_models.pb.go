@@ -1063,6 +1063,107 @@ func (SubscriptionCheckStatus) EnumDescriptor() ([]byte, []int) {
 	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{18}
 }
 
+type RuntimeRouteSource int32
+
+const (
+	RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_UNSPECIFIED RuntimeRouteSource = 0
+	RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML        RuntimeRouteSource = 1
+	RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT    RuntimeRouteSource = 2
+)
+
+// Enum value maps for RuntimeRouteSource.
+var (
+	RuntimeRouteSource_name = map[int32]string{
+		0: "RUNTIME_ROUTE_SOURCE_UNSPECIFIED",
+		1: "RUNTIME_ROUTE_SOURCE_YAML",
+		2: "RUNTIME_ROUTE_SOURCE_NETPILOT",
+	}
+	RuntimeRouteSource_value = map[string]int32{
+		"RUNTIME_ROUTE_SOURCE_UNSPECIFIED": 0,
+		"RUNTIME_ROUTE_SOURCE_YAML":        1,
+		"RUNTIME_ROUTE_SOURCE_NETPILOT":    2,
+	}
+)
+
+func (x RuntimeRouteSource) Enum() *RuntimeRouteSource {
+	p := new(RuntimeRouteSource)
+	*p = x
+	return p
+}
+
+func (x RuntimeRouteSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeRouteSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_netpilot_v1_read_models_proto_enumTypes[19].Descriptor()
+}
+
+func (RuntimeRouteSource) Type() protoreflect.EnumType {
+	return &file_netpilot_v1_read_models_proto_enumTypes[19]
+}
+
+func (x RuntimeRouteSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeRouteSource.Descriptor instead.
+func (RuntimeRouteSource) EnumDescriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{19}
+}
+
+type RuntimeRouteChangeReason int32
+
+const (
+	RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED         RuntimeRouteChangeReason = 0
+	RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK            RuntimeRouteChangeReason = 1
+	RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON RuntimeRouteChangeReason = 2
+	RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_TRIAL               RuntimeRouteChangeReason = 3
+)
+
+// Enum value maps for RuntimeRouteChangeReason.
+var (
+	RuntimeRouteChangeReason_name = map[int32]string{
+		0: "RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED",
+		1: "RUNTIME_ROUTE_CHANGE_REASON_FALLBACK",
+		2: "RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON",
+		3: "RUNTIME_ROUTE_CHANGE_REASON_TRIAL",
+	}
+	RuntimeRouteChangeReason_value = map[string]int32{
+		"RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED":         0,
+		"RUNTIME_ROUTE_CHANGE_REASON_FALLBACK":            1,
+		"RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON": 2,
+		"RUNTIME_ROUTE_CHANGE_REASON_TRIAL":               3,
+	}
+)
+
+func (x RuntimeRouteChangeReason) Enum() *RuntimeRouteChangeReason {
+	p := new(RuntimeRouteChangeReason)
+	*p = x
+	return p
+}
+
+func (x RuntimeRouteChangeReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeRouteChangeReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_netpilot_v1_read_models_proto_enumTypes[20].Descriptor()
+}
+
+func (RuntimeRouteChangeReason) Type() protoreflect.EnumType {
+	return &file_netpilot_v1_read_models_proto_enumTypes[20]
+}
+
+func (x RuntimeRouteChangeReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeRouteChangeReason.Descriptor instead.
+func (RuntimeRouteChangeReason) EnumDescriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{20}
+}
+
 type FlowAttemptSource int32
 
 const (
@@ -1102,11 +1203,11 @@ func (x FlowAttemptSource) String() string {
 }
 
 func (FlowAttemptSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[19].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[21].Descriptor()
 }
 
 func (FlowAttemptSource) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[19]
+	return &file_netpilot_v1_read_models_proto_enumTypes[21]
 }
 
 func (x FlowAttemptSource) Number() protoreflect.EnumNumber {
@@ -1115,7 +1216,7 @@ func (x FlowAttemptSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FlowAttemptSource.Descriptor instead.
 func (FlowAttemptSource) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{19}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{21}
 }
 
 type TunnelArtifactTarget int32
@@ -1152,11 +1253,11 @@ func (x TunnelArtifactTarget) String() string {
 }
 
 func (TunnelArtifactTarget) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[20].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[22].Descriptor()
 }
 
 func (TunnelArtifactTarget) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[20]
+	return &file_netpilot_v1_read_models_proto_enumTypes[22]
 }
 
 func (x TunnelArtifactTarget) Number() protoreflect.EnumNumber {
@@ -1165,7 +1266,7 @@ func (x TunnelArtifactTarget) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactTarget.Descriptor instead.
 func (TunnelArtifactTarget) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{20}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{22}
 }
 
 // TunnelArtifactTunExecutionMode identifies the owner of the platform TUN and
@@ -1203,11 +1304,11 @@ func (x TunnelArtifactTunExecutionMode) String() string {
 }
 
 func (TunnelArtifactTunExecutionMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[21].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[23].Descriptor()
 }
 
 func (TunnelArtifactTunExecutionMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[21]
+	return &file_netpilot_v1_read_models_proto_enumTypes[23]
 }
 
 func (x TunnelArtifactTunExecutionMode) Number() protoreflect.EnumNumber {
@@ -1216,7 +1317,7 @@ func (x TunnelArtifactTunExecutionMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactTunExecutionMode.Descriptor instead.
 func (TunnelArtifactTunExecutionMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{21}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{23}
 }
 
 // RuntimeMonitorConnectionState exposes the monitor's process-local lifecycle
@@ -1263,11 +1364,11 @@ func (x RuntimeMonitorConnectionState) String() string {
 }
 
 func (RuntimeMonitorConnectionState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[22].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[24].Descriptor()
 }
 
 func (RuntimeMonitorConnectionState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[22]
+	return &file_netpilot_v1_read_models_proto_enumTypes[24]
 }
 
 func (x RuntimeMonitorConnectionState) Number() protoreflect.EnumNumber {
@@ -1276,7 +1377,7 @@ func (x RuntimeMonitorConnectionState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeMonitorConnectionState.Descriptor instead.
 func (RuntimeMonitorConnectionState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{22}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{24}
 }
 
 // TunnelArtifactApplyState describes the Host-owned stage after a Core state
@@ -1320,11 +1421,11 @@ func (x TunnelArtifactApplyState) String() string {
 }
 
 func (TunnelArtifactApplyState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[23].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[25].Descriptor()
 }
 
 func (TunnelArtifactApplyState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[23]
+	return &file_netpilot_v1_read_models_proto_enumTypes[25]
 }
 
 func (x TunnelArtifactApplyState) Number() protoreflect.EnumNumber {
@@ -1333,7 +1434,7 @@ func (x TunnelArtifactApplyState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactApplyState.Descriptor instead.
 func (TunnelArtifactApplyState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{23}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{25}
 }
 
 // RuntimeEvidenceProducerKind identifies the exact Host producer generation.
@@ -1377,11 +1478,11 @@ func (x RuntimeEvidenceProducerKind) String() string {
 }
 
 func (RuntimeEvidenceProducerKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[24].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[26].Descriptor()
 }
 
 func (RuntimeEvidenceProducerKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[24]
+	return &file_netpilot_v1_read_models_proto_enumTypes[26]
 }
 
 func (x RuntimeEvidenceProducerKind) Number() protoreflect.EnumNumber {
@@ -1390,7 +1491,7 @@ func (x RuntimeEvidenceProducerKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeEvidenceProducerKind.Descriptor instead.
 func (RuntimeEvidenceProducerKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{24}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{26}
 }
 
 type TunnelTransitionPhase int32
@@ -1438,11 +1539,11 @@ func (x TunnelTransitionPhase) String() string {
 }
 
 func (TunnelTransitionPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[25].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[27].Descriptor()
 }
 
 func (TunnelTransitionPhase) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[25]
+	return &file_netpilot_v1_read_models_proto_enumTypes[27]
 }
 
 func (x TunnelTransitionPhase) Number() protoreflect.EnumNumber {
@@ -1451,7 +1552,7 @@ func (x TunnelTransitionPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelTransitionPhase.Descriptor instead.
 func (TunnelTransitionPhase) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{25}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{27}
 }
 
 type TunnelRuntimeEventKind int32
@@ -1514,11 +1615,11 @@ func (x TunnelRuntimeEventKind) String() string {
 }
 
 func (TunnelRuntimeEventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[26].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[28].Descriptor()
 }
 
 func (TunnelRuntimeEventKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[26]
+	return &file_netpilot_v1_read_models_proto_enumTypes[28]
 }
 
 func (x TunnelRuntimeEventKind) Number() protoreflect.EnumNumber {
@@ -1527,7 +1628,7 @@ func (x TunnelRuntimeEventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelRuntimeEventKind.Descriptor instead.
 func (TunnelRuntimeEventKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{26}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{28}
 }
 
 // UiTelemetryOwnerState describes the bounded Host lane that persists UI
@@ -1569,11 +1670,11 @@ func (x UiTelemetryOwnerState) String() string {
 }
 
 func (UiTelemetryOwnerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[27].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[29].Descriptor()
 }
 
 func (UiTelemetryOwnerState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[27]
+	return &file_netpilot_v1_read_models_proto_enumTypes[29]
 }
 
 func (x UiTelemetryOwnerState) Number() protoreflect.EnumNumber {
@@ -1582,7 +1683,7 @@ func (x UiTelemetryOwnerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryOwnerState.Descriptor instead.
 func (UiTelemetryOwnerState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{27}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{29}
 }
 
 type UiTelemetryTerminalKind int32
@@ -1651,11 +1752,11 @@ func (x UiTelemetryTerminalKind) String() string {
 }
 
 func (UiTelemetryTerminalKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[28].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[30].Descriptor()
 }
 
 func (UiTelemetryTerminalKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[28]
+	return &file_netpilot_v1_read_models_proto_enumTypes[30]
 }
 
 func (x UiTelemetryTerminalKind) Number() protoreflect.EnumNumber {
@@ -1664,7 +1765,7 @@ func (x UiTelemetryTerminalKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryTerminalKind.Descriptor instead.
 func (UiTelemetryTerminalKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{28}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{30}
 }
 
 type AndroidBatteryOptimizationState int32
@@ -1703,11 +1804,11 @@ func (x AndroidBatteryOptimizationState) String() string {
 }
 
 func (AndroidBatteryOptimizationState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[29].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[31].Descriptor()
 }
 
 func (AndroidBatteryOptimizationState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[29]
+	return &file_netpilot_v1_read_models_proto_enumTypes[31]
 }
 
 func (x AndroidBatteryOptimizationState) Number() protoreflect.EnumNumber {
@@ -1716,7 +1817,7 @@ func (x AndroidBatteryOptimizationState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AndroidBatteryOptimizationState.Descriptor instead.
 func (AndroidBatteryOptimizationState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{29}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{31}
 }
 
 type HostDiagnosticSection int32
@@ -1755,11 +1856,11 @@ func (x HostDiagnosticSection) String() string {
 }
 
 func (HostDiagnosticSection) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[30].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[32].Descriptor()
 }
 
 func (HostDiagnosticSection) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[30]
+	return &file_netpilot_v1_read_models_proto_enumTypes[32]
 }
 
 func (x HostDiagnosticSection) Number() protoreflect.EnumNumber {
@@ -1768,7 +1869,7 @@ func (x HostDiagnosticSection) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostDiagnosticSection.Descriptor instead.
 func (HostDiagnosticSection) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{30}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{32}
 }
 
 type ExperienceMode int32
@@ -1804,11 +1905,11 @@ func (x ExperienceMode) String() string {
 }
 
 func (ExperienceMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[31].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[33].Descriptor()
 }
 
 func (ExperienceMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[31]
+	return &file_netpilot_v1_read_models_proto_enumTypes[33]
 }
 
 func (x ExperienceMode) Number() protoreflect.EnumNumber {
@@ -1817,7 +1918,7 @@ func (x ExperienceMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ExperienceMode.Descriptor instead.
 func (ExperienceMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{31}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{33}
 }
 
 // HostCommandReceipt uses MutationRef only as a durable idempotency identity.
@@ -1862,11 +1963,11 @@ func (x HostCommandPhase) String() string {
 }
 
 func (HostCommandPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[32].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[34].Descriptor()
 }
 
 func (HostCommandPhase) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[32]
+	return &file_netpilot_v1_read_models_proto_enumTypes[34]
 }
 
 func (x HostCommandPhase) Number() protoreflect.EnumNumber {
@@ -1875,7 +1976,7 @@ func (x HostCommandPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostCommandPhase.Descriptor instead.
 func (HostCommandPhase) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{32}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{34}
 }
 
 type TunnelStopReason int32
@@ -1914,11 +2015,11 @@ func (x TunnelStopReason) String() string {
 }
 
 func (TunnelStopReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[33].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[35].Descriptor()
 }
 
 func (TunnelStopReason) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[33]
+	return &file_netpilot_v1_read_models_proto_enumTypes[35]
 }
 
 func (x TunnelStopReason) Number() protoreflect.EnumNumber {
@@ -1927,7 +2028,7 @@ func (x TunnelStopReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelStopReason.Descriptor instead.
 func (TunnelStopReason) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{33}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{35}
 }
 
 // UiLifecycleState is the closed Flutter application lifecycle vocabulary.
@@ -1975,11 +2076,11 @@ func (x UiLifecycleState) String() string {
 }
 
 func (UiLifecycleState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[34].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[36].Descriptor()
 }
 
 func (UiLifecycleState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[34]
+	return &file_netpilot_v1_read_models_proto_enumTypes[36]
 }
 
 func (x UiLifecycleState) Number() protoreflect.EnumNumber {
@@ -1988,7 +2089,7 @@ func (x UiLifecycleState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiLifecycleState.Descriptor instead.
 func (UiLifecycleState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{34}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{36}
 }
 
 type UiPointerEventKind int32
@@ -2027,11 +2128,11 @@ func (x UiPointerEventKind) String() string {
 }
 
 func (UiPointerEventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[35].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[37].Descriptor()
 }
 
 func (UiPointerEventKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[35]
+	return &file_netpilot_v1_read_models_proto_enumTypes[37]
 }
 
 func (x UiPointerEventKind) Number() protoreflect.EnumNumber {
@@ -2040,7 +2141,7 @@ func (x UiPointerEventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiPointerEventKind.Descriptor instead.
 func (UiPointerEventKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{35}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{37}
 }
 
 type UiTelemetryDisposition int32
@@ -2091,11 +2192,11 @@ func (x UiTelemetryDisposition) String() string {
 }
 
 func (UiTelemetryDisposition) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[36].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[38].Descriptor()
 }
 
 func (UiTelemetryDisposition) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[36]
+	return &file_netpilot_v1_read_models_proto_enumTypes[38]
 }
 
 func (x UiTelemetryDisposition) Number() protoreflect.EnumNumber {
@@ -2104,7 +2205,7 @@ func (x UiTelemetryDisposition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryDisposition.Descriptor instead.
 func (UiTelemetryDisposition) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{36}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{38}
 }
 
 type PathProbeSource int32
@@ -2152,11 +2253,11 @@ func (x PathProbeSource) String() string {
 }
 
 func (PathProbeSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[37].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[39].Descriptor()
 }
 
 func (PathProbeSource) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[37]
+	return &file_netpilot_v1_read_models_proto_enumTypes[39]
 }
 
 func (x PathProbeSource) Number() protoreflect.EnumNumber {
@@ -2165,7 +2266,7 @@ func (x PathProbeSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PathProbeSource.Descriptor instead.
 func (PathProbeSource) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{37}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{39}
 }
 
 type PathProbeSampleMode int32
@@ -2201,11 +2302,11 @@ func (x PathProbeSampleMode) String() string {
 }
 
 func (PathProbeSampleMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[38].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[40].Descriptor()
 }
 
 func (PathProbeSampleMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[38]
+	return &file_netpilot_v1_read_models_proto_enumTypes[40]
 }
 
 func (x PathProbeSampleMode) Number() protoreflect.EnumNumber {
@@ -2214,7 +2315,7 @@ func (x PathProbeSampleMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PathProbeSampleMode.Descriptor instead.
 func (PathProbeSampleMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{38}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{40}
 }
 
 type ActivityRequestState int32
@@ -2259,11 +2360,11 @@ func (x ActivityRequestState) String() string {
 }
 
 func (ActivityRequestState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[39].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[41].Descriptor()
 }
 
 func (ActivityRequestState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[39]
+	return &file_netpilot_v1_read_models_proto_enumTypes[41]
 }
 
 func (x ActivityRequestState) Number() protoreflect.EnumNumber {
@@ -2272,7 +2373,7 @@ func (x ActivityRequestState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivityRequestState.Descriptor instead.
 func (ActivityRequestState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{39}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{41}
 }
 
 type SettingsDestination int32
@@ -2311,11 +2412,11 @@ func (x SettingsDestination) String() string {
 }
 
 func (SettingsDestination) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[40].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[42].Descriptor()
 }
 
 func (SettingsDestination) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[40]
+	return &file_netpilot_v1_read_models_proto_enumTypes[42]
 }
 
 func (x SettingsDestination) Number() protoreflect.EnumNumber {
@@ -2324,7 +2425,7 @@ func (x SettingsDestination) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SettingsDestination.Descriptor instead.
 func (SettingsDestination) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{40}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{42}
 }
 
 type CompileSummary struct {
@@ -8162,6 +8263,76 @@ func (x *RuntimeTransferObservation) GetWindows() []*RuntimeTransferWindow {
 	return nil
 }
 
+type RuntimeRouteDecision struct {
+	state           protoimpl.MessageState   `protogen:"open.v1"`
+	OriginalAdapter string                   `protobuf:"bytes,1,opt,name=original_adapter,json=originalAdapter,proto3" json:"original_adapter,omitempty"`
+	OriginalLeaf    string                   `protobuf:"bytes,2,opt,name=original_leaf,json=originalLeaf,proto3" json:"original_leaf,omitempty"`
+	Reason          RuntimeRouteChangeReason `protobuf:"varint,3,opt,name=reason,proto3,enum=netpilot.v1.RuntimeRouteChangeReason" json:"reason,omitempty"`
+	// Identifies the permission used by this recorded connection. A fresh
+	// permission read and the normal revoke CAS are required before any edit.
+	GrantSha256   string `protobuf:"bytes,4,opt,name=grant_sha256,json=grantSha256,proto3" json:"grant_sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuntimeRouteDecision) Reset() {
+	*x = RuntimeRouteDecision{}
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuntimeRouteDecision) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuntimeRouteDecision) ProtoMessage() {}
+
+func (x *RuntimeRouteDecision) ProtoReflect() protoreflect.Message {
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuntimeRouteDecision.ProtoReflect.Descriptor instead.
+func (*RuntimeRouteDecision) Descriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *RuntimeRouteDecision) GetOriginalAdapter() string {
+	if x != nil {
+		return x.OriginalAdapter
+	}
+	return ""
+}
+
+func (x *RuntimeRouteDecision) GetOriginalLeaf() string {
+	if x != nil {
+		return x.OriginalLeaf
+	}
+	return ""
+}
+
+func (x *RuntimeRouteDecision) GetReason() RuntimeRouteChangeReason {
+	if x != nil {
+		return x.Reason
+	}
+	return RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED
+}
+
+func (x *RuntimeRouteDecision) GetGrantSha256() string {
+	if x != nil {
+		return x.GrantSha256
+	}
+	return ""
+}
+
 type RuntimeObservation struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -8186,15 +8357,19 @@ type RuntimeObservation struct {
 	Provenance *RuntimeEvidenceProvenance `protobuf:"bytes,17,opt,name=provenance,proto3" json:"provenance,omitempty"`
 	// Transport reported by the connection monitor. Current producers emit
 	// "tcp" or "udp"; empty means the producer did not record the transport.
-	Network       string                      `protobuf:"bytes,18,opt,name=network,proto3" json:"network,omitempty"`
-	Transfer      *RuntimeTransferObservation `protobuf:"bytes,19,opt,name=transfer,proto3" json:"transfer,omitempty"`
+	Network  string                      `protobuf:"bytes,18,opt,name=network,proto3" json:"network,omitempty"`
+	Transfer *RuntimeTransferObservation `protobuf:"bytes,19,opt,name=transfer,proto3" json:"transfer,omitempty"`
+	// Derived from the original rule and the adapter used by this connection.
+	// Missing observations of either side leave the source unspecified.
+	RouteSource   RuntimeRouteSource    `protobuf:"varint,20,opt,name=route_source,json=routeSource,proto3,enum=netpilot.v1.RuntimeRouteSource" json:"route_source,omitempty"`
+	RouteDecision *RuntimeRouteDecision `protobuf:"bytes,21,opt,name=route_decision,json=routeDecision,proto3" json:"route_decision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RuntimeObservation) Reset() {
 	*x = RuntimeObservation{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[80]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8206,7 +8381,7 @@ func (x *RuntimeObservation) String() string {
 func (*RuntimeObservation) ProtoMessage() {}
 
 func (x *RuntimeObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[80]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8219,7 +8394,7 @@ func (x *RuntimeObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeObservation.ProtoReflect.Descriptor instead.
 func (*RuntimeObservation) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{80}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *RuntimeObservation) GetId() string {
@@ -8355,6 +8530,20 @@ func (x *RuntimeObservation) GetTransfer() *RuntimeTransferObservation {
 	return nil
 }
 
+func (x *RuntimeObservation) GetRouteSource() RuntimeRouteSource {
+	if x != nil {
+		return x.RouteSource
+	}
+	return RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_UNSPECIFIED
+}
+
+func (x *RuntimeObservation) GetRouteDecision() *RuntimeRouteDecision {
+	if x != nil {
+		return x.RouteDecision
+	}
+	return nil
+}
+
 type MetricSample struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	ProfileId           string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
@@ -8382,7 +8571,7 @@ type MetricSample struct {
 
 func (x *MetricSample) Reset() {
 	*x = MetricSample{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[81]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8394,7 +8583,7 @@ func (x *MetricSample) String() string {
 func (*MetricSample) ProtoMessage() {}
 
 func (x *MetricSample) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[81]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8407,7 +8596,7 @@ func (x *MetricSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricSample.ProtoReflect.Descriptor instead.
 func (*MetricSample) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{81}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *MetricSample) GetProfileId() string {
@@ -8538,7 +8727,7 @@ type RuntimeChange struct {
 
 func (x *RuntimeChange) Reset() {
 	*x = RuntimeChange{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[82]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8550,7 +8739,7 @@ func (x *RuntimeChange) String() string {
 func (*RuntimeChange) ProtoMessage() {}
 
 func (x *RuntimeChange) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[82]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8563,7 +8752,7 @@ func (x *RuntimeChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeChange.ProtoReflect.Descriptor instead.
 func (*RuntimeChange) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{82}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *RuntimeChange) GetId() string {
@@ -8683,7 +8872,7 @@ type RuntimeConfigRequest struct {
 
 func (x *RuntimeConfigRequest) Reset() {
 	*x = RuntimeConfigRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[83]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8695,7 +8884,7 @@ func (x *RuntimeConfigRequest) String() string {
 func (*RuntimeConfigRequest) ProtoMessage() {}
 
 func (x *RuntimeConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[83]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8708,7 +8897,7 @@ func (x *RuntimeConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeConfigRequest.ProtoReflect.Descriptor instead.
 func (*RuntimeConfigRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{83}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *RuntimeConfigRequest) GetProfileId() string {
@@ -8766,7 +8955,7 @@ type RuntimeConfigResponse struct {
 
 func (x *RuntimeConfigResponse) Reset() {
 	*x = RuntimeConfigResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[84]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8778,7 +8967,7 @@ func (x *RuntimeConfigResponse) String() string {
 func (*RuntimeConfigResponse) ProtoMessage() {}
 
 func (x *RuntimeConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[84]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8791,7 +8980,7 @@ func (x *RuntimeConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeConfigResponse.ProtoReflect.Descriptor instead.
 func (*RuntimeConfigResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{84}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *RuntimeConfigResponse) GetProfileId() string {
@@ -8940,7 +9129,7 @@ type MihomoExecutionSummary struct {
 
 func (x *MihomoExecutionSummary) Reset() {
 	*x = MihomoExecutionSummary{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[85]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8952,7 +9141,7 @@ func (x *MihomoExecutionSummary) String() string {
 func (*MihomoExecutionSummary) ProtoMessage() {}
 
 func (x *MihomoExecutionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[85]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8965,7 +9154,7 @@ func (x *MihomoExecutionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MihomoExecutionSummary.ProtoReflect.Descriptor instead.
 func (*MihomoExecutionSummary) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{85}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *MihomoExecutionSummary) GetTunExecutionMode() TunnelArtifactTunExecutionMode {
@@ -9080,7 +9269,7 @@ type TunnelArtifactExecutionSummary struct {
 
 func (x *TunnelArtifactExecutionSummary) Reset() {
 	*x = TunnelArtifactExecutionSummary{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[86]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9092,7 +9281,7 @@ func (x *TunnelArtifactExecutionSummary) String() string {
 func (*TunnelArtifactExecutionSummary) ProtoMessage() {}
 
 func (x *TunnelArtifactExecutionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[86]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9105,7 +9294,7 @@ func (x *TunnelArtifactExecutionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelArtifactExecutionSummary.ProtoReflect.Descriptor instead.
 func (*TunnelArtifactExecutionSummary) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{86}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *TunnelArtifactExecutionSummary) GetEngine() isTunnelArtifactExecutionSummary_Engine {
@@ -9145,7 +9334,7 @@ type TunnelArtifactClashAPI struct {
 
 func (x *TunnelArtifactClashAPI) Reset() {
 	*x = TunnelArtifactClashAPI{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[87]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9157,7 +9346,7 @@ func (x *TunnelArtifactClashAPI) String() string {
 func (*TunnelArtifactClashAPI) ProtoMessage() {}
 
 func (x *TunnelArtifactClashAPI) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[87]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9170,7 +9359,7 @@ func (x *TunnelArtifactClashAPI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelArtifactClashAPI.ProtoReflect.Descriptor instead.
 func (*TunnelArtifactClashAPI) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{87}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *TunnelArtifactClashAPI) GetEnabled() bool {
@@ -9214,7 +9403,7 @@ type PrepareTunnelArtifactRequest struct {
 
 func (x *PrepareTunnelArtifactRequest) Reset() {
 	*x = PrepareTunnelArtifactRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[88]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9226,7 +9415,7 @@ func (x *PrepareTunnelArtifactRequest) String() string {
 func (*PrepareTunnelArtifactRequest) ProtoMessage() {}
 
 func (x *PrepareTunnelArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[88]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9239,7 +9428,7 @@ func (x *PrepareTunnelArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareTunnelArtifactRequest.ProtoReflect.Descriptor instead.
 func (*PrepareTunnelArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{88}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *PrepareTunnelArtifactRequest) GetProfileId() string {
@@ -9320,7 +9509,7 @@ type PrepareTunnelArtifactResponse struct {
 
 func (x *PrepareTunnelArtifactResponse) Reset() {
 	*x = PrepareTunnelArtifactResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[89]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9332,7 +9521,7 @@ func (x *PrepareTunnelArtifactResponse) String() string {
 func (*PrepareTunnelArtifactResponse) ProtoMessage() {}
 
 func (x *PrepareTunnelArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[89]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9345,7 +9534,7 @@ func (x *PrepareTunnelArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareTunnelArtifactResponse.ProtoReflect.Descriptor instead.
 func (*PrepareTunnelArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{89}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *PrepareTunnelArtifactResponse) GetProfileId() string {
@@ -9474,7 +9663,7 @@ type PreviewProfileArtifactRequest struct {
 
 func (x *PreviewProfileArtifactRequest) Reset() {
 	*x = PreviewProfileArtifactRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[90]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9486,7 +9675,7 @@ func (x *PreviewProfileArtifactRequest) String() string {
 func (*PreviewProfileArtifactRequest) ProtoMessage() {}
 
 func (x *PreviewProfileArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[90]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9499,7 +9688,7 @@ func (x *PreviewProfileArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewProfileArtifactRequest.ProtoReflect.Descriptor instead.
 func (*PreviewProfileArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{90}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *PreviewProfileArtifactRequest) GetSourceName() string {
@@ -9596,7 +9785,7 @@ type PreviewProfileArtifactResponse struct {
 
 func (x *PreviewProfileArtifactResponse) Reset() {
 	*x = PreviewProfileArtifactResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[91]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9608,7 +9797,7 @@ func (x *PreviewProfileArtifactResponse) String() string {
 func (*PreviewProfileArtifactResponse) ProtoMessage() {}
 
 func (x *PreviewProfileArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[91]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9621,7 +9810,7 @@ func (x *PreviewProfileArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewProfileArtifactResponse.ProtoReflect.Descriptor instead.
 func (*PreviewProfileArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{91}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *PreviewProfileArtifactResponse) GetContentDescriptor() *ProfileContentDescriptor {
@@ -9731,7 +9920,7 @@ type CompiledRuntimeRule struct {
 
 func (x *CompiledRuntimeRule) Reset() {
 	*x = CompiledRuntimeRule{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[92]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9743,7 +9932,7 @@ func (x *CompiledRuntimeRule) String() string {
 func (*CompiledRuntimeRule) ProtoMessage() {}
 
 func (x *CompiledRuntimeRule) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[92]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9756,7 +9945,7 @@ func (x *CompiledRuntimeRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompiledRuntimeRule.ProtoReflect.Descriptor instead.
 func (*CompiledRuntimeRule) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{92}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *CompiledRuntimeRule) GetSource() string {
@@ -9820,7 +10009,7 @@ type RuntimePolicyCommand struct {
 
 func (x *RuntimePolicyCommand) Reset() {
 	*x = RuntimePolicyCommand{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[93]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9832,7 +10021,7 @@ func (x *RuntimePolicyCommand) String() string {
 func (*RuntimePolicyCommand) ProtoMessage() {}
 
 func (x *RuntimePolicyCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[93]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9845,7 +10034,7 @@ func (x *RuntimePolicyCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimePolicyCommand.ProtoReflect.Descriptor instead.
 func (*RuntimePolicyCommand) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{93}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *RuntimePolicyCommand) GetEnabled() bool {
@@ -9923,7 +10112,7 @@ type SelectBuiltInPolicyCommand struct {
 
 func (x *SelectBuiltInPolicyCommand) Reset() {
 	*x = SelectBuiltInPolicyCommand{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[94]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9935,7 +10124,7 @@ func (x *SelectBuiltInPolicyCommand) String() string {
 func (*SelectBuiltInPolicyCommand) ProtoMessage() {}
 
 func (x *SelectBuiltInPolicyCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[94]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9948,7 +10137,7 @@ func (x *SelectBuiltInPolicyCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SelectBuiltInPolicyCommand.ProtoReflect.Descriptor instead.
 func (*SelectBuiltInPolicyCommand) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{94}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *SelectBuiltInPolicyCommand) GetRef() *BuiltInPolicyRef {
@@ -9991,7 +10180,7 @@ type UpsertCustomRoutingPolicyCommand struct {
 
 func (x *UpsertCustomRoutingPolicyCommand) Reset() {
 	*x = UpsertCustomRoutingPolicyCommand{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[95]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10003,7 +10192,7 @@ func (x *UpsertCustomRoutingPolicyCommand) String() string {
 func (*UpsertCustomRoutingPolicyCommand) ProtoMessage() {}
 
 func (x *UpsertCustomRoutingPolicyCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[95]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10016,7 +10205,7 @@ func (x *UpsertCustomRoutingPolicyCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertCustomRoutingPolicyCommand.ProtoReflect.Descriptor instead.
 func (*UpsertCustomRoutingPolicyCommand) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{95}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *UpsertCustomRoutingPolicyCommand) GetRuntimePolicy() *RuntimePolicyCommand {
@@ -10060,7 +10249,7 @@ type InitialRoutingPolicySelection struct {
 
 func (x *InitialRoutingPolicySelection) Reset() {
 	*x = InitialRoutingPolicySelection{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[96]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10072,7 +10261,7 @@ func (x *InitialRoutingPolicySelection) String() string {
 func (*InitialRoutingPolicySelection) ProtoMessage() {}
 
 func (x *InitialRoutingPolicySelection) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[96]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10085,7 +10274,7 @@ func (x *InitialRoutingPolicySelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InitialRoutingPolicySelection.ProtoReflect.Descriptor instead.
 func (*InitialRoutingPolicySelection) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{96}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *InitialRoutingPolicySelection) GetSelection() isInitialRoutingPolicySelection_Selection {
@@ -10143,7 +10332,7 @@ type RoutingPolicyReconcileDecision struct {
 
 func (x *RoutingPolicyReconcileDecision) Reset() {
 	*x = RoutingPolicyReconcileDecision{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[97]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10155,7 +10344,7 @@ func (x *RoutingPolicyReconcileDecision) String() string {
 func (*RoutingPolicyReconcileDecision) ProtoMessage() {}
 
 func (x *RoutingPolicyReconcileDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[97]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10168,7 +10357,7 @@ func (x *RoutingPolicyReconcileDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoutingPolicyReconcileDecision.ProtoReflect.Descriptor instead.
 func (*RoutingPolicyReconcileDecision) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{97}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *RoutingPolicyReconcileDecision) GetExpectedCurrentPolicySha256() string {
@@ -10235,7 +10424,7 @@ type UpsertRuntimePolicyRequest struct {
 
 func (x *UpsertRuntimePolicyRequest) Reset() {
 	*x = UpsertRuntimePolicyRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[98]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10247,7 +10436,7 @@ func (x *UpsertRuntimePolicyRequest) String() string {
 func (*UpsertRuntimePolicyRequest) ProtoMessage() {}
 
 func (x *UpsertRuntimePolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[98]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10260,7 +10449,7 @@ func (x *UpsertRuntimePolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertRuntimePolicyRequest.ProtoReflect.Descriptor instead.
 func (*UpsertRuntimePolicyRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{98}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *UpsertRuntimePolicyRequest) GetProfileId() string {
@@ -10302,7 +10491,7 @@ type ListBuiltInPoliciesRequest struct {
 
 func (x *ListBuiltInPoliciesRequest) Reset() {
 	*x = ListBuiltInPoliciesRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[99]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10314,7 +10503,7 @@ func (x *ListBuiltInPoliciesRequest) String() string {
 func (*ListBuiltInPoliciesRequest) ProtoMessage() {}
 
 func (x *ListBuiltInPoliciesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[99]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10327,7 +10516,7 @@ func (x *ListBuiltInPoliciesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuiltInPoliciesRequest.ProtoReflect.Descriptor instead.
 func (*ListBuiltInPoliciesRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{99}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *ListBuiltInPoliciesRequest) GetProfileId() string {
@@ -10368,7 +10557,7 @@ type BuiltInPolicyResolution struct {
 
 func (x *BuiltInPolicyResolution) Reset() {
 	*x = BuiltInPolicyResolution{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[100]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10380,7 +10569,7 @@ func (x *BuiltInPolicyResolution) String() string {
 func (*BuiltInPolicyResolution) ProtoMessage() {}
 
 func (x *BuiltInPolicyResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[100]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10393,7 +10582,7 @@ func (x *BuiltInPolicyResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltInPolicyResolution.ProtoReflect.Descriptor instead.
 func (*BuiltInPolicyResolution) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{100}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *BuiltInPolicyResolution) GetRef() *BuiltInPolicyRef {
@@ -10472,7 +10661,7 @@ type ListBuiltInPoliciesResponse struct {
 
 func (x *ListBuiltInPoliciesResponse) Reset() {
 	*x = ListBuiltInPoliciesResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[101]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10484,7 +10673,7 @@ func (x *ListBuiltInPoliciesResponse) String() string {
 func (*ListBuiltInPoliciesResponse) ProtoMessage() {}
 
 func (x *ListBuiltInPoliciesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[101]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10497,7 +10686,7 @@ func (x *ListBuiltInPoliciesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuiltInPoliciesResponse.ProtoReflect.Descriptor instead.
 func (*ListBuiltInPoliciesResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{101}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ListBuiltInPoliciesResponse) GetProfileId() string {
@@ -10547,7 +10736,7 @@ type AdoptLegacyRoutingPolicyAuthorityRequest struct {
 
 func (x *AdoptLegacyRoutingPolicyAuthorityRequest) Reset() {
 	*x = AdoptLegacyRoutingPolicyAuthorityRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[102]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10559,7 +10748,7 @@ func (x *AdoptLegacyRoutingPolicyAuthorityRequest) String() string {
 func (*AdoptLegacyRoutingPolicyAuthorityRequest) ProtoMessage() {}
 
 func (x *AdoptLegacyRoutingPolicyAuthorityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[102]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10572,7 +10761,7 @@ func (x *AdoptLegacyRoutingPolicyAuthorityRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use AdoptLegacyRoutingPolicyAuthorityRequest.ProtoReflect.Descriptor instead.
 func (*AdoptLegacyRoutingPolicyAuthorityRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{102}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *AdoptLegacyRoutingPolicyAuthorityRequest) GetExpectedCatalogStateVersion() *StateVersion {
@@ -10613,7 +10802,7 @@ type AdoptLegacyRoutingPolicyAuthorityResponse struct {
 
 func (x *AdoptLegacyRoutingPolicyAuthorityResponse) Reset() {
 	*x = AdoptLegacyRoutingPolicyAuthorityResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[103]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10625,7 +10814,7 @@ func (x *AdoptLegacyRoutingPolicyAuthorityResponse) String() string {
 func (*AdoptLegacyRoutingPolicyAuthorityResponse) ProtoMessage() {}
 
 func (x *AdoptLegacyRoutingPolicyAuthorityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[103]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10638,7 +10827,7 @@ func (x *AdoptLegacyRoutingPolicyAuthorityResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use AdoptLegacyRoutingPolicyAuthorityResponse.ProtoReflect.Descriptor instead.
 func (*AdoptLegacyRoutingPolicyAuthorityResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{103}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *AdoptLegacyRoutingPolicyAuthorityResponse) GetMutation() *MutationReceipt {
@@ -10673,7 +10862,7 @@ type RuleOverlayCommand struct {
 
 func (x *RuleOverlayCommand) Reset() {
 	*x = RuleOverlayCommand{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[104]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10685,7 +10874,7 @@ func (x *RuleOverlayCommand) String() string {
 func (*RuleOverlayCommand) ProtoMessage() {}
 
 func (x *RuleOverlayCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[104]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10698,7 +10887,7 @@ func (x *RuleOverlayCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleOverlayCommand.ProtoReflect.Descriptor instead.
 func (*RuleOverlayCommand) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{104}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *RuleOverlayCommand) GetName() string {
@@ -10767,7 +10956,7 @@ type UpdateRuleOverlayCommand struct {
 
 func (x *UpdateRuleOverlayCommand) Reset() {
 	*x = UpdateRuleOverlayCommand{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[105]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10779,7 +10968,7 @@ func (x *UpdateRuleOverlayCommand) String() string {
 func (*UpdateRuleOverlayCommand) ProtoMessage() {}
 
 func (x *UpdateRuleOverlayCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[105]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10792,7 +10981,7 @@ func (x *UpdateRuleOverlayCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRuleOverlayCommand.ProtoReflect.Descriptor instead.
 func (*UpdateRuleOverlayCommand) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{105}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *UpdateRuleOverlayCommand) GetRuleId() string {
@@ -10824,7 +11013,7 @@ type UpsertRuleOverlayRequest struct {
 
 func (x *UpsertRuleOverlayRequest) Reset() {
 	*x = UpsertRuleOverlayRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[106]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10836,7 +11025,7 @@ func (x *UpsertRuleOverlayRequest) String() string {
 func (*UpsertRuleOverlayRequest) ProtoMessage() {}
 
 func (x *UpsertRuleOverlayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[106]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10849,7 +11038,7 @@ func (x *UpsertRuleOverlayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertRuleOverlayRequest.ProtoReflect.Descriptor instead.
 func (*UpsertRuleOverlayRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{106}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *UpsertRuleOverlayRequest) GetProfileId() string {
@@ -10918,7 +11107,7 @@ type DeleteRuleOverlayRequest struct {
 
 func (x *DeleteRuleOverlayRequest) Reset() {
 	*x = DeleteRuleOverlayRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[107]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10930,7 +11119,7 @@ func (x *DeleteRuleOverlayRequest) String() string {
 func (*DeleteRuleOverlayRequest) ProtoMessage() {}
 
 func (x *DeleteRuleOverlayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[107]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10943,7 +11132,7 @@ func (x *DeleteRuleOverlayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRuleOverlayRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRuleOverlayRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{107}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *DeleteRuleOverlayRequest) GetProfileId() string {
@@ -10977,7 +11166,7 @@ type ClearAllDecisionCache struct {
 
 func (x *ClearAllDecisionCache) Reset() {
 	*x = ClearAllDecisionCache{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[108]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10989,7 +11178,7 @@ func (x *ClearAllDecisionCache) String() string {
 func (*ClearAllDecisionCache) ProtoMessage() {}
 
 func (x *ClearAllDecisionCache) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[108]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11002,7 +11191,7 @@ func (x *ClearAllDecisionCache) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearAllDecisionCache.ProtoReflect.Descriptor instead.
 func (*ClearAllDecisionCache) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{108}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{109}
 }
 
 type DecisionCacheMatch struct {
@@ -11015,7 +11204,7 @@ type DecisionCacheMatch struct {
 
 func (x *DecisionCacheMatch) Reset() {
 	*x = DecisionCacheMatch{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[109]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11027,7 +11216,7 @@ func (x *DecisionCacheMatch) String() string {
 func (*DecisionCacheMatch) ProtoMessage() {}
 
 func (x *DecisionCacheMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[109]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11040,7 +11229,7 @@ func (x *DecisionCacheMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionCacheMatch.ProtoReflect.Descriptor instead.
 func (*DecisionCacheMatch) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{109}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *DecisionCacheMatch) GetMatchKind() RuntimeMatchKind {
@@ -11071,7 +11260,7 @@ type ClearDecisionCacheRequest struct {
 
 func (x *ClearDecisionCacheRequest) Reset() {
 	*x = ClearDecisionCacheRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[110]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11083,7 +11272,7 @@ func (x *ClearDecisionCacheRequest) String() string {
 func (*ClearDecisionCacheRequest) ProtoMessage() {}
 
 func (x *ClearDecisionCacheRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[110]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11096,7 +11285,7 @@ func (x *ClearDecisionCacheRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearDecisionCacheRequest.ProtoReflect.Descriptor instead.
 func (*ClearDecisionCacheRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{110}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ClearDecisionCacheRequest) GetProfileId() string {
@@ -11159,7 +11348,7 @@ type RestoreDecisionCacheRequest struct {
 
 func (x *RestoreDecisionCacheRequest) Reset() {
 	*x = RestoreDecisionCacheRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[111]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11171,7 +11360,7 @@ func (x *RestoreDecisionCacheRequest) String() string {
 func (*RestoreDecisionCacheRequest) ProtoMessage() {}
 
 func (x *RestoreDecisionCacheRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[111]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11184,7 +11373,7 @@ func (x *RestoreDecisionCacheRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreDecisionCacheRequest.ProtoReflect.Descriptor instead.
 func (*RestoreDecisionCacheRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{111}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *RestoreDecisionCacheRequest) GetProfileId() string {
@@ -11210,7 +11399,7 @@ type ClearRuntimeDiagnosticsRequest struct {
 
 func (x *ClearRuntimeDiagnosticsRequest) Reset() {
 	*x = ClearRuntimeDiagnosticsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[112]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11222,7 +11411,7 @@ func (x *ClearRuntimeDiagnosticsRequest) String() string {
 func (*ClearRuntimeDiagnosticsRequest) ProtoMessage() {}
 
 func (x *ClearRuntimeDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[112]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11235,7 +11424,7 @@ func (x *ClearRuntimeDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearRuntimeDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*ClearRuntimeDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{112}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ClearRuntimeDiagnosticsRequest) GetProfileId() string {
@@ -11258,7 +11447,7 @@ type RuntimeMutationResponse struct {
 
 func (x *RuntimeMutationResponse) Reset() {
 	*x = RuntimeMutationResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[113]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11270,7 +11459,7 @@ func (x *RuntimeMutationResponse) String() string {
 func (*RuntimeMutationResponse) ProtoMessage() {}
 
 func (x *RuntimeMutationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[113]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11283,7 +11472,7 @@ func (x *RuntimeMutationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeMutationResponse.ProtoReflect.Descriptor instead.
 func (*RuntimeMutationResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{113}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *RuntimeMutationResponse) GetProfileId() string {
@@ -11312,7 +11501,7 @@ type ReconcileExpiredDecisionCachesRequest struct {
 
 func (x *ReconcileExpiredDecisionCachesRequest) Reset() {
 	*x = ReconcileExpiredDecisionCachesRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[114]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11324,7 +11513,7 @@ func (x *ReconcileExpiredDecisionCachesRequest) String() string {
 func (*ReconcileExpiredDecisionCachesRequest) ProtoMessage() {}
 
 func (x *ReconcileExpiredDecisionCachesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[114]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11337,7 +11526,7 @@ func (x *ReconcileExpiredDecisionCachesRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ReconcileExpiredDecisionCachesRequest.ProtoReflect.Descriptor instead.
 func (*ReconcileExpiredDecisionCachesRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{114}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *ReconcileExpiredDecisionCachesRequest) GetProfileId() string {
@@ -11366,7 +11555,7 @@ type ReconcileExpiredDecisionCachesResponse struct {
 
 func (x *ReconcileExpiredDecisionCachesResponse) Reset() {
 	*x = ReconcileExpiredDecisionCachesResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[115]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11378,7 +11567,7 @@ func (x *ReconcileExpiredDecisionCachesResponse) String() string {
 func (*ReconcileExpiredDecisionCachesResponse) ProtoMessage() {}
 
 func (x *ReconcileExpiredDecisionCachesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[115]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11391,7 +11580,7 @@ func (x *ReconcileExpiredDecisionCachesResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use ReconcileExpiredDecisionCachesResponse.ProtoReflect.Descriptor instead.
 func (*ReconcileExpiredDecisionCachesResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{115}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *ReconcileExpiredDecisionCachesResponse) GetProfileId() string {
@@ -11436,6 +11625,102 @@ func (x *ReconcileExpiredDecisionCachesResponse) GetNextDecisionExpiryUnixSecond
 	return 0
 }
 
+type RuntimeNodeTraffic struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UploadBytes   uint64                 `protobuf:"varint,1,opt,name=upload_bytes,json=uploadBytes,proto3" json:"upload_bytes,omitempty"`
+	DownloadBytes uint64                 `protobuf:"varint,2,opt,name=download_bytes,json=downloadBytes,proto3" json:"download_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuntimeNodeTraffic) Reset() {
+	*x = RuntimeNodeTraffic{}
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[117]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuntimeNodeTraffic) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuntimeNodeTraffic) ProtoMessage() {}
+
+func (x *RuntimeNodeTraffic) ProtoReflect() protoreflect.Message {
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[117]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuntimeNodeTraffic.ProtoReflect.Descriptor instead.
+func (*RuntimeNodeTraffic) Descriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{117}
+}
+
+func (x *RuntimeNodeTraffic) GetUploadBytes() uint64 {
+	if x != nil {
+		return x.UploadBytes
+	}
+	return 0
+}
+
+func (x *RuntimeNodeTraffic) GetDownloadBytes() uint64 {
+	if x != nil {
+		return x.DownloadBytes
+	}
+	return 0
+}
+
+type RuntimeSessionNodeTraffic struct {
+	state         protoimpl.MessageState         `protogen:"open.v1"`
+	Nodes         map[string]*RuntimeNodeTraffic `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuntimeSessionNodeTraffic) Reset() {
+	*x = RuntimeSessionNodeTraffic{}
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[118]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuntimeSessionNodeTraffic) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuntimeSessionNodeTraffic) ProtoMessage() {}
+
+func (x *RuntimeSessionNodeTraffic) ProtoReflect() protoreflect.Message {
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[118]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuntimeSessionNodeTraffic.ProtoReflect.Descriptor instead.
+func (*RuntimeSessionNodeTraffic) Descriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{118}
+}
+
+func (x *RuntimeSessionNodeTraffic) GetNodes() map[string]*RuntimeNodeTraffic {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
 type RuntimeMonitorStatus struct {
 	state                          protoimpl.MessageState        `protogen:"open.v1"`
 	EventCount                     uint64                        `protobuf:"varint,1,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
@@ -11461,13 +11746,15 @@ type RuntimeMonitorStatus struct {
 	// Actual still-current native-bound source, including before any grant.
 	// No native runtime token or executable capability crosses this boundary.
 	RouteAuthoritySource *RouteAuthoritySource `protobuf:"bytes,21,opt,name=route_authority_source,json=routeAuthoritySource,proto3" json:"route_authority_source,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Cumulative native counters for actual hops in the current TUN session.
+	SessionNodeTraffic *RuntimeSessionNodeTraffic `protobuf:"bytes,22,opt,name=session_node_traffic,json=sessionNodeTraffic,proto3" json:"session_node_traffic,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RuntimeMonitorStatus) Reset() {
 	*x = RuntimeMonitorStatus{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[116]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11479,7 +11766,7 @@ func (x *RuntimeMonitorStatus) String() string {
 func (*RuntimeMonitorStatus) ProtoMessage() {}
 
 func (x *RuntimeMonitorStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[116]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11492,7 +11779,7 @@ func (x *RuntimeMonitorStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeMonitorStatus.ProtoReflect.Descriptor instead.
 func (*RuntimeMonitorStatus) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{116}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *RuntimeMonitorStatus) GetEventCount() uint64 {
@@ -11628,6 +11915,13 @@ func (x *RuntimeMonitorStatus) GetRouteAuthoritySource() *RouteAuthoritySource {
 	return nil
 }
 
+func (x *RuntimeMonitorStatus) GetSessionNodeTraffic() *RuntimeSessionNodeTraffic {
+	if x != nil {
+		return x.SessionNodeTraffic
+	}
+	return nil
+}
+
 type RouteAuthoritySource struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OwnerEpoch     string                 `protobuf:"bytes,1,opt,name=owner_epoch,json=ownerEpoch,proto3" json:"owner_epoch,omitempty"`
@@ -11639,7 +11933,7 @@ type RouteAuthoritySource struct {
 
 func (x *RouteAuthoritySource) Reset() {
 	*x = RouteAuthoritySource{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[117]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11651,7 +11945,7 @@ func (x *RouteAuthoritySource) String() string {
 func (*RouteAuthoritySource) ProtoMessage() {}
 
 func (x *RouteAuthoritySource) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[117]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11664,7 +11958,7 @@ func (x *RouteAuthoritySource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteAuthoritySource.ProtoReflect.Descriptor instead.
 func (*RouteAuthoritySource) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{117}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *RouteAuthoritySource) GetOwnerEpoch() string {
@@ -11714,7 +12008,7 @@ type ScopedEnhancementExecutionStatus struct {
 
 func (x *ScopedEnhancementExecutionStatus) Reset() {
 	*x = ScopedEnhancementExecutionStatus{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[118]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11726,7 +12020,7 @@ func (x *ScopedEnhancementExecutionStatus) String() string {
 func (*ScopedEnhancementExecutionStatus) ProtoMessage() {}
 
 func (x *ScopedEnhancementExecutionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[118]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11739,7 +12033,7 @@ func (x *ScopedEnhancementExecutionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScopedEnhancementExecutionStatus.ProtoReflect.Descriptor instead.
 func (*ScopedEnhancementExecutionStatus) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{118}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ScopedEnhancementExecutionStatus) GetInstalled() bool {
@@ -11859,7 +12153,7 @@ type TunnelSessionRef struct {
 
 func (x *TunnelSessionRef) Reset() {
 	*x = TunnelSessionRef{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[119]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11871,7 +12165,7 @@ func (x *TunnelSessionRef) String() string {
 func (*TunnelSessionRef) ProtoMessage() {}
 
 func (x *TunnelSessionRef) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[119]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11884,7 +12178,7 @@ func (x *TunnelSessionRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelSessionRef.ProtoReflect.Descriptor instead.
 func (*TunnelSessionRef) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{119}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *TunnelSessionRef) GetOpaqueId() string {
@@ -11915,7 +12209,7 @@ type TunnelSessionCursor struct {
 
 func (x *TunnelSessionCursor) Reset() {
 	*x = TunnelSessionCursor{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[120]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11927,7 +12221,7 @@ func (x *TunnelSessionCursor) String() string {
 func (*TunnelSessionCursor) ProtoMessage() {}
 
 func (x *TunnelSessionCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[120]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11940,7 +12234,7 @@ func (x *TunnelSessionCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelSessionCursor.ProtoReflect.Descriptor instead.
 func (*TunnelSessionCursor) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{120}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *TunnelSessionCursor) GetRef() *TunnelSessionRef {
@@ -11978,7 +12272,7 @@ type TunnelSessionExpectation struct {
 
 func (x *TunnelSessionExpectation) Reset() {
 	*x = TunnelSessionExpectation{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[121]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11990,7 +12284,7 @@ func (x *TunnelSessionExpectation) String() string {
 func (*TunnelSessionExpectation) ProtoMessage() {}
 
 func (x *TunnelSessionExpectation) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[121]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12003,7 +12297,7 @@ func (x *TunnelSessionExpectation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelSessionExpectation.ProtoReflect.Descriptor instead.
 func (*TunnelSessionExpectation) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{121}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *TunnelSessionExpectation) GetCurrent() isTunnelSessionExpectation_Current {
@@ -12074,7 +12368,7 @@ type TunnelArtifactIdentity struct {
 
 func (x *TunnelArtifactIdentity) Reset() {
 	*x = TunnelArtifactIdentity{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[122]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12086,7 +12380,7 @@ func (x *TunnelArtifactIdentity) String() string {
 func (*TunnelArtifactIdentity) ProtoMessage() {}
 
 func (x *TunnelArtifactIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[122]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12099,7 +12393,7 @@ func (x *TunnelArtifactIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelArtifactIdentity.ProtoReflect.Descriptor instead.
 func (*TunnelArtifactIdentity) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{122}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *TunnelArtifactIdentity) GetConfigSha256() string {
@@ -12141,7 +12435,7 @@ type RuntimeEvidenceProducerRef struct {
 
 func (x *RuntimeEvidenceProducerRef) Reset() {
 	*x = RuntimeEvidenceProducerRef{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[123]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12153,7 +12447,7 @@ func (x *RuntimeEvidenceProducerRef) String() string {
 func (*RuntimeEvidenceProducerRef) ProtoMessage() {}
 
 func (x *RuntimeEvidenceProducerRef) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[123]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12166,7 +12460,7 @@ func (x *RuntimeEvidenceProducerRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeEvidenceProducerRef.ProtoReflect.Descriptor instead.
 func (*RuntimeEvidenceProducerRef) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{123}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *RuntimeEvidenceProducerRef) GetOpaqueId() string {
@@ -12206,7 +12500,7 @@ type RuntimeEvidenceProvenance struct {
 
 func (x *RuntimeEvidenceProvenance) Reset() {
 	*x = RuntimeEvidenceProvenance{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[124]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12218,7 +12512,7 @@ func (x *RuntimeEvidenceProvenance) String() string {
 func (*RuntimeEvidenceProvenance) ProtoMessage() {}
 
 func (x *RuntimeEvidenceProvenance) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[124]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12231,7 +12525,7 @@ func (x *RuntimeEvidenceProvenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeEvidenceProvenance.ProtoReflect.Descriptor instead.
 func (*RuntimeEvidenceProvenance) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{124}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *RuntimeEvidenceProvenance) GetProfileId() string {
@@ -12276,7 +12570,7 @@ type RuntimeEvidenceOwner struct {
 
 func (x *RuntimeEvidenceOwner) Reset() {
 	*x = RuntimeEvidenceOwner{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[125]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12288,7 +12582,7 @@ func (x *RuntimeEvidenceOwner) String() string {
 func (*RuntimeEvidenceOwner) ProtoMessage() {}
 
 func (x *RuntimeEvidenceOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[125]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12301,7 +12595,7 @@ func (x *RuntimeEvidenceOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeEvidenceOwner.ProtoReflect.Descriptor instead.
 func (*RuntimeEvidenceOwner) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{125}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *RuntimeEvidenceOwner) GetProfileId() string {
@@ -12335,7 +12629,7 @@ type CorruptTunnelSnapshot struct {
 
 func (x *CorruptTunnelSnapshot) Reset() {
 	*x = CorruptTunnelSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[126]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12347,7 +12641,7 @@ func (x *CorruptTunnelSnapshot) String() string {
 func (*CorruptTunnelSnapshot) ProtoMessage() {}
 
 func (x *CorruptTunnelSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[126]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12360,7 +12654,7 @@ func (x *CorruptTunnelSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CorruptTunnelSnapshot.ProtoReflect.Descriptor instead.
 func (*CorruptTunnelSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{126}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *CorruptTunnelSnapshot) GetSha256() string {
@@ -12390,7 +12684,7 @@ type HostStateVersion struct {
 
 func (x *HostStateVersion) Reset() {
 	*x = HostStateVersion{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[127]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12402,7 +12696,7 @@ func (x *HostStateVersion) String() string {
 func (*HostStateVersion) ProtoMessage() {}
 
 func (x *HostStateVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[127]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12415,7 +12709,7 @@ func (x *HostStateVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostStateVersion.ProtoReflect.Descriptor instead.
 func (*HostStateVersion) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{127}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *HostStateVersion) GetLineage() string {
@@ -12451,7 +12745,7 @@ type TunnelArtifactApplySnapshot struct {
 
 func (x *TunnelArtifactApplySnapshot) Reset() {
 	*x = TunnelArtifactApplySnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[128]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12463,7 +12757,7 @@ func (x *TunnelArtifactApplySnapshot) String() string {
 func (*TunnelArtifactApplySnapshot) ProtoMessage() {}
 
 func (x *TunnelArtifactApplySnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[128]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12476,7 +12770,7 @@ func (x *TunnelArtifactApplySnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelArtifactApplySnapshot.ProtoReflect.Descriptor instead.
 func (*TunnelArtifactApplySnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{128}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *TunnelArtifactApplySnapshot) GetState() TunnelArtifactApplyState {
@@ -12545,7 +12839,7 @@ type TunnelLifecycleSnapshot struct {
 
 func (x *TunnelLifecycleSnapshot) Reset() {
 	*x = TunnelLifecycleSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[129]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12557,7 +12851,7 @@ func (x *TunnelLifecycleSnapshot) String() string {
 func (*TunnelLifecycleSnapshot) ProtoMessage() {}
 
 func (x *TunnelLifecycleSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[129]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12570,7 +12864,7 @@ func (x *TunnelLifecycleSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelLifecycleSnapshot.ProtoReflect.Descriptor instead.
 func (*TunnelLifecycleSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{129}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *TunnelLifecycleSnapshot) GetState() TunnelLifecycleState {
@@ -12625,7 +12919,7 @@ type TunnelControlEndpoint struct {
 
 func (x *TunnelControlEndpoint) Reset() {
 	*x = TunnelControlEndpoint{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[130]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12637,7 +12931,7 @@ func (x *TunnelControlEndpoint) String() string {
 func (*TunnelControlEndpoint) ProtoMessage() {}
 
 func (x *TunnelControlEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[130]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12650,7 +12944,7 @@ func (x *TunnelControlEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelControlEndpoint.ProtoReflect.Descriptor instead.
 func (*TunnelControlEndpoint) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{130}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *TunnelControlEndpoint) GetHost() string {
@@ -12679,7 +12973,7 @@ type TunnelTransitionSnapshot struct {
 
 func (x *TunnelTransitionSnapshot) Reset() {
 	*x = TunnelTransitionSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[131]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12691,7 +12985,7 @@ func (x *TunnelTransitionSnapshot) String() string {
 func (*TunnelTransitionSnapshot) ProtoMessage() {}
 
 func (x *TunnelTransitionSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[131]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12704,7 +12998,7 @@ func (x *TunnelTransitionSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelTransitionSnapshot.ProtoReflect.Descriptor instead.
 func (*TunnelTransitionSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{131}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *TunnelTransitionSnapshot) GetPhase() TunnelTransitionPhase {
@@ -12747,7 +13041,7 @@ type TunnelRuntimeEvent struct {
 
 func (x *TunnelRuntimeEvent) Reset() {
 	*x = TunnelRuntimeEvent{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[132]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12759,7 +13053,7 @@ func (x *TunnelRuntimeEvent) String() string {
 func (*TunnelRuntimeEvent) ProtoMessage() {}
 
 func (x *TunnelRuntimeEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[132]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12772,7 +13066,7 @@ func (x *TunnelRuntimeEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelRuntimeEvent.ProtoReflect.Descriptor instead.
 func (*TunnelRuntimeEvent) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{132}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *TunnelRuntimeEvent) GetKind() TunnelRuntimeEventKind {
@@ -12825,7 +13119,7 @@ type TunnelRuntimeSnapshot struct {
 
 func (x *TunnelRuntimeSnapshot) Reset() {
 	*x = TunnelRuntimeSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[133]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12837,7 +13131,7 @@ func (x *TunnelRuntimeSnapshot) String() string {
 func (*TunnelRuntimeSnapshot) ProtoMessage() {}
 
 func (x *TunnelRuntimeSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[133]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12850,7 +13144,7 @@ func (x *TunnelRuntimeSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelRuntimeSnapshot.ProtoReflect.Descriptor instead.
 func (*TunnelRuntimeSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{133}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *TunnelRuntimeSnapshot) GetHostRuntimeActive() bool {
@@ -12938,7 +13232,7 @@ type TunnelStatusRequest struct {
 
 func (x *TunnelStatusRequest) Reset() {
 	*x = TunnelStatusRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[134]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12950,7 +13244,7 @@ func (x *TunnelStatusRequest) String() string {
 func (*TunnelStatusRequest) ProtoMessage() {}
 
 func (x *TunnelStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[134]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12963,7 +13257,7 @@ func (x *TunnelStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelStatusRequest.ProtoReflect.Descriptor instead.
 func (*TunnelStatusRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{134}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{137}
 }
 
 // OP214 intentionally contains no platform diagnostics. Durable lifecycle and
@@ -12978,7 +13272,7 @@ type TunnelStatusResponse struct {
 
 func (x *TunnelStatusResponse) Reset() {
 	*x = TunnelStatusResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[135]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12990,7 +13284,7 @@ func (x *TunnelStatusResponse) String() string {
 func (*TunnelStatusResponse) ProtoMessage() {}
 
 func (x *TunnelStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[135]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13003,7 +13297,7 @@ func (x *TunnelStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelStatusResponse.ProtoReflect.Descriptor instead.
 func (*TunnelStatusResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{135}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *TunnelStatusResponse) GetLifecycle() *TunnelLifecycleSnapshot {
@@ -13031,7 +13325,7 @@ type HostApplicationDiagnostics struct {
 
 func (x *HostApplicationDiagnostics) Reset() {
 	*x = HostApplicationDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[136]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13043,7 +13337,7 @@ func (x *HostApplicationDiagnostics) String() string {
 func (*HostApplicationDiagnostics) ProtoMessage() {}
 
 func (x *HostApplicationDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[136]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13056,7 +13350,7 @@ func (x *HostApplicationDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostApplicationDiagnostics.ProtoReflect.Descriptor instead.
 func (*HostApplicationDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{136}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *HostApplicationDiagnostics) GetApplicationId() string {
@@ -13112,7 +13406,7 @@ type UiSessionDiagnostics struct {
 
 func (x *UiSessionDiagnostics) Reset() {
 	*x = UiSessionDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[137]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13124,7 +13418,7 @@ func (x *UiSessionDiagnostics) String() string {
 func (*UiSessionDiagnostics) ProtoMessage() {}
 
 func (x *UiSessionDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[137]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13137,7 +13431,7 @@ func (x *UiSessionDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiSessionDiagnostics.ProtoReflect.Descriptor instead.
 func (*UiSessionDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{137}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *UiSessionDiagnostics) GetSessionId() string {
@@ -13323,7 +13617,7 @@ type UiFrameDiagnostics struct {
 
 func (x *UiFrameDiagnostics) Reset() {
 	*x = UiFrameDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[138]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13335,7 +13629,7 @@ func (x *UiFrameDiagnostics) String() string {
 func (*UiFrameDiagnostics) ProtoMessage() {}
 
 func (x *UiFrameDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[138]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13348,7 +13642,7 @@ func (x *UiFrameDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiFrameDiagnostics.ProtoReflect.Descriptor instead.
 func (*UiFrameDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{138}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *UiFrameDiagnostics) GetFrameCount() uint64 {
@@ -13417,7 +13711,7 @@ type PointerInputDiagnostics struct {
 
 func (x *PointerInputDiagnostics) Reset() {
 	*x = PointerInputDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[139]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13429,7 +13723,7 @@ func (x *PointerInputDiagnostics) String() string {
 func (*PointerInputDiagnostics) ProtoMessage() {}
 
 func (x *PointerInputDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[139]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13442,7 +13736,7 @@ func (x *PointerInputDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PointerInputDiagnostics.ProtoReflect.Descriptor instead.
 func (*PointerInputDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{139}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *PointerInputDiagnostics) GetPointerDownCount() uint64 {
@@ -13524,7 +13818,7 @@ type UiWatchdogDiagnostics struct {
 
 func (x *UiWatchdogDiagnostics) Reset() {
 	*x = UiWatchdogDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[140]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13536,7 +13830,7 @@ func (x *UiWatchdogDiagnostics) String() string {
 func (*UiWatchdogDiagnostics) ProtoMessage() {}
 
 func (x *UiWatchdogDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[140]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13549,7 +13843,7 @@ func (x *UiWatchdogDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiWatchdogDiagnostics.ProtoReflect.Descriptor instead.
 func (*UiWatchdogDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{140}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *UiWatchdogDiagnostics) GetStallCount() uint64 {
@@ -13630,7 +13924,7 @@ type UiTelemetryOwnerDiagnostics struct {
 
 func (x *UiTelemetryOwnerDiagnostics) Reset() {
 	*x = UiTelemetryOwnerDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[141]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13642,7 +13936,7 @@ func (x *UiTelemetryOwnerDiagnostics) String() string {
 func (*UiTelemetryOwnerDiagnostics) ProtoMessage() {}
 
 func (x *UiTelemetryOwnerDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[141]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13655,7 +13949,7 @@ func (x *UiTelemetryOwnerDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiTelemetryOwnerDiagnostics.ProtoReflect.Descriptor instead.
 func (*UiTelemetryOwnerDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{141}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *UiTelemetryOwnerDiagnostics) GetState() UiTelemetryOwnerState {
@@ -13758,7 +14052,7 @@ type UiHostDiagnostics struct {
 
 func (x *UiHostDiagnostics) Reset() {
 	*x = UiHostDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[142]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13770,7 +14064,7 @@ func (x *UiHostDiagnostics) String() string {
 func (*UiHostDiagnostics) ProtoMessage() {}
 
 func (x *UiHostDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[142]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13783,7 +14077,7 @@ func (x *UiHostDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiHostDiagnostics.ProtoReflect.Descriptor instead.
 func (*UiHostDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{142}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *UiHostDiagnostics) GetCurrentSession() *UiSessionDiagnostics {
@@ -13852,7 +14146,7 @@ type AndroidOsDiagnostics struct {
 
 func (x *AndroidOsDiagnostics) Reset() {
 	*x = AndroidOsDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[143]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13864,7 +14158,7 @@ func (x *AndroidOsDiagnostics) String() string {
 func (*AndroidOsDiagnostics) ProtoMessage() {}
 
 func (x *AndroidOsDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[143]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13877,7 +14171,7 @@ func (x *AndroidOsDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidOsDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidOsDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{143}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *AndroidOsDiagnostics) GetSdkInt() uint32 {
@@ -13906,7 +14200,7 @@ type AndroidDeviceDiagnostics struct {
 
 func (x *AndroidDeviceDiagnostics) Reset() {
 	*x = AndroidDeviceDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[144]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13918,7 +14212,7 @@ func (x *AndroidDeviceDiagnostics) String() string {
 func (*AndroidDeviceDiagnostics) ProtoMessage() {}
 
 func (x *AndroidDeviceDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[144]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13931,7 +14225,7 @@ func (x *AndroidDeviceDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidDeviceDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidDeviceDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{144}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *AndroidDeviceDiagnostics) GetManufacturer() string {
@@ -13981,7 +14275,7 @@ type AndroidMainLooperDiagnostics struct {
 
 func (x *AndroidMainLooperDiagnostics) Reset() {
 	*x = AndroidMainLooperDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[145]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13993,7 +14287,7 @@ func (x *AndroidMainLooperDiagnostics) String() string {
 func (*AndroidMainLooperDiagnostics) ProtoMessage() {}
 
 func (x *AndroidMainLooperDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[145]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14006,7 +14300,7 @@ func (x *AndroidMainLooperDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidMainLooperDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidMainLooperDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{145}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *AndroidMainLooperDiagnostics) GetSessionStartedUnixMs() int64 {
@@ -14105,7 +14399,7 @@ type AndroidApplicationExitInfo struct {
 
 func (x *AndroidApplicationExitInfo) Reset() {
 	*x = AndroidApplicationExitInfo{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[146]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14117,7 +14411,7 @@ func (x *AndroidApplicationExitInfo) String() string {
 func (*AndroidApplicationExitInfo) ProtoMessage() {}
 
 func (x *AndroidApplicationExitInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[146]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14130,7 +14424,7 @@ func (x *AndroidApplicationExitInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidApplicationExitInfo.ProtoReflect.Descriptor instead.
 func (*AndroidApplicationExitInfo) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{146}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *AndroidApplicationExitInfo) GetReason() string {
@@ -14228,7 +14522,7 @@ type AndroidVpnExactRouteDiagnostics struct {
 
 func (x *AndroidVpnExactRouteDiagnostics) Reset() {
 	*x = AndroidVpnExactRouteDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[147]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14240,7 +14534,7 @@ func (x *AndroidVpnExactRouteDiagnostics) String() string {
 func (*AndroidVpnExactRouteDiagnostics) ProtoMessage() {}
 
 func (x *AndroidVpnExactRouteDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[147]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14253,7 +14547,7 @@ func (x *AndroidVpnExactRouteDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidVpnExactRouteDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidVpnExactRouteDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{147}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *AndroidVpnExactRouteDiagnostics) GetServiceGeneration() uint64 {
@@ -14469,7 +14763,7 @@ type AndroidVpnServiceDiagnosticsBinding struct {
 
 func (x *AndroidVpnServiceDiagnosticsBinding) Reset() {
 	*x = AndroidVpnServiceDiagnosticsBinding{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[148]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14481,7 +14775,7 @@ func (x *AndroidVpnServiceDiagnosticsBinding) String() string {
 func (*AndroidVpnServiceDiagnosticsBinding) ProtoMessage() {}
 
 func (x *AndroidVpnServiceDiagnosticsBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[148]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14494,7 +14788,7 @@ func (x *AndroidVpnServiceDiagnosticsBinding) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use AndroidVpnServiceDiagnosticsBinding.ProtoReflect.Descriptor instead.
 func (*AndroidVpnServiceDiagnosticsBinding) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{148}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *AndroidVpnServiceDiagnosticsBinding) GetServicePresent() bool {
@@ -14571,7 +14865,7 @@ type AndroidVpnDataPlaneDiagnostics struct {
 
 func (x *AndroidVpnDataPlaneDiagnostics) Reset() {
 	*x = AndroidVpnDataPlaneDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[149]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14583,7 +14877,7 @@ func (x *AndroidVpnDataPlaneDiagnostics) String() string {
 func (*AndroidVpnDataPlaneDiagnostics) ProtoMessage() {}
 
 func (x *AndroidVpnDataPlaneDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[149]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14596,7 +14890,7 @@ func (x *AndroidVpnDataPlaneDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidVpnDataPlaneDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidVpnDataPlaneDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{149}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *AndroidVpnDataPlaneDiagnostics) GetResourceRevision() uint64 {
@@ -14734,7 +15028,7 @@ type AndroidHostDiagnostics struct {
 
 func (x *AndroidHostDiagnostics) Reset() {
 	*x = AndroidHostDiagnostics{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[150]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14746,7 +15040,7 @@ func (x *AndroidHostDiagnostics) String() string {
 func (*AndroidHostDiagnostics) ProtoMessage() {}
 
 func (x *AndroidHostDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[150]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14759,7 +15053,7 @@ func (x *AndroidHostDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidHostDiagnostics.ProtoReflect.Descriptor instead.
 func (*AndroidHostDiagnostics) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{150}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *AndroidHostDiagnostics) GetOs() *AndroidOsDiagnostics {
@@ -14830,7 +15124,7 @@ type HostDiagnosticCollectionIssue struct {
 
 func (x *HostDiagnosticCollectionIssue) Reset() {
 	*x = HostDiagnosticCollectionIssue{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[151]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14842,7 +15136,7 @@ func (x *HostDiagnosticCollectionIssue) String() string {
 func (*HostDiagnosticCollectionIssue) ProtoMessage() {}
 
 func (x *HostDiagnosticCollectionIssue) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[151]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14855,7 +15149,7 @@ func (x *HostDiagnosticCollectionIssue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDiagnosticCollectionIssue.ProtoReflect.Descriptor instead.
 func (*HostDiagnosticCollectionIssue) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{151}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *HostDiagnosticCollectionIssue) GetSection() HostDiagnosticSection {
@@ -14902,7 +15196,7 @@ type HostDiagnosticsSnapshot struct {
 
 func (x *HostDiagnosticsSnapshot) Reset() {
 	*x = HostDiagnosticsSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[152]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14914,7 +15208,7 @@ func (x *HostDiagnosticsSnapshot) String() string {
 func (*HostDiagnosticsSnapshot) ProtoMessage() {}
 
 func (x *HostDiagnosticsSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[152]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14927,7 +15221,7 @@ func (x *HostDiagnosticsSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDiagnosticsSnapshot.ProtoReflect.Descriptor instead.
 func (*HostDiagnosticsSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{152}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *HostDiagnosticsSnapshot) GetApp() *HostApplicationDiagnostics {
@@ -14992,7 +15286,7 @@ type HostDiagnosticsRequest struct {
 
 func (x *HostDiagnosticsRequest) Reset() {
 	*x = HostDiagnosticsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[153]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15004,7 +15298,7 @@ func (x *HostDiagnosticsRequest) String() string {
 func (*HostDiagnosticsRequest) ProtoMessage() {}
 
 func (x *HostDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[153]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15017,7 +15311,7 @@ func (x *HostDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*HostDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{153}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{156}
 }
 
 type HostDiagnosticsResponse struct {
@@ -15029,7 +15323,7 @@ type HostDiagnosticsResponse struct {
 
 func (x *HostDiagnosticsResponse) Reset() {
 	*x = HostDiagnosticsResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[154]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15041,7 +15335,7 @@ func (x *HostDiagnosticsResponse) String() string {
 func (*HostDiagnosticsResponse) ProtoMessage() {}
 
 func (x *HostDiagnosticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[154]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15054,7 +15348,7 @@ func (x *HostDiagnosticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDiagnosticsResponse.ProtoReflect.Descriptor instead.
 func (*HostDiagnosticsResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{154}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *HostDiagnosticsResponse) GetDiagnostics() *HostDiagnosticsSnapshot {
@@ -15072,7 +15366,7 @@ type LoadUiPreferencesRequest struct {
 
 func (x *LoadUiPreferencesRequest) Reset() {
 	*x = LoadUiPreferencesRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[155]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15084,7 +15378,7 @@ func (x *LoadUiPreferencesRequest) String() string {
 func (*LoadUiPreferencesRequest) ProtoMessage() {}
 
 func (x *LoadUiPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[155]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15097,7 +15391,7 @@ func (x *LoadUiPreferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadUiPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*LoadUiPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{155}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{158}
 }
 
 type UiPreferences struct {
@@ -15119,7 +15413,7 @@ type UiPreferences struct {
 
 func (x *UiPreferences) Reset() {
 	*x = UiPreferences{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[156]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15131,7 +15425,7 @@ func (x *UiPreferences) String() string {
 func (*UiPreferences) ProtoMessage() {}
 
 func (x *UiPreferences) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[156]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15144,7 +15438,7 @@ func (x *UiPreferences) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiPreferences.ProtoReflect.Descriptor instead.
 func (*UiPreferences) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{156}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *UiPreferences) GetLanguageTag() string {
@@ -15198,7 +15492,7 @@ type LoadUiPreferencesResponse struct {
 
 func (x *LoadUiPreferencesResponse) Reset() {
 	*x = LoadUiPreferencesResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[157]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15210,7 +15504,7 @@ func (x *LoadUiPreferencesResponse) String() string {
 func (*LoadUiPreferencesResponse) ProtoMessage() {}
 
 func (x *LoadUiPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[157]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15223,7 +15517,7 @@ func (x *LoadUiPreferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadUiPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*LoadUiPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{157}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *LoadUiPreferencesResponse) GetPreferences() *UiPreferences {
@@ -15258,7 +15552,7 @@ type HostCommandReceipt struct {
 
 func (x *HostCommandReceipt) Reset() {
 	*x = HostCommandReceipt{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[158]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15270,7 +15564,7 @@ func (x *HostCommandReceipt) String() string {
 func (*HostCommandReceipt) ProtoMessage() {}
 
 func (x *HostCommandReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[158]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15283,7 +15577,7 @@ func (x *HostCommandReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostCommandReceipt.ProtoReflect.Descriptor instead.
 func (*HostCommandReceipt) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{158}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *HostCommandReceipt) GetRef() *MutationRef {
@@ -15367,7 +15661,7 @@ type UpdateUiPreferencesRequest struct {
 
 func (x *UpdateUiPreferencesRequest) Reset() {
 	*x = UpdateUiPreferencesRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[159]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15379,7 +15673,7 @@ func (x *UpdateUiPreferencesRequest) String() string {
 func (*UpdateUiPreferencesRequest) ProtoMessage() {}
 
 func (x *UpdateUiPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[159]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15392,7 +15686,7 @@ func (x *UpdateUiPreferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateUiPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*UpdateUiPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{159}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *UpdateUiPreferencesRequest) GetExpectedGeneration() uint64 {
@@ -15447,7 +15741,7 @@ type UpdateUiPreferencesResponse struct {
 
 func (x *UpdateUiPreferencesResponse) Reset() {
 	*x = UpdateUiPreferencesResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[160]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15459,7 +15753,7 @@ func (x *UpdateUiPreferencesResponse) String() string {
 func (*UpdateUiPreferencesResponse) ProtoMessage() {}
 
 func (x *UpdateUiPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[160]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15472,7 +15766,7 @@ func (x *UpdateUiPreferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateUiPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*UpdateUiPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{160}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *UpdateUiPreferencesResponse) GetPreferences() *UiPreferences {
@@ -15501,7 +15795,7 @@ type ApplyTunnelPreferencesRequest struct {
 
 func (x *ApplyTunnelPreferencesRequest) Reset() {
 	*x = ApplyTunnelPreferencesRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[161]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15513,7 +15807,7 @@ func (x *ApplyTunnelPreferencesRequest) String() string {
 func (*ApplyTunnelPreferencesRequest) ProtoMessage() {}
 
 func (x *ApplyTunnelPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[161]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15526,7 +15820,7 @@ func (x *ApplyTunnelPreferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyTunnelPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*ApplyTunnelPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{161}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *ApplyTunnelPreferencesRequest) GetExpectedPreferencesGeneration() uint64 {
@@ -15568,7 +15862,7 @@ type ApplyTunnelPreferencesResponse struct {
 
 func (x *ApplyTunnelPreferencesResponse) Reset() {
 	*x = ApplyTunnelPreferencesResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[162]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15580,7 +15874,7 @@ func (x *ApplyTunnelPreferencesResponse) String() string {
 func (*ApplyTunnelPreferencesResponse) ProtoMessage() {}
 
 func (x *ApplyTunnelPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[162]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15593,7 +15887,7 @@ func (x *ApplyTunnelPreferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyTunnelPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*ApplyTunnelPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{162}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *ApplyTunnelPreferencesResponse) GetPreferences() *UiPreferences {
@@ -15630,7 +15924,7 @@ type StartTunnelRequest struct {
 
 func (x *StartTunnelRequest) Reset() {
 	*x = StartTunnelRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[163]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15642,7 +15936,7 @@ func (x *StartTunnelRequest) String() string {
 func (*StartTunnelRequest) ProtoMessage() {}
 
 func (x *StartTunnelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[163]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15655,7 +15949,7 @@ func (x *StartTunnelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartTunnelRequest.ProtoReflect.Descriptor instead.
 func (*StartTunnelRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{163}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *StartTunnelRequest) GetProfileId() string {
@@ -15703,7 +15997,7 @@ type StartTunnelResponse struct {
 
 func (x *StartTunnelResponse) Reset() {
 	*x = StartTunnelResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[164]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15715,7 +16009,7 @@ func (x *StartTunnelResponse) String() string {
 func (*StartTunnelResponse) ProtoMessage() {}
 
 func (x *StartTunnelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[164]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15728,7 +16022,7 @@ func (x *StartTunnelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartTunnelResponse.ProtoReflect.Descriptor instead.
 func (*StartTunnelResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{164}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *StartTunnelResponse) GetCommand() *HostCommandReceipt {
@@ -15756,7 +16050,7 @@ type StopTunnelRequest struct {
 
 func (x *StopTunnelRequest) Reset() {
 	*x = StopTunnelRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[165]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15768,7 +16062,7 @@ func (x *StopTunnelRequest) String() string {
 func (*StopTunnelRequest) ProtoMessage() {}
 
 func (x *StopTunnelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[165]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15781,7 +16075,7 @@ func (x *StopTunnelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopTunnelRequest.ProtoReflect.Descriptor instead.
 func (*StopTunnelRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{165}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *StopTunnelRequest) GetExpectedTunnel() *TunnelSessionCursor {
@@ -15815,7 +16109,7 @@ type StopTunnelResponse struct {
 
 func (x *StopTunnelResponse) Reset() {
 	*x = StopTunnelResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[166]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15827,7 +16121,7 @@ func (x *StopTunnelResponse) String() string {
 func (*StopTunnelResponse) ProtoMessage() {}
 
 func (x *StopTunnelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[166]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15840,7 +16134,7 @@ func (x *StopTunnelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopTunnelResponse.ProtoReflect.Descriptor instead.
 func (*StopTunnelResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{166}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *StopTunnelResponse) GetCommand() *HostCommandReceipt {
@@ -15866,7 +16160,7 @@ type RecoverTunnelSessionRequest struct {
 
 func (x *RecoverTunnelSessionRequest) Reset() {
 	*x = RecoverTunnelSessionRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[167]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15878,7 +16172,7 @@ func (x *RecoverTunnelSessionRequest) String() string {
 func (*RecoverTunnelSessionRequest) ProtoMessage() {}
 
 func (x *RecoverTunnelSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[167]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15891,7 +16185,7 @@ func (x *RecoverTunnelSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoverTunnelSessionRequest.ProtoReflect.Descriptor instead.
 func (*RecoverTunnelSessionRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{167}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *RecoverTunnelSessionRequest) GetExpectedCorruptSnapshot() *CorruptTunnelSnapshot {
@@ -15911,7 +16205,7 @@ type TunnelSessionRecoveryEvidence struct {
 
 func (x *TunnelSessionRecoveryEvidence) Reset() {
 	*x = TunnelSessionRecoveryEvidence{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[168]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15923,7 +16217,7 @@ func (x *TunnelSessionRecoveryEvidence) String() string {
 func (*TunnelSessionRecoveryEvidence) ProtoMessage() {}
 
 func (x *TunnelSessionRecoveryEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[168]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15936,7 +16230,7 @@ func (x *TunnelSessionRecoveryEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelSessionRecoveryEvidence.ProtoReflect.Descriptor instead.
 func (*TunnelSessionRecoveryEvidence) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{168}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *TunnelSessionRecoveryEvidence) GetEvidenceId() string {
@@ -15964,7 +16258,7 @@ type RecoverTunnelSessionResponse struct {
 
 func (x *RecoverTunnelSessionResponse) Reset() {
 	*x = RecoverTunnelSessionResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[169]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15976,7 +16270,7 @@ func (x *RecoverTunnelSessionResponse) String() string {
 func (*RecoverTunnelSessionResponse) ProtoMessage() {}
 
 func (x *RecoverTunnelSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[169]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15989,7 +16283,7 @@ func (x *RecoverTunnelSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoverTunnelSessionResponse.ProtoReflect.Descriptor instead.
 func (*RecoverTunnelSessionResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{169}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *RecoverTunnelSessionResponse) GetCommand() *HostCommandReceipt {
@@ -16022,7 +16316,7 @@ type QueryHostCommandRequest struct {
 
 func (x *QueryHostCommandRequest) Reset() {
 	*x = QueryHostCommandRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[170]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16034,7 +16328,7 @@ func (x *QueryHostCommandRequest) String() string {
 func (*QueryHostCommandRequest) ProtoMessage() {}
 
 func (x *QueryHostCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[170]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16047,7 +16341,7 @@ func (x *QueryHostCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryHostCommandRequest.ProtoReflect.Descriptor instead.
 func (*QueryHostCommandRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{170}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *QueryHostCommandRequest) GetRef() *MutationRef {
@@ -16066,7 +16360,7 @@ type QueryHostCommandResponse struct {
 
 func (x *QueryHostCommandResponse) Reset() {
 	*x = QueryHostCommandResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[171]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16078,7 +16372,7 @@ func (x *QueryHostCommandResponse) String() string {
 func (*QueryHostCommandResponse) ProtoMessage() {}
 
 func (x *QueryHostCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[171]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16091,7 +16385,7 @@ func (x *QueryHostCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryHostCommandResponse.ProtoReflect.Descriptor instead.
 func (*QueryHostCommandResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{171}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *QueryHostCommandResponse) GetCommand() *HostCommandReceipt {
@@ -16112,7 +16406,7 @@ type ListHostCommandsRequest struct {
 
 func (x *ListHostCommandsRequest) Reset() {
 	*x = ListHostCommandsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[172]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16124,7 +16418,7 @@ func (x *ListHostCommandsRequest) String() string {
 func (*ListHostCommandsRequest) ProtoMessage() {}
 
 func (x *ListHostCommandsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[172]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16137,7 +16431,7 @@ func (x *ListHostCommandsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHostCommandsRequest.ProtoReflect.Descriptor instead.
 func (*ListHostCommandsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{172}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *ListHostCommandsRequest) GetStates() []MutationState {
@@ -16177,7 +16471,7 @@ type ListHostCommandsResponse struct {
 
 func (x *ListHostCommandsResponse) Reset() {
 	*x = ListHostCommandsResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[173]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16189,7 +16483,7 @@ func (x *ListHostCommandsResponse) String() string {
 func (*ListHostCommandsResponse) ProtoMessage() {}
 
 func (x *ListHostCommandsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[173]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16202,7 +16496,7 @@ func (x *ListHostCommandsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHostCommandsResponse.ProtoReflect.Descriptor instead.
 func (*ListHostCommandsResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{173}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *ListHostCommandsResponse) GetCommands() []*HostCommandReceipt {
@@ -16248,7 +16542,7 @@ type HostSnapshotRequest struct {
 
 func (x *HostSnapshotRequest) Reset() {
 	*x = HostSnapshotRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[174]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16260,7 +16554,7 @@ func (x *HostSnapshotRequest) String() string {
 func (*HostSnapshotRequest) ProtoMessage() {}
 
 func (x *HostSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[174]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16273,7 +16567,7 @@ func (x *HostSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*HostSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{174}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{177}
 }
 
 // HostDurableSnapshot is one all-or-nothing read of the Android platform
@@ -16294,7 +16588,7 @@ type HostDurableSnapshot struct {
 
 func (x *HostDurableSnapshot) Reset() {
 	*x = HostDurableSnapshot{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[175]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16306,7 +16600,7 @@ func (x *HostDurableSnapshot) String() string {
 func (*HostDurableSnapshot) ProtoMessage() {}
 
 func (x *HostDurableSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[175]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16319,7 +16613,7 @@ func (x *HostDurableSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDurableSnapshot.ProtoReflect.Descriptor instead.
 func (*HostDurableSnapshot) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{175}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *HostDurableSnapshot) GetHostStateVersion() *HostStateVersion {
@@ -16376,7 +16670,7 @@ type HostSnapshotResponse struct {
 
 func (x *HostSnapshotResponse) Reset() {
 	*x = HostSnapshotResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[176]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16388,7 +16682,7 @@ func (x *HostSnapshotResponse) String() string {
 func (*HostSnapshotResponse) ProtoMessage() {}
 
 func (x *HostSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[176]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16401,7 +16695,7 @@ func (x *HostSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*HostSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{176}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *HostSnapshotResponse) GetDurable() *HostDurableSnapshot {
@@ -16426,7 +16720,7 @@ type NotificationPermissionStatusRequest struct {
 
 func (x *NotificationPermissionStatusRequest) Reset() {
 	*x = NotificationPermissionStatusRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[177]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16438,7 +16732,7 @@ func (x *NotificationPermissionStatusRequest) String() string {
 func (*NotificationPermissionStatusRequest) ProtoMessage() {}
 
 func (x *NotificationPermissionStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[177]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16451,7 +16745,7 @@ func (x *NotificationPermissionStatusRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use NotificationPermissionStatusRequest.ProtoReflect.Descriptor instead.
 func (*NotificationPermissionStatusRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{177}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{180}
 }
 
 type NotificationPermissionStatusResponse struct {
@@ -16466,7 +16760,7 @@ type NotificationPermissionStatusResponse struct {
 
 func (x *NotificationPermissionStatusResponse) Reset() {
 	*x = NotificationPermissionStatusResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[178]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16478,7 +16772,7 @@ func (x *NotificationPermissionStatusResponse) String() string {
 func (*NotificationPermissionStatusResponse) ProtoMessage() {}
 
 func (x *NotificationPermissionStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[178]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16491,7 +16785,7 @@ func (x *NotificationPermissionStatusResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use NotificationPermissionStatusResponse.ProtoReflect.Descriptor instead.
 func (*NotificationPermissionStatusResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{178}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *NotificationPermissionStatusResponse) GetGranted() bool {
@@ -16564,7 +16858,7 @@ type ReportUiHeartbeatRequest struct {
 
 func (x *ReportUiHeartbeatRequest) Reset() {
 	*x = ReportUiHeartbeatRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[179]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16576,7 +16870,7 @@ func (x *ReportUiHeartbeatRequest) String() string {
 func (*ReportUiHeartbeatRequest) ProtoMessage() {}
 
 func (x *ReportUiHeartbeatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[179]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16589,7 +16883,7 @@ func (x *ReportUiHeartbeatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUiHeartbeatRequest.ProtoReflect.Descriptor instead.
 func (*ReportUiHeartbeatRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{179}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{182}
 }
 
 func (x *ReportUiHeartbeatRequest) GetSessionId() string {
@@ -16816,7 +17110,7 @@ type ReportUiSessionEndRequest struct {
 
 func (x *ReportUiSessionEndRequest) Reset() {
 	*x = ReportUiSessionEndRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[180]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16828,7 +17122,7 @@ func (x *ReportUiSessionEndRequest) String() string {
 func (*ReportUiSessionEndRequest) ProtoMessage() {}
 
 func (x *ReportUiSessionEndRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[180]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16841,7 +17135,7 @@ func (x *ReportUiSessionEndRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUiSessionEndRequest.ProtoReflect.Descriptor instead.
 func (*ReportUiSessionEndRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{180}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *ReportUiSessionEndRequest) GetSessionId() string {
@@ -16904,7 +17198,7 @@ type UiTelemetryReceipt struct {
 
 func (x *UiTelemetryReceipt) Reset() {
 	*x = UiTelemetryReceipt{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[181]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16916,7 +17210,7 @@ func (x *UiTelemetryReceipt) String() string {
 func (*UiTelemetryReceipt) ProtoMessage() {}
 
 func (x *UiTelemetryReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[181]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16929,7 +17223,7 @@ func (x *UiTelemetryReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiTelemetryReceipt.ProtoReflect.Descriptor instead.
 func (*UiTelemetryReceipt) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{181}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *UiTelemetryReceipt) GetSessionId() string {
@@ -16983,7 +17277,7 @@ type ReportUiHeartbeatResponse struct {
 
 func (x *ReportUiHeartbeatResponse) Reset() {
 	*x = ReportUiHeartbeatResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[182]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16995,7 +17289,7 @@ func (x *ReportUiHeartbeatResponse) String() string {
 func (*ReportUiHeartbeatResponse) ProtoMessage() {}
 
 func (x *ReportUiHeartbeatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[182]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17008,7 +17302,7 @@ func (x *ReportUiHeartbeatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUiHeartbeatResponse.ProtoReflect.Descriptor instead.
 func (*ReportUiHeartbeatResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{182}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *ReportUiHeartbeatResponse) GetReceipt() *UiTelemetryReceipt {
@@ -17027,7 +17321,7 @@ type ReportUiSessionEndResponse struct {
 
 func (x *ReportUiSessionEndResponse) Reset() {
 	*x = ReportUiSessionEndResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[183]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17039,7 +17333,7 @@ func (x *ReportUiSessionEndResponse) String() string {
 func (*ReportUiSessionEndResponse) ProtoMessage() {}
 
 func (x *ReportUiSessionEndResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[183]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17052,7 +17346,7 @@ func (x *ReportUiSessionEndResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUiSessionEndResponse.ProtoReflect.Descriptor instead.
 func (*ReportUiSessionEndResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{183}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *ReportUiSessionEndResponse) GetReceipt() *UiTelemetryReceipt {
@@ -17078,7 +17372,7 @@ type ProbePathsRequest struct {
 
 func (x *ProbePathsRequest) Reset() {
 	*x = ProbePathsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[184]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17090,7 +17384,7 @@ func (x *ProbePathsRequest) String() string {
 func (*ProbePathsRequest) ProtoMessage() {}
 
 func (x *ProbePathsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[184]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17103,7 +17397,7 @@ func (x *ProbePathsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbePathsRequest.ProtoReflect.Descriptor instead.
 func (*ProbePathsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{184}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *ProbePathsRequest) GetProfileId() string {
@@ -17164,7 +17458,7 @@ type PathProbeResult struct {
 
 func (x *PathProbeResult) Reset() {
 	*x = PathProbeResult{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[185]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17176,7 +17470,7 @@ func (x *PathProbeResult) String() string {
 func (*PathProbeResult) ProtoMessage() {}
 
 func (x *PathProbeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[185]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17189,7 +17483,7 @@ func (x *PathProbeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PathProbeResult.ProtoReflect.Descriptor instead.
 func (*PathProbeResult) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{185}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *PathProbeResult) GetPath() *PathRef {
@@ -17276,7 +17570,7 @@ type ProbePathsResponse struct {
 
 func (x *ProbePathsResponse) Reset() {
 	*x = ProbePathsResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[186]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17288,7 +17582,7 @@ func (x *ProbePathsResponse) String() string {
 func (*ProbePathsResponse) ProtoMessage() {}
 
 func (x *ProbePathsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[186]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17301,7 +17595,7 @@ func (x *ProbePathsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbePathsResponse.ProtoReflect.Descriptor instead.
 func (*ProbePathsResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{186}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *ProbePathsResponse) GetProfileId() string {
@@ -17452,7 +17746,7 @@ type ActivityRequestRef struct {
 
 func (x *ActivityRequestRef) Reset() {
 	*x = ActivityRequestRef{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[187]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17464,7 +17758,7 @@ func (x *ActivityRequestRef) String() string {
 func (*ActivityRequestRef) ProtoMessage() {}
 
 func (x *ActivityRequestRef) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[187]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17477,7 +17771,7 @@ func (x *ActivityRequestRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityRequestRef.ProtoReflect.Descriptor instead.
 func (*ActivityRequestRef) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{187}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *ActivityRequestRef) GetLogicalId() string {
@@ -17527,7 +17821,7 @@ type ActivityResumeFence struct {
 
 func (x *ActivityResumeFence) Reset() {
 	*x = ActivityResumeFence{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[188]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17539,7 +17833,7 @@ func (x *ActivityResumeFence) String() string {
 func (*ActivityResumeFence) ProtoMessage() {}
 
 func (x *ActivityResumeFence) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[188]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17552,7 +17846,7 @@ func (x *ActivityResumeFence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityResumeFence.ProtoReflect.Descriptor instead.
 func (*ActivityResumeFence) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{188}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *ActivityResumeFence) GetActivityGeneration() uint64 {
@@ -17584,7 +17878,7 @@ type ActivityRequestReceipt struct {
 
 func (x *ActivityRequestReceipt) Reset() {
 	*x = ActivityRequestReceipt{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[189]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17596,7 +17890,7 @@ func (x *ActivityRequestReceipt) String() string {
 func (*ActivityRequestReceipt) ProtoMessage() {}
 
 func (x *ActivityRequestReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[189]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17609,7 +17903,7 @@ func (x *ActivityRequestReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityRequestReceipt.ProtoReflect.Descriptor instead.
 func (*ActivityRequestReceipt) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{189}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *ActivityRequestReceipt) GetRef() *ActivityRequestRef {
@@ -17663,7 +17957,7 @@ type QueryActivityRequest struct {
 
 func (x *QueryActivityRequest) Reset() {
 	*x = QueryActivityRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[190]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17675,7 +17969,7 @@ func (x *QueryActivityRequest) String() string {
 func (*QueryActivityRequest) ProtoMessage() {}
 
 func (x *QueryActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[190]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17688,7 +17982,7 @@ func (x *QueryActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryActivityRequest.ProtoReflect.Descriptor instead.
 func (*QueryActivityRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{190}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *QueryActivityRequest) GetRef() *ActivityRequestRef {
@@ -17707,7 +18001,7 @@ type ActivityRequestCancelled struct {
 
 func (x *ActivityRequestCancelled) Reset() {
 	*x = ActivityRequestCancelled{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[191]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[194]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17719,7 +18013,7 @@ func (x *ActivityRequestCancelled) String() string {
 func (*ActivityRequestCancelled) ProtoMessage() {}
 
 func (x *ActivityRequestCancelled) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[191]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[194]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17732,7 +18026,7 @@ func (x *ActivityRequestCancelled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityRequestCancelled.ProtoReflect.Descriptor instead.
 func (*ActivityRequestCancelled) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{191}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{194}
 }
 
 func (x *ActivityRequestCancelled) GetReason() string {
@@ -17751,7 +18045,7 @@ type ActivityRequestExpired struct {
 
 func (x *ActivityRequestExpired) Reset() {
 	*x = ActivityRequestExpired{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[192]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17763,7 +18057,7 @@ func (x *ActivityRequestExpired) String() string {
 func (*ActivityRequestExpired) ProtoMessage() {}
 
 func (x *ActivityRequestExpired) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[192]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17776,7 +18070,7 @@ func (x *ActivityRequestExpired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityRequestExpired.ProtoReflect.Descriptor instead.
 func (*ActivityRequestExpired) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{192}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *ActivityRequestExpired) GetExpiredUnixMs() int64 {
@@ -17795,7 +18089,7 @@ type BeginEnsureNotificationPermissionRequest struct {
 
 func (x *BeginEnsureNotificationPermissionRequest) Reset() {
 	*x = BeginEnsureNotificationPermissionRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[193]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17807,7 +18101,7 @@ func (x *BeginEnsureNotificationPermissionRequest) String() string {
 func (*BeginEnsureNotificationPermissionRequest) ProtoMessage() {}
 
 func (x *BeginEnsureNotificationPermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[193]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17820,7 +18114,7 @@ func (x *BeginEnsureNotificationPermissionRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use BeginEnsureNotificationPermissionRequest.ProtoReflect.Descriptor instead.
 func (*BeginEnsureNotificationPermissionRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{193}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *BeginEnsureNotificationPermissionRequest) GetRef() *ActivityRequestRef {
@@ -17843,7 +18137,7 @@ type EnsureNotificationPermissionRequest struct {
 
 func (x *EnsureNotificationPermissionRequest) Reset() {
 	*x = EnsureNotificationPermissionRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[194]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17855,7 +18149,7 @@ func (x *EnsureNotificationPermissionRequest) String() string {
 func (*EnsureNotificationPermissionRequest) ProtoMessage() {}
 
 func (x *EnsureNotificationPermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[194]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17868,7 +18162,7 @@ func (x *EnsureNotificationPermissionRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use EnsureNotificationPermissionRequest.ProtoReflect.Descriptor instead.
 func (*EnsureNotificationPermissionRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{194}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *EnsureNotificationPermissionRequest) GetAction() isEnsureNotificationPermissionRequest_Action {
@@ -17927,7 +18221,7 @@ type EnsureNotificationPermissionResponse struct {
 
 func (x *EnsureNotificationPermissionResponse) Reset() {
 	*x = EnsureNotificationPermissionResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[195]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17939,7 +18233,7 @@ func (x *EnsureNotificationPermissionResponse) String() string {
 func (*EnsureNotificationPermissionResponse) ProtoMessage() {}
 
 func (x *EnsureNotificationPermissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[195]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17952,7 +18246,7 @@ func (x *EnsureNotificationPermissionResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use EnsureNotificationPermissionResponse.ProtoReflect.Descriptor instead.
 func (*EnsureNotificationPermissionResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{195}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{198}
 }
 
 func (x *EnsureNotificationPermissionResponse) GetReceipt() *ActivityRequestReceipt {
@@ -18031,7 +18325,7 @@ type BeginOpenSettingsRequest struct {
 
 func (x *BeginOpenSettingsRequest) Reset() {
 	*x = BeginOpenSettingsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[196]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18043,7 +18337,7 @@ func (x *BeginOpenSettingsRequest) String() string {
 func (*BeginOpenSettingsRequest) ProtoMessage() {}
 
 func (x *BeginOpenSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[196]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18056,7 +18350,7 @@ func (x *BeginOpenSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginOpenSettingsRequest.ProtoReflect.Descriptor instead.
 func (*BeginOpenSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{196}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *BeginOpenSettingsRequest) GetRef() *ActivityRequestRef {
@@ -18086,7 +18380,7 @@ type OpenSettingsRequest struct {
 
 func (x *OpenSettingsRequest) Reset() {
 	*x = OpenSettingsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[197]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18098,7 +18392,7 @@ func (x *OpenSettingsRequest) String() string {
 func (*OpenSettingsRequest) ProtoMessage() {}
 
 func (x *OpenSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[197]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18111,7 +18405,7 @@ func (x *OpenSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSettingsRequest.ProtoReflect.Descriptor instead.
 func (*OpenSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{197}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *OpenSettingsRequest) GetAction() isOpenSettingsRequest_Action {
@@ -18173,7 +18467,7 @@ type SettingsActivityStatus struct {
 
 func (x *SettingsActivityStatus) Reset() {
 	*x = SettingsActivityStatus{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[198]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18185,7 +18479,7 @@ func (x *SettingsActivityStatus) String() string {
 func (*SettingsActivityStatus) ProtoMessage() {}
 
 func (x *SettingsActivityStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[198]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18198,7 +18492,7 @@ func (x *SettingsActivityStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsActivityStatus.ProtoReflect.Descriptor instead.
 func (*SettingsActivityStatus) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{198}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *SettingsActivityStatus) GetRequestedDestination() SettingsDestination {
@@ -18251,7 +18545,7 @@ type SettingsActivityCompleted struct {
 
 func (x *SettingsActivityCompleted) Reset() {
 	*x = SettingsActivityCompleted{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[199]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18263,7 +18557,7 @@ func (x *SettingsActivityCompleted) String() string {
 func (*SettingsActivityCompleted) ProtoMessage() {}
 
 func (x *SettingsActivityCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[199]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18276,7 +18570,7 @@ func (x *SettingsActivityCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsActivityCompleted.ProtoReflect.Descriptor instead.
 func (*SettingsActivityCompleted) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{199}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{202}
 }
 
 type OpenSettingsResponse struct {
@@ -18295,7 +18589,7 @@ type OpenSettingsResponse struct {
 
 func (x *OpenSettingsResponse) Reset() {
 	*x = OpenSettingsResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[200]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18307,7 +18601,7 @@ func (x *OpenSettingsResponse) String() string {
 func (*OpenSettingsResponse) ProtoMessage() {}
 
 func (x *OpenSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[200]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18320,7 +18614,7 @@ func (x *OpenSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSettingsResponse.ProtoReflect.Descriptor instead.
 func (*OpenSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{200}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{203}
 }
 
 func (x *OpenSettingsResponse) GetReceipt() *ActivityRequestReceipt {
@@ -18412,7 +18706,7 @@ type DiagnosticsExportManifest struct {
 
 func (x *DiagnosticsExportManifest) Reset() {
 	*x = DiagnosticsExportManifest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[201]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18424,7 +18718,7 @@ func (x *DiagnosticsExportManifest) String() string {
 func (*DiagnosticsExportManifest) ProtoMessage() {}
 
 func (x *DiagnosticsExportManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[201]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18437,7 +18731,7 @@ func (x *DiagnosticsExportManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnosticsExportManifest.ProtoReflect.Descriptor instead.
 func (*DiagnosticsExportManifest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{201}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{204}
 }
 
 func (x *DiagnosticsExportManifest) GetFileName() string {
@@ -18486,7 +18780,7 @@ type DiagnosticsExportChunk struct {
 
 func (x *DiagnosticsExportChunk) Reset() {
 	*x = DiagnosticsExportChunk{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[202]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18498,7 +18792,7 @@ func (x *DiagnosticsExportChunk) String() string {
 func (*DiagnosticsExportChunk) ProtoMessage() {}
 
 func (x *DiagnosticsExportChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[202]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18511,7 +18805,7 @@ func (x *DiagnosticsExportChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnosticsExportChunk.ProtoReflect.Descriptor instead.
 func (*DiagnosticsExportChunk) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{202}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *DiagnosticsExportChunk) GetIndex() uint32 {
@@ -18546,7 +18840,7 @@ type BeginExportDiagnosticsRequest struct {
 
 func (x *BeginExportDiagnosticsRequest) Reset() {
 	*x = BeginExportDiagnosticsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[203]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18558,7 +18852,7 @@ func (x *BeginExportDiagnosticsRequest) String() string {
 func (*BeginExportDiagnosticsRequest) ProtoMessage() {}
 
 func (x *BeginExportDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[203]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18571,7 +18865,7 @@ func (x *BeginExportDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginExportDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*BeginExportDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{203}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *BeginExportDiagnosticsRequest) GetRef() *ActivityRequestRef {
@@ -18605,7 +18899,7 @@ type AppendDiagnosticsExportChunkRequest struct {
 
 func (x *AppendDiagnosticsExportChunkRequest) Reset() {
 	*x = AppendDiagnosticsExportChunkRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[204]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18617,7 +18911,7 @@ func (x *AppendDiagnosticsExportChunkRequest) String() string {
 func (*AppendDiagnosticsExportChunkRequest) ProtoMessage() {}
 
 func (x *AppendDiagnosticsExportChunkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[204]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18630,7 +18924,7 @@ func (x *AppendDiagnosticsExportChunkRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use AppendDiagnosticsExportChunkRequest.ProtoReflect.Descriptor instead.
 func (*AppendDiagnosticsExportChunkRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{204}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *AppendDiagnosticsExportChunkRequest) GetRef() *ActivityRequestRef {
@@ -18661,7 +18955,7 @@ type ExportDiagnosticsRequest struct {
 
 func (x *ExportDiagnosticsRequest) Reset() {
 	*x = ExportDiagnosticsRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[205]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18673,7 +18967,7 @@ func (x *ExportDiagnosticsRequest) String() string {
 func (*ExportDiagnosticsRequest) ProtoMessage() {}
 
 func (x *ExportDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[205]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18686,7 +18980,7 @@ func (x *ExportDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*ExportDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{205}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{208}
 }
 
 func (x *ExportDiagnosticsRequest) GetAction() isExportDiagnosticsRequest_Action {
@@ -18756,7 +19050,7 @@ type DiagnosticsExportProgress struct {
 
 func (x *DiagnosticsExportProgress) Reset() {
 	*x = DiagnosticsExportProgress{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[206]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18768,7 +19062,7 @@ func (x *DiagnosticsExportProgress) String() string {
 func (*DiagnosticsExportProgress) ProtoMessage() {}
 
 func (x *DiagnosticsExportProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[206]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18781,7 +19075,7 @@ func (x *DiagnosticsExportProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnosticsExportProgress.ProtoReflect.Descriptor instead.
 func (*DiagnosticsExportProgress) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{206}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{209}
 }
 
 func (x *DiagnosticsExportProgress) GetManifest() *DiagnosticsExportManifest {
@@ -18819,7 +19113,7 @@ type DiagnosticsExportCompleted struct {
 
 func (x *DiagnosticsExportCompleted) Reset() {
 	*x = DiagnosticsExportCompleted{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[207]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18831,7 +19125,7 @@ func (x *DiagnosticsExportCompleted) String() string {
 func (*DiagnosticsExportCompleted) ProtoMessage() {}
 
 func (x *DiagnosticsExportCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[207]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18844,7 +19138,7 @@ func (x *DiagnosticsExportCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnosticsExportCompleted.ProtoReflect.Descriptor instead.
 func (*DiagnosticsExportCompleted) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{207}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{210}
 }
 
 func (x *DiagnosticsExportCompleted) GetFileName() string {
@@ -18891,7 +19185,7 @@ type ExportDiagnosticsResponse struct {
 
 func (x *ExportDiagnosticsResponse) Reset() {
 	*x = ExportDiagnosticsResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[208]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18903,7 +19197,7 @@ func (x *ExportDiagnosticsResponse) String() string {
 func (*ExportDiagnosticsResponse) ProtoMessage() {}
 
 func (x *ExportDiagnosticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[208]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18916,7 +19210,7 @@ func (x *ExportDiagnosticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportDiagnosticsResponse.ProtoReflect.Descriptor instead.
 func (*ExportDiagnosticsResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{208}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *ExportDiagnosticsResponse) GetReceipt() *ActivityRequestReceipt {
@@ -18998,7 +19292,7 @@ type BeginPickProfileFileRequest struct {
 
 func (x *BeginPickProfileFileRequest) Reset() {
 	*x = BeginPickProfileFileRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[209]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19010,7 +19304,7 @@ func (x *BeginPickProfileFileRequest) String() string {
 func (*BeginPickProfileFileRequest) ProtoMessage() {}
 
 func (x *BeginPickProfileFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[209]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19023,7 +19317,7 @@ func (x *BeginPickProfileFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPickProfileFileRequest.ProtoReflect.Descriptor instead.
 func (*BeginPickProfileFileRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{209}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{212}
 }
 
 func (x *BeginPickProfileFileRequest) GetRef() *ActivityRequestRef {
@@ -19046,7 +19340,7 @@ type PickProfileFileRequest struct {
 
 func (x *PickProfileFileRequest) Reset() {
 	*x = PickProfileFileRequest{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[210]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19058,7 +19352,7 @@ func (x *PickProfileFileRequest) String() string {
 func (*PickProfileFileRequest) ProtoMessage() {}
 
 func (x *PickProfileFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[210]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19071,7 +19365,7 @@ func (x *PickProfileFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickProfileFileRequest.ProtoReflect.Descriptor instead.
 func (*PickProfileFileRequest) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{210}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *PickProfileFileRequest) GetAction() isPickProfileFileRequest_Action {
@@ -19127,7 +19421,7 @@ type PickedProfileFile struct {
 
 func (x *PickedProfileFile) Reset() {
 	*x = PickedProfileFile{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[211]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19139,7 +19433,7 @@ func (x *PickedProfileFile) String() string {
 func (*PickedProfileFile) ProtoMessage() {}
 
 func (x *PickedProfileFile) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[211]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19152,7 +19446,7 @@ func (x *PickedProfileFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickedProfileFile.ProtoReflect.Descriptor instead.
 func (*PickedProfileFile) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{211}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *PickedProfileFile) GetSourceName() string {
@@ -19184,7 +19478,7 @@ type PickProfileFileResponse struct {
 
 func (x *PickProfileFileResponse) Reset() {
 	*x = PickProfileFileResponse{}
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[212]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[215]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19196,7 +19490,7 @@ func (x *PickProfileFileResponse) String() string {
 func (*PickProfileFileResponse) ProtoMessage() {}
 
 func (x *PickProfileFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_netpilot_v1_read_models_proto_msgTypes[212]
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[215]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19209,7 +19503,7 @@ func (x *PickProfileFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickProfileFileResponse.ProtoReflect.Descriptor instead.
 func (*PickProfileFileResponse) Descriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{212}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{215}
 }
 
 func (x *PickProfileFileResponse) GetReceipt() *ActivityRequestReceipt {
@@ -19830,7 +20124,12 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x12native_owner_epoch\x18\x01 \x01(\tR\x10nativeOwnerEpoch\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12<\n" +
-	"\awindows\x18\x03 \x03(\v2\".netpilot.v1.RuntimeTransferWindowR\awindows\"\xb3\x05\n" +
+	"\awindows\x18\x03 \x03(\v2\".netpilot.v1.RuntimeTransferWindowR\awindows\"\xc8\x01\n" +
+	"\x14RuntimeRouteDecision\x12)\n" +
+	"\x10original_adapter\x18\x01 \x01(\tR\x0foriginalAdapter\x12#\n" +
+	"\roriginal_leaf\x18\x02 \x01(\tR\foriginalLeaf\x12=\n" +
+	"\x06reason\x18\x03 \x01(\x0e2%.netpilot.v1.RuntimeRouteChangeReasonR\x06reason\x12!\n" +
+	"\fgrant_sha256\x18\x04 \x01(\tR\vgrantSha256\"\xc1\x06\n" +
 	"\x12RuntimeObservation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -19854,7 +20153,9 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"provenance\x18\x11 \x01(\v2&.netpilot.v1.RuntimeEvidenceProvenanceR\n" +
 	"provenance\x12\x18\n" +
 	"\anetwork\x18\x12 \x01(\tR\anetwork\x12C\n" +
-	"\btransfer\x18\x13 \x01(\v2'.netpilot.v1.RuntimeTransferObservationR\btransfer\"\xfa\x04\n" +
+	"\btransfer\x18\x13 \x01(\v2'.netpilot.v1.RuntimeTransferObservationR\btransfer\x12B\n" +
+	"\froute_source\x18\x14 \x01(\x0e2\x1f.netpilot.v1.RuntimeRouteSourceR\vrouteSource\x12H\n" +
+	"\x0eroute_decision\x18\x15 \x01(\v2!.netpilot.v1.RuntimeRouteDecisionR\rrouteDecision\"\xfa\x04\n" +
 	"\fMetricSample\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x1d\n" +
@@ -20162,7 +20463,17 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x16committed_unix_seconds\x18\x05 \x01(\x03H\x00R\x14committedUnixSeconds\x88\x01\x01\x12M\n" +
 	"!next_decision_expiry_unix_seconds\x18\x06 \x01(\x03H\x01R\x1dnextDecisionExpiryUnixSeconds\x88\x01\x01B\x19\n" +
 	"\x17_committed_unix_secondsB$\n" +
-	"\"_next_decision_expiry_unix_seconds\"\xc4\t\n" +
+	"\"_next_decision_expiry_unix_seconds\"^\n" +
+	"\x12RuntimeNodeTraffic\x12!\n" +
+	"\fupload_bytes\x18\x01 \x01(\x04R\vuploadBytes\x12%\n" +
+	"\x0edownload_bytes\x18\x02 \x01(\x04R\rdownloadBytes\"\xbf\x01\n" +
+	"\x19RuntimeSessionNodeTraffic\x12G\n" +
+	"\x05nodes\x18\x01 \x03(\v21.netpilot.v1.RuntimeSessionNodeTraffic.NodesEntryR\x05nodes\x1aY\n" +
+	"\n" +
+	"NodesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x125\n" +
+	"\x05value\x18\x02 \x01(\v2\x1f.netpilot.v1.RuntimeNodeTrafficR\x05value:\x028\x01\"\x9e\n" +
+	"\n" +
 	"\x14RuntimeMonitorStatus\x12\x1f\n" +
 	"\vevent_count\x18\x01 \x01(\x04R\n" +
 	"eventCount\x12/\n" +
@@ -20184,7 +20495,8 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x1badaptive_route_plan_outcome\x18\x12 \x01(\v2%.netpilot.v1.AdaptiveRoutePlanOutcomeR\x18adaptiveRoutePlanOutcome\x12t\n" +
 	"!adaptive_route_plan_refresh_state\x18\x13 \x01(\x0e2*.netpilot.v1.AdaptiveRoutePlanRefreshStateR\x1dadaptiveRoutePlanRefreshState\x12\\\n" +
 	"\x12scoped_enhancement\x18\x14 \x01(\v2-.netpilot.v1.ScopedEnhancementExecutionStatusR\x11scopedEnhancement\x12W\n" +
-	"\x16route_authority_source\x18\x15 \x01(\v2!.netpilot.v1.RouteAuthoritySourceR\x14routeAuthoritySourceJ\x04\b\n" +
+	"\x16route_authority_source\x18\x15 \x01(\v2!.netpilot.v1.RouteAuthoritySourceR\x14routeAuthoritySource\x12X\n" +
+	"\x14session_node_traffic\x18\x16 \x01(\v2&.netpilot.v1.RuntimeSessionNodeTrafficR\x12sessionNodeTrafficJ\x04\b\n" +
 	"\x10\vJ\x04\b\x0f\x10\x10R\x0freload_requests\"\x7f\n" +
 	"\x14RouteAuthoritySource\x12\x1f\n" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
@@ -21213,7 +21525,16 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"%SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED\x10\x00\x12'\n" +
 	"#SUBSCRIPTION_CHECK_STATUS_UNCHANGED\x10\x01\x12.\n" +
 	"*SUBSCRIPTION_CHECK_STATUS_UPDATE_AVAILABLE\x10\x02\x12*\n" +
-	"&SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED\x10\x03*\xc8\x01\n" +
+	"&SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED\x10\x03*|\n" +
+	"\x12RuntimeRouteSource\x12$\n" +
+	" RUNTIME_ROUTE_SOURCE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19RUNTIME_ROUTE_SOURCE_YAML\x10\x01\x12!\n" +
+	"\x1dRUNTIME_ROUTE_SOURCE_NETPILOT\x10\x02*\xcd\x01\n" +
+	"\x18RuntimeRouteChangeReason\x12+\n" +
+	"'RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED\x10\x00\x12(\n" +
+	"$RUNTIME_ROUTE_CHANGE_REASON_FALLBACK\x10\x01\x123\n" +
+	"/RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON\x10\x02\x12%\n" +
+	"!RUNTIME_ROUTE_CHANGE_REASON_TRIAL\x10\x03*\xc8\x01\n" +
 	"\x11FlowAttemptSource\x12#\n" +
 	"\x1fFLOW_ATTEMPT_SOURCE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bFLOW_ATTEMPT_SOURCE_PASSIVE\x10\x01\x12\"\n" +
@@ -21373,8 +21694,8 @@ func file_netpilot_v1_read_models_proto_rawDescGZIP() []byte {
 	return file_netpilot_v1_read_models_proto_rawDescData
 }
 
-var file_netpilot_v1_read_models_proto_enumTypes = make([]protoimpl.EnumInfo, 41)
-var file_netpilot_v1_read_models_proto_msgTypes = make([]protoimpl.MessageInfo, 213)
+var file_netpilot_v1_read_models_proto_enumTypes = make([]protoimpl.EnumInfo, 43)
+var file_netpilot_v1_read_models_proto_msgTypes = make([]protoimpl.MessageInfo, 217)
 var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(RuntimeStrategy)(0),                              // 0: netpilot.v1.RuntimeStrategy
 	(RuntimeLogLevel)(0),                              // 1: netpilot.v1.RuntimeLogLevel
@@ -21395,601 +21716,613 @@ var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(ProfileUpdateKind)(0),                            // 16: netpilot.v1.ProfileUpdateKind
 	(AppVpnScopeMode)(0),                              // 17: netpilot.v1.AppVpnScopeMode
 	(SubscriptionCheckStatus)(0),                      // 18: netpilot.v1.SubscriptionCheckStatus
-	(FlowAttemptSource)(0),                            // 19: netpilot.v1.FlowAttemptSource
-	(TunnelArtifactTarget)(0),                         // 20: netpilot.v1.TunnelArtifactTarget
-	(TunnelArtifactTunExecutionMode)(0),               // 21: netpilot.v1.TunnelArtifactTunExecutionMode
-	(RuntimeMonitorConnectionState)(0),                // 22: netpilot.v1.RuntimeMonitorConnectionState
-	(TunnelArtifactApplyState)(0),                     // 23: netpilot.v1.TunnelArtifactApplyState
-	(RuntimeEvidenceProducerKind)(0),                  // 24: netpilot.v1.RuntimeEvidenceProducerKind
-	(TunnelTransitionPhase)(0),                        // 25: netpilot.v1.TunnelTransitionPhase
-	(TunnelRuntimeEventKind)(0),                       // 26: netpilot.v1.TunnelRuntimeEventKind
-	(UiTelemetryOwnerState)(0),                        // 27: netpilot.v1.UiTelemetryOwnerState
-	(UiTelemetryTerminalKind)(0),                      // 28: netpilot.v1.UiTelemetryTerminalKind
-	(AndroidBatteryOptimizationState)(0),              // 29: netpilot.v1.AndroidBatteryOptimizationState
-	(HostDiagnosticSection)(0),                        // 30: netpilot.v1.HostDiagnosticSection
-	(ExperienceMode)(0),                               // 31: netpilot.v1.ExperienceMode
-	(HostCommandPhase)(0),                             // 32: netpilot.v1.HostCommandPhase
-	(TunnelStopReason)(0),                             // 33: netpilot.v1.TunnelStopReason
-	(UiLifecycleState)(0),                             // 34: netpilot.v1.UiLifecycleState
-	(UiPointerEventKind)(0),                           // 35: netpilot.v1.UiPointerEventKind
-	(UiTelemetryDisposition)(0),                       // 36: netpilot.v1.UiTelemetryDisposition
-	(PathProbeSource)(0),                              // 37: netpilot.v1.PathProbeSource
-	(PathProbeSampleMode)(0),                          // 38: netpilot.v1.PathProbeSampleMode
-	(ActivityRequestState)(0),                         // 39: netpilot.v1.ActivityRequestState
-	(SettingsDestination)(0),                          // 40: netpilot.v1.SettingsDestination
-	(*CompileSummary)(nil),                            // 41: netpilot.v1.CompileSummary
-	(*ProfileSummary)(nil),                            // 42: netpilot.v1.ProfileSummary
-	(*ProfileNode)(nil),                               // 43: netpilot.v1.ProfileNode
-	(*ProfileProxyGroup)(nil),                         // 44: netpilot.v1.ProfileProxyGroup
-	(*ProfileRouteRule)(nil),                          // 45: netpilot.v1.ProfileRouteRule
-	(*Profile)(nil),                                   // 46: netpilot.v1.Profile
-	(*ProfileRecord)(nil),                             // 47: netpilot.v1.ProfileRecord
-	(*ProfileContentDescriptor)(nil),                  // 48: netpilot.v1.ProfileContentDescriptor
-	(*ProfileContentLease)(nil),                       // 49: netpilot.v1.ProfileContentLease
-	(*ImportProfileRequest)(nil),                      // 50: netpilot.v1.ImportProfileRequest
-	(*ImportProfileResponse)(nil),                     // 51: netpilot.v1.ImportProfileResponse
-	(*SaveProfileRequest)(nil),                        // 52: netpilot.v1.SaveProfileRequest
-	(*SaveProfileResponse)(nil),                       // 53: netpilot.v1.SaveProfileResponse
-	(*ListProfilesRequest)(nil),                       // 54: netpilot.v1.ListProfilesRequest
-	(*ListProfilesResponse)(nil),                      // 55: netpilot.v1.ListProfilesResponse
-	(*GetProfileContentRequest)(nil),                  // 56: netpilot.v1.GetProfileContentRequest
-	(*GetProfileContentResponse)(nil),                 // 57: netpilot.v1.GetProfileContentResponse
-	(*GetProfileDetailRequest)(nil),                   // 58: netpilot.v1.GetProfileDetailRequest
-	(*GetProfileDetailResponse)(nil),                  // 59: netpilot.v1.GetProfileDetailResponse
-	(*BeginPutProfileContentRequest)(nil),             // 60: netpilot.v1.BeginPutProfileContentRequest
-	(*AppendPutProfileContentRequest)(nil),            // 61: netpilot.v1.AppendPutProfileContentRequest
-	(*QueryPutProfileContentRequest)(nil),             // 62: netpilot.v1.QueryPutProfileContentRequest
-	(*FinalizePutProfileContentRequest)(nil),          // 63: netpilot.v1.FinalizePutProfileContentRequest
-	(*ReleasePutProfileContentRequest)(nil),           // 64: netpilot.v1.ReleasePutProfileContentRequest
-	(*PutProfileContentRequest)(nil),                  // 65: netpilot.v1.PutProfileContentRequest
-	(*PutProfileContentResponse)(nil),                 // 66: netpilot.v1.PutProfileContentResponse
-	(*ActivateProfileRequest)(nil),                    // 67: netpilot.v1.ActivateProfileRequest
-	(*ActivateProfileResponse)(nil),                   // 68: netpilot.v1.ActivateProfileResponse
-	(*ProfileCatalogMutationOwner)(nil),               // 69: netpilot.v1.ProfileCatalogMutationOwner
-	(*RenameProfileRequest)(nil),                      // 70: netpilot.v1.RenameProfileRequest
-	(*RenameProfileResponse)(nil),                     // 71: netpilot.v1.RenameProfileResponse
-	(*DeleteProfileRequest)(nil),                      // 72: netpilot.v1.DeleteProfileRequest
-	(*DeleteProfileResponse)(nil),                     // 73: netpilot.v1.DeleteProfileResponse
-	(*ProfileRevisionSummary)(nil),                    // 74: netpilot.v1.ProfileRevisionSummary
-	(*ProfileSubscriptionMetadata)(nil),               // 75: netpilot.v1.ProfileSubscriptionMetadata
-	(*GetProfileLifecycleRequest)(nil),                // 76: netpilot.v1.GetProfileLifecycleRequest
-	(*GetProfileLifecycleResponse)(nil),               // 77: netpilot.v1.GetProfileLifecycleResponse
-	(*GetProfileRevisionRequest)(nil),                 // 78: netpilot.v1.GetProfileRevisionRequest
-	(*GetProfileRevisionResponse)(nil),                // 79: netpilot.v1.GetProfileRevisionResponse
-	(*ProfileUpdateCommand)(nil),                      // 80: netpilot.v1.ProfileUpdateCommand
-	(*PreviewProfileUpdateRequest)(nil),               // 81: netpilot.v1.PreviewProfileUpdateRequest
-	(*PreviewProfileUpdateResponse)(nil),              // 82: netpilot.v1.PreviewProfileUpdateResponse
-	(*ProfileUpdateSettingsSummary)(nil),              // 83: netpilot.v1.ProfileUpdateSettingsSummary
-	(*ApplyProfileUpdateRequest)(nil),                 // 84: netpilot.v1.ApplyProfileUpdateRequest
-	(*UpdateProfileSubscriptionRequest)(nil),          // 85: netpilot.v1.UpdateProfileSubscriptionRequest
-	(*AppVpnScope)(nil),                               // 86: netpilot.v1.AppVpnScope
-	(*GetAppVpnScopeRequest)(nil),                     // 87: netpilot.v1.GetAppVpnScopeRequest
-	(*GetAppVpnScopeResponse)(nil),                    // 88: netpilot.v1.GetAppVpnScopeResponse
-	(*UpdateAppVpnScopeRequest)(nil),                  // 89: netpilot.v1.UpdateAppVpnScopeRequest
-	(*ListInstalledAppsRequest)(nil),                  // 90: netpilot.v1.ListInstalledAppsRequest
-	(*InstalledApp)(nil),                              // 91: netpilot.v1.InstalledApp
-	(*ListInstalledAppsResponse)(nil),                 // 92: netpilot.v1.ListInstalledAppsResponse
-	(*RuleDraftKey)(nil),                              // 93: netpilot.v1.RuleDraftKey
-	(*RuleDraftDocument)(nil),                         // 94: netpilot.v1.RuleDraftDocument
-	(*RuleDraftMetadata)(nil),                         // 95: netpilot.v1.RuleDraftMetadata
-	(*ReadRuleDraftRequest)(nil),                      // 96: netpilot.v1.ReadRuleDraftRequest
-	(*ReadRuleDraftResponse)(nil),                     // 97: netpilot.v1.ReadRuleDraftResponse
-	(*WriteRuleDraftRequest)(nil),                     // 98: netpilot.v1.WriteRuleDraftRequest
-	(*WriteRuleDraftResponse)(nil),                    // 99: netpilot.v1.WriteRuleDraftResponse
-	(*DeleteRuleDraftRequest)(nil),                    // 100: netpilot.v1.DeleteRuleDraftRequest
-	(*DeleteRuleDraftResponse)(nil),                   // 101: netpilot.v1.DeleteRuleDraftResponse
-	(*FetchProfileSubscriptionRequest)(nil),           // 102: netpilot.v1.FetchProfileSubscriptionRequest
-	(*FetchProfileSubscriptionResponse)(nil),          // 103: netpilot.v1.FetchProfileSubscriptionResponse
-	(*ProfileSubscriptionCheckSettingsRequest)(nil),   // 104: netpilot.v1.ProfileSubscriptionCheckSettingsRequest
-	(*ProfileSubscriptionCheckSettingsResponse)(nil),  // 105: netpilot.v1.ProfileSubscriptionCheckSettingsResponse
-	(*PathRef)(nil),                                   // 106: netpilot.v1.PathRef
-	(*RuntimePolicy)(nil),                             // 107: netpilot.v1.RuntimePolicy
-	(*BuiltInPolicyRef)(nil),                          // 108: netpilot.v1.BuiltInPolicyRef
-	(*RoutingPolicyIssue)(nil),                        // 109: netpilot.v1.RoutingPolicyIssue
-	(*RoutingPolicyBundle)(nil),                       // 110: netpilot.v1.RoutingPolicyBundle
-	(*AdaptiveRoutingPolicySummary)(nil),              // 111: netpilot.v1.AdaptiveRoutingPolicySummary
-	(*AdaptiveRoutingMigrationPreview)(nil),           // 112: netpilot.v1.AdaptiveRoutingMigrationPreview
-	(*AdaptiveRoutePlanStatus)(nil),                   // 113: netpilot.v1.AdaptiveRoutePlanStatus
-	(*AdaptiveRoutePlanOutcome)(nil),                  // 114: netpilot.v1.AdaptiveRoutePlanOutcome
-	(*RoutingPolicyEvidence)(nil),                     // 115: netpilot.v1.RoutingPolicyEvidence
-	(*RoutingPolicyImpact)(nil),                       // 116: netpilot.v1.RoutingPolicyImpact
-	(*RuleOverlay)(nil),                               // 117: netpilot.v1.RuleOverlay
-	(*DecisionCache)(nil),                             // 118: netpilot.v1.DecisionCache
-	(*RuntimeTransferWindow)(nil),                     // 119: netpilot.v1.RuntimeTransferWindow
-	(*RuntimeTransferObservation)(nil),                // 120: netpilot.v1.RuntimeTransferObservation
-	(*RuntimeObservation)(nil),                        // 121: netpilot.v1.RuntimeObservation
-	(*MetricSample)(nil),                              // 122: netpilot.v1.MetricSample
-	(*RuntimeChange)(nil),                             // 123: netpilot.v1.RuntimeChange
-	(*RuntimeConfigRequest)(nil),                      // 124: netpilot.v1.RuntimeConfigRequest
-	(*RuntimeConfigResponse)(nil),                     // 125: netpilot.v1.RuntimeConfigResponse
-	(*MihomoExecutionSummary)(nil),                    // 126: netpilot.v1.MihomoExecutionSummary
-	(*TunnelArtifactExecutionSummary)(nil),            // 127: netpilot.v1.TunnelArtifactExecutionSummary
-	(*TunnelArtifactClashAPI)(nil),                    // 128: netpilot.v1.TunnelArtifactClashAPI
-	(*PrepareTunnelArtifactRequest)(nil),              // 129: netpilot.v1.PrepareTunnelArtifactRequest
-	(*PrepareTunnelArtifactResponse)(nil),             // 130: netpilot.v1.PrepareTunnelArtifactResponse
-	(*PreviewProfileArtifactRequest)(nil),             // 131: netpilot.v1.PreviewProfileArtifactRequest
-	(*PreviewProfileArtifactResponse)(nil),            // 132: netpilot.v1.PreviewProfileArtifactResponse
-	(*CompiledRuntimeRule)(nil),                       // 133: netpilot.v1.CompiledRuntimeRule
-	(*RuntimePolicyCommand)(nil),                      // 134: netpilot.v1.RuntimePolicyCommand
-	(*SelectBuiltInPolicyCommand)(nil),                // 135: netpilot.v1.SelectBuiltInPolicyCommand
-	(*UpsertCustomRoutingPolicyCommand)(nil),          // 136: netpilot.v1.UpsertCustomRoutingPolicyCommand
-	(*InitialRoutingPolicySelection)(nil),             // 137: netpilot.v1.InitialRoutingPolicySelection
-	(*RoutingPolicyReconcileDecision)(nil),            // 138: netpilot.v1.RoutingPolicyReconcileDecision
-	(*UpsertRuntimePolicyRequest)(nil),                // 139: netpilot.v1.UpsertRuntimePolicyRequest
-	(*ListBuiltInPoliciesRequest)(nil),                // 140: netpilot.v1.ListBuiltInPoliciesRequest
-	(*BuiltInPolicyResolution)(nil),                   // 141: netpilot.v1.BuiltInPolicyResolution
-	(*ListBuiltInPoliciesResponse)(nil),               // 142: netpilot.v1.ListBuiltInPoliciesResponse
-	(*AdoptLegacyRoutingPolicyAuthorityRequest)(nil),  // 143: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest
-	(*AdoptLegacyRoutingPolicyAuthorityResponse)(nil), // 144: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse
-	(*RuleOverlayCommand)(nil),                        // 145: netpilot.v1.RuleOverlayCommand
-	(*UpdateRuleOverlayCommand)(nil),                  // 146: netpilot.v1.UpdateRuleOverlayCommand
-	(*UpsertRuleOverlayRequest)(nil),                  // 147: netpilot.v1.UpsertRuleOverlayRequest
-	(*DeleteRuleOverlayRequest)(nil),                  // 148: netpilot.v1.DeleteRuleOverlayRequest
-	(*ClearAllDecisionCache)(nil),                     // 149: netpilot.v1.ClearAllDecisionCache
-	(*DecisionCacheMatch)(nil),                        // 150: netpilot.v1.DecisionCacheMatch
-	(*ClearDecisionCacheRequest)(nil),                 // 151: netpilot.v1.ClearDecisionCacheRequest
-	(*RestoreDecisionCacheRequest)(nil),               // 152: netpilot.v1.RestoreDecisionCacheRequest
-	(*ClearRuntimeDiagnosticsRequest)(nil),            // 153: netpilot.v1.ClearRuntimeDiagnosticsRequest
-	(*RuntimeMutationResponse)(nil),                   // 154: netpilot.v1.RuntimeMutationResponse
-	(*ReconcileExpiredDecisionCachesRequest)(nil),     // 155: netpilot.v1.ReconcileExpiredDecisionCachesRequest
-	(*ReconcileExpiredDecisionCachesResponse)(nil),    // 156: netpilot.v1.ReconcileExpiredDecisionCachesResponse
-	(*RuntimeMonitorStatus)(nil),                      // 157: netpilot.v1.RuntimeMonitorStatus
-	(*RouteAuthoritySource)(nil),                      // 158: netpilot.v1.RouteAuthoritySource
-	(*ScopedEnhancementExecutionStatus)(nil),          // 159: netpilot.v1.ScopedEnhancementExecutionStatus
-	(*TunnelSessionRef)(nil),                          // 160: netpilot.v1.TunnelSessionRef
-	(*TunnelSessionCursor)(nil),                       // 161: netpilot.v1.TunnelSessionCursor
-	(*TunnelSessionExpectation)(nil),                  // 162: netpilot.v1.TunnelSessionExpectation
-	(*TunnelArtifactIdentity)(nil),                    // 163: netpilot.v1.TunnelArtifactIdentity
-	(*RuntimeEvidenceProducerRef)(nil),                // 164: netpilot.v1.RuntimeEvidenceProducerRef
-	(*RuntimeEvidenceProvenance)(nil),                 // 165: netpilot.v1.RuntimeEvidenceProvenance
-	(*RuntimeEvidenceOwner)(nil),                      // 166: netpilot.v1.RuntimeEvidenceOwner
-	(*CorruptTunnelSnapshot)(nil),                     // 167: netpilot.v1.CorruptTunnelSnapshot
-	(*HostStateVersion)(nil),                          // 168: netpilot.v1.HostStateVersion
-	(*TunnelArtifactApplySnapshot)(nil),               // 169: netpilot.v1.TunnelArtifactApplySnapshot
-	(*TunnelLifecycleSnapshot)(nil),                   // 170: netpilot.v1.TunnelLifecycleSnapshot
-	(*TunnelControlEndpoint)(nil),                     // 171: netpilot.v1.TunnelControlEndpoint
-	(*TunnelTransitionSnapshot)(nil),                  // 172: netpilot.v1.TunnelTransitionSnapshot
-	(*TunnelRuntimeEvent)(nil),                        // 173: netpilot.v1.TunnelRuntimeEvent
-	(*TunnelRuntimeSnapshot)(nil),                     // 174: netpilot.v1.TunnelRuntimeSnapshot
-	(*TunnelStatusRequest)(nil),                       // 175: netpilot.v1.TunnelStatusRequest
-	(*TunnelStatusResponse)(nil),                      // 176: netpilot.v1.TunnelStatusResponse
-	(*HostApplicationDiagnostics)(nil),                // 177: netpilot.v1.HostApplicationDiagnostics
-	(*UiSessionDiagnostics)(nil),                      // 178: netpilot.v1.UiSessionDiagnostics
-	(*UiFrameDiagnostics)(nil),                        // 179: netpilot.v1.UiFrameDiagnostics
-	(*PointerInputDiagnostics)(nil),                   // 180: netpilot.v1.PointerInputDiagnostics
-	(*UiWatchdogDiagnostics)(nil),                     // 181: netpilot.v1.UiWatchdogDiagnostics
-	(*UiTelemetryOwnerDiagnostics)(nil),               // 182: netpilot.v1.UiTelemetryOwnerDiagnostics
-	(*UiHostDiagnostics)(nil),                         // 183: netpilot.v1.UiHostDiagnostics
-	(*AndroidOsDiagnostics)(nil),                      // 184: netpilot.v1.AndroidOsDiagnostics
-	(*AndroidDeviceDiagnostics)(nil),                  // 185: netpilot.v1.AndroidDeviceDiagnostics
-	(*AndroidMainLooperDiagnostics)(nil),              // 186: netpilot.v1.AndroidMainLooperDiagnostics
-	(*AndroidApplicationExitInfo)(nil),                // 187: netpilot.v1.AndroidApplicationExitInfo
-	(*AndroidVpnExactRouteDiagnostics)(nil),           // 188: netpilot.v1.AndroidVpnExactRouteDiagnostics
-	(*AndroidVpnServiceDiagnosticsBinding)(nil),       // 189: netpilot.v1.AndroidVpnServiceDiagnosticsBinding
-	(*AndroidVpnDataPlaneDiagnostics)(nil),            // 190: netpilot.v1.AndroidVpnDataPlaneDiagnostics
-	(*AndroidHostDiagnostics)(nil),                    // 191: netpilot.v1.AndroidHostDiagnostics
-	(*HostDiagnosticCollectionIssue)(nil),             // 192: netpilot.v1.HostDiagnosticCollectionIssue
-	(*HostDiagnosticsSnapshot)(nil),                   // 193: netpilot.v1.HostDiagnosticsSnapshot
-	(*HostDiagnosticsRequest)(nil),                    // 194: netpilot.v1.HostDiagnosticsRequest
-	(*HostDiagnosticsResponse)(nil),                   // 195: netpilot.v1.HostDiagnosticsResponse
-	(*LoadUiPreferencesRequest)(nil),                  // 196: netpilot.v1.LoadUiPreferencesRequest
-	(*UiPreferences)(nil),                             // 197: netpilot.v1.UiPreferences
-	(*LoadUiPreferencesResponse)(nil),                 // 198: netpilot.v1.LoadUiPreferencesResponse
-	(*HostCommandReceipt)(nil),                        // 199: netpilot.v1.HostCommandReceipt
-	(*UpdateUiPreferencesRequest)(nil),                // 200: netpilot.v1.UpdateUiPreferencesRequest
-	(*UpdateUiPreferencesResponse)(nil),               // 201: netpilot.v1.UpdateUiPreferencesResponse
-	(*ApplyTunnelPreferencesRequest)(nil),             // 202: netpilot.v1.ApplyTunnelPreferencesRequest
-	(*ApplyTunnelPreferencesResponse)(nil),            // 203: netpilot.v1.ApplyTunnelPreferencesResponse
-	(*StartTunnelRequest)(nil),                        // 204: netpilot.v1.StartTunnelRequest
-	(*StartTunnelResponse)(nil),                       // 205: netpilot.v1.StartTunnelResponse
-	(*StopTunnelRequest)(nil),                         // 206: netpilot.v1.StopTunnelRequest
-	(*StopTunnelResponse)(nil),                        // 207: netpilot.v1.StopTunnelResponse
-	(*RecoverTunnelSessionRequest)(nil),               // 208: netpilot.v1.RecoverTunnelSessionRequest
-	(*TunnelSessionRecoveryEvidence)(nil),             // 209: netpilot.v1.TunnelSessionRecoveryEvidence
-	(*RecoverTunnelSessionResponse)(nil),              // 210: netpilot.v1.RecoverTunnelSessionResponse
-	(*QueryHostCommandRequest)(nil),                   // 211: netpilot.v1.QueryHostCommandRequest
-	(*QueryHostCommandResponse)(nil),                  // 212: netpilot.v1.QueryHostCommandResponse
-	(*ListHostCommandsRequest)(nil),                   // 213: netpilot.v1.ListHostCommandsRequest
-	(*ListHostCommandsResponse)(nil),                  // 214: netpilot.v1.ListHostCommandsResponse
-	(*HostSnapshotRequest)(nil),                       // 215: netpilot.v1.HostSnapshotRequest
-	(*HostDurableSnapshot)(nil),                       // 216: netpilot.v1.HostDurableSnapshot
-	(*HostSnapshotResponse)(nil),                      // 217: netpilot.v1.HostSnapshotResponse
-	(*NotificationPermissionStatusRequest)(nil),       // 218: netpilot.v1.NotificationPermissionStatusRequest
-	(*NotificationPermissionStatusResponse)(nil),      // 219: netpilot.v1.NotificationPermissionStatusResponse
-	(*ReportUiHeartbeatRequest)(nil),                  // 220: netpilot.v1.ReportUiHeartbeatRequest
-	(*ReportUiSessionEndRequest)(nil),                 // 221: netpilot.v1.ReportUiSessionEndRequest
-	(*UiTelemetryReceipt)(nil),                        // 222: netpilot.v1.UiTelemetryReceipt
-	(*ReportUiHeartbeatResponse)(nil),                 // 223: netpilot.v1.ReportUiHeartbeatResponse
-	(*ReportUiSessionEndResponse)(nil),                // 224: netpilot.v1.ReportUiSessionEndResponse
-	(*ProbePathsRequest)(nil),                         // 225: netpilot.v1.ProbePathsRequest
-	(*PathProbeResult)(nil),                           // 226: netpilot.v1.PathProbeResult
-	(*ProbePathsResponse)(nil),                        // 227: netpilot.v1.ProbePathsResponse
-	(*ActivityRequestRef)(nil),                        // 228: netpilot.v1.ActivityRequestRef
-	(*ActivityResumeFence)(nil),                       // 229: netpilot.v1.ActivityResumeFence
-	(*ActivityRequestReceipt)(nil),                    // 230: netpilot.v1.ActivityRequestReceipt
-	(*QueryActivityRequest)(nil),                      // 231: netpilot.v1.QueryActivityRequest
-	(*ActivityRequestCancelled)(nil),                  // 232: netpilot.v1.ActivityRequestCancelled
-	(*ActivityRequestExpired)(nil),                    // 233: netpilot.v1.ActivityRequestExpired
-	(*BeginEnsureNotificationPermissionRequest)(nil),  // 234: netpilot.v1.BeginEnsureNotificationPermissionRequest
-	(*EnsureNotificationPermissionRequest)(nil),       // 235: netpilot.v1.EnsureNotificationPermissionRequest
-	(*EnsureNotificationPermissionResponse)(nil),      // 236: netpilot.v1.EnsureNotificationPermissionResponse
-	(*BeginOpenSettingsRequest)(nil),                  // 237: netpilot.v1.BeginOpenSettingsRequest
-	(*OpenSettingsRequest)(nil),                       // 238: netpilot.v1.OpenSettingsRequest
-	(*SettingsActivityStatus)(nil),                    // 239: netpilot.v1.SettingsActivityStatus
-	(*SettingsActivityCompleted)(nil),                 // 240: netpilot.v1.SettingsActivityCompleted
-	(*OpenSettingsResponse)(nil),                      // 241: netpilot.v1.OpenSettingsResponse
-	(*DiagnosticsExportManifest)(nil),                 // 242: netpilot.v1.DiagnosticsExportManifest
-	(*DiagnosticsExportChunk)(nil),                    // 243: netpilot.v1.DiagnosticsExportChunk
-	(*BeginExportDiagnosticsRequest)(nil),             // 244: netpilot.v1.BeginExportDiagnosticsRequest
-	(*AppendDiagnosticsExportChunkRequest)(nil),       // 245: netpilot.v1.AppendDiagnosticsExportChunkRequest
-	(*ExportDiagnosticsRequest)(nil),                  // 246: netpilot.v1.ExportDiagnosticsRequest
-	(*DiagnosticsExportProgress)(nil),                 // 247: netpilot.v1.DiagnosticsExportProgress
-	(*DiagnosticsExportCompleted)(nil),                // 248: netpilot.v1.DiagnosticsExportCompleted
-	(*ExportDiagnosticsResponse)(nil),                 // 249: netpilot.v1.ExportDiagnosticsResponse
-	(*BeginPickProfileFileRequest)(nil),               // 250: netpilot.v1.BeginPickProfileFileRequest
-	(*PickProfileFileRequest)(nil),                    // 251: netpilot.v1.PickProfileFileRequest
-	(*PickedProfileFile)(nil),                         // 252: netpilot.v1.PickedProfileFile
-	(*PickProfileFileResponse)(nil),                   // 253: netpilot.v1.PickProfileFileResponse
-	(*MutationReceipt)(nil),                           // 254: netpilot.v1.MutationReceipt
-	(*StateVersion)(nil),                              // 255: netpilot.v1.StateVersion
-	(*TunnelArtifactHostExecutionCapability)(nil),     // 256: netpilot.v1.TunnelArtifactHostExecutionCapability
-	(*StructuredError)(nil),                           // 257: netpilot.v1.StructuredError
-	(ErrorCode)(0),                                    // 258: netpilot.v1.ErrorCode
-	(*MutationRef)(nil),                               // 259: netpilot.v1.MutationRef
-	(MutationState)(0),                                // 260: netpilot.v1.MutationState
-	(Operation)(0),                                    // 261: netpilot.v1.Operation
+	(RuntimeRouteSource)(0),                           // 19: netpilot.v1.RuntimeRouteSource
+	(RuntimeRouteChangeReason)(0),                     // 20: netpilot.v1.RuntimeRouteChangeReason
+	(FlowAttemptSource)(0),                            // 21: netpilot.v1.FlowAttemptSource
+	(TunnelArtifactTarget)(0),                         // 22: netpilot.v1.TunnelArtifactTarget
+	(TunnelArtifactTunExecutionMode)(0),               // 23: netpilot.v1.TunnelArtifactTunExecutionMode
+	(RuntimeMonitorConnectionState)(0),                // 24: netpilot.v1.RuntimeMonitorConnectionState
+	(TunnelArtifactApplyState)(0),                     // 25: netpilot.v1.TunnelArtifactApplyState
+	(RuntimeEvidenceProducerKind)(0),                  // 26: netpilot.v1.RuntimeEvidenceProducerKind
+	(TunnelTransitionPhase)(0),                        // 27: netpilot.v1.TunnelTransitionPhase
+	(TunnelRuntimeEventKind)(0),                       // 28: netpilot.v1.TunnelRuntimeEventKind
+	(UiTelemetryOwnerState)(0),                        // 29: netpilot.v1.UiTelemetryOwnerState
+	(UiTelemetryTerminalKind)(0),                      // 30: netpilot.v1.UiTelemetryTerminalKind
+	(AndroidBatteryOptimizationState)(0),              // 31: netpilot.v1.AndroidBatteryOptimizationState
+	(HostDiagnosticSection)(0),                        // 32: netpilot.v1.HostDiagnosticSection
+	(ExperienceMode)(0),                               // 33: netpilot.v1.ExperienceMode
+	(HostCommandPhase)(0),                             // 34: netpilot.v1.HostCommandPhase
+	(TunnelStopReason)(0),                             // 35: netpilot.v1.TunnelStopReason
+	(UiLifecycleState)(0),                             // 36: netpilot.v1.UiLifecycleState
+	(UiPointerEventKind)(0),                           // 37: netpilot.v1.UiPointerEventKind
+	(UiTelemetryDisposition)(0),                       // 38: netpilot.v1.UiTelemetryDisposition
+	(PathProbeSource)(0),                              // 39: netpilot.v1.PathProbeSource
+	(PathProbeSampleMode)(0),                          // 40: netpilot.v1.PathProbeSampleMode
+	(ActivityRequestState)(0),                         // 41: netpilot.v1.ActivityRequestState
+	(SettingsDestination)(0),                          // 42: netpilot.v1.SettingsDestination
+	(*CompileSummary)(nil),                            // 43: netpilot.v1.CompileSummary
+	(*ProfileSummary)(nil),                            // 44: netpilot.v1.ProfileSummary
+	(*ProfileNode)(nil),                               // 45: netpilot.v1.ProfileNode
+	(*ProfileProxyGroup)(nil),                         // 46: netpilot.v1.ProfileProxyGroup
+	(*ProfileRouteRule)(nil),                          // 47: netpilot.v1.ProfileRouteRule
+	(*Profile)(nil),                                   // 48: netpilot.v1.Profile
+	(*ProfileRecord)(nil),                             // 49: netpilot.v1.ProfileRecord
+	(*ProfileContentDescriptor)(nil),                  // 50: netpilot.v1.ProfileContentDescriptor
+	(*ProfileContentLease)(nil),                       // 51: netpilot.v1.ProfileContentLease
+	(*ImportProfileRequest)(nil),                      // 52: netpilot.v1.ImportProfileRequest
+	(*ImportProfileResponse)(nil),                     // 53: netpilot.v1.ImportProfileResponse
+	(*SaveProfileRequest)(nil),                        // 54: netpilot.v1.SaveProfileRequest
+	(*SaveProfileResponse)(nil),                       // 55: netpilot.v1.SaveProfileResponse
+	(*ListProfilesRequest)(nil),                       // 56: netpilot.v1.ListProfilesRequest
+	(*ListProfilesResponse)(nil),                      // 57: netpilot.v1.ListProfilesResponse
+	(*GetProfileContentRequest)(nil),                  // 58: netpilot.v1.GetProfileContentRequest
+	(*GetProfileContentResponse)(nil),                 // 59: netpilot.v1.GetProfileContentResponse
+	(*GetProfileDetailRequest)(nil),                   // 60: netpilot.v1.GetProfileDetailRequest
+	(*GetProfileDetailResponse)(nil),                  // 61: netpilot.v1.GetProfileDetailResponse
+	(*BeginPutProfileContentRequest)(nil),             // 62: netpilot.v1.BeginPutProfileContentRequest
+	(*AppendPutProfileContentRequest)(nil),            // 63: netpilot.v1.AppendPutProfileContentRequest
+	(*QueryPutProfileContentRequest)(nil),             // 64: netpilot.v1.QueryPutProfileContentRequest
+	(*FinalizePutProfileContentRequest)(nil),          // 65: netpilot.v1.FinalizePutProfileContentRequest
+	(*ReleasePutProfileContentRequest)(nil),           // 66: netpilot.v1.ReleasePutProfileContentRequest
+	(*PutProfileContentRequest)(nil),                  // 67: netpilot.v1.PutProfileContentRequest
+	(*PutProfileContentResponse)(nil),                 // 68: netpilot.v1.PutProfileContentResponse
+	(*ActivateProfileRequest)(nil),                    // 69: netpilot.v1.ActivateProfileRequest
+	(*ActivateProfileResponse)(nil),                   // 70: netpilot.v1.ActivateProfileResponse
+	(*ProfileCatalogMutationOwner)(nil),               // 71: netpilot.v1.ProfileCatalogMutationOwner
+	(*RenameProfileRequest)(nil),                      // 72: netpilot.v1.RenameProfileRequest
+	(*RenameProfileResponse)(nil),                     // 73: netpilot.v1.RenameProfileResponse
+	(*DeleteProfileRequest)(nil),                      // 74: netpilot.v1.DeleteProfileRequest
+	(*DeleteProfileResponse)(nil),                     // 75: netpilot.v1.DeleteProfileResponse
+	(*ProfileRevisionSummary)(nil),                    // 76: netpilot.v1.ProfileRevisionSummary
+	(*ProfileSubscriptionMetadata)(nil),               // 77: netpilot.v1.ProfileSubscriptionMetadata
+	(*GetProfileLifecycleRequest)(nil),                // 78: netpilot.v1.GetProfileLifecycleRequest
+	(*GetProfileLifecycleResponse)(nil),               // 79: netpilot.v1.GetProfileLifecycleResponse
+	(*GetProfileRevisionRequest)(nil),                 // 80: netpilot.v1.GetProfileRevisionRequest
+	(*GetProfileRevisionResponse)(nil),                // 81: netpilot.v1.GetProfileRevisionResponse
+	(*ProfileUpdateCommand)(nil),                      // 82: netpilot.v1.ProfileUpdateCommand
+	(*PreviewProfileUpdateRequest)(nil),               // 83: netpilot.v1.PreviewProfileUpdateRequest
+	(*PreviewProfileUpdateResponse)(nil),              // 84: netpilot.v1.PreviewProfileUpdateResponse
+	(*ProfileUpdateSettingsSummary)(nil),              // 85: netpilot.v1.ProfileUpdateSettingsSummary
+	(*ApplyProfileUpdateRequest)(nil),                 // 86: netpilot.v1.ApplyProfileUpdateRequest
+	(*UpdateProfileSubscriptionRequest)(nil),          // 87: netpilot.v1.UpdateProfileSubscriptionRequest
+	(*AppVpnScope)(nil),                               // 88: netpilot.v1.AppVpnScope
+	(*GetAppVpnScopeRequest)(nil),                     // 89: netpilot.v1.GetAppVpnScopeRequest
+	(*GetAppVpnScopeResponse)(nil),                    // 90: netpilot.v1.GetAppVpnScopeResponse
+	(*UpdateAppVpnScopeRequest)(nil),                  // 91: netpilot.v1.UpdateAppVpnScopeRequest
+	(*ListInstalledAppsRequest)(nil),                  // 92: netpilot.v1.ListInstalledAppsRequest
+	(*InstalledApp)(nil),                              // 93: netpilot.v1.InstalledApp
+	(*ListInstalledAppsResponse)(nil),                 // 94: netpilot.v1.ListInstalledAppsResponse
+	(*RuleDraftKey)(nil),                              // 95: netpilot.v1.RuleDraftKey
+	(*RuleDraftDocument)(nil),                         // 96: netpilot.v1.RuleDraftDocument
+	(*RuleDraftMetadata)(nil),                         // 97: netpilot.v1.RuleDraftMetadata
+	(*ReadRuleDraftRequest)(nil),                      // 98: netpilot.v1.ReadRuleDraftRequest
+	(*ReadRuleDraftResponse)(nil),                     // 99: netpilot.v1.ReadRuleDraftResponse
+	(*WriteRuleDraftRequest)(nil),                     // 100: netpilot.v1.WriteRuleDraftRequest
+	(*WriteRuleDraftResponse)(nil),                    // 101: netpilot.v1.WriteRuleDraftResponse
+	(*DeleteRuleDraftRequest)(nil),                    // 102: netpilot.v1.DeleteRuleDraftRequest
+	(*DeleteRuleDraftResponse)(nil),                   // 103: netpilot.v1.DeleteRuleDraftResponse
+	(*FetchProfileSubscriptionRequest)(nil),           // 104: netpilot.v1.FetchProfileSubscriptionRequest
+	(*FetchProfileSubscriptionResponse)(nil),          // 105: netpilot.v1.FetchProfileSubscriptionResponse
+	(*ProfileSubscriptionCheckSettingsRequest)(nil),   // 106: netpilot.v1.ProfileSubscriptionCheckSettingsRequest
+	(*ProfileSubscriptionCheckSettingsResponse)(nil),  // 107: netpilot.v1.ProfileSubscriptionCheckSettingsResponse
+	(*PathRef)(nil),                                   // 108: netpilot.v1.PathRef
+	(*RuntimePolicy)(nil),                             // 109: netpilot.v1.RuntimePolicy
+	(*BuiltInPolicyRef)(nil),                          // 110: netpilot.v1.BuiltInPolicyRef
+	(*RoutingPolicyIssue)(nil),                        // 111: netpilot.v1.RoutingPolicyIssue
+	(*RoutingPolicyBundle)(nil),                       // 112: netpilot.v1.RoutingPolicyBundle
+	(*AdaptiveRoutingPolicySummary)(nil),              // 113: netpilot.v1.AdaptiveRoutingPolicySummary
+	(*AdaptiveRoutingMigrationPreview)(nil),           // 114: netpilot.v1.AdaptiveRoutingMigrationPreview
+	(*AdaptiveRoutePlanStatus)(nil),                   // 115: netpilot.v1.AdaptiveRoutePlanStatus
+	(*AdaptiveRoutePlanOutcome)(nil),                  // 116: netpilot.v1.AdaptiveRoutePlanOutcome
+	(*RoutingPolicyEvidence)(nil),                     // 117: netpilot.v1.RoutingPolicyEvidence
+	(*RoutingPolicyImpact)(nil),                       // 118: netpilot.v1.RoutingPolicyImpact
+	(*RuleOverlay)(nil),                               // 119: netpilot.v1.RuleOverlay
+	(*DecisionCache)(nil),                             // 120: netpilot.v1.DecisionCache
+	(*RuntimeTransferWindow)(nil),                     // 121: netpilot.v1.RuntimeTransferWindow
+	(*RuntimeTransferObservation)(nil),                // 122: netpilot.v1.RuntimeTransferObservation
+	(*RuntimeRouteDecision)(nil),                      // 123: netpilot.v1.RuntimeRouteDecision
+	(*RuntimeObservation)(nil),                        // 124: netpilot.v1.RuntimeObservation
+	(*MetricSample)(nil),                              // 125: netpilot.v1.MetricSample
+	(*RuntimeChange)(nil),                             // 126: netpilot.v1.RuntimeChange
+	(*RuntimeConfigRequest)(nil),                      // 127: netpilot.v1.RuntimeConfigRequest
+	(*RuntimeConfigResponse)(nil),                     // 128: netpilot.v1.RuntimeConfigResponse
+	(*MihomoExecutionSummary)(nil),                    // 129: netpilot.v1.MihomoExecutionSummary
+	(*TunnelArtifactExecutionSummary)(nil),            // 130: netpilot.v1.TunnelArtifactExecutionSummary
+	(*TunnelArtifactClashAPI)(nil),                    // 131: netpilot.v1.TunnelArtifactClashAPI
+	(*PrepareTunnelArtifactRequest)(nil),              // 132: netpilot.v1.PrepareTunnelArtifactRequest
+	(*PrepareTunnelArtifactResponse)(nil),             // 133: netpilot.v1.PrepareTunnelArtifactResponse
+	(*PreviewProfileArtifactRequest)(nil),             // 134: netpilot.v1.PreviewProfileArtifactRequest
+	(*PreviewProfileArtifactResponse)(nil),            // 135: netpilot.v1.PreviewProfileArtifactResponse
+	(*CompiledRuntimeRule)(nil),                       // 136: netpilot.v1.CompiledRuntimeRule
+	(*RuntimePolicyCommand)(nil),                      // 137: netpilot.v1.RuntimePolicyCommand
+	(*SelectBuiltInPolicyCommand)(nil),                // 138: netpilot.v1.SelectBuiltInPolicyCommand
+	(*UpsertCustomRoutingPolicyCommand)(nil),          // 139: netpilot.v1.UpsertCustomRoutingPolicyCommand
+	(*InitialRoutingPolicySelection)(nil),             // 140: netpilot.v1.InitialRoutingPolicySelection
+	(*RoutingPolicyReconcileDecision)(nil),            // 141: netpilot.v1.RoutingPolicyReconcileDecision
+	(*UpsertRuntimePolicyRequest)(nil),                // 142: netpilot.v1.UpsertRuntimePolicyRequest
+	(*ListBuiltInPoliciesRequest)(nil),                // 143: netpilot.v1.ListBuiltInPoliciesRequest
+	(*BuiltInPolicyResolution)(nil),                   // 144: netpilot.v1.BuiltInPolicyResolution
+	(*ListBuiltInPoliciesResponse)(nil),               // 145: netpilot.v1.ListBuiltInPoliciesResponse
+	(*AdoptLegacyRoutingPolicyAuthorityRequest)(nil),  // 146: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest
+	(*AdoptLegacyRoutingPolicyAuthorityResponse)(nil), // 147: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse
+	(*RuleOverlayCommand)(nil),                        // 148: netpilot.v1.RuleOverlayCommand
+	(*UpdateRuleOverlayCommand)(nil),                  // 149: netpilot.v1.UpdateRuleOverlayCommand
+	(*UpsertRuleOverlayRequest)(nil),                  // 150: netpilot.v1.UpsertRuleOverlayRequest
+	(*DeleteRuleOverlayRequest)(nil),                  // 151: netpilot.v1.DeleteRuleOverlayRequest
+	(*ClearAllDecisionCache)(nil),                     // 152: netpilot.v1.ClearAllDecisionCache
+	(*DecisionCacheMatch)(nil),                        // 153: netpilot.v1.DecisionCacheMatch
+	(*ClearDecisionCacheRequest)(nil),                 // 154: netpilot.v1.ClearDecisionCacheRequest
+	(*RestoreDecisionCacheRequest)(nil),               // 155: netpilot.v1.RestoreDecisionCacheRequest
+	(*ClearRuntimeDiagnosticsRequest)(nil),            // 156: netpilot.v1.ClearRuntimeDiagnosticsRequest
+	(*RuntimeMutationResponse)(nil),                   // 157: netpilot.v1.RuntimeMutationResponse
+	(*ReconcileExpiredDecisionCachesRequest)(nil),     // 158: netpilot.v1.ReconcileExpiredDecisionCachesRequest
+	(*ReconcileExpiredDecisionCachesResponse)(nil),    // 159: netpilot.v1.ReconcileExpiredDecisionCachesResponse
+	(*RuntimeNodeTraffic)(nil),                        // 160: netpilot.v1.RuntimeNodeTraffic
+	(*RuntimeSessionNodeTraffic)(nil),                 // 161: netpilot.v1.RuntimeSessionNodeTraffic
+	(*RuntimeMonitorStatus)(nil),                      // 162: netpilot.v1.RuntimeMonitorStatus
+	(*RouteAuthoritySource)(nil),                      // 163: netpilot.v1.RouteAuthoritySource
+	(*ScopedEnhancementExecutionStatus)(nil),          // 164: netpilot.v1.ScopedEnhancementExecutionStatus
+	(*TunnelSessionRef)(nil),                          // 165: netpilot.v1.TunnelSessionRef
+	(*TunnelSessionCursor)(nil),                       // 166: netpilot.v1.TunnelSessionCursor
+	(*TunnelSessionExpectation)(nil),                  // 167: netpilot.v1.TunnelSessionExpectation
+	(*TunnelArtifactIdentity)(nil),                    // 168: netpilot.v1.TunnelArtifactIdentity
+	(*RuntimeEvidenceProducerRef)(nil),                // 169: netpilot.v1.RuntimeEvidenceProducerRef
+	(*RuntimeEvidenceProvenance)(nil),                 // 170: netpilot.v1.RuntimeEvidenceProvenance
+	(*RuntimeEvidenceOwner)(nil),                      // 171: netpilot.v1.RuntimeEvidenceOwner
+	(*CorruptTunnelSnapshot)(nil),                     // 172: netpilot.v1.CorruptTunnelSnapshot
+	(*HostStateVersion)(nil),                          // 173: netpilot.v1.HostStateVersion
+	(*TunnelArtifactApplySnapshot)(nil),               // 174: netpilot.v1.TunnelArtifactApplySnapshot
+	(*TunnelLifecycleSnapshot)(nil),                   // 175: netpilot.v1.TunnelLifecycleSnapshot
+	(*TunnelControlEndpoint)(nil),                     // 176: netpilot.v1.TunnelControlEndpoint
+	(*TunnelTransitionSnapshot)(nil),                  // 177: netpilot.v1.TunnelTransitionSnapshot
+	(*TunnelRuntimeEvent)(nil),                        // 178: netpilot.v1.TunnelRuntimeEvent
+	(*TunnelRuntimeSnapshot)(nil),                     // 179: netpilot.v1.TunnelRuntimeSnapshot
+	(*TunnelStatusRequest)(nil),                       // 180: netpilot.v1.TunnelStatusRequest
+	(*TunnelStatusResponse)(nil),                      // 181: netpilot.v1.TunnelStatusResponse
+	(*HostApplicationDiagnostics)(nil),                // 182: netpilot.v1.HostApplicationDiagnostics
+	(*UiSessionDiagnostics)(nil),                      // 183: netpilot.v1.UiSessionDiagnostics
+	(*UiFrameDiagnostics)(nil),                        // 184: netpilot.v1.UiFrameDiagnostics
+	(*PointerInputDiagnostics)(nil),                   // 185: netpilot.v1.PointerInputDiagnostics
+	(*UiWatchdogDiagnostics)(nil),                     // 186: netpilot.v1.UiWatchdogDiagnostics
+	(*UiTelemetryOwnerDiagnostics)(nil),               // 187: netpilot.v1.UiTelemetryOwnerDiagnostics
+	(*UiHostDiagnostics)(nil),                         // 188: netpilot.v1.UiHostDiagnostics
+	(*AndroidOsDiagnostics)(nil),                      // 189: netpilot.v1.AndroidOsDiagnostics
+	(*AndroidDeviceDiagnostics)(nil),                  // 190: netpilot.v1.AndroidDeviceDiagnostics
+	(*AndroidMainLooperDiagnostics)(nil),              // 191: netpilot.v1.AndroidMainLooperDiagnostics
+	(*AndroidApplicationExitInfo)(nil),                // 192: netpilot.v1.AndroidApplicationExitInfo
+	(*AndroidVpnExactRouteDiagnostics)(nil),           // 193: netpilot.v1.AndroidVpnExactRouteDiagnostics
+	(*AndroidVpnServiceDiagnosticsBinding)(nil),       // 194: netpilot.v1.AndroidVpnServiceDiagnosticsBinding
+	(*AndroidVpnDataPlaneDiagnostics)(nil),            // 195: netpilot.v1.AndroidVpnDataPlaneDiagnostics
+	(*AndroidHostDiagnostics)(nil),                    // 196: netpilot.v1.AndroidHostDiagnostics
+	(*HostDiagnosticCollectionIssue)(nil),             // 197: netpilot.v1.HostDiagnosticCollectionIssue
+	(*HostDiagnosticsSnapshot)(nil),                   // 198: netpilot.v1.HostDiagnosticsSnapshot
+	(*HostDiagnosticsRequest)(nil),                    // 199: netpilot.v1.HostDiagnosticsRequest
+	(*HostDiagnosticsResponse)(nil),                   // 200: netpilot.v1.HostDiagnosticsResponse
+	(*LoadUiPreferencesRequest)(nil),                  // 201: netpilot.v1.LoadUiPreferencesRequest
+	(*UiPreferences)(nil),                             // 202: netpilot.v1.UiPreferences
+	(*LoadUiPreferencesResponse)(nil),                 // 203: netpilot.v1.LoadUiPreferencesResponse
+	(*HostCommandReceipt)(nil),                        // 204: netpilot.v1.HostCommandReceipt
+	(*UpdateUiPreferencesRequest)(nil),                // 205: netpilot.v1.UpdateUiPreferencesRequest
+	(*UpdateUiPreferencesResponse)(nil),               // 206: netpilot.v1.UpdateUiPreferencesResponse
+	(*ApplyTunnelPreferencesRequest)(nil),             // 207: netpilot.v1.ApplyTunnelPreferencesRequest
+	(*ApplyTunnelPreferencesResponse)(nil),            // 208: netpilot.v1.ApplyTunnelPreferencesResponse
+	(*StartTunnelRequest)(nil),                        // 209: netpilot.v1.StartTunnelRequest
+	(*StartTunnelResponse)(nil),                       // 210: netpilot.v1.StartTunnelResponse
+	(*StopTunnelRequest)(nil),                         // 211: netpilot.v1.StopTunnelRequest
+	(*StopTunnelResponse)(nil),                        // 212: netpilot.v1.StopTunnelResponse
+	(*RecoverTunnelSessionRequest)(nil),               // 213: netpilot.v1.RecoverTunnelSessionRequest
+	(*TunnelSessionRecoveryEvidence)(nil),             // 214: netpilot.v1.TunnelSessionRecoveryEvidence
+	(*RecoverTunnelSessionResponse)(nil),              // 215: netpilot.v1.RecoverTunnelSessionResponse
+	(*QueryHostCommandRequest)(nil),                   // 216: netpilot.v1.QueryHostCommandRequest
+	(*QueryHostCommandResponse)(nil),                  // 217: netpilot.v1.QueryHostCommandResponse
+	(*ListHostCommandsRequest)(nil),                   // 218: netpilot.v1.ListHostCommandsRequest
+	(*ListHostCommandsResponse)(nil),                  // 219: netpilot.v1.ListHostCommandsResponse
+	(*HostSnapshotRequest)(nil),                       // 220: netpilot.v1.HostSnapshotRequest
+	(*HostDurableSnapshot)(nil),                       // 221: netpilot.v1.HostDurableSnapshot
+	(*HostSnapshotResponse)(nil),                      // 222: netpilot.v1.HostSnapshotResponse
+	(*NotificationPermissionStatusRequest)(nil),       // 223: netpilot.v1.NotificationPermissionStatusRequest
+	(*NotificationPermissionStatusResponse)(nil),      // 224: netpilot.v1.NotificationPermissionStatusResponse
+	(*ReportUiHeartbeatRequest)(nil),                  // 225: netpilot.v1.ReportUiHeartbeatRequest
+	(*ReportUiSessionEndRequest)(nil),                 // 226: netpilot.v1.ReportUiSessionEndRequest
+	(*UiTelemetryReceipt)(nil),                        // 227: netpilot.v1.UiTelemetryReceipt
+	(*ReportUiHeartbeatResponse)(nil),                 // 228: netpilot.v1.ReportUiHeartbeatResponse
+	(*ReportUiSessionEndResponse)(nil),                // 229: netpilot.v1.ReportUiSessionEndResponse
+	(*ProbePathsRequest)(nil),                         // 230: netpilot.v1.ProbePathsRequest
+	(*PathProbeResult)(nil),                           // 231: netpilot.v1.PathProbeResult
+	(*ProbePathsResponse)(nil),                        // 232: netpilot.v1.ProbePathsResponse
+	(*ActivityRequestRef)(nil),                        // 233: netpilot.v1.ActivityRequestRef
+	(*ActivityResumeFence)(nil),                       // 234: netpilot.v1.ActivityResumeFence
+	(*ActivityRequestReceipt)(nil),                    // 235: netpilot.v1.ActivityRequestReceipt
+	(*QueryActivityRequest)(nil),                      // 236: netpilot.v1.QueryActivityRequest
+	(*ActivityRequestCancelled)(nil),                  // 237: netpilot.v1.ActivityRequestCancelled
+	(*ActivityRequestExpired)(nil),                    // 238: netpilot.v1.ActivityRequestExpired
+	(*BeginEnsureNotificationPermissionRequest)(nil),  // 239: netpilot.v1.BeginEnsureNotificationPermissionRequest
+	(*EnsureNotificationPermissionRequest)(nil),       // 240: netpilot.v1.EnsureNotificationPermissionRequest
+	(*EnsureNotificationPermissionResponse)(nil),      // 241: netpilot.v1.EnsureNotificationPermissionResponse
+	(*BeginOpenSettingsRequest)(nil),                  // 242: netpilot.v1.BeginOpenSettingsRequest
+	(*OpenSettingsRequest)(nil),                       // 243: netpilot.v1.OpenSettingsRequest
+	(*SettingsActivityStatus)(nil),                    // 244: netpilot.v1.SettingsActivityStatus
+	(*SettingsActivityCompleted)(nil),                 // 245: netpilot.v1.SettingsActivityCompleted
+	(*OpenSettingsResponse)(nil),                      // 246: netpilot.v1.OpenSettingsResponse
+	(*DiagnosticsExportManifest)(nil),                 // 247: netpilot.v1.DiagnosticsExportManifest
+	(*DiagnosticsExportChunk)(nil),                    // 248: netpilot.v1.DiagnosticsExportChunk
+	(*BeginExportDiagnosticsRequest)(nil),             // 249: netpilot.v1.BeginExportDiagnosticsRequest
+	(*AppendDiagnosticsExportChunkRequest)(nil),       // 250: netpilot.v1.AppendDiagnosticsExportChunkRequest
+	(*ExportDiagnosticsRequest)(nil),                  // 251: netpilot.v1.ExportDiagnosticsRequest
+	(*DiagnosticsExportProgress)(nil),                 // 252: netpilot.v1.DiagnosticsExportProgress
+	(*DiagnosticsExportCompleted)(nil),                // 253: netpilot.v1.DiagnosticsExportCompleted
+	(*ExportDiagnosticsResponse)(nil),                 // 254: netpilot.v1.ExportDiagnosticsResponse
+	(*BeginPickProfileFileRequest)(nil),               // 255: netpilot.v1.BeginPickProfileFileRequest
+	(*PickProfileFileRequest)(nil),                    // 256: netpilot.v1.PickProfileFileRequest
+	(*PickedProfileFile)(nil),                         // 257: netpilot.v1.PickedProfileFile
+	(*PickProfileFileResponse)(nil),                   // 258: netpilot.v1.PickProfileFileResponse
+	nil,                                               // 259: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	(*MutationReceipt)(nil),                           // 260: netpilot.v1.MutationReceipt
+	(*StateVersion)(nil),                              // 261: netpilot.v1.StateVersion
+	(*TunnelArtifactHostExecutionCapability)(nil),     // 262: netpilot.v1.TunnelArtifactHostExecutionCapability
+	(*StructuredError)(nil),                           // 263: netpilot.v1.StructuredError
+	(ErrorCode)(0),                                    // 264: netpilot.v1.ErrorCode
+	(*MutationRef)(nil),                               // 265: netpilot.v1.MutationRef
+	(MutationState)(0),                                // 266: netpilot.v1.MutationState
+	(Operation)(0),                                    // 267: netpilot.v1.Operation
 }
 var file_netpilot_v1_read_models_proto_depIdxs = []int32{
-	43,  // 0: netpilot.v1.Profile.nodes:type_name -> netpilot.v1.ProfileNode
-	44,  // 1: netpilot.v1.Profile.proxy_groups:type_name -> netpilot.v1.ProfileProxyGroup
-	45,  // 2: netpilot.v1.Profile.rules:type_name -> netpilot.v1.ProfileRouteRule
-	46,  // 3: netpilot.v1.ProfileRecord.profile:type_name -> netpilot.v1.Profile
-	41,  // 4: netpilot.v1.ProfileRecord.compile_summary:type_name -> netpilot.v1.CompileSummary
-	48,  // 5: netpilot.v1.ProfileContentLease.descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	48,  // 6: netpilot.v1.ImportProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	46,  // 7: netpilot.v1.ImportProfileResponse.profile:type_name -> netpilot.v1.Profile
-	48,  // 8: netpilot.v1.SaveProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	137, // 9: netpilot.v1.SaveProfileRequest.initial_routing_policy:type_name -> netpilot.v1.InitialRoutingPolicySelection
-	138, // 10: netpilot.v1.SaveProfileRequest.routing_policy_reconcile:type_name -> netpilot.v1.RoutingPolicyReconcileDecision
-	254, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	255, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	42,  // 13: netpilot.v1.ListProfilesResponse.profiles:type_name -> netpilot.v1.ProfileSummary
-	255, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	255, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
-	255, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	46,  // 17: netpilot.v1.GetProfileDetailResponse.profile:type_name -> netpilot.v1.Profile
-	255, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
-	49,  // 19: netpilot.v1.BeginPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	49,  // 20: netpilot.v1.AppendPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	49,  // 21: netpilot.v1.QueryPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	49,  // 22: netpilot.v1.FinalizePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	49,  // 23: netpilot.v1.ReleasePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	60,  // 24: netpilot.v1.PutProfileContentRequest.begin:type_name -> netpilot.v1.BeginPutProfileContentRequest
-	61,  // 25: netpilot.v1.PutProfileContentRequest.append:type_name -> netpilot.v1.AppendPutProfileContentRequest
-	62,  // 26: netpilot.v1.PutProfileContentRequest.query:type_name -> netpilot.v1.QueryPutProfileContentRequest
-	63,  // 27: netpilot.v1.PutProfileContentRequest.finalize:type_name -> netpilot.v1.FinalizePutProfileContentRequest
-	64,  // 28: netpilot.v1.PutProfileContentRequest.release:type_name -> netpilot.v1.ReleasePutProfileContentRequest
-	49,  // 29: netpilot.v1.PutProfileContentResponse.lease:type_name -> netpilot.v1.ProfileContentLease
+	45,  // 0: netpilot.v1.Profile.nodes:type_name -> netpilot.v1.ProfileNode
+	46,  // 1: netpilot.v1.Profile.proxy_groups:type_name -> netpilot.v1.ProfileProxyGroup
+	47,  // 2: netpilot.v1.Profile.rules:type_name -> netpilot.v1.ProfileRouteRule
+	48,  // 3: netpilot.v1.ProfileRecord.profile:type_name -> netpilot.v1.Profile
+	43,  // 4: netpilot.v1.ProfileRecord.compile_summary:type_name -> netpilot.v1.CompileSummary
+	50,  // 5: netpilot.v1.ProfileContentLease.descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	50,  // 6: netpilot.v1.ImportProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	48,  // 7: netpilot.v1.ImportProfileResponse.profile:type_name -> netpilot.v1.Profile
+	50,  // 8: netpilot.v1.SaveProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	140, // 9: netpilot.v1.SaveProfileRequest.initial_routing_policy:type_name -> netpilot.v1.InitialRoutingPolicySelection
+	141, // 10: netpilot.v1.SaveProfileRequest.routing_policy_reconcile:type_name -> netpilot.v1.RoutingPolicyReconcileDecision
+	260, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	261, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	44,  // 13: netpilot.v1.ListProfilesResponse.profiles:type_name -> netpilot.v1.ProfileSummary
+	261, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	261, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
+	261, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	48,  // 17: netpilot.v1.GetProfileDetailResponse.profile:type_name -> netpilot.v1.Profile
+	261, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
+	51,  // 19: netpilot.v1.BeginPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	51,  // 20: netpilot.v1.AppendPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	51,  // 21: netpilot.v1.QueryPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	51,  // 22: netpilot.v1.FinalizePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	51,  // 23: netpilot.v1.ReleasePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	62,  // 24: netpilot.v1.PutProfileContentRequest.begin:type_name -> netpilot.v1.BeginPutProfileContentRequest
+	63,  // 25: netpilot.v1.PutProfileContentRequest.append:type_name -> netpilot.v1.AppendPutProfileContentRequest
+	64,  // 26: netpilot.v1.PutProfileContentRequest.query:type_name -> netpilot.v1.QueryPutProfileContentRequest
+	65,  // 27: netpilot.v1.PutProfileContentRequest.finalize:type_name -> netpilot.v1.FinalizePutProfileContentRequest
+	66,  // 28: netpilot.v1.PutProfileContentRequest.release:type_name -> netpilot.v1.ReleasePutProfileContentRequest
+	51,  // 29: netpilot.v1.PutProfileContentResponse.lease:type_name -> netpilot.v1.ProfileContentLease
 	15,  // 30: netpilot.v1.PutProfileContentResponse.state:type_name -> netpilot.v1.PutProfileContentState
-	254, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	255, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
-	42,  // 33: netpilot.v1.ProfileCatalogMutationOwner.summary:type_name -> netpilot.v1.ProfileSummary
-	69,  // 34: netpilot.v1.RenameProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	254, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	69,  // 36: netpilot.v1.DeleteProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	254, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	74,  // 38: netpilot.v1.GetProfileLifecycleResponse.revisions:type_name -> netpilot.v1.ProfileRevisionSummary
-	75,  // 39: netpilot.v1.GetProfileLifecycleResponse.subscription:type_name -> netpilot.v1.ProfileSubscriptionMetadata
-	48,  // 40: netpilot.v1.GetProfileRevisionResponse.backup_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	260, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	261, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
+	44,  // 33: netpilot.v1.ProfileCatalogMutationOwner.summary:type_name -> netpilot.v1.ProfileSummary
+	71,  // 34: netpilot.v1.RenameProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
+	260, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	71,  // 36: netpilot.v1.DeleteProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
+	260, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	76,  // 38: netpilot.v1.GetProfileLifecycleResponse.revisions:type_name -> netpilot.v1.ProfileRevisionSummary
+	77,  // 39: netpilot.v1.GetProfileLifecycleResponse.subscription:type_name -> netpilot.v1.ProfileSubscriptionMetadata
+	50,  // 40: netpilot.v1.GetProfileRevisionResponse.backup_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
 	16,  // 41: netpilot.v1.ProfileUpdateCommand.kind:type_name -> netpilot.v1.ProfileUpdateKind
-	48,  // 42: netpilot.v1.ProfileUpdateCommand.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	80,  // 43: netpilot.v1.PreviewProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
-	46,  // 44: netpilot.v1.PreviewProfileUpdateResponse.profile:type_name -> netpilot.v1.Profile
-	83,  // 45: netpilot.v1.PreviewProfileUpdateResponse.current_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
-	83,  // 46: netpilot.v1.PreviewProfileUpdateResponse.candidate_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
-	110, // 47: netpilot.v1.ProfileUpdateSettingsSummary.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
+	50,  // 42: netpilot.v1.ProfileUpdateCommand.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	82,  // 43: netpilot.v1.PreviewProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
+	48,  // 44: netpilot.v1.PreviewProfileUpdateResponse.profile:type_name -> netpilot.v1.Profile
+	85,  // 45: netpilot.v1.PreviewProfileUpdateResponse.current_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
+	85,  // 46: netpilot.v1.PreviewProfileUpdateResponse.candidate_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
+	112, // 47: netpilot.v1.ProfileUpdateSettingsSummary.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
 	17,  // 48: netpilot.v1.ProfileUpdateSettingsSummary.app_scope_mode:type_name -> netpilot.v1.AppVpnScopeMode
-	80,  // 49: netpilot.v1.ApplyProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
+	82,  // 49: netpilot.v1.ApplyProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
 	17,  // 50: netpilot.v1.AppVpnScope.mode:type_name -> netpilot.v1.AppVpnScopeMode
-	86,  // 51: netpilot.v1.GetAppVpnScopeResponse.scope:type_name -> netpilot.v1.AppVpnScope
-	86,  // 52: netpilot.v1.UpdateAppVpnScopeRequest.scope:type_name -> netpilot.v1.AppVpnScope
-	91,  // 53: netpilot.v1.ListInstalledAppsResponse.apps:type_name -> netpilot.v1.InstalledApp
-	94,  // 54: netpilot.v1.ReadRuleDraftResponse.documents:type_name -> netpilot.v1.RuleDraftDocument
-	95,  // 55: netpilot.v1.ReadRuleDraftResponse.metadata:type_name -> netpilot.v1.RuleDraftMetadata
-	94,  // 56: netpilot.v1.WriteRuleDraftRequest.document:type_name -> netpilot.v1.RuleDraftDocument
-	94,  // 57: netpilot.v1.WriteRuleDraftResponse.document:type_name -> netpilot.v1.RuleDraftDocument
-	93,  // 58: netpilot.v1.DeleteRuleDraftRequest.key:type_name -> netpilot.v1.RuleDraftKey
-	49,  // 59: netpilot.v1.FetchProfileSubscriptionResponse.lease:type_name -> netpilot.v1.ProfileContentLease
+	88,  // 51: netpilot.v1.GetAppVpnScopeResponse.scope:type_name -> netpilot.v1.AppVpnScope
+	88,  // 52: netpilot.v1.UpdateAppVpnScopeRequest.scope:type_name -> netpilot.v1.AppVpnScope
+	93,  // 53: netpilot.v1.ListInstalledAppsResponse.apps:type_name -> netpilot.v1.InstalledApp
+	96,  // 54: netpilot.v1.ReadRuleDraftResponse.documents:type_name -> netpilot.v1.RuleDraftDocument
+	97,  // 55: netpilot.v1.ReadRuleDraftResponse.metadata:type_name -> netpilot.v1.RuleDraftMetadata
+	96,  // 56: netpilot.v1.WriteRuleDraftRequest.document:type_name -> netpilot.v1.RuleDraftDocument
+	96,  // 57: netpilot.v1.WriteRuleDraftResponse.document:type_name -> netpilot.v1.RuleDraftDocument
+	95,  // 58: netpilot.v1.DeleteRuleDraftRequest.key:type_name -> netpilot.v1.RuleDraftKey
+	51,  // 59: netpilot.v1.FetchProfileSubscriptionResponse.lease:type_name -> netpilot.v1.ProfileContentLease
 	18,  // 60: netpilot.v1.ProfileSubscriptionCheckSettingsResponse.status:type_name -> netpilot.v1.SubscriptionCheckStatus
 	2,   // 61: netpilot.v1.PathRef.type:type_name -> netpilot.v1.PathType
-	106, // 62: netpilot.v1.RuntimePolicy.candidate_paths:type_name -> netpilot.v1.PathRef
+	108, // 62: netpilot.v1.RuntimePolicy.candidate_paths:type_name -> netpilot.v1.PathRef
 	0,   // 63: netpilot.v1.RuntimePolicy.strategy:type_name -> netpilot.v1.RuntimeStrategy
 	1,   // 64: netpilot.v1.RuntimePolicy.log_level:type_name -> netpilot.v1.RuntimeLogLevel
-	106, // 65: netpilot.v1.RoutingPolicyIssue.path:type_name -> netpilot.v1.PathRef
+	108, // 65: netpilot.v1.RoutingPolicyIssue.path:type_name -> netpilot.v1.PathRef
 	3,   // 66: netpilot.v1.RoutingPolicyBundle.mode:type_name -> netpilot.v1.RoutingPolicyMode
-	108, // 67: netpilot.v1.RoutingPolicyBundle.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
-	107, // 68: netpilot.v1.RoutingPolicyBundle.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	110, // 67: netpilot.v1.RoutingPolicyBundle.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	109, // 68: netpilot.v1.RoutingPolicyBundle.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
 	5,   // 69: netpilot.v1.RoutingPolicyBundle.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	109, // 70: netpilot.v1.RoutingPolicyBundle.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	111, // 70: netpilot.v1.RoutingPolicyBundle.issues:type_name -> netpilot.v1.RoutingPolicyIssue
 	4,   // 71: netpilot.v1.RoutingPolicyBundle.migration_state:type_name -> netpilot.v1.RoutingPolicyMigrationState
 	6,   // 72: netpilot.v1.AdaptiveRoutingPolicySummary.adaptive_scope:type_name -> netpilot.v1.AdaptiveRoutingScope
 	7,   // 73: netpilot.v1.AdaptiveRoutingPolicySummary.enforcement_mode:type_name -> netpilot.v1.AdaptiveRoutingEnforcementMode
 	8,   // 74: netpilot.v1.AdaptiveRoutingMigrationPreview.state:type_name -> netpilot.v1.AdaptiveRoutingMigrationState
-	108, // 75: netpilot.v1.AdaptiveRoutingMigrationPreview.target_built_in:type_name -> netpilot.v1.BuiltInPolicyRef
-	106, // 76: netpilot.v1.AdaptiveRoutingMigrationPreview.selected_proxy_path:type_name -> netpilot.v1.PathRef
-	106, // 77: netpilot.v1.AdaptiveRoutePlanStatus.primary:type_name -> netpilot.v1.PathRef
-	106, // 78: netpilot.v1.AdaptiveRoutePlanStatus.secondary:type_name -> netpilot.v1.PathRef
+	110, // 75: netpilot.v1.AdaptiveRoutingMigrationPreview.target_built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	108, // 76: netpilot.v1.AdaptiveRoutingMigrationPreview.selected_proxy_path:type_name -> netpilot.v1.PathRef
+	108, // 77: netpilot.v1.AdaptiveRoutePlanStatus.primary:type_name -> netpilot.v1.PathRef
+	108, // 78: netpilot.v1.AdaptiveRoutePlanStatus.secondary:type_name -> netpilot.v1.PathRef
 	10,  // 79: netpilot.v1.AdaptiveRoutePlanStatus.constraint_class:type_name -> netpilot.v1.AdaptiveRouteConstraintClass
 	11,  // 80: netpilot.v1.AdaptiveRoutePlanStatus.constraint_source:type_name -> netpilot.v1.AdaptiveRouteConstraintSource
 	7,   // 81: netpilot.v1.AdaptiveRoutePlanStatus.enforcement_mode:type_name -> netpilot.v1.AdaptiveRoutingEnforcementMode
 	9,   // 82: netpilot.v1.AdaptiveRoutePlanStatus.reason:type_name -> netpilot.v1.AdaptiveRoutePlanReason
 	3,   // 83: netpilot.v1.RoutingPolicyEvidence.mode:type_name -> netpilot.v1.RoutingPolicyMode
-	108, // 84: netpilot.v1.RoutingPolicyEvidence.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	110, // 84: netpilot.v1.RoutingPolicyEvidence.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
 	5,   // 85: netpilot.v1.RoutingPolicyImpact.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	109, // 86: netpilot.v1.RoutingPolicyImpact.issues:type_name -> netpilot.v1.RoutingPolicyIssue
-	106, // 87: netpilot.v1.RuleOverlay.candidate_paths:type_name -> netpilot.v1.PathRef
+	111, // 86: netpilot.v1.RoutingPolicyImpact.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	108, // 87: netpilot.v1.RuleOverlay.candidate_paths:type_name -> netpilot.v1.PathRef
 	0,   // 88: netpilot.v1.RuleOverlay.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	106, // 89: netpilot.v1.RuleOverlay.fixed_path:type_name -> netpilot.v1.PathRef
-	106, // 90: netpilot.v1.DecisionCache.selected_path:type_name -> netpilot.v1.PathRef
+	108, // 89: netpilot.v1.RuleOverlay.fixed_path:type_name -> netpilot.v1.PathRef
+	108, // 90: netpilot.v1.DecisionCache.selected_path:type_name -> netpilot.v1.PathRef
 	0,   // 91: netpilot.v1.DecisionCache.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	119, // 92: netpilot.v1.RuntimeTransferObservation.windows:type_name -> netpilot.v1.RuntimeTransferWindow
-	165, // 93: netpilot.v1.RuntimeObservation.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	120, // 94: netpilot.v1.RuntimeObservation.transfer:type_name -> netpilot.v1.RuntimeTransferObservation
-	106, // 95: netpilot.v1.MetricSample.path:type_name -> netpilot.v1.PathRef
-	165, // 96: netpilot.v1.MetricSample.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	19,  // 97: netpilot.v1.MetricSample.attempt_source:type_name -> netpilot.v1.FlowAttemptSource
-	107, // 98: netpilot.v1.RuntimeChange.previous_runtime_policy:type_name -> netpilot.v1.RuntimePolicy
-	117, // 99: netpilot.v1.RuntimeChange.previous_rule_overlay:type_name -> netpilot.v1.RuleOverlay
-	118, // 100: netpilot.v1.RuntimeChange.previous_decision_cache:type_name -> netpilot.v1.DecisionCache
-	122, // 101: netpilot.v1.RuntimeChange.previous_metric_samples:type_name -> netpilot.v1.MetricSample
-	107, // 102: netpilot.v1.RuntimeConfigResponse.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
-	106, // 103: netpilot.v1.RuntimeConfigResponse.available_paths:type_name -> netpilot.v1.PathRef
-	117, // 104: netpilot.v1.RuntimeConfigResponse.rule_overlays:type_name -> netpilot.v1.RuleOverlay
-	118, // 105: netpilot.v1.RuntimeConfigResponse.decision_cache:type_name -> netpilot.v1.DecisionCache
-	121, // 106: netpilot.v1.RuntimeConfigResponse.observations:type_name -> netpilot.v1.RuntimeObservation
-	122, // 107: netpilot.v1.RuntimeConfigResponse.metric_samples:type_name -> netpilot.v1.MetricSample
-	123, // 108: netpilot.v1.RuntimeConfigResponse.change_history:type_name -> netpilot.v1.RuntimeChange
-	255, // 109: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
-	110, // 110: netpilot.v1.RuntimeConfigResponse.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
-	111, // 111: netpilot.v1.RuntimeConfigResponse.adaptive_routing_policy:type_name -> netpilot.v1.AdaptiveRoutingPolicySummary
-	112, // 112: netpilot.v1.RuntimeConfigResponse.adaptive_routing_migration:type_name -> netpilot.v1.AdaptiveRoutingMigrationPreview
-	21,  // 113: netpilot.v1.MihomoExecutionSummary.tun_execution_mode:type_name -> netpilot.v1.TunnelArtifactTunExecutionMode
-	126, // 114: netpilot.v1.TunnelArtifactExecutionSummary.mihomo:type_name -> netpilot.v1.MihomoExecutionSummary
-	255, // 115: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	20,  // 116: netpilot.v1.PrepareTunnelArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	128, // 117: netpilot.v1.PrepareTunnelArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	256, // 118: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	255, // 119: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
-	20,  // 120: netpilot.v1.PrepareTunnelArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	133, // 121: netpilot.v1.PrepareTunnelArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	256, // 122: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	127, // 123: netpilot.v1.PrepareTunnelArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
-	115, // 124: netpilot.v1.PrepareTunnelArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
-	86,  // 125: netpilot.v1.PrepareTunnelArtifactResponse.app_scope:type_name -> netpilot.v1.AppVpnScope
-	48,  // 126: netpilot.v1.PreviewProfileArtifactRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	255, // 127: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	20,  // 128: netpilot.v1.PreviewProfileArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	128, // 129: netpilot.v1.PreviewProfileArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	256, // 130: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	48,  // 131: netpilot.v1.PreviewProfileArtifactResponse.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	255, // 132: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
-	20,  // 133: netpilot.v1.PreviewProfileArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	133, // 134: netpilot.v1.PreviewProfileArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	256, // 135: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	127, // 136: netpilot.v1.PreviewProfileArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
-	115, // 137: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
-	116, // 138: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_impact:type_name -> netpilot.v1.RoutingPolicyImpact
-	106, // 139: netpilot.v1.CompiledRuntimeRule.path:type_name -> netpilot.v1.PathRef
-	106, // 140: netpilot.v1.RuntimePolicyCommand.candidate_paths:type_name -> netpilot.v1.PathRef
-	0,   // 141: netpilot.v1.RuntimePolicyCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	1,   // 142: netpilot.v1.RuntimePolicyCommand.log_level:type_name -> netpilot.v1.RuntimeLogLevel
-	108, // 143: netpilot.v1.SelectBuiltInPolicyCommand.ref:type_name -> netpilot.v1.BuiltInPolicyRef
-	106, // 144: netpilot.v1.SelectBuiltInPolicyCommand.selected_proxy_path:type_name -> netpilot.v1.PathRef
-	134, // 145: netpilot.v1.UpsertCustomRoutingPolicyCommand.runtime_policy:type_name -> netpilot.v1.RuntimePolicyCommand
-	135, // 146: netpilot.v1.InitialRoutingPolicySelection.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	136, // 147: netpilot.v1.InitialRoutingPolicySelection.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
-	135, // 148: netpilot.v1.RoutingPolicyReconcileDecision.accept_builtin_resolution:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	134, // 149: netpilot.v1.UpsertRuntimePolicyRequest.policy:type_name -> netpilot.v1.RuntimePolicyCommand
-	135, // 150: netpilot.v1.UpsertRuntimePolicyRequest.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	136, // 151: netpilot.v1.UpsertRuntimePolicyRequest.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
-	255, // 152: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	108, // 153: netpilot.v1.BuiltInPolicyResolution.ref:type_name -> netpilot.v1.BuiltInPolicyRef
-	5,   // 154: netpilot.v1.BuiltInPolicyResolution.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	110, // 155: netpilot.v1.BuiltInPolicyResolution.resolved:type_name -> netpilot.v1.RoutingPolicyBundle
-	109, // 156: netpilot.v1.BuiltInPolicyResolution.issues:type_name -> netpilot.v1.RoutingPolicyIssue
-	141, // 157: netpilot.v1.ListBuiltInPoliciesResponse.policies:type_name -> netpilot.v1.BuiltInPolicyResolution
-	255, // 158: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	255, // 159: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
-	168, // 160: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.legacy_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	254, // 161: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	13,  // 162: netpilot.v1.RuleOverlayCommand.kind:type_name -> netpilot.v1.RuntimeMatchKind
-	106, // 163: netpilot.v1.RuleOverlayCommand.candidate_paths:type_name -> netpilot.v1.PathRef
-	0,   // 164: netpilot.v1.RuleOverlayCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	106, // 165: netpilot.v1.RuleOverlayCommand.fixed_path:type_name -> netpilot.v1.PathRef
-	145, // 166: netpilot.v1.UpdateRuleOverlayCommand.rule:type_name -> netpilot.v1.RuleOverlayCommand
-	145, // 167: netpilot.v1.UpsertRuleOverlayRequest.create:type_name -> netpilot.v1.RuleOverlayCommand
-	146, // 168: netpilot.v1.UpsertRuleOverlayRequest.update:type_name -> netpilot.v1.UpdateRuleOverlayCommand
-	13,  // 169: netpilot.v1.DecisionCacheMatch.match_kind:type_name -> netpilot.v1.RuntimeMatchKind
-	149, // 170: netpilot.v1.ClearDecisionCacheRequest.all:type_name -> netpilot.v1.ClearAllDecisionCache
-	150, // 171: netpilot.v1.ClearDecisionCacheRequest.match:type_name -> netpilot.v1.DecisionCacheMatch
-	254, // 172: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	255, // 173: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	22,  // 174: netpilot.v1.RuntimeMonitorStatus.connection_state:type_name -> netpilot.v1.RuntimeMonitorConnectionState
-	113, // 175: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan:type_name -> netpilot.v1.AdaptiveRoutePlanStatus
-	114, // 176: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_outcome:type_name -> netpilot.v1.AdaptiveRoutePlanOutcome
-	12,  // 177: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_refresh_state:type_name -> netpilot.v1.AdaptiveRoutePlanRefreshState
-	159, // 178: netpilot.v1.RuntimeMonitorStatus.scoped_enhancement:type_name -> netpilot.v1.ScopedEnhancementExecutionStatus
-	158, // 179: netpilot.v1.RuntimeMonitorStatus.route_authority_source:type_name -> netpilot.v1.RouteAuthoritySource
-	160, // 180: netpilot.v1.TunnelSessionCursor.ref:type_name -> netpilot.v1.TunnelSessionRef
-	161, // 181: netpilot.v1.TunnelSessionExpectation.session:type_name -> netpilot.v1.TunnelSessionCursor
-	167, // 182: netpilot.v1.TunnelSessionExpectation.corrupt:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	255, // 183: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
-	24,  // 184: netpilot.v1.RuntimeEvidenceProducerRef.kind:type_name -> netpilot.v1.RuntimeEvidenceProducerKind
-	161, // 185: netpilot.v1.RuntimeEvidenceProvenance.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	163, // 186: netpilot.v1.RuntimeEvidenceProvenance.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	164, // 187: netpilot.v1.RuntimeEvidenceProvenance.producer:type_name -> netpilot.v1.RuntimeEvidenceProducerRef
-	161, // 188: netpilot.v1.RuntimeEvidenceOwner.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	163, // 189: netpilot.v1.RuntimeEvidenceOwner.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	23,  // 190: netpilot.v1.TunnelArtifactApplySnapshot.state:type_name -> netpilot.v1.TunnelArtifactApplyState
-	255, // 191: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
-	255, // 192: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
-	163, // 193: netpilot.v1.TunnelArtifactApplySnapshot.desired_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	163, // 194: netpilot.v1.TunnelArtifactApplySnapshot.applied_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	257, // 195: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
-	14,  // 196: netpilot.v1.TunnelLifecycleSnapshot.state:type_name -> netpilot.v1.TunnelLifecycleState
-	162, // 197: netpilot.v1.TunnelLifecycleSnapshot.session:type_name -> netpilot.v1.TunnelSessionExpectation
-	168, // 198: netpilot.v1.TunnelLifecycleSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	169, // 199: netpilot.v1.TunnelLifecycleSnapshot.artifact_apply:type_name -> netpilot.v1.TunnelArtifactApplySnapshot
-	257, // 200: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
-	25,  // 201: netpilot.v1.TunnelTransitionSnapshot.phase:type_name -> netpilot.v1.TunnelTransitionPhase
-	26,  // 202: netpilot.v1.TunnelRuntimeEvent.kind:type_name -> netpilot.v1.TunnelRuntimeEventKind
-	14,  // 203: netpilot.v1.TunnelRuntimeEvent.lifecycle_state:type_name -> netpilot.v1.TunnelLifecycleState
-	171, // 204: netpilot.v1.TunnelRuntimeSnapshot.control_endpoint:type_name -> netpilot.v1.TunnelControlEndpoint
-	157, // 205: netpilot.v1.TunnelRuntimeSnapshot.monitor:type_name -> netpilot.v1.RuntimeMonitorStatus
-	173, // 206: netpilot.v1.TunnelRuntimeSnapshot.events:type_name -> netpilot.v1.TunnelRuntimeEvent
-	172, // 207: netpilot.v1.TunnelRuntimeSnapshot.transition:type_name -> netpilot.v1.TunnelTransitionSnapshot
-	170, // 208: netpilot.v1.TunnelStatusResponse.lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
-	174, // 209: netpilot.v1.TunnelStatusResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
-	34,  // 210: netpilot.v1.UiSessionDiagnostics.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 211: netpilot.v1.UiSessionDiagnostics.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	35,  // 212: netpilot.v1.PointerInputDiagnostics.last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
-	34,  // 213: netpilot.v1.UiWatchdogDiagnostics.last_stall_lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 214: netpilot.v1.UiWatchdogDiagnostics.last_stall_tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	27,  // 215: netpilot.v1.UiTelemetryOwnerDiagnostics.state:type_name -> netpilot.v1.UiTelemetryOwnerState
-	28,  // 216: netpilot.v1.UiTelemetryOwnerDiagnostics.last_terminal:type_name -> netpilot.v1.UiTelemetryTerminalKind
-	178, // 217: netpilot.v1.UiHostDiagnostics.current_session:type_name -> netpilot.v1.UiSessionDiagnostics
-	179, // 218: netpilot.v1.UiHostDiagnostics.current_frames:type_name -> netpilot.v1.UiFrameDiagnostics
-	180, // 219: netpilot.v1.UiHostDiagnostics.current_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	178, // 220: netpilot.v1.UiHostDiagnostics.previous_session:type_name -> netpilot.v1.UiSessionDiagnostics
-	179, // 221: netpilot.v1.UiHostDiagnostics.previous_frames:type_name -> netpilot.v1.UiFrameDiagnostics
-	180, // 222: netpilot.v1.UiHostDiagnostics.previous_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	181, // 223: netpilot.v1.UiHostDiagnostics.watchdog:type_name -> netpilot.v1.UiWatchdogDiagnostics
-	182, // 224: netpilot.v1.UiHostDiagnostics.telemetry_owner:type_name -> netpilot.v1.UiTelemetryOwnerDiagnostics
-	161, // 225: netpilot.v1.AndroidVpnServiceDiagnosticsBinding.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	188, // 226: netpilot.v1.AndroidVpnDataPlaneDiagnostics.exact_physical_route:type_name -> netpilot.v1.AndroidVpnExactRouteDiagnostics
-	189, // 227: netpilot.v1.AndroidVpnDataPlaneDiagnostics.service_binding:type_name -> netpilot.v1.AndroidVpnServiceDiagnosticsBinding
-	184, // 228: netpilot.v1.AndroidHostDiagnostics.os:type_name -> netpilot.v1.AndroidOsDiagnostics
-	185, // 229: netpilot.v1.AndroidHostDiagnostics.device:type_name -> netpilot.v1.AndroidDeviceDiagnostics
-	29,  // 230: netpilot.v1.AndroidHostDiagnostics.battery_optimization:type_name -> netpilot.v1.AndroidBatteryOptimizationState
-	186, // 231: netpilot.v1.AndroidHostDiagnostics.main_looper:type_name -> netpilot.v1.AndroidMainLooperDiagnostics
-	180, // 232: netpilot.v1.AndroidHostDiagnostics.native_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	180, // 233: netpilot.v1.AndroidHostDiagnostics.previous_native_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	187, // 234: netpilot.v1.AndroidHostDiagnostics.recent_application_exits:type_name -> netpilot.v1.AndroidApplicationExitInfo
-	190, // 235: netpilot.v1.AndroidHostDiagnostics.vpn_data_plane:type_name -> netpilot.v1.AndroidVpnDataPlaneDiagnostics
-	30,  // 236: netpilot.v1.HostDiagnosticCollectionIssue.section:type_name -> netpilot.v1.HostDiagnosticSection
-	258, // 237: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
-	177, // 238: netpilot.v1.HostDiagnosticsSnapshot.app:type_name -> netpilot.v1.HostApplicationDiagnostics
-	183, // 239: netpilot.v1.HostDiagnosticsSnapshot.ui:type_name -> netpilot.v1.UiHostDiagnostics
-	192, // 240: netpilot.v1.HostDiagnosticsSnapshot.collection_issues:type_name -> netpilot.v1.HostDiagnosticCollectionIssue
-	191, // 241: netpilot.v1.HostDiagnosticsSnapshot.android:type_name -> netpilot.v1.AndroidHostDiagnostics
-	193, // 242: netpilot.v1.HostDiagnosticsResponse.diagnostics:type_name -> netpilot.v1.HostDiagnosticsSnapshot
-	31,  // 243: netpilot.v1.UiPreferences.experience_mode:type_name -> netpilot.v1.ExperienceMode
-	197, // 244: netpilot.v1.LoadUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	259, // 245: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
-	260, // 246: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
-	32,  // 247: netpilot.v1.HostCommandReceipt.phase:type_name -> netpilot.v1.HostCommandPhase
-	161, // 248: netpilot.v1.HostCommandReceipt.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	257, // 249: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
-	168, // 250: netpilot.v1.HostCommandReceipt.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	168, // 251: netpilot.v1.UpdateUiPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	31,  // 252: netpilot.v1.UpdateUiPreferencesRequest.experience_mode:type_name -> netpilot.v1.ExperienceMode
-	197, // 253: netpilot.v1.UpdateUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	199, // 254: netpilot.v1.UpdateUiPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	162, // 255: netpilot.v1.ApplyTunnelPreferencesRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
-	168, // 256: netpilot.v1.ApplyTunnelPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	197, // 257: netpilot.v1.ApplyTunnelPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	199, // 258: netpilot.v1.ApplyTunnelPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	176, // 259: netpilot.v1.ApplyTunnelPreferencesResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	162, // 260: netpilot.v1.StartTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
-	168, // 261: netpilot.v1.StartTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	199, // 262: netpilot.v1.StartTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	176, // 263: netpilot.v1.StartTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	161, // 264: netpilot.v1.StopTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionCursor
-	33,  // 265: netpilot.v1.StopTunnelRequest.reason:type_name -> netpilot.v1.TunnelStopReason
-	168, // 266: netpilot.v1.StopTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	199, // 267: netpilot.v1.StopTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	176, // 268: netpilot.v1.StopTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	167, // 269: netpilot.v1.RecoverTunnelSessionRequest.expected_corrupt_snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	167, // 270: netpilot.v1.TunnelSessionRecoveryEvidence.snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	199, // 271: netpilot.v1.RecoverTunnelSessionResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	176, // 272: netpilot.v1.RecoverTunnelSessionResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	209, // 273: netpilot.v1.RecoverTunnelSessionResponse.evidence:type_name -> netpilot.v1.TunnelSessionRecoveryEvidence
-	259, // 274: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
-	199, // 275: netpilot.v1.QueryHostCommandResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	260, // 276: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
-	199, // 277: netpilot.v1.ListHostCommandsResponse.commands:type_name -> netpilot.v1.HostCommandReceipt
-	168, // 278: netpilot.v1.ListHostCommandsResponse.snapshot_version:type_name -> netpilot.v1.HostStateVersion
-	168, // 279: netpilot.v1.HostDurableSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	197, // 280: netpilot.v1.HostDurableSnapshot.preferences:type_name -> netpilot.v1.UiPreferences
-	170, // 281: netpilot.v1.HostDurableSnapshot.tunnel_lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
-	199, // 282: netpilot.v1.HostDurableSnapshot.nonterminal_public_commands:type_name -> netpilot.v1.HostCommandReceipt
-	216, // 283: netpilot.v1.HostSnapshotResponse.durable:type_name -> netpilot.v1.HostDurableSnapshot
-	174, // 284: netpilot.v1.HostSnapshotResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
-	34,  // 285: netpilot.v1.ReportUiHeartbeatRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 286: netpilot.v1.ReportUiHeartbeatRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	35,  // 287: netpilot.v1.ReportUiHeartbeatRequest.input_last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
-	34,  // 288: netpilot.v1.ReportUiSessionEndRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 289: netpilot.v1.ReportUiSessionEndRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	36,  // 290: netpilot.v1.UiTelemetryReceipt.disposition:type_name -> netpilot.v1.UiTelemetryDisposition
-	222, // 291: netpilot.v1.ReportUiHeartbeatResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
-	222, // 292: netpilot.v1.ReportUiSessionEndResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
-	106, // 293: netpilot.v1.PathProbeResult.path:type_name -> netpilot.v1.PathRef
-	37,  // 294: netpilot.v1.ProbePathsResponse.path_source:type_name -> netpilot.v1.PathProbeSource
-	38,  // 295: netpilot.v1.ProbePathsResponse.sample_mode:type_name -> netpilot.v1.PathProbeSampleMode
-	226, // 296: netpilot.v1.ProbePathsResponse.results:type_name -> netpilot.v1.PathProbeResult
-	165, // 297: netpilot.v1.ProbePathsResponse.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	261, // 298: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
-	228, // 299: netpilot.v1.ActivityRequestReceipt.ref:type_name -> netpilot.v1.ActivityRequestRef
-	39,  // 300: netpilot.v1.ActivityRequestReceipt.state:type_name -> netpilot.v1.ActivityRequestState
-	257, // 301: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
-	228, // 302: netpilot.v1.QueryActivityRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	228, // 303: netpilot.v1.BeginEnsureNotificationPermissionRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	234, // 304: netpilot.v1.EnsureNotificationPermissionRequest.begin:type_name -> netpilot.v1.BeginEnsureNotificationPermissionRequest
-	231, // 305: netpilot.v1.EnsureNotificationPermissionRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	230, // 306: netpilot.v1.EnsureNotificationPermissionResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	219, // 307: netpilot.v1.EnsureNotificationPermissionResponse.completed:type_name -> netpilot.v1.NotificationPermissionStatusResponse
-	232, // 308: netpilot.v1.EnsureNotificationPermissionResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	233, // 309: netpilot.v1.EnsureNotificationPermissionResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	228, // 310: netpilot.v1.BeginOpenSettingsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	40,  // 311: netpilot.v1.BeginOpenSettingsRequest.destination:type_name -> netpilot.v1.SettingsDestination
-	237, // 312: netpilot.v1.OpenSettingsRequest.begin:type_name -> netpilot.v1.BeginOpenSettingsRequest
-	231, // 313: netpilot.v1.OpenSettingsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	40,  // 314: netpilot.v1.SettingsActivityStatus.requested_destination:type_name -> netpilot.v1.SettingsDestination
-	40,  // 315: netpilot.v1.SettingsActivityStatus.launched_destination:type_name -> netpilot.v1.SettingsDestination
-	229, // 316: netpilot.v1.SettingsActivityStatus.launch_fence:type_name -> netpilot.v1.ActivityResumeFence
-	229, // 317: netpilot.v1.SettingsActivityStatus.resumed_fence:type_name -> netpilot.v1.ActivityResumeFence
-	230, // 318: netpilot.v1.OpenSettingsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	239, // 319: netpilot.v1.OpenSettingsResponse.activity:type_name -> netpilot.v1.SettingsActivityStatus
-	240, // 320: netpilot.v1.OpenSettingsResponse.completed:type_name -> netpilot.v1.SettingsActivityCompleted
-	232, // 321: netpilot.v1.OpenSettingsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	233, // 322: netpilot.v1.OpenSettingsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	228, // 323: netpilot.v1.BeginExportDiagnosticsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	242, // 324: netpilot.v1.BeginExportDiagnosticsRequest.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
-	243, // 325: netpilot.v1.BeginExportDiagnosticsRequest.first_chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
-	228, // 326: netpilot.v1.AppendDiagnosticsExportChunkRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	243, // 327: netpilot.v1.AppendDiagnosticsExportChunkRequest.chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
-	244, // 328: netpilot.v1.ExportDiagnosticsRequest.begin:type_name -> netpilot.v1.BeginExportDiagnosticsRequest
-	245, // 329: netpilot.v1.ExportDiagnosticsRequest.append_chunk:type_name -> netpilot.v1.AppendDiagnosticsExportChunkRequest
-	231, // 330: netpilot.v1.ExportDiagnosticsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	242, // 331: netpilot.v1.DiagnosticsExportProgress.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
-	230, // 332: netpilot.v1.ExportDiagnosticsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	247, // 333: netpilot.v1.ExportDiagnosticsResponse.progress:type_name -> netpilot.v1.DiagnosticsExportProgress
-	248, // 334: netpilot.v1.ExportDiagnosticsResponse.completed:type_name -> netpilot.v1.DiagnosticsExportCompleted
-	232, // 335: netpilot.v1.ExportDiagnosticsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	233, // 336: netpilot.v1.ExportDiagnosticsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	228, // 337: netpilot.v1.BeginPickProfileFileRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	250, // 338: netpilot.v1.PickProfileFileRequest.begin:type_name -> netpilot.v1.BeginPickProfileFileRequest
-	231, // 339: netpilot.v1.PickProfileFileRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	49,  // 340: netpilot.v1.PickedProfileFile.content_lease:type_name -> netpilot.v1.ProfileContentLease
-	230, // 341: netpilot.v1.PickProfileFileResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	252, // 342: netpilot.v1.PickProfileFileResponse.completed:type_name -> netpilot.v1.PickedProfileFile
-	232, // 343: netpilot.v1.PickProfileFileResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	233, // 344: netpilot.v1.PickProfileFileResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	345, // [345:345] is the sub-list for method output_type
-	345, // [345:345] is the sub-list for method input_type
-	345, // [345:345] is the sub-list for extension type_name
-	345, // [345:345] is the sub-list for extension extendee
-	0,   // [0:345] is the sub-list for field type_name
+	121, // 92: netpilot.v1.RuntimeTransferObservation.windows:type_name -> netpilot.v1.RuntimeTransferWindow
+	20,  // 93: netpilot.v1.RuntimeRouteDecision.reason:type_name -> netpilot.v1.RuntimeRouteChangeReason
+	170, // 94: netpilot.v1.RuntimeObservation.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	122, // 95: netpilot.v1.RuntimeObservation.transfer:type_name -> netpilot.v1.RuntimeTransferObservation
+	19,  // 96: netpilot.v1.RuntimeObservation.route_source:type_name -> netpilot.v1.RuntimeRouteSource
+	123, // 97: netpilot.v1.RuntimeObservation.route_decision:type_name -> netpilot.v1.RuntimeRouteDecision
+	108, // 98: netpilot.v1.MetricSample.path:type_name -> netpilot.v1.PathRef
+	170, // 99: netpilot.v1.MetricSample.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	21,  // 100: netpilot.v1.MetricSample.attempt_source:type_name -> netpilot.v1.FlowAttemptSource
+	109, // 101: netpilot.v1.RuntimeChange.previous_runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	119, // 102: netpilot.v1.RuntimeChange.previous_rule_overlay:type_name -> netpilot.v1.RuleOverlay
+	120, // 103: netpilot.v1.RuntimeChange.previous_decision_cache:type_name -> netpilot.v1.DecisionCache
+	125, // 104: netpilot.v1.RuntimeChange.previous_metric_samples:type_name -> netpilot.v1.MetricSample
+	109, // 105: netpilot.v1.RuntimeConfigResponse.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	108, // 106: netpilot.v1.RuntimeConfigResponse.available_paths:type_name -> netpilot.v1.PathRef
+	119, // 107: netpilot.v1.RuntimeConfigResponse.rule_overlays:type_name -> netpilot.v1.RuleOverlay
+	120, // 108: netpilot.v1.RuntimeConfigResponse.decision_cache:type_name -> netpilot.v1.DecisionCache
+	124, // 109: netpilot.v1.RuntimeConfigResponse.observations:type_name -> netpilot.v1.RuntimeObservation
+	125, // 110: netpilot.v1.RuntimeConfigResponse.metric_samples:type_name -> netpilot.v1.MetricSample
+	126, // 111: netpilot.v1.RuntimeConfigResponse.change_history:type_name -> netpilot.v1.RuntimeChange
+	261, // 112: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
+	112, // 113: netpilot.v1.RuntimeConfigResponse.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
+	113, // 114: netpilot.v1.RuntimeConfigResponse.adaptive_routing_policy:type_name -> netpilot.v1.AdaptiveRoutingPolicySummary
+	114, // 115: netpilot.v1.RuntimeConfigResponse.adaptive_routing_migration:type_name -> netpilot.v1.AdaptiveRoutingMigrationPreview
+	23,  // 116: netpilot.v1.MihomoExecutionSummary.tun_execution_mode:type_name -> netpilot.v1.TunnelArtifactTunExecutionMode
+	129, // 117: netpilot.v1.TunnelArtifactExecutionSummary.mihomo:type_name -> netpilot.v1.MihomoExecutionSummary
+	261, // 118: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	22,  // 119: netpilot.v1.PrepareTunnelArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	131, // 120: netpilot.v1.PrepareTunnelArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
+	262, // 121: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	261, // 122: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	22,  // 123: netpilot.v1.PrepareTunnelArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	136, // 124: netpilot.v1.PrepareTunnelArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
+	262, // 125: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	130, // 126: netpilot.v1.PrepareTunnelArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
+	117, // 127: netpilot.v1.PrepareTunnelArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
+	88,  // 128: netpilot.v1.PrepareTunnelArtifactResponse.app_scope:type_name -> netpilot.v1.AppVpnScope
+	50,  // 129: netpilot.v1.PreviewProfileArtifactRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	261, // 130: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	22,  // 131: netpilot.v1.PreviewProfileArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	131, // 132: netpilot.v1.PreviewProfileArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
+	262, // 133: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	50,  // 134: netpilot.v1.PreviewProfileArtifactResponse.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	261, // 135: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	22,  // 136: netpilot.v1.PreviewProfileArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	136, // 137: netpilot.v1.PreviewProfileArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
+	262, // 138: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	130, // 139: netpilot.v1.PreviewProfileArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
+	117, // 140: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
+	118, // 141: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_impact:type_name -> netpilot.v1.RoutingPolicyImpact
+	108, // 142: netpilot.v1.CompiledRuntimeRule.path:type_name -> netpilot.v1.PathRef
+	108, // 143: netpilot.v1.RuntimePolicyCommand.candidate_paths:type_name -> netpilot.v1.PathRef
+	0,   // 144: netpilot.v1.RuntimePolicyCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
+	1,   // 145: netpilot.v1.RuntimePolicyCommand.log_level:type_name -> netpilot.v1.RuntimeLogLevel
+	110, // 146: netpilot.v1.SelectBuiltInPolicyCommand.ref:type_name -> netpilot.v1.BuiltInPolicyRef
+	108, // 147: netpilot.v1.SelectBuiltInPolicyCommand.selected_proxy_path:type_name -> netpilot.v1.PathRef
+	137, // 148: netpilot.v1.UpsertCustomRoutingPolicyCommand.runtime_policy:type_name -> netpilot.v1.RuntimePolicyCommand
+	138, // 149: netpilot.v1.InitialRoutingPolicySelection.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	139, // 150: netpilot.v1.InitialRoutingPolicySelection.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
+	138, // 151: netpilot.v1.RoutingPolicyReconcileDecision.accept_builtin_resolution:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	137, // 152: netpilot.v1.UpsertRuntimePolicyRequest.policy:type_name -> netpilot.v1.RuntimePolicyCommand
+	138, // 153: netpilot.v1.UpsertRuntimePolicyRequest.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	139, // 154: netpilot.v1.UpsertRuntimePolicyRequest.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
+	261, // 155: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	110, // 156: netpilot.v1.BuiltInPolicyResolution.ref:type_name -> netpilot.v1.BuiltInPolicyRef
+	5,   // 157: netpilot.v1.BuiltInPolicyResolution.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
+	112, // 158: netpilot.v1.BuiltInPolicyResolution.resolved:type_name -> netpilot.v1.RoutingPolicyBundle
+	111, // 159: netpilot.v1.BuiltInPolicyResolution.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	144, // 160: netpilot.v1.ListBuiltInPoliciesResponse.policies:type_name -> netpilot.v1.BuiltInPolicyResolution
+	261, // 161: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	261, // 162: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
+	173, // 163: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.legacy_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	260, // 164: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	13,  // 165: netpilot.v1.RuleOverlayCommand.kind:type_name -> netpilot.v1.RuntimeMatchKind
+	108, // 166: netpilot.v1.RuleOverlayCommand.candidate_paths:type_name -> netpilot.v1.PathRef
+	0,   // 167: netpilot.v1.RuleOverlayCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
+	108, // 168: netpilot.v1.RuleOverlayCommand.fixed_path:type_name -> netpilot.v1.PathRef
+	148, // 169: netpilot.v1.UpdateRuleOverlayCommand.rule:type_name -> netpilot.v1.RuleOverlayCommand
+	148, // 170: netpilot.v1.UpsertRuleOverlayRequest.create:type_name -> netpilot.v1.RuleOverlayCommand
+	149, // 171: netpilot.v1.UpsertRuleOverlayRequest.update:type_name -> netpilot.v1.UpdateRuleOverlayCommand
+	13,  // 172: netpilot.v1.DecisionCacheMatch.match_kind:type_name -> netpilot.v1.RuntimeMatchKind
+	152, // 173: netpilot.v1.ClearDecisionCacheRequest.all:type_name -> netpilot.v1.ClearAllDecisionCache
+	153, // 174: netpilot.v1.ClearDecisionCacheRequest.match:type_name -> netpilot.v1.DecisionCacheMatch
+	260, // 175: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	261, // 176: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	259, // 177: netpilot.v1.RuntimeSessionNodeTraffic.nodes:type_name -> netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	24,  // 178: netpilot.v1.RuntimeMonitorStatus.connection_state:type_name -> netpilot.v1.RuntimeMonitorConnectionState
+	115, // 179: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan:type_name -> netpilot.v1.AdaptiveRoutePlanStatus
+	116, // 180: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_outcome:type_name -> netpilot.v1.AdaptiveRoutePlanOutcome
+	12,  // 181: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_refresh_state:type_name -> netpilot.v1.AdaptiveRoutePlanRefreshState
+	164, // 182: netpilot.v1.RuntimeMonitorStatus.scoped_enhancement:type_name -> netpilot.v1.ScopedEnhancementExecutionStatus
+	163, // 183: netpilot.v1.RuntimeMonitorStatus.route_authority_source:type_name -> netpilot.v1.RouteAuthoritySource
+	161, // 184: netpilot.v1.RuntimeMonitorStatus.session_node_traffic:type_name -> netpilot.v1.RuntimeSessionNodeTraffic
+	165, // 185: netpilot.v1.TunnelSessionCursor.ref:type_name -> netpilot.v1.TunnelSessionRef
+	166, // 186: netpilot.v1.TunnelSessionExpectation.session:type_name -> netpilot.v1.TunnelSessionCursor
+	172, // 187: netpilot.v1.TunnelSessionExpectation.corrupt:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	261, // 188: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
+	26,  // 189: netpilot.v1.RuntimeEvidenceProducerRef.kind:type_name -> netpilot.v1.RuntimeEvidenceProducerKind
+	166, // 190: netpilot.v1.RuntimeEvidenceProvenance.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	168, // 191: netpilot.v1.RuntimeEvidenceProvenance.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	169, // 192: netpilot.v1.RuntimeEvidenceProvenance.producer:type_name -> netpilot.v1.RuntimeEvidenceProducerRef
+	166, // 193: netpilot.v1.RuntimeEvidenceOwner.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	168, // 194: netpilot.v1.RuntimeEvidenceOwner.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	25,  // 195: netpilot.v1.TunnelArtifactApplySnapshot.state:type_name -> netpilot.v1.TunnelArtifactApplyState
+	261, // 196: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
+	261, // 197: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
+	168, // 198: netpilot.v1.TunnelArtifactApplySnapshot.desired_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	168, // 199: netpilot.v1.TunnelArtifactApplySnapshot.applied_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	263, // 200: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
+	14,  // 201: netpilot.v1.TunnelLifecycleSnapshot.state:type_name -> netpilot.v1.TunnelLifecycleState
+	167, // 202: netpilot.v1.TunnelLifecycleSnapshot.session:type_name -> netpilot.v1.TunnelSessionExpectation
+	173, // 203: netpilot.v1.TunnelLifecycleSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	174, // 204: netpilot.v1.TunnelLifecycleSnapshot.artifact_apply:type_name -> netpilot.v1.TunnelArtifactApplySnapshot
+	263, // 205: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
+	27,  // 206: netpilot.v1.TunnelTransitionSnapshot.phase:type_name -> netpilot.v1.TunnelTransitionPhase
+	28,  // 207: netpilot.v1.TunnelRuntimeEvent.kind:type_name -> netpilot.v1.TunnelRuntimeEventKind
+	14,  // 208: netpilot.v1.TunnelRuntimeEvent.lifecycle_state:type_name -> netpilot.v1.TunnelLifecycleState
+	176, // 209: netpilot.v1.TunnelRuntimeSnapshot.control_endpoint:type_name -> netpilot.v1.TunnelControlEndpoint
+	162, // 210: netpilot.v1.TunnelRuntimeSnapshot.monitor:type_name -> netpilot.v1.RuntimeMonitorStatus
+	178, // 211: netpilot.v1.TunnelRuntimeSnapshot.events:type_name -> netpilot.v1.TunnelRuntimeEvent
+	177, // 212: netpilot.v1.TunnelRuntimeSnapshot.transition:type_name -> netpilot.v1.TunnelTransitionSnapshot
+	175, // 213: netpilot.v1.TunnelStatusResponse.lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
+	179, // 214: netpilot.v1.TunnelStatusResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
+	36,  // 215: netpilot.v1.UiSessionDiagnostics.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 216: netpilot.v1.UiSessionDiagnostics.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	37,  // 217: netpilot.v1.PointerInputDiagnostics.last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
+	36,  // 218: netpilot.v1.UiWatchdogDiagnostics.last_stall_lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 219: netpilot.v1.UiWatchdogDiagnostics.last_stall_tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	29,  // 220: netpilot.v1.UiTelemetryOwnerDiagnostics.state:type_name -> netpilot.v1.UiTelemetryOwnerState
+	30,  // 221: netpilot.v1.UiTelemetryOwnerDiagnostics.last_terminal:type_name -> netpilot.v1.UiTelemetryTerminalKind
+	183, // 222: netpilot.v1.UiHostDiagnostics.current_session:type_name -> netpilot.v1.UiSessionDiagnostics
+	184, // 223: netpilot.v1.UiHostDiagnostics.current_frames:type_name -> netpilot.v1.UiFrameDiagnostics
+	185, // 224: netpilot.v1.UiHostDiagnostics.current_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	183, // 225: netpilot.v1.UiHostDiagnostics.previous_session:type_name -> netpilot.v1.UiSessionDiagnostics
+	184, // 226: netpilot.v1.UiHostDiagnostics.previous_frames:type_name -> netpilot.v1.UiFrameDiagnostics
+	185, // 227: netpilot.v1.UiHostDiagnostics.previous_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	186, // 228: netpilot.v1.UiHostDiagnostics.watchdog:type_name -> netpilot.v1.UiWatchdogDiagnostics
+	187, // 229: netpilot.v1.UiHostDiagnostics.telemetry_owner:type_name -> netpilot.v1.UiTelemetryOwnerDiagnostics
+	166, // 230: netpilot.v1.AndroidVpnServiceDiagnosticsBinding.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	193, // 231: netpilot.v1.AndroidVpnDataPlaneDiagnostics.exact_physical_route:type_name -> netpilot.v1.AndroidVpnExactRouteDiagnostics
+	194, // 232: netpilot.v1.AndroidVpnDataPlaneDiagnostics.service_binding:type_name -> netpilot.v1.AndroidVpnServiceDiagnosticsBinding
+	189, // 233: netpilot.v1.AndroidHostDiagnostics.os:type_name -> netpilot.v1.AndroidOsDiagnostics
+	190, // 234: netpilot.v1.AndroidHostDiagnostics.device:type_name -> netpilot.v1.AndroidDeviceDiagnostics
+	31,  // 235: netpilot.v1.AndroidHostDiagnostics.battery_optimization:type_name -> netpilot.v1.AndroidBatteryOptimizationState
+	191, // 236: netpilot.v1.AndroidHostDiagnostics.main_looper:type_name -> netpilot.v1.AndroidMainLooperDiagnostics
+	185, // 237: netpilot.v1.AndroidHostDiagnostics.native_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	185, // 238: netpilot.v1.AndroidHostDiagnostics.previous_native_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	192, // 239: netpilot.v1.AndroidHostDiagnostics.recent_application_exits:type_name -> netpilot.v1.AndroidApplicationExitInfo
+	195, // 240: netpilot.v1.AndroidHostDiagnostics.vpn_data_plane:type_name -> netpilot.v1.AndroidVpnDataPlaneDiagnostics
+	32,  // 241: netpilot.v1.HostDiagnosticCollectionIssue.section:type_name -> netpilot.v1.HostDiagnosticSection
+	264, // 242: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
+	182, // 243: netpilot.v1.HostDiagnosticsSnapshot.app:type_name -> netpilot.v1.HostApplicationDiagnostics
+	188, // 244: netpilot.v1.HostDiagnosticsSnapshot.ui:type_name -> netpilot.v1.UiHostDiagnostics
+	197, // 245: netpilot.v1.HostDiagnosticsSnapshot.collection_issues:type_name -> netpilot.v1.HostDiagnosticCollectionIssue
+	196, // 246: netpilot.v1.HostDiagnosticsSnapshot.android:type_name -> netpilot.v1.AndroidHostDiagnostics
+	198, // 247: netpilot.v1.HostDiagnosticsResponse.diagnostics:type_name -> netpilot.v1.HostDiagnosticsSnapshot
+	33,  // 248: netpilot.v1.UiPreferences.experience_mode:type_name -> netpilot.v1.ExperienceMode
+	202, // 249: netpilot.v1.LoadUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	265, // 250: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
+	266, // 251: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
+	34,  // 252: netpilot.v1.HostCommandReceipt.phase:type_name -> netpilot.v1.HostCommandPhase
+	166, // 253: netpilot.v1.HostCommandReceipt.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	263, // 254: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	173, // 255: netpilot.v1.HostCommandReceipt.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	173, // 256: netpilot.v1.UpdateUiPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	33,  // 257: netpilot.v1.UpdateUiPreferencesRequest.experience_mode:type_name -> netpilot.v1.ExperienceMode
+	202, // 258: netpilot.v1.UpdateUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	204, // 259: netpilot.v1.UpdateUiPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	167, // 260: netpilot.v1.ApplyTunnelPreferencesRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
+	173, // 261: netpilot.v1.ApplyTunnelPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	202, // 262: netpilot.v1.ApplyTunnelPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	204, // 263: netpilot.v1.ApplyTunnelPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	181, // 264: netpilot.v1.ApplyTunnelPreferencesResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	167, // 265: netpilot.v1.StartTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
+	173, // 266: netpilot.v1.StartTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	204, // 267: netpilot.v1.StartTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	181, // 268: netpilot.v1.StartTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	166, // 269: netpilot.v1.StopTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionCursor
+	35,  // 270: netpilot.v1.StopTunnelRequest.reason:type_name -> netpilot.v1.TunnelStopReason
+	173, // 271: netpilot.v1.StopTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	204, // 272: netpilot.v1.StopTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	181, // 273: netpilot.v1.StopTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	172, // 274: netpilot.v1.RecoverTunnelSessionRequest.expected_corrupt_snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	172, // 275: netpilot.v1.TunnelSessionRecoveryEvidence.snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	204, // 276: netpilot.v1.RecoverTunnelSessionResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	181, // 277: netpilot.v1.RecoverTunnelSessionResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	214, // 278: netpilot.v1.RecoverTunnelSessionResponse.evidence:type_name -> netpilot.v1.TunnelSessionRecoveryEvidence
+	265, // 279: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
+	204, // 280: netpilot.v1.QueryHostCommandResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	266, // 281: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
+	204, // 282: netpilot.v1.ListHostCommandsResponse.commands:type_name -> netpilot.v1.HostCommandReceipt
+	173, // 283: netpilot.v1.ListHostCommandsResponse.snapshot_version:type_name -> netpilot.v1.HostStateVersion
+	173, // 284: netpilot.v1.HostDurableSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	202, // 285: netpilot.v1.HostDurableSnapshot.preferences:type_name -> netpilot.v1.UiPreferences
+	175, // 286: netpilot.v1.HostDurableSnapshot.tunnel_lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
+	204, // 287: netpilot.v1.HostDurableSnapshot.nonterminal_public_commands:type_name -> netpilot.v1.HostCommandReceipt
+	221, // 288: netpilot.v1.HostSnapshotResponse.durable:type_name -> netpilot.v1.HostDurableSnapshot
+	179, // 289: netpilot.v1.HostSnapshotResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
+	36,  // 290: netpilot.v1.ReportUiHeartbeatRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 291: netpilot.v1.ReportUiHeartbeatRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	37,  // 292: netpilot.v1.ReportUiHeartbeatRequest.input_last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
+	36,  // 293: netpilot.v1.ReportUiSessionEndRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 294: netpilot.v1.ReportUiSessionEndRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	38,  // 295: netpilot.v1.UiTelemetryReceipt.disposition:type_name -> netpilot.v1.UiTelemetryDisposition
+	227, // 296: netpilot.v1.ReportUiHeartbeatResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
+	227, // 297: netpilot.v1.ReportUiSessionEndResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
+	108, // 298: netpilot.v1.PathProbeResult.path:type_name -> netpilot.v1.PathRef
+	39,  // 299: netpilot.v1.ProbePathsResponse.path_source:type_name -> netpilot.v1.PathProbeSource
+	40,  // 300: netpilot.v1.ProbePathsResponse.sample_mode:type_name -> netpilot.v1.PathProbeSampleMode
+	231, // 301: netpilot.v1.ProbePathsResponse.results:type_name -> netpilot.v1.PathProbeResult
+	170, // 302: netpilot.v1.ProbePathsResponse.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	267, // 303: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
+	233, // 304: netpilot.v1.ActivityRequestReceipt.ref:type_name -> netpilot.v1.ActivityRequestRef
+	41,  // 305: netpilot.v1.ActivityRequestReceipt.state:type_name -> netpilot.v1.ActivityRequestState
+	263, // 306: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	233, // 307: netpilot.v1.QueryActivityRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	233, // 308: netpilot.v1.BeginEnsureNotificationPermissionRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	239, // 309: netpilot.v1.EnsureNotificationPermissionRequest.begin:type_name -> netpilot.v1.BeginEnsureNotificationPermissionRequest
+	236, // 310: netpilot.v1.EnsureNotificationPermissionRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	235, // 311: netpilot.v1.EnsureNotificationPermissionResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	224, // 312: netpilot.v1.EnsureNotificationPermissionResponse.completed:type_name -> netpilot.v1.NotificationPermissionStatusResponse
+	237, // 313: netpilot.v1.EnsureNotificationPermissionResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	238, // 314: netpilot.v1.EnsureNotificationPermissionResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	233, // 315: netpilot.v1.BeginOpenSettingsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	42,  // 316: netpilot.v1.BeginOpenSettingsRequest.destination:type_name -> netpilot.v1.SettingsDestination
+	242, // 317: netpilot.v1.OpenSettingsRequest.begin:type_name -> netpilot.v1.BeginOpenSettingsRequest
+	236, // 318: netpilot.v1.OpenSettingsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	42,  // 319: netpilot.v1.SettingsActivityStatus.requested_destination:type_name -> netpilot.v1.SettingsDestination
+	42,  // 320: netpilot.v1.SettingsActivityStatus.launched_destination:type_name -> netpilot.v1.SettingsDestination
+	234, // 321: netpilot.v1.SettingsActivityStatus.launch_fence:type_name -> netpilot.v1.ActivityResumeFence
+	234, // 322: netpilot.v1.SettingsActivityStatus.resumed_fence:type_name -> netpilot.v1.ActivityResumeFence
+	235, // 323: netpilot.v1.OpenSettingsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	244, // 324: netpilot.v1.OpenSettingsResponse.activity:type_name -> netpilot.v1.SettingsActivityStatus
+	245, // 325: netpilot.v1.OpenSettingsResponse.completed:type_name -> netpilot.v1.SettingsActivityCompleted
+	237, // 326: netpilot.v1.OpenSettingsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	238, // 327: netpilot.v1.OpenSettingsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	233, // 328: netpilot.v1.BeginExportDiagnosticsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	247, // 329: netpilot.v1.BeginExportDiagnosticsRequest.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
+	248, // 330: netpilot.v1.BeginExportDiagnosticsRequest.first_chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
+	233, // 331: netpilot.v1.AppendDiagnosticsExportChunkRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	248, // 332: netpilot.v1.AppendDiagnosticsExportChunkRequest.chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
+	249, // 333: netpilot.v1.ExportDiagnosticsRequest.begin:type_name -> netpilot.v1.BeginExportDiagnosticsRequest
+	250, // 334: netpilot.v1.ExportDiagnosticsRequest.append_chunk:type_name -> netpilot.v1.AppendDiagnosticsExportChunkRequest
+	236, // 335: netpilot.v1.ExportDiagnosticsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	247, // 336: netpilot.v1.DiagnosticsExportProgress.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
+	235, // 337: netpilot.v1.ExportDiagnosticsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	252, // 338: netpilot.v1.ExportDiagnosticsResponse.progress:type_name -> netpilot.v1.DiagnosticsExportProgress
+	253, // 339: netpilot.v1.ExportDiagnosticsResponse.completed:type_name -> netpilot.v1.DiagnosticsExportCompleted
+	237, // 340: netpilot.v1.ExportDiagnosticsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	238, // 341: netpilot.v1.ExportDiagnosticsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	233, // 342: netpilot.v1.BeginPickProfileFileRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	255, // 343: netpilot.v1.PickProfileFileRequest.begin:type_name -> netpilot.v1.BeginPickProfileFileRequest
+	236, // 344: netpilot.v1.PickProfileFileRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	51,  // 345: netpilot.v1.PickedProfileFile.content_lease:type_name -> netpilot.v1.ProfileContentLease
+	235, // 346: netpilot.v1.PickProfileFileResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	257, // 347: netpilot.v1.PickProfileFileResponse.completed:type_name -> netpilot.v1.PickedProfileFile
+	237, // 348: netpilot.v1.PickProfileFileResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	238, // 349: netpilot.v1.PickProfileFileResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	160, // 350: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry.value:type_name -> netpilot.v1.RuntimeNodeTraffic
+	351, // [351:351] is the sub-list for method output_type
+	351, // [351:351] is the sub-list for method input_type
+	351, // [351:351] is the sub-list for extension type_name
+	351, // [351:351] is the sub-list for extension extendee
+	0,   // [0:351] is the sub-list for field type_name
 }
 
 func init() { file_netpilot_v1_read_models_proto_init() }
@@ -22026,124 +22359,124 @@ func file_netpilot_v1_read_models_proto_init() {
 	file_netpilot_v1_read_models_proto_msgTypes[73].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[74].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[76].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[82].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[85].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[86].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[83].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[86].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[87].OneofWrappers = []any{
 		(*TunnelArtifactExecutionSummary_Mihomo)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[87].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[88].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[90].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[89].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[91].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[93].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[92].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[94].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[95].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[96].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[96].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[97].OneofWrappers = []any{
 		(*InitialRoutingPolicySelection_BuiltIn)(nil),
 		(*InitialRoutingPolicySelection_Custom)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[97].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[98].OneofWrappers = []any{
 		(*RoutingPolicyReconcileDecision_AcceptBuiltinResolution)(nil),
 		(*RoutingPolicyReconcileDecision_AcknowledgeCustomNeedsAttention)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[99].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[102].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[104].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[106].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[100].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[103].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[105].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[107].OneofWrappers = []any{
 		(*UpsertRuleOverlayRequest_Create)(nil),
 		(*UpsertRuleOverlayRequest_Update)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[107].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[110].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[108].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[111].OneofWrappers = []any{
 		(*ClearDecisionCacheRequest_All)(nil),
 		(*ClearDecisionCacheRequest_Match)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[115].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[118].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[121].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[116].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[121].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[124].OneofWrappers = []any{
 		(*TunnelSessionExpectation_Absent)(nil),
 		(*TunnelSessionExpectation_Session)(nil),
 		(*TunnelSessionExpectation_Corrupt)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[122].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[128].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[129].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[130].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[125].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[131].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[132].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[133].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[134].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[135].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[136].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[137].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[138].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[139].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[140].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[141].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[142].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[143].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[144].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[145].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[146].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[147].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[148].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[149].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[150].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[152].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[151].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[152].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[153].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[155].OneofWrappers = []any{
 		(*HostDiagnosticsSnapshot_Android)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[156].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[159].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[161].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[163].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[178].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[179].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[180].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[162].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[164].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[166].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[181].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[182].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[183].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[184].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[185].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[186].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[187].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[188].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[189].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[190].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[191].OneofWrappers = []any{}
 	file_netpilot_v1_read_models_proto_msgTypes[192].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[194].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[194].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[195].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[197].OneofWrappers = []any{
 		(*EnsureNotificationPermissionRequest_Begin)(nil),
 		(*EnsureNotificationPermissionRequest_Query)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[195].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[198].OneofWrappers = []any{
 		(*EnsureNotificationPermissionResponse_Completed)(nil),
 		(*EnsureNotificationPermissionResponse_Cancelled)(nil),
 		(*EnsureNotificationPermissionResponse_Expired)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[196].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[197].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[199].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[200].OneofWrappers = []any{
 		(*OpenSettingsRequest_Begin)(nil),
 		(*OpenSettingsRequest_Query)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[198].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[200].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[201].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[203].OneofWrappers = []any{
 		(*OpenSettingsResponse_Completed)(nil),
 		(*OpenSettingsResponse_Cancelled)(nil),
 		(*OpenSettingsResponse_Expired)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[201].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[202].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[205].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[204].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[205].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[208].OneofWrappers = []any{
 		(*ExportDiagnosticsRequest_Begin)(nil),
 		(*ExportDiagnosticsRequest_AppendChunk)(nil),
 		(*ExportDiagnosticsRequest_Query)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[206].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[207].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[208].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[209].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[210].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[211].OneofWrappers = []any{
 		(*ExportDiagnosticsResponse_Completed)(nil),
 		(*ExportDiagnosticsResponse_Cancelled)(nil),
 		(*ExportDiagnosticsResponse_Expired)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[210].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[213].OneofWrappers = []any{
 		(*PickProfileFileRequest_Begin)(nil),
 		(*PickProfileFileRequest_Query)(nil),
 	}
-	file_netpilot_v1_read_models_proto_msgTypes[211].OneofWrappers = []any{}
-	file_netpilot_v1_read_models_proto_msgTypes[212].OneofWrappers = []any{
+	file_netpilot_v1_read_models_proto_msgTypes[214].OneofWrappers = []any{}
+	file_netpilot_v1_read_models_proto_msgTypes[215].OneofWrappers = []any{
 		(*PickProfileFileResponse_Completed)(nil),
 		(*PickProfileFileResponse_Cancelled)(nil),
 		(*PickProfileFileResponse_Expired)(nil),
@@ -22153,8 +22486,8 @@ func file_netpilot_v1_read_models_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_netpilot_v1_read_models_proto_rawDesc), len(file_netpilot_v1_read_models_proto_rawDesc)),
-			NumEnums:      41,
-			NumMessages:   213,
+			NumEnums:      43,
+			NumMessages:   217,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

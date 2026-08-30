@@ -22,6 +22,7 @@ import 'ordinary_traffic_scope.dart';
 part 'ordinary_traffic_setup_view.dart';
 part 'daily_rule_selection.dart';
 part 'ordinary_backup_picker.dart';
+part 'restore_routing_view.dart';
 
 // Only fixed Core grant paths can be disclosed as additional technical details.
 // Values/descriptions and unrecognized field names never enter this display.
@@ -225,6 +226,7 @@ class EnhancementGrantsPage extends StatefulWidget {
       required this.operations,
       this.initialTarget,
       this.targetOnly = false,
+      this.restoreGrantSha256,
       this.ordinaryTraffic = false,
       this.onOrdinarySetupFinished,
       this.suggestedRule,
@@ -236,10 +238,12 @@ class EnhancementGrantsPage extends StatefulWidget {
       super.key})
       : assert(!ordinaryTraffic || initialTarget == null),
         assert(!targetOnly || initialTarget != null),
+        assert(restoreGrantSha256 == null || !targetOnly && !ordinaryTraffic),
         assert(onOrdinarySetupFinished == null || ordinaryTraffic);
   final bool ordinaryTraffic;
   final VoidCallback? onOrdinarySetupFinished;
   final bool targetOnly;
+  final String? restoreGrantSha256;
   final DailyRuleHint? suggestedRule;
   final Future<void> Function()? openAdvanced;
   final EnhancementGrantClientPort client;
@@ -320,6 +324,27 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       widget.operations.snapshot != null &&
       widget.operations.store != null;
   bool get _mayReview => widget.operations.canCreate && !_pending;
+  pb.EnhancementGrantSlot? get _restorableSlot {
+    final grant = widget.restoreGrantSha256;
+    final desired = _desired;
+    if (grant == null ||
+        desired == null ||
+        desired.profileId != widget.profileId ||
+        !_sourceCurrent ||
+        _snapshotStale) {
+      return null;
+    }
+    return desired.slots
+        .where((slot) =>
+            slot.desiredState == 'active' &&
+            slot.record.identitySha256 == grant &&
+            slot.record.source.configurationRevision ==
+                desired.configurationRevision &&
+            (slot.record.expiresAtUnixMs.toInt() == 0 ||
+                slot.record.expiresAtUnixMs.toInt() > _nowMs))
+        .singleOrNull;
+  }
+
   bool get _hasScope => widget.targetOnly
       ? _selectedTarget?.target == enhancementCacheTarget(widget.initialTarget!)
       : _selectedGroup != null ||
@@ -392,7 +417,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       widget.operations.addListener(_operationChanged);
     }
     final authorityChanged = _observeAuthority();
-    if (!widget.isCurrent() || authorityChanged) {
+    if (!widget.isCurrent() ||
+        authorityChanged ||
+        oldWidget.restoreGrantSha256 != widget.restoreGrantSha256) {
       _rememberScopeDraft();
       _deadlineTimer?.cancel();
       _snapshotStale = true;
@@ -599,6 +626,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           throw StateError(
               'Configuration changed; return to the original configuration');
         }
+        if (widget.restoreGrantSha256 != null) break;
         final authority = source.tunnel.runtime.monitor?.routeAuthoritySource;
         if (!(authority != null &&
             authority.profileId == widget.profileId &&
@@ -705,12 +733,16 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _tunnel = source.tunnel;
         _lastSourceReadUnixMs = sourceReadUnixMs;
         final currentAuthority = widget.authorityToken?.call();
-        final usable = widget.authorityToken == null ||
-            authorityRevision == _authorityRevision &&
-                authorityAtRead != null &&
-                currentAuthority == authorityAtRead &&
-                currentAuthority?.matchesSource(source.config, source.tunnel) ==
-                    true;
+        final usable = (widget.authorityToken == null ||
+                authorityRevision == _authorityRevision &&
+                    authorityAtRead != null &&
+                    currentAuthority == authorityAtRead &&
+                    currentAuthority?.matchesSource(
+                            source.config, source.tunnel) ==
+                        true) &&
+            (widget.restoreGrantSha256 == null ||
+                desired.configurationRevision ==
+                    source.config.configurationRevision);
         _snapshotStale = !usable;
         _sourceAuthority = usable ? currentAuthority : null;
         _choices = usable ? choices : null;
@@ -1581,7 +1613,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   Future<void> _revokeSavedSlot(pb.EnhancementGrantSlot displayed) async {
     if (_busy || !_current || !_mayReview || _desired == null) return;
     if (widget.targetOnly && !_isExactSavedSlot(displayed)) return;
-    if ((widget.ordinaryTraffic || widget.targetOnly) &&
+    if (widget.restoreGrantSha256 != null && _restorableSlot != displayed) {
+      return;
+    }
+    if ((widget.ordinaryTraffic ||
+            widget.targetOnly ||
+            widget.restoreGrantSha256 != null) &&
         (ModalRoute.isCurrentOf(context) == false ||
             !_desired!.slots.any((s) => s == displayed))) {
       return;
@@ -1679,6 +1716,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               epoch == _readEpoch &&
               (!widget.ordinaryTraffic ||
                   ModalRoute.isCurrentOf(context) != false) &&
+              (widget.restoreGrantSha256 == null ||
+                  record != null &&
+                      ModalRoute.isCurrentOf(context) != false &&
+                      _restorableSlot?.record.identitySha256 ==
+                          record.identitySha256) &&
               (!command.hasConfirmEnhancementGrant() ||
                   _sourceCurrent &&
                       !_snapshotStale &&
@@ -1736,6 +1778,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   @override
   Widget build(BuildContext context) {
     if (widget.ordinaryTraffic) return _ordinaryPage();
+    if (widget.restoreGrantSha256 != null) return _restoreRoutingPage(context);
     final zh = context.appLanguage == AppLanguage.zh;
     String s(String cn, String en) => zh ? cn : en;
     final exactTarget = widget.targetOnly ? widget.initialTarget! : null;
@@ -1766,7 +1809,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     return Scaffold(
         appBar: AppBar(
             title: Text(exactTarget == null
-                ? s('增强授权', 'Enhancement permissions')
+                ? context.t.reroutingPermissionsTitle
                 : s('目标选路', 'Target routing'))),
         body: Column(children: [
           if (widget.connectionControlsBuilder case final controls?)

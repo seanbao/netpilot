@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
+import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
+import '../bridge/models/runtime_models.dart';
+import '../bridge/models/tunnel_models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
@@ -12,52 +15,102 @@ import 'home_network_scene.dart';
 typedef HomeNodeInspection = ({
   HomeNetworkNode node,
   List<HomeNetworkConnection> connections,
+  RuntimeNodeTrafficView? sessionTraffic,
 });
 
 const homeNetworkInspectionCloseSemanticsIdentifier =
     'netpilot.home.network_inspection.close';
 
-enum _LineAction { record, check, adjustRouting }
+enum _LineAction { record, check, adjustRouting, restoreRouting }
 
 String homeNetworkPath(BuildContext context, HomeNetworkConnection line) =>
-    (line.direct && line.hops.isEmpty ? const ['DIRECT'] : line.hops)
-        .map((name) {
+    _routePath(context,
+        line.direct && line.hops.isEmpty ? const ['DIRECT'] : line.hops);
+
+String _routePath(BuildContext context, Iterable<String> hops) =>
+    hops.map((name) {
       return name.toUpperCase() == 'DIRECT'
           ? targetText(context, '直连', 'Direct')
           : name;
     }).join(' → ');
 
+String? _originalRoute(BuildContext context, HomeNetworkConnection line) {
+  final decision = line.observation.routeDecision;
+  if (decision == null || decision.originalAdapter.isEmpty) return null;
+  return _routePath(context, [
+    decision.originalAdapter,
+    if (decision.originalLeaf.isNotEmpty &&
+        decision.originalLeaf != decision.originalAdapter)
+      decision.originalLeaf,
+  ]);
+}
+
+String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
+    switch (line.observation.routeDecision?.reason) {
+      RuntimeRouteChangeReason.fallback => targetText(
+          context,
+          '首选线路未能连接，这次改走备用线路。',
+          'The first path could not connect. This connection used a backup.'),
+      RuntimeRouteChangeReason.transferComparison => targetText(
+          context,
+          'NetPilot 根据这个目标的传输记录选了这条线路。',
+          'NetPilot chose this path after comparing transfer records for this destination.'),
+      RuntimeRouteChangeReason.trial => targetText(context, '这次连接使用了获准试用的线路。',
+          'This connection used an approved trial path.'),
+      _ => null,
+    };
+
 AccessMapLineReadings homeInlineLineReadings(
     BuildContext context, HomeNetworkConnection line) {
   final flow = line.observation;
   final sample = line.transfer;
+  final changed = flow.routeSource == RuntimeRouteSource.netpilot;
   return (
     sent: formatByteCount(flow.uploadBytes),
     received: formatByteCount(flow.downloadBytes),
-    facts: sample == null ? const [] : _downloadReadings(context, sample),
+    facts: [
+      if (changed) ...[
+        if (_originalRoute(context, line) case final route?)
+          '${targetText(context, '原配置出口', 'Original route')} · $route',
+        if (_routeReason(context, line) case final reason?) reason,
+      ],
+      if (sample != null) ..._downloadReadings(context, sample),
+    ],
   );
 }
 
 ({String title, String subtitle, List<String> facts}) homeInlineNodeReadout(
     BuildContext context, HomeNodeInspection details) {
   final flows = details.connections;
-  final volume = _nodeVolume(flows);
+  final volume = details.sessionTraffic;
   return (
     title: details.node.name,
     subtitle: _nodeSubtitle(context, details.node),
     facts: [
       targetText(context, '近期连接 ${flows.length}',
           'Recent connections ${flows.length}'),
-      if (flows.isNotEmpty) ..._volumeReadings(context, volume.up, volume.down),
+      if (volume == null)
+        targetText(context, '累计流量暂不可读', 'Session totals unavailable')
+      else
+        ..._volumeReadings(context, volume.upload, volume.download,
+            cumulative: true),
     ],
   );
 }
 
-List<String> _volumeReadings(BuildContext context, int upload, int download) =>
-    [
-      '${targetText(context, '上传', 'Uploaded')}  ${formatByteCount(upload)}',
-      '${targetText(context, '下载', 'Downloaded')}  ${formatByteCount(download)}',
-    ];
+List<String> _volumeReadings(BuildContext context, int upload, int download,
+    {bool cumulative = false}) {
+  final uploadLabel = cumulative
+      ? targetText(context, '累计上传', 'Session upload')
+      : targetText(context, '上传', 'Uploaded');
+  final downloadLabel = cumulative
+      ? targetText(context, '累计下载', 'Session download')
+      : targetText(context, '下载', 'Downloaded');
+  return [
+    '$uploadLabel  ${formatByteCount(upload)}',
+    '$downloadLabel  ${formatByteCount(download)}',
+  ];
+}
 
 List<String> _downloadReadings(
         BuildContext context, HomeNetworkTransfer sample) =>
@@ -78,15 +131,6 @@ String _nodeSubtitle(BuildContext context, HomeNetworkNode node) {
   };
   return [kind, if (node.protocol.isNotEmpty) node.protocol].join(' · ');
 }
-
-({int up, int down}) _nodeVolume(List<HomeNetworkConnection> flows) =>
-    flows.fold(
-      (up: 0, down: 0),
-      (sum, line) => (
-        up: sum.up + line.observation.uploadBytes,
-        down: sum.down + line.observation.downloadBytes,
-      ),
-    );
 
 Future<T?> showHomeNetworkInspectionSheet<T>(
   BuildContext context, {
@@ -120,8 +164,13 @@ Future<void> showHomeLineDetails(
   ValueChanged<TargetIdentityView>? onOpen,
   ValueChanged<TargetIdentityView>? onCheck,
   ValueChanged<TargetIdentityView>? onAdjustRouting,
+  ValueChanged<HomeNetworkConnection>? onRestoreRouting,
 }) async {
   final canCheck = line.target.protocol == 'tcp' && onCheck != null;
+  final rerouted = line.observation.routeSource == RuntimeRouteSource.netpilot;
+  final canRestore = rerouted &&
+      onRestoreRouting != null &&
+      line.observation.routeDecision?.grantSha256.isNotEmpty == true;
   final observedRule = line.observation.rule.trim();
   final action = await showHomeNetworkInspectionSheet<_LineAction>(
     context,
@@ -142,12 +191,27 @@ Future<void> showHomeLineDetails(
           Text(homeNetworkConnectionState(context, line),
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
+          if (_originalRoute(context, line) case final route?)
+            Text('${targetText(context, '原配置出口', 'Original route')} · $route'),
           Text(line.hops.isEmpty && !line.direct
               ? targetText(context, '未记录走哪条线路', 'No route recorded')
               : '${targetText(context, '实际线路', 'Actual route')} · '
                   '${targetText(context, '本机', 'This device')} → '
                   '${homeNetworkPath(context, line)} → '
                   '${targetEndpoint(line.target)}'),
+          if (targetRouteSourceLabel(context, line.observation.routeSource)
+              case final source?)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(source, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          if (rerouted) ...[
+            Text(_routeReason(context, line) ??
+                targetText(context, '这次换线的原因未记录。',
+                    'The reason for this route change was not recorded.')),
+            Text(targetText(
+                context, '应用访问结果待确认。', 'App access is unconfirmed.')),
+          ],
           if (observedRule.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -172,7 +236,10 @@ Future<void> showHomeLineDetails(
                 'No connection delay measurements for this line'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (canCheck || onOpen != null || onAdjustRouting != null) ...[
+          if (canCheck ||
+              canRestore ||
+              onOpen != null ||
+              onAdjustRouting != null) ...[
             const SizedBox(height: 14),
             Wrap(
               spacing: 10,
@@ -185,6 +252,15 @@ Future<void> showHomeLineDetails(
                     icon: const Icon(Icons.fact_check_outlined),
                     label: Text(targetText(
                         context, '按当前规则检查', 'Check under current rules')),
+                  ),
+                if (canRestore)
+                  OutlinedButton.icon(
+                    key: const Key('network-line-restore-routing'),
+                    onPressed: () =>
+                        Navigator.pop(context, _LineAction.restoreRouting),
+                    icon: const Icon(Icons.undo_rounded),
+                    label: Text(targetText(
+                        context, '恢复按原配置', 'Restore original routing')),
                   ),
                 if (onAdjustRouting != null)
                   TextButton.icon(
@@ -218,6 +294,8 @@ Future<void> showHomeLineDetails(
       onOpen?.call(line.target);
     case _LineAction.adjustRouting:
       onAdjustRouting?.call(line.target);
+    case _LineAction.restoreRouting:
+      onRestoreRouting?.call(line);
     case null:
       break;
   }
@@ -229,6 +307,7 @@ Future<void> showHomeNodeDetails(
   ValueChanged<TargetIdentityView>? onOpen,
   ValueChanged<TargetIdentityView>? onCheck,
   ValueChanged<TargetIdentityView>? onAdjustRouting,
+  ValueChanged<HomeNetworkConnection>? onRestoreRouting,
 }) async {
   inspection.ignore();
   final line = await showHomeNetworkInspectionSheet<HomeNetworkConnection>(
@@ -263,7 +342,10 @@ Future<void> showHomeNodeDetails(
   );
   if (line != null && context.mounted) {
     await showHomeLineDetails(context, line,
-        onOpen: onOpen, onCheck: onCheck, onAdjustRouting: onAdjustRouting);
+        onOpen: onOpen,
+        onCheck: onCheck,
+        onAdjustRouting: onAdjustRouting,
+        onRestoreRouting: onRestoreRouting);
   }
 }
 
@@ -413,7 +495,7 @@ class _NodeReadings extends StatelessWidget {
   Widget build(BuildContext context) {
     final flows = details.connections;
     final node = details.node;
-    final volume = _nodeVolume(flows);
+    final volume = details.sessionTraffic;
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -436,15 +518,22 @@ class _NodeReadings extends StatelessWidget {
                     subtitle: _nodeSubtitle(context, node),
                   ),
                   const SizedBox(height: 14),
+                  if (volume == null)
+                    Text(targetText(
+                        context, '累计流量暂不可读', 'Session totals unavailable'))
+                  else ...[
+                    Text(targetText(
+                        context, '本次 VPN 连接累计', 'Total for this VPN session')),
+                    const SizedBox(height: 6),
+                    _Volume(upload: volume.upload, download: volume.download),
+                  ],
+                  const SizedBox(height: 12),
                   if (flows.isEmpty)
                     Text(targetText(context, '本次会话暂无经过此节点的近期记录',
                         'No recent connections through this node in this session'))
-                  else ...[
+                  else
                     Text(targetText(context, '经过此点的近期记录 · ${flows.length}',
                         'Recent connections through this point · ${flows.length}')),
-                    const SizedBox(height: 6),
-                    _Volume(upload: volume.up, download: volume.down),
-                  ],
                 ],
               );
             }

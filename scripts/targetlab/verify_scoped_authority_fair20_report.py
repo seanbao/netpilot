@@ -27,7 +27,8 @@ V2_SHA = "b72eb174da6c57d54e03931fdddcbbd9289cc230038b854a6c1899d6d351aa30"
 # Each reader binds one exact descriptor AND envelope fingerprint. Selecting a
 # historical reader is explicit; the current reader never auto-detects an old
 # schema or upgrades old reports. Original report/verifier identities stay intact.
-SCHEMA_SHA = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+SCHEMA_SHA = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
+HISTORICAL_PRE_ROUTE_SOURCE_SCHEMA_SHA = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
 HISTORICAL_PRE_TRUSTED_LAN_SUBSCRIPTION_SCHEMA_SHA = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b"
 HISTORICAL_PRE_SUBSCRIPTION_CHECK_SCHEMA_SHA = "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504"
 HISTORICAL_PRE_PROFILE_INTRODUCTION_SCHEMA_SHA = "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8"
@@ -321,6 +322,13 @@ class Protocol:
                 item = base64.b64encode(item).decode()
             result[key] = item
         return result
+
+
+class HistoricalPreRouteSourceProtocol(Protocol):
+    """Exact descriptor before per-connection route source was recorded."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_ROUTE_SOURCE_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_route_source_schema_descriptor_hash"
 
 
 class HistoricalPreTrustedLANSubscriptionProtocol(Protocol):

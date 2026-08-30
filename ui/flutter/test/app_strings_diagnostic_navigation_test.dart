@@ -6,7 +6,7 @@ void main() {
     test('help names the diagnostics entry in Access ${language.name}', () {
       final strings = AppStrings(language);
       final path = language == AppLanguage.zh
-          ? '访问 > 连接与系统诊断'
+          ? '访问 > 系统诊断'
           : 'Access > System diagnostics';
       expect(strings.helpStepVerify, contains(path));
       expect(strings.helpStepVerify, isNot(contains('高级 > 诊断')));
@@ -16,7 +16,7 @@ void main() {
     test('Settings names its direct diagnostics action ${language.name}', () {
       final strings = AppStrings(language);
       final destination =
-          language == AppLanguage.zh ? '连接与系统诊断' : 'System diagnostics';
+          language == AppLanguage.zh ? '系统诊断' : 'System diagnostics';
       final action =
           language == AppLanguage.zh ? '打开$destination' : 'Open $destination';
       expect(strings.openConnectionDiagnostics, action);

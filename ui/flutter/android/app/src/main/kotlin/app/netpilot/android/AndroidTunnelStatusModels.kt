@@ -117,6 +117,7 @@ internal data class AndroidRuntimeMonitorSnapshot(
     val targetEvidence: AndroidRuntimeTargetPumpStatus? = null,
     val scopedEnhancement: AndroidScopedEnhancementExecutionStatus? = null,
     val routeAuthoritySource: AndroidRouteAuthoritySource? = null,
+    val sessionNodeTraffic: Map<String, AndroidNodeTraffic>? = null,
 )
 
 internal enum class AndroidRoutePlanRefreshState {
@@ -375,6 +376,14 @@ internal object AndroidTunnelStatusProjector {
             .setDroppedEventBatches(droppedEventBatches)
         adaptiveRoutePlan?.let { builder.adaptiveRoutePlan = it.toProto() }
         adaptiveRoutePlanOutcome?.let { builder.adaptiveRoutePlanOutcome = it.toProto() }
+        sessionNodeTraffic?.let { entries ->
+            val traffic = app.netpilot.contract.v1.RuntimeSessionNodeTraffic.newBuilder()
+            for ((name, bytes) in entries) {
+                traffic.putNodes(name, app.netpilot.contract.v1.RuntimeNodeTraffic.newBuilder()
+                    .setUploadBytes(bytes.upload).setDownloadBytes(bytes.download).build())
+            }
+            builder.sessionNodeTraffic = traffic.build()
+        }
         routeAuthoritySource?.let { builder.routeAuthoritySource = app.netpilot.contract.v1.RouteAuthoritySource.newBuilder().setOwnerEpoch(it.ownerEpoch).setArtifactSha256(it.artifactSHA256).setProfileId(it.profileID).build() }
         scopedEnhancement?.let { s -> builder.scopedEnhancement = app.netpilot.contract.v1.ScopedEnhancementExecutionStatus.newBuilder()
             .setInstalled(s.installed).setCurrent(s.current).setScopeCount(s.scopeCount).setOwnerEpoch(s.ownerEpoch)

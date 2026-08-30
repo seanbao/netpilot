@@ -5,11 +5,116 @@ import 'package:netpilot/activity/target_evidence_presentation.dart';
 import 'package:netpilot/activity/target_recent_result.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/models/runtime_models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 
 import 'support/target_evidence_fixtures.dart';
 
 void main() {
+  testWidgets('shared exits animate only confirmed rerouted groups and lines',
+      (tester) async {
+    Future<void> finishTransition() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    final destinations = [
+      for (var index = 0; index < 8; index++)
+        TargetIdentityView(
+          kind: 'domain',
+          value: 'route$index.example',
+          port: 443,
+          protocol: 'tcp',
+          family: 'any',
+        ),
+    ];
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.zh,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: AccessPathMap(
+            liveSession: true,
+            startInOverview: true,
+            routeVisuals: {
+              for (final destination in destinations)
+                destination: (
+                  relay: (id: 'proxy:gateway', label: 'Gateway'),
+                  lowerRate: false,
+                ),
+            },
+            targets: [
+              for (final (index, destination) in destinations.indexed)
+                (
+                  identity: destination,
+                  result: TargetRecentPresentation(
+                    '已收发数据',
+                    TargetResultCategory.checkPassed,
+                    Icons.swap_vert_rounded,
+                    path: 'Gateway',
+                    routeSource: switch (index) {
+                      < 3 => RuntimeRouteSource.yaml,
+                      < 6 => RuntimeRouteSource.netpilot,
+                      _ => RuntimeRouteSource.unknown,
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await finishTransition();
+    final motion = find.byKey(const Key('access-map-reroute-motion'));
+    final canvas = find.byKey(const Key('access-map-canvas'));
+    final wideReadings = find.byKey(const Key('access-map-wide-readings'));
+    final initialCanvas = tester.getRect(canvas);
+    expect(tester.getTopLeft(wideReadings).dx, initialCanvas.right);
+    expect(find.text('按原配置'), findsOneWidget);
+    expect(find.text('NetPilot 已换线'), findsOneWidget);
+    expect(find.text('原配置 · 经节点'), findsOneWidget);
+    expect(find.text('换线 · 经节点'), findsOneWidget);
+    expect(find.byKey(const ValueKey('access-map-group-2')), findsOneWidget);
+    expect(motion, findsOneWidget);
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.tap(find.byKey(const ValueKey('access-map-group-0')));
+    await finishTransition();
+    expect(motion, findsNothing);
+    await tester.tap(find.byKey(const Key('access-map-zoom-out')));
+    await finishTransition();
+
+    await tester.tap(find.byKey(const ValueKey('access-map-group-1')));
+    await finishTransition();
+    expect(tester.getRect(canvas).left, initialCanvas.left);
+    expect(tester.getRect(canvas).size, initialCanvas.size);
+    expect(motion, findsOneWidget);
+    expect(tester.hasRunningAnimations, isTrue);
+    expect(find.byKey(ValueKey(('access-map-target', destinations[0]))),
+        findsNothing);
+    final destination =
+        find.byKey(ValueKey(('access-map-target', destinations[3])));
+    await tester.tap(destination);
+    await finishTransition();
+    expect(motion, findsOneWidget);
+
+    final platform = tester.binding.platformDispatcher;
+    platform.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(platform.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    expect(motion, findsNothing);
+    expect(
+      tester
+          .widget<Text>(
+              find.byKey(const Key('access-map-selected-route-source')))
+          .data,
+      'NetPilot 已换线',
+    );
+    expect(find.text('已收发数据'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('six named relay targets fit a 320 logical pixel canvas',
       (tester) async {
     tester.view.physicalSize = const Size(320, 700);
@@ -265,6 +370,12 @@ void main() {
     final group = find.byKey(const ValueKey('access-map-group-0'));
     final fault = find
         .byKey(const ValueKey(('access-map-target', targetFixtureIdentity)));
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey(
+                ('access-map-legend', TargetResultCategory.needsAttention))),
+            matching: find.byIcon(Icons.error_outline_rounded)),
+        findsOneWidget);
     final first =
         find.byKey(ValueKey(('access-map-target', destinations.first)));
     final second = find.byKey(ValueKey(('access-map-target', destinations[1])));

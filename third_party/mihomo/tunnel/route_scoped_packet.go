@@ -355,12 +355,15 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 		logRouteScopedUDPSetupFailure("actor_binding", 0, errRouteScopedUDPReturnedConnection)
 		return
 	}
+	var observedActor *routeScopedProxy
 	if ok {
 		conn.mappingPin = pin
 		transferred = true
 		e.association.Store(conn.association)
+		observedActor = conn.association.actor
 	}
 	logMetadata(e.metadata, rule, raw)
+	recordObservedRouteSource(e.metadata, raw.Chains(), observedActor, observedActor != e.actor)
 	pc := statistic.NewUDPTracker(raw, statistic.DefaultManager, e.metadata, rule, 0, 0, true)
 	e.sender.AddMapping(first.Metadata(), m)
 	writeBack := nat.NewWriteBackProxy(first)

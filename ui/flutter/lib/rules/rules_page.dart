@@ -181,12 +181,10 @@ class RulesPage extends StatelessWidget {
                   child: ListTile(
                 key: const Key('original-rule-enhancement-entry'),
                 leading: const Icon(Icons.route_outlined),
-                title: Text(context.appLanguage == AppLanguage.zh
-                    ? '增强授权'
-                    : 'Enhancement permissions'),
+                title: Text(context.t.reroutingPermissionsTitle),
                 subtitle: Text(context.appLanguage == AppLanguage.zh
-                    ? '按实际规则或策略组预览，确认后保存；原配置默认不变'
-                    : 'Preview an actual rule or group, then confirm and save; native defaults stay unchanged'),
+                    ? '为规则、代理组或目标设置允许换线的范围'
+                    : 'Review which routes a rule, group, or destination may use'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: busy ? null : onOpenEnhancementGrants,
               )),
@@ -208,11 +206,11 @@ class RulesPage extends StatelessWidget {
                       key: const Key('rules-enhancement-learning'),
                       leading: const Icon(Icons.manage_history),
                       title: Text(context.appLanguage == AppLanguage.zh
-                          ? '增强学习记录'
-                          : 'Enhancement learning'),
+                          ? '选路学习记录'
+                          : 'Routing learning records'),
                       subtitle: Text(context.appLanguage == AppLanguage.zh
-                          ? '按精确目标查看、清除或恢复原快照历史；不改规则和权限'
-                          : 'Review exact targets, clear learning or restore original history; rules and permissions stay unchanged'),
+                          ? '按目标查看、清除或恢复本机学习记录'
+                          : 'Review, clear, or restore local learning by destination'),
                       onTap: busy ? null : onOpenEnhancementLearning,
                       trailing: const Icon(Icons.chevron_right))),
             if (section != RuntimeConfigSection.policy &&

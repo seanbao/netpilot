@@ -59,7 +59,7 @@ import org.json.JSONObject
 // Replay never supplies that identity or establishes background-check consent.
 internal object CapturedFixtureReplay {
     const val CAPTURE_FINGERPRINT = "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46"
-    private const val TARGET_FINGERPRINT = "sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
+    private const val TARGET_FINGERPRINT = "sha256:fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
     private const val MAX_BYTES = 4 * 1024 * 1024
     private data class Binding(val provenanceSHA256: String, val operations: Set<Int>)
     // These exact R16 resource families declare and hash the original capture bytes.

@@ -56,7 +56,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 const capturedFixtureFingerprint =
     'sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46';
 const _targetFingerprint =
-    'sha256:574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0';
+    'sha256:fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee';
 const _root = 'android/app/src/test/resources';
 const _bindings = <String, (String, Set<String>)>{
   'ordinary_datagram_six_current': (

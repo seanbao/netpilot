@@ -1120,7 +1120,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                                   onPressed: _mutationBlocked
                                       ? null
                                       : widget.onOpenDiagnostics,
-                                  child: Text(text('查看连接与系统诊断',
+                                  child: Text(text('查看系统诊断',
                                       'Open connection and system diagnostics'))),
                             ],
                           ),

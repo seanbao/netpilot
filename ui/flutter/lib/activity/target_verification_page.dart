@@ -854,11 +854,6 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                 ],
                                 const SizedBox(height: 8),
                               ],
-                              if (_command == null) ...[
-                                Text(text('开始后会检查目标的安全连接和证书。',
-                                    'Start a check to test the TLS connection and certificate.')),
-                                const SizedBox(height: 16),
-                              ],
                               if (_command == null) _input() else _result(),
                               if (inlineStart) ...[
                                 const SizedBox(height: 12),
@@ -992,8 +987,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   title: Text(text('按当前规则检查', 'Use current routing rules')),
-                  subtitle: Text(text(
-                      '仅检查规则选定的路径 · 最多 15 秒', 'One path · Up to 15 seconds')),
+                  subtitle: Text(text('检查 TLS 连接与证书 · 最多 15 秒',
+                      'Check TLS and the certificate · Up to 15 seconds')),
                 ),
               ],
             ]),

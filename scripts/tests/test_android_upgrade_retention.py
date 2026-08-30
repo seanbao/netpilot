@@ -1497,6 +1497,7 @@ class OwnedOwnerCycleOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),
                     (V.HistoricalPreTrustedLANSubscriptionProtocol, historical / "pre-trusted-lan-subscription-75b9.schema.pb"),
                     (V.HistoricalPreSubscriptionCheckProtocol, historical / "pre-subscription-check-ed03.schema.pb"),
                     (V.HistoricalPreProfileIntroductionProtocol, historical / "pre-profile-introduction-66d6.schema.pb"),
@@ -1701,6 +1702,7 @@ class OwnedIdentityOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),
                     (V.HistoricalPreTrustedLANSubscriptionProtocol, historical / "pre-trusted-lan-subscription-75b9.schema.pb"),
                     (V.HistoricalPreSubscriptionCheckProtocol, historical / "pre-subscription-check-ed03.schema.pb"),
                     (V.HistoricalPreProfileIntroductionProtocol, historical / "pre-profile-introduction-66d6.schema.pb"),

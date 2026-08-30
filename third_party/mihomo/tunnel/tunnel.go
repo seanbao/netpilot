@@ -707,6 +707,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 			logMetadata(metadata, rule, rawPc)
 
+			recordObservedRouteSource(metadata, rawPc.Chains(), nil, false)
 			pc := statistic.NewUDPTracker(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, true)
 			if dialMetadata.RouteScopedExecution != nil {
 				if err := admitRouteScopedDial(ctx, dialMetadata, proxy); err != nil {
@@ -903,6 +904,8 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	}
 	logMetadata(metadata, rule, remoteConn)
 
+	scoped, _ := winningProxy.(*routeScopedProxy)
+	recordObservedRouteSource(metadata, remoteConn.Chains(), scoped, false)
 	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
 	defer func(remoteConn C.Conn) {
 		_ = remoteConn.Close()

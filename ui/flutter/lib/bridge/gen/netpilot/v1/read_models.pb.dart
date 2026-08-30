@@ -9993,6 +9993,126 @@ class RuntimeTransferObservation extends $pb.GeneratedMessage {
   $pb.PbList<RuntimeTransferWindow> get windows => $_getList(2);
 }
 
+class RuntimeRouteDecision extends $pb.GeneratedMessage {
+  factory RuntimeRouteDecision({
+    $core.String? originalAdapter,
+    $core.String? originalLeaf,
+    RuntimeRouteChangeReason? reason,
+    $core.String? grantSha256,
+  }) {
+    final $result = create();
+    if (originalAdapter != null) {
+      $result.originalAdapter = originalAdapter;
+    }
+    if (originalLeaf != null) {
+      $result.originalLeaf = originalLeaf;
+    }
+    if (reason != null) {
+      $result.reason = reason;
+    }
+    if (grantSha256 != null) {
+      $result.grantSha256 = grantSha256;
+    }
+    return $result;
+  }
+  RuntimeRouteDecision._() : super();
+  factory RuntimeRouteDecision.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeRouteDecision.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeRouteDecision',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'originalAdapter')
+    ..aOS(2, _omitFieldNames ? '' : 'originalLeaf')
+    ..e<RuntimeRouteChangeReason>(
+        3, _omitFieldNames ? '' : 'reason', $pb.PbFieldType.OE,
+        defaultOrMaker:
+            RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED,
+        valueOf: RuntimeRouteChangeReason.valueOf,
+        enumValues: RuntimeRouteChangeReason.values)
+    ..aOS(4, _omitFieldNames ? '' : 'grantSha256')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeRouteDecision clone() =>
+      RuntimeRouteDecision()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeRouteDecision copyWith(void Function(RuntimeRouteDecision) updates) =>
+      super.copyWith((message) => updates(message as RuntimeRouteDecision))
+          as RuntimeRouteDecision;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeRouteDecision create() => RuntimeRouteDecision._();
+  RuntimeRouteDecision createEmptyInstance() => create();
+  static $pb.PbList<RuntimeRouteDecision> createRepeated() =>
+      $pb.PbList<RuntimeRouteDecision>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeRouteDecision getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeRouteDecision>(create);
+  static RuntimeRouteDecision? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get originalAdapter => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set originalAdapter($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasOriginalAdapter() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearOriginalAdapter() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get originalLeaf => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set originalLeaf($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasOriginalLeaf() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearOriginalLeaf() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  RuntimeRouteChangeReason get reason => $_getN(2);
+  @$pb.TagNumber(3)
+  set reason(RuntimeRouteChangeReason v) {
+    $_setField(3, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasReason() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearReason() => $_clearField(3);
+
+  /// Identifies the permission used by this recorded connection. A fresh
+  /// permission read and the normal revoke CAS are required before any edit.
+  @$pb.TagNumber(4)
+  $core.String get grantSha256 => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set grantSha256($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasGrantSha256() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearGrantSha256() => $_clearField(4);
+}
+
 class RuntimeObservation extends $pb.GeneratedMessage {
   factory RuntimeObservation({
     $core.String? id,
@@ -10014,6 +10134,8 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     RuntimeEvidenceProvenance? provenance,
     $core.String? network,
     RuntimeTransferObservation? transfer,
+    RuntimeRouteSource? routeSource,
+    RuntimeRouteDecision? routeDecision,
   }) {
     final $result = create();
     if (id != null) {
@@ -10073,6 +10195,12 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     if (transfer != null) {
       $result.transfer = transfer;
     }
+    if (routeSource != null) {
+      $result.routeSource = routeSource;
+    }
+    if (routeDecision != null) {
+      $result.routeDecision = routeDecision;
+    }
     return $result;
   }
   RuntimeObservation._() : super();
@@ -10108,6 +10236,13 @@ class RuntimeObservation extends $pb.GeneratedMessage {
     ..aOS(18, _omitFieldNames ? '' : 'network')
     ..aOM<RuntimeTransferObservation>(19, _omitFieldNames ? '' : 'transfer',
         subBuilder: RuntimeTransferObservation.create)
+    ..e<RuntimeRouteSource>(
+        20, _omitFieldNames ? '' : 'routeSource', $pb.PbFieldType.OE,
+        defaultOrMaker: RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_UNSPECIFIED,
+        valueOf: RuntimeRouteSource.valueOf,
+        enumValues: RuntimeRouteSource.values)
+    ..aOM<RuntimeRouteDecision>(21, _omitFieldNames ? '' : 'routeDecision',
+        subBuilder: RuntimeRouteDecision.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -10360,6 +10495,34 @@ class RuntimeObservation extends $pb.GeneratedMessage {
   void clearTransfer() => $_clearField(19);
   @$pb.TagNumber(19)
   RuntimeTransferObservation ensureTransfer() => $_ensure(18);
+
+  /// Derived from the original rule and the adapter used by this connection.
+  /// Missing observations of either side leave the source unspecified.
+  @$pb.TagNumber(20)
+  RuntimeRouteSource get routeSource => $_getN(19);
+  @$pb.TagNumber(20)
+  set routeSource(RuntimeRouteSource v) {
+    $_setField(20, v);
+  }
+
+  @$pb.TagNumber(20)
+  $core.bool hasRouteSource() => $_has(19);
+  @$pb.TagNumber(20)
+  void clearRouteSource() => $_clearField(20);
+
+  @$pb.TagNumber(21)
+  RuntimeRouteDecision get routeDecision => $_getN(20);
+  @$pb.TagNumber(21)
+  set routeDecision(RuntimeRouteDecision v) {
+    $_setField(21, v);
+  }
+
+  @$pb.TagNumber(21)
+  $core.bool hasRouteDecision() => $_has(20);
+  @$pb.TagNumber(21)
+  void clearRouteDecision() => $_clearField(21);
+  @$pb.TagNumber(21)
+  RuntimeRouteDecision ensureRouteDecision() => $_ensure(20);
 }
 
 class MetricSample extends $pb.GeneratedMessage {
@@ -15710,6 +15873,148 @@ class ReconcileExpiredDecisionCachesResponse extends $pb.GeneratedMessage {
   void clearNextDecisionExpiryUnixSeconds() => $_clearField(6);
 }
 
+class RuntimeNodeTraffic extends $pb.GeneratedMessage {
+  factory RuntimeNodeTraffic({
+    $fixnum.Int64? uploadBytes,
+    $fixnum.Int64? downloadBytes,
+  }) {
+    final $result = create();
+    if (uploadBytes != null) {
+      $result.uploadBytes = uploadBytes;
+    }
+    if (downloadBytes != null) {
+      $result.downloadBytes = downloadBytes;
+    }
+    return $result;
+  }
+  RuntimeNodeTraffic._() : super();
+  factory RuntimeNodeTraffic.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeNodeTraffic.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeNodeTraffic',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..a<$fixnum.Int64>(
+        1, _omitFieldNames ? '' : 'uploadBytes', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        2, _omitFieldNames ? '' : 'downloadBytes', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeNodeTraffic clone() => RuntimeNodeTraffic()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeNodeTraffic copyWith(void Function(RuntimeNodeTraffic) updates) =>
+      super.copyWith((message) => updates(message as RuntimeNodeTraffic))
+          as RuntimeNodeTraffic;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeNodeTraffic create() => RuntimeNodeTraffic._();
+  RuntimeNodeTraffic createEmptyInstance() => create();
+  static $pb.PbList<RuntimeNodeTraffic> createRepeated() =>
+      $pb.PbList<RuntimeNodeTraffic>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeNodeTraffic getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeNodeTraffic>(create);
+  static RuntimeNodeTraffic? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get uploadBytes => $_getI64(0);
+  @$pb.TagNumber(1)
+  set uploadBytes($fixnum.Int64 v) {
+    $_setInt64(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasUploadBytes() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearUploadBytes() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $fixnum.Int64 get downloadBytes => $_getI64(1);
+  @$pb.TagNumber(2)
+  set downloadBytes($fixnum.Int64 v) {
+    $_setInt64(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasDownloadBytes() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDownloadBytes() => $_clearField(2);
+}
+
+class RuntimeSessionNodeTraffic extends $pb.GeneratedMessage {
+  factory RuntimeSessionNodeTraffic({
+    $core.Iterable<$core.MapEntry<$core.String, RuntimeNodeTraffic>>? nodes,
+  }) {
+    final $result = create();
+    if (nodes != null) {
+      $result.nodes.addEntries(nodes);
+    }
+    return $result;
+  }
+  RuntimeSessionNodeTraffic._() : super();
+  factory RuntimeSessionNodeTraffic.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeSessionNodeTraffic.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeSessionNodeTraffic',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..m<$core.String, RuntimeNodeTraffic>(1, _omitFieldNames ? '' : 'nodes',
+        entryClassName: 'RuntimeSessionNodeTraffic.NodesEntry',
+        keyFieldType: $pb.PbFieldType.OS,
+        valueFieldType: $pb.PbFieldType.OM,
+        valueCreator: RuntimeNodeTraffic.create,
+        valueDefaultOrMaker: RuntimeNodeTraffic.getDefault,
+        packageName: const $pb.PackageName('netpilot.v1'))
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeSessionNodeTraffic clone() =>
+      RuntimeSessionNodeTraffic()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeSessionNodeTraffic copyWith(
+          void Function(RuntimeSessionNodeTraffic) updates) =>
+      super.copyWith((message) => updates(message as RuntimeSessionNodeTraffic))
+          as RuntimeSessionNodeTraffic;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeSessionNodeTraffic create() => RuntimeSessionNodeTraffic._();
+  RuntimeSessionNodeTraffic createEmptyInstance() => create();
+  static $pb.PbList<RuntimeSessionNodeTraffic> createRepeated() =>
+      $pb.PbList<RuntimeSessionNodeTraffic>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeSessionNodeTraffic getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeSessionNodeTraffic>(create);
+  static RuntimeSessionNodeTraffic? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $pb.PbMap<$core.String, RuntimeNodeTraffic> get nodes => $_getMap(0);
+}
+
 class RuntimeMonitorStatus extends $pb.GeneratedMessage {
   factory RuntimeMonitorStatus({
     $fixnum.Int64? eventCount,
@@ -15731,6 +16036,7 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
     AdaptiveRoutePlanRefreshState? adaptiveRoutePlanRefreshState,
     ScopedEnhancementExecutionStatus? scopedEnhancement,
     RouteAuthoritySource? routeAuthoritySource,
+    RuntimeSessionNodeTraffic? sessionNodeTraffic,
   }) {
     final $result = create();
     if (eventCount != null) {
@@ -15789,6 +16095,9 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
     }
     if (routeAuthoritySource != null) {
       $result.routeAuthoritySource = routeAuthoritySource;
+    }
+    if (sessionNodeTraffic != null) {
+      $result.sessionNodeTraffic = sessionNodeTraffic;
     }
     return $result;
   }
@@ -15869,6 +16178,9 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
     ..aOM<RouteAuthoritySource>(
         21, _omitFieldNames ? '' : 'routeAuthoritySource',
         subBuilder: RouteAuthoritySource.create)
+    ..aOM<RuntimeSessionNodeTraffic>(
+        22, _omitFieldNames ? '' : 'sessionNodeTraffic',
+        subBuilder: RuntimeSessionNodeTraffic.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -16134,6 +16446,21 @@ class RuntimeMonitorStatus extends $pb.GeneratedMessage {
   void clearRouteAuthoritySource() => $_clearField(21);
   @$pb.TagNumber(21)
   RouteAuthoritySource ensureRouteAuthoritySource() => $_ensure(18);
+
+  /// Cumulative native counters for actual hops in the current TUN session.
+  @$pb.TagNumber(22)
+  RuntimeSessionNodeTraffic get sessionNodeTraffic => $_getN(19);
+  @$pb.TagNumber(22)
+  set sessionNodeTraffic(RuntimeSessionNodeTraffic v) {
+    $_setField(22, v);
+  }
+
+  @$pb.TagNumber(22)
+  $core.bool hasSessionNodeTraffic() => $_has(19);
+  @$pb.TagNumber(22)
+  void clearSessionNodeTraffic() => $_clearField(22);
+  @$pb.TagNumber(22)
+  RuntimeSessionNodeTraffic ensureSessionNodeTraffic() => $_ensure(19);
 }
 
 class RouteAuthoritySource extends $pb.GeneratedMessage {

@@ -23,7 +23,7 @@ abstract final class NetPilotLayout {
   static const double navigationRailMinWidth = 600;
   static const double extendedRailMinWidth = 1040;
   static const double dashboardColumnsMinWidth = 640;
-  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(20, 12, 20, 24);
+  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(16, 10, 16, 20);
 }
 
 /// One light workspace palette with shared colors for routes and status.
@@ -92,16 +92,18 @@ abstract final class NetPilotTheme {
     );
     final text = base.textTheme.copyWith(
       headlineSmall: base.textTheme.headlineSmall?.copyWith(
-        fontSize: 25,
+        fontSize: 21,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.6,
         height: 1.18,
       ),
       titleLarge: base.textTheme.titleLarge?.copyWith(
+        fontSize: 19,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
       ),
       titleMedium: base.textTheme.titleMedium?.copyWith(
+        fontSize: 15,
         fontWeight: FontWeight.w600,
         letterSpacing: 0,
       ),
@@ -109,11 +111,11 @@ abstract final class NetPilotTheme {
         fontWeight: FontWeight.w600,
         letterSpacing: 0,
       ),
-      bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.5),
+      bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.4),
       bodyMedium:
-          base.textTheme.bodyMedium?.copyWith(height: 1.42, letterSpacing: 0),
+          base.textTheme.bodyMedium?.copyWith(height: 1.36, letterSpacing: 0),
       bodySmall:
-          base.textTheme.bodySmall?.copyWith(height: 1.38, letterSpacing: 0),
+          base.textTheme.bodySmall?.copyWith(height: 1.34, letterSpacing: 0),
       labelLarge: base.textTheme.labelLarge?.copyWith(
         fontWeight: FontWeight.w600,
       ),

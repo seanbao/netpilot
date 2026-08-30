@@ -84,7 +84,7 @@ void main() {
       expect(find.text(t.diagnosticNoCurrentEvidence), findsOneWidget);
       expect(find.text(t.diagnosticUnknown), findsOneWidget);
       expect(find.text(t.diagnosticTrafficUnknown), findsOneWidget);
-      expect(find.text(t.diagnosticNext), findsOneWidget);
+      expect(find.textContaining('${t.diagnosticNext} · '), findsOneWidget);
       expect(tester.getTopLeft(find.text(t.diagnosticKnown)).dy,
           lessThan(tester.getTopLeft(find.text(t.diagnosticUnknown)).dy));
       expect(tester.takeException(), isNull);
@@ -276,7 +276,7 @@ void main() {
     );
     expect(find.textContaining('查看其余'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '导出日志'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '导出诊断'));
     await tester.pump();
 
     expect(exported, isTrue);

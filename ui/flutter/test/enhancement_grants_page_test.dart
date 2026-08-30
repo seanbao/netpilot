@@ -367,6 +367,7 @@ class GrantSourceAuthority extends ChangeNotifier {
 
 Future<void> show(WidgetTester t, Grants client,
     {bool ordinaryTraffic = false,
+    String? restoreGrantSha256,
     VoidCallback? onOrdinarySetupFinished,
     bool settle = true,
     String sourceProfile = 'p',
@@ -401,6 +402,7 @@ Future<void> show(WidgetTester t, Grants client,
           theme: theme,
           home: EnhancementGrantsPage(
               ordinaryTraffic: ordinaryTraffic,
+              restoreGrantSha256: restoreGrantSha256,
               onOrdinarySetupFinished: onOrdinarySetupFinished,
               client: client,
               operations: operations,

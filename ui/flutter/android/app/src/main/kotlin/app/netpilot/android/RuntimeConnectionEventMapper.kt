@@ -2,6 +2,9 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.RuntimeObservation
+import app.netpilot.contract.v1.RuntimeRouteChangeReason
+import app.netpilot.contract.v1.RuntimeRouteDecision
+import app.netpilot.contract.v1.RuntimeRouteSource
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import kotlin.math.max
@@ -43,6 +46,10 @@ internal data class RuntimeConnectionSnapshot(
     // Native scheduling hint only; Core independently binds and authorizes the
     // trial through its existing admission record, never this presentation field.
     val routeTransferTrialIdentitySHA256: String = "",
+    val routeSource: String = "",
+    val routeOriginalLeaf: String = "",
+    val routeChangeReason: String = "",
+    val routeGrantSHA256: String = "",
 )
 
 internal data class RuntimeMetricSampleMapping(
@@ -91,6 +98,11 @@ internal object RuntimeConnectionEventMapper {
             snapshot.id,
             snapshot.createdAt.toString(),
         )
+        val routeSource = when (snapshot.routeSource) {
+            "yaml" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
+            "netpilot" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT
+            else -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_UNSPECIFIED
+        }
         return RuntimeObservation.newBuilder()
             .setProfileId(profileID)
             .setId(id)
@@ -108,7 +120,22 @@ internal object RuntimeConnectionEventMapper {
             .setObservedUnixSeconds(observedAt.coerceAtLeast(1L))
             .setSuspect(suspect)
             .setReason(if (suspect) CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC else "")
+            .setRouteSource(routeSource)
             .apply {
+                if (routeSource != RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_UNSPECIFIED && snapshot.routeOriginalAdapter.isNotBlank()) {
+                    val routing = RuntimeRouteDecision.newBuilder()
+                        .setOriginalAdapter(snapshot.routeOriginalAdapter)
+                        .setOriginalLeaf(snapshot.routeOriginalLeaf)
+                    if (routeSource == RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT) {
+                        routing.setGrantSha256(snapshot.routeGrantSHA256).setReason(when (snapshot.routeChangeReason) {
+                            "fallback" -> RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_FALLBACK
+                            "transfer_comparison" -> RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON
+                            "trial" -> RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_TRIAL
+                            else -> RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED
+                        })
+                    }
+                    setRouteDecision(routing)
+                }
                 snapshot.runtimeTransferObservation()?.let(::setTransfer)
                 if (snapshot.closed) {
                     setClosedUnixSeconds(max(snapshot.closedAt, nowMs).coerceAtLeast(0L) / 1_000L)

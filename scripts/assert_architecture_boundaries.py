@@ -1620,7 +1620,7 @@ def check_flutter_navigation_authority_boundary(
 
     # Task entries live in their owning page, not a second navigation bar.
     for name, tokens in {
-        "config": ("'netpilot.advanced.policy'", "'netpilot.advanced.rules'", "onTap: onOpenRouting", "onTap: onOpenRules"),
+        "config": ("'netpilot.advanced.policy'", "'netpilot.advanced.rules'"),
         "activity": ("'netpilot.activity.diagnostics'", "onPressed: widget.onOpenDiagnostics"),
         "screen": ("_controller.navigateBack()", "onBack: _controller.navigateBack"),
         "shell": ("route.isSecondary", "BackButton(onPressed: onBack)"),
@@ -1629,6 +1629,11 @@ def check_flutter_navigation_authority_boundary(
         for token in tokens:
             if token not in sources[name]:
                 violations.append(Violation(paths[name], f"daily task navigation is missing {token}"))
+    for callback in ("onOpenRouting", "onOpenRules"):
+        if re.search(rf"\bon(?:Tap|Pressed)\s*:\s*{callback}\b", sources["config"]) is None:
+            violations.append(
+                Violation(paths["config"], f"daily task navigation is missing the {callback} action")
+            )
     advanced = sources["advanced"]
     if "NavigationBar(" in advanced:
         violations.append(

@@ -313,13 +313,13 @@ void main() {
     await tester.ensureVisible(find.byKey(chooseRouting));
     await tester.pump();
     expect(find.text('选择规则'), findsOneWidget);
-    expect(find.textContaining('新 TCP 连接换线，其余规则按 YAML 连接'), findsOneWidget);
+    expect(find.textContaining('新 TCP 连接换线。未授权的连接按原配置'), findsOneWidget);
     expect(find.textContaining('可在首页「自动换线」中设置'), findsOneWidget);
     await tester.tap(find.byKey(chooseRouting));
     expect(routingOpens, 1);
-    await tester.ensureVisible(find.text('暂按 YAML 使用'));
+    await tester.ensureVisible(find.text('暂按原配置'));
     await tester.pump();
-    await tester.tap(find.text('暂按 YAML 使用'));
+    await tester.tap(find.text('暂按原配置'));
     expect(dismissals, 1);
     expect(routingOpens, 1);
     await tester.pumpWidget(page(running, introduce: false));
@@ -1303,8 +1303,8 @@ void main() {
     expect(find.bySemanticsIdentifier(simpleHomeStatusSemanticsIdentifier),
         findsOneWidget);
     expect(find.text('连接出现问题；可重试或查看系统诊断'), findsOneWidget);
-    expect(find.text('诊断'), findsOneWidget);
-    await tester.tap(find.text('诊断'));
+    expect(find.text('系统诊断'), findsOneWidget);
+    await tester.tap(find.text('系统诊断'));
     expect(openedDiagnostics, isTrue);
   });
 

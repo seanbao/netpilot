@@ -267,8 +267,8 @@ void main() {
   }
 
   Future<void> openDiagnosticExportDialog(WidgetTester tester) async {
-    var tooltip = find.byTooltip('导出日志');
-    var outlinedButton = find.widgetWithText(OutlinedButton, '导出日志');
+    var tooltip = find.byTooltip('导出诊断');
+    var outlinedButton = find.widgetWithText(OutlinedButton, '导出诊断');
     var iconButton = find.ancestor(
       of: tooltip,
       matching: find.byType(IconButton),
@@ -281,8 +281,8 @@ void main() {
       await tester.tap(find.byKey(const Key('target-open-diagnostics')));
       await tester.pumpAndSettle();
       await revealDiagnostics(tester, outlinedButton);
-      tooltip = find.byTooltip('导出日志');
-      outlinedButton = find.widgetWithText(OutlinedButton, '导出日志');
+      tooltip = find.byTooltip('导出诊断');
+      outlinedButton = find.widgetWithText(OutlinedButton, '导出诊断');
       iconButton = find.ancestor(
         of: tooltip,
         matching: find.byType(IconButton),
@@ -493,7 +493,7 @@ void main() {
     );
     expect(find.text('控制'), findsNothing);
     expect(find.text('规则'), findsNothing);
-    expect(find.text('诊断'), findsNothing);
+    expect(find.text('系统诊断'), findsNothing);
     expect(find.text('配置'), findsOneWidget);
     expect(find.text('导入连接配置'), findsOneWidget);
     expect(find.text('尚未连接'), findsOneWidget);
@@ -572,7 +572,7 @@ void main() {
     await openHome(tester);
     expect(find.text('智能均衡'), findsNothing);
     await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
-    expect(find.text('策略参数与应用范围'), findsOneWidget);
+    expect(find.text('选路与分流'), findsOneWidget);
     await tester.tap(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
@@ -1155,9 +1155,7 @@ void main() {
         final t = AppStrings(language);
         await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
         expect(
-            find.text(language == AppLanguage.zh
-                ? '策略参数与应用范围'
-                : 'Strategy and app scope'),
+            find.text(language == AppLanguage.zh ? '选路与分流' : 'Routing & apps'),
             findsOneWidget);
         expect(find.byType(SwitchListTile), findsNothing);
         final open = find.byKey(const Key('routing-custom-open'));
@@ -1512,8 +1510,8 @@ void main() {
           find.byKey(const Key('home-first-connection-next-step'));
       expect(introduction, findsOneWidget);
       expect(find.byKey(const Key('ordinary-routing-refresh')), findsNothing);
-      await tester.tap(
-          find.descendant(of: introduction, matching: find.text('暂按 YAML 使用')));
+      await tester
+          .tap(find.descendant(of: introduction, matching: find.text('暂按原配置')));
       await tester.pumpAndSettle();
       expect(
         find.bySemanticsIdentifier(
@@ -1625,8 +1623,8 @@ void main() {
 
     final introduction =
         find.byKey(const Key('home-first-connection-next-step'));
-    await tester.tap(
-        find.descendant(of: introduction, matching: find.text('暂按 YAML 使用')));
+    await tester
+        .tap(find.descendant(of: introduction, matching: find.text('暂按原配置')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.bySemanticsIdentifier(
@@ -1713,7 +1711,7 @@ void main() {
     await openAdvancedDiagnostics(tester);
     await revealDiagnostics(tester, find.text('路径诊断'));
     expect(
-      find.text('路径探测未完成；原始原因可在导出日志中查看'),
+      find.text('路径探测未完成。导出诊断可查看原始原因。'),
       findsOneWidget,
     );
     expect(find.text('路径无法访问当前探测 URL'), findsOneWidget);
@@ -1722,7 +1720,7 @@ void main() {
 
     await openAdvancedDiagnostics(tester);
     expect(find.textContaining('启动时的候选出口探测未写入样本'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, '导出日志'), findsWidgets);
+    expect(find.widgetWithText(OutlinedButton, '导出诊断'), findsWidgets);
   });
 
   testWidgets('NetPilot publishes stopped state after Host stop settles', (
@@ -1787,8 +1785,6 @@ void main() {
           .tap(find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier));
       await tester.pumpAndSettle();
       expect(stop.hitTestable(), findsOneWidget);
-      await tester.tap(find.text('诊断数据'));
-      await tester.pumpAndSettle();
       final shortcut = find.bySemanticsIdentifier(
         appSettingsOpenDiagnosticsSemanticsIdentifier,
       );
@@ -1846,7 +1842,7 @@ void main() {
     await pickProfileFile(tester);
     await openAdvancedDiagnostics(tester);
 
-    final exportButtons = find.widgetWithText(OutlinedButton, '导出日志');
+    final exportButtons = find.widgetWithText(OutlinedButton, '导出诊断');
     await revealDiagnostics(tester, exportButtons);
     final exportButton = exportButtons.first;
     await tester.tap(exportButton);
@@ -2602,7 +2598,7 @@ void main() {
     );
     expect(find.text('VPN 已连接，但部分运行资源尚未就绪'), findsOneWidget);
     expect(find.text('VPN 需要处理'), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, '诊断'));
+    await tester.tap(find.widgetWithText(TextButton, '系统诊断'));
     await tester.pumpAndSettle();
     await revealDiagnostics(tester, find.text('运行状态需要处理'));
     expect(find.text('运行状态需要处理'), findsOneWidget);
@@ -2647,7 +2643,7 @@ void main() {
     expect(find.text('VPN 已连接'), findsOneWidget);
     expect(find.text(notificationTitle), findsNothing);
 
-    await tester.tap(find.widgetWithText(TextButton, '暂按 YAML 使用'));
+    await tester.tap(find.widgetWithText(TextButton, '暂按原配置'));
     await tester.pumpAndSettle();
     final settings = find.widgetWithText(OutlinedButton, '打开系统设置');
     await revealHome(tester, settings);
@@ -2866,7 +2862,7 @@ void main() {
 
     await pickProfileFile(tester);
     await openAdvancedDiagnostics(tester);
-    final exportButtons = find.widgetWithText(OutlinedButton, '导出日志');
+    final exportButtons = find.widgetWithText(OutlinedButton, '导出诊断');
     await revealDiagnostics(tester, exportButtons);
     final exportButton = exportButtons.first;
     await tester.tap(exportButton);
@@ -2886,10 +2882,10 @@ void main() {
     await openAdvancedDiagnostics(tester);
     await revealDiagnostics(
       tester,
-      find.widgetWithText(OutlinedButton, '导出日志'),
+      find.widgetWithText(OutlinedButton, '导出诊断'),
     );
     final recoveredExportButton = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, '导出日志').first,
+      find.widgetWithText(OutlinedButton, '导出诊断').first,
     );
     expect(recoveredExportButton.onPressed, isNotNull);
     expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -3591,7 +3587,7 @@ void main() {
         sampleCount: 2,
         sampleError: 'metric store unavailable',
       ),
-      '未写入样本: 路径探测未完成；原始原因可在导出日志中查看',
+      '未写入样本: 路径探测未完成。导出诊断可查看原始原因。',
     );
     expect(
       zh.bridgeError('probe URL must be http or https and include a host'),
@@ -3639,7 +3635,7 @@ void main() {
     expect(find.text('12 ms'), findsOneWidget);
     expect(find.text('路径无法访问当前探测 URL'), findsOneWidget);
     expect(find.textContaining('{"message"'), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, '导出日志'), findsWidgets);
+    expect(find.widgetWithText(OutlinedButton, '导出诊断'), findsWidgets);
     expect(find.text('实时连接'), findsWidgets);
     expect(find.text('自动学习'), findsOneWidget);
     expect(find.text('路径学习记录'), findsWidgets);
@@ -4138,11 +4134,11 @@ void main() {
       expect(find.text('介入范围：关闭，仅执行导入 YAML'), findsNothing);
       final ordinaryRouting = find.byKey(const Key('home-ordinary-routing'));
       expect(ordinaryRouting, findsNothing);
-      await tester.tap(find.widgetWithText(TextButton, '暂按 YAML 使用'));
+      await tester.tap(find.widgetWithText(TextButton, '暂按原配置'));
       await tester.pumpAndSettle();
       await revealHome(tester, ordinaryRouting);
       expect(
-          find.descendant(of: ordinaryRouting, matching: find.text('自动调整已暂停')),
+          find.descendant(of: ordinaryRouting, matching: find.text('自动换线已暂停')),
           findsOneWidget);
 
       await exportFullDiagnostics(tester);

@@ -553,8 +553,8 @@ void main() {
           findsOneWidget);
       expect(
           find.textContaining(language == AppLanguage.zh
-              ? '仍不代表应用成功'
-              : 'application success remains unconfirmed'),
+              ? '访问结果待确认'
+              : 'Access result unconfirmed'),
           findsOneWidget);
       final remaining = find.textContaining(language == AppLanguage.zh
           ? '最近读取的剩余额度: 0'

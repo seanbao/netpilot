@@ -57,7 +57,7 @@ void main() {
     await tester.tap(find.text('探测路径'));
     expect(probeCount, 1);
 
-    await tester.tap(find.text('导出日志'));
+    await tester.tap(find.text('导出诊断'));
     expect(exportCount, 1);
 
     controller.dispose();
@@ -136,7 +136,7 @@ void main() {
 
     expect(find.text('路径诊断'), findsOneWidget);
     expect(find.text('重新检查状态'), findsOneWidget);
-    expect(find.text('导出日志'), findsNothing);
+    expect(find.text('导出诊断'), findsNothing);
     controller.dispose();
   });
 

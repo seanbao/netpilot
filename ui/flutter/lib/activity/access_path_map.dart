@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PathMetric;
 
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
+import '../bridge/models/runtime_models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
@@ -38,6 +40,7 @@ typedef _RouteGroup = ({
   String? path,
   TargetResultCategory category,
   bool lowerRate,
+  RuntimeRouteSource routeSource,
 });
 
 typedef _MapBranch = ({_RouteGroup group, List<int> indices});
@@ -74,6 +77,7 @@ class AccessPathMap extends StatefulWidget {
       this.onInspectRelay,
       this.onBrowseRelays,
       this.onBrowseLines,
+      this.connectionFilter,
       this.lineReadings,
       this.relayReadout,
       this.deviceReadout,
@@ -95,6 +99,7 @@ class AccessPathMap extends StatefulWidget {
   final ValueChanged<String>? onInspectRelay;
   final VoidCallback? onBrowseRelays;
   final VoidCallback? onBrowseLines;
+  final Widget? connectionFilter;
   final AccessMapLineReadings Function(TargetIdentityView)? lineReadings;
   final AccessMapReadout? Function(String)? relayReadout;
   final AccessMapReadout? deviceReadout;
@@ -270,6 +275,7 @@ class _AccessPathMapState extends State<AccessPathMap>
       path: visual?.relay == null ? target.result.path : null,
       category: target.result.category,
       lowerRate: visual?.lowerRate == true,
+      routeSource: target.result.routeSource,
     );
   }
 
@@ -583,13 +589,53 @@ class _AccessPathMapState extends State<AccessPathMap>
         widget.routeVisuals[target.identity]?.relay?.label ??
         target.result.path ??
         text('未记录走哪条线路', 'No route recorded');
-    String groupState(_RouteGroup group) {
-      if (group.lowerRate &&
-          group.category != TargetResultCategory.needsAttention) {
-        return text('下载比之前慢', 'Download slowed');
+    String groupCaption(AccessPathTarget target, {required bool compact}) {
+      final viaNode = widget.routeVisuals[target.identity]?.relay != null;
+      final path = !viaNode ? groupTitle(target) : text('经节点', 'Via node');
+      if (!widget.liveSession) return path;
+      if (compact) {
+        return switch (target.result.routeSource) {
+          RuntimeRouteSource.netpilot when viaNode => text('改走节点', 'To node'),
+          RuntimeRouteSource.netpilot when path == text('直连', 'Direct') =>
+            text('改走直连', 'To direct'),
+          RuntimeRouteSource.netpilot => text('已换线', 'Rerouted'),
+          RuntimeRouteSource.yaml => text('按原配置', 'Original'),
+          RuntimeRouteSource.unknown => path,
+        };
       }
-      return _graphCategoryLabel(context, group.category, widget.liveSession);
+      return switch (target.result.routeSource) {
+        RuntimeRouteSource.netpilot => text('换线 · $path', 'Rerouted · $path'),
+        RuntimeRouteSource.yaml => text('原配置 · $path', 'Original · $path'),
+        RuntimeRouteSource.unknown => path,
+      };
     }
+
+    String groupSize(int count) => widget.liveSession
+        ? text(
+            '$count 个目标', count == 1 ? '1 destination' : '$count destinations')
+        : text(
+            '$count 条线路', count == 1 ? '1 connection' : '$count connections');
+
+    String groupState(_RouteGroup group) {
+      final state = group.lowerRate &&
+              group.category != TargetResultCategory.needsAttention
+          ? text('下载比之前慢', 'Download slowed')
+          : _graphCategoryLabel(context, group.category, widget.liveSession);
+      final source = targetRouteSourceLabel(context, group.routeSource) ??
+          (widget.liveSession
+              ? text('选路来源待确认', 'Routing source unconfirmed')
+              : null);
+      return source == null ? state : '$state · $source';
+    }
+
+    String targetDescription(AccessPathTarget target) => [
+          targetEndpoint(target.identity),
+          targetProtocol(target.identity),
+          target.result.label,
+          if (targetRouteSourceLabel(context, target.result.routeSource)
+              case final source?)
+            source,
+        ].join(' · ');
 
     void selectPosition(int index) {
       if (index >= 0 && index < branches.length) {
@@ -660,8 +706,8 @@ class _AccessPathMapState extends State<AccessPathMap>
                           ? text('点开线路组或双指放大', 'Tap a group or pinch to expand')
                           : expanded != null
                               ? text(
-                                  '${groupTitle(selected)} · ${expanded.length} 条线路${canSwipe ? '，横滑切换' : ''}',
-                                  '${groupTitle(selected)} · ${expanded.length} connections${canSwipe ? '. Swipe for more' : ''}')
+                                  '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '，横滑切换' : ''}',
+                                  '${groupTitle(selected)} · ${groupSize(expanded.length)}${canSwipe ? '. Swipe for more' : ''}')
                               : branches.length > _windowSize
                                   ? text('横滑换组 · 点选线路或目标',
                                       'Swipe for more · Tap a line or destination')
@@ -723,6 +769,11 @@ class _AccessPathMapState extends State<AccessPathMap>
             ),
         ]));
     final headerDuration = ExperienceMotion.inspection(context);
+    final animateReroutes = headerDuration != Duration.zero &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false &&
+        visible.any((target) =>
+            target.result.routeSource == RuntimeRouteSource.netpilot);
     final animatedHeader = headerDuration == Duration.zero
         ? header
         : AnimatedSize(
@@ -777,9 +828,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                         style: theme.textTheme.titleMedium
                             ?.copyWith(color: NetPilotTheme.graphInk)),
                     Text(
-                      text(
-                          '${selectedBranch.indices.length} 条同类线路 · ${groupState(selectedBranch.group)}',
-                          '${selectedBranch.indices.length} similar connections · ${groupState(selectedBranch.group)}'),
+                      '${groupSize(selectedBranch.indices.length)} · ${groupState(selectedBranch.group)}',
                       style: const TextStyle(color: NetPilotTheme.graphMuted),
                     ),
                   ] else ...[
@@ -820,6 +869,16 @@ class _AccessPathMapState extends State<AccessPathMap>
                         ),
                       ],
                     ),
+                    if (targetRouteSourceLabel(
+                            context, selected.result.routeSource)
+                        case final source?)
+                      Text(source,
+                          key: const Key('access-map-selected-route-source'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: selected.result.routeSource ==
+                                      RuntimeRouteSource.netpilot
+                                  ? NetPilotTheme.brandDeep
+                                  : NetPilotTheme.graphMuted)),
                     if (!widget.startInOverview || !shownOnMap)
                       Text(
                           selected.result.path == null
@@ -945,8 +1004,483 @@ class _AccessPathMapState extends State<AccessPathMap>
                 ),
             ],
           );
+    final diagram = Column(children: [
+      if (!widget.startInOverview) animatedHeader,
+      Padding(
+        padding: EdgeInsets.only(top: widget.startInOverview ? 0 : 4),
+        child: Ink(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [NetPilotTheme.graphDeep, NetPilotTheme.graphBlue],
+            ),
+          ),
+          height: plotHeight,
+          child: LayoutBuilder(builder: (context, constraints) {
+            final box = constraints.biggest;
+            final source = Offset(box.width / 2, box.height - 24);
+            return AnimatedBuilder(
+                animation: _zoomController,
+                builder: (context, _) {
+                  final zoom = _zoom;
+                  final anchor =
+                      zoom == null ? null : _zoomAnchor(zoom, frame, box);
+                  final openness =
+                      zoom != null && anchor != null ? _openness(zoom) : 1.0;
+                  final open = anchor != null && zoom!.expanding;
+                  final foregroundOpacity = anchor == null
+                      ? 1.0
+                      : open
+                          ? openness
+                          : 1 - openness;
+                  // Keep names out of the crowded launch point until the
+                  // separating endpoints have room for readable labels.
+                  final labelOpacity =
+                      open ? ((openness - .78) / .22).clamp(0.0, 1.0) : 1.0;
+                  final rest = _flowDestinations(visible.length, box);
+                  final ends = open
+                      ? [
+                          for (final end in rest)
+                            Offset.lerp(anchor, end, openness)!
+                        ]
+                      : rest;
+                  final plot = _layoutPlot(box, source, ends, visuals);
+                  final (
+                    relayNames: relayNames,
+                    relays: relays,
+                    relayWidth: relayWidth,
+                    lines: lines
+                  ) = plot;
+                  final direct = [
+                    for (final (i, item) in visible.indexed)
+                      if (visuals[i]?.relay == null &&
+                          item.result.path == text('直连', 'Direct'))
+                        i,
+                  ];
+                  final singleDirect = widget.startInOverview &&
+                          visible.length > 1 &&
+                          visible.length <= 3 &&
+                          direct.length == 1 &&
+                          zoom == null
+                      ? lines[direct.single].branch.computeMetrics().first
+                      : null;
+                  final directLabel = singleDirect
+                      ?.getTangentForOffset(singleDirect.length * .54)
+                      ?.position;
+                  final twoWayDirect = directLabel != null &&
+                      visible[direct.single].result.category ==
+                          TargetResultCategory.checkPassed;
+                  final compactLabels = widget.liveSession &&
+                      visible.length > 3 &&
+                      box.width < 490;
+                  final labelWidth = math.min(
+                      110.0,
+                      compactLabels
+                          ? math.max(
+                              20.0, (box.width - 60) / (visible.length - 1) - 4)
+                          : box.width *
+                              (visible.length > 3 ? 1.76 : .92) /
+                              visible.length);
+                  return Listener(
+                    key: const Key('access-map-canvas'),
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: _pointerDown,
+                    onPointerMove: grouped
+                        ? (event) => _pointerMove(event, zoomIn: (point) {
+                              if (!overview) return;
+                              final hit =
+                                  _nearestLine(point, lines, emphasized);
+                              final eligible = [
+                                for (final (i, branch) in slice.indexed)
+                                  if (branch.indices.length > 1) i,
+                              ];
+                              if (eligible.isEmpty) return;
+                              final index = hit != null &&
+                                      eligible.contains(hit.index)
+                                  ? hit.index
+                                  : eligible.reduce((a, b) =>
+                                      (ends[a] - point).distanceSquared <=
+                                              (ends[b] - point).distanceSquared
+                                          ? a
+                                          : b);
+                              _expand(slice[index], frame);
+                            }, zoomOut: () {
+                              if (expanded != null) _collapse(frame);
+                            })
+                        : null,
+                    onPointerUp: _finishPointer,
+                    onPointerCancel: _finishPointer,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart:
+                          canSwipe ? (_) => _horizontalTravel = 0 : null,
+                      onHorizontalDragUpdate: canSwipe
+                          ? (event) {
+                              if (!_pinched) {
+                                _horizontalTravel += event.delta.dx;
+                              }
+                            }
+                          : null,
+                      onHorizontalDragEnd: canSwipe
+                          ? (_) {
+                              if (!_pinched && _horizontalTravel.abs() >= 32) {
+                                selectPosition(start +
+                                    (_horizontalTravel < 0
+                                        ? _windowSize
+                                        : -_windowSize));
+                              }
+                            }
+                          : null,
+                      onTapUp: inspectLine == null &&
+                              widget.lineReadings == null &&
+                              !overview
+                          ? null
+                          : (event) {
+                              if (_pinched) return;
+                              final hit = _nearestLine(
+                                  event.localPosition, lines, emphasized);
+                              if (hit == null) return;
+                              if (slice[hit.index].indices.length > 1) {
+                                _expand(slice[hit.index], frame);
+                                return;
+                              }
+                              final relay = visuals[hit.index]?.relay;
+                              if (hit.trunk &&
+                                  relay != null &&
+                                  (widget.onInspectRelay != null ||
+                                      widget.relayReadout != null) &&
+                                  visuals
+                                          .where((item) =>
+                                              item?.relay?.id == relay.id)
+                                          .length >
+                                      1) {
+                                _selectRelay(relay.id);
+                                return;
+                              }
+                              selectPosition(start + hit.index);
+                              if (widget.lineReadings == null) {
+                                inspectLine?.call(visible[hit.index].identity);
+                              }
+                            },
+                      child: Stack(children: [
+                        if (anchor != null && foregroundOpacity < 1)
+                          Positioned.fill(
+                              child: _ZoomGhost(
+                                  zoom: zoom!,
+                                  box: box,
+                                  source: source,
+                                  anchor: anchor,
+                                  openness: openness)),
+                        Positioned.fill(
+                            child: Opacity(
+                          opacity: foregroundOpacity,
+                          alwaysIncludeSemantics: true,
+                          child: Stack(children: [
+                            Positioned.fill(
+                              child: TweenAnimationBuilder<double>(
+                                key: ValueKey((
+                                  focusedTarget != null
+                                      ? selected.identity
+                                      : null,
+                                  focusedRelayId,
+                                  device != null,
+                                )),
+                                tween: Tween(begin: .5, end: 0),
+                                duration: focusedTarget != null ||
+                                        focusedRelayId != null
+                                    ? ExperienceMotion.inspection(context)
+                                    : Duration.zero,
+                                curve: Curves.easeOutCubic,
+                                builder: (_, pulse, __) => CustomPaint(
+                                  painter: _FlowPainter(
+                                    ends: ends,
+                                    targets: visible,
+                                    lines: lines,
+                                    visuals: visuals,
+                                    pulse: pulse,
+                                    selectedRelay: focusedRelayId,
+                                    deviceSelected: device != null,
+                                    emphasized: focusedTarget,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (animateReroutes)
+                              Positioned.fill(
+                                child: _RerouteMotion(branches: [
+                                  for (final (i, target) in visible.indexed)
+                                    if (target.result.routeSource ==
+                                        RuntimeRouteSource.netpilot)
+                                      lines[i].branch,
+                                ]),
+                              ),
+                            for (final (i, end) in ends.indexed)
+                              Positioned(
+                                  left: (end.dx - labelWidth / 2)
+                                      .clamp(
+                                          6.0,
+                                          math.max(
+                                              6.0, box.width - labelWidth - 6))
+                                      .toDouble(),
+                                  width: labelWidth,
+                                  top: end.dy -
+                                      (slice[i].indices.length > 1 ? 40 : 25),
+                                  height: 22,
+                                  child: Opacity(
+                                    opacity: labelOpacity,
+                                    child: IgnorePointer(
+                                      child: ExcludeSemantics(
+                                        child: Container(
+                                          decoration: i == focusedTarget &&
+                                                  widget.startInOverview
+                                              ? BoxDecoration(
+                                                  color: Color.alphaBlend(
+                                                    _flowColor(visible[i],
+                                                            visuals[i])
+                                                        .withValues(alpha: .08),
+                                                    NetPilotTheme.graphDeep,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                )
+                                              : null,
+                                          alignment: Alignment.center,
+                                          child: slice[i].indices.length > 1
+                                              ? Text(
+                                                  groupCaption(visible[i],
+                                                      compact: compactLabels),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme.labelSmall
+                                                      ?.copyWith(
+                                                          color: NetPilotTheme
+                                                              .graphMuted))
+                                              : _endpointLabel(
+                                                  visible[i].identity,
+                                                  showPort: repeatHosts[
+                                                          visible[i]
+                                                              .identity
+                                                              .value]! >
+                                                      1,
+                                                  style: theme
+                                                      .textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    color: i == focusedTarget
+                                                        ? _flowColor(visible[i],
+                                                            visuals[i])
+                                                        : NetPilotTheme
+                                                            .graphMuted,
+                                                    fontWeight:
+                                                        i == focusedTarget
+                                                            ? FontWeight.w700
+                                                            : FontWeight.w500,
+                                                  ),
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                  )),
+                            if (directLabel case final point?)
+                              Positioned.fromRect(
+                                rect: Rect.fromCenter(
+                                    center: point, width: 52, height: 23),
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: twoWayDirect
+                                          ? NetPilotTheme.healthySurface
+                                          : NetPilotTheme.graphDeep,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Center(
+                                      child: Text(text('直连', 'Direct'),
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                            color: twoWayDirect
+                                                ? NetPilotTheme.healthy
+                                                : NetPilotTheme.brand,
+                                          )),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            for (final relay in relays.entries)
+                              Positioned.fromRect(
+                                rect: Rect.fromCenter(
+                                    center: relay.value,
+                                    width: relayWidth,
+                                    height: 48),
+                                child: Tooltip(
+                                  message: text(
+                                      '查看节点 · ${relayNames[relay.key]!}',
+                                      'Inspect node · ${relayNames[relay.key]!}'),
+                                  child: InkResponse(
+                                    key: ValueKey(
+                                        ('access-map-relay', relay.key)),
+                                    onTap: widget.onInspectRelay == null &&
+                                            widget.relayReadout == null
+                                        ? null
+                                        : () => _selectRelay(relay.key),
+                                    containedInkWell: true,
+                                    radius: 24,
+                                    child: Center(
+                                      child: _RelayMarker(
+                                        label: relayNames[relay.key]!,
+                                        connections: widget
+                                            .relayConnectionCounts[relay.key],
+                                        selected: widget.relayReadout == null
+                                            ? null
+                                            : relay.key == focusedRelayId,
+                                        emphasized: focusedTarget != null &&
+                                            relay.key ==
+                                                visuals[focusedTarget]
+                                                    ?.relay
+                                                    ?.id,
+                                        compact: relayWidth < 96,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            for (final i in [
+                              for (var i = 0; i < ends.length; i++)
+                                if (i != emphasized) i,
+                              emphasized,
+                            ])
+                              Positioned.fromRect(
+                                rect: Rect.fromCenter(
+                                    center: ends[i], width: 48, height: 48),
+                                child: Semantics(
+                                  button: true,
+                                  selected: i == focusedTarget,
+                                  label: slice[i].indices.length > 1
+                                      ? text(
+                                          '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}，点按展开',
+                                          '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}, tap to expand')
+                                      : targetDescription(visible[i]),
+                                  child: InkResponse(
+                                    focusNode: i != emphasized
+                                        ? null
+                                        : slice[i].indices.length > 1
+                                            ? _groupFocus
+                                            : _targetFocus,
+                                    key: slice[i].indices.length > 1
+                                        ? ValueKey(
+                                            'access-map-group-${start + i}')
+                                        : ValueKey((
+                                            'access-map-target',
+                                            visible[i].identity
+                                          )),
+                                    onTap: () {
+                                      if (_pinched) return;
+                                      if (slice[i].indices.length > 1) {
+                                        _expand(slice[i], frame);
+                                      } else {
+                                        selectPosition(start + i);
+                                      }
+                                    },
+                                    containedInkWell: true,
+                                    radius: 24,
+                                    hoverColor: NetPilotTheme.brand
+                                        .withValues(alpha: .12),
+                                    focusColor: NetPilotTheme.brand
+                                        .withValues(alpha: .24),
+                                    child: slice[i].indices.length > 1
+                                        ? Center(
+                                            child: _GroupCount(
+                                              count: slice[i].indices.length,
+                                              color: _flowColor(
+                                                  visible[i], visuals[i]),
+                                            ),
+                                          )
+                                        : const SizedBox.expand(),
+                                  ),
+                                ),
+                              ),
+                          ]),
+                        )),
+                        Positioned.fromRect(
+                          rect: Rect.fromCenter(
+                              center: source, width: 110, height: 48),
+                          child: Center(
+                            child: _DeviceMarker(
+                              label: text('本机', 'This device'),
+                              selected: widget.deviceReadout == null
+                                  ? null
+                                  : device != null,
+                              onTap: widget.deviceReadout == null
+                                  ? widget.onBrowseLines
+                                  : () => setState(() {
+                                        _deviceSelected = true;
+                                        _selectedRelay = null;
+                                      }),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  );
+                });
+          }),
+        ),
+      ),
+    ]);
+    final legend = ColoredBox(
+      color:
+          widget.startInOverview ? NetPilotTheme.graphBlue : Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        child: Center(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 5,
+            children: [
+              for (final category in widget.startInOverview
+                  ? visible.map((item) => item.result.category).toSet()
+                  : singleLine
+                      ? [selected.result.category]
+                      : TargetResultCategory.values)
+                _PathLegend(category,
+                    key: ValueKey(('access-map-legend', category)),
+                    liveSession: widget.liveSession),
+              if (hasLowerRate)
+                _PathKey(
+                  icon: Icons.show_chart,
+                  color: _lowerRateColor,
+                  label: text('下载比之前慢', 'Download slowed'),
+                ),
+              for (final source
+                  in visible.map((item) => item.result.routeSource).toSet())
+                if (targetRouteSourceLabel(context, source) case final label?)
+                  _PathKey(
+                    icon: source == RuntimeRouteSource.netpilot
+                        ? Icons.alt_route_rounded
+                        : Icons.horizontal_rule_rounded,
+                    color: source == RuntimeRouteSource.netpilot
+                        ? NetPilotTheme.brandDeep
+                        : NetPilotTheme.graphMuted,
+                    label: label,
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final detailPane = headerDuration == Duration.zero
+        ? detail
+        : AnimatedSize(
+            duration: headerDuration,
+            alignment: Alignment.topCenter,
+            curve: ExperienceMotion.curve,
+            child: detail,
+          );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.startInOverview) animatedHeader,
+      if (widget.connectionFilter case final filter?)
+        Align(alignment: AlignmentDirectional.centerStart, child: filter),
       Material(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(NetPilotRadii.hero),
@@ -954,472 +1488,36 @@ class _AccessPathMapState extends State<AccessPathMap>
         ),
         clipBehavior: Clip.antiAlias,
         color: theme.colorScheme.surfaceContainerLowest,
-        child: Column(children: [
-          if (!widget.startInOverview) animatedHeader,
-          Padding(
-            padding: EdgeInsets.only(top: widget.startInOverview ? 0 : 4),
-            child: Ink(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [NetPilotTheme.graphDeep, NetPilotTheme.graphBlue],
+        child: LayoutBuilder(builder: (context, constraints) {
+          final sideBySide = widget.liveSession &&
+              widget.startInOverview &&
+              constraints.maxWidth >= NetPilotLayout.dashboardColumnsMinWidth &&
+              MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+          final readings = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              legend,
+              const Divider(height: 1),
+              detailPane,
+            ],
+          );
+          if (!sideBySide) return Column(children: [diagram, readings]);
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: diagram),
+            SizedBox(
+              key: const Key('access-map-wide-readings'),
+              width: (constraints.maxWidth * .32).clamp(208.0, 272.0),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: BorderDirectional(
+                      start:
+                          BorderSide(color: theme.colorScheme.outlineVariant)),
                 ),
-              ),
-              height: plotHeight,
-              child: LayoutBuilder(builder: (context, constraints) {
-                final box = constraints.biggest;
-                final source = Offset(box.width / 2, box.height - 24);
-                return AnimatedBuilder(
-                    animation: _zoomController,
-                    builder: (context, _) {
-                      final zoom = _zoom;
-                      final anchor =
-                          zoom == null ? null : _zoomAnchor(zoom, frame, box);
-                      final openness = zoom != null && anchor != null
-                          ? _openness(zoom)
-                          : 1.0;
-                      final open = anchor != null && zoom!.expanding;
-                      final foregroundOpacity = anchor == null
-                          ? 1.0
-                          : open
-                              ? openness
-                              : 1 - openness;
-                      // Keep names out of the crowded launch point until the
-                      // separating endpoints have room for readable labels.
-                      final labelOpacity =
-                          open ? ((openness - .78) / .22).clamp(0.0, 1.0) : 1.0;
-                      final rest = _flowDestinations(visible.length, box);
-                      final ends = open
-                          ? [
-                              for (final end in rest)
-                                Offset.lerp(anchor, end, openness)!
-                            ]
-                          : rest;
-                      final plot = _layoutPlot(box, source, ends, visuals);
-                      final (
-                        relayNames: relayNames,
-                        relays: relays,
-                        relayWidth: relayWidth,
-                        lines: lines
-                      ) = plot;
-                      final direct = [
-                        for (final (i, item) in visible.indexed)
-                          if (visuals[i]?.relay == null &&
-                              item.result.path == text('直连', 'Direct'))
-                            i,
-                      ];
-                      final singleDirect = widget.startInOverview &&
-                              visible.length > 1 &&
-                              visible.length <= 3 &&
-                              direct.length == 1 &&
-                              zoom == null
-                          ? lines[direct.single].branch.computeMetrics().first
-                          : null;
-                      final directLabel = singleDirect
-                          ?.getTangentForOffset(singleDirect.length * .54)
-                          ?.position;
-                      final twoWayDirect = directLabel != null &&
-                          visible[direct.single].result.category ==
-                              TargetResultCategory.checkPassed;
-                      final labelWidth = math.min(
-                          110.0,
-                          box.width *
-                              (visible.length > 3 ? 1.76 : .92) /
-                              visible.length);
-                      return Listener(
-                        key: const Key('access-map-canvas'),
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: _pointerDown,
-                        onPointerMove: grouped
-                            ? (event) => _pointerMove(event, zoomIn: (point) {
-                                  if (!overview) return;
-                                  final hit =
-                                      _nearestLine(point, lines, emphasized);
-                                  final eligible = [
-                                    for (final (i, branch) in slice.indexed)
-                                      if (branch.indices.length > 1) i,
-                                  ];
-                                  if (eligible.isEmpty) return;
-                                  final index = hit != null &&
-                                          eligible.contains(hit.index)
-                                      ? hit.index
-                                      : eligible.reduce((a, b) =>
-                                          (ends[a] - point).distanceSquared <=
-                                                  (ends[b] - point)
-                                                      .distanceSquared
-                                              ? a
-                                              : b);
-                                  _expand(slice[index], frame);
-                                }, zoomOut: () {
-                                  if (expanded != null) _collapse(frame);
-                                })
-                            : null,
-                        onPointerUp: _finishPointer,
-                        onPointerCancel: _finishPointer,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onHorizontalDragStart:
-                              canSwipe ? (_) => _horizontalTravel = 0 : null,
-                          onHorizontalDragUpdate: canSwipe
-                              ? (event) {
-                                  if (!_pinched) {
-                                    _horizontalTravel += event.delta.dx;
-                                  }
-                                }
-                              : null,
-                          onHorizontalDragEnd: canSwipe
-                              ? (_) {
-                                  if (!_pinched &&
-                                      _horizontalTravel.abs() >= 32) {
-                                    selectPosition(start +
-                                        (_horizontalTravel < 0
-                                            ? _windowSize
-                                            : -_windowSize));
-                                  }
-                                }
-                              : null,
-                          onTapUp: inspectLine == null &&
-                                  widget.lineReadings == null &&
-                                  !overview
-                              ? null
-                              : (event) {
-                                  if (_pinched) return;
-                                  final hit = _nearestLine(
-                                      event.localPosition, lines, emphasized);
-                                  if (hit == null) return;
-                                  if (slice[hit.index].indices.length > 1) {
-                                    _expand(slice[hit.index], frame);
-                                    return;
-                                  }
-                                  final relay = visuals[hit.index]?.relay;
-                                  if (hit.trunk &&
-                                      relay != null &&
-                                      (widget.onInspectRelay != null ||
-                                          widget.relayReadout != null) &&
-                                      visuals
-                                              .where((item) =>
-                                                  item?.relay?.id == relay.id)
-                                              .length >
-                                          1) {
-                                    _selectRelay(relay.id);
-                                    return;
-                                  }
-                                  selectPosition(start + hit.index);
-                                  if (widget.lineReadings == null) {
-                                    inspectLine
-                                        ?.call(visible[hit.index].identity);
-                                  }
-                                },
-                          child: Stack(children: [
-                            if (anchor != null && foregroundOpacity < 1)
-                              Positioned.fill(
-                                  child: _ZoomGhost(
-                                      zoom: zoom!,
-                                      box: box,
-                                      source: source,
-                                      anchor: anchor,
-                                      openness: openness)),
-                            Positioned.fill(
-                                child: Opacity(
-                              opacity: foregroundOpacity,
-                              alwaysIncludeSemantics: true,
-                              child: Stack(children: [
-                                Positioned.fill(
-                                  child: TweenAnimationBuilder<double>(
-                                    key: ValueKey((
-                                      focusedTarget != null
-                                          ? selected.identity
-                                          : null,
-                                      focusedRelayId,
-                                      device != null,
-                                    )),
-                                    tween: Tween(begin: .5, end: 0),
-                                    duration: focusedTarget != null ||
-                                            focusedRelayId != null
-                                        ? ExperienceMotion.inspection(context)
-                                        : Duration.zero,
-                                    curve: Curves.easeOutCubic,
-                                    builder: (_, pulse, __) => CustomPaint(
-                                      painter: _FlowPainter(
-                                        ends: ends,
-                                        targets: visible,
-                                        lines: lines,
-                                        visuals: visuals,
-                                        pulse: pulse,
-                                        selectedRelay: focusedRelayId,
-                                        deviceSelected: device != null,
-                                        emphasized: focusedTarget,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                for (final (i, end) in ends.indexed)
-                                  Positioned(
-                                      left: (end.dx - labelWidth / 2)
-                                          .clamp(
-                                              6.0,
-                                              math.max(6.0,
-                                                  box.width - labelWidth - 6))
-                                          .toDouble(),
-                                      width: labelWidth,
-                                      top: end.dy -
-                                          (slice[i].indices.length > 1
-                                              ? 40
-                                              : 25),
-                                      height: 22,
-                                      child: Opacity(
-                                        opacity: labelOpacity,
-                                        child: IgnorePointer(
-                                          child: ExcludeSemantics(
-                                            child: Container(
-                                              decoration: i == focusedTarget &&
-                                                      widget.startInOverview
-                                                  ? BoxDecoration(
-                                                      color: Color.alphaBlend(
-                                                        _flowColor(visible[i],
-                                                                visuals[i])
-                                                            .withValues(
-                                                                alpha: .08),
-                                                        NetPilotTheme.graphDeep,
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              8),
-                                                    )
-                                                  : null,
-                                              alignment: Alignment.center,
-                                              child: slice[i].indices.length > 1
-                                                  ? Text(
-                                                      visuals[i]?.relay == null
-                                                          ? groupTitle(
-                                                              visible[i])
-                                                          : text('经节点',
-                                                              'Via node'),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: theme
-                                                          .textTheme.labelSmall
-                                                          ?.copyWith(
-                                                              color: NetPilotTheme
-                                                                  .graphMuted))
-                                                  : _endpointLabel(
-                                                      visible[i].identity,
-                                                      showPort: repeatHosts[
-                                                              visible[i]
-                                                                  .identity
-                                                                  .value]! >
-                                                          1,
-                                                      style: theme
-                                                          .textTheme.labelSmall
-                                                          ?.copyWith(
-                                                        color:
-                                                            i == focusedTarget
-                                                                ? _flowColor(
-                                                                    visible[i],
-                                                                    visuals[i])
-                                                                : NetPilotTheme
-                                                                    .graphMuted,
-                                                        fontWeight: i ==
-                                                                focusedTarget
-                                                            ? FontWeight.w700
-                                                            : FontWeight.w500,
-                                                      ),
-                                                    ),
-                                            ),
-                                          ),
-                                        ),
-                                      )),
-                                if (directLabel case final point?)
-                                  Positioned.fromRect(
-                                    rect: Rect.fromCenter(
-                                        center: point, width: 52, height: 23),
-                                    child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: twoWayDirect
-                                              ? NetPilotTheme.healthySurface
-                                              : NetPilotTheme.graphDeep,
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Center(
-                                          child: Text(text('直连', 'Direct'),
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                color: twoWayDirect
-                                                    ? NetPilotTheme.healthy
-                                                    : NetPilotTheme.brand,
-                                              )),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                for (final relay in relays.entries)
-                                  Positioned.fromRect(
-                                    rect: Rect.fromCenter(
-                                        center: relay.value,
-                                        width: relayWidth,
-                                        height: 48),
-                                    child: Tooltip(
-                                      message: text(
-                                          '查看节点 · ${relayNames[relay.key]!}',
-                                          'Inspect node · ${relayNames[relay.key]!}'),
-                                      child: InkResponse(
-                                        key: ValueKey(
-                                            ('access-map-relay', relay.key)),
-                                        onTap: widget.onInspectRelay == null &&
-                                                widget.relayReadout == null
-                                            ? null
-                                            : () => _selectRelay(relay.key),
-                                        containedInkWell: true,
-                                        radius: 24,
-                                        child: Center(
-                                          child: _RelayMarker(
-                                            label: relayNames[relay.key]!,
-                                            connections:
-                                                widget.relayConnectionCounts[
-                                                    relay.key],
-                                            selected: widget.relayReadout ==
-                                                    null
-                                                ? null
-                                                : relay.key == focusedRelayId,
-                                            emphasized: focusedTarget != null &&
-                                                relay.key ==
-                                                    visuals[focusedTarget]
-                                                        ?.relay
-                                                        ?.id,
-                                            compact: relayWidth < 96,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                for (final i in [
-                                  for (var i = 0; i < ends.length; i++)
-                                    if (i != emphasized) i,
-                                  emphasized,
-                                ])
-                                  Positioned.fromRect(
-                                    rect: Rect.fromCenter(
-                                        center: ends[i], width: 48, height: 48),
-                                    child: Semantics(
-                                      button: true,
-                                      selected: i == focusedTarget,
-                                      label: slice[i].indices.length > 1
-                                          ? text(
-                                              '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${slice[i].indices.length} 条线路，点按展开',
-                                              '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${slice[i].indices.length} connections, tap to expand')
-                                          : '${targetEndpoint(visible[i].identity)} · ${targetProtocol(visible[i].identity)} · ${visible[i].result.label}',
-                                      child: InkResponse(
-                                        focusNode: i != emphasized
-                                            ? null
-                                            : slice[i].indices.length > 1
-                                                ? _groupFocus
-                                                : _targetFocus,
-                                        key: slice[i].indices.length > 1
-                                            ? ValueKey(
-                                                'access-map-group-${start + i}')
-                                            : ValueKey((
-                                                'access-map-target',
-                                                visible[i].identity
-                                              )),
-                                        onTap: () {
-                                          if (_pinched) return;
-                                          if (slice[i].indices.length > 1) {
-                                            _expand(slice[i], frame);
-                                          } else {
-                                            selectPosition(start + i);
-                                          }
-                                        },
-                                        containedInkWell: true,
-                                        radius: 24,
-                                        hoverColor: NetPilotTheme.brand
-                                            .withValues(alpha: .12),
-                                        focusColor: NetPilotTheme.brand
-                                            .withValues(alpha: .24),
-                                        child: slice[i].indices.length > 1
-                                            ? Center(
-                                                child: _GroupCount(
-                                                  count:
-                                                      slice[i].indices.length,
-                                                  color: _flowColor(
-                                                      visible[i], visuals[i]),
-                                                ),
-                                              )
-                                            : const SizedBox.expand(),
-                                      ),
-                                    ),
-                                  ),
-                              ]),
-                            )),
-                            Positioned.fromRect(
-                              rect: Rect.fromCenter(
-                                  center: source, width: 110, height: 48),
-                              child: Center(
-                                child: _DeviceMarker(
-                                  label: text('本机', 'This device'),
-                                  selected: widget.deviceReadout == null
-                                      ? null
-                                      : device != null,
-                                  onTap: widget.deviceReadout == null
-                                      ? widget.onBrowseLines
-                                      : () => setState(() {
-                                            _deviceSelected = true;
-                                            _selectedRelay = null;
-                                          }),
-                                ),
-                              ),
-                            ),
-                          ]),
-                        ),
-                      );
-                    });
-              }),
-            ),
-          ),
-          ColoredBox(
-            color: widget.startInOverview
-                ? NetPilotTheme.graphBlue
-                : Colors.transparent,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-              child: Center(
-                child: Wrap(
-                  spacing: 16,
-                  runSpacing: 5,
-                  children: [
-                    for (final category in widget.startInOverview
-                        ? visible.map((item) => item.result.category).toSet()
-                        : singleLine
-                            ? [selected.result.category]
-                            : TargetResultCategory.values)
-                      _PathLegend(category,
-                          key: ValueKey(('access-map-legend', category)),
-                          liveSession: widget.liveSession),
-                    if (hasLowerRate)
-                      _PathKey(
-                        icon: Icons.show_chart,
-                        color: _lowerRateColor,
-                        label: text('下载比之前慢', 'Download slowed'),
-                      ),
-                  ],
-                ),
+                child: readings,
               ),
             ),
-          ),
-          const Divider(height: 1),
-          if (headerDuration == Duration.zero)
-            detail
-          else
-            AnimatedSize(
-              duration: headerDuration,
-              alignment: Alignment.topCenter,
-              curve: ExperienceMotion.curve,
-              child: detail,
-            ),
-        ]),
+          ]);
+        }),
       ),
     ]);
   }
@@ -1752,7 +1850,7 @@ class _ConnectionMapSummary extends StatelessWidget {
     final colors = theme.colorScheme;
     return Padding(
       key: const Key('access-map-overview'),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       child: SizedBox(
         width: double.infinity,
         child: Column(
@@ -1774,7 +1872,7 @@ class _ConnectionMapSummary extends StatelessWidget {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 )),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             TextButton.icon(
               key: const Key('access-map-overview-select'),
               style: TextButton.styleFrom(
@@ -1883,7 +1981,7 @@ class _SelectionDock extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       key: const Key('access-map-inline-readout'),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       child: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth >= 600 &&
             MediaQuery.textScalerOf(context).scale(1) <= 1.3 &&
@@ -2077,7 +2175,7 @@ class _PathLegend extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _PathKey(
         icon: switch (category) {
-          TargetResultCategory.needsAttention => Icons.diamond_outlined,
+          TargetResultCategory.needsAttention => Icons.error_outline_rounded,
           TargetResultCategory.checkPassed => Icons.circle,
           TargetResultCategory.unconfirmed => Icons.circle_outlined,
         },
@@ -2107,6 +2205,80 @@ class _PathKey extends StatelessWidget {
                   ?.copyWith(color: NetPilotTheme.graphMuted)),
         ),
       ]);
+}
+
+class _RerouteMotion extends StatefulWidget {
+  const _RerouteMotion({required this.branches});
+
+  final List<Path> branches;
+
+  @override
+  State<_RerouteMotion> createState() => _RerouteMotionState();
+}
+
+class _RerouteMotionState extends State<_RerouteMotion>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _progress = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1700))
+      ..repeat();
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: RepaintBoundary(
+          key: const Key('access-map-reroute-motion'),
+          child: CustomPaint(
+            painter: _RerouteMotionPainter(_progress, [
+              for (final branch in widget.branches) ...branch.computeMetrics(),
+            ]),
+            willChange: true,
+          ),
+        ),
+      );
+}
+
+class _RerouteMotionPainter extends CustomPainter {
+  _RerouteMotionPainter(this.progress, this.branches)
+      : super(repaint: progress);
+
+  final Animation<double> progress;
+  final List<PathMetric> branches;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glow = Paint();
+    final rim = Paint();
+    final light = Paint();
+    for (final (index, branch) in branches.indexed) {
+      final phase = (progress.value + .19 * index) % 1;
+      final point = branch
+          .getTangentForOffset(branch.length * (.08 + .84 * phase))
+          ?.position;
+      if (point == null) continue;
+      final alpha = math.min(1.0, math.min(phase, 1 - phase) * 12);
+      canvas.drawCircle(point, 7,
+          glow..color = NetPilotTheme.brandDeep.withValues(alpha: .28 * alpha));
+      canvas.drawCircle(point, 4.4,
+          rim..color = NetPilotTheme.brandDeep.withValues(alpha: alpha));
+      canvas.drawCircle(
+          point, 2.5, light..color = Colors.white.withValues(alpha: alpha));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RerouteMotionPainter old) =>
+      old.progress != progress || old.branches != branches;
 }
 
 class _FlowPainter extends CustomPainter {
@@ -2160,6 +2332,7 @@ class _FlowPainter extends CustomPainter {
                 : (emphasized == null && selectedRelay == null ? .85 : .57));
       if (line.trunk case final trunk? when drawnTrunks.add(relay!)) {
         final highlighted = focusedRelays.contains(relay);
+        const sharedLinkColor = NetPilotTheme.graphMuted;
         _paintLink(
             canvas,
             trunk,
@@ -2167,19 +2340,22 @@ class _FlowPainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeCap = StrokeCap.round
               ..strokeWidth = highlighted ? 2.7 : 2.1
-              ..color = NetPilotTheme.brand
-                  .withValues(alpha: highlighted ? .94 : .72),
-            NetPilotTheme.brand,
+              ..color =
+                  sharedLinkColor.withValues(alpha: highlighted ? .88 : .62),
+            sharedLinkColor,
             focused: highlighted);
       }
       _paintLink(canvas, line.branch, ink, color,
-          focused: focused, dashed: targets[i].result.path == null);
+          focused: focused,
+          dashed: targets[i].result.path == null,
+          rerouted:
+              targets[i].result.routeSource == RuntimeRouteSource.netpilot);
       _paintDestination(canvas, ends[i], category, color, focused);
     }
   }
 
   void _paintLink(Canvas canvas, Path route, Paint ink, Color color,
-      {required bool focused, bool dashed = false}) {
+      {required bool focused, bool dashed = false, bool rerouted = false}) {
     if (dashed) {
       for (final curve in route.computeMetrics()) {
         for (double start = 0; start < curve.length; start += 8) {
@@ -2198,6 +2374,15 @@ class _FlowPainter extends CustomPainter {
             ..strokeWidth = 8 + 6 * pulse
             ..color = color.withValues(alpha: .16 + .18 * pulse));
     }
+    if (rerouted) {
+      canvas.drawPath(
+          route,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = ink.strokeWidth + 3.5
+            ..color = NetPilotTheme.brandDeep.withValues(alpha: .78));
+    }
     canvas.drawPath(route, ink);
   }
 
@@ -2209,13 +2394,14 @@ class _FlowPainter extends CustomPainter {
     final marker = Paint()..color = color;
     switch (category) {
       case TargetResultCategory.needsAttention:
-        final diamond = Path()
-          ..moveTo(end.dx, end.dy - dot)
-          ..lineTo(end.dx + dot, end.dy)
-          ..lineTo(end.dx, end.dy + dot)
-          ..lineTo(end.dx - dot, end.dy)
-          ..close();
-        canvas.drawPath(diamond, marker);
+        canvas.drawCircle(end, dot + 1, marker);
+        final mark = Paint()
+          ..color = NetPilotTheme.graphBlue
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 1.5;
+        canvas.drawLine(
+            end.translate(0, -.54 * dot), end.translate(0, .05 * dot), mark);
+        canvas.drawCircle(end.translate(0, .53 * dot), .9, mark);
       case TargetResultCategory.checkPassed:
         canvas.drawCircle(end, dot, marker);
       case TargetResultCategory.unconfirmed:
