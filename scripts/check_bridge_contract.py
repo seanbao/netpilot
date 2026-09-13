@@ -29,7 +29,7 @@ TRACESTATE_KEY_PATTERN = re.compile(
 )
 REQUEST_KINDS = frozenset(("negotiate", "execute", "cancel"))
 RESPONSE_KINDS = frozenset(("negotiate", "execute", "cancel", "error"))
-EXPECTED_FIXTURE_COUNT = 217
+EXPECTED_FIXTURE_COUNT = 223
 EXPECTED_TYPED_OPERATIONS = frozenset(
     (
         "importProfile",
@@ -1992,14 +1992,15 @@ def _validate_target_read_pair(request: Any, response: Any, path: Path) -> None:
         raise BridgeContractVerificationError(f"{path} target retention boundary missing")
     selected = response.get("selectedTarget")
     control = response.get("transferControl")
-    if selected and selected.get("protocol") == "tcp":
+    if selected is not None:
+        _validate_target_identity(selected, path)
         if not isinstance(control, dict) or set(control) != {"revision", "paused"} or not isinstance(control["paused"], bool):
-            raise BridgeContractVerificationError(f"{path} exact TCP target requires independent explicit transfer control")
+            raise BridgeContractVerificationError(f"{path} exact target requires independent explicit transfer control")
         revision = control["revision"]
         if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]*", revision) is None or int(revision) > (1 << 64) - 1:
             raise BridgeContractVerificationError(f"{path} transfer control revision is invalid")
     elif control is not None:
-        raise BridgeContractVerificationError(f"{path} list/UDP page cannot supply TCP transfer control")
+        raise BridgeContractVerificationError(f"{path} list page cannot supply transfer control")
     items = response.get("items", [])
     offset = _integer(response.get("offset", 0), "target.offset", path)
     total = _integer(response.get("totalRetainedItems", 0), "target.totalRetainedItems", path)
@@ -4474,6 +4475,74 @@ def _validate_scoped_f8_transfer(value: Any, path: Path) -> None:
                 _scoped_f8_check("retired" in b and 0 <= used <= ceiling and 0 <= active <= min(used, 1) and 0 <= remaining <= ceiling - used and (not b["retired"] or remaining == 0), path, "budget")
 
 
+def _validate_scoped_packet_evidence(row: dict[str, Any], captured: int, path: Path) -> None:
+    protocol = row["target"]["protocol"]
+    if "lastTlsHelloRace" in row:
+        r = _scoped_f8_object(row["lastTlsHelloRace"], {"primaryCandidateIdentity", "secondaryCandidateIdentity", "winnerCandidateIdentity", "winnerAttemptId", "clientHelloToServerHelloUs", "observedAtUnixMs"}, path, "tlsHelloRace")
+        actors = (r.get("primaryCandidateIdentity"), r.get("secondaryCandidateIdentity"))
+        _scoped_f8_check(protocol == "tcp" and all(_scoped_f8_text(a) for a in actors) and actors[0] != actors[1]
+                         and r.get("winnerCandidateIdentity") in actors and _scoped_f8_text(r.get("winnerAttemptId"))
+                         and 0 < _integer(r.get("clientHelloToServerHelloUs", 0), "wait", path) <= 6_000_000
+                         and 0 < _integer(r.get("observedAtUnixMs", 0), "observed", path) <= captured, path, "tlsHelloRace")
+    limit = row.get("datagramAttemptLimit", 0)
+    truncated, attempts = row.get("datagramAttemptsTruncated", False), row.get("datagramAttempts", [])
+    _scoped_f8_check(type(limit) is int and limit in (0, 16) and type(truncated) is bool and isinstance(attempts, list)
+                     and len(attempts) <= limit and (not (attempts or truncated) or protocol == "udp" and limit == 16), path, "datagramLimit")
+    seen = set()
+    for fact in attempts:
+        a = _scoped_f8_object(fact, {"identityKind", "attemptId", "candidateIdentity", "stage", "peerIp", "peerPort", "sentBytes", "receivedBytes", "startedAtUnixMs", "observedAtUnixMs", "validUntilUnixMs", "adapterChain", "firstReplyElapsedMs", "quicInitialState", "quicInitialFallbackUsed", "quicInitialAttemptCount"}, path, "datagram")
+        stage, attempt, chain = a.get("stage"), a.get("attemptId"), a.get("adapterChain", [])
+        matched = stage == "matched_bidirectional"
+        actors = [r for r in row["paths"] if r.get("candidateIdentity") == a.get("candidateIdentity")]
+        _scoped_f8_check(stage in ("adapter_error", "matched_bidirectional", "quic_initial_timeout") and
+                         a.get("identityKind") == "scoped_branch" and _scoped_f8_text(attempt) and attempt not in seen and
+                         any(r.get("level") == ("bidirectional" if matched else "dial") for r in actors) and
+                         len({json.dumps(r.get("path"), sort_keys=True) for r in actors}) == 1 and
+                         isinstance(chain, list) and len(chain) <= 8 and all(_scoped_f8_text(x) for x in chain), path, "datagram.actor")
+        seen.add(attempt)
+        start, observed, until, sent, received, elapsed = (_integer(a.get(k, 0), k, path) for k in ("startedAtUnixMs", "observedAtUnixMs", "validUntilUnixMs", "sentBytes", "receivedBytes", "firstReplyElapsedMs"))
+        state, count, fallback = a.get("quicInitialState", ""), a.get("quicInitialAttemptCount", 0), a.get("quicInitialFallbackUsed", False)
+        quic = state in ("quic_v1_initial", "quic_v2_initial")
+        _scoped_f8_check(0 < start <= observed <= captured < until <= 8640000000000000 and 0 <= elapsed <= 120000 and
+                         0 <= sent < 2**64 and 0 <= received < 2**64 and type(count) is int and 0 <= count <= 3 and
+                         (quic or state in ("", "non_quic")) and type(fallback) is bool and (not fallback or quic and count >= 2), path, "datagram.time")
+        if stage == "adapter_error":
+            _scoped_f8_check(not any((sent, received, elapsed, chain, count, state, a.get("peerIp"), a.get("peerPort"))), path, "datagram.setup")
+            continue
+        try:
+            peer = ipaddress.ip_address(a.get("peerIp"))
+        except ValueError as err:
+            raise BridgeContractVerificationError(f"{path} invalid datagram peer") from err
+        private = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+        target = row["target"]
+        _scoped_f8_check(str(peer) == a["peerIp"] and "%" not in str(peer) and not any(peer in n for n in private)
+                         and not (peer.is_loopback or peer.is_link_local or peer.is_multicast or peer.is_unspecified or str(peer) == "255.255.255.255")
+                         and target["family"] in ("any", f"ipv{peer.version}") and a.get("peerPort") == target["port"]
+                         and (target["kind"] == "domain" or target["value"] == str(peer)) and sent > 0 and
+                         (received > 0 if matched else received == elapsed == 0 and quic and count in (1, 2) and bool(chain)), path, "datagram.peer")
+    v = row.get("transfer")
+    if v is None:
+        return
+    reasons = ("udp_upload_dominant", "quic_initial_timeout")
+    withdrawal = v.get("withdrawal", {})
+    if protocol == "tcp":
+        _scoped_f8_check(withdrawal.get("reasonCode") not in reasons, path, "tcp.withdrawal")
+        return
+    paths = v.get("paths", [])
+    ready, retired = v["state"] == "comparison_ready", v["state"] == "preference_retired"
+    _scoped_f8_check((ready or retired or v["state"] == "collecting" and bool(paths)) and
+                     not any(k in v for k in ("trial", "reviewContinuation")) and not v.get("adoptions") and
+                     not v.get("reviewPaths") and "trial" not in v.get("current", {}) and
+                     retired == ("withdrawal" in v) and ready == bool(v.get("comparisonIdentitySha256")) and
+                     (not ready or sum(x["sampleCount"] == 3 for x in paths) >= 2) and
+                     (not retired or withdrawal.get("reasonCode") in reasons and _scoped_f8_text(withdrawal.get("attemptId")) and
+                      int(v["createdAtUnixMs"]) <= int(withdrawal["observedAtUnixMs"]) <= captured < int(v["validUntilUnixMs"])) and
+                     all(1 <= x["sampleCount"] <= 3 and not x.get("trialSampleCount") and
+                         3000 <= int(x["minSampleDurationMs"]) <= int(x["maxSampleDurationMs"]) <= 8000 and
+                         int(x["minSampleDurationMs"]) % 1000 == int(x["maxSampleDurationMs"]) % 1000 == 0 and
+                         int(x["lastObservedUnixMs"]) <= captured for x in paths), path, "udp.transfer")
+
+
 def _validate_scoped_cache_pair(operation: str, request: dict[str, Any], response: dict[str, Any], request_path: Path, response_path: Path) -> None:
     q, r = request["execute"][operation], response["execute"][operation]
     _validate_scoped_cache_request(operation, q, request_path)
@@ -4499,7 +4568,7 @@ def _validate_scoped_cache_pair(operation: str, request: dict[str, Any], respons
         if len({row.get("id") for row in rows if isinstance(row, dict)}) != len(rows):
             raise BridgeContractVerificationError(f"{response_path} scoped page repeats an entry")
         for row in rows:
-            if not isinstance(row, dict) or set(row) - {"id", "recordId", "target", "observedAtUnixMs", "validUntilUnixMs", "paths", "source", "transfer"} or FINGERPRINT_PATTERN.fullmatch(str(row.get("id", ""))) is None or re.fullmatch(r"egr1:[0-9a-f]{32}", str(row.get("recordId", ""))) is None:
+            if not isinstance(row, dict) or set(row) - {"id", "recordId", "target", "observedAtUnixMs", "validUntilUnixMs", "paths", "source", "transfer", "datagramAttempts", "datagramAttemptLimit", "datagramAttemptsTruncated", "lastTlsHelloRace"} or FINGERPRINT_PATTERN.fullmatch(str(row.get("id", ""))) is None or re.fullmatch(r"egr1:[0-9a-f]{32}", str(row.get("recordId", ""))) is None:
                 raise BridgeContractVerificationError(f"{response_path} scoped cache row has invalid identities or authority")
             _validate_target_identity(row.get("target"), response_path)
             if "selectedTarget" in r and row.get("target") != r["selectedTarget"]:
@@ -4526,6 +4595,7 @@ def _validate_scoped_cache_pair(operation: str, request: dict[str, Any], respons
                 pairs.add(key)
                 candidates.add(item["candidateIdentity"])
             _scoped_f8_check(len(candidates) <= 8, response_path, "cache.candidates")
+            _validate_scoped_packet_evidence(row, captured, response_path)
             observed, until = _integer(row.get("observedAtUnixMs"), "cache.observed", response_path, positive=True), _integer(row.get("validUntilUnixMs"), "cache.until", response_path, positive=True)
             if not observed <= captured < until:
                 raise BridgeContractVerificationError(f"{response_path} scoped cache publishes expired evidence")
@@ -4720,8 +4790,8 @@ def _validate_execute_request_semantics(
         q = execute[operation]
         q = _require_exact_object_keys(q, path, "execute.setRuntimeTargetTransferPaused", frozenset(("profileId", "target", "expectedConfigurationRevision", "expectedControlRevision", "paused")))
         _validate_target_identity(q["target"], path)
-        if q["target"]["protocol"] != "tcp" or not isinstance(q["paused"], bool) or FINGERPRINT_PATTERN.fullmatch(q["expectedConfigurationRevision"]) is None or not q["profileId"]:
-            raise BridgeContractVerificationError(f"{path} transfer control requires exact TCP target/configuration/explicit paused")
+        if q["target"]["protocol"] not in ("tcp", "udp") or not isinstance(q["paused"], bool) or FINGERPRINT_PATTERN.fullmatch(q["expectedConfigurationRevision"]) is None or not q["profileId"]:
+            raise BridgeContractVerificationError(f"{path} transfer control requires exact target/configuration/explicit paused")
         revision = q["expectedControlRevision"]
         if not isinstance(revision, str) or re.fullmatch(r"0|[1-9][0-9]*", revision) is None or int(revision) > (1 << 64) - 1:
             raise BridgeContractVerificationError(f"{path} expectedControlRevision is not canonical uint64")
@@ -7947,10 +8017,32 @@ def validate_route_plan_schema_sync(repository: Path) -> None:
         )
 
 
+def validate_scoped_udp_evidence_schema(contracts: Path) -> None:
+    """Keep packet-window counters private and pin the complete TLS observation."""
+    def declarations(file: str, name: str) -> list[str]:
+        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", (contracts / file).read_text(), flags=re.S)
+        match = re.search(r"\bmessage\s+" + name + r"\s*\{([^{}]*)\}", source)
+        if not match:
+            raise BridgeContractVerificationError(f"missing scoped evidence message {name}")
+        return [" ".join(line.split()) for line in match[1].split(";") if line.strip()]
+
+    entry = declarations("control.proto", "RuntimeEnhancementTargetCacheEntry")
+    if len(entry) != 14 or entry[-1] != "RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14":
+        raise BridgeContractVerificationError("scoped cache TLS race must be a single message at tag 14")
+    expected = [
+        "string primary_candidate_identity = 1", "string secondary_candidate_identity = 2",
+        "string winner_candidate_identity = 3", "string winner_attempt_id = 4",
+        "uint64 client_hello_to_server_hello_us = 5", "int64 observed_at_unix_ms = 6",
+    ]
+    if declarations("read_models.proto", "RuntimeEnhancementTLSHelloRace") != expected:
+        raise BridgeContractVerificationError("scoped TLS race evidence fields changed")
+
+
 def verify_bridge_contract(repository: Path, protoc: str = "protoc", update: bool = False) -> ContractVerification:
     validate_route_plan_schema_sync(repository)
     paths = ContractPaths(repository.resolve())
     proto_files = discover_proto_files(paths.contracts)
+    validate_scoped_udp_evidence_schema(paths.schema)
     expected_version = expected_protoc_version(paths.toolchain)
     actual_version = protoc_version(protoc)
     if actual_version != expected_version:

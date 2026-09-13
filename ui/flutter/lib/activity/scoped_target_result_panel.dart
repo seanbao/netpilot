@@ -47,6 +47,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
     final hasDatagramSetupFailure = datagramAttempts.any((a) => a.setupFailed);
     final hasDatagramTimeout =
         datagramAttempts.any((a) => a.quicInitialTimedOut);
+    final udp = record.facts.target.protocol == 'udp';
+    final race = record.facts.hasLastTlsHelloRace()
+        ? record.facts.lastTlsHelloRace
+        : null;
     final now = nowUnixMs ?? DateTime.now().millisecondsSinceEpoch;
     final expired = transfer != null &&
         (now < transfer.createdAtUnixMs.toInt() ||
@@ -62,12 +66,16 @@ class ScopedTargetResultPanel extends StatelessWidget {
         : expired
             ? text('这份传输历史已过期', 'This transfer history expired')
             : switch (state) {
+                'collecting' when udp => text('正在收集独立 UDP 关联的下载速率',
+                    'Collecting download rates from independent UDP associations'),
                 'collecting' => text('仍在收集原路径的传输记录',
                     'Collecting original-path transfer records'),
                 'trial_issued' => text('曾发放有限试用', 'A finite trial was issued'),
                 'trial_expired' =>
                   text('原试用期限已结束', 'The original trial deadline ended'),
                 'trial_stopped' => text('这轮试用已停止', 'This trial was stopped'),
+                'preference_retired' when udp => text('UDP 路径偏好已暂停五分钟',
+                    'UDP path preference suspended for five minutes'),
                 'preference_retired' => text('原比较偏好已撤销',
                     'The original comparison preference was withdrawn'),
                 'comparison_ready' => text('已有合格的可比传输片段',
@@ -121,6 +129,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
           _ => text('结果层级未确认', 'Outcome stage unconfirmed'),
         };
     String withdrawal(String value) => switch (value) {
+          'udp_upload_dominant' => text('完整一秒内上传量超过下载量',
+              'Upload exceeded download in a complete one-second window'),
+          'quic_initial_timeout' => text('连续两次 QUIC 初包未收到回应',
+              'Two consecutive QUIC Initial attempts received no reply'),
           'dial_timeout' =>
             text('本轮建连预算耗尽', 'This connection attempt exhausted its budget'),
           'connection_refused' => text(
@@ -142,8 +154,12 @@ class ScopedTargetResultPanel extends StatelessWidget {
           Text(p.direction == 'direct'
               ? text('直连路径', 'Direct path')
               : text('已审阅代理路径', 'Reviewed proxy path')),
-          Text(
-              '${p.sampleCount} ${text('个合格片段，其中试用', 'qualified segments; trial segments')}: ${p.trialSampleCount}'),
+          if (udp)
+            Text(
+                '${p.sampleCount} ${text('个独立 UDP 关联', 'independent UDP associations')}')
+          else
+            Text(
+                '${p.sampleCount} ${text('个合格片段，其中试用', 'qualified segments; trial segments')}: ${p.trialSampleCount}'),
           Text(
               '${text('被动传输速率范围', 'Passive transport-rate range')}: ${p.lowerBytesPerSecond.toStringUnsigned()}–${p.upperBytesPerSecond.toStringUnsigned()} B/s'),
           if (p.consistentIdentity && p.adapterChain.isNotEmpty)
@@ -255,6 +271,16 @@ class ScopedTargetResultPanel extends StatelessWidget {
         Text(
             '${text('适用目标', 'Applies to')}: ${targetEndpoint(enhancementCacheTargetView(record.facts.target))} · ${record.facts.target.protocol.toUpperCase()}'),
       Text(title, key: ValueKey('scoped-transfer-state:${record.facts.id}')),
+      if (race != null) ...[
+        Text(text('最近一次 TLS 握手竞速', 'Last TLS handshake race'),
+            key: ValueKey('scoped-tls-hello-race:${record.facts.id}')),
+        Text(
+            '${race.primaryCandidateIdentity} / ${race.secondaryCandidateIdentity}'),
+        Text(
+            '${text('先返回 ServerHello 的路径', 'First ServerHello')} · ${race.winnerCandidateIdentity} · ${race.clientHelloToServerHelloUs} µs'),
+        Text(
+            '${race.winnerAttemptId} · ${time(race.observedAtUnixMs.toInt())}'),
+      ],
       if (continuation?.phase == 'comparison_ready') ...[
         Text(text('已有新的可比较记录', 'New transfer records are ready to compare'),
             key: ValueKey('scoped-review-state:${record.facts.id}')),

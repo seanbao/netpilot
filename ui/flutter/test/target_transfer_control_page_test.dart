@@ -206,15 +206,21 @@ void main() {
     expect(transfer.sends, 0);
   });
 
-  testWidgets('UDP has no guessed TCP transfer-control action', (tester) async {
-    final store = CacheIntentStore(), evidence = ControlReadFixture();
+  testWidgets('UDP empty history reads the exact UDP pause control',
+      (tester) async {
+    final store = CacheIntentStore(),
+        evidence = ControlReadFixture()
+          ..page = controlPage(selected: cacheOtherTarget);
     final transfer = TransferFixtureClient();
     final owner = coordinator(store, evidence, transfer);
     await owner.refresh();
     final cache = CacheFixtureClient()..response = cacheRead(entries: []);
     await showControl(tester, cache, owner, target: cacheOtherTarget);
-    expect(find.byKey(const Key('cache-transfer-control-exact')), findsNothing);
-    expect(evidence.reads, 0);
+    expect(
+        find.byKey(const Key('cache-transfer-control-exact')), findsOneWidget);
+    await openControl(tester);
+    expect(evidence.targets, [cacheOtherTarget]);
+    expect(find.textContaining('UDP'), findsWidgets);
     expect(transfer.prepares, 0);
   });
 }

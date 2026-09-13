@@ -161,3 +161,27 @@ func TestTargetTransferControlSchema20MigrationRetainsExactPayloadAndRollsBack(t
 		})
 	}
 }
+
+func TestUDPTransferControlUsesSharedCASAndIndependentProtocolTarget(t *testing.T) {
+	c := newCurrentScopedTransferControl(t, nil)
+	tcp := c.f.query.Target.Identity
+	udp := tcp
+	udp.Protocol = routing.TargetUDP
+	page := func(target routing.TargetIdentity) *RuntimeTargetEvidencePage {
+		return targetPageForTest(t, c.f.svc, RuntimeTargetPageRequest{First: &RuntimeTargetPageFirst{ProfileID: c.req.ProfileID, Target: &target, PageSize: 1}}, c.f.clock.Load())
+	}
+	now := time.UnixMilli(c.f.clock.Load())
+	apply := func(p *RuntimeTargetEvidencePage, target routing.TargetIdentity, paused bool, nonce int) *CoreMutationOutcome {
+		return executeMutationForTest(t, c.f.svc, mutationRequestForTest(t, now, nonce, CoreMutationSetRuntimeTargetTransferPaused, transferControlPayloadForTest(p, target, paused)), now)
+	}
+	initial := page(tcp)
+	if p := page(udp); p.TransferControl == nil || len(p.Items) != 0 || apply(p, udp, true, 120211).State != MutationStateCommitted {
+		t.Fatal("empty UDP pause")
+	}
+	if !page(udp).TransferControl.Paused || page(tcp).TransferControl.Paused || apply(initial, tcp, true, 120212).State == MutationStateCommitted {
+		t.Fatal("protocol isolation or stale CAS")
+	}
+	if apply(page(tcp), tcp, true, 120213).State != MutationStateCommitted || apply(page(udp), udp, false, 120214).State != MutationStateCommitted || !page(tcp).TransferControl.Paused || page(udp).TransferControl.Paused {
+		t.Fatal("TCP/UDP resume isolation")
+	}
+}

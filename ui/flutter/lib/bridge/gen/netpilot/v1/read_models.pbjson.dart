@@ -11585,3 +11585,56 @@ final $typed_data.Uint8List pickProfileFileResponseDescriptor = $convert.base64D
     'MgASgLMiUubmV0cGlsb3QudjEuQWN0aXZpdHlSZXF1ZXN0Q2FuY2VsbGVkSABSCWNhbmNlbGxl'
     'ZBI/CgdleHBpcmVkGAQgASgLMiMubmV0cGlsb3QudjEuQWN0aXZpdHlSZXF1ZXN0RXhwaXJlZE'
     'gAUgdleHBpcmVkQgkKB291dGNvbWU=');
+
+@$core.Deprecated('Use runtimeEnhancementTLSHelloRaceDescriptor instead')
+const RuntimeEnhancementTLSHelloRace$json = {
+  '1': 'RuntimeEnhancementTLSHelloRace',
+  '2': [
+    {
+      '1': 'primary_candidate_identity',
+      '3': 1,
+      '4': 1,
+      '5': 9,
+      '10': 'primaryCandidateIdentity'
+    },
+    {
+      '1': 'secondary_candidate_identity',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'secondaryCandidateIdentity'
+    },
+    {
+      '1': 'winner_candidate_identity',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '10': 'winnerCandidateIdentity'
+    },
+    {'1': 'winner_attempt_id', '3': 4, '4': 1, '5': 9, '10': 'winnerAttemptId'},
+    {
+      '1': 'client_hello_to_server_hello_us',
+      '3': 5,
+      '4': 1,
+      '5': 4,
+      '10': 'clientHelloToServerHelloUs'
+    },
+    {
+      '1': 'observed_at_unix_ms',
+      '3': 6,
+      '4': 1,
+      '5': 3,
+      '10': 'observedAtUnixMs'
+    },
+  ],
+};
+
+/// Descriptor for `RuntimeEnhancementTLSHelloRace`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeEnhancementTLSHelloRaceDescriptor = $convert.base64Decode(
+    'Ch5SdW50aW1lRW5oYW5jZW1lbnRUTFNIZWxsb1JhY2USPAoacHJpbWFyeV9jYW5kaWRhdGVfaW'
+    'RlbnRpdHkYASABKAlSGHByaW1hcnlDYW5kaWRhdGVJZGVudGl0eRJAChxzZWNvbmRhcnlfY2Fu'
+    'ZGlkYXRlX2lkZW50aXR5GAIgASgJUhpzZWNvbmRhcnlDYW5kaWRhdGVJZGVudGl0eRI6Chl3aW'
+    '5uZXJfY2FuZGlkYXRlX2lkZW50aXR5GAMgASgJUhd3aW5uZXJDYW5kaWRhdGVJZGVudGl0eRIq'
+    'ChF3aW5uZXJfYXR0ZW1wdF9pZBgEIAEoCVIPd2lubmVyQXR0ZW1wdElkEkMKH2NsaWVudF9oZW'
+    'xsb190b19zZXJ2ZXJfaGVsbG9fdXMYBSABKARSGmNsaWVudEhlbGxvVG9TZXJ2ZXJIZWxsb1Vz'
+    'Ei0KE29ic2VydmVkX2F0X3VuaXhfbXMYBiABKANSEG9ic2VydmVkQXRVbml4TXM=');

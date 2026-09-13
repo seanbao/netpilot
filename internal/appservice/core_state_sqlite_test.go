@@ -17,7 +17,7 @@ import (
 )
 
 func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
-	for _, phase := range []string{"physical-6", "interrupted-7", "pre30-current", "pre30-recovery", "future"} {
+	for _, phase := range []string{"physical-6", "retained-31", "interrupted-7", "pre30-current", "pre30-recovery", "future"} {
 		t.Run(phase, func(t *testing.T) {
 			dir := t.TempDir()
 			store, err := newFileStore(dir)
@@ -53,6 +53,9 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 				t.Fatal("missing installation witness", err)
 			}
 			witness.SchemaVersion = 30
+			if phase == "retained-31" {
+				witness.SchemaVersion = 31
+			}
 			raw, err := json.Marshal(witness)
 			if err != nil {
 				t.Fatal(err)
@@ -69,11 +72,15 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 			switch phase {
 			case "pre30-current", "pre30-recovery":
 				schema = 29
+			case "retained-31":
+				schema = 31
 			case "future":
-				schema = 32
+				schema = 33
 			}
-			if _, err = db.Exec("DROP TABLE core_speed_prior; PRAGMA user_version=6"); err != nil {
-				t.Fatal(err)
+			if phase != "retained-31" {
+				if _, err = db.Exec("DROP TABLE core_speed_prior; PRAGMA user_version=6"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err = db.Exec("UPDATE core_state_meta SET state_schema=?", schema); err != nil {
 				t.Fatal(err)
@@ -108,7 +115,7 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 				}
 			}
 			loaded, err := newFileStore(dir)
-			if schema != 30 {
+			if schema != 30 && schema != 31 {
 				want := "pre30 projection cannot declare selector overrides"
 				if phase == "future" {
 					want = "future storage schema"
@@ -133,14 +140,14 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 			if err := db.QueryRow("SELECT user_version,storage_schema FROM pragma_user_version,runtime_history_meta").Scan(&physical, &history); err != nil {
 				t.Fatal(err)
 			}
-			if gotSchema != 31 || physical != 7 || history != 1 || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) ||
+			if gotSchema != 32 || physical != 7 || history != 1 || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) ||
 				loaded.version != receipt.StateVersion || !reflect.DeepEqual(loaded.state.MutationJournal, before.MutationJournal) ||
 				!reflect.DeepEqual(loaded.state.EnhancementGrants, before.EnhancementGrants) || granted.EnhancementGrant == nil ||
 				len(loaded.enhancementGrantCommitted) != 0 || loaded.state.Profiles[profile.ID].Content != selectorProfileYAML {
 				t.Fatal("migration changed the journal, current/recovery business state, blob or desired grants")
 			}
 			after, err := inspectCoreStateTombstone(dir)
-			if err != nil || after.DatabaseID != witness.DatabaseID || after.SchemaVersion != 31 {
+			if err != nil || after.DatabaseID != witness.DatabaseID || after.SchemaVersion != 32 {
 				t.Fatal("installation witness", after, err)
 			}
 			previous, err := loaded.coreState.LoadRecovery()

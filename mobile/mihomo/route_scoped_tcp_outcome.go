@@ -781,3 +781,20 @@ func (s *ScopedEnhancementExecution) ObserveRouteScopedTLSHello(receipt *tunnel.
 		s.lastTLSHelloRace.Store(receipt)
 	}
 }
+
+func (o *ScopedEnhancementTCPOutcome) TargetTLSHelloRace() (appservice.RuntimeEnhancementTLSHelloRace, *appservice.RuntimeEnhancementTargetSelectionTicket) {
+	if o == nil || o.native == nil {
+		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
+	}
+	r := o.native.TLSHelloReceipt()
+	if r == nil || !r.BelongsTo(o.session) || !o.Current() {
+		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
+	}
+	wait, normal := r.TLSHelloWait()
+	t, ok := o.native.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	if !normal || !ok || wait < 0 {
+		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
+	}
+	ids := r.CandidateIdentities()
+	return appservice.RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1], WinnerCandidateIdentity: r.WinnerIdentity(), WinnerAttemptID: r.AttemptID(), ClientHelloToServerHelloUS: uint64(wait.Microseconds()), ObservedAtUnixMS: r.CleanupAcknowledgedAt().UnixMilli()}, t
+}

@@ -63,7 +63,9 @@ const (
 	// Schema 30 persists profile-owned selector overrides independently of source YAML.
 	previousSpeedPriorSQLiteStorageSchema = 30
 	// Schema 31 stores confirmed speed comparisons in their own Core table.
-	coreStateSQLiteStorageSchema     = 31
+	previousUDPTransferSQLiteStorageSchema = 31
+	// Schema 32 adds a protocol-isolated datagram ledger to scoped cache entries.
+	coreStateSQLiteStorageSchema     = 32
 	maxCoreBusinessStatePayloadBytes = maxStateSnapshotBytes - defaultMutationJournalBytes
 	maxSQLiteIntegerGeneration       = uint64(1<<63 - 1)
 )
@@ -840,6 +842,7 @@ func validateCoreStateMetadataForLoad(metadata coreStateDatabaseMetadata) error 
 		metadata.stateSchema != previousScopedTargetCacheSQLiteStorageSchema &&
 		metadata.stateSchema != previousSelectorOverridesSQLiteStorageSchema &&
 		metadata.stateSchema != previousSpeedPriorSQLiteStorageSchema &&
+		metadata.stateSchema != previousUDPTransferSQLiteStorageSchema &&
 		metadata.stateSchema != coreStateSQLiteStorageSchema {
 		if metadata.stateSchema > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", metadata.stateSchema)

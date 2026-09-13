@@ -11471,6 +11471,14 @@ const RuntimeEnhancementTargetCacheEntry$json = {
       '5': 8,
       '10': 'datagramAttemptsTruncated'
     },
+    {
+      '1': 'last_tls_hello_race',
+      '3': 14,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeEnhancementTLSHelloRace',
+      '10': 'lastTlsHelloRace'
+    },
   ],
 };
 
@@ -11491,7 +11499,9 @@ final $typed_data.Uint8List runtimeEnhancementTargetCacheEntryDescriptor = $conv
     'bV9hdHRlbXB0cxgLIAMoCzIuLm5ldHBpbG90LnYxLlJ1bnRpbWVFbmhhbmNlbWVudERhdGFncm'
     'FtQXR0ZW1wdFIQZGF0YWdyYW1BdHRlbXB0cxI0ChZkYXRhZ3JhbV9hdHRlbXB0X2xpbWl0GAwg'
     'ASgNUhRkYXRhZ3JhbUF0dGVtcHRMaW1pdBI+ChtkYXRhZ3JhbV9hdHRlbXB0c190cnVuY2F0ZW'
-    'QYDSABKAhSGWRhdGFncmFtQXR0ZW1wdHNUcnVuY2F0ZWQ=');
+    'QYDSABKAhSGWRhdGFncmFtQXR0ZW1wdHNUcnVuY2F0ZWQSWgoTbGFzdF90bHNfaGVsbG9fcmFj'
+    'ZRgOIAEoCzIrLm5ldHBpbG90LnYxLlJ1bnRpbWVFbmhhbmNlbWVudFRMU0hlbGxvUmFjZVIQbG'
+    'FzdFRsc0hlbGxvUmFjZQ==');
 
 @$core.Deprecated(
     'Use readRuntimeEnhancementTargetCacheResponseDescriptor instead')

@@ -175,7 +175,7 @@ func (s *Service) applyRuntimeEnhancementTargetCacheMutation(ctx context.Context
 			if _, exists := next.entries[stored.Key]; exists {
 				continue // no downgrade of newer post-clear evidence or cooling
 			}
-			entry := runtimeEnhancementTargetLearningEntry{passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
+			entry := runtimeEnhancementTargetLearningEntry{passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
 			if !entry.nativeAuthenticated {
 				entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
 			}
@@ -190,7 +190,7 @@ func (s *Service) applyRuntimeEnhancementTargetCacheMutation(ctx context.Context
 		auth := map[runtimeEnhancementLearningKey]bool{}
 		for key, entry := range previous.entries {
 			if key.Scope.ProfileID == req.ProfileID && (req.Target == nil || key.Target == *req.Target) {
-				captured.Entries = append(captured.Entries, runtimeEnhancementTargetCacheStoredEntry{PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
+				captured.Entries = append(captured.Entries, runtimeEnhancementTargetCacheStoredEntry{PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
 				captured.ValidUntilUnixMS = max(captured.ValidUntilUnixMS, scopedCacheDiagnosticUntil(captured.Entries[len(captured.Entries)-1]))
 				auth[key] = entry.nativeAuthenticated
 				delete(next.entries, key)

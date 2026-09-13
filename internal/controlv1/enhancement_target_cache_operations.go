@@ -182,6 +182,9 @@ func enhancementTargetCacheEntryMessage(entry appservice.RuntimeEnhancementTarge
 		ObservedAtUnixMs: entry.ObservedAtUnixMS, ValidUntilUnixMs: entry.ValidUntilUnixMS,
 		Source: enhancementTargetCacheSourceMessage(entry.Source), Transfer: enhancementTargetTransferMessage(entry.Transfer),
 		DatagramAttemptLimit: entry.DatagramAttemptLimit, DatagramAttemptsTruncated: entry.DatagramAttemptsTruncated}
+	if r := entry.LastTLSHelloRace; r != nil {
+		item.LastTlsHelloRace = &pb.RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: r.PrimaryCandidateIdentity, SecondaryCandidateIdentity: r.SecondaryCandidateIdentity, WinnerCandidateIdentity: r.WinnerCandidateIdentity, WinnerAttemptId: r.WinnerAttemptID, ClientHelloToServerHelloUs: r.ClientHelloToServerHelloUS, ObservedAtUnixMs: r.ObservedAtUnixMS}
+	}
 	for _, fact := range entry.DatagramAttempts {
 		stage := fact.Stage
 		if stage == "" {

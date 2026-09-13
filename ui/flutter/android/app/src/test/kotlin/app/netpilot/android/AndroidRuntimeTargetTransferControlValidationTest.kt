@@ -36,7 +36,7 @@ class AndroidRuntimeTargetTransferControlValidationTest {
             .contains("\"expected_control_revision\":18446744073709551614"))
         for (invalid in listOf(command.setRuntimeTargetTransferPaused.toBuilder().clearPaused(),
             command.setRuntimeTargetTransferPaused.toBuilder().clearExpectedControlRevision(),
-            command.setRuntimeTargetTransferPaused.toBuilder().setTarget(transferControlTarget().toBuilder().setProtocol("udp")))) {
+            command.setRuntimeTargetTransferPaused.toBuilder().setTarget(transferControlTarget().toBuilder().setProtocol("sctp")))) {
             assertThrows(AndroidControlV1ProviderDataException::class.java) {
                 AndroidControlV1MutationCanonicalizer.canonicalize(command.toBuilder().setSetRuntimeTargetTransferPaused(invalid).build())
             }
@@ -114,7 +114,7 @@ class AndroidRuntimeTargetTransferControlValidationTest {
             .setTargetTransferControl(intent.targetTransferControl.toBuilder().setCommand(transferControlCommand(true))).build()) }
     }
 
-    @Test fun `transfer control read is explicit for selected TCP including ordinary history and forbidden for UDP`() {
+    @Test fun `empty exact UDP and TCP controls carry explicit pause state and forbid protocol substitution`() {
         fun request(target: RuntimeTargetIdentity) = ExecuteRequest.newBuilder().setReadRuntimeTargetEvidence(ReadRuntimeTargetEvidenceRequest.newBuilder()
             .setFirstPage(RuntimeTargetEvidenceFirstPage.newBuilder().setProfileId("profile-one").setTarget(target))).build()
         val tcp = transferControlTarget()
@@ -130,7 +130,13 @@ class AndroidRuntimeTargetTransferControlValidationTest {
             }
         }
         val udp = tcp.toBuilder().setProtocol("udp").build()
-        AndroidRuntimeTargetTransferControlValidation.result(request(udp), response(page.toBuilder().setSelectedTarget(udp).clearTransferControl().build()))
+        val udpPage = page.toBuilder().setSelectedTarget(udp).build()
+        AndroidRuntimeTargetTransferControlValidation.result(request(udp), response(udpPage))
+        assertThrows(AndroidControlV1ProviderDataException::class.java) {
+            AndroidRuntimeTargetTransferControlValidation.result(request(udp), response(udpPage.toBuilder().clearTransferControl().build()))
+        }
+        val udpCommand = transferControlExecute().toBuilder().setSetRuntimeTargetTransferPaused(transferControlCommand().toBuilder().setTarget(udp)).build()
+        assertNotEquals(transferControlRef(transferControlExecute()).payloadFingerprint, transferControlRef(udpCommand).payloadFingerprint)
         AndroidRuntimeTargetTransferControlValidation.result(request(tcp), response(page.toBuilder().setObservationOnly(true).build()))
     }
 }

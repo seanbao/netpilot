@@ -229,19 +229,23 @@ void main() {
         hasLength(1));
   });
   test(
-      'explicit false and zero CAS have canonical fingerprint; target is exact TCP',
+      'explicit false and zero CAS have canonical fingerprint; protocol is part of the exact target',
       () {
     final command = transferCommand(paused: false);
     final json =
         '{"expected_configuration_revision":"${cacheHash('d')}","expected_control_revision":0,"paused":false,"profile_id":"profile-a","target":{"family":"any","kind":"domain","port":443,"protocol":"tcp","value":"files.example.test"}}';
     expect(targetTransferControlFingerprint(command),
         'sha256:${sha256.convert(utf8.encode(json))}');
+    final udp = command.deepCopy()
+      ..setRuntimeTargetTransferPaused.target.protocol = 'udp';
+    expect(targetTransferControlFingerprint(udp),
+        isNot(targetTransferControlFingerprint(command)));
     for (final mutate
         in <void Function(pb.SetRuntimeTargetTransferPausedRequest)>[
       (c) => c.clearPaused(),
       (c) => c.clearExpectedControlRevision(),
       (c) => c.expectedControlRevision = Int64(-1),
-      (c) => c.target.protocol = 'udp',
+      (c) => c.target.protocol = 'sctp',
       (c) => c.target.port = 0,
       (c) => c.expectedConfigurationRevision = '',
     ]) {

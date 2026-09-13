@@ -354,6 +354,35 @@ func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after st
 		}
 	}
 	if next := after.RuntimeScopedTargetCache; next != nil {
+		// Collapse removes both sides of each contributing UDP cohort in the
+		// same transaction as the ledger retirement. Unrelated branches,
+		// targets, protocols and networks retain their own observations.
+		for _, entry := range next.Entries {
+			if entry.UDPTransfer == nil {
+				continue
+			}
+			scope, ok := speedScope(entry.Key)
+			if !ok {
+				continue
+			}
+			for _, p := range entry.UDPTransfer.Paths {
+				if p.RetiredAtUnixMS == 0 {
+					continue
+				}
+				for _, c := range entry.Candidates {
+					if c.Identity != p.Identity {
+						continue
+					}
+					where := "profile_id=? AND network_scope=? AND protocol='udp' AND source_grant=? AND source_target=?"
+					args := []any{scope.profile, scope.network, entry.Key.Scope.RecordSHA256, speedPriorTargetHash(entry.Key.Target)}
+					filter := where + " AND cohort_id IN (SELECT cohort_id FROM core_speed_prior WHERE " + where + " AND path_identity=? AND observed_ms<=?)"
+					args = append(slices.Clone(args), args...)
+					if err := remove(filter, append(args, speedPriorHash([]string{c.Direction, c.SemanticSHA256}), p.RetiredAtUnixMS)...); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 		for _, barrier := range next.Barriers {
 			if prev := before.RuntimeScopedTargetCache; prev != nil && slices.Contains(prev.Barriers, barrier) {
 				continue

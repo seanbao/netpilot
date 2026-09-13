@@ -116,3 +116,53 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 	}
 	return comparison
 }
+
+// Read and Rank use the same pair of three-association cohorts. Partial
+// or quarantined paths never create a synthetic TCP trial or explore a route.
+func udpTransferComparison(k runtimeEnhancementLearningKey, l *udpTransferLedger, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
+	if l == nil {
+		return nil
+	}
+	var best *routing.TargetTransferComparison
+	var groups runtimeTransferComparedSamples
+	for i, a := range l.Paths {
+		if now < a.quarantineUntil() || len(a.Samples) != defaultTransferSamplesPerPath {
+			continue
+		}
+		for _, b := range l.Paths[i+1:] {
+			if now < b.quarantineUntil() || len(b.Samples) != defaultTransferSamplesPerPath {
+				continue
+			}
+			sides := func(p udpTransferPath) []runtimeTransferSample {
+				var result []runtimeTransferSample
+				for _, s := range p.Samples {
+					result = append(result, s.Sample)
+				}
+				return result
+			}
+			base, other := sides(a), sides(b)
+			if b.Identity == l.Original {
+				base, other = other, base
+			}
+			var pair runtimeTransferComparedSamples
+			compare := func() *routing.TargetTransferComparison {
+				return runtimeTransferSamplesComparison(scopedTransferBinding(k, base[0].Path), base[0].Path, other[0].Path, base, other, now, now+defaultTransferDecisionTTLMS, &pair)
+			}
+			c := compare()
+			if c == nil {
+				continue
+			}
+			if c.BaselineLowerBPS > c.CandidateUpperBPS {
+				base, other = other, base
+				c = compare()
+			}
+			if best == nil || c.CandidateLowerBPS > best.CandidateLowerBPS || c.CandidateLowerBPS == best.CandidateLowerBPS && c.BaselineUpperBPS < best.BaselineUpperBPS {
+				best, groups = c, pair
+			}
+		}
+	}
+	if len(capture) > 0 {
+		*capture[0] = groups
+	}
+	return best
+}

@@ -2,13 +2,13 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.*
 
-/** Exact target TCP control only: no grant, cache, deadline or quota is created here. */
+/** Exact TCP or UDP target control: no grant, cache, deadline or quota is created here. */
 internal object AndroidRuntimeTargetTransferControlValidation {
     private val hash = Regex("sha256:[0-9a-f]{64}")
 
     private fun check(condition: Boolean, field: String) {
         if (!condition) throw AndroidControlV1ProviderDataException(
-            "target_transfer_control.$field", "exact TCP transfer control projection is invalid",
+            "target_transfer_control.$field", "exact target transfer control projection is invalid",
         )
     }
 
@@ -19,7 +19,7 @@ internal object AndroidRuntimeTargetTransferControlValidation {
     private fun target(value: RuntimeTargetIdentity) {
         // Core additionally checks canonical IP/IDNA spelling. Do not normalize a CAS identity.
         check(value.kind in setOf("domain", "ipv4", "ipv6") && text(value.value, 253) &&
-            value.port in 1..65535 && value.protocol == "tcp" &&
+            value.port in 1..65535 && value.protocol in setOf("tcp", "udp") &&
             value.family in setOf("any", "ipv4", "ipv6"), "target")
     }
 
@@ -43,9 +43,18 @@ internal object AndroidRuntimeTargetTransferControlValidation {
         if (request.hasReadRuntimeTargetEvidence()) {
             val page = response.readRuntimeTargetEvidence
             // Independent target control remains readable even without a grant or learning scope.
-            val expected = page.hasSelectedTarget() && page.selectedTarget.protocol == "tcp"
-            check(page.hasTransferControl() == expected, "read.presence")
-            if (expected) {
+            val selector = request.readRuntimeTargetEvidence
+            if (selector.hasFirstPage()) {
+                val first = selector.firstPage
+                check(first.hasTarget() == page.hasSelectedTarget() && (!first.hasTarget() || first.target == page.selectedTarget), "read.target")
+            }
+            val expected = page.hasSelectedTarget()
+            // Earlier UDP observation-only pages carry no user control. Their
+            // absent field cannot authorize a mutation.
+            val historicalObservation = page.observationOnly && page.scopeStatus == "native_observation" &&
+                page.hasSelectedTarget() && page.selectedTarget.protocol == "udp"
+            check(page.hasTransferControl() == expected || historicalObservation && !page.hasTransferControl(), "read.presence")
+            if (page.hasTransferControl()) {
                 target(page.selectedTarget)
                 check(page.transferControl.hasPaused(), "read.paused")
             }

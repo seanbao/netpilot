@@ -73,8 +73,8 @@ func TestScopedCacheCloneReviewedJSONTypeGraph(t *testing.T) {
 	sort.Strings(graph)
 	digest := sha256.Sum256([]byte(strings.Join(graph, "\n")))
 	actual := hex.EncodeToString(digest[:])
-	// The QUIC fallback flag and attempt count are omitempty scalars copied by value.
-	const expected = "acb264317949aedf5b8cd5a02a629ff64b17b2b5391e7d90b44457bf2ea06b2e"
+	// UDP ledgers detach each branch, association sample, chain and packet window.
+	const expected = "fa6d8ca4760d331cb1dd28707b27d8737f79231af2a77c7ba3011a44a8405eba"
 	if actual != expected {
 		t.Fatalf("stored cache JSON type graph changed: got %s (%d types, %d graph rows); review every new field before updating", actual, len(seen), len(graph))
 	}

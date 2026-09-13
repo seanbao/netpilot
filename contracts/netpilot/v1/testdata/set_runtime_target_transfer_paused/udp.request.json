@@ -1,0 +1,28 @@
+{
+  "deadlineUnixMs": "1735689605000",
+  "execute": {
+    "setRuntimeTargetTransferPaused": {
+      "expectedConfigurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedControlRevision": "0",
+      "paused": true,
+      "profileId": "profile-home",
+      "target": {
+        "family": "any",
+        "kind": "domain",
+        "port": 443,
+        "protocol": "udp",
+        "value": "example.test"
+      }
+    }
+  },
+  "mutationRef": {
+    "createdUnixMs": "1735689600000",
+    "expiresUnixMs": "1738281600000",
+    "logicalId": "m1:1735689600000:1738281600000:3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d",
+    "operation": "OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED",
+    "payloadFingerprint": "sha256:3a05bc047b4563c5f3ba522c858b5854a397fed7f10ee54c9f27f2347321cdd4"
+  },
+  "protocolVersion": 1,
+  "requestId": "set_runtime_target_transfer_paused-udp",
+  "schemaFingerprint": "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+}

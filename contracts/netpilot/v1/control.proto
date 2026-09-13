@@ -701,7 +701,7 @@ message ReadRuntimeTargetEvidenceResponse {
   bool complete = 16;
   // True only for a wholly raw observation page; mixed pages use item flags.
   bool observation_only = 17;
-  // Present for an exact TCP target even when no learning history exists.
+  // Present for an exact TCP or UDP target even when no learning history exists.
   // Missing is unknown/unavailable, not an implicit unpaused value.
   RuntimeTargetTransferControl transfer_control = 18;
   RuntimeTargetAddressFilter selected_address = 19;
@@ -2363,6 +2363,7 @@ message RuntimeEnhancementTargetCacheEntry {
   repeated RuntimeEnhancementDatagramAttempt datagram_attempts = 11;
   uint32 datagram_attempt_limit = 12;
   bool datagram_attempts_truncated = 13;
+  RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;
 }
 message ReadRuntimeEnhancementTargetCacheResponse {
   string profile_id = 1;

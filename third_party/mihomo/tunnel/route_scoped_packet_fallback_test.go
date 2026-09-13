@@ -341,6 +341,10 @@ func TestRouteScopedUDPEarlyBackupReplyKeepsAllInitialFragments(t *testing.T) {
 	}
 	c.mu.Lock()
 	pinned := c.pinned && c.active == b && c.timer == nil
+	sample := b.ring.slots[0]
+	if sample.UploadBytes != 0 || sample.UploadPackets != 0 || sample.DownloadPackets != 1 || sample.DownloadBytes != uint64(len(reply)) {
+		t.Error("early matched reply or replay accounting", sample)
+	}
 	c.mu.Unlock()
 	if !pinned {
 		t.Fatal("early backup reply did not pin attempt 2")
@@ -612,5 +616,163 @@ func TestRouteScopedUDPInitialCloseErrorPreventsReplay(t *testing.T) {
 	}
 	if a.association.QUICInitialTimeoutOutcome() != nil {
 		t.Fatal("an unconfirmed close gained a cooldown witness")
+	}
+}
+
+// Use the actual UDP receive queue for both receive APIs.
+type scopedSamplingSocket struct {
+	C.PacketConn
+	socket *net.UDPConn
+}
+
+func (s scopedSamplingSocket) ReadFrom(data []byte) (int, net.Addr, error) {
+	return s.socket.ReadFrom(data)
+}
+func (s scopedSamplingSocket) WriteTo(data []byte, a net.Addr) (int, error) {
+	return s.socket.WriteTo(data, a)
+}
+func (s scopedSamplingSocket) WaitReadFrom() ([]byte, func(), net.Addr, error) {
+	b := make([]byte, 4096)
+	n, a, e := s.ReadFrom(b)
+	return b[:n], nil, a, e
+}
+func (s scopedSamplingSocket) Close() error { return s.socket.Close() }
+
+func TestRouteScopedUDPSamplerRealSocketsAndBothReceiveAPIs(t *testing.T) {
+	socket := func() *net.UDPConn {
+		s, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { s.Close() })
+		s.SetDeadline(time.Now().Add(3 * time.Second))
+		return s
+	}
+	client, peer, foreign := socket(), socket(), socket()
+	a := scopedQUICFixtureAttempt(scopedSamplingSocket{socket: client}, 1)
+	a.association.peer = peer.LocalAddr().(*net.UDPAddr).AddrPort()
+	c := scopedQUICFixtureConn(t, a, 1, nil)
+	if _, e := c.WriteTo([]byte("first"), peer.LocalAddr()); e != nil {
+		t.Fatal(e)
+	}
+	buf := make([]byte, 4096)
+	if n, _, e := peer.ReadFrom(buf); e != nil || string(buf[:n]) != "first" {
+		t.Fatal(n, e)
+	}
+	for _, p := range []struct {
+		s    *net.UDPConn
+		size int
+		wait bool
+	}{{foreign, 120, false}, {peer, 900, false}, {peer, 1300, true}} {
+		if _, e := p.s.WriteTo(make([]byte, p.size), client.LocalAddr()); e != nil {
+			t.Fatal(e)
+		}
+		if p.wait {
+			data, put, _, e := c.WaitReadFrom()
+			if put != nil {
+				put()
+			}
+			if len(data) != p.size || e != nil {
+				t.Fatal(len(data), e)
+			}
+		} else if n, _, e := c.ReadFrom(buf); n != p.size || e != nil {
+			t.Fatal(n, e)
+		}
+	}
+	if _, e := peer.WriteTo(make([]byte, 1100), client.LocalAddr()); e != nil {
+		t.Fatal(e)
+	}
+	if n, _, e := c.ReadFrom(buf[:1000]); e != nil || n != 1000 {
+		t.Fatal("truncated read changed packet API", n, e)
+	}
+	if _, e := c.WriteTo(nil, peer.LocalAddr()); e != nil {
+		t.Fatal(e)
+	}
+	if n, _, e := peer.ReadFrom(buf); e != nil || n != 0 {
+		t.Fatal("empty upload", n, e)
+	}
+	if _, e := peer.WriteTo(nil, client.LocalAddr()); e != nil {
+		t.Fatal(e)
+	}
+	if n, _, e := c.ReadFrom(buf); e != nil || n != 0 {
+		t.Fatal("empty download", n, e)
+	}
+	slot := a.ring.slots[0]
+	if slot.UploadBytes != 5 || slot.UploadPackets != 2 || slot.DownloadBytes != 2200 || slot.DownloadPackets != 3 {
+		t.Fatal(slot)
+	}
+	if v := a.ring.completed(a.ring.start.Add(999 * time.Millisecond)); len(v) != 0 {
+		t.Fatal("partial close tail", v)
+	}
+	got := a.ring.completed(a.ring.start.Add(time.Second))
+	if len(got) != 1 || got[0] != slot {
+		t.Fatal(got)
+	}
+}
+func TestRouteScopedUDPRingRolloverSnapshotsAndGaps(t *testing.T) {
+	start := time.Now()
+	r := routeScopedUDPRing{start: start}
+	var before []RouteScopedUDPWindow
+	for i := 0; i <= 12; i++ {
+		at := start.Add(time.Duration(i) * time.Second)
+		snapshot := r.completed(at)
+		if i == 8 {
+			before = snapshot
+		}
+		if i != 9 {
+			r.record(at, 900+i, false)
+		}
+	}
+	after := r.completed(start.Add(13 * time.Second))
+	if len(before) != 8 || before[0].Sequence != 1 || before[7].Sequence != 8 || len(after) != 8 {
+		t.Fatal(before, after)
+	}
+	for _, w := range after {
+		if w.Sequence == 10 || w.Elapsed != time.Second || w.DownloadPackets != 1 {
+			t.Fatal(w)
+		}
+	}
+	if after[len(after)-1].Sequence != 13 || before[0].DownloadBytes != 900 {
+		t.Fatal("detached rollover snapshot", before, after)
+	}
+}
+
+type scopedPartialWriteSocket struct {
+	*scopedQUICFixtureSocket
+	partial bool
+}
+
+func (s scopedPartialWriteSocket) WriteTo(b []byte, a net.Addr) (int, error) {
+	n, err := s.scopedQUICFixtureSocket.WriteTo(b, a)
+	if s.partial {
+		return n - 1, err
+	}
+	return n, err
+}
+func TestRouteScopedUDPEarlyReplyCommitsOnlyAfterFullWrite(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		raw := newScopedQUICFixtureSocket()
+		release := make(chan struct{})
+		raw.afterWrite = func([]byte) { <-release }
+		a := scopedQUICFixtureAttempt(scopedPartialWriteSocket{raw, partial}, 1)
+		c := scopedQUICFixtureConn(t, a, 1, nil)
+		addr := net.UDPAddrFromAddrPort(c.peer)
+		written := make(chan error, 1)
+		go func() { _, e := c.WriteTo([]byte("send"), addr); written <- e }()
+		scopedQUICFixtureTake(t, raw.writes)
+		raw.incoming <- scopedQUICFixtureRead{data: []byte("reply"), peer: addr}
+		data, _, _, e := c.WaitReadFrom()
+		close(release)
+		if e != nil || string(data) != "reply" || scopedQUICFixtureTake(t, written) != nil {
+			t.Fatal("early reply failed", e)
+		}
+		slot := a.ring.slots[0]
+		if partial {
+			if slot.Sequence != 0 || a.association.MatchedOutcome() != nil {
+				t.Fatal("partial write published sample", slot)
+			}
+		} else if slot.UploadPackets != 1 || slot.DownloadPackets != 1 || slot.UploadBytes != 4 || slot.DownloadBytes != 5 || a.association.MatchedOutcome() == nil {
+			t.Fatal("lost early reply", slot)
+		}
 	}
 }

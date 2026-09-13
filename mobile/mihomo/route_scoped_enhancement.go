@@ -1217,3 +1217,15 @@ func (s *ScopedEnhancementExecution) scopedDeclarationMatches(r tunnel.RouteReso
 		return false
 	}
 }
+
+// The association's exact allocation ticket also owns its passive sampler.
+func (s *ScopedEnhancementExecution) RouteScopedUDPSamplingControl(a *tunnel.RouteScopedUDPAssociation) func() bool {
+	if s == nil || a == nil || a.Facts().Permit != s.facts {
+		return nil
+	}
+	ticket, ok := a.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	if !ok || !ticket.DatagramSamplingEnabled() {
+		return nil
+	}
+	return ticket.DatagramSamplingEnabled
+}

@@ -14,7 +14,8 @@ PRE_ADDRESS = "5adc43c712acef43c49f40aafd9265576b6b3fb1da39098a4113f4b8b1fb20fa"
 PRE_INTRODUCTION = "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8"
 PRE_SUBSCRIPTION_CHECK = "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504"
 PRE_TRUSTED_LAN = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b"
-CURRENT = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+CURRENT = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+PRE_TLS_RACE = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
 PRE_LIVE_SELECTORS = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
 PRE_SELECTOR_OVERRIDES = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
 PRE_ROUTE_SOURCE = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
@@ -42,6 +43,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
     def setUpClass(cls):
         cls.current_bytes = (ROOT / "contracts/netpilot/v1/schema.pb").read_bytes()
         snapshots = ROOT / "scripts/targetlab/descriptor_snapshots"
+        cls.pre_race_bytes = (snapshots / "pre-tls-race-a7de.schema.pb").read_bytes()
         cls.pre_live_bytes = (snapshots / "pre-live-selectors-25f7.schema.pb").read_bytes()
         cls.pre_selector_bytes = (snapshots / "pre-selector-overrides-fa17.schema.pb").read_bytes()
         cls.pre_route_source_bytes = (snapshots / "pre-route-source-574d.schema.pb").read_bytes()
@@ -77,6 +79,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         self.assertEqual(self.old.fingerprint, "sha256:" + OLD)
         versions = [
             (V.Protocol, self.current_bytes),
+            (V.HistoricalPreTLSRaceProtocol, self.pre_race_bytes),
             (V.HistoricalPreLiveSelectorsProtocol, self.pre_live_bytes),
             (V.HistoricalPreSelectorOverridesProtocol, self.pre_selector_bytes),
             (V.HistoricalPreRouteSourceProtocol, self.pre_route_source_bytes),
@@ -91,6 +94,40 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 if own != other:
                     with self.assertRaises(V.Rejected): reader(other)
             with self.assertRaises(V.Rejected): reader(own + b"\x00")
+
+    def test_wave3_scoped_tls_race_is_the_only_descriptor_change(self):
+        additions = []
+        def strip_file(body):
+            result = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 4:
+                    name = V.descriptor_text(V.numbered(value), 1)
+                    if name == "RuntimeEnhancementTLSHelloRace":
+                        fields = [V.numbered(v) for t, _, v in V.wire(value) if t == 2]
+                        self.assertEqual([(V.descriptor_text(f, 1), f[3][0], f[5][0]) for f in fields], [
+                            ("primary_candidate_identity", 1, 9), ("secondary_candidate_identity", 2, 9),
+                            ("winner_candidate_identity", 3, 9), ("winner_attempt_id", 4, 9),
+                            ("client_hello_to_server_hello_us", 5, 4), ("observed_at_unix_ms", 6, 3)])
+                        additions.append(name)
+                        continue
+                    if name == "RuntimeEnhancementTargetCacheEntry":
+                        saved = bytearray()
+                        for t, kind, v in V.wire(value):
+                            if t == 2 and V.numbered(v)[3] == [14]:
+                                facts = V.numbered(v)
+                                self.assertEqual(V.descriptor_text(facts, 1), "last_tls_hello_race")
+                                self.assertEqual(V.descriptor_text(facts, 6), ".netpilot.v1.RuntimeEnhancementTLSHelloRace")
+                                self.assertEqual(facts[5], [11])
+                                additions.append("last_tls_hello_race")
+                            else:
+                                saved.extend(field(t, kind, v))
+                        value = bytes(saved)
+                result.extend(field(n, k, value))
+            return bytes(result)
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        self.assertCountEqual(additions, ["RuntimeEnhancementTLSHelloRace", "last_tls_hello_race"])
+        self.assertEqual(V.sha(stripped), PRE_TLS_RACE)
+        self.assertEqual(stripped, self.pre_race_bytes)
 
     def test_removing_only_wave_v3_1_additions_recovers_exact_v2_descriptor(self):
         added_messages = {"LiveSelectorGroupState", "ReadLiveSelectorGroupsRequest", "ReadLiveSelectorGroupsResponse"}
@@ -125,7 +162,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
             return bytes(output)
 
         stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v)
-                            for n, k, v in V.wire(self.current_bytes))
+                            for n, k, v in V.wire(self.pre_race_bytes))
         self.assertEqual(stripped, self.pre_live_bytes)
 
     def test_removing_only_wave_v2_1_additions_recovers_exact_predecessor(self):

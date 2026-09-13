@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
@@ -38,6 +39,72 @@ pb.RuntimeEnhancementTargetCacheEntry datagramEntry() {
 }
 
 void main() {
+  final fixture = jsonDecode(File(
+          '../../contracts/netpilot/v1/testdata/read_runtime_enhancement_target_cache/protocol-evidence.response.json')
+      .readAsStringSync());
+  final wavePage = (pb.ResponseEnvelope()..mergeFromProto3Json(fixture))
+      .execute
+      .readRuntimeEnhancementTargetCache;
+  test(
+      'combined passive UDP evidence and live TLS race retain distinct protocols',
+      () {
+    final tcp = wavePage.entries[0].deepCopy(),
+        udp = wavePage.entries[1].deepCopy();
+    validateScopedTLSHelloRace(tcp, wavePage.snapshotUnixMs);
+    expect(
+        validateScopedDatagramAttempts(udp,
+            snapshotUnixMs: wavePage.snapshotUnixMs.toInt()),
+        hasLength(1));
+    final record = ScopedTargetTransferRecordView(udp);
+    udp.transfer.paths[0].sampleCount = 2;
+    expect(record.transfer!.paths[0].sampleCount, 1);
+    udp.lastTlsHelloRace = tcp.lastTlsHelloRace.deepCopy();
+    expect(() => validateScopedTLSHelloRace(udp, wavePage.snapshotUnixMs),
+        throwsA(isA<NetPilotControlV1Exception>()));
+    tcp.lastTlsHelloRace.winnerCandidateIdentity = 'other';
+    expect(() => validateScopedTLSHelloRace(tcp, wavePage.snapshotUnixMs),
+        throwsA(isA<NetPilotControlV1Exception>()));
+    udp.clearLastTlsHelloRace();
+    udp.transfer
+      ..state = 'preference_retired'
+      ..paths.clear()
+      ..withdrawal = pb.RuntimeEnhancementTargetTransferWithdrawal(
+          reasonCode: 'udp_upload_dominant',
+          attemptId: 'native-association',
+          observedAtUnixMs: wavePage.snapshotUnixMs);
+    validateScopedTransfer(udp.transfer, protocol: 'udp');
+    expect(() => validateScopedTransfer(udp.transfer, protocol: 'tcp'),
+        throwsA(isA<NetPilotControlV1Exception>()));
+  });
+  for (final language in AppLanguage.values) {
+    testWidgets('renders TCP race and passive UDP bounds ${language.name}',
+        (tester) async {
+      for (final row in wavePage.entries) {
+        await tester.pumpWidget(AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                home: Scaffold(
+                    body: SingleChildScrollView(
+                        child: ScopedTargetResultPanel(
+                            record: ScopedTargetTransferRecordView(row),
+                            readUnixMs: wavePage.snapshotUnixMs.toInt(),
+                            nowUnixMs: wavePage.snapshotUnixMs.toInt()))))));
+        if (row.target.protocol == 'tcp') {
+          expect(find.byKey(ValueKey('scoped-tls-hello-race:${row.id}')),
+              findsOneWidget);
+          expect(find.textContaining('µs'), findsOneWidget);
+        } else {
+          expect(
+              find.textContaining(language == AppLanguage.en
+                  ? 'independent UDP associations'
+                  : '独立 UDP 关联'),
+              findsWidgets);
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
   final actualFolder =
       Platform.environment['NETPILOT_SCOPED_DATAGRAM_RECEIPT_DIR'];
   if (actualFolder != null) {
@@ -166,7 +233,7 @@ void main() {
     'duplicate': (v) =>
         v.datagramAttempts.add(v.datagramAttempts.single.deepCopy()),
     'TCP': (v) => v.target.protocol = 'tcp',
-    'transfer': (v) =>
+    'malformed transfer': (v) =>
         v.transfer = pb.RuntimeEnhancementTargetTransferEvidence(),
     'zero limit': (v) => v.datagramAttemptLimit = 0,
     'wrong family': (v) => v.target.family = 'ipv6',

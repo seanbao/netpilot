@@ -47,6 +47,7 @@ type helloTestPermit struct {
 	warm     bool
 	ticket   *helloTestTicket
 	receipts chan *RouteScopedTLSHelloReceipt
+	outcome  atomic.Pointer[RouteScopedTCPOutcome]
 	flows    chan *RouteScopedTCPFlow
 	ids      [2]string
 	wrap     func(context.Context, C.Conn) C.Conn
@@ -64,7 +65,9 @@ func (p *helloTestPermit) AdmitRouteScopedTCPFlow(f *RouteScopedTCPFlow) bool {
 	p.flows <- f
 	return true
 }
-func (*helloTestPermit) ObserveRouteScopedTCPFlowOutcome(*RouteScopedTCPOutcome) {}
+func (p *helloTestPermit) ObserveRouteScopedTCPFlowOutcome(o *RouteScopedTCPOutcome) {
+	p.outcome.Store(o)
+}
 
 type helloTestProxy struct {
 	port    int
@@ -444,7 +447,12 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if len(p.flows) != 1 {
 				t.Fatal("expected one promoted flow", len(p.flows))
 			}
-			f := (<-p.flows).Facts()
+			flow := <-p.flows
+			f := flow.Facts()
+			report := p.outcome.Load().TLSHelloReceipt()
+			if (report != nil) != (!v.fastPrimary && !v.hrr) || report != nil && report != r {
+				t.Fatal("unexpected reportable TLS race", report)
+			}
 			if f.CandidateIdentity != r.WinnerIdentity() || f.AttemptID != r.AttemptID() || f.Selection.ActualAttemptLane != "" {
 				t.Fatal("race leaked into serial selection", f)
 			}

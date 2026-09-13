@@ -603,3 +603,16 @@ func (r *RouteScopedTLSHelloReceipt) Hedged() bool                     { return 
 func (r *RouteScopedTLSHelloReceipt) BelongsTo(source RouteScopedExecutionPermit) bool {
 	return r != nil && r.ticket != nil && sameScopedPermit(r.source, source)
 }
+
+// The promoted actor retains its own receipt. A later race on the same
+// session cannot lend its result to a different socket or target.
+func (o *RouteScopedTCPOutcome) TLSHelloReceipt() *RouteScopedTLSHelloReceipt {
+	if o == nil || o.actor == nil {
+		return nil
+	}
+	r := o.actor.helloReceipt
+	if r == nil || !r.hedged || r.retry || r.cleanup.IsZero() || r.attemptID != o.facts.AttemptID || r.winner != o.facts.CandidateIdentity {
+		return nil
+	}
+	return r
+}

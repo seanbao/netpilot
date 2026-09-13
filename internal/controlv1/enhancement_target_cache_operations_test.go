@@ -189,3 +189,28 @@ func TestScopedCacheBinaryExactTargetCanonicalClearUsesNormalJournal(t *testing.
 		t.Fatal("exact original target-clear ref lost its typed receipt", query)
 	}
 }
+
+func TestScopedCacheField14IsOptionalDetachedTLSObservation(t *testing.T) {
+	fact := appservice.RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: "primary", SecondaryCandidateIdentity: "secondary", WinnerCandidateIdentity: "secondary", WinnerAttemptID: "attempt-2", ClientHelloToServerHelloUS: 1251, ObservedAtUnixMS: 53165}
+	entry := appservice.RuntimeEnhancementTargetCacheEntry{}
+	empty := enhancementTargetCacheEntryMessage(entry)
+	field := empty.ProtoReflect().Descriptor().Fields().ByNumber(14)
+	if field == nil || field.Name() != "last_tls_hello_race" || !field.HasPresence() || empty.ProtoReflect().Has(field) {
+		t.Fatal("optional wire field 14")
+	}
+	entry.LastTLSHelloRace = &fact
+	projected := enhancementTargetCacheEntryMessage(entry)
+	fact.PrimaryCandidateIdentity = "changed"
+	wire, e := proto.Marshal(projected)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := new(pb.RuntimeEnhancementTargetCacheEntry)
+	if e = proto.Unmarshal(wire, got); e != nil {
+		t.Fatal(e)
+	}
+	r := got.LastTlsHelloRace
+	if !got.ProtoReflect().Has(field) || r.PrimaryCandidateIdentity != "primary" || r.SecondaryCandidateIdentity != "secondary" || r.WinnerCandidateIdentity != "secondary" || r.WinnerAttemptId != "attempt-2" || r.ClientHelloToServerHelloUs != 1251 || r.ObservedAtUnixMs != 53165 {
+		t.Fatal(r)
+	}
+}

@@ -730,7 +730,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
   private app.netpilot.contract.v1.RuntimeTargetTransferControl transferControl_;
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -742,7 +742,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
   }
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -754,7 +754,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
   }
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -767,7 +767,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
     }
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -787,7 +787,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
   }
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -1683,7 +1683,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
 
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *
@@ -1695,7 +1695,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
     }
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *
@@ -1707,7 +1707,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
     }
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *
@@ -1720,7 +1720,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
       }
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *
@@ -1734,7 +1734,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
     }
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *
@@ -1747,7 +1747,7 @@ public  final class ReadRuntimeTargetEvidenceResponse extends
     }
     /**
      * <pre>
-     * Present for an exact TCP target even when no learning history exists.
+     * Present for an exact TCP or UDP target even when no learning history exists.
      * Missing is unknown/unavailable, not an implicit unpaused value.
      * </pre>
      *

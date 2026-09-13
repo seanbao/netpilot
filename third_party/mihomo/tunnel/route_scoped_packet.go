@@ -548,6 +548,14 @@ func (a *RouteScopedUDPAssociation) NativeCurrent() bool {
 	return e.ReadObservationSource(ctx) == nil
 }
 
+// Completed passive packet counters, copied by value across the observation boundary.
+type RouteScopedUDPWindow struct {
+	Sequence                                                   int64
+	StartedUnixNS                                              int64
+	Elapsed                                                    time.Duration
+	UploadBytes, DownloadBytes, UploadPackets, DownloadPackets uint64
+}
+
 type RouteScopedUDPOutcomeFacts struct {
 	RouteScopedUDPAssociationFacts
 	Kind, ErrorKind            string
@@ -570,6 +578,7 @@ type RouteScopedUDPOutcome struct {
 	association *RouteScopedUDPAssociation
 	failedSetup *routeScopedUDPFailedSetup
 	facts       RouteScopedUDPOutcomeFacts
+	windows     []RouteScopedUDPWindow
 	matched     bool
 	claimed     atomic.Bool
 }
@@ -591,6 +600,23 @@ func (o *RouteScopedUDPOutcome) Association() *RouteScopedUDPAssociation {
 	}
 	return o.association
 }
+func (a *RouteScopedUDPAssociation) SelectionTicket() RouteScopedTCPSelectionTicket {
+	if a == nil || a.actor == nil {
+		return nil
+	}
+	return a.actor.selectionTicket
+}
+
+// The snapshot belongs to the physical socket that produced the original
+// exchange. Reading it cannot mutate its slots or claim another association.
+func (o *RouteScopedUDPOutcome) EstablishedWindows() []RouteScopedUDPWindow {
+	if o == nil || o.association == nil || o.facts.Kind != "datagram_windows" || !o.Current() ||
+		!o.association.MatchedOutcome().MatchedBidirectional() {
+		return nil
+	}
+	return append([]RouteScopedUDPWindow(nil), o.windows...)
+}
+
 func (o *RouteScopedUDPOutcome) ObservationCustody() RouteScopedObservationCustody {
 	if o != nil {
 		if o.failedSetup != nil {
@@ -716,7 +742,14 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok && a.NativeCurrent() {
 		a.admitted = observer.AdmitRouteScopedUDPAssociation(a)
 	}
-	return &routeScopedUDPAttempt{raw: pc, io: pc, association: a}, nil, nil
+	attempt := &routeScopedUDPAttempt{raw: pc, io: pc, association: a, samplingStopped: true}
+	if observer, ok := p.execution.permit.(interface {
+		RouteScopedUDPSamplingControl(*RouteScopedUDPAssociation) func() bool
+	}); ok && a.admitted {
+		attempt.samplingControl = observer.RouteScopedUDPSamplingControl(a)
+		attempt.samplingStopped = attempt.samplingControl == nil
+	}
+	return attempt, nil, nil
 }
 
 func PrepareRouteScopedUDPSequence(ctx context.Context, ordered []*RouteScopedSelection) *RouteScopedSelection {

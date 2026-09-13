@@ -67,10 +67,34 @@ func (o *ScopedEnhancementUDPOutcome) Facts() appservice.RuntimeEnhancementTarge
 	return f
 }
 func (o *ScopedEnhancementUDPOutcome) TargetDatagramExchange() (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
-	if o == nil || !o.Current() || !o.native.MatchedBidirectional() {
+	if o == nil || !o.Current() || o.native.Association() == nil || !o.native.Association().MatchedOutcome().MatchedBidirectional() || o.facts.Kind != "datagram_bidirectional" {
 		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
 	}
-	return scopedUDPExchange(o.native.Facts()), true
+	matched := o.native.Association().MatchedOutcome()
+	if o.native != matched && o.native.Facts().Kind != "datagram_windows" {
+		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
+	}
+	return scopedUDPExchange(matched.Facts()), true
+}
+
+func (o *ScopedEnhancementUDPOutcome) DatagramSelectionTicket() *appservice.RuntimeEnhancementTargetSelectionTicket {
+	if o == nil || o.native == nil || o.native.Association() == nil {
+		return nil
+	}
+	t, _ := o.native.Association().SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	return t
+}
+
+func (o *ScopedEnhancementUDPOutcome) DatagramWindows() []appservice.RuntimeEnhancementDatagramWindow {
+	if o == nil || o.native == nil {
+		return nil
+	}
+	windows := o.native.EstablishedWindows()
+	result := make([]appservice.RuntimeEnhancementDatagramWindow, len(windows))
+	for i, w := range windows {
+		result[i] = appservice.RuntimeEnhancementDatagramWindow{Sequence: w.Sequence, StartedUnixNS: w.StartedUnixNS, ElapsedNS: int64(w.Elapsed), UploadBytes: w.UploadBytes, DownloadBytes: w.DownloadBytes, UploadPackets: w.UploadPackets, DownloadPackets: w.DownloadPackets}
+	}
+	return result
 }
 
 func (o *ScopedEnhancementUDPOutcome) TargetQUICInitialTimeout() (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
@@ -100,6 +124,13 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 		return
 	}
 	f := native.Facts()
+	if f.Kind == "datagram_windows" {
+		matched := native.Association().MatchedOutcome()
+		if !matched.MatchedBidirectional() {
+			return
+		}
+		f = matched.Facts()
+	}
 	// Association allocation and silence/close carry no target-learning fact.
 	// Retain their private slot, not an unlearnable Core transaction competing
 	// with this association's unique actual matched reply.
@@ -184,7 +215,7 @@ func (o *ScopedEnhancementUDPOutcome) SettleTargetDatagramExchange(exact appserv
 		return
 	}
 	f := o.native.Facts()
-	if (f.Kind == "datagram_bidirectional" || f.Kind == routing.TargetFailureQUICInitialTimeout) && scopedUDPExchange(f) == exact {
+	if (f.Kind == "datagram_bidirectional" || f.Kind == routing.TargetFailureQUICInitialTimeout) && scopedUDPExchange(f) == exact || f.Kind == "datagram_windows" && scopedUDPExchange(o.native.Association().MatchedOutcome().Facts()) == exact {
 		o.settled.Store(true)
 	}
 }
@@ -196,15 +227,18 @@ func (o *ScopedEnhancementUDPOutcome) AcknowledgeCommittedTargetObservation() {
 }
 
 func (o *ScopedEnhancementUDPOutcome) TargetObservationPending() bool {
-	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
+	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() && time.Now().UnixMilli() < o.TerminalObservationRetryUntilUnixMS()
 }
 func (o *ScopedEnhancementUDPOutcome) DatagramObservationPending() bool {
 	return o != nil && o.native != nil && !o.settled.Load() &&
-		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) && time.Now().UnixMilli() < o.facts.ObservedAtUnixMS+500
+		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) && time.Now().UnixMilli() < o.native.Facts().ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) TerminalObservationRetryUntilUnixMS() int64 {
 	if o == nil || o.facts.Kind != "datagram_bidirectional" && o.facts.Kind != routing.TargetFailureQUICInitialTimeout {
 		return 0
+	}
+	if o.native != nil && o.native.Facts().Kind == "datagram_windows" {
+		return o.native.Facts().ObservedAtUnixMS + 500
 	}
 	return o.facts.ObservedAtUnixMS + 500
 }

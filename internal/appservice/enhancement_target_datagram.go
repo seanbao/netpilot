@@ -340,3 +340,13 @@ func scopedDatagramObservationRetained(entry runtimeEnhancementTargetLearningEnt
 	}
 	return false
 }
+
+// DatagramSamplingEnabled reads the published exact protocol-bearing control.
+// Existing packet associations never reacquire sampling after observing a pause.
+func (t *RuntimeEnhancementTargetSelectionTicket) DatagramSamplingEnabled() bool {
+	if t == nil || t.private == nil {
+		return false
+	}
+	p := t.private
+	return p.key.Target.Protocol == routing.TargetUDP && scopedTransferControlEnabled(p.learner.collection.private.store, p.key.Scope.ProfileID, p.key.Target)
+}

@@ -10072,7 +10072,7 @@ class ReadRuntimeTargetEvidenceResponse extends $pb.GeneratedMessage {
   @$pb.TagNumber(17)
   void clearObservationOnly() => $_clearField(17);
 
-  /// Present for an exact TCP target even when no learning history exists.
+  /// Present for an exact TCP or UDP target even when no learning history exists.
   /// Missing is unknown/unavailable, not an implicit unpaused value.
   @$pb.TagNumber(18)
   RuntimeTargetTransferControl get transferControl => $_getN(17);
@@ -38493,6 +38493,7 @@ class RuntimeEnhancementTargetCacheEntry extends $pb.GeneratedMessage {
     $core.Iterable<RuntimeEnhancementDatagramAttempt>? datagramAttempts,
     $core.int? datagramAttemptLimit,
     $core.bool? datagramAttemptsTruncated,
+    $1.RuntimeEnhancementTLSHelloRace? lastTlsHelloRace,
   }) {
     final $result = create();
     if (id != null) {
@@ -38533,6 +38534,9 @@ class RuntimeEnhancementTargetCacheEntry extends $pb.GeneratedMessage {
     }
     if (datagramAttemptsTruncated != null) {
       $result.datagramAttemptsTruncated = datagramAttemptsTruncated;
+    }
+    if (lastTlsHelloRace != null) {
+      $result.lastTlsHelloRace = lastTlsHelloRace;
     }
     return $result;
   }
@@ -38575,6 +38579,9 @@ class RuntimeEnhancementTargetCacheEntry extends $pb.GeneratedMessage {
     ..a<$core.int>(
         12, _omitFieldNames ? '' : 'datagramAttemptLimit', $pb.PbFieldType.OU3)
     ..aOB(13, _omitFieldNames ? '' : 'datagramAttemptsTruncated')
+    ..aOM<$1.RuntimeEnhancementTLSHelloRace>(
+        14, _omitFieldNames ? '' : 'lastTlsHelloRace',
+        subBuilder: $1.RuntimeEnhancementTLSHelloRace.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -38734,6 +38741,20 @@ class RuntimeEnhancementTargetCacheEntry extends $pb.GeneratedMessage {
   $core.bool hasDatagramAttemptsTruncated() => $_has(12);
   @$pb.TagNumber(13)
   void clearDatagramAttemptsTruncated() => $_clearField(13);
+
+  @$pb.TagNumber(14)
+  $1.RuntimeEnhancementTLSHelloRace get lastTlsHelloRace => $_getN(13);
+  @$pb.TagNumber(14)
+  set lastTlsHelloRace($1.RuntimeEnhancementTLSHelloRace v) {
+    $_setField(14, v);
+  }
+
+  @$pb.TagNumber(14)
+  $core.bool hasLastTlsHelloRace() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearLastTlsHelloRace() => $_clearField(14);
+  @$pb.TagNumber(14)
+  $1.RuntimeEnhancementTLSHelloRace ensureLastTlsHelloRace() => $_ensure(13);
 }
 
 class ReadRuntimeEnhancementTargetCacheResponse extends $pb.GeneratedMessage {

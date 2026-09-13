@@ -1,0 +1,177 @@
+{
+  "completedUnixMs": "1735689600014",
+  "execute": {
+    "readRuntimeEnhancementTargetCache": {
+      "cacheRevision": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "complete": true,
+      "entries": [
+        {
+          "id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "lastTlsHelloRace": {
+            "clientHelloToServerHelloUs": "1555",
+            "observedAtUnixMs": "1735689595000",
+            "primaryCandidateIdentity": "primary",
+            "secondaryCandidateIdentity": "secondary",
+            "winnerAttemptId": "native-scoped-tcp-v1:1",
+            "winnerCandidateIdentity": "primary"
+          },
+          "observedAtUnixMs": "1735689595000",
+          "paths": [
+            {
+              "candidateIdentity": "primary",
+              "identityKind": "scoped_branch",
+              "level": "dial",
+              "path": {
+                "graphGeneration": "1",
+                "type": "direct"
+              },
+              "retainedEventCount": 1,
+              "summary": {
+                "lastObservedUnixMs": "1735689595000",
+                "state": "available",
+                "successCount": 1,
+                "validUntilUnixMs": "1735689890000"
+              }
+            }
+          ],
+          "recordId": "egr1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": {
+            "catalogIdentitySha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dnsContextId": "dns",
+            "networkContextId": "net",
+            "originalAdapter": "AUTO",
+            "publication": {
+              "artifactSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "nativeEpoch": "1",
+              "ownerEpoch": "owner",
+              "proxyRevision": "proxies",
+              "ruleRevision": "rules"
+            },
+            "recordSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ruleFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ruleSpace": "main",
+            "scopeSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "target": {
+            "family": "any",
+            "kind": "domain",
+            "port": 443,
+            "protocol": "tcp",
+            "value": "example.test"
+          },
+          "validUntilUnixMs": "1735689890000"
+        },
+        {
+          "datagramAttemptLimit": 16,
+          "datagramAttempts": [
+            {
+              "adapterChain": [
+                "DIRECT"
+              ],
+              "attemptId": "native-scoped-udp-v1:2",
+              "candidateIdentity": "primary",
+              "firstReplyElapsedMs": 20,
+              "identityKind": "scoped_branch",
+              "observedAtUnixMs": "1735689595000",
+              "peerIp": "8.8.8.8",
+              "peerPort": 443,
+              "quicInitialAttemptCount": 1,
+              "quicInitialState": "quic_v1_initial",
+              "receivedBytes": "1300",
+              "sentBytes": "1200",
+              "stage": "matched_bidirectional",
+              "startedAtUnixMs": "1735689594980",
+              "validUntilUnixMs": "1735689890000"
+            }
+          ],
+          "id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "observedAtUnixMs": "1735689595000",
+          "paths": [
+            {
+              "candidateIdentity": "primary",
+              "identityKind": "scoped_branch",
+              "level": "bidirectional",
+              "path": {
+                "graphGeneration": "1",
+                "type": "direct"
+              },
+              "retainedEventCount": 1,
+              "summary": {
+                "lastObservedUnixMs": "1735689595000",
+                "state": "available",
+                "successCount": 1,
+                "validUntilUnixMs": "1735689890000"
+              }
+            }
+          ],
+          "recordId": "egr1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": {
+            "catalogIdentitySha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dnsContextId": "dns",
+            "networkContextId": "net",
+            "originalAdapter": "AUTO",
+            "publication": {
+              "artifactSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "nativeEpoch": "1",
+              "ownerEpoch": "owner",
+              "proxyRevision": "proxies",
+              "ruleRevision": "rules"
+            },
+            "recordSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ruleFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ruleSpace": "main",
+            "scopeSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "target": {
+            "family": "any",
+            "kind": "domain",
+            "port": 443,
+            "protocol": "udp",
+            "value": "example.test"
+          },
+          "transfer": {
+            "createdAtUnixMs": "1735689596000",
+            "historicalOnly": true,
+            "paths": [
+              {
+                "adapterChain": [
+                  "DIRECT"
+                ],
+                "candidateIdentity": "primary",
+                "consistentIdentity": true,
+                "direction": "direct",
+                "firstObservedUnixMs": "1735689599000",
+                "identityKind": "scoped_branch",
+                "lastObservedUnixMs": "1735689599000",
+                "lowerBytesPerSecond": "32000",
+                "maxSampleDurationMs": "3000",
+                "minSampleDurationMs": "3000",
+                "requestedAddress": "8.8.8.8",
+                "sampleCount": 1,
+                "upperBytesPerSecond": "32000"
+              }
+            ],
+            "state": "collecting",
+            "validUntilUnixMs": "1735689899000"
+          },
+          "validUntilUnixMs": "1735689890000"
+        }
+      ],
+      "nextOffset": 2,
+      "profileId": "profile-home",
+      "readRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshotId": "recps1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "snapshotUnixMs": "1735689600000",
+      "sourceStateVersion": {
+        "generation": "12",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "totalEntries": 2
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "read_runtime_enhancement_target_cache-protocol-evidence",
+  "schemaFingerprint": "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+}

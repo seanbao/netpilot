@@ -206,6 +206,8 @@ type runtimeEnhancementTargetLearningEntry struct {
 	nativeAuthenticationOrigin string                             // Closed private diagnostic only; never persisted or authority.
 	passiveQualification       *runtimeScopedPassiveQualification // Durable fact qualification, never receipt/trial custody.
 	completedPassive           *runtimeCompletedPassiveHealth     // Sealed only by an exact durable terminal; never loaded from JSON.
+	lastTLSHelloRace           *RuntimeEnhancementTLSHelloRace
+	udpTransfer                *udpTransferLedger
 	transfer                   *runtimeScopedTransferState
 	transferAuthenticated      bool                             // Never revived from durable samples by one new flow.
 	trial                      *RuntimeEnhancementTransferTrial // Never persisted or reconstructed.
@@ -482,6 +484,16 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 	projectScopedProxySetup(entry, key.Target, now, &result)
 	projectScopedResponseStart(entry, key.Target, now, &result)
 	p.projectScopedTransferWithContext(ctx, entry, now, &result)
+	if entry.udpTransfer != nil && scopedTransferControlEnabled(p.collection.private.store, key.Scope.ProfileID, key.Target) && scopedComparisonWriteCurrent(entry) && scopedTransferNativeChainCustodyCurrentWithContext(ctx, entry) {
+		if c := scopedEntryComparison(entry, key, now); c != nil {
+			result.TransferComparison = c
+			result.ComparisonIdentitySHA256 = scopedTransferComparisonIdentity(key, runtimeTransferDecision{}, c)
+			if result.ValidUntilUnixMS <= now {
+				result.ValidUntilUnixMS = c.ValidUntilUnixMS
+				result.ObservedAtUnixMS = c.ObservedAtUnixMS
+			}
+		}
+	}
 	if entry.transfer != nil && result.TransferComparison != nil {
 		decision, _ := scopedTransferSelectedComparison(entry.transfer, now)
 		result.ComparisonIdentitySHA256 = scopedTransferComparisonIdentity(key, decision, result.TransferComparison)
@@ -653,12 +665,14 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	acceptedWitnesses := []RuntimeEnhancementTargetOutcomeWitness{}
 	qualificationEvents := make(map[runtimeEnhancementLearningKey]map[routing.TargetObservation]bool)
 	settledNonFlows := []runtimeEnhancementNonFlowSettlement{}
-	settledDatagrams := []struct {
+	type datagramSettlement struct {
 		w     RuntimeEnhancementTargetOutcomeWitness
 		exact RuntimeEnhancementTargetDatagramExchange
 		chain []string
 		key   runtimeEnhancementLearningKey
-	}{}
+	}
+	var settledDatagrams []datagramSettlement
+	var udpChanges []RuntimeEnhancementTargetOutcomeWitness
 	stagedFlows := map[*RuntimeEnhancementTargetFlow]*runtimeTargetTransferStream{}
 	next := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: now}
 	if previous != nil {
@@ -732,6 +746,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			if timing, valid := scopedResponseStartTiming(w, facts); valid {
 				updated = retainScopedResponseStart(updated, timing, lease, facts.Query, now)
 			}
+			updated = retainTLSHelloRace(updated, key, w, facts, now)
 			updated.adoptions = scopedTransferAdoptions(updated.adoptions, facts)
 			stagedFlows[flow] = stream
 			if stream.Progress.Terminal {
@@ -797,9 +812,28 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			result.Ignored++
 			continue
 		}
+		var established *establishedDatagram
+		verifiedTimeout := false
 		if datagramValid {
+			if facts.Kind == routing.TargetFailureQUICInitialTimeout {
+				_, verifiedTimeout = l.datagramTicket(ctx, w, facts)
+			} else {
+				established, _ = l.AdmitEstablishedDatagram(ctx, w)
+			}
 			retained, exact := scopedDatagramAttemptRetained(entry, datagram, facts.AdapterChain)
 			if retained || scopedDatagramObservationRetained(entry, facts) {
+				if retained && exact && established != nil && len(established.windows) > 0 {
+					if updated, changed := applyDatagramTransfer(next, entry, key, facts, established, now); changed {
+						udpChanges = append(udpChanges, w)
+						updated.lastUsed = now
+						next.entries[key] = updated
+						changedFlowKeys[key] = struct{}{}
+						result.Accepted++
+						acceptedWitnesses = append(acceptedWitnesses, w)
+						settledDatagrams = append(settledDatagrams, datagramSettlement{w, datagram, slices.Clone(facts.AdapterChain), key})
+						continue
+					}
+				}
 				// Only a previously durable exact diagnostic can ACK a duplicate.
 				// A duplicate of a newly staged row in this batch waits for the
 				// original transaction's post-commit settlement below.
@@ -875,6 +909,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			entry = retainScopedResponseStart(entry, timing, lease, facts.Query, now)
 		}
 		if protocol == routing.TargetTCP {
+			entry = retainTLSHelloRace(entry, key, w, facts, now)
 			entry.adoptions = scopedTransferAdoptions(entry.adoptions, facts)
 		} else if udpSetupFailure {
 			entry = retainScopedDatagramAttempt(entry, RuntimeEnhancementDatagramAttempt{
@@ -883,6 +918,13 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			})
 		} else {
 			entry = retainScopedDatagramAttempt(entry, scopedDatagramAttemptFromExchange(datagram, event.ValidUntilUnixMS, facts.AdapterChain))
+			if established != nil || verifiedTimeout {
+				var changed bool
+				if entry, changed = applyDatagramTransfer(next, entry, key, facts, established, now); changed {
+					udpChanges = append(udpChanges, w)
+					changedFlowKeys[key] = struct{}{}
+				}
+			}
 		}
 		next.entries[key] = entry
 		result.Accepted++
@@ -893,12 +935,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		if datagramValid {
 			collectPassiveQualificationEvent(qualificationEvents, key, entry.snapshot, event)
-			settledDatagrams = append(settledDatagrams, struct {
-				w     RuntimeEnhancementTargetOutcomeWitness
-				exact RuntimeEnhancementTargetDatagramExchange
-				chain []string
-				key   runtimeEnhancementLearningKey
-			}{w, datagram, slices.Clone(facts.AdapterChain), key})
+			settledDatagrams = append(settledDatagrams, datagramSettlement{w, datagram, slices.Clone(facts.AdapterChain), key})
 		}
 	}
 	pruneEnhancementLearningView(next, now)
@@ -923,6 +960,12 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
 		}
 	}
+	for _, w := range udpChanges {
+		if _, current := l.datagramTicket(ctx, w, w.Facts()); !current {
+			suspendScopedTransferWithdrawals(previous, next)
+			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+		}
+	}
 	if err := persistRuntimeEnhancementTargetLearningView(ctx, p.collection.private.store, p.cache, next); err != nil {
 		suspendScopedTransferWithdrawals(previous, next)
 		return RuntimeEnhancementTargetIngestResult{}, err
@@ -933,6 +976,14 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		for _, w := range acceptedWitnesses {
 			if !enhancementLearningWitnessCurrent(w) || w.Facts().Flow == nil && !w.Lease().Current() || ctx.Err() != nil {
+				return false
+			}
+		}
+		for _, w := range udpChanges {
+			// Publishing a retirement can legitimately invalidate its ranking ticket.
+			// The original lease, native chain and exact pause control must still hold.
+			t := w.(datagramTransferWitness).DatagramSelectionTicket()
+			if !t.DatagramSamplingEnabled() || !scopedNativeChainCaptureCurrentWithContext(ctx, t.private.captures[w.Facts().CandidateIdentity]) {
 				return false
 			}
 		}
@@ -973,6 +1024,16 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			continue
 		}
 		old, existed := previous.entries[key]
+		if existed && entry.udpTransfer != nil && entry.comparisonFence != nil && !scopedComparisonWriteCurrent(entry) {
+			for _, path := range entry.udpTransfer.Paths {
+				prior := old.udpTransfer.path(path.Identity)
+				if path.RetiredAtUnixMS > 0 && (prior == nil || path.RetiredAtUnixMS > prior.RetiredAtUnixMS) {
+					entry.comparisonEpoch = entry.comparisonFence.epoch.Load()
+					next.entries[key] = entry
+					break
+				}
+			}
+		}
 		if entry.comparisonFence != nil && entry.transfer != nil && existed && old.transfer != nil &&
 			(old.transfer.Decision.ReviewContinuation == nil && entry.transfer.Decision.RetiredAtUnixMS != old.transfer.Decision.RetiredAtUnixMS ||
 				entry.transfer.Decision.ReviewContinuation != nil && (old.transfer.Decision.ReviewContinuation == nil ||
@@ -1527,7 +1588,7 @@ func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, no
 		entry.adoptions = scopedAdoptionsAt(entry.adoptions, now)
 		entry.datagramAttempts = scopedDatagramAttemptsAt(entry.datagramAttempts, now)
 		view.entries[key] = entry
-		alive := len(entry.adoptions) != 0 || len(entry.datagramAttempts) != 0 || entry.transfer != nil && now < entry.transfer.Decision.ValidUntilUnixMS+defaultTransferDecisionTTLMS
+		alive := now < entry.udpTransfer.until() || len(entry.adoptions) != 0 || len(entry.datagramAttempts) != 0 || entry.transfer != nil && now < entry.transfer.Decision.ValidUntilUnixMS+defaultTransferDecisionTTLMS
 		for _, record := range entry.snapshot.Records {
 			if record.Summary.ValidUntilUnixMS > now {
 				alive = true

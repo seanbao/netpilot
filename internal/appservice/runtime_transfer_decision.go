@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/seanbao/netpilot/internal/routing"
 )
@@ -549,4 +550,46 @@ func runtimeTransferPendingPreference(value *runtimeTargetLearningState, binding
 		return &routing.TransferTrialPreference{MatchKey: key, Baseline: *item.Baseline, Candidate: item.Trial.Candidate, ValidUntilUnixMS: min(item.Trial.ValidUntilUnixMS, item.ValidUntilUnixMS)}
 	}
 	return nil
+}
+
+// A delivered snapshot overlaps earlier snapshots. Look for a contiguous
+// run, but check every complete post-establishment window for collapse first.
+func qualifyDatagramWindows(windows []RuntimeEnhancementDatagramWindow, started, matched, now int64) (segment []RuntimeEnhancementDatagramWindow, collapse int64) {
+	if len(windows) > 8 || started <= 0 || matched < started || now < matched {
+		return nil, 0
+	}
+	var last RuntimeEnhancementDatagramWindow
+	first := 0
+	var bytes uint64
+	for i, w := range windows {
+		if w.Sequence <= 0 || w.StartedUnixNS <= 0 || w.StartedUnixNS/1e6 < started || w.ElapsedNS != int64(time.Second) ||
+			w.StartedUnixNS > math.MaxInt64-w.ElapsedNS || (w.StartedUnixNS+w.ElapsedNS)/1e6 > now ||
+			i > 0 && (w.Sequence <= last.Sequence || w.StartedUnixNS < last.StartedUnixNS+last.ElapsedNS) ||
+			w.UploadBytes > 0 && w.UploadPackets == 0 || w.DownloadBytes > 0 && w.DownloadPackets == 0 {
+			return nil, 0
+		}
+		if w.StartedUnixNS/1e6 >= matched && w.UploadBytes > w.DownloadBytes {
+			collapse = (w.StartedUnixNS + w.ElapsedNS) / 1e6
+		}
+		if w.Sequence != last.Sequence+1 || w.StartedUnixNS != last.StartedUnixNS+last.ElapsedNS {
+			first = i
+			bytes = 0
+		}
+		last = w
+		if w.StartedUnixNS/1e6 < matched || w.DownloadPackets == 0 || w.DownloadBytes/w.DownloadPackets < 900 ||
+			w.UploadBytes > w.DownloadBytes || w.DownloadBytes > math.MaxInt64-bytes {
+			first = i + 1
+			bytes = 0
+			continue
+		}
+		run := windows[first : i+1]
+		bytes += w.DownloadBytes
+		if len(run) >= defaultTransferMinWindows && bytes >= uint64(defaultTransferMinBytes) {
+			segment = run
+		}
+	}
+	if collapse > 0 {
+		return nil, collapse
+	}
+	return segment, 0
 }

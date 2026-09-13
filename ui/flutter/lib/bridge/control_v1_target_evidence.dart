@@ -258,10 +258,15 @@ class ControlV1TargetEvidenceClient
             selected == null && validTargetAddressFilter(address),
         'target.address_filter');
     _check(
-        !raw.hasTransferControl() ||
-            selected != null &&
-                selected.protocol == 'tcp' &&
-                raw.transferControl.hasPaused(),
+        (!raw.hasTransferControl() || selected != null) &&
+            (selected?.protocol != 'udp' ||
+                raw.hasTransferControl() ||
+                raw.observationOnly &&
+                    raw.scopeStatus == 'native_observation') &&
+            (!raw.hasTransferControl() ||
+                selected != null &&
+                    {'tcp', 'udp'}.contains(selected.protocol) &&
+                    raw.transferControl.hasPaused()),
         'target.transfer_control');
     final transferControl = raw.hasTransferControl()
         ? TargetTransferControlView(

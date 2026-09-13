@@ -775,6 +775,52 @@ public  final class RuntimeEnhancementTargetCacheEntry extends
     datagramAttemptsTruncated_ = false;
   }
 
+  public static final int LAST_TLS_HELLO_RACE_FIELD_NUMBER = 14;
+  private app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace lastTlsHelloRace_;
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   */
+  @java.lang.Override
+  public boolean hasLastTlsHelloRace() {
+    return lastTlsHelloRace_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace getLastTlsHelloRace() {
+    return lastTlsHelloRace_ == null ? app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace.getDefaultInstance() : lastTlsHelloRace_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   */
+  private void setLastTlsHelloRace(app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace value) {
+    value.getClass();
+  lastTlsHelloRace_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeLastTlsHelloRace(app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace value) {
+    value.getClass();
+  if (lastTlsHelloRace_ != null &&
+        lastTlsHelloRace_ != app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace.getDefaultInstance()) {
+      lastTlsHelloRace_ =
+        app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace.newBuilder(lastTlsHelloRace_).mergeFrom(value).buildPartial();
+    } else {
+      lastTlsHelloRace_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   */
+  private void clearLastTlsHelloRace() {  lastTlsHelloRace_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.RuntimeEnhancementTargetCacheEntry parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1677,6 +1723,53 @@ public  final class RuntimeEnhancementTargetCacheEntry extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    @java.lang.Override
+    public boolean hasLastTlsHelloRace() {
+      return instance.hasLastTlsHelloRace();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace getLastTlsHelloRace() {
+      return instance.getLastTlsHelloRace();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    public Builder setLastTlsHelloRace(app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace value) {
+      copyOnWrite();
+      instance.setLastTlsHelloRace(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    public Builder setLastTlsHelloRace(
+        app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace.Builder builderForValue) {
+      copyOnWrite();
+      instance.setLastTlsHelloRace(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    public Builder mergeLastTlsHelloRace(app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace value) {
+      copyOnWrite();
+      instance.mergeLastTlsHelloRace(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+     */
+    public Builder clearLastTlsHelloRace() {  copyOnWrite();
+      instance.clearLastTlsHelloRace();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeEnhancementTargetCacheEntry)
   }
   @java.lang.Override
@@ -1710,11 +1803,12 @@ public  final class RuntimeEnhancementTargetCacheEntry extends
             app.netpilot.contract.v1.RuntimeEnhancementDatagramAttempt.class,
             "datagramAttemptLimit_",
             "datagramAttemptsTruncated_",
+            "lastTlsHelloRace_",
           };
           java.lang.String info =
-              "\u0000\r\u0000\u0000\u0001\r\r\u0000\u0004\u0000\u0001\u0208\u0002\u0208\u0003\t" +
-              "\u0004\u0002\u0005\u0002\u0006\u001b\u0007\t\b\t\t\u001b\n\u001b\u000b\u001b\f\u000b" +
-              "\r\u0007";
+              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0004\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\t\u0004\u0002\u0005\u0002\u0006\u001b\u0007\t\b\t\t\u001b\n\u001b\u000b\u001b" +
+              "\f\u000b\r\u0007\u000e\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

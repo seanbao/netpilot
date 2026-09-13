@@ -19805,6 +19805,92 @@ func (*PickProfileFileResponse_Cancelled) isPickProfileFileResponse_Outcome() {}
 
 func (*PickProfileFileResponse_Expired) isPickProfileFileResponse_Outcome() {}
 
+// Passive observation of a normal ServerHello after both authorized attempts
+// started and the losing socket acknowledged cleanup.
+type RuntimeEnhancementTLSHelloRace struct {
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	PrimaryCandidateIdentity   string                 `protobuf:"bytes,1,opt,name=primary_candidate_identity,json=primaryCandidateIdentity,proto3" json:"primary_candidate_identity,omitempty"`
+	SecondaryCandidateIdentity string                 `protobuf:"bytes,2,opt,name=secondary_candidate_identity,json=secondaryCandidateIdentity,proto3" json:"secondary_candidate_identity,omitempty"`
+	WinnerCandidateIdentity    string                 `protobuf:"bytes,3,opt,name=winner_candidate_identity,json=winnerCandidateIdentity,proto3" json:"winner_candidate_identity,omitempty"`
+	WinnerAttemptId            string                 `protobuf:"bytes,4,opt,name=winner_attempt_id,json=winnerAttemptId,proto3" json:"winner_attempt_id,omitempty"`
+	ClientHelloToServerHelloUs uint64                 `protobuf:"varint,5,opt,name=client_hello_to_server_hello_us,json=clientHelloToServerHelloUs,proto3" json:"client_hello_to_server_hello_us,omitempty"`
+	ObservedAtUnixMs           int64                  `protobuf:"varint,6,opt,name=observed_at_unix_ms,json=observedAtUnixMs,proto3" json:"observed_at_unix_ms,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) Reset() {
+	*x = RuntimeEnhancementTLSHelloRace{}
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[219]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuntimeEnhancementTLSHelloRace) ProtoMessage() {}
+
+func (x *RuntimeEnhancementTLSHelloRace) ProtoReflect() protoreflect.Message {
+	mi := &file_netpilot_v1_read_models_proto_msgTypes[219]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuntimeEnhancementTLSHelloRace.ProtoReflect.Descriptor instead.
+func (*RuntimeEnhancementTLSHelloRace) Descriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{219}
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetPrimaryCandidateIdentity() string {
+	if x != nil {
+		return x.PrimaryCandidateIdentity
+	}
+	return ""
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetSecondaryCandidateIdentity() string {
+	if x != nil {
+		return x.SecondaryCandidateIdentity
+	}
+	return ""
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetWinnerCandidateIdentity() string {
+	if x != nil {
+		return x.WinnerCandidateIdentity
+	}
+	return ""
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetWinnerAttemptId() string {
+	if x != nil {
+		return x.WinnerAttemptId
+	}
+	return ""
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetClientHelloToServerHelloUs() uint64 {
+	if x != nil {
+		return x.ClientHelloToServerHelloUs
+	}
+	return 0
+}
+
+func (x *RuntimeEnhancementTLSHelloRace) GetObservedAtUnixMs() int64 {
+	if x != nil {
+		return x.ObservedAtUnixMs
+	}
+	return 0
+}
+
 var File_netpilot_v1_read_models_proto protoreflect.FileDescriptor
 
 const file_netpilot_v1_read_models_proto_rawDesc = "" +
@@ -21680,7 +21766,14 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\tcompleted\x18\x02 \x01(\v2\x1e.netpilot.v1.PickedProfileFileH\x00R\tcompleted\x12E\n" +
 	"\tcancelled\x18\x03 \x01(\v2%.netpilot.v1.ActivityRequestCancelledH\x00R\tcancelled\x12?\n" +
 	"\aexpired\x18\x04 \x01(\v2#.netpilot.v1.ActivityRequestExpiredH\x00R\aexpiredB\t\n" +
-	"\aoutcome*\xdc\x01\n" +
+	"\aoutcome\"\xfc\x02\n" +
+	"\x1eRuntimeEnhancementTLSHelloRace\x12<\n" +
+	"\x1aprimary_candidate_identity\x18\x01 \x01(\tR\x18primaryCandidateIdentity\x12@\n" +
+	"\x1csecondary_candidate_identity\x18\x02 \x01(\tR\x1asecondaryCandidateIdentity\x12:\n" +
+	"\x19winner_candidate_identity\x18\x03 \x01(\tR\x17winnerCandidateIdentity\x12*\n" +
+	"\x11winner_attempt_id\x18\x04 \x01(\tR\x0fwinnerAttemptId\x12C\n" +
+	"\x1fclient_hello_to_server_hello_us\x18\x05 \x01(\x04R\x1aclientHelloToServerHelloUs\x12-\n" +
+	"\x13observed_at_unix_ms\x18\x06 \x01(\x03R\x10observedAtUnixMs*\xdc\x01\n" +
 	"\x0fRuntimeStrategy\x12 \n" +
 	"\x1cRUNTIME_STRATEGY_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19RUNTIME_STRATEGY_BALANCED\x10\x01\x12!\n" +
@@ -21960,7 +22053,7 @@ func file_netpilot_v1_read_models_proto_rawDescGZIP() []byte {
 }
 
 var file_netpilot_v1_read_models_proto_enumTypes = make([]protoimpl.EnumInfo, 43)
-var file_netpilot_v1_read_models_proto_msgTypes = make([]protoimpl.MessageInfo, 221)
+var file_netpilot_v1_read_models_proto_msgTypes = make([]protoimpl.MessageInfo, 222)
 var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(RuntimeStrategy)(0),                              // 0: netpilot.v1.RuntimeStrategy
 	(RuntimeLogLevel)(0),                              // 1: netpilot.v1.RuntimeLogLevel
@@ -22224,16 +22317,17 @@ var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(*PickProfileFileRequest)(nil),                    // 259: netpilot.v1.PickProfileFileRequest
 	(*PickedProfileFile)(nil),                         // 260: netpilot.v1.PickedProfileFile
 	(*PickProfileFileResponse)(nil),                   // 261: netpilot.v1.PickProfileFileResponse
-	nil,                                               // 262: netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
-	nil,                                               // 263: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
-	(*MutationReceipt)(nil),                           // 264: netpilot.v1.MutationReceipt
-	(*StateVersion)(nil),                              // 265: netpilot.v1.StateVersion
-	(*TunnelArtifactHostExecutionCapability)(nil),     // 266: netpilot.v1.TunnelArtifactHostExecutionCapability
-	(*StructuredError)(nil),                           // 267: netpilot.v1.StructuredError
-	(ErrorCode)(0),                                    // 268: netpilot.v1.ErrorCode
-	(*MutationRef)(nil),                               // 269: netpilot.v1.MutationRef
-	(MutationState)(0),                                // 270: netpilot.v1.MutationState
-	(Operation)(0),                                    // 271: netpilot.v1.Operation
+	(*RuntimeEnhancementTLSHelloRace)(nil),            // 262: netpilot.v1.RuntimeEnhancementTLSHelloRace
+	nil,                                               // 263: netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
+	nil,                                               // 264: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	(*MutationReceipt)(nil),                           // 265: netpilot.v1.MutationReceipt
+	(*StateVersion)(nil),                              // 266: netpilot.v1.StateVersion
+	(*TunnelArtifactHostExecutionCapability)(nil),     // 267: netpilot.v1.TunnelArtifactHostExecutionCapability
+	(*StructuredError)(nil),                           // 268: netpilot.v1.StructuredError
+	(ErrorCode)(0),                                    // 269: netpilot.v1.ErrorCode
+	(*MutationRef)(nil),                               // 270: netpilot.v1.MutationRef
+	(MutationState)(0),                                // 271: netpilot.v1.MutationState
+	(Operation)(0),                                    // 272: netpilot.v1.Operation
 }
 var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	45,  // 0: netpilot.v1.Profile.nodes:type_name -> netpilot.v1.ProfileNode
@@ -22247,14 +22341,14 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	50,  // 8: netpilot.v1.SaveProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
 	143, // 9: netpilot.v1.SaveProfileRequest.initial_routing_policy:type_name -> netpilot.v1.InitialRoutingPolicySelection
 	144, // 10: netpilot.v1.SaveProfileRequest.routing_policy_reconcile:type_name -> netpilot.v1.RoutingPolicyReconcileDecision
-	264, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	265, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	265, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	266, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
 	44,  // 13: netpilot.v1.ListProfilesResponse.profiles:type_name -> netpilot.v1.ProfileSummary
-	265, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	265, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
-	265, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	266, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
+	266, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
 	48,  // 17: netpilot.v1.GetProfileDetailResponse.profile:type_name -> netpilot.v1.Profile
-	265, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
+	266, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
 	51,  // 19: netpilot.v1.BeginPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
 	51,  // 20: netpilot.v1.AppendPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
 	51,  // 21: netpilot.v1.QueryPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
@@ -22267,13 +22361,13 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	66,  // 28: netpilot.v1.PutProfileContentRequest.release:type_name -> netpilot.v1.ReleasePutProfileContentRequest
 	51,  // 29: netpilot.v1.PutProfileContentResponse.lease:type_name -> netpilot.v1.ProfileContentLease
 	15,  // 30: netpilot.v1.PutProfileContentResponse.state:type_name -> netpilot.v1.PutProfileContentState
-	264, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	265, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
+	265, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	266, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
 	44,  // 33: netpilot.v1.ProfileCatalogMutationOwner.summary:type_name -> netpilot.v1.ProfileSummary
 	71,  // 34: netpilot.v1.RenameProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	264, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	265, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
 	71,  // 36: netpilot.v1.DeleteProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	264, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	265, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
 	76,  // 38: netpilot.v1.GetProfileLifecycleResponse.revisions:type_name -> netpilot.v1.ProfileRevisionSummary
 	77,  // 39: netpilot.v1.GetProfileLifecycleResponse.subscription:type_name -> netpilot.v1.ProfileSubscriptionMetadata
 	50,  // 40: netpilot.v1.GetProfileRevisionResponse.backup_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
@@ -22342,7 +22436,7 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	120, // 103: netpilot.v1.RuntimeChange.previous_decision_cache:type_name -> netpilot.v1.DecisionCache
 	125, // 104: netpilot.v1.RuntimeChange.previous_metric_samples:type_name -> netpilot.v1.MetricSample
 	128, // 105: netpilot.v1.SelectorGroupOverridesSnapshot.selections:type_name -> netpilot.v1.SelectorGroupSelection
-	262, // 106: netpilot.v1.LiveSelectorGroupState.member_latency_ms:type_name -> netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
+	263, // 106: netpilot.v1.LiveSelectorGroupState.member_latency_ms:type_name -> netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
 	109, // 107: netpilot.v1.RuntimeConfigResponse.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
 	108, // 108: netpilot.v1.RuntimeConfigResponse.available_paths:type_name -> netpilot.v1.PathRef
 	119, // 109: netpilot.v1.RuntimeConfigResponse.rule_overlays:type_name -> netpilot.v1.RuleOverlay
@@ -22350,34 +22444,34 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	124, // 111: netpilot.v1.RuntimeConfigResponse.observations:type_name -> netpilot.v1.RuntimeObservation
 	125, // 112: netpilot.v1.RuntimeConfigResponse.metric_samples:type_name -> netpilot.v1.MetricSample
 	126, // 113: netpilot.v1.RuntimeConfigResponse.change_history:type_name -> netpilot.v1.RuntimeChange
-	265, // 114: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
+	266, // 114: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
 	112, // 115: netpilot.v1.RuntimeConfigResponse.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
 	113, // 116: netpilot.v1.RuntimeConfigResponse.adaptive_routing_policy:type_name -> netpilot.v1.AdaptiveRoutingPolicySummary
 	114, // 117: netpilot.v1.RuntimeConfigResponse.adaptive_routing_migration:type_name -> netpilot.v1.AdaptiveRoutingMigrationPreview
 	129, // 118: netpilot.v1.RuntimeConfigResponse.selector_overrides:type_name -> netpilot.v1.SelectorGroupOverridesSnapshot
 	23,  // 119: netpilot.v1.MihomoExecutionSummary.tun_execution_mode:type_name -> netpilot.v1.TunnelArtifactTunExecutionMode
 	132, // 120: netpilot.v1.TunnelArtifactExecutionSummary.mihomo:type_name -> netpilot.v1.MihomoExecutionSummary
-	265, // 121: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 121: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
 	22,  // 122: netpilot.v1.PrepareTunnelArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
 	134, // 123: netpilot.v1.PrepareTunnelArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	266, // 124: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	265, // 125: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	267, // 124: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	266, // 125: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
 	22,  // 126: netpilot.v1.PrepareTunnelArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
 	139, // 127: netpilot.v1.PrepareTunnelArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	266, // 128: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	267, // 128: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
 	133, // 129: netpilot.v1.PrepareTunnelArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
 	117, // 130: netpilot.v1.PrepareTunnelArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
 	88,  // 131: netpilot.v1.PrepareTunnelArtifactResponse.app_scope:type_name -> netpilot.v1.AppVpnScope
 	50,  // 132: netpilot.v1.PreviewProfileArtifactRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	265, // 133: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 133: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
 	22,  // 134: netpilot.v1.PreviewProfileArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
 	134, // 135: netpilot.v1.PreviewProfileArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	266, // 136: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	267, // 136: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
 	50,  // 137: netpilot.v1.PreviewProfileArtifactResponse.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	265, // 138: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 138: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
 	22,  // 139: netpilot.v1.PreviewProfileArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
 	139, // 140: netpilot.v1.PreviewProfileArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	266, // 141: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	267, // 141: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
 	133, // 142: netpilot.v1.PreviewProfileArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
 	117, // 143: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
 	118, // 144: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_impact:type_name -> netpilot.v1.RoutingPolicyImpact
@@ -22394,16 +22488,16 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	140, // 155: netpilot.v1.UpsertRuntimePolicyRequest.policy:type_name -> netpilot.v1.RuntimePolicyCommand
 	141, // 156: netpilot.v1.UpsertRuntimePolicyRequest.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
 	142, // 157: netpilot.v1.UpsertRuntimePolicyRequest.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
-	265, // 158: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 158: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
 	110, // 159: netpilot.v1.BuiltInPolicyResolution.ref:type_name -> netpilot.v1.BuiltInPolicyRef
 	5,   // 160: netpilot.v1.BuiltInPolicyResolution.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
 	112, // 161: netpilot.v1.BuiltInPolicyResolution.resolved:type_name -> netpilot.v1.RoutingPolicyBundle
 	111, // 162: netpilot.v1.BuiltInPolicyResolution.issues:type_name -> netpilot.v1.RoutingPolicyIssue
 	147, // 163: netpilot.v1.ListBuiltInPoliciesResponse.policies:type_name -> netpilot.v1.BuiltInPolicyResolution
-	265, // 164: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	265, // 165: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 164: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	266, // 165: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
 	176, // 166: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.legacy_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	264, // 167: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	265, // 167: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
 	13,  // 168: netpilot.v1.RuleOverlayCommand.kind:type_name -> netpilot.v1.RuntimeMatchKind
 	108, // 169: netpilot.v1.RuleOverlayCommand.candidate_paths:type_name -> netpilot.v1.PathRef
 	0,   // 170: netpilot.v1.RuleOverlayCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
@@ -22414,9 +22508,9 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	13,  // 175: netpilot.v1.DecisionCacheMatch.match_kind:type_name -> netpilot.v1.RuntimeMatchKind
 	155, // 176: netpilot.v1.ClearDecisionCacheRequest.all:type_name -> netpilot.v1.ClearAllDecisionCache
 	156, // 177: netpilot.v1.ClearDecisionCacheRequest.match:type_name -> netpilot.v1.DecisionCacheMatch
-	264, // 178: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	265, // 179: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	263, // 180: netpilot.v1.RuntimeSessionNodeTraffic.nodes:type_name -> netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	265, // 178: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	266, // 179: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	264, // 180: netpilot.v1.RuntimeSessionNodeTraffic.nodes:type_name -> netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
 	24,  // 181: netpilot.v1.RuntimeMonitorStatus.connection_state:type_name -> netpilot.v1.RuntimeMonitorConnectionState
 	115, // 182: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan:type_name -> netpilot.v1.AdaptiveRoutePlanStatus
 	116, // 183: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_outcome:type_name -> netpilot.v1.AdaptiveRoutePlanOutcome
@@ -22427,7 +22521,7 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	168, // 188: netpilot.v1.TunnelSessionCursor.ref:type_name -> netpilot.v1.TunnelSessionRef
 	169, // 189: netpilot.v1.TunnelSessionExpectation.session:type_name -> netpilot.v1.TunnelSessionCursor
 	175, // 190: netpilot.v1.TunnelSessionExpectation.corrupt:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	265, // 191: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 191: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
 	26,  // 192: netpilot.v1.RuntimeEvidenceProducerRef.kind:type_name -> netpilot.v1.RuntimeEvidenceProducerKind
 	169, // 193: netpilot.v1.RuntimeEvidenceProvenance.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
 	171, // 194: netpilot.v1.RuntimeEvidenceProvenance.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
@@ -22435,16 +22529,16 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	169, // 196: netpilot.v1.RuntimeEvidenceOwner.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
 	171, // 197: netpilot.v1.RuntimeEvidenceOwner.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
 	25,  // 198: netpilot.v1.TunnelArtifactApplySnapshot.state:type_name -> netpilot.v1.TunnelArtifactApplyState
-	265, // 199: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
-	265, // 200: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 199: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
+	266, // 200: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
 	171, // 201: netpilot.v1.TunnelArtifactApplySnapshot.desired_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
 	171, // 202: netpilot.v1.TunnelArtifactApplySnapshot.applied_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	267, // 203: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
+	268, // 203: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
 	14,  // 204: netpilot.v1.TunnelLifecycleSnapshot.state:type_name -> netpilot.v1.TunnelLifecycleState
 	170, // 205: netpilot.v1.TunnelLifecycleSnapshot.session:type_name -> netpilot.v1.TunnelSessionExpectation
 	176, // 206: netpilot.v1.TunnelLifecycleSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
 	177, // 207: netpilot.v1.TunnelLifecycleSnapshot.artifact_apply:type_name -> netpilot.v1.TunnelArtifactApplySnapshot
-	267, // 208: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
+	268, // 208: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
 	27,  // 209: netpilot.v1.TunnelTransitionSnapshot.phase:type_name -> netpilot.v1.TunnelTransitionPhase
 	28,  // 210: netpilot.v1.TunnelRuntimeEvent.kind:type_name -> netpilot.v1.TunnelRuntimeEventKind
 	14,  // 211: netpilot.v1.TunnelRuntimeEvent.lifecycle_state:type_name -> netpilot.v1.TunnelLifecycleState
@@ -22481,7 +22575,7 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	195, // 242: netpilot.v1.AndroidHostDiagnostics.recent_application_exits:type_name -> netpilot.v1.AndroidApplicationExitInfo
 	198, // 243: netpilot.v1.AndroidHostDiagnostics.vpn_data_plane:type_name -> netpilot.v1.AndroidVpnDataPlaneDiagnostics
 	32,  // 244: netpilot.v1.HostDiagnosticCollectionIssue.section:type_name -> netpilot.v1.HostDiagnosticSection
-	268, // 245: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
+	269, // 245: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
 	185, // 246: netpilot.v1.HostDiagnosticsSnapshot.app:type_name -> netpilot.v1.HostApplicationDiagnostics
 	191, // 247: netpilot.v1.HostDiagnosticsSnapshot.ui:type_name -> netpilot.v1.UiHostDiagnostics
 	200, // 248: netpilot.v1.HostDiagnosticsSnapshot.collection_issues:type_name -> netpilot.v1.HostDiagnosticCollectionIssue
@@ -22489,11 +22583,11 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	201, // 250: netpilot.v1.HostDiagnosticsResponse.diagnostics:type_name -> netpilot.v1.HostDiagnosticsSnapshot
 	33,  // 251: netpilot.v1.UiPreferences.experience_mode:type_name -> netpilot.v1.ExperienceMode
 	205, // 252: netpilot.v1.LoadUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	269, // 253: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
-	270, // 254: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
+	270, // 253: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
+	271, // 254: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
 	34,  // 255: netpilot.v1.HostCommandReceipt.phase:type_name -> netpilot.v1.HostCommandPhase
 	169, // 256: netpilot.v1.HostCommandReceipt.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	267, // 257: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	268, // 257: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
 	176, // 258: netpilot.v1.HostCommandReceipt.host_state_version:type_name -> netpilot.v1.HostStateVersion
 	176, // 259: netpilot.v1.UpdateUiPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
 	33,  // 260: netpilot.v1.UpdateUiPreferencesRequest.experience_mode:type_name -> netpilot.v1.ExperienceMode
@@ -22518,9 +22612,9 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	207, // 279: netpilot.v1.RecoverTunnelSessionResponse.command:type_name -> netpilot.v1.HostCommandReceipt
 	184, // 280: netpilot.v1.RecoverTunnelSessionResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
 	217, // 281: netpilot.v1.RecoverTunnelSessionResponse.evidence:type_name -> netpilot.v1.TunnelSessionRecoveryEvidence
-	269, // 282: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
+	270, // 282: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
 	207, // 283: netpilot.v1.QueryHostCommandResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	270, // 284: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
+	271, // 284: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
 	207, // 285: netpilot.v1.ListHostCommandsResponse.commands:type_name -> netpilot.v1.HostCommandReceipt
 	176, // 286: netpilot.v1.ListHostCommandsResponse.snapshot_version:type_name -> netpilot.v1.HostStateVersion
 	176, // 287: netpilot.v1.HostDurableSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
@@ -22542,10 +22636,10 @@ var file_netpilot_v1_read_models_proto_depIdxs = []int32{
 	40,  // 303: netpilot.v1.ProbePathsResponse.sample_mode:type_name -> netpilot.v1.PathProbeSampleMode
 	234, // 304: netpilot.v1.ProbePathsResponse.results:type_name -> netpilot.v1.PathProbeResult
 	173, // 305: netpilot.v1.ProbePathsResponse.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	271, // 306: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
+	272, // 306: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
 	236, // 307: netpilot.v1.ActivityRequestReceipt.ref:type_name -> netpilot.v1.ActivityRequestRef
 	41,  // 308: netpilot.v1.ActivityRequestReceipt.state:type_name -> netpilot.v1.ActivityRequestState
-	267, // 309: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	268, // 309: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
 	236, // 310: netpilot.v1.QueryActivityRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
 	236, // 311: netpilot.v1.BeginEnsureNotificationPermissionRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
 	242, // 312: netpilot.v1.EnsureNotificationPermissionRequest.begin:type_name -> netpilot.v1.BeginEnsureNotificationPermissionRequest
@@ -22759,7 +22853,7 @@ func file_netpilot_v1_read_models_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_netpilot_v1_read_models_proto_rawDesc), len(file_netpilot_v1_read_models_proto_rawDesc)),
 			NumEnums:      43,
-			NumMessages:   221,
+			NumMessages:   222,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

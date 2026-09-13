@@ -68,3 +68,19 @@ func verifyTargetReadAndClearBinaryForTest(t *testing.T, executor *Executor, now
 		t.Fatalf("query masqueraded as mutation %v", got)
 	}
 }
+
+func TestBinaryExactUDPControlOnEmptyPageAndOmittedOnList(t *testing.T) {
+	f := newEnhancementControlFixture(t, true)
+	target := &contractv1.RuntimeTargetIdentity{Kind: "domain", Value: "stream.example", Port: 443, Protocol: "udp", Family: "any"}
+	for _, selected := range []*contractv1.RuntimeTargetIdentity{target, nil} {
+		q := &contractv1.ReadRuntimeTargetEvidenceRequest{Selector: &contractv1.ReadRuntimeTargetEvidenceRequest_FirstPage{FirstPage: &contractv1.RuntimeTargetEvidenceFirstPage{ProfileId: f.profile, Target: selected, PageSize: 2}}}
+		r := executeEnvelopeForTest(t, f.e, coreReadEnvelopeForTest(time.Now(), "wave3-read", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ReadRuntimeTargetEvidence{ReadRuntimeTargetEvidence: q}}))
+		if r.GetError() != nil {
+			t.Fatal(r.GetError())
+		}
+		page := r.GetExecute().GetReadRuntimeTargetEvidence()
+		if len(page.Items) != 0 || !proto.Equal(page.SelectedTarget, selected) || (page.TransferControl != nil) != (selected != nil) || page.TransferControl != nil && (page.TransferControl.Paused == nil || page.TransferControl.GetPaused()) {
+			t.Fatal(page)
+		}
+	}
+}

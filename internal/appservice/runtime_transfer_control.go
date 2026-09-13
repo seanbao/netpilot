@@ -65,8 +65,8 @@ func validateTargetTransferControls(state *stateFile) error {
 		}
 		seen := map[routing.TargetIdentity]bool{}
 		for _, target := range v.Paused {
-			if routing.ValidateTargetIdentity(target) != nil || target.Protocol != routing.TargetTCP || seen[target] {
-				return errors.New("transfer controls: invalid or duplicate TCP target")
+			if routing.ValidateTargetIdentity(target) != nil || seen[target] {
+				return errors.New("transfer controls: invalid or duplicate target")
 			}
 			seen[target] = true
 		}
@@ -81,8 +81,8 @@ func validateSetRuntimeTargetTransferPaused(payload setRuntimeTargetTransferPaus
 	if !validConfigurationRevision(payload.ExpectedConfigurationRevision) || payload.ExpectedControlRevision == nil || payload.Paused == nil {
 		return errors.New("transfer control requires configuration and explicit revision/paused values")
 	}
-	if payload.Target.identity().Protocol != routing.TargetTCP {
-		return errors.New("transfer control requires a TCP target")
+	if protocol := payload.Target.identity().Protocol; protocol != routing.TargetTCP && protocol != routing.TargetUDP {
+		return errors.New("transfer control requires a TCP or UDP target")
 	}
 	return routing.ValidateTargetIdentity(payload.Target.identity())
 }

@@ -30106,6 +30106,160 @@ class PickProfileFileResponse extends $pb.GeneratedMessage {
   ActivityRequestExpired ensureExpired() => $_ensure(3);
 }
 
+/// Passive observation of a normal ServerHello after both authorized attempts
+/// started and the losing socket acknowledged cleanup.
+class RuntimeEnhancementTLSHelloRace extends $pb.GeneratedMessage {
+  factory RuntimeEnhancementTLSHelloRace({
+    $core.String? primaryCandidateIdentity,
+    $core.String? secondaryCandidateIdentity,
+    $core.String? winnerCandidateIdentity,
+    $core.String? winnerAttemptId,
+    $fixnum.Int64? clientHelloToServerHelloUs,
+    $fixnum.Int64? observedAtUnixMs,
+  }) {
+    final $result = create();
+    if (primaryCandidateIdentity != null) {
+      $result.primaryCandidateIdentity = primaryCandidateIdentity;
+    }
+    if (secondaryCandidateIdentity != null) {
+      $result.secondaryCandidateIdentity = secondaryCandidateIdentity;
+    }
+    if (winnerCandidateIdentity != null) {
+      $result.winnerCandidateIdentity = winnerCandidateIdentity;
+    }
+    if (winnerAttemptId != null) {
+      $result.winnerAttemptId = winnerAttemptId;
+    }
+    if (clientHelloToServerHelloUs != null) {
+      $result.clientHelloToServerHelloUs = clientHelloToServerHelloUs;
+    }
+    if (observedAtUnixMs != null) {
+      $result.observedAtUnixMs = observedAtUnixMs;
+    }
+    return $result;
+  }
+  RuntimeEnhancementTLSHelloRace._() : super();
+  factory RuntimeEnhancementTLSHelloRace.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeEnhancementTLSHelloRace.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeEnhancementTLSHelloRace',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'primaryCandidateIdentity')
+    ..aOS(2, _omitFieldNames ? '' : 'secondaryCandidateIdentity')
+    ..aOS(3, _omitFieldNames ? '' : 'winnerCandidateIdentity')
+    ..aOS(4, _omitFieldNames ? '' : 'winnerAttemptId')
+    ..a<$fixnum.Int64>(5, _omitFieldNames ? '' : 'clientHelloToServerHelloUs',
+        $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aInt64(6, _omitFieldNames ? '' : 'observedAtUnixMs')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeEnhancementTLSHelloRace clone() =>
+      RuntimeEnhancementTLSHelloRace()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeEnhancementTLSHelloRace copyWith(
+          void Function(RuntimeEnhancementTLSHelloRace) updates) =>
+      super.copyWith(
+              (message) => updates(message as RuntimeEnhancementTLSHelloRace))
+          as RuntimeEnhancementTLSHelloRace;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeEnhancementTLSHelloRace create() =>
+      RuntimeEnhancementTLSHelloRace._();
+  RuntimeEnhancementTLSHelloRace createEmptyInstance() => create();
+  static $pb.PbList<RuntimeEnhancementTLSHelloRace> createRepeated() =>
+      $pb.PbList<RuntimeEnhancementTLSHelloRace>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeEnhancementTLSHelloRace getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeEnhancementTLSHelloRace>(create);
+  static RuntimeEnhancementTLSHelloRace? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get primaryCandidateIdentity => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set primaryCandidateIdentity($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasPrimaryCandidateIdentity() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPrimaryCandidateIdentity() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get secondaryCandidateIdentity => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set secondaryCandidateIdentity($core.String v) {
+    $_setString(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasSecondaryCandidateIdentity() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSecondaryCandidateIdentity() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get winnerCandidateIdentity => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set winnerCandidateIdentity($core.String v) {
+    $_setString(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasWinnerCandidateIdentity() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearWinnerCandidateIdentity() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get winnerAttemptId => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set winnerAttemptId($core.String v) {
+    $_setString(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasWinnerAttemptId() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearWinnerAttemptId() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $fixnum.Int64 get clientHelloToServerHelloUs => $_getI64(4);
+  @$pb.TagNumber(5)
+  set clientHelloToServerHelloUs($fixnum.Int64 v) {
+    $_setInt64(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasClientHelloToServerHelloUs() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearClientHelloToServerHelloUs() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $fixnum.Int64 get observedAtUnixMs => $_getI64(5);
+  @$pb.TagNumber(6)
+  set observedAtUnixMs($fixnum.Int64 v) {
+    $_setInt64(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasObservedAtUnixMs() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearObservedAtUnixMs() => $_clearField(6);
+}
+
 const _omitFieldNames = $core.bool.fromEnvironment('protobuf.omit_field_names');
 const _omitMessageNames =
     $core.bool.fromEnvironment('protobuf.omit_message_names');

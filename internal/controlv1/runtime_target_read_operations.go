@@ -122,9 +122,9 @@ func runtimeTargetPageMessage(page *appservice.RuntimeTargetEvidencePage) (*cont
 			CapacitySaturated: page.Retention.CapacitySaturated, HistoryTrimmed: page.Retention.HistoryTrimmed, RawRetentionSaturated: page.Retention.RawRetentionSaturated, RetainedScopeOnly: page.Retention.RetainedScopeOnly}}
 	if page.SelectedTarget != nil {
 		response.SelectedTarget = runtimeTargetIdentityMessage(*page.SelectedTarget)
-		if page.SelectedTarget.Protocol == routing.TargetTCP {
+		if page.SelectedTarget.Protocol == routing.TargetTCP || page.SelectedTarget.Protocol == routing.TargetUDP {
 			if page.TransferControl == nil {
-				return nil, fmt.Errorf("Core exact TCP target page omitted transfer control")
+				return nil, fmt.Errorf("Core exact target page omitted transfer control")
 			}
 			paused := page.TransferControl.Paused
 			response.TransferControl = &contractv1.RuntimeTargetTransferControl{Revision: page.TransferControl.Revision, Paused: &paused}

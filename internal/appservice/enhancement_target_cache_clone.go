@@ -40,7 +40,7 @@ func cloneScopedCacheEntry(x runtimeEnhancementTargetCacheStoredEntry) runtimeEn
 			return scopedCacheJSONLeaf(c, c.Identity, c.Direction, c.SemanticSHA256)
 		}),
 		Snapshot: cloneScopedCacheEvidence(x.Snapshot), LastUsedUnixMS: x.LastUsedUnixMS,
-		Transfer: scopedCachePointer(x.Transfer, cloneScopedCacheTransfer),
+		UDPTransfer: cloneUDPTransferLedger(x.UDPTransfer), Transfer: scopedCachePointer(x.Transfer, cloneScopedCacheTransfer),
 		Adoptions: scopedCacheSlice(x.Adoptions, true, func(a RuntimeEnhancementTargetTransferAdoption) RuntimeEnhancementTargetTransferAdoption {
 			a.AdapterChain = scopedCacheSlice(a.AdapterChain, false, cloneScopedCacheText)
 			a.Selection = scopedCacheJSONLeaf(a.Selection, a.Selection.RankBasis, a.Selection.ActualAttemptLane, a.Selection.SelectedCandidateIdentity, a.Selection.ComparisonIdentitySHA256, a.Selection.TrialIdentitySHA256)

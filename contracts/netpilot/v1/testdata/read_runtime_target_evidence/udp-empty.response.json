@@ -1,0 +1,38 @@
+{
+  "completedUnixMs": "1735689600016",
+  "execute": {
+    "readRuntimeTargetEvidence": {
+      "complete": true,
+      "configurationRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "profileId": "profile-home",
+      "retention": {
+        "eventsPerTargetPathLimit": 16,
+        "rawEventLimit": 256,
+        "retainedScopeOnly": true,
+        "targetLimit": 256,
+        "targetPathLimit": 256
+      },
+      "scopeStatus": "uninitialized",
+      "selectedTarget": {
+        "family": "any",
+        "kind": "domain",
+        "port": 443,
+        "protocol": "udp",
+        "value": "example.test"
+      },
+      "snapshotId": "rts1_11111111111111111111111111111111",
+      "snapshotUnixMs": "1735689600016",
+      "sourceStateVersion": {
+        "generation": "14",
+        "lineage": "s1:11111111111111111111111111111111"
+      },
+      "transferControl": {
+        "paused": false,
+        "revision": "0"
+      }
+    }
+  },
+  "protocolVersion": 1,
+  "requestId": "read_runtime_target_evidence-udp-empty",
+  "schemaFingerprint": "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+}

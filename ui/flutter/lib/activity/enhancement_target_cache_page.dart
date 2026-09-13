@@ -260,7 +260,10 @@ class _EnhancementTargetCachePageState
       widget.operations.clearClient != null;
 
   Future<void> _changeTransfer(TargetIdentityView target) async {
-    if (!_canTransferReview || target.protocol != 'tcp') return;
+    if (!_canTransferReview || !{'tcp', 'udp'}.contains(target.protocol)) {
+      return;
+    }
+    final udp = target.protocol == 'udp';
     final profileId = widget.profileId;
     final selectedTarget = widget.target;
     final operations = widget.operations;
@@ -308,11 +311,16 @@ class _EnhancementTargetCachePageState
               controlsBuilder: widget.connectionControlsBuilder,
               child: AlertDialog(
                 scrollable: true,
-                title: Text(control.paused
-                    ? text('恢复这个目标的自动下载评估？',
-                        'Resume automatic download assessment?')
-                    : text('停止这个目标的下载试用？',
-                        'Stop download trials for this target?')),
+                title: Text(udp
+                    ? control.paused
+                        ? text(
+                            '恢复 UDP 下载评估？', 'Resume UDP download assessment?')
+                        : text('暂停 UDP 下载评估？', 'Pause UDP download assessment?')
+                    : control.paused
+                        ? text('恢复这个目标的自动下载评估？',
+                            'Resume automatic download assessment?')
+                        : text('停止这个目标的下载试用？',
+                            'Stop download trials for this target?')),
                 content: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -321,15 +329,21 @@ class _EnhancementTargetCachePageState
                           ? profileId
                           : widget.profileName),
                       Text(
-                          '${targetEndpoint(target)} · TCP · ${target.family.toUpperCase()}'),
+                          '${targetEndpoint(target)} · ${target.protocol.toUpperCase()} · ${target.family.toUpperCase()}'),
                       const SizedBox(height: 12),
-                      Text(control.paused
-                          ? text(
-                              '仅解除此目标的试用暂停。新连接仍需当前来源、授权、合格样本与预算；不会重放下载、恢复旧权限或延长期限。',
-                              'Only remove this target’s trial pause. New connections still require current sources, permissions, qualifying samples and budgets. Downloads are not replayed, and old permissions or deadlines are not renewed.')
-                          : text(
-                              '仅停止此目标后续新连接的传输试用，不中断已有下载，不清除学习，不撤销增强授权，也不更改原 YAML 或规则。',
-                              'Only pause transfer trials on future connections for this target. Existing downloads, learning, enhancement permissions, original YAML and rules are unchanged.')),
+                      Text(udp
+                          ? (control.paused
+                              ? text('新 UDP 关联可重新使用已授权路径的被动速率记录。',
+                                  'New UDP associations can use passive rate records for authorized paths again.')
+                              : text('暂停此目标的 UDP 速率采样及基于速率的选路。',
+                                  'Pause UDP rate sampling and rate-based routing for this target.'))
+                          : control.paused
+                              ? text(
+                                  '仅解除此目标的试用暂停。新连接仍需当前来源、授权、合格样本与预算；不会重放下载、恢复旧权限或延长期限。',
+                                  'Only remove this target’s trial pause. New connections still require current sources, permissions, qualifying samples and budgets. Downloads are not replayed, and old permissions or deadlines are not renewed.')
+                              : text(
+                                  '仅停止此目标后续新连接的传输试用，不中断已有下载，不清除学习，不撤销增强授权，也不更改原 YAML 或规则。',
+                                  'Only pause transfer trials on future connections for this target. Existing downloads, learning, enhancement permissions, original YAML and rules are unchanged.')),
                     ]),
                 actions: [
                   TextButton(
@@ -338,9 +352,13 @@ class _EnhancementTargetCachePageState
                   FilledButton(
                       key: const Key('transfer-control-confirm'),
                       onPressed: () => Navigator.pop(dialogContext, true),
-                      child: Text(control.paused
-                          ? text('恢复自动', 'Resume automatic')
-                          : text('停止试用', 'Stop trial')))
+                      child: Text(udp
+                          ? (control.paused
+                              ? text('恢复 UDP 评估', 'Resume UDP assessment')
+                              : text('暂停 UDP 评估', 'Pause UDP assessment'))
+                          : control.paused
+                              ? text('恢复自动', 'Resume automatic')
+                              : text('停止试用', 'Stop trial')))
                 ],
               )));
       if (allowed != true || !valid(page) || !operations.canCreate) return;
@@ -377,14 +395,22 @@ class _EnhancementTargetCachePageState
 
   Widget _transferAction(TargetIdentityView target, Key key) => TextButton(
       key: key,
-      onPressed: _canTransferReview && target.protocol == 'tcp'
+      onPressed: _canTransferReview && {'tcp', 'udp'}.contains(target.protocol)
           ? () => _changeTransfer(target)
           : null,
-      child: Text(_transferControls[target] == null
-          ? text('管理这个目标的下载试用', 'Manage download trials for this target')
-          : _transferControls[target]!.paused
-              ? text('恢复这个目标的自动下载评估', 'Resume automatic download assessment')
-              : text('停止这个目标的下载试用', 'Stop download trials for this target')));
+      child: Text(target.protocol == 'udp'
+          ? switch (_transferControls[target]?.paused) {
+              null => text('管理此目标的 UDP 下载评估', 'Manage UDP download assessment'),
+              true => text('恢复此目标的 UDP 下载评估', 'Resume UDP download assessment'),
+              false => text('暂停此目标的 UDP 下载评估', 'Pause UDP download assessment'),
+            }
+          : _transferControls[target] == null
+              ? text('管理这个目标的下载试用', 'Manage download trials for this target')
+              : _transferControls[target]!.paused
+                  ? text(
+                      '恢复这个目标的自动下载评估', 'Resume automatic download assessment')
+                  : text(
+                      '停止这个目标的下载试用', 'Stop download trials for this target')));
 
   Future<void> _change(
       {TargetIdentityView? target, bool restore = false}) async {
@@ -637,10 +663,8 @@ class _EnhancementTargetCachePageState
                           capturedSnapshot: true,
                           readUnixMs: page!.readUnixMs,
                           nowUnixMs: _now),
-                      if (entry.target.protocol == 'tcp')
-                        _transferAction(
-                            enhancementCacheTargetView(entry.target),
-                            ValueKey('cache-transfer-control:${entry.id}')),
+                      _transferAction(enhancementCacheTargetView(entry.target),
+                          ValueKey('cache-transfer-control:${entry.id}')),
                       Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: TextButton(
@@ -661,9 +685,8 @@ class _EnhancementTargetCachePageState
                 : () => _read(more: true),
             child: Text(text('读取更多历史', 'Read more history'))),
       if (widget.target != null)
-        if (widget.target!.protocol == 'tcp')
-          _transferAction(
-              widget.target!, const Key('cache-transfer-control-exact')),
+        _transferAction(
+            widget.target!, const Key('cache-transfer-control-exact')),
       if (widget.target != null)
         OutlinedButton(
             key: const Key('cache-clear-exact'),

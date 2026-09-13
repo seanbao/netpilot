@@ -360,6 +360,9 @@ func scopedTransferComparisonIdentity(key runtimeEnhancementLearningKey, item ru
 }
 
 func scopedTransferReadEvidence(entry runtimeEnhancementTargetCacheStoredEntry, now int64) *RuntimeEnhancementTargetTransferEvidence {
+	if entry.UDPTransfer != nil {
+		return udpTransferReadEvidence(entry, now)
+	}
 	if entry.Transfer == nil {
 		if len(entry.Adoptions) == 0 {
 			return nil
@@ -768,7 +771,11 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		}
 		comparisonBlocked := !scopedComparisonWriteCurrent(live)
 		retired := live.transfer != nil && live.transfer.Decision.RetiredAtUnixMS != 0
-		custody := live.nativeAuthenticated && live.transferAuthenticated && (!suspended || retired) && !comparisonBlocked && !invalidated
+		authenticated := live.transferAuthenticated
+		if entry.Key.Target.Protocol == routing.TargetUDP {
+			authenticated = live.udpTransfer != nil && len(live.speedSamples) != 0 && live.udpTransfer.until() > now
+		}
+		custody := live.nativeAuthenticated && authenticated && (!suspended || retired) && !comparisonBlocked && !invalidated
 		if !custody || chainsCurrent != nil {
 			v.ReceiptCustodyCurrent = &custody
 		}
@@ -811,4 +818,33 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		}
 	}
 	return v
+}
+
+type RuntimeEnhancementTLSHelloRace struct {
+	PrimaryCandidateIdentity, SecondaryCandidateIdentity, WinnerCandidateIdentity, WinnerAttemptID string
+	ClientHelloToServerHelloUS                                                                     uint64
+	ObservedAtUnixMS                                                                               int64
+}
+
+func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhancementLearningKey, w RuntimeEnhancementTargetOutcomeWitness, f RuntimeEnhancementTargetOutcome, now int64) runtimeEnhancementTargetLearningEntry {
+	source, ok := w.(interface {
+		TargetTLSHelloRace() (RuntimeEnhancementTLSHelloRace, *RuntimeEnhancementTargetSelectionTicket)
+	})
+	if !ok || k.Target.Protocol != routing.TargetTCP {
+		return e
+	}
+	r, t := source.TargetTLSHelloRace()
+	if t == nil || t.private == nil {
+		return e
+	}
+	p := t.private
+	ids := p.ranked.OrderedCandidateIdentities
+	if p.lease != w.Lease() || p.key != k || !p.raceClaimed.Load() || len(ids) < 2 || ids[0] != r.PrimaryCandidateIdentity || ids[1] != r.SecondaryCandidateIdentity || ids[0] == ids[1] ||
+		r.WinnerCandidateIdentity != f.CandidateIdentity || r.WinnerCandidateIdentity != ids[0] && r.WinnerCandidateIdentity != ids[1] ||
+		r.WinnerAttemptID != f.AttemptID || r.ObservedAtUnixMS < f.StartedAtUnixMS || r.ObservedAtUnixMS < p.issued || r.ObservedAtUnixMS >= p.until || r.ObservedAtUnixMS > now ||
+		r.ClientHelloToServerHelloUS == 0 || r.ClientHelloToServerHelloUS > 6_000_000 || e.lastTLSHelloRace != nil && r.ObservedAtUnixMS <= e.lastTLSHelloRace.ObservedAtUnixMS {
+		return e
+	}
+	e.lastTLSHelloRace = &r
+	return e
 }

@@ -178,9 +178,30 @@ bool _datagramPeerPublicAddress(InternetAddress address) {
       !(bytes[0] == 254 && (bytes[1] & 192) == 128);
 }
 
+void validateScopedTLSHelloRace(
+    pb.RuntimeEnhancementTargetCacheEntry entry, Int64 capturedAt) {
+  if (!entry.hasLastTlsHelloRace()) return;
+  final r = entry.lastTlsHelloRace;
+  _require(entry.target.protocol == 'tcp' &&
+      _text(r.primaryCandidateIdentity, 256) &&
+      _text(r.secondaryCandidateIdentity, 256) &&
+      r.primaryCandidateIdentity != r.secondaryCandidateIdentity &&
+      {r.primaryCandidateIdentity, r.secondaryCandidateIdentity}
+          .contains(r.winnerCandidateIdentity) &&
+      _text(r.winnerAttemptId, 256) &&
+      r.clientHelloToServerHelloUs > Int64.ZERO &&
+      r.clientHelloToServerHelloUs <= Int64(6000000) &&
+      r.observedAtUnixMs > Int64.ZERO &&
+      r.observedAtUnixMs <= capturedAt);
+}
+
 List<ScopedDatagramAttemptView> validateScopedDatagramAttempts(
     pb.RuntimeEnhancementTargetCacheEntry entry,
     {required int snapshotUnixMs}) {
+  if (entry.target.protocol == 'udp' && entry.hasTransfer()) {
+    validateScopedTransfer(entry.transfer, protocol: entry.target.protocol);
+  }
+
   _require({0, 16}.contains(entry.datagramAttemptLimit) &&
       entry.datagramAttempts.length <= 16 &&
       entry.datagramAttempts.map((v) => v.attemptId).toSet().length ==
@@ -191,7 +212,6 @@ List<ScopedDatagramAttemptView> validateScopedDatagramAttempts(
   _require(entry.datagramAttemptLimit == 16 &&
       entry.hasTarget() &&
       entry.target.protocol == 'udp' &&
-      !entry.hasTransfer() &&
       entry.setupPriors.isEmpty &&
       entry.responseStartPriors.isEmpty &&
       snapshotUnixMs > 0 &&
@@ -801,11 +821,19 @@ class ControlV1EnhancementTargetCacheClient
       final identity = enhancementCacheTargetView(entry.target);
       _require(address == null || targetMatchesAddress(identity, address));
       validateScopedCacheSource(entry.source);
+      validateScopedTLSHelloRace(entry, response.snapshotUnixMs);
       _require(entry.source.publication.hasNativeEpoch() &&
           entry.source.publication.nativeEpoch != Int64.ZERO);
       if (entry.hasTransfer()) {
         final transfer = entry.transfer;
-        validateScopedTransfer(transfer);
+        validateScopedTransfer(transfer, protocol: identity.protocol);
+        if (identity.protocol == 'udp') {
+          _require(transfer.paths.every(
+                  (p) => p.lastObservedUnixMs <= response.snapshotUnixMs) &&
+              (!transfer.hasWithdrawal() ||
+                  transfer.withdrawal.observedAtUnixMs <=
+                      response.snapshotUnixMs));
+        }
         _require(transfer.createdAtUnixMs <= response.snapshotUnixMs &&
             transfer.adoptions
                 .every((a) => a.observedAtUnixMs <= response.snapshotUnixMs));

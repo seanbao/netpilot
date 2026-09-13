@@ -16,7 +16,7 @@ func validateTargetTransferControl(q *pb.SetRuntimeTargetTransferPausedRequest) 
 		return invalidRuntimeHostArgument("exact profile/configuration and explicit revision/paused are required", field)
 	}
 	target, err := modelRuntimeTargetIdentity(q.Target)
-	if err != nil || target.Protocol != routing.TargetTCP {
+	if err != nil || target.Protocol != routing.TargetTCP && target.Protocol != routing.TargetUDP {
 		return invalidRuntimeHostArgument("one exact TCP target is required", field+".target")
 	}
 	return nil
@@ -28,7 +28,7 @@ func targetTransferControlResultMessage(v *appservice.RuntimeTargetTransferContr
 	}
 	if !contentSHA256Pattern.MatchString(v.ConfigurationRevision) || v.PreviousControlRevision == math.MaxUint64 ||
 		v.ControlRevision != v.PreviousControlRevision+1 || !v.AppliesToNewConnections ||
-		routing.ValidateTargetIdentity(v.Target) != nil || v.Target.Protocol != routing.TargetTCP {
+		routing.ValidateTargetIdentity(v.Target) != nil || v.Target.Protocol != routing.TargetTCP && v.Target.Protocol != routing.TargetUDP {
 		return nil, fmt.Errorf("Core transfer-control receipt is inconsistent")
 	}
 	paused := v.Paused

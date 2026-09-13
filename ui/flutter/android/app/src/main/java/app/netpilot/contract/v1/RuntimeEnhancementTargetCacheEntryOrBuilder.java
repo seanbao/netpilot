@@ -155,4 +155,15 @@ public interface RuntimeEnhancementTargetCacheEntryOrBuilder extends
    * @return The datagramAttemptsTruncated.
    */
   boolean getDatagramAttemptsTruncated();
+
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   * @return Whether the lastTlsHelloRace field is set.
+   */
+  boolean hasLastTlsHelloRace();
+  /**
+   * <code>.netpilot.v1.RuntimeEnhancementTLSHelloRace last_tls_hello_race = 14;</code>
+   * @return The lastTlsHelloRace.
+   */
+  app.netpilot.contract.v1.RuntimeEnhancementTLSHelloRace getLastTlsHelloRace();
 }

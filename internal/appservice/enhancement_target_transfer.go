@@ -375,6 +375,15 @@ func suspendScopedTransferWithdrawals(previous, next *runtimeEnhancementTargetLe
 	}
 	for key, e := range next.entries {
 		old, ok := previous.entries[key]
+		if ok && old.udpTransfer != nil && e.udpTransfer != nil && old.comparisonFence != nil {
+			for _, path := range e.udpTransfer.Paths {
+				prior := old.udpTransfer.path(path.Identity)
+				if path.RetiredAtUnixMS > 0 && (prior == nil || path.RetiredAtUnixMS > prior.RetiredAtUnixMS) {
+					old.comparisonFence.withdraw()
+					break
+				}
+			}
+		}
 		if ok && old.transfer != nil && e.transfer != nil && !scopedTransferTrialUnstopped(e.transfer) &&
 			!reflect.DeepEqual(old.transfer, e.transfer) {
 			if old.comparisonFence != nil {
@@ -763,6 +772,9 @@ func validateScopedTransferState(e runtimeEnhancementTargetCacheStoredEntry) err
 	v := e.Transfer
 	if v == nil {
 		return nil
+	}
+	if e.Key.Target.Protocol != routing.TargetTCP {
+		return ErrRuntimeEnhancementTargetLearning
 	}
 	item := v.Decision
 	if !reflect.DeepEqual(item.Binding, scopedTransferBinding(e.Key, item.Binding.OriginalPath)) {

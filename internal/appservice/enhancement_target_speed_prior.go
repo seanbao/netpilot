@@ -44,6 +44,11 @@ func rememberSpeedPriorSample(e runtimeEnhancementTargetLearningEntry, f *runtim
 	if facts.DestinationIsFakeIP || destination.OriginAddress != facts.OriginAddress {
 		destination.OriginAddress = ""
 	}
+	return rememberSpeedWitness(e, s.StreamSHA256, speedPriorSampleWitness{destination, facts.Query.Target.DNSValidUntilUnixMS, now, stableSpeedExit(facts.NativeChain)})
+}
+
+func rememberSpeedWitness(e runtimeEnhancementTargetLearningEntry, id string, witness speedPriorSampleWitness) runtimeEnhancementTargetLearningEntry {
+	now := witness.at
 	fresh := make(map[string]speedPriorSampleWitness, len(e.speedSamples)+1)
 	for id, w := range e.speedSamples {
 		if now-w.at < defaultTransferDecisionTTLMS {
@@ -60,7 +65,7 @@ func rememberSpeedPriorSample(e runtimeEnhancementTargetLearningEntry, f *runtim
 		}
 		delete(fresh, oldest)
 	}
-	fresh[s.StreamSHA256] = speedPriorSampleWitness{destination, facts.Query.Target.DNSValidUntilUnixMS, now, stableSpeedExit(facts.NativeChain)}
+	fresh[id] = witness
 	e.speedSamples = fresh
 	return e
 }
@@ -231,6 +236,14 @@ func (p *runtimeEnhancementTargetLearner) lookupSpeedPriors(lease *RuntimeEnhanc
 	pending := map[source]side{}
 	out := speedPriorMatch{view: view}
 	for _, c := range q.Candidates {
+		if v := p.cache.view.Load(); k.Target.Protocol == routing.TargetUDP && v != nil {
+			if !scopedComparisonWriteCurrent(v.entries[k]) {
+				continue
+			}
+			if path := datagramBranchGuard(v, k, c); now < path.quarantineUntil() {
+				continue
+			}
+		}
 		path, err := routing.ScopedNativeCandidatePath(p.profile, p.generation, c)
 		capture := captures[c.Identity]
 		if err != nil || capture.custody == nil {
@@ -311,7 +324,7 @@ func speedSampleSide(k runtimeEnhancementLearningKey, scope speedPriorScope, c r
 
 func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context, k runtimeEnhancementLearningKey, e runtimeEnhancementTargetLearningEntry, now int64) []speedPriorRow {
 	scope, ok := speedScope(k)
-	if !ok || !e.nativeAuthenticated || !e.transferAuthenticated || e.transfer == nil || e.transfer.IdentityChangedBy != nil || e.transfer.DialStoppedAtUnixMS != 0 || e.transfer.Decision.TrialStoppedBy != nil || e.transfer.Decision.CohortInvalidatedBy != nil || e.transfer.Decision.PathInvalidatedBy != nil || !scopedComparisonWriteCurrent(e) ||
+	if !ok || !e.nativeAuthenticated || k.Target.Protocol == routing.TargetTCP && (!e.transferAuthenticated || e.transfer == nil || e.transfer.IdentityChangedBy != nil || e.transfer.DialStoppedAtUnixMS != 0 || e.transfer.Decision.TrialStoppedBy != nil || e.transfer.Decision.CohortInvalidatedBy != nil || e.transfer.Decision.PathInvalidatedBy != nil) || !scopedComparisonWriteCurrent(e) ||
 		scopedTransferChainWithdrawn(e) || !scopedTransferNativeChainCustodyCurrentWithContext(ctx, e) ||
 		!scopedTransferControlEnabled(p.collection.private.store, k.Scope.ProfileID, k.Target) {
 		return nil
@@ -320,7 +333,7 @@ func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context
 		return nil
 	}
 	var groups runtimeTransferComparedSamples
-	_, comparison := scopedTransferSelectedComparison(e.transfer, now, &groups)
+	comparison := scopedEntryComparison(e, k, now, &groups)
 	if comparison == nil || len(e.candidates) != len(e.paths) {
 		return nil
 	}
@@ -427,7 +440,7 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 	leases := make(map[runtimeEnhancementLearningKey]*RuntimeEnhancementExecutionLease)
 	for k := range changed {
 		e := v.entries[k]
-		if e.transfer == nil || len(e.speedSamples) < 2*defaultTransferSamplesPerPath {
+		if e.transfer == nil && e.udpTransfer == nil || len(e.speedSamples) < 2*defaultTransferSamplesPerPath {
 			continue
 		}
 		var lease *RuntimeEnhancementExecutionLease
@@ -440,7 +453,12 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 		if lease == nil || !lease.ObservationCurrentWithContext(ctx) {
 			continue
 		}
-		original := slices.Index(e.paths, e.transfer.Decision.Binding.OriginalPath)
+		original := -1
+		if e.udpTransfer != nil {
+			original = slices.IndexFunc(e.candidates, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == e.udpTransfer.Original })
+		} else {
+			original = slices.Index(e.paths, e.transfer.Decision.Binding.OriginalPath)
+		}
 		if original < 0 || !speedBranches(RuntimeEnhancementTargetQuery{Candidates: e.candidates, OriginalCandidateIdentity: e.candidates[original].Identity}, lease.private.binding.Permissions) {
 			continue
 		}
@@ -500,7 +518,7 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 				!scopedTransferControlEnabled(store, key.Scope.ProfileID, key.Target) {
 				return false
 			}
-			if _, comparison := scopedTransferSelectedComparison(entry.transfer, at); comparison == nil {
+			if comparison := scopedEntryComparison(entry, key, at); comparison == nil {
 				return false
 			}
 		}

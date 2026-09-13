@@ -777,3 +777,68 @@ func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 		})
 	}
 }
+
+type tlsHelloTestWitness struct {
+	*enhancementLearningTestWitness
+	observation RuntimeEnhancementTLSHelloRace
+	ticket      *RuntimeEnhancementTargetSelectionTicket
+}
+
+func (w *tlsHelloTestWitness) TargetTLSHelloRace() (RuntimeEnhancementTLSHelloRace, *RuntimeEnhancementTargetSelectionTicket) {
+	return w.observation, w.ticket
+}
+
+func TestTLSHelloRaceOnlyClaimedWinnerEmitsFrozenCacheObservation(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSelectionFixtureWithGrant(t, store, "bandwidth_first", true, false)
+	defer f.svc.Close()
+	f.query.Target.Identity.Value = "download.customer.com"
+	f.query.SpeedDestination.Family = "ipv4"
+	for i := range f.query.Candidates {
+		f.query.Candidates[i].SemanticSHA256 = speedPriorHash(i)
+	}
+	speedTestCollection(t, &f, speedPriorHash("same underlay"))
+	rank, ticket := f.prepare(t)
+	ids := [2]string{rank.OrderedCandidateIdentities[0], rank.OrderedCandidateIdentities[1]}
+	chains := [2]RuntimeEnhancementTargetNativeChainCustody{ticket.private.captures[ids[0]].custody, ticket.private.captures[ids[1]].custody}
+	at := f.clock.Add(3)
+	facts := RuntimeEnhancementTargetOutcome{Query: f.query, Kind: "adapter_return", AttemptID: "native-scoped-tcp-v1:102", CandidateIdentity: ids[1], StartedAtUnixMS: at - 1, ObservedAtUnixMS: at, NativeChain: chains[1], AdapterChain: chains[1].Metadata().AdapterChain}
+	observation := RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1], WinnerCandidateIdentity: ids[1], WinnerAttemptID: facts.AttemptID, ClientHelloToServerHelloUS: 739, ObservedAtUnixMS: at}
+	w := &tlsHelloTestWitness{&enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}, observation, ticket}
+	if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
+		t.Fatal("unclaimed race emitted evidence")
+	}
+	if _, current := ticket.ClaimTLSHelloRace(t.Context(), ids, chains); current == nil || !current(t.Context()) {
+		t.Fatal("missing two-attempt grant")
+	}
+	w.observation.WinnerAttemptID = "other"
+	if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
+		t.Fatal("wrong attempt emitted evidence")
+	}
+	w.observation = observation
+	r, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
+	if err != nil || r.Accepted != 1 {
+		t.Fatal(r, err)
+	}
+	read := func() *RuntimeEnhancementTLSHelloRace {
+		p, e := f.svc.ReadRuntimeEnhancementTargetCache(t.Context(), RuntimeEnhancementTargetCacheRequest{ProfileID: f.lease.Binding().ProfileID, Target: &f.query.Target.Identity, NowUnixMS: f.clock.Load()})
+		if e != nil || len(p.Entries) != 1 || p.Entries[0].LastTLSHelloRace == nil {
+			t.Fatal("live cache observation", p, e)
+		}
+		return p.Entries[0].LastTLSHelloRace
+	}
+	first := read()
+	if *first != observation {
+		t.Fatal(first)
+	}
+	first.WinnerAttemptID = "local-copy"
+	if *read() != observation {
+		t.Fatal("response retained writable live storage")
+	}
+	if cold := newRuntimeEnhancementTargetLearningStore(store.state.RuntimeScopedTargetCache); cold.view.Load().entries[ticket.private.key].lastTLSHelloRace != nil {
+		t.Fatal("history recreated live TLS evidence")
+	}
+}

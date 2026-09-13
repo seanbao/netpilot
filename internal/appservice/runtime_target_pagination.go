@@ -134,6 +134,7 @@ func (s *Service) ListRuntimeTargetEvidencePage(ctx context.Context, req Runtime
 	learning := cloneRuntimeTargetLearning(runtimeTargetCommittedLearning(store))
 	var control *RuntimeTargetTransferControl
 	pausedTargets := map[routing.TargetIdentity]bool{}
+	// The exact target includes protocol, including when its first page is empty.
 	if first.Target != nil {
 		value := runtimeCommittedTransferControl(store, first.ProfileID, *first.Target)
 		control = &value

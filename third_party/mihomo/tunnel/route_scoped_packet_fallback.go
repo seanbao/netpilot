@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/metacubex/mihomo/common/pool"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/sniffer"
 	C "github.com/metacubex/mihomo/constant"
@@ -52,8 +54,84 @@ type routeScopedUDPAttempt struct {
 
 	// Protected by the owning association's mu.
 	pendingWrite, firstWrite, firstReply time.Time
+	establishedAt                        time.Time
 	sent, received                       uint64
 	fallbackUsed                         bool
+	ring                                 routeScopedUDPRing
+	samplingControl                      func() bool
+	samplingStopped                      bool
+}
+
+type routeScopedUDPRing struct {
+	start     time.Time
+	slots     [8]RouteScopedUDPWindow
+	published int64
+}
+
+func (r *routeScopedUDPRing) record(now time.Time, bytes int, upload bool) {
+	if bytes < 0 || r.start.IsZero() || now.Before(r.start) {
+		return
+	}
+	index := int64(now.Sub(r.start) / time.Second)
+	slot := &r.slots[index%int64(len(r.slots))]
+	if slot.Sequence != index+1 {
+		*slot = RouteScopedUDPWindow{Sequence: index + 1, StartedUnixNS: r.start.Add(time.Duration(index) * time.Second).UnixNano(), Elapsed: time.Second}
+	}
+	if upload {
+		slot.UploadBytes += uint64(bytes)
+		slot.UploadPackets++
+	} else {
+		slot.DownloadBytes += uint64(bytes)
+		slot.DownloadPackets++
+	}
+}
+
+// Snapshot before reusing a slot. Sequence numbers include idle seconds.
+// A partial tail never becomes a short one-second measurement at close.
+func (r *routeScopedUDPRing) completed(now time.Time) []RouteScopedUDPWindow {
+	if r.start.IsZero() {
+		return nil
+	}
+	end := int64(now.Sub(r.start) / time.Second)
+	if end <= r.published {
+		return nil
+	}
+	var windows []RouteScopedUDPWindow
+	for _, w := range r.slots {
+		if w.Sequence > 0 && w.Sequence <= end {
+			windows = append(windows, w)
+		}
+	}
+	slices.SortFunc(windows, func(a, b RouteScopedUDPWindow) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	r.published = end
+	return windows
+}
+
+func (a *routeScopedUDPAttempt) sampling() bool {
+	if !a.samplingStopped && a.samplingControl != nil && !a.samplingControl() {
+		a.samplingStopped = true
+		a.ring = routeScopedUDPRing{}
+	}
+	return !a.samplingStopped
+}
+
+func (a *routeScopedUDPAttempt) completedOutcome(now time.Time) *RouteScopedUDPOutcome {
+	matched := a.association.MatchedOutcome()
+	if matched == nil || !a.sampling() {
+		return nil
+	}
+	windows := a.ring.completed(now)
+	// The original wire receipt has millisecond precision. Keep the exact
+	// monotonic establishment boundary here, including reply-before-write.
+	windows = slices.DeleteFunc(windows, func(w RouteScopedUDPWindow) bool {
+		return a.ring.start.Add(time.Duration(w.Sequence-1) * time.Second).Before(a.establishedAt)
+	})
+	if len(windows) == 0 {
+		return nil
+	}
+	f := matched.facts
+	f.Kind, f.ObservedAtUnixMS = "datagram_windows", now.UnixMilli()
+	return &RouteScopedUDPOutcome{association: a.association, facts: f, windows: windows}
 }
 
 func (a *routeScopedUDPAttempt) closeSocket() error {
@@ -96,6 +174,7 @@ func (a *routeScopedUDPAttempt) matchedOutcome(initialState string) *RouteScoped
 		return nil
 	}
 	outcome := a.outcome("datagram_bidirectional", initialState, a.sent, a.received)
+	a.establishedAt = time.Now()
 	a.association.matched.Store(outcome)
 	return outcome
 }
@@ -251,7 +330,8 @@ func (c *routeScopedUDPPacketConn) retry(prior *routeScopedUDPAttempt, timedOut 
 		}
 		next.pendingWrite = time.Now()
 		c.mu.Unlock()
-		n, err, outcome := c.writePacket(next, data, addr)
+		n, err, outcome, windows := c.writePacket(next, data, addr, true)
+		next.publish(windows)
 		if outcome != nil {
 			matched = outcome
 		}
@@ -268,10 +348,15 @@ func (c *routeScopedUDPPacketConn) retry(prior *routeScopedUDPAttempt, timedOut 
 	next.publish(matched)
 }
 
-func (c *routeScopedUDPPacketConn) writePacket(a *routeScopedUDPAttempt, data []byte, addr net.Addr) (int, error, *RouteScopedUDPOutcome) {
+func (c *routeScopedUDPPacketConn) writePacket(a *routeScopedUDPAttempt, data []byte, addr net.Addr, replay bool) (int, error, *RouteScopedUDPOutcome, *RouteScopedUDPOutcome) {
 	n, err := a.io.WriteTo(data, addr)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := time.Now()
+	var windows *RouteScopedUDPOutcome
+	if !c.closed && c.active == a && c.transition == nil {
+		windows = a.completedOutcome(now)
+	}
 	if err == nil && n == len(data) && n > 0 {
 		if a.firstWrite.IsZero() {
 			a.firstWrite = a.pendingWrite
@@ -284,16 +369,29 @@ func (c *routeScopedUDPPacketConn) writePacket(a *routeScopedUDPAttempt, data []
 			}
 		}
 		a.sent += uint64(n)
+
 	} else {
-		if a.sent == 0 {
+		if a.sent == 0 && (err != nil || n != len(data)) {
 			a.received, a.firstReply = 0, time.Time{}
+			a.ring = routeScopedUDPRing{}
 		}
 		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 			c.beginRetryLocked(a, false)
 		}
 	}
+	// Zero-length UDP is a complete packet. It counts in the mean
+	// packet size but cannot establish reachability or arm an Initial.
+	if !replay && err == nil && n == len(data) && !c.closed && c.active == a && c.transition == nil && a.sampling() {
+		if a.ring.start.IsZero() {
+			a.ring.start = a.firstWrite
+			if a.ring.start.IsZero() {
+				a.ring.start = now
+			}
+		}
+		a.ring.record(now, n, true)
+	}
 	a.pendingWrite = time.Time{}
-	return n, err, a.matchedOutcome(c.initialState)
+	return n, err, a.matchedOutcome(c.initialState), windows
 }
 
 func (c *routeScopedUDPPacketConn) WriteTo(data []byte, addr net.Addr) (int, error) {
@@ -328,9 +426,10 @@ func (c *routeScopedUDPPacketConn) WriteTo(data []byte, addr net.Addr) (int, err
 			a.pendingWrite = time.Now()
 		}
 		c.mu.Unlock()
-		n, err, outcome := c.writePacket(a, data, addr)
+		n, err, outcome, windows := c.writePacket(a, data, addr, false)
 		c.writeMu.Unlock()
 		a.publish(outcome)
+		a.publish(windows)
 		return n, err
 	}
 }
@@ -350,41 +449,59 @@ func (c *routeScopedUDPPacketConn) waitActive() (*routeScopedUDPAttempt, error) 
 	}
 }
 
-func (c *routeScopedUDPPacketConn) readResult(a *routeScopedUDPAttempt, n int, addr net.Addr, err error) (bool, *RouteScopedUDPOutcome) {
-	now := time.Now()
+func (c *routeScopedUDPPacketConn) readResult(a *routeScopedUDPAttempt, n int, addr net.Addr, err error, complete bool) (bool, *RouteScopedUDPOutcome, *RouteScopedUDPOutcome) {
 	peer, ok := routePacketPeer(addr)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := time.Now()
 	if c.closed || c.active != a || c.transition != nil {
-		return false, nil
+		return false, nil, nil
 	}
+	var windows *RouteScopedUDPOutcome
 	if ok && peer == c.peer && (err == nil || n > 0) {
 		c.disarmLocked()
-		if err == nil && n > 0 && (a.sent > 0 && !now.Before(a.firstWrite) || !a.pendingWrite.IsZero() && !now.Before(a.pendingWrite)) {
-			if a.firstReply.IsZero() {
-				a.firstReply = now
+		if complete && err == nil && (a.sent > 0 && !now.Before(a.firstWrite) || !a.pendingWrite.IsZero() && !now.Before(a.pendingWrite)) {
+			if n > 0 {
+				if a.firstReply.IsZero() {
+					a.firstReply = now
+				}
+				a.received += uint64(n)
 			}
-			a.received += uint64(n)
+			if a.sampling() {
+				if a.ring.start.IsZero() {
+					a.ring.start = a.firstWrite
+					if a.ring.start.IsZero() {
+						a.ring.start = a.pendingWrite
+					}
+				}
+				windows = a.completedOutcome(now)
+				a.ring.record(now, n, false)
+			}
 		}
-		return true, a.matchedOutcome(c.initialState)
+		return true, a.matchedOutcome(c.initialState), windows
 	}
 	if err != nil {
-		return errors.Is(err, os.ErrDeadlineExceeded) || !c.beginRetryLocked(a, false), nil
+		return errors.Is(err, os.ErrDeadlineExceeded) || !c.beginRetryLocked(a, false), nil, nil
 	}
 	// A wrong-peer packet must not reach the client while a socket swap is
 	// still possible. After pinning, preserve ordinary UDP forwarding.
-	return c.pinned || a.ordinal == c.attemptLimit, nil
+	return c.pinned || a.ordinal == c.attemptLimit, nil, nil
 }
 
-func (c *routeScopedUDPPacketConn) readPacket(read func(C.PacketConn) (int, func(), net.Addr, error)) (int, func(), net.Addr, error) {
+func (c *routeScopedUDPPacketConn) readPacket(limit int, read func(C.PacketConn) (int, func(), net.Addr, error)) (int, func(), net.Addr, error) {
 	for {
 		a, err := c.waitActive()
 		if err != nil {
 			return 0, nil, nil, err
 		}
 		n, put, peer, err := read(a.io)
-		deliver, outcome := c.readResult(a, n, peer, err)
+		complete := limit < 0 || n <= limit
+		if !complete {
+			n = limit
+		}
+		deliver, outcome, windows := c.readResult(a, n, peer, err, complete)
 		a.publish(outcome)
+		a.publish(windows)
 		if deliver {
 			return n, put, peer, err
 		}
@@ -395,16 +512,26 @@ func (c *routeScopedUDPPacketConn) readPacket(read func(C.PacketConn) (int, func
 }
 
 func (c *routeScopedUDPPacketConn) ReadFrom(data []byte) (int, net.Addr, error) {
-	n, _, addr, err := c.readPacket(func(pc C.PacketConn) (int, func(), net.Addr, error) {
-		n, addr, err := pc.ReadFrom(data)
+	// PacketConn does not report MSG_TRUNC. Probe one extra byte so a
+	// successful truncated read cannot masquerade as a complete datagram.
+	scratch := data
+	if len(data) < 65535 {
+		scratch = pool.Get(len(data) + 1)
+		defer pool.Put(scratch)
+	}
+	n, _, addr, err := c.readPacket(len(data), func(pc C.PacketConn) (int, func(), net.Addr, error) {
+		n, addr, err := pc.ReadFrom(scratch)
 		return n, nil, addr, err
 	})
+	if len(scratch) != len(data) && n > 0 {
+		copy(data, scratch[:n])
+	}
 	return n, addr, err
 }
 
 func (c *routeScopedUDPPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, error) {
 	var data []byte
-	_, put, addr, err := c.readPacket(func(pc C.PacketConn) (int, func(), net.Addr, error) {
+	_, put, addr, err := c.readPacket(-1, func(pc C.PacketConn) (int, func(), net.Addr, error) {
 		var put func()
 		var addr net.Addr
 		var err error
@@ -430,12 +557,14 @@ func (c *routeScopedUDPPacketConn) Close() (err error) {
 		}
 		c.disarmLocked()
 		a := c.active
+		windows := a.completedOutcome(time.Now())
 		outcome := a.outcome("association_closed", c.initialState, 0, 0)
 		c.mu.Unlock()
 		err = a.closeSocket()
 		if c.mappingPin != nil {
 			c.mappingPin.Release()
 		}
+		a.publish(windows)
 		a.publish(outcome)
 	})
 	return err

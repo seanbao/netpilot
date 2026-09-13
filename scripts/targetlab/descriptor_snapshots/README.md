@@ -28,8 +28,10 @@ current source. Each is accepted only by its explicitly named reader:
   with SHA-256 `25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa`. It is
   accepted by `HistoricalPreLiveSelectorsProtocol`.
 
+- `pre-tls-race-a7de.schema.pb` preserves the descriptor from commit `25561acc` for `HistoricalPreTLSRaceProtocol`. Removing the optional cache field 14 and its six-field message recovers these bytes exactly.
+
 The default `Protocol` accepts current schema SHA-256
-`a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951`.
+`367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08`.
 Removing OP167 and the additive QUIC fields recovers the pinned pre-Wave V3-1 descriptor.
 From that V2 descriptor, removing OP166, the selector group projections, and the additive UDP
 diagnostic fields reproduces the exact pre-Wave V2-1 descriptor. All 225 pinned

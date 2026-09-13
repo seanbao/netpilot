@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidUpgradeRetentionInstrumentedTest {
     private companion object {
-        const val EXPECTED_CORE_STORAGE_SCHEMA = 31
+        const val EXPECTED_CORE_STORAGE_SCHEMA = 32
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
         const val MAX_HISTORY_BYTES = 32L * 1024 * 1024
@@ -84,6 +84,8 @@ class AndroidUpgradeRetentionInstrumentedTest {
         val args = InstrumentationRegistry.getArguments()
         val phase = args.getString("netpilotSpeedPriorUpgradePhase")
         assumeTrue("paired schema 30 retention journey", phase == "before" || phase == "after")
+        val sourceSchema = args.getString("netpilotSourceCoreSchema", "30").toInt()
+        check(sourceSchema == 30 || sourceSchema == 31)
         val run = args.getString("netpilotSpeedPriorUpgradeRun").orEmpty()
         check(Regex("[0-9a-f]{16}").matches(run))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -92,15 +94,15 @@ class AndroidUpgradeRetentionInstrumentedTest {
         val before = phase == "before"
         if (!before) AndroidNetpilotCoreRuntime.ensureInitialized(context)
         val fingerprint = openRetainedDatabase(File(root, "netpilot-runtime-history.sqlite3")).use { db ->
-            assertEquals(if (before) 6 else 7, db.version)
+            assertEquals(if (before && sourceSchema == 30) 6 else 7, db.version)
             db.rawQuery("SELECT state_schema,storage_schema FROM core_state_meta", null).use { row ->
                 check(row.moveToFirst())
-                assertEquals(if (before) 30 else EXPECTED_CORE_STORAGE_SCHEMA, row.getInt(0))
+                assertEquals(if (before) sourceSchema else EXPECTED_CORE_STORAGE_SCHEMA, row.getInt(0))
                 assertEquals(1, row.getInt(1))
             }
             db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_speed_prior'", null).use { row ->
                 check(row.moveToFirst())
-                assertEquals(if (before) 0 else 1, row.getInt(0))
+                assertEquals(if (before && sourceSchema == 30) 0 else 1, row.getInt(0))
             }
             populatedUpgradeFingerprint(root, db)
         }

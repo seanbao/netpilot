@@ -11,6 +11,8 @@ from scripts.check_bridge_contract import (
     _validate_scoped_cache_request,
     _validate_scoped_cache_pair,
     _validate_scoped_f8_source,
+    _validate_scoped_packet_evidence,
+    validate_scoped_udp_evidence_schema,
     _validate_scoped_f8_transfer,
     _validate_live_selector_response,
     _validate_target_verification_request,
@@ -47,6 +49,47 @@ class WaveV3ContractTest(unittest.TestCase):
                 BridgeContractVerificationError, "stopped response exposes runtime state"
             ):
                 _validate_live_selector_response({**snapshot, field: value}, path)
+
+    def test_scoped_tls_wire_tags_and_presence_are_pinned(self):
+        source = self.ROOT.parent
+        validate_scoped_udp_evidence_schema(source)
+        for owner, old, new in (
+            ("control.proto", "last_tls_hello_race = 14", "last_tls_hello_race = 15"),
+            ("control.proto", "RuntimeEnhancementTLSHelloRace last_tls", "bytes last_tls"),
+            ("read_models.proto", "string primary_candidate_identity = 1", "string primary_candidate_identity = 7"),
+            ("read_models.proto", "uint64 client_hello_to_server_hello_us", "int64 client_hello_to_server_hello_us"),
+        ):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in ("control.proto", "read_models.proto"):
+                    text = (source / name).read_text()
+                    (root / name).write_text(text.replace(old, new) if name == owner else text)
+                with self.assertRaises(BridgeContractVerificationError):
+                    validate_scoped_udp_evidence_schema(root)
+
+    def test_udp_transfer_and_tls_race_are_strictly_protocol_bound(self):
+        import copy
+        path = self.ROOT / "read_runtime_enhancement_target_cache/protocol-evidence.response.json"
+        page = json.loads(path.read_text())["execute"]["readRuntimeEnhancementTargetCache"]
+        now = int(page["snapshotUnixMs"])
+        tcp, udp = page["entries"]
+        for row in (tcp, udp):
+            _validate_scoped_packet_evidence(row, now, path)
+        for label, base, mutate in (
+            ("udp race", udp, lambda r: r.update(lastTlsHelloRace=tcp["lastTlsHelloRace"])),
+            ("foreign winner", tcp, lambda r: r["lastTlsHelloRace"].update(winnerCandidateIdentity="foreign")),
+            ("one actor", tcp, lambda r: r["lastTlsHelloRace"].update(secondaryCandidateIdentity=r["lastTlsHelloRace"]["primaryCandidateIdentity"])),
+            ("future race", tcp, lambda r: r["lastTlsHelloRace"].update(observedAtUnixMs=str(now+1))),
+            ("udp trial", udp, lambda r: r["transfer"].update(trial={})),
+            ("short window", udp, lambda r: r["transfer"]["paths"][0].update(minSampleDurationMs="2000")),
+            ("TCP datagrams", udp, lambda r: r["target"].update(protocol="tcp")),
+            ("one cohort", udp, lambda r: r["transfer"].update(state="comparison_ready")),
+        ):
+            with self.subTest(label=label):
+                bad = copy.deepcopy(base)
+                mutate(bad)
+                with self.assertRaises(BridgeContractVerificationError):
+                    _validate_scoped_packet_evidence(bad, now, path)
 
     def test_quic_verification_modes_require_udp_and_layer_specific_evidence(self):
         path = self.ROOT / "verify_runtime_target/begin.request.json"

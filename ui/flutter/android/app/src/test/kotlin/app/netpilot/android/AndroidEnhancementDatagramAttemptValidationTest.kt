@@ -231,9 +231,29 @@ class AndroidEnhancementDatagramAttemptValidationTest {
         return value
     }
 
+    @Test fun `UDP collecting and retirement coexist with a matched peer without a TCP trial`() {
+        val summary = RuntimeEnhancementTargetTransferPathSummary.newBuilder().setIdentityKind("scoped_branch")
+            .setCandidateIdentity(branch).setDirection("proxy").setSampleCount(1).setLowerBytesPerSecond(32000)
+            .setUpperBytesPerSecond(32000).setFirstObservedUnixMs(now-100).setLastObservedUnixMs(now-100)
+            .setMinSampleDurationMs(3000).setMaxSampleDurationMs(3000).setConsistentIdentity(true).addAdapterChain("proxy")
+        val transfer = RuntimeEnhancementTargetTransferEvidence.newBuilder().setState("collecting").setHistoricalOnly(true)
+            .setCreatedAtUnixMs(now-4000).setValidUntilUnixMs(now+1000).addPaths(summary)
+        valid(entry().setTransfer(transfer))
+        reject(entry().setTransfer(transfer.clone().setPaths(0,summary.clone().setTrialSampleCount(1))))
+        val retired = transfer.clone().setState("preference_retired").clearPaths().setWithdrawal(
+            RuntimeEnhancementTargetTransferWithdrawal.newBuilder().setReasonCode("udp_upload_dominant")
+                .setAttemptId("retired-association").setObservedAtUnixMs(now-20))
+        valid(entry().setTransfer(retired))
+        val race = RuntimeEnhancementTLSHelloRace.newBuilder().setPrimaryCandidateIdentity("a").setSecondaryCandidateIdentity("b")
+            .setWinnerCandidateIdentity("b").setWinnerAttemptId("real-attempt").setClientHelloToServerHelloUs(1560).setObservedAtUnixMs(now-5)
+        reject(entry().setLastTlsHelloRace(race))
+        val tcp=entry().clearDatagramAttempts().setDatagramAttemptLimit(0).setTarget(target.toBuilder().setProtocol("tcp"))
+        valid(tcp.setLastTlsHelloRace(race))
+        reject(tcp.setLastTlsHelloRace(race.setWinnerCandidateIdentity("foreign")))
+    }
     @Test fun `UDP attempts cannot mix even structurally valid inert TCP transfer or trial`() {
         for (trial in listOf(false, true)) {
-            valid(entry().clearDatagramAttempts().setTransfer(transfer(trial)))
+            reject(entry().clearDatagramAttempts().setTransfer(transfer(trial)))
             reject(entry().setTransfer(transfer(trial)))
         }
         reject(entry().addSetupPriors(RuntimeEnhancementProxySetupPrior.newBuilder()))

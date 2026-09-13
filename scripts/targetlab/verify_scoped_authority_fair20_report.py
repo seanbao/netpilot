@@ -27,7 +27,8 @@ V2_SHA = "b72eb174da6c57d54e03931fdddcbbd9289cc230038b854a6c1899d6d351aa30"
 # Each reader binds one exact descriptor AND envelope fingerprint. Selecting a
 # historical reader is explicit; the current reader never auto-detects an old
 # schema or upgrades old reports. Original report/verifier identities stay intact.
-SCHEMA_SHA = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
+SCHEMA_SHA = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+HISTORICAL_PRE_TLS_RACE_SCHEMA_SHA = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
 HISTORICAL_PRE_LIVE_SELECTORS_SCHEMA_SHA = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
 HISTORICAL_PRE_SELECTOR_OVERRIDES_SCHEMA_SHA = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
 HISTORICAL_PRE_ROUTE_SOURCE_SCHEMA_SHA = "574df6b9d6d3521db0ef9270567c3b8bb17ce296e8d84d9078f025d1fbe0b1f0"
@@ -324,6 +325,13 @@ class Protocol:
                 item = base64.b64encode(item).decode()
             result[key] = item
         return result
+
+
+class HistoricalPreTLSRaceProtocol(Protocol):
+    """Exact descriptor preceding the optional scoped TLS race observation."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_TLS_RACE_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_tls_race_schema_descriptor_hash"
 
 
 class HistoricalPreLiveSelectorsProtocol(Protocol):

@@ -805,6 +805,19 @@ func TestNativeCompositionScopedTLSHelloColdGrantAndWarmComparison(t *testing.T)
 			if err := f.controller.flushLocked(t.Context(), f.service); err != nil {
 				t.Fatal("production ingestion of the committed flow", err)
 			}
+			page, err := f.service.ReadRuntimeEnhancementTargetCache(t.Context(), appservice.RuntimeEnhancementTargetCacheRequest{
+				ProfileID: f.profile, Target: &f.target, NowUnixMS: time.Now().UnixMilli(),
+			})
+			if err != nil || len(page.Entries) != 1 {
+				t.Fatal("exact TLS cache read", len(page.Entries), err)
+			}
+			if !warm {
+				race := page.Entries[0].LastTLSHelloRace
+				if race == nil || race.PrimaryCandidateIdentity == race.SecondaryCandidateIdentity || race.WinnerCandidateIdentity != race.SecondaryCandidateIdentity ||
+					race.ClientHelloToServerHelloUS == 0 || race.WinnerAttemptID == "" || race.ObservedAtUnixMS <= 0 {
+					t.Fatal("real two-attempt ServerHello did not reach its cache page", race)
+				}
+			}
 		})
 	}
 }

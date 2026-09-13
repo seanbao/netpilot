@@ -454,3 +454,25 @@ func TestDefaultTransferSQLiteCommitFailureDoesNotIssueOrLoseRetry(t *testing.T)
 		t.Fatal("independent literal DIRECT sample or original decision lost")
 	}
 }
+
+func TestDatagramSegmentRejectsEarlierCollapseAndPreservesSequenceGap(t *testing.T) {
+	const at int64 = 12000
+	windows := udpTestWindows(at, 32000)
+	for i := int64(4); i <= 6; i++ {
+		w := windows[0]
+		w.Sequence = i
+		w.StartedUnixNS += (i - 1) * w.ElapsedNS
+		windows = append(windows, w)
+	}
+	windows[0].UploadBytes = 40000
+	if run, collapse := qualifyDatagramWindows(windows, at, at, at+6000); run != nil || collapse != at+1000 {
+		t.Fatal("later good run hid opening collapse", run, collapse)
+	}
+	if run, collapse := qualifyDatagramWindows(windows, at, at+1000, at+6000); len(run) != 5 || collapse != 0 {
+		t.Fatal("pre-establishment traffic entered segment", run, collapse)
+	}
+	gap := append(windows[1:2:2], windows[3:]...)
+	if run, _ := qualifyDatagramWindows(gap, at, at+1000, at+6000); len(run) != 3 || run[0].Sequence != 4 {
+		t.Fatal("gap joined independent segments", run)
+	}
+}

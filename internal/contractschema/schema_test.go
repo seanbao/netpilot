@@ -29,7 +29,7 @@ const (
 	schemaRoot            = contractRoot + "/netpilot/v1"
 	contractPackage       = "netpilot.v1."
 	protocolVersion       = 1
-	canonicalFixtureCount = 217
+	canonicalFixtureCount = 223
 )
 
 var fixtureMutationOperations = map[protoreflect.Name]protoreflect.EnumNumber{

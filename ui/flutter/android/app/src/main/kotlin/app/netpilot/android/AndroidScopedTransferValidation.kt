@@ -121,7 +121,20 @@ internal object AndroidScopedTransferValidation {
                 c.lastWithdrawalAtUnixMs < c.validUntilUnixMs, "review.withdrawal")
     }
 
-    fun transfer(v: RuntimeEnhancementTargetTransferEvidence, capturedAt: Long? = null) {
+    fun transfer(v: RuntimeEnhancementTargetTransferEvidence, capturedAt: Long? = null, protocol: String = "tcp") {
+        check(protocol in setOf("tcp", "udp"), "protocol")
+        val udpReasons = setOf("udp_upload_dominant", "quic_initial_timeout")
+        if (protocol == "udp") {
+            check(v.state in setOf("collecting", "comparison_ready", "preference_retired") &&
+                !v.hasTrial() && !v.hasReviewContinuation() && v.reviewPathsCount == 0 && v.adoptionsCount == 0 &&
+                !v.current.hasTrial() && v.pathsList.all { it.sampleCount in 1..3 && it.trialSampleCount == 0 &&
+                    it.minSampleDurationMs % 1000 == 0L && it.maxSampleDurationMs % 1000 == 0L && it.maxSampleDurationMs <= 8000 } &&
+                (v.state == "preference_retired") == v.hasWithdrawal() &&
+                (v.state == "comparison_ready") == v.comparisonIdentitySha256.isNotEmpty() &&
+                (v.state != "collecting" || v.pathsCount > 0) &&
+                (!v.hasWithdrawal() || v.withdrawal.reasonCode in udpReasons && text(v.withdrawal.attemptId) &&
+                    v.withdrawal.observedAtUnixMs in v.createdAtUnixMs until v.validUntilUnixMs), "udp")
+        } else check(v.withdrawal.reasonCode !in udpReasons, "tcp.withdrawal")
         check(capturedAt == null || time(capturedAt) && capturedAt > 0, "captured_time")
         check(v.historicalOnly && v.state in states && v.createdAtUnixMs > 0 &&
             time(v.createdAtUnixMs) && (capturedAt == null || v.createdAtUnixMs <= capturedAt) &&
@@ -173,7 +186,7 @@ internal object AndroidScopedTransferValidation {
             }
             c.pendingList.forEach { path(it, capturedAt) }
         }
-        reviews(v)
+        if (protocol == "tcp") reviews(v)
         check(v.adoptionsList.map { it.attemptId }.distinct().size == v.adoptionsCount, "adoption.unique")
         v.adoptionsList.forEach { a ->
             check(text(a.attemptId) && text(a.candidateIdentity) && time(a.observedAtUnixMs) && a.observedAtUnixMs > 0 &&

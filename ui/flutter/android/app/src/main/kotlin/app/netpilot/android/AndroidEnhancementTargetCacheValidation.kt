@@ -133,7 +133,7 @@ internal object AndroidEnhancementTargetCacheValidation {
             (!entry.datagramAttemptsTruncated || entry.datagramAttemptLimit == 16 && entry.target.protocol == "udp"),
             "datagram_attempts.bound")
         if (entry.datagramAttemptsCount == 0) return
-        check(entry.target.protocol == "udp" && !entry.hasTransfer() &&
+        check(entry.target.protocol == "udp" &&
             entry.setupPriorsCount == 0 && entry.responseStartPriorsCount == 0 &&
             entry.datagramAttemptsList.map { it.attemptId }.distinct().size == entry.datagramAttemptsCount,
             "datagram_attempts.protocol")
@@ -373,8 +373,16 @@ internal object AndroidEnhancementTargetCacheValidation {
                         (!page.hasSelectedTarget() || entry.target == page.selectedTarget) &&
                         (!page.hasSelectedAddress() || page.selectedAddress.matches(entry.target)), "read.entry")
                     target(entry.target)
+                    if (entry.hasLastTlsHelloRace()) {
+                        val race = entry.lastTlsHelloRace
+                        check(entry.target.protocol == "tcp" && text(race.primaryCandidateIdentity) && text(race.secondaryCandidateIdentity) &&
+                            race.primaryCandidateIdentity != race.secondaryCandidateIdentity &&
+                            race.winnerCandidateIdentity in setOf(race.primaryCandidateIdentity, race.secondaryCandidateIdentity) &&
+                            text(race.winnerAttemptId) && race.clientHelloToServerHelloUs in 1..6_000_000L &&
+                            race.observedAtUnixMs in 1..page.snapshotUnixMs, "tls_hello_race")
+                    }
                     AndroidScopedTransferValidation.source(entry.source)
-                    if (entry.hasTransfer()) AndroidScopedTransferValidation.transfer(entry.transfer, page.snapshotUnixMs)
+                    if (entry.hasTransfer()) AndroidScopedTransferValidation.transfer(entry.transfer, page.snapshotUnixMs, entry.target.protocol)
                     check(entry.pathsList.map { it.candidateIdentity }.distinct().size <= 8 &&
                         entry.pathsList.map { it.candidateIdentity to it.level }.distinct().size == entry.pathsCount, "read.path_identity")
                     entry.pathsList.forEach { path ->

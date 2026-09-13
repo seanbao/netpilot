@@ -406,7 +406,10 @@ func selectionComparisonCurrentWithContext(ctx context.Context, p *runtimeScoped
 		return false
 	}
 	e := view.entries[p.key]
-	_, comparison := scopedTransferSelectedComparison(e.transfer, now)
+	comparison := scopedEntryComparison(e, p.key, now)
+	if p.key.Target.Protocol == routing.TargetUDP {
+		return e.nativeAuthenticated && scopedComparisonWriteCurrent(e) && scopedTransferNativeChainCustodyCurrentWithContext(ctx, e) && reflect.DeepEqual(comparison, p.health.TransferComparison)
+	}
 	return e.transfer != nil && e.nativeAuthenticated && e.transferAuthenticated && e.transfer.IdentityChangedBy == nil &&
 		!scopedTransferChainWithdrawn(e) && scopedTransferNativeChainCustodyCurrentWithContext(ctx, e) && scopedComparisonWriteCurrent(e) &&
 		reflect.DeepEqual(comparison, p.health.TransferComparison)
@@ -548,7 +551,7 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		entry := view.entries[key]
 		// Join the exact read comparison to the same immutable authenticated
 		// entry; a newer/failed write cannot lend its epoch to an older result.
-		if entry.transfer == nil {
+		if entry.transfer == nil && entry.udpTransfer == nil {
 			setReason("comparison_transfer_missing")
 			return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 		}
@@ -560,7 +563,7 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 			setReason("comparison_write_current")
 			return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 		}
-		_, comparison := scopedTransferSelectedComparison(entry.transfer, now)
+		comparison := scopedEntryComparison(entry, key, now)
 		if !reflect.DeepEqual(comparison, health.TransferComparison) {
 			setReason("comparison_changed")
 			return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning

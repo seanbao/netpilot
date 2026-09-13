@@ -190,7 +190,9 @@ class ScopedTargetTransferRecordView {
   ScopedTargetTransferRecordView(pb.RuntimeEnhancementTargetCacheEntry entry)
       : facts = entry.deepCopy()..freeze() {
     validateScopedCacheSource(facts.source);
-    if (facts.hasTransfer()) validateScopedTransfer(facts.transfer);
+    if (facts.hasTransfer()) {
+      validateScopedTransfer(facts.transfer, protocol: facts.target.protocol);
+    }
   }
   final pb.RuntimeEnhancementTargetCacheEntry facts;
   pb.RuntimeEnhancementTargetCacheSource get source => facts.source;
@@ -219,7 +221,37 @@ class ScopedTargetTransferRecordView {
       budget?.hasRetired() == true ? budget!.retired : null;
 }
 
-void validateScopedTransfer(pb.RuntimeEnhancementTargetTransferEvidence value) {
+void validateScopedTransfer(pb.RuntimeEnhancementTargetTransferEvidence value,
+    {String protocol = 'tcp'}) {
+  _require({'tcp', 'udp'}.contains(protocol));
+  const udpReasons = {'udp_upload_dominant', 'quic_initial_timeout'};
+  if (protocol == 'udp') {
+    _require({'collecting', 'comparison_ready', 'preference_retired'}
+            .contains(value.state) &&
+        !value.hasTrial() &&
+        !value.hasReviewContinuation() &&
+        value.reviewPaths.isEmpty &&
+        value.adoptions.isEmpty &&
+        !value.current.hasTrial() &&
+        value.paths.every((p) =>
+            p.sampleCount >= 1 &&
+            p.sampleCount <= 3 &&
+            p.trialSampleCount == 0 &&
+            p.minSampleDurationMs.toInt() % 1000 == 0 &&
+            p.maxSampleDurationMs.toInt() % 1000 == 0 &&
+            p.maxSampleDurationMs <= Int64(8000)) &&
+        (value.state == 'preference_retired') == value.hasWithdrawal() &&
+        (value.state == 'comparison_ready') ==
+            value.comparisonIdentitySha256.isNotEmpty &&
+        (value.state != 'collecting' || value.paths.isNotEmpty) &&
+        (!value.hasWithdrawal() ||
+            udpReasons.contains(value.withdrawal.reasonCode) &&
+                _text(value.withdrawal.attemptId) &&
+                value.withdrawal.observedAtUnixMs >= value.createdAtUnixMs &&
+                value.withdrawal.observedAtUnixMs < value.validUntilUnixMs));
+  } else {
+    _require(!udpReasons.contains(value.withdrawal.reasonCode));
+  }
   _require({
         'no_qualified_samples',
         'collecting',
@@ -323,7 +355,7 @@ void validateScopedTransfer(pb.RuntimeEnhancementTargetTransferEvidence value) {
       _path(cohort.path);
     }
   }
-  _validateTransferReviews(value);
+  if (protocol == 'tcp') _validateTransferReviews(value);
   _require(value.adoptions.map((a) => a.attemptId).toSet().length ==
       value.adoptions.length);
   for (final a in value.adoptions) {

@@ -2398,3 +2398,14 @@ message PickProfileFileResponse {
     ActivityRequestExpired expired = 4;
   }
 }
+
+// Passive observation of a normal ServerHello after both authorized attempts
+// started and the losing socket acknowledged cleanup.
+message RuntimeEnhancementTLSHelloRace {
+  string primary_candidate_identity = 1;
+  string secondary_candidate_identity = 2;
+  string winner_candidate_identity = 3;
+  string winner_attempt_id = 4;
+  uint64 client_hello_to_server_hello_us = 5;
+  int64 observed_at_unix_ms = 6;
+}

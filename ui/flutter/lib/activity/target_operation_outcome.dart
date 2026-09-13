@@ -30,6 +30,8 @@ enum TargetOperationOutcome {
   enhancementGrantRejected,
   transferPaused,
   transferResumed,
+  udpTransferPaused,
+  udpTransferResumed,
   transferRejected,
   verificationEnded,
   verificationCancelled,
@@ -46,6 +48,11 @@ enum TargetOperationOutcome {
       if (owner.transferControlCommit != null ||
           owner.transferControlStatus?.receipt.state ==
               common.MutationState.MUTATION_STATE_COMMITTED) {
+        if (intent.transferControlCommand.target.protocol == 'udp') {
+          return intent.transferControlCommand.paused
+              ? udpTransferPaused
+              : udpTransferResumed;
+        }
         return intent.transferControlCommand.paused
             ? transferPaused
             : transferResumed;
@@ -137,6 +144,16 @@ enum TargetOperationOutcome {
   ({String title, String detail}) copy(BuildContext context) {
     String text(String zh, String en) => targetText(context, zh, en);
     return switch (this) {
+      udpTransferPaused => (
+          title: text('UDP 评估暂停设置已保存', 'UDP assessment pause saved'),
+          detail: text('已为此目标保存暂停 UDP 速率采样及速率选路的设置。',
+              'The saved setting pauses UDP sampling and rate-based routing for this target.')
+        ),
+      udpTransferResumed => (
+          title: text('UDP 评估恢复设置已保存', 'UDP assessment resume saved'),
+          detail: text('新 UDP 关联可在当前授权范围内重新进行下载评估。',
+              'New UDP associations can resume download assessment within the current permission.')
+        ),
       transferPaused => (
           title: text('停止试用设置已保存', 'Stop-trial setting saved'),
           detail: text(

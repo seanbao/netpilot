@@ -45,7 +45,7 @@ String targetTransferControlFingerprint(pb.ExecuteRequest command) {
       c.hasPaused() &&
       c.hasTarget());
   final target = enhancementCacheTargetView(c.target);
-  _require(target.protocol == 'tcp');
+  _require({'tcp', 'udp'}.contains(target.protocol));
   const q = goControlV1JsonString;
   final t = c.target;
   final canonical =

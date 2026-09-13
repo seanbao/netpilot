@@ -173,7 +173,7 @@ public interface ReadRuntimeTargetEvidenceResponseOrBuilder extends
 
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
@@ -183,7 +183,7 @@ public interface ReadRuntimeTargetEvidenceResponseOrBuilder extends
   boolean hasTransferControl();
   /**
    * <pre>
-   * Present for an exact TCP target even when no learning history exists.
+   * Present for an exact TCP or UDP target even when no learning history exists.
    * Missing is unknown/unavailable, not an implicit unpaused value.
    * </pre>
    *
