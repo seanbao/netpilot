@@ -35,14 +35,18 @@ import (
 // separate user/network namespace. No host route or public endpoint changes,
 // destination-guard bypass, custom fake dialer or manufactured authority.
 func TestScopedHTTP502DirectActualColdFailureACKAndWarmLearning(t *testing.T) {
-	const childKey = "NETPILOT_HTTP502_DIRECT_CHILD"
-	const parentKey = "NETPILOT_HTTP502_DIRECT_PARENT_NS"
-	if os.Getenv(childKey) == "1" {
+	inScopedDirectNamespace(t, runScopedHTTP502DirectActual)
+}
+
+func inScopedDirectNamespace(t *testing.T, run func(*testing.T)) {
+	t.Helper()
+	const parentKey = "NETPILOT_SCOPED_DIRECT_PARENT_NS"
+	if parent := os.Getenv(parentKey); parent != "" {
 		current, err := os.Readlink("/proc/self/ns/net")
-		if err != nil || os.Getenv(parentKey) == "" || current == os.Getenv(parentKey) {
+		if err != nil || current == parent {
 			t.Fatal("actual isolated child network namespace required", err)
 		}
-		runScopedHTTP502DirectActual(t)
+		run(t)
 		return
 	}
 	parent, err := os.Readlink("/proc/self/ns/net")
@@ -57,13 +61,13 @@ func TestScopedHTTP502DirectActualColdFailureACKAndWarmLearning(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "unshare", "-Urn", "sh", "-eu", "-c", `ip link set lo up
 ip addr add 8.8.8.8/32 dev lo
-exec "$@"`, "http502-direct-actual", executable, "-test.run=^TestScopedHTTP502DirectActualColdFailureACKAndWarmLearning$", "-test.v", "-test.timeout=60s")
-	cmd.Env = append(os.Environ(), childKey+"=1", parentKey+"="+parent)
+exec "$@"`, "scoped-direct", executable, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=60s")
+	cmd.Env = append(os.Environ(), parentKey+"="+parent)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("actual isolated HTTP502-to-DIRECT child: %v\n%s", err, output)
+		t.Fatalf("isolated DIRECT child: %v\n%s", err, output)
 	}
-	t.Log("actual isolated HTTP502-to-DIRECT child passed; no public network or host route changed")
+	t.Logf("%s", output)
 }
 
 func runScopedHTTP502DirectActual(t *testing.T) {

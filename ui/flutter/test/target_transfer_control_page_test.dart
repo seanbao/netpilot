@@ -223,4 +223,28 @@ void main() {
     expect(find.textContaining('UDP'), findsWidgets);
     expect(transfer.prepares, 0);
   });
+
+  testWidgets('one exact UDP record has a single pair of target actions',
+      (tester) async {
+    final evidence = ControlReadFixture()
+      ..page = controlPage(selected: cacheOtherTarget);
+    final owner =
+        coordinator(CacheIntentStore(), evidence, TransferFixtureClient());
+    await owner.refresh();
+    final entry = cacheEntry('b', cacheOtherTarget);
+    final cache = CacheFixtureClient()..response = cacheRead(entries: [entry]);
+    await showControl(tester, cache, owner, target: cacheOtherTarget);
+    expect(find.text('Manage UDP download assessment'), findsOneWidget);
+    expect(find.text('Clear enhancement learning for this target'),
+        findsOneWidget);
+    for (final action in ['transfer-control', 'clear']) {
+      expect(
+          find.descendant(
+              of: find.byKey(Key('cache-$action:${entry.id}')),
+              matching: find.byKey(Key('cache-$action-exact'))),
+          findsOneWidget);
+    }
+    await openControl(tester);
+    expect(evidence.targets, [cacheOtherTarget]);
+  });
 }

@@ -3,6 +3,7 @@ package app.netpilot.android
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.FlowAttemptSource
 import app.netpilot.contract.v1.ErrorCode
+import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
@@ -1723,8 +1724,25 @@ internal class RuntimeConnectionMonitor(
                         .onFailure { logWarning("ordinary observation refreshed capture unavailable") }
                 }
             }
-            val built = core.build(snapshot, requireNotNull(artifactOwner).artifact.routeAuthorityHash) {
-                isTelemetryClaimCurrent(claim) && isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)
+            val built = try {
+                core.build(snapshot, requireNotNull(artifactOwner).artifact.routeAuthorityHash) {
+                    isTelemetryClaimCurrent(claim) && isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)
+                }
+            } catch (error: AndroidDefinitiveHostInternalCoreException) {
+                // OP133 cannot replace the catalog while an original native receipt awaits ACK.
+                // The existing bounded install retry rereads the owner, state and network.
+                if (error.origin == ErrorOrigin.ERROR_ORIGIN_CORE) {
+                    val field = error.violations.singleOrNull()?.field
+                    if (error.code == ErrorCode.ERROR_CODE_UNAVAILABLE && error.retryable &&
+                        field == "build_route_plan_snapshot.scoped_observations") return false
+                    if (error.code == ErrorCode.ERROR_CODE_CONFLICT && field == "build_route_plan_snapshot.context.expected_state_version") {
+                        // Persisting the ACK can advance Core within this very build.
+                        val current = runtimeSnapshotProvider.read(profileID)
+                        if (current.profileID == snapshot.profileID && current.configurationRevision == snapshot.configurationRevision &&
+                            current.stateVersion != snapshot.stateVersion && current.stateVersion.covers(snapshot.stateVersion)) return false
+                    }
+                }
+                throw error
             }
             if (!built.sourceStateVersion.covers(snapshot.stateVersion) ||
                 built.configurationRevision != snapshot.configurationRevision ||

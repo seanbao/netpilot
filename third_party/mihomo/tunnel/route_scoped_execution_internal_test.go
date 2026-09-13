@@ -222,8 +222,13 @@ func TestScopedTLSHelloSecondaryCountsOnlyAnActualPendingDial(t *testing.T) {
 	if secondary.beginDial(context.Background()) || !secondary.dialStarted.IsZero() {
 		t.Fatal("secondary started after primary completed")
 	}
+	primary.transportFailed = true
+	fallback := &scopedTLSAttempt{primary: primary}
+	if !fallback.beginDial(context.Background()) || fallback.dialStarted.IsZero() || fallback.overlappedPrimary {
+		t.Fatal("scheduled dial after primary failure must be an ordered fallback")
+	}
 	primary.finished = false
-	if !secondary.beginDial(context.Background()) || secondary.dialStarted.IsZero() {
+	if !secondary.beginDial(context.Background()) || secondary.dialStarted.IsZero() || !secondary.overlappedPrimary {
 		t.Fatal("actual secondary dial while primary pending was lost")
 	}
 }

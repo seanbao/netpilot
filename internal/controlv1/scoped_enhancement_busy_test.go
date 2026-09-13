@@ -32,7 +32,7 @@ func TestScopedControlBusyClassificationRequiresTypedIdentity(t *testing.T) {
 // Real binary OP133 and Core/catalog validation surround the trusted hook seam.
 // This proves the control-plane contract, not which branch caused an older run.
 func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testing.T) {
-	for _, stage := range []string{"preflush", "refresh"} {
+	for _, stage := range []string{"preflush", "refresh", "pending_observation"} {
 		t.Run(stage, func(t *testing.T) {
 			f := newEnhancementControlFixture(t, false)
 			review := f.preview(t, f.previewRequest(false))
@@ -64,7 +64,10 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 			busy, preflushes, refreshes := true, 0, 0
 			f.e.BeforeScopedEnhancementCatalogAdmission = func(context.Context, *appservice.Service) error {
 				preflushes++
-				if busy && stage == "preflush" {
+				if busy && stage != "refresh" {
+					if stage == "pending_observation" {
+						return appservice.ErrRuntimeEnhancementObservationPending
+					}
 					return appservice.ErrRuntimeEnhancementControlBusy
 				}
 				return nil
@@ -84,7 +87,13 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 				response.GetExecute() != nil || preflushes != 1 || !proto.Equal(request, originalRequest) {
 				t.Fatal("busy hook published a payload, lost retryability or rewrote caller fences", response)
 			}
-			if stage == "preflush" && (f.reader.catalogReads != beforeReads || refreshes != 0) {
+			if stage == "pending_observation" {
+				violations := response.GetError().GetFieldViolations()
+				if len(violations) != 1 || violations[0].GetField() != "build_route_plan_snapshot.scoped_observations" {
+					t.Fatal("missing OP133 observation retry reason", response.GetError())
+				}
+			}
+			if stage != "refresh" && (f.reader.catalogReads != beforeReads || refreshes != 0) {
 				t.Fatal("busy preflush replaced catalog source or reached publication")
 			}
 			if stage == "refresh" && refreshes != 1 {
@@ -102,11 +111,11 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 			if retained.SourceStateVersion.Lineage != grants.SourceStateVersion.Lineage ||
 				retained.SourceStateVersion.Generation < grants.SourceStateVersion.Generation ||
 				retained.SourceStateVersion.Generation-grants.SourceStateVersion.Generation > 2 ||
-				(stage == "preflush" && retained.SourceStateVersion != grants.SourceStateVersion) {
+				(stage != "refresh" && retained.SourceStateVersion != grants.SourceStateVersion) {
 				t.Fatal("busy hook violated source version fences")
 			}
 			fresh, err := f.svc.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
-			if err != nil || fresh.StateVersion != retained.SourceStateVersion || fresh.ConfigurationRevision != config.ConfigurationRevision || (stage == "preflush" && fresh.StateVersion != config.StateVersion) {
+			if err != nil || fresh.StateVersion != retained.SourceStateVersion || fresh.ConfigurationRevision != config.ConfigurationRevision || (stage != "refresh" && fresh.StateVersion != config.StateVersion) {
 				t.Fatal("busy hook changed configuration or preflush state", err)
 			}
 			// The caller, not the hook, supplies a freshly read exact CAS.
@@ -117,7 +126,7 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 			busy = false
 			response = executeEnvelopeForTest(t, f.e, envelope)
 			if response.GetError() != nil || response.GetExecute().GetBuildRoutePlanSnapshot() == nil || preflushes != 2 ||
-				refreshes != map[string]int{"preflush": 1, "refresh": 2}[stage] {
+				refreshes != map[string]int{"preflush": 1, "refresh": 2, "pending_observation": 1}[stage] {
 				t.Fatal("fresh caller could not recover through the unchanged OP133 path", response)
 			}
 		})

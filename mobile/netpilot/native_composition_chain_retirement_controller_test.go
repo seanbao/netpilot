@@ -101,6 +101,106 @@ func newCompositionChainFixture(t *testing.T) *compositionChainFixture {
 	return newCompositionChainFixtureWithController(t, &productionScopedEnhancements)
 }
 
+func (f *compositionChainFixture) executeControl(t *testing.T, id string, request *contractv1.ExecuteRequest, mutation *contractv1.MutationRef) *contractv1.ResponseEnvelope {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second).UnixMilli()
+	envelope := &contractv1.RequestEnvelope{ProtocolVersion: proto.Uint32(contractv1.ProtocolVersion),
+		SchemaFingerprint: proto.String(contractv1.SchemaFingerprint), RequestId: &id, DeadlineUnixMs: &deadline,
+		MutationRef: mutation, Request: &contractv1.RequestEnvelope_Execute{Execute: request}}
+	input, err := proto.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Match the mobile composition root: each binary request receives a
+	// fresh real Native reader, including OP133 during observation settlement.
+	executor := controlv1.NewExecutor(f.service)
+	executor.RuntimeCatalogReader = newNativeRuntimeCatalogReader()
+	executor.BeforeScopedEnhancementCatalogAdmission = f.controller.flush
+	executor.RefreshScopedEnhancements = f.controller.refresh
+	response := &contractv1.ResponseEnvelope{}
+	if err := proto.Unmarshal(executor.Execute(t.Context(), input), response); err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func (f *compositionChainFixture) buildSnapshot(t *testing.T, id string, version model.StateVersion) *contractv1.ResponseEnvelope {
+	t.Helper()
+	return f.executeControl(t, id, &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_BuildRoutePlanSnapshot{
+		BuildRoutePlanSnapshot: &contractv1.BuildRoutePlanSnapshotRequest{ArtifactSha256: f.artifact,
+			Context: &contractv1.RuntimePathPlanningContext{ProfileId: f.profile,
+				ExpectedStateVersion: &contractv1.StateVersion{Lineage: version.Lineage, Generation: version.Generation},
+				NetworkContext: &contractv1.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: f.network.AndroidNetworkGeneration,
+					Revision: f.network.Revision, Transport: contractv1.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_WIFI,
+					Ipv4Available: f.network.IPv4Available, DnsEpoch: f.network.DNSEpoch, RouteEpoch: f.network.RouteEpoch}}}}}, nil)
+}
+
+func TestNativeCompositionSnapshotWaitsForOriginalHTTPSReceipt(t *testing.T) {
+	c := compositionScopedFailureController()
+	f := newCompositionChainGrantFixture(t, c, nil, true)
+	body, metadata, err := f.exchange(t)
+	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(body) != sha256.Sum256(f.body) {
+		t.Fatal("original HTTPS download", err)
+	}
+	readVersion := func() model.StateVersion {
+		t.Helper()
+		state, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.StateVersion
+	}
+	// Hold only the terminal acknowledgement. All earlier native witnesses
+	// go through the real learner. Each retry must retain the same Close.
+	ingest := c.ports.ingest
+	var terminal appservice.RuntimeEnhancementTargetOutcomeWitness
+	c.ports.ingest = func(ctx context.Context, learner *appservice.RuntimeEnhancementTargetLearner, rows []appservice.RuntimeEnhancementTargetOutcomeWitness) error {
+		var ready []appservice.RuntimeEnhancementTargetOutcomeWitness
+		for _, row := range rows {
+			if row.Facts().Kind == "transport_closed" {
+				if terminal != nil && row != terminal {
+					t.Fatal("replaced original Close receipt")
+				}
+				terminal = row
+			} else {
+				ready = append(ready, row)
+			}
+		}
+		if len(ready) == 0 {
+			return nil
+		}
+		return ingest(ctx, learner, ready)
+	}
+	owned := c.owned
+	for i := 0; i < 2; i++ {
+		if _, err := f.service.ReadRuntimeEnhancementTargetCache(t.Context(), appservice.RuntimeEnhancementTargetCacheRequest{
+			ProfileID: f.profile, Target: &f.target, NowUnixMS: time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reply := f.buildSnapshot(t, fmt.Sprintf("https-pending-%d", i), readVersion())
+		failure := reply.GetError()
+		if failure.GetCode() != contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || !failure.GetRetryable() ||
+			len(failure.GetFieldViolations()) != 1 || failure.FieldViolations[0].Field != "build_route_plan_snapshot.scoped_observations" ||
+			reply.GetExecute() != nil || c.owned != owned || !owned.Installed() ||
+			terminal == nil || len(c.pending) != 1 || c.pending[0] != terminal || terminal.Facts().Flow.TerminalSettled() {
+			t.Fatal("pending OP133 changed publication or receipt", failure)
+		}
+	}
+	c.ports.ingest = ingest
+	before := readVersion()
+	reply := f.buildSnapshot(t, "https-ack", before)
+	after := readVersion()
+	if !terminal.Facts().Flow.TerminalSettled() || len(c.pending) != 0 || after.Generation <= before.Generation ||
+		reply.GetExecute() != nil || reply.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_CONFLICT {
+		t.Fatal("accepted terminal did not fence the old snapshot", reply.GetError())
+	}
+	reply = f.buildSnapshot(t, "https-settled", after)
+	if reply.GetExecute().GetBuildRoutePlanSnapshot() == nil || reply.GetError() != nil || f.applicationRequests.Load() != 1 {
+		t.Fatal("fresh OP133 failed or replayed HTTPS", reply.GetError())
+	}
+}
+
 func TestNativeCompositionPendingGrantReviewSurvivesFreshReaderOP133UnchangedSource(t *testing.T) {
 	f := newCompositionChainFixture(t)
 	config, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
@@ -117,29 +217,7 @@ func TestNativeCompositionPendingGrantReviewSurvivesFreshReaderOP133UnchangedSou
 		t.Fatal("actual current reviewed Native source", err)
 	}
 	catalogIdentity := f.lastRefreshResult.Snapshot.CatalogExecution.CatalogIdentitySHA256
-	execute := func(id string, request *contractv1.ExecuteRequest, mutation *contractv1.MutationRef) *contractv1.ResponseEnvelope {
-		t.Helper()
-		deadline := time.Now().Add(30 * time.Second).UnixMilli()
-		envelope := &contractv1.RequestEnvelope{ProtocolVersion: proto.Uint32(contractv1.ProtocolVersion),
-			SchemaFingerprint: proto.String(contractv1.SchemaFingerprint), RequestId: &id, DeadlineUnixMs: &deadline,
-			MutationRef: mutation, Request: &contractv1.RequestEnvelope_Execute{Execute: request}}
-		input, err := proto.Marshal(envelope)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Match the mobile composition root: each binary request receives a
-		// fresh real Native reader, including OP133 while this review is pending.
-		executor := controlv1.NewExecutor(f.service)
-		executor.RuntimeCatalogReader = newNativeRuntimeCatalogReader()
-		executor.BeforeScopedEnhancementCatalogAdmission = f.controller.flush
-		executor.RefreshScopedEnhancements = f.controller.refresh
-		response := &contractv1.ResponseEnvelope{}
-		if err := proto.Unmarshal(executor.Execute(t.Context(), input), response); err != nil {
-			t.Fatal(err)
-		}
-		return response
-	}
-	preview := execute("pending-native-review", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_PreviewEnhancementGrant{
+	preview := f.executeControl(t, "pending-native-review", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_PreviewEnhancementGrant{
 		PreviewEnhancementGrant: &contractv1.PreviewEnhancementGrantRequest{ProfileId: f.profile,
 			ExpectedStateVersion:          &contractv1.StateVersion{Lineage: config.StateVersion.Lineage, Generation: config.StateVersion.Generation},
 			ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySha256: catalogIdentity,
@@ -164,13 +242,7 @@ func TestNativeCompositionPendingGrantReviewSurvivesFreshReaderOP133UnchangedSou
 	mutation := &contractv1.MutationRef{LogicalId: fmt.Sprintf("m1:%d:%d:%032x", created, expires, 959001),
 		Operation: contractv1.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT, PayloadFingerprint: fmt.Sprintf("sha256:%x", digest),
 		CreatedUnixMs: created, ExpiresUnixMs: expires}
-	build := execute("pending-native-review-op133", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_BuildRoutePlanSnapshot{
-		BuildRoutePlanSnapshot: &contractv1.BuildRoutePlanSnapshotRequest{ArtifactSha256: f.artifact,
-			Context: &contractv1.RuntimePathPlanningContext{ProfileId: f.profile,
-				ExpectedStateVersion: &contractv1.StateVersion{Lineage: config.StateVersion.Lineage, Generation: config.StateVersion.Generation},
-				NetworkContext: &contractv1.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: f.network.AndroidNetworkGeneration,
-					Revision: f.network.Revision, Transport: contractv1.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_WIFI,
-					Ipv4Available: f.network.IPv4Available, DnsEpoch: f.network.DNSEpoch, RouteEpoch: f.network.RouteEpoch}}}}}, nil)
+	build := f.buildSnapshot(t, "pending-native-review-op133", config.StateVersion)
 	built := build.GetExecute().GetBuildRoutePlanSnapshot()
 	if build.GetError() != nil || built == nil {
 		t.Fatal("actual binary OP133 with fresh Native reader", build.GetError())
@@ -192,7 +264,7 @@ func TestNativeCompositionPendingGrantReviewSurvivesFreshReaderOP133UnchangedSou
 		!proto.Equal(review, originalReview) || originalReview.GetValidUntilUnixMs() <= time.Now().UnixMilli() {
 		t.Fatal("OP133 changed the real owner/artifact/structural source or original review lifetime", err)
 	}
-	confirmed := execute("pending-native-review-confirm", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ConfirmEnhancementGrant{
+	confirmed := f.executeControl(t, "pending-native-review-confirm", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ConfirmEnhancementGrant{
 		ConfirmEnhancementGrant: confirm}}, mutation)
 	result := confirmed.GetExecute().GetConfirmEnhancementGrant()
 	if confirmed.GetError() != nil || result == nil || result.GetMutation().GetState() != contractv1.MutationState_MUTATION_STATE_COMMITTED ||
@@ -701,7 +773,7 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	// generation. ClaimTerminalObservation retains raw Close facts only; it is
 	// not a persistence ACK. Keep this raw terminal's original Close deadline.
 	err = c.flushLocked(t.Context(), f.service)
-	if !errors.Is(err, native.ErrScopedEnhancementUnavailable) || len(c.pending) != 1 {
+	if !errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) || len(c.pending) != 1 {
 		c.mu.Unlock()
 		t.Fatal("obsolete chain terminal did not remain denied/pending", err, len(c.pending))
 	}
@@ -717,7 +789,7 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 		c.mu.Unlock()
 		t.Fatal("terminal lacks original native closed-observation expiry")
 	}
-	if err = c.flushLocked(t.Context(), f.service); !errors.Is(err, native.ErrScopedEnhancementUnavailable) || len(c.pending) != 1 || c.pending[0] != terminal || !reflect.DeepEqual(c.pending[0].Facts(), facts) || facts.Flow.TerminalSettled() {
+	if err = c.flushLocked(t.Context(), f.service); !errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) || len(c.pending) != 1 || c.pending[0] != terminal || !reflect.DeepEqual(c.pending[0].Facts(), facts) || facts.Flow.TerminalSettled() {
 		c.mu.Unlock()
 		t.Fatal("failed terminal report ACKed/rebased/replaced original raw facts", err)
 	}

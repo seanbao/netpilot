@@ -252,7 +252,7 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		}
 		if len(outcomes) == 0 {
 			if c.ports.observationPending != nil && c.ports.observationPending() {
-				return native.ErrScopedEnhancementUnavailable
+				return appservice.ErrRuntimeEnhancementObservationPending
 			}
 			return nil
 		}
@@ -315,7 +315,7 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 			if len(established) == 0 {
 				// Contention/expiry without flow custody retains the original
 				// short retry budget, never extends validity or creates failures.
-				return native.ErrScopedEnhancementUnavailable
+				return appservice.ErrRuntimeEnhancementObservationPending
 			}
 			outcomes = established
 		}
@@ -335,7 +335,7 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		}
 		if len(unsettled) != 0 {
 			c.pending = unsettled
-			return native.ErrScopedEnhancementUnavailable
+			return appservice.ErrRuntimeEnhancementObservationPending
 		}
 		c.clearPending()
 		if existingBatch || len(outcomes) < 64 {

@@ -561,6 +561,7 @@ class _EnhancementTargetCachePageState
   @override
   Widget build(BuildContext context) {
     final page = _page;
+    final singleExact = widget.target != null && _entries.length == 1;
     const mono = TextStyle(fontFamily: 'monospace');
     Widget body = ExperiencePageContent(
         child: ListView(padding: NetPilotLayout.pagePadding, children: [
@@ -663,12 +664,24 @@ class _EnhancementTargetCachePageState
                           capturedSnapshot: true,
                           readUnixMs: page!.readUnixMs,
                           nowUnixMs: _now),
-                      _transferAction(enhancementCacheTargetView(entry.target),
-                          ValueKey('cache-transfer-control:${entry.id}')),
-                      Align(
-                          alignment: AlignmentDirectional.centerStart,
+                      KeyedSubtree(
+                          key: singleExact
+                              ? ValueKey('cache-transfer-control:${entry.id}')
+                              : null,
+                          child: _transferAction(
+                              enhancementCacheTargetView(entry.target),
+                              singleExact
+                                  ? const Key('cache-transfer-control-exact')
+                                  : ValueKey(
+                                      'cache-transfer-control:${entry.id}'))),
+                      KeyedSubtree(
+                          key: singleExact
+                              ? ValueKey('cache-clear:${entry.id}')
+                              : null,
                           child: TextButton(
-                              key: ValueKey('cache-clear:${entry.id}'),
+                              key: singleExact
+                                  ? const Key('cache-clear-exact')
+                                  : ValueKey('cache-clear:${entry.id}'),
                               onPressed: _canWrite
                                   ? () => _change(
                                       target: enhancementCacheTargetView(
@@ -684,15 +697,14 @@ class _EnhancementTargetCachePageState
                 ? null
                 : () => _read(more: true),
             child: Text(text('读取更多历史', 'Read more history'))),
-      if (widget.target != null)
-        _transferAction(
-            widget.target!, const Key('cache-transfer-control-exact')),
-      if (widget.target != null)
+      if (widget.target case final target? when !singleExact) ...[
+        _transferAction(target, const Key('cache-transfer-control-exact')),
         OutlinedButton(
             key: const Key('cache-clear-exact'),
-            onPressed: _canWrite ? () => _change(target: widget.target) : null,
+            onPressed: _canWrite ? () => _change(target: target) : null,
             child: Text(text(
                 '清除这个目标的增强学习', 'Clear enhancement learning for this target'))),
+      ],
       if (widget.target == null)
         TextButton(
             key: const Key('cache-clear-all'),

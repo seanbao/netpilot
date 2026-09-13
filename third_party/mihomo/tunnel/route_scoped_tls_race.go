@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -29,10 +30,12 @@ type scopedTLSAttempt struct {
 	// Cancellation may win before DialContext actually returns a socket.
 	mu                sync.Mutex
 	stopped, finished bool
+	transportFailed   bool
 	conn              C.Conn
 	closeErr          error
 
 	dialStarted, dialFinished, helloWritten time.Time
+	overlappedPrimary                       bool
 	response                                scopedServerHello
 }
 
@@ -45,13 +48,13 @@ func (a *scopedTLSAttempt) authorized(ctx context.Context) bool {
 	return ctx.Err() == nil && a.current(ctx) && a.actor.allocationCurrent(ctx, a.metadata) && ctx.Err() == nil
 }
 
-// The timer only schedules a worker. Commit the actual secondary dial while
-// the primary is still pending; a cancelled or late worker earns no hedge flag.
+// A scheduled worker may reach the dial after the primary has finished.
+// Only a transport failure permits that fallback, and only overlap earns a hedge.
 func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
 	if a.primary != nil {
 		a.primary.mu.Lock()
 		defer a.primary.mu.Unlock()
-		if a.primary.finished {
+		if a.primary.finished && !a.primary.transportFailed {
 			return false
 		}
 	}
@@ -59,6 +62,7 @@ func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
 		return false
 	}
 	a.dialStarted = time.Now()
+	a.overlappedPrimary = a.primary != nil && !a.primary.finished
 	return true
 }
 
@@ -151,6 +155,8 @@ func (r *scopedTLSRace) start(ctx context.Context, actor *routeScopedProxy, prim
 			err = a.exchange(ctx, hello)
 		}
 		a.mu.Lock()
+		a.transportFailed = err != nil && !a.dialStarted.IsZero() && !errors.Is(err, C.ErrTransferPathChanged) &&
+			!errors.Is(err, errScopedTLSHello) && !errors.Is(err, context.Canceled)
 		a.finished = true
 		results <- scopedTLSResult{a, err}
 		a.mu.Unlock()
@@ -180,7 +186,7 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		case <-ctx.Done():
 		case <-timer.C:
 			primary.mu.Lock()
-			if !primary.finished && ctx.Err() == nil {
+			if secondary == nil && !primary.finished && ctx.Err() == nil {
 				secondary = r.start(ctx, r.actors[1], primary, m, hello, results)
 				pending++
 			}
@@ -188,6 +194,10 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		case result := <-results:
 			pending--
 			if result.err != nil {
+				if result.attempt == primary && primary.transportFailed && secondary == nil && ctx.Err() == nil {
+					secondary = r.start(ctx, r.actors[1], primary, m, hello, results)
+					pending++
+				}
 				continue
 			}
 			if result.attempt.response.retry {
@@ -221,7 +231,7 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		winner.stopAndJoin()
 		return nil
 	}
-	hedged := secondary != nil && !secondary.dialStarted.IsZero()
+	hedged := secondary != nil && secondary.overlappedPrimary
 	receipt := newScopedTLSHelloReceipt(r, winner, hedged, ack)
 	discarded, err := inbound.Discard(len(hello.wire))
 	if err != nil || discarded != len(hello.wire) {

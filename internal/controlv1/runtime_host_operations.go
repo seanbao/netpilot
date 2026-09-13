@@ -427,6 +427,9 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 }
 
 func routePlanSnapshotBuildError(err error) error {
+	if errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) {
+		return executionError{code: contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE, message: "Native observations are awaiting acknowledgement", retryable: true, field: "build_route_plan_snapshot.scoped_observations"}
+	}
 	if errors.Is(err, appservice.ErrRuntimeCatalogFence) {
 		return executionError{code: contractv1.ErrorCode_ERROR_CODE_CONFLICT, message: "Runtime catalog references changed; read current state before retrying", field: "build_route_plan_snapshot.context.expected_state_version"}
 	}

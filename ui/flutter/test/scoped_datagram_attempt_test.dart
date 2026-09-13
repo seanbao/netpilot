@@ -91,9 +91,46 @@ void main() {
                             readUnixMs: wavePage.snapshotUnixMs.toInt(),
                             nowUnixMs: wavePage.snapshotUnixMs.toInt()))))));
         if (row.target.protocol == 'tcp') {
+          final zh = language == AppLanguage.zh;
+          final race = row.lastTlsHelloRace;
           expect(find.byKey(ValueKey('scoped-tls-hello-race:${row.id}')),
               findsOneWidget);
-          expect(find.textContaining('µs'), findsOneWidget);
+          expect(
+              find.text(zh
+                  ? '最近一次 TLS 握手竞速 · ServerHello 耗时 1.6 ms'
+                  : 'Latest TLS handshake race · ServerHello 1.6 ms'),
+              findsOneWidget);
+          final observed =
+              DateTime.fromMillisecondsSinceEpoch(race.observedAtUnixMs.toInt())
+                  .toLocal()
+                  .toString()
+                  .split('.')
+                  .first;
+          expect(
+              find.text('${zh ? '握手观察时间' : 'Handshake observed'} · $observed'),
+              findsOneWidget);
+          final details =
+              find.byKey(ValueKey('scoped-technical-details:${row.id}'));
+          final identifiers = [
+            '${zh ? 'TLS 首选候选' : 'TLS primary candidate'} · ${race.primaryCandidateIdentity}',
+            '${zh ? 'TLS 备用候选' : 'TLS secondary candidate'} · ${race.secondaryCandidateIdentity}',
+            '${zh ? '先返回 ServerHello 的路径' : 'First ServerHello'} · ${race.winnerCandidateIdentity} · 1555 µs',
+            '${zh ? '胜出尝试标识' : 'Winning attempt ID'} · ${race.winnerAttemptId}',
+          ];
+          for (final id in [
+            race.primaryCandidateIdentity,
+            race.secondaryCandidateIdentity,
+            race.winnerAttemptId
+          ]) {
+            expect(find.textContaining(id), findsNothing);
+          }
+          await tester.ensureVisible(details);
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          for (final line in identifiers) {
+            expect(find.descendant(of: details, matching: find.text(line)),
+                findsOneWidget);
+          }
         } else {
           expect(
               find.textContaining(language == AppLanguage.en

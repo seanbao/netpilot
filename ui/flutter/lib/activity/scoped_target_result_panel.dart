@@ -272,14 +272,11 @@ class ScopedTargetResultPanel extends StatelessWidget {
             '${text('适用目标', 'Applies to')}: ${targetEndpoint(enhancementCacheTargetView(record.facts.target))} · ${record.facts.target.protocol.toUpperCase()}'),
       Text(title, key: ValueKey('scoped-transfer-state:${record.facts.id}')),
       if (race != null) ...[
-        Text(text('最近一次 TLS 握手竞速', 'Last TLS handshake race'),
+        Text(
+            '${text('最近一次 TLS 握手竞速 · ServerHello 耗时', 'Latest TLS handshake race · ServerHello')} ${(race.clientHelloToServerHelloUs.toInt() / 1000).toStringAsFixed(1)} ms',
             key: ValueKey('scoped-tls-hello-race:${record.facts.id}')),
         Text(
-            '${race.primaryCandidateIdentity} / ${race.secondaryCandidateIdentity}'),
-        Text(
-            '${text('先返回 ServerHello 的路径', 'First ServerHello')} · ${race.winnerCandidateIdentity} · ${race.clientHelloToServerHelloUs} µs'),
-        Text(
-            '${race.winnerAttemptId} · ${time(race.observedAtUnixMs.toInt())}'),
+            '${text('握手观察时间', 'Handshake observed')} · ${time(race.observedAtUnixMs.toInt())}'),
       ],
       if (continuation?.phase == 'comparison_ready') ...[
         Text(text('已有新的可比较记录', 'New transfer records are ready to compare'),
@@ -446,6 +443,16 @@ class ScopedTargetResultPanel extends StatelessWidget {
               title: Text(text('技术细节', 'Technical details')),
               childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
+                if (race != null) ...[
+                  SelectableText(
+                      '${text('TLS 首选候选', 'TLS primary candidate')} · ${race.primaryCandidateIdentity}'),
+                  SelectableText(
+                      '${text('TLS 备用候选', 'TLS secondary candidate')} · ${race.secondaryCandidateIdentity}'),
+                  SelectableText(
+                      '${text('先返回 ServerHello 的路径', 'First ServerHello')} · ${race.winnerCandidateIdentity} · ${race.clientHelloToServerHelloUs} µs'),
+                  SelectableText(
+                      '${text('胜出尝试标识', 'Winning attempt ID')} · ${race.winnerAttemptId}'),
+                ],
                 if (transfer != null) ...[
                   Text(
                       '${text('读取时的回执有效性', 'Receipt validity at last read')}: ${status(record.receiptCurrent)}'),

@@ -13,5 +13,5 @@ mkdir -p "$NETPILOT_TRANSFER_LAB_DIR"
 # Test children own isolated user/network namespaces. No host route, system DNS,
 # real subscription, Android device, external proxy or public download is touched.
 CGO_ENABLED=1 go test -race -tags netpilot_transfer_lab ./mobile/mihomo \
-    -run '^TestDefaultTransferNative(MeasuredDownload|AutomaticGroupChange)$' -count=1 -timeout=6m -v
+    -run '^Test(DefaultTransferNative(MeasuredDownload|AutomaticGroupChange)|ScopedTLSColdRefusedPrimary)$' -count=1 -timeout=6m -v
 printf 'transfer_lab_evidence=%s\n' "$NETPILOT_TRANSFER_LAB_DIR"

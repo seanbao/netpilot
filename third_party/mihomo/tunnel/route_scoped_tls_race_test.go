@@ -277,6 +277,10 @@ type helloCountingClose struct {
 	fail   bool
 }
 
+type helloRefusedWrite struct{ C.Conn }
+
+func (helloRefusedWrite) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func (c *helloCountingClose) Close() error {
 	err := c.Conn.Close()
 	c.closed.Add(1)
@@ -296,11 +300,13 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 		{"TLS13", tls.VersionTLS13, false, false, false, false},
 		{"automatic_group", tls.VersionTLS13, false, false, false, false},
 		{"primary_before_stagger", tls.VersionTLS13, true, false, false, false},
+		{"primary_write_failure", tls.VersionTLS13, false, false, false, false},
 		{"fragmented_coalesced", tls.VersionTLS12, false, false, true, false},
 		{"hello_retry_request", tls.VersionTLS13, false, true, false, false},
 		{"late_dial_completion", tls.VersionTLS13, false, false, false, true},
 	} {
 		t.Run(v.name, func(t *testing.T) {
+			writeFailure := v.name == "primary_write_failure"
 			file := bytes.Repeat([]byte("authorized download\n"), 8192)
 			var requests atomic.Int32
 			origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.Write(file) }))
@@ -322,7 +328,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 					up.SetDeadline(time.Now().Add(5 * time.Second))
 					if blackhole {
 						// Forward every client byte to the real origin but withhold its flight.
-						if !v.late {
+						if !v.late && !writeFailure {
 							var initial []byte
 							initial, err = readHelloTestRecord(br)
 							if err == nil && initial[0] == 22 && initial[5] == 1 {
@@ -364,11 +370,14 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			first := testHelloProxy(t, forward(!v.fastPrimary))
 			second := testHelloProxy(t, forward(false))
 			p := installHelloPair(t, []*helloTestProxy{first, second}, true, v.name == "automatic_group")
-			if v.fastPrimary {
+			if v.fastPrimary || writeFailure {
 				p.delay = 700 * time.Millisecond
 			}
 			var localClose atomic.Int32
 			p.wrap = func(ctx context.Context, c C.Conn) C.Conn {
+				if writeFailure {
+					c = helloRefusedWrite{c}
+				}
 				if v.late {
 					<-ctx.Done()
 				}
@@ -426,7 +435,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 				index = 0
 			}
 			if r.WinnerIdentity() != p.ids[index] || r.CandidateIdentities() != p.ids || r.DialDuration() <= 0 || r.AttemptID() == "" ||
-				r.Hedged() == v.fastPrimary || ingress.metadata.RoutePlanHedged != r.Hedged() || ingress.metadata.RoutePlanWinnerAdapter != fmt.Sprintf("path-%d", index) {
+				r.Hedged() != (!v.fastPrimary && !writeFailure) || ingress.metadata.RoutePlanHedged != r.Hedged() || ingress.metadata.RoutePlanWinnerAdapter != fmt.Sprintf("path-%d", index) {
 				t.Fatal("incorrect private winner or hedge attribution", r)
 			}
 			wait, normal := r.TLSHelloWait()
@@ -450,7 +459,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			flow := <-p.flows
 			f := flow.Facts()
 			report := p.outcome.Load().TLSHelloReceipt()
-			if (report != nil) != (!v.fastPrimary && !v.hrr) || report != nil && report != r {
+			if (report != nil) != (!v.fastPrimary && !writeFailure && !v.hrr) || report != nil && report != r {
 				t.Fatal("unexpected reportable TLS race", report)
 			}
 			if f.CandidateIdentity != r.WinnerIdentity() || f.AttemptID != r.AttemptID() || f.Selection.ActualAttemptLane != "" {

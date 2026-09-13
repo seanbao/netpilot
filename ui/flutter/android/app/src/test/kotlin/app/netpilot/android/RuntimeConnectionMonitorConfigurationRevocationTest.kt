@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
+import app.netpilot.contract.v1.FieldViolation
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeDNSBufferSnapshot
@@ -642,6 +643,71 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `pending native receipt defers OP133 retries without connection processing failures`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = {
+                throw AndroidDefinitiveHostInternalCoreException(
+                    ErrorCode.ERROR_CODE_UNAVAILABLE, ErrorOrigin.ERROR_ORIGIN_CORE,
+                    "Native observations are awaiting acknowledgement", true,
+                    listOf(FieldViolation.newBuilder().setField("build_route_plan_snapshot.scoped_observations").build()),
+                )
+            }
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            for (delay in listOf(250L, 500L)) {
+                val retry = f.deadlines.retry()
+                assertEquals(delay, retry.delayMs)
+                retry.fireEvenIfCancelled()
+                f.awaitIdle()
+            }
+            assertEquals(listOf(1L, 2L, 2L, 2L), f.builds.toList())
+            assertEquals(1, f.installCalls.get())
+            assertEquals(1L, f.nativeGeneration())
+            assertEquals(0, f.clearCalls.get())
+            // Preflush now persists the ACK within this OP133. Its incoming CAS is stale.
+            f.onBuild = {
+                f.commit(3, 'c')
+                throw AndroidDefinitiveHostInternalCoreException(
+                    ErrorCode.ERROR_CODE_CONFLICT, ErrorOrigin.ERROR_ORIGIN_CORE, "Core state changed", false,
+                    listOf(FieldViolation.newBuilder().setField("build_route_plan_snapshot.context.expected_state_version").build()),
+                )
+            }
+            f.deadlines.retry().fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(1, f.installCalls.get())
+            f.onBuild = {}
+            f.deadlines.retry().fireEvenIfCancelled()
+            f.awaitInstalled(3)
+            assertEquals(2, f.installCalls.get())
+            assertEquals(AndroidRoutePlanRefreshState.Ready, f.refreshState())
+            assertFalse(f.deadlines.hasRetry())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertEquals(0, f.loggedErrors.get())
+        }
+    }
+
+    @Test
+    fun `unavailable committed authority is still reported without publishing`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = {
+                throw AndroidDefinitiveHostInternalCoreException(
+                    ErrorCode.ERROR_CODE_INTERNAL, ErrorOrigin.ERROR_ORIGIN_CORE,
+                    "scoped enhancement: current committed native execution is unavailable", false, emptyList(),
+                )
+            }
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            assertEquals(1, f.installCalls.get())
+            assertEquals(1L, f.nativeGeneration())
+            assertEquals(AndroidRoutePlanRefreshState.Failed, f.refreshState())
+            assertEquals(1, f.loggedErrors.get())
+            assertEquals(1L, f.monitor.statusSnapshot().reportFailures)
+        }
+    }
+
+    @Test
     fun `typed Core busy keeps safe same-source publication and existing retry rereads fresh generation`() {
         withRevocationFixture { f ->
             val oldDeadline = f.deadlines.expiry()
@@ -978,6 +1044,7 @@ private class ConfigurationRevocationFixture(
     val clearNoOp = AtomicBoolean(false)
     val invalidStatus = AtomicBoolean(false)
     val installCalls = AtomicInteger(0)
+    val loggedErrors = AtomicInteger(0)
     val clearCalls = AtomicInteger(0)
     val ownerClearCalls = AtomicInteger(0)
     val boundOwner = AtomicReference("")
@@ -1121,7 +1188,7 @@ private class ConfigurationRevocationFixture(
         routePlanNetworkContextProvider = network::get,
         routePlanNetworkChanges = networkChanges,
         routePlanDeadlines = deadlinePort ?: deadlines, nowMs = { 1_000L },
-        logWarning = {}, logError = { _, _ -> },
+        logWarning = {}, logError = { _, _ -> loggedErrors.incrementAndGet() },
         initialSelectorControlRevision = initialSelectorControlRevision,
         selectorControl = selectorControl,
         initialOverriddenSelectorGroups = initialOverriddenSelectorGroups,
