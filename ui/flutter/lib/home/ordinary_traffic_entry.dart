@@ -282,73 +282,85 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         final enabled = entry.$5 && !widget.paused;
         final status =
             widget.paused && entry.$3 != '—' ? t('已暂停', 'Paused') : entry.$3;
-        return AnimatedContainer(
-          duration: ExperienceMotion.transition(context),
-          curve: ExperienceMotion.curve,
-          decoration: BoxDecoration(
-            color: enabled ? const Color(0xfff5fcf9) : const Color(0xfff8fafc),
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-                color: enabled
-                    ? const Color(0xffa7f3d0)
-                    : const Color(0xffe2e7f0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(9),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(entry.$1,
-                          size: 14,
-                          color: enabled
-                              ? const Color(0xff046c4e)
-                              : const Color(0xff64748b)),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(entry.$2,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                                fontSize: 12, fontWeight: FontWeight.w700)),
+        final contents = Padding(
+          padding: const EdgeInsets.all(9),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(entry.$1,
+                        size: 14,
+                        color: enabled
+                            ? const Color(0xff046c4e)
+                            : const Color(0xff64748b)),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(entry.$2,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ]),
+                  Tooltip(
+                    message: entry.$3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? const Color(0xffecfdf5)
+                            : const Color(0xfff1f5f9),
+                        borderRadius: BorderRadius.circular(5),
                       ),
-                    ]),
-                    Tooltip(
-                      message: entry.$3,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: enabled
-                              ? const Color(0xffecfdf5)
-                              : const Color(0xfff1f5f9),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 2),
-                          child: Text(status,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: enabled
-                                    ? const Color(0xff046c4e)
-                                    : const Color(0xff475569),
-                              )),
-                        ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 2),
+                        child: Text(status,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: enabled
+                                  ? const Color(0xff046c4e)
+                                  : const Color(0xff475569),
+                            )),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 5),
-              Text(entry.$4,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10.5, color: const Color(0xff64748b))),
-            ]),
+            ),
+            const SizedBox(height: 5),
+            Text(entry.$4,
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(fontSize: 10.5, color: const Color(0xff64748b))),
+          ]),
+        );
+        return Semantics(
+          button: true,
+          child: AnimatedContainer(
+            duration: ExperienceMotion.transition(context),
+            curve: ExperienceMotion.curve,
+            decoration: BoxDecoration(
+              color:
+                  enabled ? const Color(0xfff5fcf9) : const Color(0xfff8fafc),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                  color: enabled
+                      ? const Color(0xffa7f3d0)
+                      : const Color(0xffe2e7f0)),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(9),
+                onTap: widget.onOpen,
+                child: contents,
+              ),
+            ),
           ),
         );
       }

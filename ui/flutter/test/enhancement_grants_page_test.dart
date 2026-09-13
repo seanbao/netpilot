@@ -181,15 +181,21 @@ class Grants implements EnhancementGrantClientPort {
             DateTime.now().millisecondsSinceEpoch + 30000),
         scope: pb.EnhancementGrantScope(
             group: pb.EnhancementGrantGroupBinding(
-                name: 'Proxy', semanticSha256: h(), memberSetSha256: h())),
+                name: r.hasGroup() ? r.group.groupName : 'Proxy',
+                semanticSha256: h(),
+                memberSetSha256: h())),
         permissions: pb.EnhancementGrantPermissions(
-            withinOriginalGroup: true,
-            directToProxy: false,
-            proxyToDirect: false,
-            activeProbe: false,
-            hedge: false),
+            withinOriginalGroup: r.permissions.withinOriginalGroup,
+            directToProxy: r.permissions.directToProxy,
+            proxyToDirect: r.permissions.proxyToDirect,
+            activeProbe: r.permissions.activeProbe,
+            hedge: r.permissions.hedge,
+            otherGroups: r.permissions.otherGroupNames.map((name) =>
+                pb.EnhancementGrantGroupBinding(
+                    name: name, semanticSha256: h(), memberSetSha256: h()))),
         originalGroup: pb.EnhancementGrantGroupChoice(
-            name: 'Proxy', effectiveMemberCount: 2));
+            name: r.hasGroup() ? r.group.groupName : 'Proxy',
+            effectiveMemberCount: 2));
     lastReview = reviewed;
     return reviewed;
   }
@@ -385,6 +391,7 @@ Future<void> show(WidgetTester t, Grants client,
     AppLanguage language = AppLanguage.zh,
     Size viewport = const Size(1100, 1800),
     ThemeData? theme,
+    double textScale = 1,
     ScopedEnhancementExecutionStatusView? scoped}) async {
   t.view.physicalSize = viewport;
   t.view.devicePixelRatio = 1;
@@ -403,6 +410,11 @@ Future<void> show(WidgetTester t, Grants client,
       child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: theme,
+          builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(textScale)),
+                child: child!,
+              ),
           home: EnhancementGrantsPage(
               ordinaryTraffic: ordinaryTraffic,
               restoreGrantSha256: restoreGrantSha256,
@@ -443,6 +455,16 @@ Future<void> show(WidgetTester t, Grants client,
   if (settle) await t.pumpAndSettle();
 }
 
+Future<void> openGrantBoundaries(WidgetTester t) async {
+  final custom = find.byKey(const Key('grant-preset-custom'));
+  await t.scrollUntilVisible(custom, 160,
+      scrollable: find.byType(Scrollable).first);
+  await Scrollable.ensureVisible(t.element(custom), alignment: .5);
+  await t.pumpAndSettle();
+  await t.tap(custom);
+  await t.pumpAndSettle();
+}
+
 Future<void> review(WidgetTester t) async {
   final groupChoice = find.byWidgetPredicate(
       (w) => w is RadioListTile<String> && w.value == 'Proxy');
@@ -458,6 +480,7 @@ Future<void> review(WidgetTester t) async {
   expectInViewport(t, groupChoice);
   await t.tap(groupChoice);
   await t.pump();
+  await openGrantBoundaries(t);
   final within = find.byKey(const Key('grant-within'));
   await t.scrollUntilVisible(within, 300,
       scrollable: find.byType(Scrollable).first);
@@ -483,6 +506,7 @@ Future<void> selectOriginalAndOtherGroup(WidgetTester t) async {
   await t.pumpAndSettle();
   await t.tap(original);
   await t.pump();
+  await openGrantBoundaries(t);
   final expand = find.text('单独允许使用其他组');
   await t.scrollUntilVisible(expand, 300,
       scrollable: find.byType(Scrollable).first);
@@ -1322,9 +1346,11 @@ void main() {
     expect(t.widget<RadioListTile<String>>(group).enabled, false);
     expect(
         t
-            .widget<CheckboxListTile>(find.byKey(const Key('grant-within')))
-            .onChanged,
-        isNull);
+            .widget<Semantics>(find.byKey(const Key('grant-preset-custom')))
+            .properties
+            .enabled,
+        isFalse);
+    expect(find.byKey(const Key('grant-within')), findsNothing);
     expect(
         t
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
@@ -1656,6 +1682,7 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await t.tap(find.text('Proxy'));
     await t.pump();
+    await openGrantBoundaries(t);
     await t.scrollUntilVisible(find.byKey(const Key('grant-within')), 300,
         scrollable: find.byType(Scrollable).first);
     await t.tap(find.byKey(const Key('grant-within')));
@@ -2269,6 +2296,7 @@ void main() {
       await t.ensureVisible(group);
       await t.tap(group);
       await t.pump();
+      await openGrantBoundaries(t);
       final within = find.byKey(const Key('grant-within'));
       await t.ensureVisible(within);
       await t.tap(within);
@@ -2443,6 +2471,7 @@ void main() {
     await revealChoice(original);
     await t.tap(original);
     await t.pump();
+    await openGrantBoundaries(t);
     final expand = find.text('单独允许使用其他组');
     await revealChoice(expand);
     await t.tap(expand);
@@ -2502,11 +2531,8 @@ void main() {
         w is CheckboxListTile &&
         w.title is Text &&
         (w.title! as Text).data == '单独允许代理 → 直连');
-    final directToProxy = find.byWidgetPredicate((w) =>
-        w is CheckboxListTile &&
-        w.title is Text &&
-        (w.title! as Text).data == '单独允许直连 → 代理');
-    for (final choice in [within, proxyToDirect, directToProxy]) {
+    final activeProbe = find.byKey(const Key('grant-active-probe'));
+    for (final choice in [within, proxyToDirect, activeProbe]) {
       await t.ensureVisible(choice);
       await t.tap(choice);
       await t.pump();
@@ -2529,7 +2555,7 @@ void main() {
     await t.ensureVisible(original);
     await t.tap(original);
     await t.pump();
-    for (final choice in [within, proxyToDirect, directToProxy]) {
+    for (final choice in [within, proxyToDirect, activeProbe]) {
       await t.ensureVisible(choice);
       expect(t.widget<CheckboxListTile>(choice).value, isTrue);
     }
@@ -2553,7 +2579,8 @@ void main() {
     expect(c.lastPreview!.permissions.otherGroupNames, isEmpty);
     expect(c.lastPreview!.permissions.withinOriginalGroup, isTrue);
     expect(c.lastPreview!.permissions.proxyToDirect, isTrue);
-    expect(c.lastPreview!.permissions.directToProxy, isTrue);
+    expect(c.lastPreview!.permissions.directToProxy, isFalse);
+    expect(c.lastPreview!.permissions.activeProbe, isTrue);
     expect(c.previews, 1);
     expect(c.choiceReads, 2);
     expect(authority.sourceReads, 2);
@@ -2574,6 +2601,7 @@ void main() {
     await t.ensureVisible(original);
     await t.tap(original);
     await t.pumpAndSettle();
+    await openGrantBoundaries(t);
     final expand = find.text('单独允许使用其他组');
     await t.ensureVisible(expand);
     await t.tap(expand);
@@ -2666,19 +2694,20 @@ void main() {
     });
   }
 
-  testWidgets('Preview explains the missing scope and action beside the button',
+  testWidgets('The suggested group still requires a permission before preview',
       (tester) async {
     final client = Grants();
     await show(tester, client);
     final preview = find.byKey(const Key('grant-preview'));
     final missing = find.byKey(const Key('grant-preview-reason'));
-    expect(tester.widget<Text>(missing).data, '先选一个策略组');
+    expect(
+        tester
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+            .groupValue,
+        'Proxy');
     expect(tester.getBottomLeft(missing).dy,
         lessThanOrEqualTo(tester.getTopLeft(preview).dy));
-    final group = find.widgetWithText(RadioListTile<String>, 'Proxy');
-    await tester.ensureVisible(group);
-    await tester.tap(group);
-    await tester.pumpAndSettle();
+    await openGrantBoundaries(tester);
     expect(tester.widget<Text>(missing).data, '至少允许一项行为');
     await tester.ensureVisible(find.byKey(const Key('grant-within')));
     await tester.tap(find.byKey(const Key('grant-within')));

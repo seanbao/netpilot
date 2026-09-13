@@ -15,6 +15,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/rules/enhancement_grants_page.dart';
@@ -272,9 +273,9 @@ class TargetPageClient extends old.Grants {
   bool available = true, ambiguous = true;
   bool wrongMatch = false;
   bool includeAlternateGroup = false;
-  bool fixedAlternative = false;
+  bool fixedAlternative = false, directMatch = false;
   int? targetDeadlineUnixMs;
-  pb.EnhancementGrantTargetChoice target = choice('native-observation-a');
+  TargetIdentityView endpoint = cacheTarget;
   CacheIntentStore? store;
   final savedSlots = <pb.EnhancementGrantSlot>[];
 
@@ -307,8 +308,13 @@ class TargetPageClient extends old.Grants {
     choiceReads++;
     final response = choiceResponse();
     response.sourceStateVersion = r.expectedStateVersion;
-    if (fixedAlternative) {
-      response.targets.last.rule
+    for (final row in response.targets) {
+      row.target = enhancementCacheTarget(endpoint);
+    }
+    for (final row in response.targets.where((row) =>
+        directMatch ||
+        fixedAlternative && row.observationRef == 'native-observation-b')) {
+      row.rule
         ..originalAdapter = 'DIRECT'
         ..adapterKind = 'direct'
         ..adapterIsGroup = false;
@@ -336,6 +342,12 @@ class TargetPageClient extends old.Grants {
     previews++;
     lastPreview = r.deepCopy();
     final v = review('target');
+    v.scope.target
+      ..kind = endpoint.kind
+      ..value = endpoint.value
+      ..port = endpoint.port
+      ..protocol = endpoint.protocol
+      ..family = endpoint.family;
     v.permissions = pb.EnhancementGrantPermissions(
         withinOriginalGroup: r.permissions.withinOriginalGroup,
         directToProxy: r.permissions.directToProxy,
@@ -349,6 +361,14 @@ class TargetPageClient extends old.Grants {
                 memberSetSha256: cacheHash())));
     if (r.target.observationRef == 'native-observation-b') {
       v.scope.target.rule.bindingOrdinal = 1;
+    }
+    if (directMatch ||
+        fixedAlternative && r.target.observationRef == 'native-observation-b') {
+      v.scope.target.rule
+        ..originalAdapter = 'DIRECT'
+        ..originalAdapterType = 'direct'
+        ..clearOriginalGroup();
+      v.clearOriginalGroup();
     }
     if (wrongMatch) v.scope.target.rule.originalAdapter = 'Different';
     return v;
@@ -454,25 +474,36 @@ TargetOperationCoordinator coordinator(
         verificationClient: null,
         enhancementGrantClient: client);
 Future<void> showTarget(
-    WidgetTester t, TargetPageClient client, TargetOperationCoordinator owner,
-    {bool Function()? current,
-    int Function()? nowMs,
-    bool offline = false,
-    bool targetOnly = false}) async {
-  t.view.physicalSize = const Size(1100, 2000);
+  WidgetTester t,
+  TargetPageClient client,
+  TargetOperationCoordinator owner, {
+  bool Function()? current,
+  int Function()? nowMs,
+  bool offline = false,
+  bool targetOnly = false,
+  AppLanguage language = AppLanguage.en,
+  Size viewport = const Size(1100, 2000),
+  double textScale = 1,
+}) async {
+  t.view.physicalSize = viewport;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   await t.pumpWidget(AppStringsScope(
-      language: AppLanguage.en,
+      language: language,
       onLanguageChanged: (_) {},
       child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(textScale)),
+                child: child!,
+              ),
           home: EnhancementGrantsPage(
               client: client,
               operations: owner,
               profileId: 'p',
               profileName: 'Original YAML',
-              initialTarget: cacheTarget,
+              initialTarget: client.endpoint,
               targetOnly: targetOnly,
               isCurrent: current ?? () => true,
               nowMs: nowMs ?? () => cacheNow,
@@ -523,18 +554,18 @@ void main() {
     await tap(match('native-observation-a'));
     await tap(safe);
     expect(semantics(safe).selected, isTrue);
-    expect(tester.widget<CheckboxListTile>(within).value, isTrue);
+    expect(within, findsNothing);
     await tap(match('native-observation-b'));
-    for (final card in [safe, boost]) {
-      expect(semantics(card).selected, isFalse);
-      expect(semantics(card).enabled, isFalse);
-      expect(
-          find.descendant(
-              of: card, matching: find.byIcon(Icons.lock_outline_rounded)),
-          findsOneWidget);
-    }
+    expect(semantics(safe).selected, isFalse);
+    expect(semantics(safe).enabled, isFalse);
+    expect(semantics(boost).enabled, isTrue);
+    expect(
+        find.descendant(
+            of: safe, matching: find.byIcon(Icons.lock_outline_rounded)),
+        findsOneWidget);
     expect(semantics(custom).selected, isFalse);
     expect(semantics(custom).enabled, isTrue);
+    await tap(custom);
     expect(tester.widget<CheckboxListTile>(within).value, isFalse);
     expect(tester.widget<CheckboxListTile>(within).onChanged, isNull);
     expect(
@@ -546,14 +577,18 @@ void main() {
     await tap(match('native-observation-a'));
     await tap(boost);
     expect(semantics(boost).selected, isTrue);
-    for (final key in ['grant-active-probe', 'grant-hedge']) {
-      expect(
-          tester.widget<CheckboxListTile>(find.byKey(Key(key))).value, isTrue);
-    }
+    await tap(custom);
     expect(
-        find.textContaining(
-            'cold-start TLS handshake races on up to two authorized paths.'),
-        findsOneWidget);
+        tester
+            .widget<CheckboxListTile>(find.byKey(const Key('grant-hedge')))
+            .value,
+        isTrue);
+    expect(
+        tester
+            .widget<CheckboxListTile>(
+                find.byKey(const Key('grant-active-probe')))
+            .value,
+        isFalse);
     expect(client.previews, 0);
     expect(tester.takeException(), isNull);
   });
@@ -1019,6 +1054,7 @@ void main() {
         matching: find.byType(RadioGroup<String>));
     expect(t.widget<RadioGroup<String>>(choices).groupValue,
         'native-observation-a');
+    await old.openGrantBoundaries(t);
     final within = find.byKey(const Key('grant-within'));
     final previewButton = find.byKey(const Key('grant-preview'));
     expect(t.widget<CheckboxListTile>(within).value, false);
@@ -1115,27 +1151,28 @@ void main() {
     expect(checked(within), isFalse);
     await tap(keyed('grant-preset-safe'));
     expect(selected('safe'), isTrue);
+    await tap(keyed('grant-preset-custom'));
     expect(checked(within), isTrue);
     for (final checkbox in [probe, hedge, toDirect, toProxy]) {
       expect(checked(checkbox), isFalse);
     }
-
-    await tap(toProxy);
-    expect(selected('custom'), isTrue);
+    expect(t.widget<CheckboxListTile>(toProxy).onChanged, isNull);
+    await tap(probe);
     await tap(toDirect);
     await tap(find.text('Separately allow other groups'));
     await tap(otherGroup);
     expect(checked(otherGroup), isTrue);
     await tap(keyed('grant-preset-boost'));
     expect(selected('boost'), isTrue);
+    await tap(keyed('grant-preset-custom'));
     expect(checked(within), isTrue);
-    expect(checked(probe), isTrue);
+    expect(checked(probe), isFalse);
     expect(checked(hedge), isTrue);
-    for (final checkbox in [toDirect, toProxy, otherGroup]) {
-      expect(checked(checkbox), isFalse);
-    }
+    expect(checked(toDirect), isTrue);
+    expect(checked(toProxy), isFalse);
     await tap(hedge);
     expect(selected('custom'), isTrue);
+    expect(checked(hedge), isFalse);
     await tap(hedge);
     expect(selected('boost'), isTrue);
 
@@ -1148,13 +1185,14 @@ void main() {
     final request = client.lastPreview!;
     expect(request.target.target, enhancementCacheTarget(cacheTarget));
     expect(request.permissions.withinOriginalGroup, isTrue);
-    expect(request.permissions.activeProbe, isTrue);
+    expect(request.permissions.activeProbe, isFalse);
     expect(request.permissions.hedge, isTrue);
-    expect(request.permissions.proxyToDirect, isFalse);
+    expect(request.permissions.proxyToDirect, isTrue);
     expect(request.permissions.directToProxy, isFalse);
     expect(request.permissions.otherGroupNames, isEmpty);
-    expect(find.text('Active probes · Allowed'), findsOneWidget);
-    expect(find.text('Hedged fallback · Allowed'), findsOneWidget);
+    expect(find.text('Active probes · Not allowed'), findsOneWidget);
+    expect(find.textContaining('Only the winner carries application data.'),
+        findsOneWidget);
     expect(client.previews, 1);
     expect(client.prepares, 0);
     expect(client.sends, 0);
@@ -1164,7 +1202,7 @@ void main() {
     expect(client.sends, 1);
     expect(store.creates, 1);
     final saved = client.persistedBeforeSend!.enhancementGrantConfirm.reviewed;
-    expect(saved.permissions.activeProbe, isTrue);
+    expect(saved.permissions.activeProbe, isFalse);
     expect(saved.permissions.hedge, isTrue);
   });
 
@@ -1178,6 +1216,7 @@ void main() {
 
     await t.tap(find.byType(RadioListTile<String>).first);
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     await t.tap(find.text('Separately allow other groups'));
     await t.pumpAndSettle();
     await t.tap(find.text('ALT'));
@@ -1186,6 +1225,8 @@ void main() {
     await t.pumpAndSettle();
     final draft = find.byKey(const Key('grant-other-group-draft'));
     expect(draft, findsOneWidget);
+    await t.tap(find.byType(RadioListTile<String>).first);
+    await t.pumpAndSettle();
     final safe = find.byKey(const Key('grant-preset-safe'));
     await t.tap(safe);
     await t.pumpAndSettle();
@@ -1204,6 +1245,7 @@ void main() {
     await showTarget(t, c, owner);
     await t.tap(find.byType(RadioListTile<String>).at(1));
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     await t.ensureVisible(find.byKey(const Key('grant-within')));
     await t.tap(find.byKey(const Key('grant-within')));
     await t.pumpAndSettle();
@@ -1291,6 +1333,7 @@ void main() {
     await showTarget(t, c, owner);
     await t.tap(find.byType(RadioListTile<String>).first);
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     await t.ensureVisible(find.byKey(const Key('grant-within')));
     await t.tap(find.byKey(const Key('grant-within')));
     await t.pumpAndSettle();
@@ -1313,6 +1356,7 @@ void main() {
     await showTarget(t, c, owner);
     await t.tap(find.byType(RadioListTile<String>).first);
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     final expansion = find.text('Separately allow other groups');
     await t.ensureVisible(expansion);
     await t.tap(expansion);
@@ -1348,6 +1392,7 @@ void main() {
     await showTarget(t, c, owner, nowMs: () => now);
     await t.tap(find.byType(RadioListTile<String>).first);
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     await t.ensureVisible(find.byKey(const Key('grant-within')));
     await t.tap(find.byKey(const Key('grant-within')));
     await t.pumpAndSettle();
@@ -1375,6 +1420,7 @@ void main() {
     await showTarget(t, c, owner, nowMs: () => now);
     await t.tap(find.byType(RadioListTile<String>).first);
     await t.pumpAndSettle();
+    await old.openGrantBoundaries(t);
     await t.ensureVisible(find.byKey(const Key('grant-within')));
     await t.tap(find.byKey(const Key('grant-within')));
     await t.pump();

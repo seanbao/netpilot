@@ -291,6 +291,7 @@ class HomePagePresenter {
     Future<void> openEnhancementGrants(
         {TargetIdentityView? target,
         bool ordinary = false,
+        bool showPresetsFirst = false,
         bool targetOnly = false,
         bool requireLiveScope = false,
         String? restoreGrantSha256,
@@ -315,6 +316,7 @@ class HomePagePresenter {
                 targetOnly: targetOnly,
                 restoreGrantSha256: restoreGrantSha256,
                 ordinaryTraffic: ordinary,
+                showPresetsFirst: showPresetsFirst,
                 onOrdinarySetupFinished: onOrdinarySetupFinished,
                 suggestedRule: hint,
                 openAdvanced: ordinary || targetOnly
@@ -695,7 +697,7 @@ class HomePagePresenter {
                           canGuideRouting &&
                           !interactionsBlocked
                       ? () => openEnhancementGrants(
-                          ordinary: true, requireLiveScope: true)
+                          showPresetsFirst: true, requireLiveScope: true)
                       : null,
                   read: controller.readHomeTraffic,
                   onOpen: openTarget,
@@ -833,7 +835,7 @@ class HomePagePresenter {
             paused: !state.smartRouting ||
                 workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled ==
                     false,
-            onOpen: () => openEnhancementGrants(ordinary: true),
+            onOpen: () => openEnhancementGrants(showPresetsFirst: true),
           );
 
     final advancedChild = switch (route) {

@@ -420,7 +420,8 @@ void main() {
     expect(safe.hitTestable(), findsOneWidget);
     await tester.tap(safe);
     await tester.pumpAndSettle();
-    expect(find.text('权限明细').hitTestable(), findsOneWidget);
+    expect(find.byKey(const Key('grant-quick-preview-safe')).hitTestable(),
+        findsOneWidget);
     expect(tester.widget<Semantics>(safe).properties.selected, isTrue);
     expect(
         tester
@@ -657,6 +658,7 @@ void main() {
         expect(tester.takeException(), isNull, reason: 'connected Config');
 
         await show(await _permissions(tester, saved: false));
+        await grant_fixture.openGrantBoundaries(tester);
         final details = find.text('Permission details');
         final grantScroll = find.byType(Scrollable).first;
         await tester.scrollUntilVisible(details, 160, scrollable: grantScroll);

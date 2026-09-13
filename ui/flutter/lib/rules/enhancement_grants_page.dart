@@ -24,6 +24,7 @@ import 'ordinary_traffic_scope.dart';
 
 part 'ordinary_traffic_setup_view.dart';
 part 'daily_rule_selection.dart';
+part 'grant_quick_presets.dart';
 part 'ordinary_backup_picker.dart';
 part 'restore_routing_view.dart';
 
@@ -240,6 +241,7 @@ class EnhancementGrantsPage extends StatefulWidget {
       required this.operations,
       this.initialTarget,
       this.targetOnly = false,
+      this.showPresetsFirst = false,
       this.restoreGrantSha256,
       this.ordinaryTraffic = false,
       this.onOrdinarySetupFinished,
@@ -257,6 +259,7 @@ class EnhancementGrantsPage extends StatefulWidget {
   final bool ordinaryTraffic;
   final VoidCallback? onOrdinarySetupFinished;
   final bool targetOnly;
+  final bool showPresetsFirst;
   final String? restoreGrantSha256;
   final DailyRuleHint? suggestedRule;
   final Future<void> Function()? openAdvanced;
@@ -281,7 +284,10 @@ class EnhancementGrantsPage extends StatefulWidget {
 class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   final _editorScrollController = ScrollController();
   final _savedPermissionsKey = GlobalKey();
-  final _withinPermissionFocus = FocusNode();
+  final _permissionDetailsKey = GlobalKey();
+  final _firstPermissionFocus = FocusNode();
+  bool _editingBoundaries = false;
+  bool _showGroupChoices = false;
   pb.ReadEnhancementGrantsResponse? _desired;
   pb.ReadEnhancementGrantChoicesResponse? _choices;
   pb.EnhancementGrantReview? _review;
@@ -378,19 +384,76 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _activeProbe ||
       _hedge;
 
-  bool get _hasOriginalGroup => _selectedTarget?.rule.adapterIsGroup != false;
+  pb.EnhancementGrantRuleChoice? get _originalRule =>
+      _selectedTarget?.rule ??
+      _choices?.rules
+          .where((r) => r.bindingOrdinal == _selectedRule)
+          .singleOrNull;
+
+  bool get _hasOriginalGroup =>
+      _selectedGroup != null || _originalRule?.adapterIsGroup == true;
+  bool get _directOrigin =>
+      !_hasOriginalGroup &&
+      _originalRule?.adapterKind.toLowerCase() == 'direct';
+  bool get _allowsTls =>
+      (_selectedTarget == null || _selectedTarget!.target.protocol == 'tcp') &&
+      !(_originalRule?.kind.toUpperCase() == 'NETWORK' &&
+          _originalRule?.value.toLowerCase() == 'udp');
+
+  pb.EnhancementGrantGroupChoice? get _quickBackup {
+    final groups = _groups;
+    if (!_directOrigin ||
+        groups == null ||
+        groups.catalogIdentitySha256 != _choices?.catalogIdentitySha256 ||
+        groups.configurationRevision != _choices?.configurationRevision ||
+        groups.sourceStateVersion != _choices?.sourceStateVersion) {
+      return null;
+    }
+    final candidates = groups.groups.where((g) =>
+        _eligibleGroup(g) &&
+        !_nonProxyExits.contains(g.rawSelected.toUpperCase()));
+    return _preferredGroup(candidates) ?? candidates.firstOrNull;
+  }
+
+  pb.EnhancementGrantPermissionIntent get _permissionIntent =>
+      pb.EnhancementGrantPermissionIntent(
+          withinOriginalGroup: _within,
+          directToProxy: _directToProxy,
+          proxyToDirect: _proxyToDirect,
+          otherGroupNames: _otherGroups.toList()..sort(),
+          activeProbe: _activeProbe,
+          hedge: _hedge);
+
+  bool get _fastestAllowsRace {
+    if (!_hasScope || !_allowsTls) return false;
+    if (_directOrigin) return _quickBackup != null;
+    final group = _selectedGroup ?? _originalRule?.originalAdapter;
+    final original = _groups?.groups.where((g) => g.name == group).singleOrNull;
+    return !_hasOriginalGroup || original?.effectiveMemberCount != 0;
+  }
+
+  pb.EnhancementGrantPermissionIntent _presetIntent(_GrantPreset preset) {
+    final fastest = preset == _GrantPreset.fastest;
+    final backup = fastest ? _quickBackup : null;
+    return pb.EnhancementGrantPermissionIntent(
+      withinOriginalGroup: _hasOriginalGroup,
+      directToProxy: fastest && _directOrigin,
+      proxyToDirect: fastest && !_directOrigin,
+      otherGroupNames: [if (backup != null) backup.name],
+      activeProbe: false,
+      hedge: fastest && _fastestAllowsRace,
+    );
+  }
 
   _GrantPreset? get _selectedPreset {
-    if (!_hasPermission) return null;
-    if (!_within ||
-        _proxyToDirect ||
-        _directToProxy ||
-        _otherGroups.isNotEmpty ||
-        _draftOtherGroups.isNotEmpty ||
-        _activeProbe != _hedge) {
-      return _GrantPreset.custom;
+    if (!_hasPermission) return _editingBoundaries ? _GrantPreset.custom : null;
+    if (_hasScope && _draftOtherGroups.isEmpty) {
+      final intent = _permissionIntent;
+      for (final preset in [_GrantPreset.safe, _GrantPreset.fastest]) {
+        if (intent == _presetIntent(preset)) return preset;
+      }
     }
-    return _activeProbe ? _GrantPreset.boost : _GrantPreset.safe;
+    return _GrantPreset.custom;
   }
 
   Iterable<pb.EnhancementGrantTargetChoice> _targetChoices(
@@ -405,9 +468,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _choices?.targetReviewSupported == true &&
       row.hasRule() &&
       row.validUntilUnixMs.toInt() > _nowMs &&
-      row.rule.descriptorKnown &&
-      !row.rule.disabled &&
-      row.rule.disposition == 'route';
+      _canReviewRule(row.rule);
 
   bool _isExactSavedSlot(pb.EnhancementGrantSlot slot) {
     final target = widget.initialTarget;
@@ -441,7 +502,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _readEpoch++;
     _deadlineTimer?.cancel();
     _editorScrollController.dispose();
-    _withinPermissionFocus.dispose();
+    _firstPermissionFocus.dispose();
     widget.operations.removeListener(_operationChanged);
     widget.authority?.removeListener(_authorityChanged);
     super.dispose();
@@ -812,9 +873,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _selectedGroup = null;
         _selectedRule = null;
         _selectedTarget = null;
-        // Prefill only an unambiguous actual rule match. Permissions and the
-        // review still require action, and a changed match must be selected
-        // explicitly when carrying forward any entered permission.
+        // Suggest a scope only for a fresh draft. Never rebind an edited or
+        // invalidated draft to a newly read group.
+        if (!_targets &&
+            !_rules &&
+            offset == 0 &&
+            _choices != null &&
+            _draftScopeLabel == null &&
+            !_hasPermission &&
+            _draftOtherGroups.isEmpty) {
+          _selectedGroup = _preferredGroup(_choices!.groups)?.name;
+        }
         if (widget.targetOnly &&
             offset == 0 &&
             !_hasPermission &&
@@ -887,28 +956,80 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _scheduleDeadline();
   }
 
-  void _selectPreset(_GrantPreset preset) {
+  void _selectPreset(_GrantPreset preset, {bool preview = false}) {
+    if (_busy || !_mayRead || !_current) return;
     if (preset == _GrantPreset.custom) {
-      _withinPermissionFocus.requestFocus();
-      if (_withinPermissionFocus.context case final permission?) {
-        Scrollable.ensureVisible(
-          permission,
-          duration: ExperienceMotion.transition(context),
-          curve: ExperienceMotion.curve,
-        );
-      }
+      setState(() => _editingBoundaries = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_permissionDetailsKey.currentContext case final details?) {
+          if (_firstPermissionFocus.context != null) {
+            _firstPermissionFocus.requestFocus();
+          }
+          Scrollable.ensureVisible(details,
+              duration: ExperienceMotion.transition(context));
+        }
+      });
       return;
     }
-    if (!_hasOriginalGroup) return;
-    _changePermission(() {
-      _within = true;
+    if (!_sourceCurrent ||
+        _snapshotStale ||
+        !_hasScope ||
+        (preset == _GrantPreset.safe && !_hasOriginalGroup)) {
+      return;
+    }
+    if (_deadlineElapsed) {
+      _invalidateSnapshot();
+      return;
+    }
+    final intent = _presetIntent(preset);
+    setState(() {
+      if (_permissionIntent != intent || _draftOtherGroups.isNotEmpty) {
+        _retireEditedReview();
+      }
+      _editingBoundaries = false;
+      _within = intent.withinOriginalGroup;
+      _otherGroups
+        ..clear()
+        ..addAll(intent.otherGroupNames);
+      _draftOtherGroups.clear();
+      _proxyToDirect = intent.proxyToDirect;
+      _directToProxy = intent.directToProxy;
+      _activeProbe = intent.activeProbe;
+      _hedge = intent.hedge;
+    });
+    _scheduleDeadline();
+    if (preview) unawaited(_preview());
+  }
+
+  void _selectScope(
+      {String? group, int? rule, pb.EnhancementGrantTargetChoice? target}) {
+    if (!_editingBoundaries &&
+        (_selectedGroup != group ||
+            _selectedRule != rule ||
+            _selectedTarget != target)) {
+      // A scenario was chosen for one binding. Changing the scope starts a
+      // fresh scenario; only explicitly edited custom drafts carry forward.
+      _within = _proxyToDirect = _directToProxy = _activeProbe = _hedge = false;
       _otherGroups.clear();
       _draftOtherGroups.clear();
-      _proxyToDirect = false;
-      _directToProxy = false;
-      _activeProbe = preset == _GrantPreset.boost;
-      _hedge = _activeProbe;
-    });
+      _draftScopeLabel = null;
+    }
+    _selectedGroup = group;
+    _selectedRule = rule;
+    _selectedTarget = target;
+    _showGroupChoices = false;
+    if (_hasScope) {
+      if (!_hasOriginalGroup) _within = false;
+      if (_directOrigin) {
+        _proxyToDirect = false;
+      } else {
+        _directToProxy = false;
+      }
+      if (!_allowsTls) _hedge = false;
+    }
+    _clearOtherGroupSelection();
+    _retireEditedReview();
   }
 
   void _retireEditedReview() {
@@ -935,13 +1056,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               : pb.EnhancementGrantTargetReference(
                   observationRef: _selectedTarget!.observationRef,
                   target: _selectedTarget!.target.deepCopy()),
-          permissions: pb.EnhancementGrantPermissionIntent(
-              withinOriginalGroup: _within,
-              directToProxy: _directToProxy,
-              proxyToDirect: _proxyToDirect,
-              otherGroupNames: _otherGroups.toList()..sort(),
-              activeProbe: _activeProbe,
-              hedge: _hedge));
+          permissions: _permissionIntent);
 
   (String, String, String)? get _knownOwner {
     final owner = _tunnel?.runtime.monitor?.routeAuthoritySource;
@@ -1376,14 +1491,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                       widget.operations,
                                                   connectionControlsBuilder: widget
                                                       .connectionControlsBuilder),
-                                            Text(review.scope.hasGroup()
-                                                ? review.scope.group.name
-                                                : review.scope.hasRule()
-                                                    ? '${targetMatchedRuleTitle(context, review.scope.rule.kind, review.scope.rule.value)} → ${review.scope.rule.originalAdapter}'
-                                                    : '${_grantEndpoint(context, review.scope.target.value, review.scope.target.port, review.scope.target.protocol, review.scope.target.family)}\n${targetMatchedRuleTitle(context, review.scope.target.rule.kind, review.scope.target.rule.value)} → ${review.scope.target.rule.originalAdapter}'),
-                                            if (review.hasOriginalGroup())
-                                              Text(
-                                                  '${s('原组候选', 'Original group candidates')}: ${review.originalGroup.effectiveMemberCount}'),
+                                            _GrantReviewSummary(review: review),
                                             if (review.scope.hasTarget()) ...[
                                               Text(s(
                                                   '只在此精确目标实际命中已审阅原规则时增强；其他目标、端口、协议、地址族或不同原规则命中不包含。',
@@ -1403,18 +1511,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                 '${s('直连 → 代理', 'DIRECT → proxy')}: ${review.permissions.directToProxy ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
                                             Text(
                                                 '${s('主动探测', 'Active probes')} · ${review.permissions.activeProbe ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            Text(
-                                                '${s('并发回退', 'Hedged fallback')} · ${review.permissions.hedge ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            if (review
-                                                    .permissions.activeProbe ||
-                                                review.permissions.hedge)
-                                              Text(s(
-                                                  '允许并发回退时，冷启动 TLS 连接可在两条授权线路上竞速握手。应用数据只走胜出线路。',
-                                                  'With hedging allowed, a cold TLS connection can race its handshake on two authorized paths. Only the winner carries application data.')),
                                             const SizedBox(height: 12),
-                                            Text(s(
-                                                '未保存前不会授权。授权只影响后续新连接，不迁移已建立连接，也不重放请求。配置、网络或成员变化可能要求重新审阅。',
-                                                'Nothing is granted before saving. Permission affects future connections only; existing connections are not migrated and requests are not replayed. Configuration, network or member changes may require a fresh review.')),
                                             Text(
                                                 '${s('此次审阅期限截至', 'This review deadline')}: $until',
                                                 key: const Key(
@@ -2335,6 +2432,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     String s(String zh, String en) => context.t.isZh ? zh : en;
     final draftOtherGroups = _draftOtherGroups.toList()..sort();
     return ExperienceSection(
+      key: _permissionDetailsKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2348,7 +2446,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               key: const Key('grant-within'),
-              focusNode: _withinPermissionFocus,
+              focusNode: _hasOriginalGroup ? _firstPermissionFocus : null,
               disabledReason: !_hasOriginalGroup
                   ? s('此范围没有可授权的原策略组。',
                       'This scope has no original group to authorize.')
@@ -2362,14 +2460,18 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               value: _proxyToDirect,
-              onChanged: enabled
+              focusNode: _hasScope && !_hasOriginalGroup && !_directOrigin
+                  ? _firstPermissionFocus
+                  : null,
+              onChanged: enabled && _hasScope && !_directOrigin
                   ? (v) => _changePermission(() => _proxyToDirect = v ?? false)
                   : null,
               title: Text(s('单独允许代理 → 直连', 'Separately allow proxy → DIRECT'))),
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               value: _directToProxy,
-              onChanged: enabled
+              focusNode: _directOrigin ? _firstPermissionFocus : null,
+              onChanged: enabled && _directOrigin
                   ? (v) => _changePermission(() => _directToProxy = v ?? false)
                   : null,
               title: Text(s('单独允许直连 → 代理', 'Separately allow DIRECT → proxy'))),
@@ -2385,10 +2487,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExperienceSelectionRow.checkbox(
               key: const Key('grant-hedge'),
               value: _hedge,
-              onChanged: enabled
+              onChanged: enabled && _allowsTls
                   ? (v) => _changePermission(() => _hedge = v ?? false)
                   : null,
-              title: Text(s('允许并发回退', 'Allow hedged fallback'))),
+              title: Text(s(
+                  '允许冷启动 TLS 握手竞速', 'Allow cold-start TLS handshake racing'))),
           if (_draftOtherGroups.isNotEmpty) ...[
             Text(
                 '${s('此前选择的其他组', 'Previously selected other groups')}: ${draftOtherGroups.join(', ')}\n${s('这里只保留草稿。请从当前列表重新勾选；本次预览仅包含当前勾选，不会自动保存。', 'This is a draft only. Select again from the current list; the next preview includes only currently checked groups and nothing is saved automatically.')}',
@@ -2416,15 +2519,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 for (final group
                     in _groups?.groups ?? <pb.EnhancementGrantGroupChoice>[])
                   if (group.name !=
-                      (_selectedTarget?.rule.originalAdapter ??
-                          _selectedGroup ??
-                          (_selectedRule == null
-                              ? null
-                              : _choices?.rules
-                                  .where(
-                                      (r) => r.bindingOrdinal == _selectedRule)
-                                  .firstOrNull
-                                  ?.originalAdapter)))
+                      (_originalRule?.originalAdapter ?? _selectedGroup))
                     ExperienceSelectionRow.checkbox(
                         value: _otherGroups.contains(group.name),
                         disabledReason: enabled
@@ -2519,6 +2614,194 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _draftScopeLabel == null &&
         !_hasPermission &&
         !targetChoices.any(_canSelectTargetChoice);
+    final quickFirst = !waitingForTarget &&
+        (savedSlots.isEmpty || widget.showPresetsFirst && !_outcomeSucceeded) &&
+        !_pending &&
+        _choices != null;
+    final editor = <Widget>[
+      Text(
+          exactTarget == null
+              ? s('快速授权', 'Quick authorization')
+              : s('审阅此目标的授权', 'Review permission for this target'),
+          style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      if (_draftScopeLabel != null && !_hasScope)
+        Text(
+            '${s('草稿范围', 'Draft scope')}: $_draftScopeLabel\n${s('许可意图已保留。请重新选择范围；跨组许可需重新勾选，再预览并确认保存。', 'Permission intent is retained. Select the scope again and reselect any other groups, then preview and confirm saving.')}',
+            key: const Key('grant-draft-scope')),
+      if (exactTarget == null)
+        ExperienceSegmentedControl<int>(
+            segments: [
+              ButtonSegment(value: 0, label: Text(s('策略组', 'Groups'))),
+              ButtonSegment(value: 1, label: Text(s('实际规则', 'Actual rules'))),
+              ButtonSegment(value: 2, label: Text(s('具体目标', 'Targets'))),
+            ],
+            selected: _targets
+                ? 2
+                : _rules
+                    ? 1
+                    : 0,
+            onChanged: enabled
+                ? (v) {
+                    setState(() {
+                      if (_editingBoundaries &&
+                          (_hasPermission || _draftOtherGroups.isNotEmpty)) {
+                        _rememberScopeDraft();
+                      } else {
+                        _draftScopeLabel = null;
+                      }
+                      _selectScope();
+                      _choices = null;
+                      _groups = null;
+                      _targets = v == 2;
+                      _rules = v == 1;
+                    });
+                    _load();
+                  }
+                : null),
+      if (_choices == null)
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                  _busy
+                      ? s('正在读取当前范围信息…', 'Reading current scope information…')
+                      : _snapshotStale
+                          ? s('范围信息已失效。请刷新后重新选择；许可意图已保留，跨组许可需重新勾选，不会自动保存。',
+                              'Scope information is no longer valid. Refresh and select again; permission intent is retained, other groups must be reselected and nothing is saved automatically.')
+                          : s('当前范围来源尚未确认。请检查连接状态后刷新范围。',
+                              'The current scope source is unconfirmed. Check the connection state, then refresh the scope.'),
+                  key: const Key('grant-choices-status')),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                  key: const Key('grant-refresh-scope'),
+                  onPressed: enabled ? () => _load() : null,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(s('刷新范围', 'Refresh scope'))),
+            ])),
+      if (exactTarget == null && !_targets && !_rules)
+        RadioGroup<String>(
+            groupValue: _selectedGroup,
+            onChanged: (v) {
+              if (enabled) {
+                setState(() => _selectScope(group: v));
+              }
+            },
+            child: ExperienceSelectionRow.group([
+              for (final g
+                  in _choices?.groups ?? <pb.EnhancementGrantGroupChoice>[])
+                if (_showGroupChoices ||
+                    _selectedGroup == null ||
+                    g.name == _selectedGroup)
+                  ExperienceSelectionRow.radio<String>(
+                      value: g.name,
+                      enabled: enabled && _eligibleGroup(g),
+                      title: Text(g.name),
+                      subtitle: Text([
+                        if (g.rawSelected.isNotEmpty)
+                          s('配置所选成员 ${g.rawSelected}',
+                              'Profile selection: ${g.rawSelected}'),
+                        s('${g.effectiveMemberCount} 个可用成员',
+                            '${g.effectiveMemberCount} available members'),
+                      ].join(' · ')))
+            ])),
+      if (exactTarget == null &&
+          !_targets &&
+          !_rules &&
+          _selectedGroup != null &&
+          (_choices?.groups.length ?? 0) > 1 &&
+          !_showGroupChoices)
+        Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              icon: const Icon(Icons.expand_more),
+              label: Text(s('更换策略组', 'Change proxy group')),
+              onPressed: enabled
+                  ? () => setState(() => _showGroupChoices = true)
+                  : null,
+            )),
+      if (exactTarget == null && _rules)
+        RadioGroup<int>(
+            groupValue: _selectedRule,
+            onChanged: (v) {
+              if (enabled) {
+                setState(() => _selectScope(rule: v));
+              }
+            },
+            child: ExperienceSelectionRow.group([
+              for (final r
+                  in _choices?.rules ?? <pb.EnhancementGrantRuleChoice>[])
+                ExperienceSelectionRow.radio<int>(
+                    value: r.bindingOrdinal,
+                    disabledReason: enabled
+                        ? s('请选择有明确出口且已启用的路由规则。',
+                            'Choose an enabled routing rule with a known exit.')
+                        : null,
+                    enabled: enabled && _canReviewRule(r),
+                    title:
+                        Text(targetMatchedRuleTitle(context, r.kind, r.value)),
+                    subtitle: Text(
+                        '${r.originalAdapter} · ${s('原配置出口', 'original egress')}'))
+            ])),
+      if (_choices != null &&
+          _choices!.nextOffset != 0 &&
+          _choices!.nextOffset < _choices!.totalChoices)
+        OutlinedButton(
+            onPressed:
+                enabled ? () => _load(offset: _choices!.nextOffset) : null,
+            child: Text(s('下一页', 'Next page'))),
+      if (_targets) ...[
+        Text(s('仅使用真实访问记录的精确目标与实际原规则；不会根据域名后缀、共享 IP 或默认端口推断。',
+            'Use exact targets and actual original matches from real access records; never infer from domain suffixes, shared IP or a default port.')),
+        if (exactTarget == null &&
+            !_busy &&
+            (_choices?.targetReviewSupported != true || targetChoices.isEmpty))
+          Text(s('尚未取得此目标可审阅的真实匹配记录。请在连接此配置后访问目标，再重新读取；不会自动探测补齐。',
+              'No reviewable actual match is available. Access the target while this configuration is connected, then reload; no automatic probe will fill the gap.')),
+        RadioGroup<String>(
+            groupValue: _selectedTarget?.observationRef,
+            onChanged: (ref) {
+              if (!enabled) return;
+              setState(() => _selectScope(
+                  target: targetChoices
+                      .singleWhere((t) => t.observationRef == ref)));
+              _scheduleDeadline();
+            },
+            child: ExperienceSelectionRow.group([
+              for (final t in targetChoices)
+                ExperienceSelectionRow.radio<String>(
+                    value: t.observationRef,
+                    disabledReason: enabled
+                        ? s('此匹配记录已失效或缺少可用的原规则。请刷新范围。',
+                            'This match expired or lacks a usable original rule. Refresh the scope.')
+                        : null,
+                    enabled: enabled && _canSelectTargetChoice(t),
+                    title: Text(_grantEndpoint(context, t.target.value,
+                        t.target.port, t.target.protocol, t.target.family)),
+                    subtitle: Text(
+                        '${targetMatchedRuleTitle(context, t.rule.kind, t.rule.value)} → ${t.rule.originalAdapter}\n${s('实际观察', 'Observed')}: ${_grantClock(t.issuedAtUnixMs.toInt())}'))
+            ])),
+      ],
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _GrantPresetBar(
+          key: const Key('grant-preset-bar'),
+          selected: _selectedPreset,
+          enabled: enabled,
+          hasScope: _hasScope && _sourceCurrent && !_snapshotStale,
+          hasOriginalGroup: _hasOriginalGroup,
+          directOrigin: _directOrigin,
+          backup: _quickBackup?.name,
+          allowsRace: _fastestAllowsRace,
+          onSelect: _selectPreset,
+        ),
+        if (_editingBoundaries) ...[
+          const SizedBox(height: 8),
+          _permissionDetails(enabled: enabled),
+        ],
+      ]),
+      const SizedBox(height: 12),
+    ];
     return Scaffold(
         appBar: AppBar(
             title: Text(exactTarget == null
@@ -2548,6 +2831,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           coordinator: widget.operations,
                           connectionControlsBuilder:
                               widget.connectionControlsBuilder),
+                      if (quickFirst) ...editor,
                       _contextOverview(exactTarget),
                       ExperienceSectionHeading(
                         key: _savedPermissionsKey,
@@ -2584,199 +2868,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           'Manage all permissions for this profile')),
                     ),
                   ),
-                if (!waitingForTarget) ...[
+                if (!waitingForTarget && !quickFirst) ...[
                   const Divider(height: 32),
-                  Text(
-                      exactTarget == null
-                          ? s('在原配置上授权',
-                              'Authorize on the original configuration')
-                          : s('审阅此目标的授权', 'Review permission for this target'),
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  if (_draftScopeLabel != null && !_hasScope)
-                    Text(
-                        '${s('草稿范围', 'Draft scope')}: $_draftScopeLabel\n${s('许可意图已保留。请重新选择范围；跨组许可需重新勾选，再预览并确认保存。', 'Permission intent is retained. Select the scope again and reselect any other groups, then preview and confirm saving.')}',
-                        key: const Key('grant-draft-scope')),
-                  if (exactTarget == null)
-                    ExperienceSegmentedControl<int>(
-                        segments: [
-                          ButtonSegment(
-                              value: 0, label: Text(s('策略组', 'Groups'))),
-                          ButtonSegment(
-                              value: 1, label: Text(s('实际规则', 'Actual rules'))),
-                          ButtonSegment(
-                              value: 2, label: Text(s('具体目标', 'Targets'))),
-                        ],
-                        selected: _targets
-                            ? 2
-                            : _rules
-                                ? 1
-                                : 0,
-                        onChanged: enabled
-                            ? (v) {
-                                setState(() {
-                                  _rememberScopeDraft();
-                                  _retireEditedReview();
-                                  _choices = null;
-                                  _groups = null;
-                                  _selectedGroup = null;
-                                  _selectedRule = null;
-                                  _selectedTarget = null;
-                                  _targets = v == 2;
-                                  _rules = v == 1;
-                                });
-                                _load();
-                              }
-                            : null),
-                  if (_choices == null)
-                    Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                  _busy
-                                      ? s('正在读取当前范围信息…',
-                                          'Reading current scope information…')
-                                      : _snapshotStale
-                                          ? s('范围信息已失效。请刷新后重新选择；许可意图已保留，跨组许可需重新勾选，不会自动保存。',
-                                              'Scope information is no longer valid. Refresh and select again; permission intent is retained, other groups must be reselected and nothing is saved automatically.')
-                                          : s('当前范围来源尚未确认。请检查连接状态后刷新范围。',
-                                              'The current scope source is unconfirmed. Check the connection state, then refresh the scope.'),
-                                  key: const Key('grant-choices-status')),
-                              const SizedBox(height: 8),
-                              OutlinedButton.icon(
-                                  key: const Key('grant-refresh-scope'),
-                                  onPressed: enabled ? () => _load() : null,
-                                  icon: const Icon(Icons.refresh),
-                                  label: Text(s('刷新范围', 'Refresh scope'))),
-                            ])),
-                  if (exactTarget == null && !_targets && !_rules)
-                    RadioGroup<String>(
-                        groupValue: _selectedGroup,
-                        onChanged: (v) {
-                          if (enabled) {
-                            setState(() {
-                              _selectedGroup = v;
-                              _selectedRule = null;
-                              _retireEditedReview();
-                              _selectedTarget = null;
-                              _clearOtherGroupSelection();
-                            });
-                          }
-                        },
-                        child: ExperienceSelectionRow.group([
-                          for (final g in _choices?.groups ??
-                              <pb.EnhancementGrantGroupChoice>[])
-                            ExperienceSelectionRow.radio<String>(
-                                value: g.name,
-                                enabled: enabled,
-                                title: Text(g.name),
-                                subtitle: Text([
-                                  if (g.rawSelected.isNotEmpty)
-                                    s('配置所选成员 ${g.rawSelected}',
-                                        'Profile selection: ${g.rawSelected}'),
-                                  s('${g.effectiveMemberCount} 个可用成员',
-                                      '${g.effectiveMemberCount} available members'),
-                                ].join(' · ')))
-                        ])),
-                  if (exactTarget == null && _rules)
-                    RadioGroup<int>(
-                        groupValue: _selectedRule,
-                        onChanged: (v) {
-                          if (enabled) {
-                            setState(() {
-                              _selectedRule = v;
-                              _selectedGroup = null;
-                              _retireEditedReview();
-                              _selectedTarget = null;
-                              _clearOtherGroupSelection();
-                            });
-                          }
-                        },
-                        child: ExperienceSelectionRow.group([
-                          for (final r in _choices?.rules ??
-                              <pb.EnhancementGrantRuleChoice>[])
-                            ExperienceSelectionRow.radio<int>(
-                                value: r.bindingOrdinal,
-                                disabledReason: enabled
-                                    ? s('仅可选择已启用且能识别原策略组的规则。',
-                                        'Choose an enabled rule with a known original group.')
-                                    : null,
-                                enabled: enabled &&
-                                    r.descriptorKnown &&
-                                    !r.disabled &&
-                                    r.adapterIsGroup,
-                                title: Text(targetMatchedRuleTitle(
-                                    context, r.kind, r.value)),
-                                subtitle: Text(
-                                    '${r.originalAdapter} · ${s('原配置出口', 'original egress')}'))
-                        ])),
-                  if (_choices != null &&
-                      _choices!.nextOffset != 0 &&
-                      _choices!.nextOffset < _choices!.totalChoices)
-                    OutlinedButton(
-                        onPressed: enabled
-                            ? () => _load(offset: _choices!.nextOffset)
-                            : null,
-                        child: Text(s('下一页', 'Next page'))),
-                  if (_targets) ...[
-                    Text(s('仅使用真实访问记录的精确目标与实际原规则；不会根据域名后缀、共享 IP 或默认端口推断。',
-                        'Use exact targets and actual original matches from real access records; never infer from domain suffixes, shared IP or a default port.')),
-                    if (exactTarget == null &&
-                        !_busy &&
-                        (_choices?.targetReviewSupported != true ||
-                            targetChoices.isEmpty))
-                      Text(s('尚未取得此目标可审阅的真实匹配记录。请在连接此配置后访问目标，再重新读取；不会自动探测补齐。',
-                          'No reviewable actual match is available. Access the target while this configuration is connected, then reload; no automatic probe will fill the gap.')),
-                    RadioGroup<String>(
-                        groupValue: _selectedTarget?.observationRef,
-                        onChanged: (ref) {
-                          if (!enabled) return;
-                          setState(() {
-                            _selectedTarget = targetChoices
-                                .singleWhere((t) => t.observationRef == ref);
-                            if (!_hasOriginalGroup) _within = false;
-                            _selectedGroup = null;
-                            _selectedRule = null;
-                            _retireEditedReview();
-                            _clearOtherGroupSelection();
-                          });
-                          _scheduleDeadline();
-                        },
-                        child: ExperienceSelectionRow.group([
-                          for (final t in targetChoices)
-                            ExperienceSelectionRow.radio<String>(
-                                value: t.observationRef,
-                                disabledReason: enabled
-                                    ? s('此匹配记录已失效或缺少可用的原规则。请刷新范围。',
-                                        'This match expired or lacks a usable original rule. Refresh the scope.')
-                                    : null,
-                                enabled: enabled && _canSelectTargetChoice(t),
-                                title: Text(_grantEndpoint(
-                                    context,
-                                    t.target.value,
-                                    t.target.port,
-                                    t.target.protocol,
-                                    t.target.family)),
-                                subtitle: Text(
-                                    '${targetMatchedRuleTitle(context, t.rule.kind, t.rule.value)} → ${t.rule.originalAdapter}\n${s('实际观察', 'Observed')}: ${_grantClock(t.issuedAtUnixMs.toInt())}'))
-                        ])),
-                  ],
-                  Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _GrantPresetBar(
-                          key: const Key('grant-preset-bar'),
-                          selected: _selectedPreset,
-                          enabled: enabled,
-                          hasOriginalGroup: _hasOriginalGroup,
-                          onSelect: _selectPreset,
-                        ),
-                        const SizedBox(height: 8),
-                        _permissionDetails(enabled: enabled),
-                      ]),
-                  const SizedBox(height: 12),
+                  ...editor,
                 ],
               ]))),
         ]),
@@ -2804,6 +2898,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       OutlinedButton(
                           key: const Key('grant-preview'),
                           onPressed: previewReason == null ? _preview : null,
+                          style: previewReason == null
+                              ? OutlinedButton.styleFrom(
+                                  backgroundColor:
+                                      Theme.of(context).colorScheme.primary,
+                                  foregroundColor:
+                                      Theme.of(context).colorScheme.onPrimary)
+                              : null,
                           child: Text(s('预览授权范围', 'Preview permission scope'))),
                     ]))));
   }
@@ -2812,148 +2913,3 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
 enum _GrantActivity { loading, previewing, querying, revoking, saving }
 
 enum _GrantInvalidation { configuration, expired }
-
-enum _GrantPreset { safe, boost, custom }
-
-class _GrantPresetBar extends StatelessWidget {
-  const _GrantPresetBar({
-    super.key,
-    required this.selected,
-    required this.enabled,
-    required this.hasOriginalGroup,
-    required this.onSelect,
-  });
-
-  final _GrantPreset? selected;
-  final bool enabled, hasOriginalGroup;
-  final ValueChanged<_GrantPreset> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    String text(String zh, String en) => context.t.isZh ? zh : en;
-    final theme = Theme.of(context);
-    final options = [
-      (
-        _GrantPreset.safe,
-        const Key('grant-preset-safe'),
-        Icons.shield_outlined,
-        text('仅组内换线（推荐）', 'Within-group rerouting (Recommended)'),
-        text('允许后续新连接在原策略组内换线。',
-            'Allow new connections to use another member of the original group.'),
-      ),
-      (
-        _GrantPreset.boost,
-        const Key('grant-preset-boost'),
-        Icons.bolt_rounded,
-        text('允许主动探测与备用尝试', 'Active probing & backup attempts'),
-        text('允许主动探测。冷启动 TLS 握手可在最多两条授权线路上竞速。',
-            'Allow active probes and cold-start TLS handshake races on up to two authorized paths.'),
-      ),
-      (
-        _GrantPreset.custom,
-        const Key('grant-preset-custom'),
-        Icons.tune_rounded,
-        text('专业自定义', 'Custom'),
-        text('逐项选择此范围的选路权限', 'Choose permissions for this scope'),
-      ),
-    ];
-    final cards = options.map((option) {
-      final (preset, key, icon, title, body) = option;
-      final available = hasOriginalGroup || preset == _GrantPreset.custom;
-      final active = available && selected == preset;
-      final canSelect = available && enabled;
-      return Semantics(
-        key: key,
-        button: true,
-        enabled: canSelect,
-        selected: active,
-        child: ExperienceSection(
-          tone: active ? ExperienceTone.action : ExperienceTone.neutral,
-          child: InkWell(
-            onTap: canSelect ? () => onSelect(preset) : null,
-            child: ColoredBox(
-              color: available
-                  ? Colors.transparent
-                  : theme.colorScheme.surfaceContainerLow,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ExperienceIconTile(
-                        available ? icon : Icons.lock_outline_rounded,
-                        size: 30,
-                        tone: active
-                            ? ExperienceTone.action
-                            : ExperienceTone.neutral),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                color: active
-                                    ? theme.colorScheme.primary
-                                    : available
-                                        ? theme.colorScheme.onSurface
-                                        : theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                              )),
-                          const SizedBox(height: 2),
-                          Text(body,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              )),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(builder: (context, constraints) {
-          final inline = constraints.maxWidth >=
-              660 * MediaQuery.textScalerOf(context).scale(1);
-          if (inline) {
-            return IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (index, card) in cards.indexed) ...[
-                    if (index > 0) const SizedBox(width: 8),
-                    Expanded(child: card),
-                  ],
-                ],
-              ),
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, card) in cards.indexed) ...[
-                if (index > 0) const SizedBox(height: 6),
-                card,
-              ],
-            ],
-          );
-        }),
-        if (!hasOriginalGroup)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-                text('原配置使用固定出口。同组预设需要原出口是策略组。',
-                    'The configured exit is fixed. These presets require an original proxy group.'),
-                style: theme.textTheme.bodySmall),
-          ),
-      ],
-    );
-  }
-}
