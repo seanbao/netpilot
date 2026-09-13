@@ -249,8 +249,8 @@ void main() {
                           record: ScopedTargetTransferRecordView(entry),
                           readUnixMs: cacheNow,
                           nowUnixMs: cacheNow))))));
-      await tester.tap(find.text(
-          language == AppLanguage.zh ? '记录来源与范围' : 'Record source and scope'));
+      await tester.tap(
+          find.text(language == AppLanguage.zh ? '技术细节' : 'Technical details'));
       await tester.pumpAndSettle();
       expect(find.byKey(ValueKey('scoped-datagram-attempts:${entry.id}')),
           findsOneWidget);
@@ -305,7 +305,7 @@ void main() {
                           record: ScopedTargetTransferRecordView(entry),
                           readUnixMs: cacheNow,
                           nowUnixMs: cacheNow))))));
-      await tester.tap(find.text(zh ? '记录来源与范围' : 'Record source and scope'));
+      await tester.tap(find.text(zh ? '技术细节' : 'Technical details'));
       await tester.pumpAndSettle();
       expect(
           find.text(

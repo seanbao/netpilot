@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import '../app_strings.dart';
 import '../app/netpilot_theme.dart';
 import '../design/experience_components.dart';
+import '../design/technical_details.dart';
+import '../diagnostics/value_formatters.dart' show formatUnixTimestampMinute;
 import '../design/connection_controls.dart';
 import '../bridge/control_v1_errors.dart';
 import '../bridge/daily_use_models.dart';
@@ -1690,17 +1692,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                               compact: true)),
                     ]),
                     Text(
-                      '${DateTime.fromMillisecondsSinceEpoch(revision.savedAt * 1000).toLocal()}\n${revision.nodeCount} ${_t('节点', 'nodes')} · ${revision.ruleCount} ${_t('附加规则', 'overlay rules')}',
-                      style: const TextStyle(fontFamily: 'monospace'),
+                      '${formatUnixTimestampMinute(revision.savedAt)} · ${revision.nodeCount} ${_t('节点', 'nodes')} · ${revision.ruleCount} ${_t('附加规则', 'overlay rules')}',
                     ),
-                    if (revision.id.isNotEmpty)
-                      Text(
-                          _t('版本 · ${revision.id}',
-                              'Revision · ${revision.id}'),
-                          style: const TextStyle(fontFamily: 'monospace')),
-                    if (revision.contentSha256.isNotEmpty)
-                      SelectableText('SHA-256 · ${revision.contentSha256}',
-                          style: const TextStyle(fontFamily: 'monospace')),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
                       child: TextButton.icon(
@@ -1721,6 +1714,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                         label: Text(_t('预览并恢复', 'Preview and restore')),
                       ),
                     ),
+                    if (revision.id.isNotEmpty ||
+                        revision.contentSha256.isNotEmpty)
+                      TechnicalDetails(key: ValueKey(revision.id), fields: [
+                        if (revision.id.isNotEmpty)
+                          (_t('修订编号', 'Revision ID'), revision.id),
+                        if (revision.contentSha256.isNotEmpty)
+                          ('SHA-256', revision.contentSha256),
+                      ]),
                   ],
                 ),
               ),

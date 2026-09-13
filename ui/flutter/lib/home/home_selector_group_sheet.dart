@@ -14,11 +14,34 @@ typedef HomeSelectorSnapshot = ({
   SelectorGroupOverridesView overrides,
 });
 
-String? _selectedMember(ProxyGroupView group, String? override) =>
-    override ??
-    (group.proxies.isEmpty
-        ? null
-        : group.defaultSelected ?? group.proxies.first);
+({String? member, String label}) _memberSelection(BuildContext context,
+    ProxyGroupView group, String? saved, LiveSelectorGroupView? live) {
+  if (live != null && live.now.isNotEmpty) {
+    return (
+      member: live.now,
+      label: targetText(context, '当前成员', 'Current member')
+    );
+  }
+  if (saved != null && saved.isNotEmpty) {
+    return (
+      member: saved,
+      label: targetText(context, '已保存选择', 'Saved selection')
+    );
+  }
+  final configured = live != null && live.defaultSelected.isNotEmpty
+      ? live.defaultSelected
+      : group.defaultSelected;
+  if (configured != null && configured.isNotEmpty) {
+    return (
+      member: configured,
+      label: targetText(context, '配置默认', 'Profile default')
+    );
+  }
+  return (
+    member: null,
+    label: targetText(context, '当前成员尚未读取', 'Live member not yet read')
+  );
+}
 
 Widget _dynamicPill(BuildContext context) => ExperienceStatusPill(
       label: targetText(context, '动态组', 'Dynamic'),
@@ -50,7 +73,6 @@ class HomeStoppedSelectorGroups extends StatelessWidget {
                       HomeSelectorGroupControl(
                         group: group,
                         manualSelection: overrides?.selections[group.name],
-                        stopped: true,
                         onSwitch: () => showSelectorGroupSheet(
                           context,
                           group: group,
@@ -74,36 +96,34 @@ class HomeSelectorGroupControl extends StatelessWidget {
     required this.manualSelection,
     this.liveGroup,
     this.onSwitch,
-    this.stopped = false,
   });
 
   final ProxyGroupView group;
   final String? manualSelection;
   final LiveSelectorGroupView? liveGroup;
   final VoidCallback? onSwitch;
-  final bool stopped;
 
   @override
   Widget build(BuildContext context) {
-    final member = liveGroup?.now ?? _selectedMember(group, manualSelection);
+    final source = _memberSelection(context, group, manualSelection, liveGroup);
     final usesProvider = liveGroup?.usesProvider ?? group.proxies.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (member != null)
-          Tooltip(
-            message: stopped
-                ? targetText(
-                    context, '已保存选择 · $member', 'Saved selection · $member')
-                : targetText(context, '当前 · $member', 'Current · $member'),
-            child: Text(member,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .labelMedium
-                    ?.copyWith(color: NetPilotTheme.brandDeep)),
-          ),
+        Wrap(
+          spacing: 4,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(source.label, style: Theme.of(context).textTheme.labelSmall),
+            if (source.member case final member?)
+              Text(member,
+                  style: Theme.of(context)
+                      .textTheme
+                      .labelMedium
+                      ?.copyWith(color: NetPilotTheme.brandDeep)),
+          ],
+        ),
         if (usesProvider || manualSelection != null || onSwitch != null)
           Wrap(
             spacing: 6,
@@ -123,11 +143,12 @@ class HomeSelectorGroupControl extends StatelessWidget {
                   style: TextButton.styleFrom(
                     backgroundColor: NetPilotTheme.graphBlue,
                     foregroundColor: NetPilotTheme.brandDeep,
-                    minimumSize: const Size(0, 28),
+                    minimumSize: const Size(48, 28),
+                    visualDensity: VisualDensity.standard,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     shape: const StadiumBorder(),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    tapTargetSize: MaterialTapTargetSize.padded,
                     textStyle: Theme.of(context).textTheme.labelMedium,
                   ),
                   child: Text(targetText(context, '切换', 'Switch')),
@@ -152,37 +173,41 @@ Future<void> showSelectorGroupSheet(
   PathProbeResultView? probeSession,
   Future<bool>? savedGrant,
 }) {
-  savedGrant?.ignore();
-  return showHomeNetworkInspectionSheet<void>(
-    context,
-    constraints: const BoxConstraints(maxWidth: 560),
-    builder: (context) => _SelectorGroupSheet(
-      group: group,
-      overrides: overrides,
-      onSelectGroupMember: onSelectGroupMember,
-      liveGroup: liveGroup,
-      readLiveSelectors: readLiveSelectors,
-      selectionChanges: selectionChanges,
-      currentSelection: currentSelection,
-      probeSession: probeSession,
-      savedGrant: savedGrant,
-    ),
-  );
+  return HomeSelectorMemberPicker(
+    group: group,
+    overrides: overrides,
+    onSelectGroupMember: onSelectGroupMember,
+    liveGroup: liveGroup,
+    readLiveSelectors: readLiveSelectors,
+    selectionChanges: selectionChanges,
+    currentSelection: currentSelection,
+    probeSession: probeSession,
+    savedGrant: savedGrant,
+  ).show(context);
 }
 
-class _SelectorGroupSheet extends StatefulWidget {
-  const _SelectorGroupSheet({
+class HomeSelectorMemberPicker extends StatefulWidget {
+  const HomeSelectorMemberPicker({
+    super.key,
     required this.group,
     required this.overrides,
-    required this.onSelectGroupMember,
-    required this.liveGroup,
-    required this.readLiveSelectors,
-    required this.selectionChanges,
-    required this.currentSelection,
-    required this.probeSession,
-    required this.savedGrant,
+    this.onSelectGroupMember,
+    this.liveGroup,
+    this.readLiveSelectors,
+    this.selectionChanges,
+    this.currentSelection,
+    this.probeSession,
+    this.savedGrant,
+    this.onBack,
   });
 
+  Future<void> show(BuildContext context) {
+    savedGrant?.ignore();
+    return showHomeNetworkInspectionSheet<void>(context,
+        constraints: const BoxConstraints(maxWidth: 560), builder: (_) => this);
+  }
+
+  final VoidCallback? onBack;
   final ProxyGroupView group;
   final SelectorGroupOverridesView overrides;
   final HomeSelectorSelectionAction? onSelectGroupMember;
@@ -195,10 +220,10 @@ class _SelectorGroupSheet extends StatefulWidget {
   final Future<bool>? savedGrant;
 
   @override
-  State<_SelectorGroupSheet> createState() => _SelectorGroupSheetState();
+  State<HomeSelectorMemberPicker> createState() => _SelectorGroupSheetState();
 }
 
-class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
+class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   late SelectorGroupOverridesView _overrides = widget.overrides;
   late LiveSelectorGroupView? _liveGroup = widget.liveGroup;
   bool _reading = false;
@@ -304,19 +329,20 @@ class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
     final override = overrides.selections[group.name];
     final effective = live?.effectiveMembers ?? group.proxies;
     // OP167 can return a bounded inventory with the current member beyond it.
-    final members = live != null && !effective.contains(live.now)
-        ? [live.now, ...effective]
-        : effective;
-    final activeMember = live?.now ?? _selectedMember(group, override);
-    final activeIsSaved =
-        widget.onSelectGroupMember == null && live == null && override != null;
+    final members =
+        live != null && live.now.isNotEmpty && !effective.contains(live.now)
+            ? [live.now, ...effective]
+            : effective;
+    final source = _memberSelection(context, group, override, live);
     final scopeAvailable = selection?.canSwitch != false;
     final canChange = scopeAvailable &&
         widget.onSelectGroupMember != null &&
         members.isNotEmpty;
     String text(String zh, String en) => targetText(context, zh, en);
     final style = Theme.of(context).textTheme;
-    final inlineReset = MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+    final inlineReset =
+        (widget.onBack == null || MediaQuery.sizeOf(context).width >= 480) &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
     final reset = override == null || !canChange
         ? null
         : TextButton(
@@ -385,6 +411,7 @@ class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         HomeNetworkInspectionHeader(
+                          onBack: widget.onBack,
                           icon: Icons.alt_route_rounded,
                           title: group.name,
                           subtitle: text('策略组切换', 'Selector group'),
@@ -421,11 +448,13 @@ class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
                                   ?.copyWith(color: NetPilotTheme.graphMuted),
                             ),
                           ),
-                        if (members.isEmpty && override != null)
+                        if (!members.contains(source.member))
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: Text(text('已保存选择 · $override',
-                                'Saved selection · $override')),
+                            child: Text([
+                              source.label,
+                              if (source.member != null) source.member!
+                            ].join(' · ')),
                           ),
                         if (_reading && members.isNotEmpty)
                           Padding(
@@ -521,7 +550,7 @@ class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
                     itemCount: members.length,
                     itemBuilder: (context, index) {
                       final member = members[index];
-                      final active = member == activeMember;
+                      final active = member == source.member;
                       final nativeDelay = live?.memberLatencyMs[member];
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -575,9 +604,7 @@ class _SelectorGroupSheetState extends State<_SelectorGroupSheet> {
                                             children: [
                                               if (active)
                                                 ExperienceStatusPill(
-                                                  label: activeIsSaved
-                                                      ? text('已保存', 'Saved')
-                                                      : text('当前', 'Current'),
+                                                  label: source.label,
                                                   icon: Icons.check_rounded,
                                                   tone: ExperienceTone.action,
                                                 ),

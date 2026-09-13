@@ -565,7 +565,7 @@ void main() {
       of: find.byKey(const ValueKey('home-connection-ribbon')),
       matching: find.text('智能均衡'),
     );
-    expect(ribbonPolicy, findsOneWidget);
+    expect(ribbonPolicy, findsNothing);
     final ordinaryRouting =
         find.bySemanticsIdentifier('netpilot.home.daily_routing');
     expect(ordinaryRouting, findsNothing);
@@ -575,9 +575,16 @@ void main() {
     await openAdvancedRules(tester);
     expect(find.textContaining('当前策略'), findsNothing);
     await openHome(tester);
-    expect(ribbonPolicy, findsOneWidget);
+    expect(ribbonPolicy, findsNothing);
     await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
     expect(find.text('选路与分流'), findsOneWidget);
+    expect(
+        find.descendant(
+          of: find
+              .bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
+          matching: find.text('智能均衡'),
+        ),
+        findsOneWidget);
     await tester.tap(
       find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier),
     );
@@ -1871,6 +1878,10 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(homeBackSemanticsIdentifier));
     await tester.pumpAndSettle();
     expect(diagnosticPage, findsNothing);
+    expect(find.byType(AppSettingsSheet), findsOneWidget);
+    await tester
+        .tap(find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier));
+    await tester.pumpAndSettle();
     expect(find.byType(SimpleHomePage), findsOneWidget);
     expect(stop.hitTestable(), findsOneWidget);
 
@@ -1886,6 +1897,9 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(diagnosticPage, findsNothing);
+    expect(find.byType(AppSettingsSheet), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller!.text, query);
     expect(stop.hitTestable(), findsOneWidget);
 
@@ -3719,7 +3733,7 @@ void main() {
       findsWidgets,
     );
     expect(find.text('最近样本'), findsWidgets);
-    expect(find.text('完整域名 blocked.example.invalid'), findsOneWidget);
+    expect(find.text('精确域名 blocked.example.invalid'), findsOneWidget);
     expect(find.textContaining('2.0 KB'), findsWidgets);
 
     final observationTitle = find.descendant(
@@ -3760,7 +3774,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('确认生成规则'), findsOneWidget);
     await tester.enterText(
-      find.widgetWithText(TextField, '完整域名'),
+      find.widgetWithText(TextField, '精确域名'),
       'fixed.example.invalid',
     );
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
@@ -3768,7 +3782,7 @@ void main() {
     await openAdvancedRules(tester);
 
     expect(find.text('期望状态码'), findsNothing);
-    expect(find.text('完整域名 fixed.example.invalid'), findsOneWidget);
+    expect(find.text('精确域名 fixed.example.invalid'), findsOneWidget);
     expect(
       find.textContaining(
         '手动顺序 · 7 天 · AUTO, SELECT, demo-ss-1, demo-vmess-1, DIRECT',
@@ -3846,9 +3860,10 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.ensureVisible(find.text('示例站点'));
+    final examplePreset = find.widgetWithText(ActionChip, '示例站点');
+    await tester.ensureVisible(examplePreset);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('示例站点'));
+    await tester.tap(examplePreset.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '探测路径'));
     await tester.pumpAndSettle();
@@ -3939,7 +3954,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('筛选结果：0 条观察，0 条样本'), findsOneWidget);
-    expect(find.text('完整域名 ok.example.invalid'), findsNothing);
+    expect(find.text('精确域名 ok.example.invalid'), findsNothing);
 
     await tester.tap(find.widgetWithText(ChoiceChip, '活跃'));
     await tester.pumpAndSettle();
@@ -4272,7 +4287,7 @@ void main() {
     await tester.tap(details);
     await tester.pumpAndSettle();
 
-    expect(find.text('完整域名 cached.example.invalid'), findsOneWidget);
+    expect(find.text('精确域名 cached.example.invalid'), findsOneWidget);
     expect(find.textContaining('2. 路径学习记录 ·'), findsNothing);
     expect(find.text('DOMAIN cached.example.invalid'), findsNothing);
     expect(find.text('选择路径'), findsOneWidget);
@@ -4298,7 +4313,7 @@ void main() {
     await tester.tap(find.byTooltip('清除此学习记录'));
     await tester.pumpAndSettle();
 
-    expect(find.text('完整域名 cached.example.invalid'), findsNothing);
+    expect(find.text('精确域名 cached.example.invalid'), findsNothing);
     expect(find.textContaining('2. 路径学习记录 ·'), findsNothing);
   });
 
@@ -4321,7 +4336,7 @@ void main() {
     await tester.tap(details);
     await tester.pumpAndSettle();
 
-    expect(find.text('完整域名 cached.example.invalid'), findsOneWidget);
+    expect(find.text('精确域名 cached.example.invalid'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(OutlinedButton, '清除学习记录'));
     await tester.pumpAndSettle();
@@ -4332,14 +4347,14 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
 
-    expect(find.text('完整域名 cached.example.invalid'), findsOneWidget);
+    expect(find.text('精确域名 cached.example.invalid'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(OutlinedButton, '清除学习记录'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '清除全部学习记录'));
     await tester.pumpAndSettle();
 
-    expect(find.text('完整域名 cached.example.invalid'), findsNothing);
+    expect(find.text('精确域名 cached.example.invalid'), findsNothing);
     expect(find.textContaining('2. 路径学习记录 ·'), findsNothing);
   });
 
@@ -4509,7 +4524,7 @@ void main() {
       find.widgetWithText(TextField, '域名后缀'),
       'fixed.example.com',
     );
-    await tester.tap(find.text('固定路径').first);
+    await tester.tap(find.widgetWithText(ChoiceChip, '固定线路'));
     await tester.pumpAndSettle();
 
     expect(find.text('规则策略'), findsNothing);

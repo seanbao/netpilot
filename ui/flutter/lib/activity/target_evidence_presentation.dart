@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../app_strings.dart';
 import '../bridge/target_evidence_models.dart';
-import '../design/experience_components.dart';
 
 String targetText(BuildContext context, String zh, String en) =>
     context.appLanguage == AppLanguage.zh ? zh : en;
@@ -59,13 +58,15 @@ class TargetAddress extends StatelessWidget {
                             targetText(context, '端口 ${target.port}',
                                 'Port ${target.port}'),
                             softWrap: false,
-                            style:
-                                Theme.of(context).textTheme.labelSmall?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
                           ),
                         ),
                       ),
@@ -86,73 +87,59 @@ String targetTimestamp(BuildContext context, int unixMs) {
   return '${time.year}-${pad(time.month)}-${pad(time.day)} ${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}';
 }
 
+String targetMatchedRuleTitle(BuildContext context, String kind, String value) {
+  final label = targetMatchedRuleType(context, kind);
+  return value.isEmpty ? label : '$label $value';
+}
+
 /// A historical Native rule type. It is never inferred from today's catalog,
 /// the rule's position, or its fingerprint.
 String targetMatchedRuleType(BuildContext context, String type) =>
-    switch (type) {
+    switch (type.toUpperCase().replaceAll('-', '')) {
       '' => targetText(context, '未记录', 'Not recorded'),
-      'Domain' => targetText(context, '精确域名（Domain）', 'Exact domain (Domain)'),
-      'DomainSuffix' => targetText(
-          context, '域名后缀（DomainSuffix）', 'Domain suffix (DomainSuffix)'),
-      'DomainKeyword' => targetText(
-          context, '域名关键字（DomainKeyword）', 'Domain keyword (DomainKeyword)'),
-      'DomainRegex' => targetText(context, '域名正则（DomainRegex）',
-          'Domain regular expression (DomainRegex)'),
-      'DomainWildcard' => targetText(
-          context, '域名通配（DomainWildcard）', 'Domain wildcard (DomainWildcard)'),
-      'GeoSite' =>
-        targetText(context, '站点分类（GeoSite）', 'Site category (GeoSite)'),
-      'GeoIP' => targetText(context, 'IP 地域（GeoIP）', 'IP geography (GeoIP)'),
-      'SrcGeoIP' => targetText(
-          context, '源 IP 地域（SrcGeoIP）', 'Source IP geography (SrcGeoIP)'),
-      'IPASN' =>
-        targetText(context, '目标 ASN（IPASN）', 'Destination ASN (IPASN)'),
-      'SrcIPASN' =>
-        targetText(context, '源 ASN（SrcIPASN）', 'Source ASN (SrcIPASN)'),
-      'IPCIDR' => targetText(
-          context, '目标 IP 网段（IPCIDR）', 'Destination IP range (IPCIDR)'),
-      'SrcIPCIDR' => targetText(
-          context, '源 IP 网段（SrcIPCIDR）', 'Source IP range (SrcIPCIDR)'),
-      'IPSuffix' => targetText(
-          context, '目标 IP 后缀（IPSuffix）', 'Destination IP suffix (IPSuffix)'),
-      'SrcIPSuffix' => targetText(
-          context, '源 IP 后缀（SrcIPSuffix）', 'Source IP suffix (SrcIPSuffix)'),
-      'SrcPort' => targetText(context, '源端口（SrcPort）', 'Source port (SrcPort)'),
-      'DstPort' =>
-        targetText(context, '目标端口（DstPort）', 'Destination port (DstPort)'),
-      'InPort' => targetText(context, '入站端口（InPort）', 'Inbound port (InPort)'),
-      'DSCP' => targetText(context, '流量类别（DSCP）', 'Traffic class (DSCP)'),
-      'InUser' => targetText(context, '入站用户（InUser）', 'Inbound user (InUser)'),
-      'InName' => targetText(context, '入站名称（InName）', 'Inbound name (InName)'),
-      'InType' => targetText(context, '入站类型（InType）', 'Inbound type (InType)'),
-      'ProcessName' =>
-        targetText(context, '进程名（ProcessName）', 'Process name (ProcessName)'),
-      'ProcessPath' =>
-        targetText(context, '进程路径（ProcessPath）', 'Process path (ProcessPath)'),
-      'ProcessNameRegex' => targetText(context, '进程名正则（ProcessNameRegex）',
-          'Process name pattern (ProcessNameRegex)'),
-      'ProcessPathRegex' => targetText(context, '进程路径正则（ProcessPathRegex）',
-          'Process path pattern (ProcessPathRegex)'),
-      'ProcessNameWildcard' => targetText(context, '进程名通配（ProcessNameWildcard）',
-          'Process name wildcard (ProcessNameWildcard)'),
-      'ProcessPathWildcard' => targetText(
-          context,
-          '进程路径通配（ProcessPathWildcard）',
-          'Process path wildcard (ProcessPathWildcard)'),
-      'RematchName' =>
-        targetText(context, '名称重匹配（RematchName）', 'Name rematch (RematchName)'),
-      'Network' =>
-        targetText(context, '网络协议（Network）', 'Network protocol (Network)'),
-      'Uid' => targetText(context, '用户 ID（Uid）', 'User ID (Uid)'),
-      'Match' => targetText(context, '兜底匹配（Match）', 'Fallback match (Match)'),
-      'RuleSet' => targetText(context, '规则集（RuleSet）', 'Rule set (RuleSet)'),
-      'SubRules' => targetText(context, '子规则（SubRules）', 'Subrules (SubRules)'),
-      'AND' => targetText(context, '逻辑与（AND）', 'Logical AND'),
-      'OR' => targetText(context, '逻辑或（OR）', 'Logical OR'),
-      'NOT' => targetText(context, '逻辑非（NOT）', 'Logical NOT'),
-      'Unknown' =>
-        targetText(context, '类型未识别（Unknown）', 'Unrecognized type (Unknown)'),
-      _ => type,
+      'DOMAIN' => targetText(context, '精确域名', 'Exact domain'),
+      'DOMAINSUFFIX' => targetText(context, '域名后缀', 'Domain suffix'),
+      'DOMAINKEYWORD' => targetText(context, '域名关键字', 'Domain keyword'),
+      'DOMAINREGEX' => targetText(context, '域名正则', 'Domain regular expression'),
+      'DOMAINWILDCARD' => targetText(context, '域名通配', 'Domain wildcard'),
+      'GEOSITE' => targetText(context, '站点分类', 'Site category'),
+      'GEOIP' => targetText(context, 'IP 地域', 'IP geography'),
+      'SRCGEOIP' => targetText(context, '源 IP 地域', 'Source IP geography'),
+      'IPASN' => targetText(context, '目标 ASN', 'Destination ASN'),
+      'SRCIPASN' => targetText(context, '源 ASN', 'Source ASN'),
+      'IPCIDR6' => targetText(context, 'IPv6 网段', 'IPv6 network'),
+      'IPCIDR' => targetText(context, '目标 IP 网段', 'Destination IP range'),
+      'SRCIPCIDR' => targetText(context, '源 IP 网段', 'Source IP range'),
+      'IPSUFFIX' => targetText(context, '目标 IP 后缀', 'Destination IP suffix'),
+      'SRCIPSUFFIX' => targetText(context, '源 IP 后缀', 'Source IP suffix'),
+      'SRCPORT' => targetText(context, '源端口', 'Source port'),
+      'DSTPORT' => targetText(context, '目标端口', 'Destination port'),
+      'INPORT' => targetText(context, '入站端口', 'Inbound port'),
+      'DSCP' => targetText(context, '流量类别', 'Traffic class'),
+      'INUSER' => targetText(context, '入站用户', 'Inbound user'),
+      'INNAME' => targetText(context, '入站名称', 'Inbound name'),
+      'INTYPE' => targetText(context, '入站类型', 'Inbound type'),
+      'PROCESSNAME' => targetText(context, '进程名', 'Process name'),
+      'PROCESSPATH' => targetText(context, '进程路径', 'Process path'),
+      'PROCESSNAMEREGEX' =>
+        targetText(context, '进程名正则', 'Process name pattern'),
+      'PROCESSPATHREGEX' =>
+        targetText(context, '进程路径正则', 'Process path pattern'),
+      'PROCESSNAMEWILDCARD' =>
+        targetText(context, '进程名通配', 'Process name wildcard'),
+      'PROCESSPATHWILDCARD' =>
+        targetText(context, '进程路径通配', 'Process path wildcard'),
+      'REMATCHNAME' => targetText(context, '名称重匹配', 'Name rematch'),
+      'NETWORK' => targetText(context, '网络协议', 'Network protocol'),
+      'UID' => targetText(context, '用户 ID', 'User ID'),
+      'MATCH' || 'FINAL' => targetText(context, '默认规则', 'Default rule'),
+      'RULESET' => targetText(context, '规则集', 'Rule set'),
+      'SUBRULES' => targetText(context, '子规则', 'Subrules'),
+      'AND' => targetText(context, '逻辑与', 'Logical AND'),
+      'OR' => targetText(context, '逻辑或', 'Logical OR'),
+      'NOT' => targetText(context, '逻辑非', 'Logical NOT'),
+      'UNKNOWN' => targetText(context, '类型未识别', 'Unrecognized type'),
+      _ => targetText(context, '未识别的规则类型', 'Unrecognized rule type'),
     };
 
 String targetConfigurationSource(
@@ -266,24 +253,22 @@ class TargetScopeMessage extends StatelessWidget {
           ),
         );
       }
-      return ExperienceSection(
-          child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(targetText(
-                        context,
-                        '仅观察 · 原配置行为。这里保留原生连接事实，不代表已改善线路、当前网络已核对或 TLS/HTTP/应用成功。',
-                        'Observation only · original configuration behavior. Native connection facts do not mean routing was improved, the current network was verified, or TLS/HTTP/application succeeded.')),
-                    if (limited)
-                      Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(targetText(
-                              context,
-                              '记录可能不完整。容量限制或历史裁剪可能使较早记录不再保留，这不是完整访问历史。',
-                              'Records may be incomplete. Capacity limits or history trimming may remove earlier records; this is not a complete access history.'))),
-                  ])));
+      return Padding(
+          padding: const EdgeInsets.all(12),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(targetText(
+                context,
+                '仅观察 · 原配置行为。这里保留原生连接事实，不代表已改善线路、当前网络已核对或 TLS/HTTP/应用成功。',
+                'Observation only · original configuration behavior. Native connection facts do not mean routing was improved, the current network was verified, or TLS/HTTP/application succeeded.')),
+            if (limited)
+              Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(targetText(
+                      context,
+                      '记录可能不完整。容量限制或历史裁剪可能使较早记录不再保留，这不是完整访问历史。',
+                      'Records may be incomplete. Capacity limits or history trimming may remove earlier records; this is not a complete access history.'))),
+          ]));
     }
     final (title, body) = switch (page.scopeStatus) {
       'current' when page.currentNetworkVerified => (
@@ -344,8 +329,8 @@ class TargetScopeMessage extends StatelessWidget {
           'These records do not describe the current configuration.'),
       'network_changed' => targetText(context, '这些记录不代表当前网络。',
           'These records do not describe the current network.'),
-      _ => targetText(context, '当前网络未核对，不能据此确认访问可用。',
-          'Current network unverified; working access is unconfirmed.'),
+      _ => targetText(context, '这条记录与当前网络的关系待确认。',
+          'This record hasn’t been matched to the current network.'),
     };
     final limited = page.retention.capacitySaturated ||
         page.retention.historyTrimmed ||
@@ -379,6 +364,6 @@ class TargetScopeMessage extends StatelessWidget {
                   'Capacity limits or history trimming may remove earlier records. This is not a complete access history.')))
       ],
     );
-    return compact ? content : ExperienceSection(child: content);
+    return content;
   }
 }

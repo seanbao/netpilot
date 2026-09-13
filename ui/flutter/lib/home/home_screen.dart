@@ -186,8 +186,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }
                 _controller.selectDestination(route);
               },
-              onOpenDiagnostics: () =>
-                  _controller.selectRoute(HomeRoute.advancedDiagnostics),
+              onOpenDiagnostics: () => presenter.openDetailDiagnostics(context),
               onBack: _controller.navigateBack,
               appDiagnostics: state.hostDiagnostics?.app,
             ),

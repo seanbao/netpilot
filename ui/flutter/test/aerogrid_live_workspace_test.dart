@@ -30,7 +30,148 @@ import 'support/tunnel_status_fixtures.dart';
 const _impactAction = Key('live-connections-impact-report');
 
 void main() {
+  testWidgets('selector badge identifies the source of the member', (t) async {
+    final group = ProxyGroupView(
+        name: 'Group', type: 'select', proxies: ['first', 'second']);
+    final configured = ProxyGroupView(
+        name: 'Group',
+        type: 'select',
+        proxies: group.proxies,
+        defaultSelected: 'second');
+    final live = LiveSelectorGroupView(
+        name: 'Group',
+        now: 'first',
+        defaultSelected: 'second',
+        effectiveMembers: group.proxies,
+        usesProvider: false);
+    LiveSelectorGroupView membersOnly(String configuredDefault) =>
+        LiveSelectorGroupView(
+            name: group.name,
+            now: '',
+            defaultSelected: configuredDefault,
+            effectiveMembers: group.proxies,
+            usesProvider: false);
+    for (final (g, saved, observed, label, member) in [
+      (group, null, null, 'Live member not yet read', null),
+      (group, null, membersOnly(''), 'Live member not yet read', null),
+      (group, null, membersOnly('second'), 'Profile default', 'second'),
+      (configured, null, null, 'Profile default', 'second'),
+      (configured, 'second', null, 'Saved selection', 'second'),
+      (configured, 'second', live, 'Current member', 'first'),
+    ]) {
+      await t.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: HomeSelectorGroupControl(
+                      group: g,
+                      manualSelection: saved,
+                      liveGroup: observed)))));
+      expect(find.text(label), findsOneWidget);
+      if (member != null) expect(find.text(member), findsOneWidget);
+      if (observed == null || observed.now.isEmpty) {
+        expect(find.text('Current member'), findsNothing);
+      }
+    }
+  });
+
   setUpAll(loadProductTestFonts);
+
+  testWidgets(
+      'node search, focus and scroll survive picker Back and system Back; Close exits the only sheet',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final profile = ProfileView(
+        id: owner.profileId,
+        sourceName: 'Daily.yaml',
+        configHash: 'profile',
+        engine: 'mihomo',
+        nodes: const [],
+        rules: const [],
+        warnings: const [],
+        proxyGroups: [
+          for (var i = 0; i < 10; i++)
+            ProxyGroupView(
+                name: 'Gateway $i',
+                type: 'select',
+                proxies: ['Edge A', 'Edge B'])
+        ]);
+    final runtime = trafficSnapshot(owner, const []);
+    await _showSelectorWorkspace(tester,
+        size: const Size(393, 873),
+        scale: 1,
+        profile: profile,
+        child: HomeTrafficOverview(
+            owner: owner,
+            profile: profile,
+            minimumStateVersion: runtime.stateVersion,
+            liveWorkspace: true,
+            read: (_) async => runtime,
+            onSelectGroupMember: (action,
+                    {required closeExistingConnections}) async =>
+                HomeSelectorSelectionResult.confirmed(runtime)));
+    await tester.ensureVisible(find.byTooltip('全部节点'));
+    await tester.tap(find.byTooltip('全部节点'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    final search = find.descendant(of: sheet, matching: find.byType(TextField));
+    await tester.enterText(search, 'Gate');
+    await tester.pumpAndSettle();
+    final focus = FocusManager.instance.primaryFocus;
+    final inventory =
+        find.descendant(of: sheet, matching: find.byType(CustomScrollView));
+    final scroll = tester
+        .state<ScrollableState>(find
+            .descendant(of: inventory, matching: find.byType(Scrollable))
+            .first)
+        .position;
+    scroll.jumpTo(32);
+    await tester.pumpAndSettle();
+    final offset = scroll.pixels;
+    expect(offset, greaterThan(0));
+    final switcher = find.descendant(
+        of: sheet,
+        matching: find.byKey(const Key('home-selector-switch:Gateway 0')));
+    Future<void> open() async {
+      final rect = tester.getRect(switcher);
+      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(rect.width, greaterThanOrEqualTo(48));
+      // This point is in the padded hit area, outside the painted 28dp pill.
+      await tester.tapAt(Offset(rect.center.dx, rect.top + 1));
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      expect(find.text('策略组切换'), findsOneWidget);
+      expect(find.byType(ConnectionControlBar, skipOffstage: false),
+          findsOneWidget);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+      await tester.pumpAndSettle();
+      final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+      expect(stop.hitTestable(), findsOneWidget);
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(873 - 240));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+    }
+
+    for (final systemBack in [false, true]) {
+      await open();
+      if (systemBack) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.byType(BackButton));
+      }
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      expect(tester.widget<TextField>(search).controller!.text, 'Gate');
+      expect(scroll.pixels, closeTo(offset, .1));
+      expect(FocusManager.instance.primaryFocus, same(focus));
+    }
+    await open();
+    await tester.tap(find.byTooltip('关闭策略组切换'));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('stopped Home offers a provider selector connection prompt',
       (tester) async {
@@ -269,7 +410,7 @@ void main() {
     Finder member(String name) =>
         find.byKey(ValueKey('home-selector-member:$name'));
     Finder current(String name) =>
-        find.descendant(of: member(name), matching: find.text('当前'));
+        find.descendant(of: member(name), matching: find.text('当前成员'));
     await tap(member('Provider Two'));
     expect(writes, 1);
     expect(find.text('正在执行其他操作，请稍候'), findsOneWidget);
@@ -296,7 +437,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(current('Provider Two'), findsOneWidget);
     expect(find.text('已切换至 Provider Two · 作用于新连接'), findsOneWidget);
-    await tap(find.byTooltip('关闭策略组切换'));
+    await tap(find.byType(BackButton));
     expect(
         find
             .descendant(of: modal, matching: find.text('Stream Two'))
@@ -307,7 +448,7 @@ void main() {
 
     await tap(gateway);
     expect(reads, 4);
-    await tap(find.byTooltip('关闭策略组切换'));
+    await tap(find.byType(BackButton));
     expect(reads, 4);
     stopped = true;
     await resume();
@@ -367,7 +508,8 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     final active = find.byKey(const Key('home-selector-member:$current'));
-    expect(find.descendant(of: active, matching: find.text('当前')).hitTestable(),
+    expect(
+        find.descendant(of: active, matching: find.text('当前成员')).hitTestable(),
         findsOneWidget);
     expect(
         find.text('配置默认节点 · $configuredDefault').hitTestable(), findsOneWidget);
@@ -434,8 +576,8 @@ void main() {
     final reset = find.byKey(const Key('home-selector-reset'));
     Finder member(String name) =>
         find.byKey(ValueKey('home-selector-member:$name'));
-    Finder current(String name) =>
-        find.descendant(of: member(name), matching: find.text('当前'));
+    Finder badge(String name, String source) =>
+        find.descendant(of: member(name), matching: find.text(source));
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
       await tester.tap(finder);
@@ -447,7 +589,7 @@ void main() {
     expect(find.text('策略组切换'), findsOneWidget);
     expect(stop.hitTestable(), findsOneWidget);
     expect(close.hitTestable(), findsOneWidget);
-    expect(current('Edge Japan'), findsOneWidget);
+    expect(badge('Edge Japan', '配置默认'), findsOneWidget);
     expect(find.text('34 ms'), findsOneWidget);
     expect(find.text('超时'), findsOneWidget);
     expect(find.text('失败'), findsOneWidget);
@@ -464,7 +606,7 @@ void main() {
         isA<SelectGroupMemberAction>()
             .having((action) => action.groupName, 'group', 'Gateway')
             .having((action) => action.memberName, 'member', 'Edge West'));
-    expect(current('Edge West'), findsOneWidget);
+    expect(badge('Edge West', '已保存选择'), findsOneWidget);
     expect(find.text('已切换至 Edge West · 作用于新连接'), findsOneWidget);
     await tap(close.hitTestable());
     expect(inCard('Edge West'), findsOneWidget);
@@ -476,21 +618,21 @@ void main() {
     final rowSwitch = find.descendant(of: inventory, matching: switchGroup);
     await tap(rowSwitch);
     expect(grantReads, 2);
-    expect(current('Edge West'), findsOneWidget);
+    expect(badge('Edge West', '已保存选择'), findsOneWidget);
     expect(stop.hitTestable(), findsOneWidget);
     expect(tester.widget<SwitchListTile>(closeConnections).value, isFalse);
     await tap(closeConnections);
     expect(tester.widget<SwitchListTile>(closeConnections).value, isTrue);
     await tap(member('Edge Japan'));
     expect(client.calls[1].closeExisting, isTrue);
-    expect(current('Edge Japan'), findsOneWidget);
+    expect(badge('Edge Japan', '已保存选择'), findsOneWidget);
     await tap(reset);
     expect(
         client.calls[2].action,
         isA<ResetGroupSelectionAction>()
             .having((action) => action.groupName, 'group', 'Gateway'));
     expect(client.calls[2].closeExisting, isTrue);
-    expect(current('Edge Japan'), findsOneWidget);
+    expect(badge('Edge Japan', '配置默认'), findsOneWidget);
     expect(find.text('已恢复默认 · 作用于新连接'), findsOneWidget);
     expect(reset, findsNothing);
     expect(tester.takeException(), isNull);
@@ -682,7 +824,7 @@ void main() {
         Finder member(String name) =>
             find.byKey(ValueKey('home-selector-member:$name'));
         Finder current(String name) =>
-            find.descendant(of: member(name), matching: find.text('当前'));
+            find.descendant(of: member(name), matching: find.text('当前成员'));
         await tap(find.byTooltip('全部节点'));
         await tap(find.descendant(
             of: sheet,
@@ -699,6 +841,8 @@ void main() {
         expect(find.text('143 ms'), findsOneWidget);
         await tap(member(second));
         expect(selected, second);
+        await tester.scrollUntilVisible(member(second), 70,
+            scrollable: scrollable);
         expect(current(second), findsOneWidget);
         final reset = find.byKey(const Key('home-selector-reset'));
         await tester.scrollUntilVisible(reset, -70, scrollable: scrollable);
@@ -1064,9 +1208,11 @@ void main() {
           await tester.pumpWidget(app());
           await tester.pumpAndSettle();
           final action = find.byKey(_impactAction);
-          expect(find.text(text('已拦截 2 次首包回退', 'First-packet fallbacks: 2')),
+          expect(find.text(text('首包回退 2 次', 'First-packet fallbacks: 2')),
               findsOneWidget);
-          expect(find.text(text('已优化 1 条传输线路', 'Transfer optimizations: 1')),
+          expect(
+              find.text(
+                  text('根据传输记录选线 1 次', 'Selected using transfer history: 1')),
               findsOneWidget);
           expect(find.text(text('获准试用 1 条', 'Approved trials: 1')),
               findsOneWidget);
@@ -1090,9 +1236,7 @@ void main() {
               inSheet(find.bySemanticsIdentifier('netpilot.stop_tunnel'));
           final scroll = inSheet(find.byType(Scrollable));
           expect(
-              find
-                  .text(text('本次领航战报', 'Session autopilot impact'))
-                  .hitTestable(),
+              find.text(text('本次换线记录', 'Rerouting this session')).hitTestable(),
               findsOneWidget);
           expect(close.hitTestable(), findsOneWidget);
           expect(stop.hitTestable(), findsOneWidget);
@@ -1131,11 +1275,11 @@ void main() {
           }
 
           for (final (label, value) in [
-            (text('已智能换线', 'Smart reroutes'), '4'),
-            (text('首包回退保护', 'First-packet fallbacks'), '2'),
-            (text('传输择优', 'Transfer optimizations'), '1'),
+            (text('已换线', 'Rerouted'), '4'),
+            (text('首包回退', 'First-packet fallbacks'), '2'),
+            (text('根据传输记录选线', 'Selected using transfer history'), '1'),
           ]) {
-            final title = inSheet(find.text(label));
+            final title = inSheet(find.text(label)).first;
             await tester.scrollUntilVisible(title, 90, scrollable: scroll);
             final tile = find
                 .ancestor(of: title, matching: find.byType(ExperienceSection))
@@ -1153,7 +1297,7 @@ void main() {
           Finder fact(String value) =>
               find.descendant(of: card, matching: find.text(value));
           for (final value in [
-            text('测速择优', 'Transfer-based selection'),
+            text('根据传输记录选线', 'Selected using transfer history'),
             text('原配置出口', 'Original route'),
             'Gateway → Edge West',
             text('实际出口', 'Actual exit'),
@@ -1172,7 +1316,7 @@ void main() {
           expect(download.hitTestable(), findsOneWidget);
           await tester.tap(download);
           await tester.pumpAndSettle();
-          expect(find.text(text('本次领航战报', 'Session autopilot impact')),
+          expect(find.text(text('本次换线记录', 'Rerouting this session')),
               findsNothing);
           if (opensTarget) {
             expect(opened.single.value, 'download.example');
@@ -1437,8 +1581,12 @@ void main() {
         expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
             findsOneWidget);
         expect(close.hitTestable(), findsOneWidget);
-        expect(find.descendant(of: overview, matching: find.text('全部连接平稳')),
-            findsOneWidget);
+        final status = tester.widget<ExperienceStatusPill>(find
+            .descendant(
+                of: overview, matching: find.byType(ExperienceStatusPill))
+            .first);
+        expect(status.label, '全部连接平稳');
+        expect(status.tone, ExperienceTone.positive);
         for (final value in ['9', '1', '0']) {
           expect(find.descendant(of: overview, matching: find.text(value)),
               findsOneWidget);

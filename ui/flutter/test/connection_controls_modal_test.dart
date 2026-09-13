@@ -46,6 +46,39 @@ import 'support/target_evidence_fixtures.dart';
 import 'persistent_repair_journey_test.dart' as repair;
 
 void main() {
+  for (final topic in [NetPilotHelpTopic.routing, NetPilotHelpTopic.glossary]) {
+    testWidgets('Help opens and focuses the requested ${topic.name} topic',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const t = AppStrings(AppLanguage.en);
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: Builder(
+                      builder: (context) => TextButton(
+                            child: const Text('Open help'),
+                            onPressed: () => showNetPilotHelpCenter(context,
+                                initialTopic: topic),
+                          ))))));
+      await tester.tap(find.text('Open help'));
+      await tester.pumpAndSettle();
+      final heading = find.text(topic == NetPilotHelpTopic.routing
+          ? t.helpRoutingAndYaml
+          : t.helpGlossary);
+      expect(heading.hitTestable(), findsOneWidget);
+      expect(Focus.of(tester.element(heading)).hasPrimaryFocus, isTrue);
+      expect(
+          find.text(topic == NetPilotHelpTopic.routing
+              ? t.helpRoutingYaml
+              : t.helpGlossaryYaml),
+          findsOneWidget);
+    });
+  }
+
   setUpAll(() async {
     if (_visualReviewDirectory != null) await loadProductTestFonts();
     LicenseRegistry.addLicense(() async* {

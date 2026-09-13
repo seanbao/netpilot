@@ -478,8 +478,8 @@ void main() {
               ? '最近读取时的来源: 有效'
               : 'Source at last read: Valid'),
           findsOneWidget);
-      await tester.tap(find.text(
-          language == AppLanguage.zh ? '记录来源与范围' : 'Record source and scope'));
+      await tester.tap(
+          find.text(language == AppLanguage.zh ? '技术细节' : 'Technical details'));
       await tester.pumpAndSettle();
       expect(
           find.textContaining(language == AppLanguage.zh
@@ -529,9 +529,8 @@ void main() {
         final title =
             language == AppLanguage.zh ? '代理通道等待' : 'Proxy command waiting';
         expect(find.text(title), findsNothing);
-        await tester.tap(find.text(language == AppLanguage.zh
-            ? '记录来源与范围'
-            : 'Record source and scope'));
+        await tester.tap(find
+            .text(language == AppLanguage.zh ? '技术细节' : 'Technical details'));
         await tester.pumpAndSettle();
         expect(find.text(title), findsOneWidget);
         expect(find.textContaining('P50 42 ms'), findsOneWidget);

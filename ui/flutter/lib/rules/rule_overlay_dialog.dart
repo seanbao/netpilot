@@ -9,6 +9,7 @@ import '../bridge/models.dart';
 import '../design/connection_controls.dart';
 import '../design/connection_choice_field.dart';
 import '../design/experience_components.dart';
+import '../design/technical_details.dart';
 import '../widgets/presentation.dart';
 import 'path_order_editor.dart';
 import 'rule_overlay_editor.dart';
@@ -402,14 +403,6 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                     Text(t.ruleDraftReviewBody),
                     const SizedBox(height: 12),
                     Text(t.ruleDraftDifference(
-                        t.profile,
-                        before.profileContentSha256,
-                        current.profileContentSha256)),
-                    Text(t.ruleDraftDifference(
-                        t.policy,
-                        _policyDescription(before),
-                        _policyDescription(current))),
-                    Text(t.ruleDraftDifference(
                         t.match,
                         _ruleDescription(before.originalRule),
                         _ruleDescription(current.originalRule))),
@@ -417,6 +410,34 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                         t.candidatePathMode,
                         before.availablePaths.map((p) => p.label).join(', '),
                         current.availablePaths.map((p) => p.label).join(', '))),
+                    if (before.policySha256 != current.policySha256)
+                      Text(t.ruleDraftDifference(
+                          t.policy,
+                          _policyDescription(before),
+                          _policyDescription(current))),
+                    if (before.profileContentSha256 !=
+                        current.profileContentSha256)
+                      Text(t.isZh
+                          ? '配置文件内容已变化。'
+                          : 'The profile file has changed.'),
+                    TechnicalDetails(fields: [
+                      (
+                        t.isZh ? '原配置 SHA-256' : 'Previous profile SHA-256',
+                        before.profileContentSha256
+                      ),
+                      (
+                        t.isZh ? '现配置 SHA-256' : 'Current profile SHA-256',
+                        current.profileContentSha256
+                      ),
+                      (
+                        t.isZh ? '原策略 SHA-256' : 'Previous policy SHA-256',
+                        before.policySha256
+                      ),
+                      (
+                        t.isZh ? '现策略 SHA-256' : 'Current policy SHA-256',
+                        current.policySha256
+                      ),
+                    ]),
                     if (before.originalRule != null &&
                         current.originalRule == null)
                       Text(t.ruleDraftDeletedRule),
@@ -444,14 +465,22 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
 
   String _policyDescription(RuleDraftBaseline baseline) {
     final policy = baseline.runtimePolicy;
-    if (policy == null) return baseline.policySha256;
+    if (policy == null) {
+      return context.t.isZh ? '未记录策略参数' : 'Policy parameters unavailable';
+    }
     final t = context.t;
-    return '${t.strategy(policy.strategy)} · ${t.cacheTtlLabel(policy.cacheTtlSeconds)} · ${policy.candidatePaths.map((path) => path.label).join(', ')}\n${baseline.policySha256}';
+    return '${t.strategy(policy.strategy)} · ${t.cacheTtlLabel(policy.cacheTtlSeconds)} · ${policy.candidatePaths.map((path) => path.label).join(', ')}';
   }
 
   String _ruleDescription(RuleOverlayDraft? rule) => rule == null
       ? '—'
-      : '${rule.kind} ${rule.value} · ${rule.fixedPath?.label ?? rule.candidatePaths.map((p) => p.label).join(", ")} · ${rule.strategy}';
+      : [
+          matchTitle(context, rule.kind, rule.value),
+          rule.enabled ? context.t.enabled : context.t.disabled,
+          rule.fixedPath?.label ??
+              rule.candidatePaths.map((p) => p.label).join(', '),
+          context.t.strategy(rule.strategy),
+        ].join(' · ');
 
   @override
   Widget build(BuildContext context) {

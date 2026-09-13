@@ -339,10 +339,10 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                   : '$attentionCount connections need attention')
                           : reroutedCount > 0
                               ? text(
-                                  '智能领航生效中 · 已为 $reroutedCount 条连接动态择优',
+                                  '本次有 $reroutedCount 条连接换过线路',
                                   reroutedCount == 1
-                                      ? 'Pilot active · 1 connection rerouted'
-                                      : 'Pilot active · $reroutedCount connections rerouted')
+                                      ? '1 connection was rerouted this session'
+                                      : '$reroutedCount connections were rerouted this session')
                               : projection.hasUnknownSource
                                   ? text('暂无异常回退 · 部分选路来源待确认',
                                       'No recorded fallback · Some routes are unconfirmed')
@@ -350,11 +350,11 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                       'Configured routes active · No fallback observed'),
               details: [
                 if (projection.fallbackCount > 0)
-                  text('已拦截 ${projection.fallbackCount} 次首包回退',
+                  text('首包回退 ${projection.fallbackCount} 次',
                       'First-packet fallbacks: ${projection.fallbackCount}'),
                 if (projection.comparisonCount > 0)
-                  text('已优化 ${projection.comparisonCount} 条传输线路',
-                      'Transfer optimizations: ${projection.comparisonCount}'),
+                  text('根据传输记录选线 ${projection.comparisonCount} 次',
+                      'Selected using transfer history: ${projection.comparisonCount}'),
                 if (projection.trialCount > 0)
                   text('获准试用 ${projection.trialCount} 条',
                       'Approved trials: ${projection.trialCount}'),
@@ -378,6 +378,9 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   : reroutedCount > 0
                       ? () => _showFilter(_ConnectionFilter.rerouted)
                       : adaptiveAction ?? widget.onOpenMap,
+              onOpenProblem: attentionCount == 0
+                  ? null
+                  : () => openLine(projection.attention.first),
               onOpenImpact: reroutedCount == 0
                   ? null
                   : () => showAutopilotImpactSheet(
@@ -409,6 +412,18 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               ),
             )
           : null;
+      final browse = _PanelLink(
+        label: text('查看全部', 'View all'),
+        tooltip: text('展开全量观测', 'Browse all observations'),
+        icon: Icons.list_rounded,
+        onPressed: widget.onBrowseLines,
+      );
+      final fullMap = _PanelLink(
+        label: text('完整图', 'Full map'),
+        tooltip: text('打开完整线路图', 'Open full path map'),
+        onPressed: widget.onOpenMap,
+        icon: Icons.open_in_full_rounded,
+      );
       final routeMap = AeroGridEntrance(
           order: 0,
           child: panel(
@@ -476,12 +491,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                         height: slim ? 170 : 218,
                         onDevice: widget.onOpenProfile,
                       ),
-            _PanelLink(
-              label: text('完整图', 'Full map'),
-              tooltip: text('打开完整线路图', 'Open full path map'),
-              onPressed: widget.onOpenMap,
-              icon: Icons.open_in_full_rounded,
-            ),
+            fullMap,
             badge: telemetryBadge,
             separateBadge: !wide && reroutedCount > 0,
             expandBody: wide,
@@ -614,12 +624,6 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               onTap: () => setState(() => _filter = kind),
             ),
         ],
-      );
-      final browse = _PanelLink(
-        label: text('全量', 'All records'),
-        tooltip: text('展开全量观测', 'Browse all observations'),
-        icon: Icons.list_rounded,
-        onPressed: widget.onBrowseLines,
       );
       final streamBody = Column(
         key: ValueKey((_filter, selected.isEmpty)),
@@ -780,6 +784,7 @@ class _PilotStatusStrip extends StatelessWidget {
     required this.action,
     required this.onPressed,
     this.onOpenImpact,
+    this.onOpenProblem,
   });
 
   final ExperienceTone tone;
@@ -788,14 +793,14 @@ class _PilotStatusStrip extends StatelessWidget {
   final RuntimeNodeTrafficView? traffic;
   final bool trafficIsSessionTotal, isAdaptiveAction;
   final VoidCallback onPressed;
-  final VoidCallback? onOpenImpact;
+  final VoidCallback? onOpenImpact, onOpenProblem;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final (surface, accent) = tone.palette(theme.colorScheme);
     final t = context.t;
-    final status = Row(children: [
+    final readings = Row(children: [
       DecoratedBox(
         decoration: BoxDecoration(
           color: accent,
@@ -849,6 +854,18 @@ class _PilotStatusStrip extends StatelessWidget {
         ),
       ),
     ]);
+    final status = onOpenProblem == null
+        ? readings
+        : Semantics(
+            button: true,
+            hint: t.isZh ? '查看异常目标' : 'Open the affected target',
+            child: InkWell(
+                onTap: onOpenProblem,
+                borderRadius: BorderRadius.circular(8),
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: readings)),
+          );
     final style = TextButton.styleFrom(
       foregroundColor: isAdaptiveAction ? NetPilotTheme.brand : accent,
       backgroundColor: isAdaptiveAction ? NetPilotTheme.graphBlue : surface,
@@ -893,7 +910,7 @@ class _PilotStatusStrip extends StatelessWidget {
                   textStyle: theme.textTheme.labelSmall
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
-                child: Text(t.isZh ? '领航战报' : 'Impact'),
+                child: Text(t.isZh ? '换线记录' : 'Reroutes'),
               ),
             ],
           );

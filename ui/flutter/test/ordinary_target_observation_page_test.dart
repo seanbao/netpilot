@@ -428,15 +428,9 @@ void main() {
       await tester.tap(find.byKey(const Key('target-observations')));
       await tester.pumpAndSettle();
       final zh = language == AppLanguage.zh;
-      expect(
-          find.text(zh
-              ? '匹配规则类型: 规则集（RuleSet）'
-              : 'Matched rule type: Rule set (RuleSet)'),
+      expect(find.text(zh ? '匹配规则类型: 规则集' : 'Matched rule type: Rule set'),
           findsOneWidget);
-      expect(
-          find.text(zh
-              ? '匹配规则类型: 兜底匹配（Match）'
-              : 'Matched rule type: Fallback match (Match)'),
+      expect(find.text(zh ? '匹配规则类型: 默认规则' : 'Matched rule type: Default rule'),
           findsOneWidget);
       expect(
           find.text(

@@ -444,8 +444,11 @@ Future<void> show(WidgetTester t, Grants client,
 Future<void> review(WidgetTester t) async {
   final groupChoice = find.byWidgetPredicate(
       (w) => w is RadioListTile<String> && w.value == 'Proxy');
-  await t.scrollUntilVisible(groupChoice, 300,
-      scrollable: find.byType(Scrollable).first);
+  final editorScroll = find.byType(Scrollable).first;
+  final position = t.state<ScrollableState>(editorScroll).position;
+  await t.scrollUntilVisible(
+      groupChoice, (position.viewportDimension / 2).clamp(32, 200).toDouble(),
+      scrollable: editorScroll);
   // Long translated copy can leave only the radio's leading edge visible.
   // Scroll the complete choice into the actual editor viewport before tapping.
   await Scrollable.ensureVisible(t.element(groupChoice), alignment: .5);
@@ -751,8 +754,32 @@ void main() {
           ..savedState = state.$1;
         final zh = language == AppLanguage.zh;
         await show(t, c, language: language, viewport: const Size(393, 851));
-        final savedState = find.textContaining(
-            '${zh ? '保存状态' : 'Saved state'}: ${zh ? state.$2 : state.$3}\n${zh ? '保存不等于正在执行或已改善访问' : 'Saved does not mean executing or improved access'}');
+        final details = find.text(zh ? '全部权限明细' : 'All permission details');
+        await t.scrollUntilVisible(details, 160,
+            scrollable: find.byType(Scrollable).first);
+        expect(find.text(zh ? '原组内' : 'Within original group'), findsOneWidget);
+        expect(find.text(zh ? '并发回退' : 'Hedging'), findsNothing);
+        await t.tap(details);
+        await t.pumpAndSettle();
+        for (final (label, allowed) in [
+          (zh ? '原组内' : 'Within original group', true),
+          (zh ? '跨组' : 'Across groups', false),
+          (zh ? '直连→代理' : 'Direct → proxy', false),
+          (zh ? '代理→直连' : 'Proxy → direct', false),
+          (zh ? '主动探测' : 'Active probes', false),
+          (zh ? '并发回退' : 'Hedging', false),
+        ]) {
+          final value =
+              allowed ? (zh ? '允许' : 'Allowed') : (zh ? '不允许' : 'Not allowed');
+          expect(find.text('$label · $value'), findsOneWidget);
+        }
+        final savedCopy = AppStrings(language).savedReroutingPermission;
+        final savedState = find.text([
+          "${zh ? '保存状态' : 'Saved state'}: ${zh ? state.$2 : state.$3}",
+          if (state.$1 == 'active') savedCopy,
+        ].join('\n'));
+        expect(find.textContaining(savedCopy),
+            state.$1 == 'active' ? findsOneWidget : findsNothing);
         await t.scrollUntilVisible(savedState, 200,
             scrollable: find.byType(Scrollable).first);
         await Scrollable.ensureVisible(t.element(savedState), alignment: .5);
@@ -816,8 +843,7 @@ void main() {
             language: language,
             intentStore: store,
             viewport: const Size(393, 851));
-        final imported = find.textContaining(
-            zh ? '保存状态: 导入后待审阅' : 'Saved state: Imported; review required');
+        final imported = find.text(zh ? '导入后待审阅' : 'Imported; review required');
         expect(imported, findsOneWidget);
         expect(c.previews, 0);
         expect(c.prepares, 0);
@@ -895,19 +921,24 @@ void main() {
             originalSlot.record.writeToBuffer());
         expect(
             find.text(zh ? '授权已撤销。' : 'Permission revoked.'), findsOneWidget);
-        final revokedState =
-            find.textContaining(zh ? '保存状态: 已撤销' : 'Saved state: Revoked');
+        final revokedState = find.text(zh ? '已撤销' : 'Revoked');
         // Ending collapses the pending disclosure; return to its saved-state
         // row to read the terminal status, without changing the viewport checks.
         await t.scrollUntilVisible(revokedState, -200,
             scrollable: find.byType(Scrollable).first);
         await t.pumpAndSettle();
         expect(revokedState, findsOneWidget);
-        expect(
-            find.textContaining(zh
-                ? '保存不等于正在执行或已改善访问'
-                : 'Saved does not mean executing or improved access'),
+        final allPermissions =
+            find.text(zh ? '全部权限明细' : 'All permission details');
+        await t.ensureVisible(allPermissions);
+        await t.tap(allPermissions);
+        await t.pumpAndSettle();
+
+        expect(find.text(zh ? '保存状态: 已撤销' : 'Saved state: Revoked'),
             findsOneWidget);
+        expect(
+            find.textContaining(AppStrings(language).savedReroutingPermission),
+            findsNothing);
         expect(find.textContaining('imported_pending_review'), findsNothing);
         expect(find.text(zh ? '撤销' : 'Revoke'), findsNothing);
         expect(find.text(zh ? '结束待审阅' : 'End pending review'), findsNothing);
@@ -1521,7 +1552,7 @@ void main() {
     // No ensureVisible, drag or scroll is allowed after the Done action.
     expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
     expectInViewport(t, find.text('已保存的授权'));
-    expectInViewport(t, find.textContaining('保存状态: 已授权'));
+    expectInViewport(t, find.text('已授权'));
     expect(c.choiceReads, readsAfterSave);
     expect(c.previews, 1);
     expect(c.prepares, 1);
@@ -1600,9 +1631,9 @@ void main() {
         isNull);
     await t.drag(find.byType(ListView), const Offset(0, 2000));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.textContaining('保存状态: 已授权'), 200,
+    await t.scrollUntilVisible(find.text('已授权'), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(find.textContaining('保存状态: 已授权'), findsOneWidget);
+    expect(find.text('已授权'), findsOneWidget);
     await review(t);
     expectInViewport(t, find.byKey(const Key('grant-confirm')));
     expect(c.previews, 2);
@@ -2586,6 +2617,29 @@ void main() {
     expect(find.text('当前执行上下文未确认'), findsOneWidget);
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
   });
+  testWidgets('Preview explains the missing scope and action beside the button',
+      (tester) async {
+    final client = Grants();
+    await show(tester, client);
+    final preview = find.byKey(const Key('grant-preview'));
+    final missing = find.byKey(const Key('grant-preview-reason'));
+    expect(tester.widget<Text>(missing).data, '先选一个策略组');
+    expect(tester.getBottomLeft(missing).dy,
+        lessThanOrEqualTo(tester.getTopLeft(preview).dy));
+    final group = find.widgetWithText(RadioListTile<String>, 'Proxy');
+    await tester.ensureVisible(group);
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(missing).data, '至少允许一项行为');
+    await tester.ensureVisible(find.byKey(const Key('grant-within')));
+    await tester.tap(find.byKey(const Key('grant-within')));
+    await tester.pumpAndSettle();
+    expect(missing, findsNothing);
+    expect(tester.widget<OutlinedButton>(preview).onPressed, isNotNull);
+    expect(client.previews, 0);
+    expect(client.sends, 0);
+  });
+
   testWidgets('another connected profile cannot supply initial grant source',
       (t) async {
     final c = Grants();

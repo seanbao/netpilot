@@ -396,6 +396,230 @@ class AeroGridEntrance extends StatelessWidget {
   }
 }
 
+/// Mutually exclusive views with equal hit areas and directional keyboard selection.
+class ExperienceSegmentedControl<T> extends StatefulWidget {
+  const ExperienceSegmentedControl({
+    super.key,
+    required this.segments,
+    required this.selected,
+    required this.onChanged,
+  }) : assert(segments.length > 1);
+
+  final List<ButtonSegment<T>> segments;
+  final T selected;
+  final ValueChanged<T>? onChanged;
+
+  @override
+  State<ExperienceSegmentedControl<T>> createState() =>
+      _ExperienceSegmentedControlState<T>();
+}
+
+class _ExperienceSegmentedControlState<T>
+    extends State<ExperienceSegmentedControl<T>> {
+  final _focus = <T, FocusNode>{};
+
+  @override
+  void didUpdateWidget(ExperienceSegmentedControl<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final values = widget.segments.map((segment) => segment.value).toSet();
+    for (final value
+        in _focus.keys.where((key) => !values.contains(key)).toList()) {
+      _focus.remove(value)!.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final node in _focus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _move(int index, int step) {
+    final segments = widget.segments;
+    for (var offset = 1; offset <= segments.length; offset++) {
+      final next = segments[(index + step * offset) % segments.length];
+      if (next.enabled) {
+        _focus[next.value]?.requestFocus();
+        widget.onChanged?.call(next.value);
+        return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = widget.segments;
+    final index = segments.indexWhere((s) => s.value == widget.selected);
+    final direction = Directionality.of(context) == TextDirection.ltr ? 1 : -1;
+    final theme = Theme.of(context);
+    final radius = BorderRadius.circular(NetPilotRadii.control);
+    return DecoratedBox(
+      decoration:
+          BoxDecoration(color: const Color(0xffeef2f7), borderRadius: radius),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: IntrinsicWidth(
+          child: Stack(children: [
+            if (index >= 0)
+              Positioned.fill(
+                child: AnimatedAlign(
+                  duration: ExperienceMotion.transition(context),
+                  curve: ExperienceMotion.curve,
+                  alignment: AlignmentDirectional(
+                      -1 + 2 * index / (segments.length - 1), 0),
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / segments.length,
+                    heightFactor: 1,
+                    child: DecoratedBox(
+                        decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: radius,
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x160f172a),
+                            blurRadius: 3,
+                            offset: Offset(0, 1))
+                      ],
+                    )),
+                  ),
+                ),
+              ),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              for (final (i, segment) in segments.indexed)
+                Expanded(
+                    child: MergeSemantics(
+                        child: Semantics(
+                  selected: i == index,
+                  inMutuallyExclusiveGroup: true,
+                  child: Actions(
+                    actions: {
+                      DirectionalFocusIntent:
+                          CallbackAction<DirectionalFocusIntent>(
+                              onInvoke: (intent) {
+                        switch (intent.direction) {
+                          case TraversalDirection.left:
+                            _move(i, -direction);
+                          case TraversalDirection.right:
+                            _move(i, direction);
+                          default:
+                            _focus[segment.value]
+                                ?.focusInDirection(intent.direction);
+                        }
+                        return null;
+                      }),
+                    },
+                    child: TextButton(
+                      focusNode:
+                          _focus.putIfAbsent(segment.value, FocusNode.new),
+                      onPressed: widget.onChanged == null || !segment.enabled
+                          ? null
+                          : () {
+                              if (i != index) widget.onChanged!(segment.value);
+                            },
+                      style: TextButton.styleFrom(
+                        foregroundColor: i == index
+                            ? NetPilotTheme.brand
+                            : NetPilotTheme.graphMuted,
+                        disabledForegroundColor: NetPilotTheme.graphMuted,
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        shape: RoundedRectangleBorder(borderRadius: radius),
+                        textStyle: theme.textTheme.labelMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ).copyWith(
+                          side: WidgetStateProperty.resolveWith((states) =>
+                              states.contains(WidgetState.focused)
+                                  ? const BorderSide(color: NetPilotTheme.brand)
+                                  : BorderSide.none)),
+                      child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 4,
+                          children: [
+                            if (segment.icon case final icon?) icon,
+                            if (segment.label case final label?) label,
+                          ]),
+                    ),
+                  ),
+                ))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keeps native radio-group navigation and checkbox semantics on the full row.
+abstract final class ExperienceSelectionRow {
+  static const _padding = EdgeInsets.symmetric(horizontal: 12, vertical: 2);
+  static const divider = Divider(height: 1, indent: 12, endIndent: 12);
+
+  static Widget _label(Widget child, bool enabled) => enabled
+      ? child
+      : DefaultTextStyle.merge(
+          style: const TextStyle(color: NetPilotTheme.graphMuted),
+          child: child);
+
+  static Widget? _subtitle(Widget? subtitle, String? reason) => reason == null
+      ? subtitle
+      : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (subtitle != null) subtitle,
+          Text(reason, style: const TextStyle(color: NetPilotTheme.graphMuted)),
+        ]);
+
+  static Widget radio<T>({
+    required T value,
+    required bool enabled,
+    required Widget title,
+    Widget? subtitle,
+    String? disabledReason,
+  }) =>
+      RadioListTile<T>(
+        value: value,
+        enabled: enabled,
+        title: _label(title, enabled),
+        subtitle: _subtitle(subtitle == null ? null : _label(subtitle, enabled),
+            enabled ? null : disabledReason),
+        activeColor: NetPilotTheme.brand,
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: _padding,
+        dense: true,
+      );
+
+  static Widget checkbox({
+    Key? key,
+    FocusNode? focusNode,
+    required bool value,
+    required ValueChanged<bool?>? onChanged,
+    required Widget title,
+    String? disabledReason,
+  }) =>
+      CheckboxListTile(
+        key: key,
+        focusNode: focusNode,
+        value: value,
+        onChanged: onChanged,
+        title: _label(title, onChanged != null),
+        subtitle: _subtitle(null, onChanged == null ? disabledReason : null),
+        activeColor: NetPilotTheme.brand,
+        checkColor: Colors.white,
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: _padding,
+        dense: true,
+      );
+
+  static Widget group(List<Widget> rows) => rows.isEmpty
+      ? const SizedBox.shrink()
+      : ExperienceSection(
+          child: Column(children: [
+          for (final (i, row) in rows.indexed) ...[if (i > 0) divider, row],
+        ]));
+}
+
 /// Crisp 1px-framed architectural bento panel with refined subtle elevation.
 class ExperienceSection extends StatelessWidget {
   const ExperienceSection(
@@ -648,13 +872,14 @@ class ExperienceMessage extends StatelessWidget {
     required this.title,
     this.body,
     this.action,
+    this.details,
     this.tone = ExperienceTone.neutral,
   });
 
   final IconData icon;
   final String title;
   final String? body;
-  final Widget? action;
+  final Widget? action, details;
   final ExperienceTone tone;
 
   @override
@@ -692,6 +917,7 @@ class ExperienceMessage extends StatelessWidget {
                   ),
                 ],
               ),
+              if (details != null) details!,
               if (action != null) ...[
                 const SizedBox(height: 8),
                 Align(alignment: AlignmentDirectional.centerEnd, child: action),

@@ -256,8 +256,10 @@ void main() {
           await tester.pumpAndSettle();
         }
         if (label == t.fixedPath) {
-          await tester.ensureVisible(find.text(t.fixedPathMode));
-          await tester.tap(find.text(t.fixedPathMode));
+          final fixed = find.widgetWithText(ChoiceChip, t.fixedPathMode);
+          await tester.ensureVisible(fixed);
+          await tester.pumpAndSettle();
+          await tester.tap(fixed.hitTestable());
           await tester.pumpAndSettle();
         }
         await tester.ensureVisible(_choice(label));

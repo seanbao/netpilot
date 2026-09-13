@@ -604,7 +604,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                                   : null,
                               icon: const Icon(Icons.refresh),
                               label: Text(
-                                  text('审阅有限重查', 'Review bounded recheck')))),
+                                  text('复查此 DNS 记录', 'Review DNS recheck')))),
                       ExpansionTile(
                           key: ValueKey('dns-record-details-$index'),
                           tilePadding: EdgeInsets.zero,

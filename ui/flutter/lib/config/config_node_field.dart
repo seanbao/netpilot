@@ -5,6 +5,7 @@ import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/technical_details.dart';
 
 const _nodeBrowserCloseIdentifier = 'netpilot.config.node_browser.close';
 const _nodeDetailsCloseIdentifier = 'netpilot.config.node_details.close';
@@ -196,14 +197,6 @@ class ConfiguredNodeField extends StatelessWidget {
                               tone: ExperienceTone.action),
                         ),
                       ],
-                      if (_endpointFingerprint.hasMatch(fingerprint)) ...[
-                        const SizedBox(height: 12),
-                        Text(t.isZh ? '端点指纹' : 'Endpoint fingerprint',
-                            style:
-                                Theme.of(sheetContext).textTheme.labelMedium),
-                        SelectableText(fingerprint,
-                            style: const TextStyle(fontFamily: 'monospace')),
-                      ],
                       if (showTraffic != null) ...[
                         const SizedBox(height: 18),
                         FilledButton.tonalIcon(
@@ -213,6 +206,13 @@ class ConfiguredNodeField extends StatelessWidget {
                           label: Text(t.isZh ? '查看此节点流量' : 'View node traffic'),
                         ),
                       ],
+                      if (_endpointFingerprint.hasMatch(fingerprint))
+                        TechnicalDetails(fields: [
+                          (
+                            t.isZh ? '端点指纹' : 'Endpoint fingerprint',
+                            fingerprint
+                          ),
+                        ]),
                     ],
                   ),
                 ),

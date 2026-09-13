@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
+import '../design/experience_components.dart';
 import '../diagnostics/tunnel_lifecycle.dart';
 import '../diagnostics/value_formatters.dart';
 import 'profile_hydration_state.dart';
@@ -179,8 +180,7 @@ class ProfileManagerCard extends StatelessWidget {
       ...items.where((item) => item.id == currentProfile?.id),
       ...items.where((item) => item.id != currentProfile?.id),
     ];
-    return Card(
-      margin: EdgeInsets.zero,
+    return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
@@ -282,8 +282,7 @@ class ProfileHydrationCard extends StatelessWidget {
         : noActive
             ? t.savedProfilesNeedSelectionBody
             : t.activeProfileHydrationBody;
-    return Card(
-      margin: EdgeInsets.zero,
+    return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(
@@ -386,7 +385,9 @@ class _ProfileSummaryTile extends StatelessWidget {
                 ? (onSwitchConnected ?? (enabled ? onSelect : null))
                 : null,
             leading: Icon(
-                active ? Icons.check_circle_rounded : Icons.description_outlined,
+                active
+                    ? Icons.check_circle_rounded
+                    : Icons.description_outlined,
                 color: active ? colors.primary : colors.onSurfaceVariant,
                 size: 20),
             contentPadding:
@@ -442,6 +443,13 @@ class _ProfileSummaryTile extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                   ),
+                  if (loaded && summary.contentSha256.isNotEmpty)
+                    Text(
+                        "${t.isZh ? '内容指纹' : 'Content fingerprint'} · ${shortHash(summary.contentSha256.split(':').last)}",
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: colors.onSurfaceVariant)),
                   if (recordContext != null) ...[
                     const SizedBox(height: 3),
                     Text(recordContext!,
@@ -530,8 +538,7 @@ class ProfileSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    return Card(
-      margin: EdgeInsets.zero,
+    return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
         child: Column(

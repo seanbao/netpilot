@@ -76,10 +76,10 @@ void main() {
     expect(tester.widget(check), isA<FilledButton>());
     expect(tester.getSize(check).width, lessThan(300));
     expect(tester.widget(authorization), isA<OutlinedButton>());
-    expect(tester.widget(learning), isA<OutlinedButton>());
+    expect(tester.widget(learning), isA<TextButton>());
     expect(tester.getTopLeft(check).dy,
         lessThan(tester.getTopLeft(authorization).dy));
-    expect(find.text('Enhancement learning'), findsOneWidget);
+    expect(find.text('Routing history'), findsOneWidget);
     expect(find.text('Access results and learning'), findsNothing);
     await tester.pump(const Duration(seconds: 12));
     expect(find.byType(TargetVerificationPage), findsNothing);

@@ -511,7 +511,7 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
               ...scope.domains,
               ...scope.domainSuffixes
                   .map((v) => text('$v（含子域名）', '$v (including subdomains)'))
-            ].join('、'),
+            ].join(text('、', ', ')),
             style: const TextStyle(fontFamily: 'monospace')),
         const SizedBox(height: 12),
         Text(text('并且匹配以下任一地址', 'And match any of these addresses'),
@@ -521,7 +521,7 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
               ...scope.addressPrefixes,
               ...scope.addressProviders
                   .map((v) => text('地址集：$v', 'Address set: $v'))
-            ].join('、'),
+            ].join(text('、', ', ')),
             style: const TextStyle(fontFamily: 'monospace')),
       ]);
 

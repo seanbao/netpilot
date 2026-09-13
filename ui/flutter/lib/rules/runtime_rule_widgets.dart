@@ -64,36 +64,30 @@ class RuleOverlayExplanationTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                rule.enabled
-                    ? Icons.alt_route_outlined
-                    : Icons.pause_circle_outline,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
+                  rule.enabled
+                      ? Icons.alt_route_outlined
+                      : Icons.pause_circle_outline,
+                  size: 20),
               ExperienceStatusPill(
-                label: isFixed ? 'FIXED' : 'CANDIDATE',
-                tone: rule.enabled
-                    ? ExperienceTone.action
-                    : ExperienceTone.neutral,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      matchTitle(context, rule.kind, rule.value),
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(summary),
-                  ],
-                ),
-              ),
+                  label: isFixed ? t.fixedPathMode : t.candidatePathMode,
+                  tone: rule.enabled
+                      ? ExperienceTone.action
+                      : ExperienceTone.neutral),
+              Text(matchTitle(context, rule.kind, rule.value),
+                  style: Theme.of(context).textTheme.titleSmall),
+            ],
+          ),
+          Text(summary),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child:
+                Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
               Tooltip(
                 message: rule.enabled ? t.disableRule : t.enableRule,
                 child: SizedBox(
@@ -117,7 +111,7 @@ class RuleOverlayExplanationTile extends StatelessWidget {
                     busy || rule.id.isEmpty ? null : () => onDeleteRule(rule),
                 icon: const Icon(Icons.delete_outline),
               ),
-            ],
+            ]),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -134,6 +128,14 @@ class RuleOverlayExplanationTile extends StatelessWidget {
                 label: t.cacheTtl,
                 value: t.cacheTtlLabel(rule.cacheTtlSeconds),
               ),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(t.technicalDetails),
+            children: [
+              SelectableText(
+                  "${rule.kind} ${rule.value} · ${isFixed ? 'FIXED' : 'CANDIDATE'}"),
             ],
           ),
         ],

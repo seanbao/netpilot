@@ -134,7 +134,7 @@ void main() {
       (t) async {
     final host = OrdinaryHost([rule(0, kind: 'Match')])..saved = true;
     await show(t, host, restoreGrantSha256: h());
-    expect(find.text('恢复按原配置'), findsOneWidget);
+    expect(find.text('撤销这条换线授权'), findsOneWidget);
     expect(find.text('规则 Match'), findsOneWidget);
     expect(find.textContaining('此范围内的后续新连接'), findsOneWidget);
     expect(host.sends, 0);

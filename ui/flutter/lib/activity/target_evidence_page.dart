@@ -26,6 +26,7 @@ import 'target_recent_result.dart';
 import 'target_record_filters.dart';
 import 'target_evidence_presentation.dart';
 import 'target_operation_coordinator.dart';
+import 'target_operation_pending_card.dart';
 
 /// Displays one frozen Core snapshot, with explicit pagination and owner fences.
 class TargetEvidencePage extends StatefulWidget {
@@ -37,6 +38,7 @@ class TargetEvidencePage extends StatefulWidget {
       required this.onOpenConfiguration,
       required this.connectionControlsBuilder,
       this.onOpenDnsDiagnostics,
+      this.onOpenDetailDiagnostics,
       this.authority,
       this.targetOperations,
       this.onOpenEnhancementGrant,
@@ -61,7 +63,7 @@ class TargetEvidencePage extends StatefulWidget {
   final TargetEvidenceClientPort? client;
   final ProfileView? profile;
   final VoidCallback onOpenDiagnostics, onOpenConfiguration;
-  final VoidCallback? onOpenDnsDiagnostics;
+  final VoidCallback? onOpenDnsDiagnostics, onOpenDetailDiagnostics;
   final ConnectionControlsBuilder connectionControlsBuilder;
   final Listenable? authority;
   final TargetOperationCoordinator? targetOperations;
@@ -208,6 +210,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   @override
   void initState() {
     super.initState();
+    widget.targetOperations?.addListener(_operationChanged);
+    _selectedTarget = widget.initialFocusedTarget;
     _search = widget.initialSearch;
     _protocol = widget.initialFocusedTarget?.protocol ?? '';
     _preferRecentProblems = widget.preferRecentProblems;
@@ -230,6 +234,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     _load();
   }
 
+  void _operationChanged() => setState(() {});
+
   @override
   void didUpdateWidget(TargetEvidencePage oldWidget) {
     if (widget.initialFocusedTarget != oldWidget.initialFocusedTarget ||
@@ -237,6 +243,10 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       _selectedTarget = widget.initialFocusedTarget;
     }
     super.didUpdateWidget(oldWidget);
+    if (widget.targetOperations != oldWidget.targetOperations) {
+      oldWidget.targetOperations?.removeListener(_operationChanged);
+      widget.targetOperations?.addListener(_operationChanged);
+    }
     if (oldWidget.browseStorage != widget.browseStorage ||
         oldWidget.client != widget.client ||
         oldWidget.targetOperations?.enhancementCacheClient != _scopedClient ||
@@ -342,6 +352,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    widget.targetOperations?.removeListener(_operationChanged);
     _searchInput.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -524,8 +535,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
 
   Widget _detail(
     TargetIdentityView target, {
-    required VoidCallback onDiagnostics,
     bool embedded = false,
+    TargetEvidencePageView? sharedScopePage,
   }) {
     final client = widget.client;
     final profile = widget.profile;
@@ -537,6 +548,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       profile: profile,
       target: target,
       embedded: embedded,
+      sharedScopePage: sharedScopePage,
       reviewedConfigurationRevision: revision,
       connectionControlsBuilder: widget.connectionControlsBuilder,
       authority: widget.authority,
@@ -560,7 +572,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           _load();
         }
       },
-      onOpenDiagnostics: onDiagnostics,
+      onOpenDiagnostics:
+          widget.onOpenDetailDiagnostics ?? widget.onOpenDiagnostics,
     );
   }
 
@@ -580,19 +593,13 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       return;
     }
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (detailContext) => _AdaptiveVisitDetail(
+      builder: (_) => _AdaptiveVisitDetail(
         initial: target,
         nearby: nearby,
-        canSelect: () =>
-            widget.targetOperations?.busy != true &&
-            widget.targetOperations?.pending == null,
-        builder: (target) => _detail(
-          target,
-          onDiagnostics: () {
-            Navigator.of(detailContext).pop();
-            widget.onOpenDiagnostics();
-          },
-        ),
+        operations: widget.targetOperations,
+        controls: widget.connectionControlsBuilder,
+        profileId: widget.profile!.id,
+        builder: (target) => _detail(target),
       ),
     ));
   }
@@ -628,7 +635,9 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context, BoxConstraints available) {
     String text(String zh, String en) => targetText(context, zh, en);
     final page = _page;
     final observations = _observations;
@@ -776,17 +785,32 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           final canFilter = !initialEmpty &&
               (hasPage && canBrowse || hasFilters || _filtersExpanded);
           final nearby = filtered.map((row) => row.$1.identity).toList();
-          final split = widget.inlineDetails &&
-              !_spatial &&
-              MediaQuery.sizeOf(context).width >= 760 &&
-              MediaQuery.textScalerOf(context).scale(1) <= 1.25 &&
-              !FoldableWorkspace.hasCompanionOf(context);
-          final selection = _selectedTarget ??
-              widget.initialFocusedTarget ??
-              nearby.firstOrNull;
-          final spatialAvailable = MediaQuery.sizeOf(context).width >= 340 &&
+          final operations = widget.targetOperations;
+          final pending = operations?.pending;
+          final locked = pending != null || operations?.busy == true;
+          final spatialAvailable = available.maxWidth >= 340 &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-          final showSpatial = _spatial && spatialAvailable;
+          final canSplit = widget.inlineDetails &&
+              available.maxWidth >= 760 &&
+              MediaQuery.textScalerOf(context).scale(1) <= 1.3 &&
+              !FoldableWorkspace.hasCompanionOf(context);
+          final pinDetail = canSplit &&
+              locked &&
+              (pending == null || pending.profileId == widget.profile?.id);
+          final showSpatial = _spatial && spatialAvailable && !pinDetail;
+          final wide = canSplit && !showSpatial;
+          if (wide && locked) {
+            if (pending != null) {
+              _selectedTarget = pending.profileId == widget.profile?.id
+                  ? pending.endpoint
+                  : null;
+            }
+          } else if (hasPage && !nearby.contains(_selectedTarget)) {
+            _selectedTarget = nearby.firstOrNull;
+          }
+          final selection =
+              hasPage || (wide && locked) ? _selectedTarget : null;
+          final split = wide && widget.client != null && selection != null;
           final canOpenRecord = !_loading && widget.client != null;
           final header = SliverList.list(children: [
             LayoutBuilder(builder: (context, constraints) {
@@ -954,6 +978,10 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                         icon: const Icon(Icons.fact_check_outlined, size: 18),
                         label: Text(text('检查这个地址', 'Check this address')))),
             ],
+            if (wide && locked && operations != null)
+              _PendingSelectionNotice(
+                  operations: operations,
+                  controls: widget.connectionControlsBuilder),
             if (initialEmpty)
               _InitialTargetRecords(
                   tunnelStatus: widget.tunnelStatus, actions: actions),
@@ -974,17 +1002,25 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   body: text('可以继续查看系统诊断。',
                       'Connection and system diagnostics remain available.')),
             if (_loading)
-              Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text(exactSearch
-                      ? text('正在查找这个地址的保留记录…',
-                          'Looking up retained records for this address…')
-                      : text('正在读取目标记录…', 'Loading target records…'))),
+              ExperienceMessage(
+                icon: Icons.hourglass_top_rounded,
+                title: exactSearch
+                    ? text('正在查找这个地址的保留记录…',
+                        'Looking up retained records for this address…')
+                    : text('正在读取目标记录…', 'Loading target records…'),
+                body: text('读取完成后会显示匹配的记录。',
+                    'Matching records will appear when the read finishes.'),
+              ),
             if (failure != null)
               ExperienceMessage(
                   key: const Key('target-list-error'),
                   icon: Icons.error_outline,
-                  title: text('未能完整读取记录', 'Records could not be fully loaded'),
+                  title: failure == _TargetReadFailure.read &&
+                          _scopedClient == null &&
+                          page != null
+                      ? text('刷新失败，仍显示上次读取结果',
+                          'Refresh failed. Showing the last read')
+                      : text('未能完整读取记录', 'Records could not be fully loaded'),
                   body: switch (failure) {
                     _TargetReadFailure.cursorUnavailable => text(
                         '原快照无法继续读取。可以重新读取记录，当前筛选条件会保留。',
@@ -1004,7 +1040,6 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                           child: Text(text('重新读取记录', 'Reload records')))
                       : null),
             if (showResults) ...[
-              if (!canBrowse && showScope) TargetScopeMessage(page: page),
               if (canBrowse) ...[
                 ExperienceSection(
                   radius: NetPilotRadii.control,
@@ -1031,10 +1066,17 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                           key: const Key('target-list-count'),
                           style: Theme.of(context).textTheme.bodySmall),
                       if (spatialAvailable && filtered.isNotEmpty)
-                        _RecordViewSelector(
+                        ExperienceSegmentedControl<bool>(
                           key: const Key('target-toggle-spatial'),
-                          spatial: showSpatial,
-                          onChanged: _selectSpatialView,
+                          segments: [
+                            ButtonSegment(
+                                value: false, label: Text(text('列表', 'List'))),
+                            ButtonSegment(
+                                value: true,
+                                label: Text(text('线路图', 'Path map'))),
+                          ],
+                          selected: showSpatial,
+                          onChanged: pinDetail ? null : _selectSpatialView,
                         ),
                       if (showAttention)
                         FilterChip(
@@ -1078,7 +1120,9 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       ),
                     ),
                   ),
-                if (showScope) TargetScopeMessage(page: page, compact: true),
+                if (showScope &&
+                    (filtered.isNotEmpty || _loading || failure != null))
+                  TargetScopeMessage(page: page, compact: true),
                 if (_scopedEntries.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -1096,16 +1140,23 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                 ExperienceMessage(
                     key: const Key('target-list-empty'),
                     icon: Icons.search_off,
-                    title: exactSearch && _allSourcesComplete
-                        ? targets.isEmpty
-                            ? text('这个地址没有保留记录',
-                                'No retained records for this address')
-                            : text('当前筛选条件下没有匹配目标',
-                                'No targets match the current filters')
-                        : targets.isEmpty && !isNarrowed
-                            ? text('暂无保留的访问记录', 'No retained access records')
-                            : text('已加载记录中没有匹配目标',
-                                'No matching targets in loaded records'),
+                    details: showScope
+                        ? TargetScopeMessage(page: page, compact: canBrowse)
+                        : null,
+                    title: !_allSourcesComplete
+                        ? text('已读部分中没有匹配目标',
+                            'No matching targets in loaded records')
+                        : exactSearch && _allSourcesComplete
+                            ? targets.isEmpty
+                                ? text('这个地址没有保留记录',
+                                    'No retained records for this address')
+                                : text('当前筛选条件下没有匹配目标',
+                                    'No targets match the current filters')
+                            : targets.isEmpty && !isNarrowed
+                                ? text(
+                                    '暂无保留的访问记录', 'No retained access records')
+                                : text('已加载记录中没有匹配目标',
+                                    'No matching targets in loaded records'),
                     action: isNarrowed
                         ? Wrap(
                             spacing: NetPilotSpacing.xs,
@@ -1150,7 +1201,11 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                                     'More pages have not been loaded. Filters cover loaded records only.')
                           ].join('\n')
                         : isNarrowed
-                            ? searchedEndpoint
+                            ? [
+                                if (searchedEndpoint != null) searchedEndpoint,
+                                text('已完整读取当前范围。可以更改搜索或清除筛选。',
+                                    'All records in this scope were read. Change the search or clear the filters.')
+                              ].join('\n')
                             : canVerify
                                 ? text('检查一个地址，或在实际访问后刷新。',
                                     'Check an address or reload after browsing.')
@@ -1188,9 +1243,19 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   showProtocol:
                       endpointCounts[targetEndpoint(item.identity)]! > 1,
                   presentation: result,
-                  onTap: canOpenRecord
-                      ? () => _open(item.identity, nearby, embedded: split)
-                      : null,
+                  onTap: !canOpenRecord
+                      ? null
+                      : wide && locked
+                          ? item.identity == selection &&
+                                  pending != null &&
+                                  operations != null
+                              ? () => TargetOperationPendingCard.showDetails(
+                                  context,
+                                  coordinator: operations,
+                                  connectionControlsBuilder:
+                                      widget.connectionControlsBuilder)
+                              : null
+                          : () => _open(item.identity, nearby, embedded: split),
                   selected: split && item.identity == selection);
             }
 
@@ -1234,7 +1299,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           }
 
           final padding = split
-              ? const EdgeInsets.fromLTRB(12, 8, 6, 16)
+              ? const EdgeInsets.fromLTRB(12, 8, 0, 16)
               : NetPilotLayout.pagePadding;
           final records = LayoutBuilder(builder: (context, constraints) {
             final twoColumns =
@@ -1281,192 +1346,66 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 4, child: records),
+                  Expanded(flex: 7, child: records),
                   if (split) ...[
-                    const SizedBox(width: 4),
+                    const SizedBox(width: NetPilotSpacing.md),
                     Expanded(
-                      flex: 8,
-                      child: AnimatedSwitcher(
-                        duration: ExperienceMotion.transition(context),
-                        switchInCurve: ExperienceMotion.curve,
-                        switchOutCurve: ExperienceMotion.curve,
-                        transitionBuilder: (child, animation) => FadeTransition(
-                          opacity: animation,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(0, 0.015),
-                              end: Offset.zero,
-                            ).animate(animation),
-                            child: child,
-                          ),
-                        ),
-                        child: selection == null
-                            ? Center(
-                                key: const ValueKey('target-none'),
-                                child:
-                                    Text(text('选择目标查看记录', 'Select a target')))
-                            : KeyedSubtree(
-                                key: ValueKey(selection),
-                                child: _detail(selection,
-                                    embedded: true,
-                                    onDiagnostics: widget.onOpenDiagnostics),
-                              ),
-                      ),
+                      flex: 11,
+                      child: _detail(selection,
+                          embedded: true,
+                          sharedScopePage: showResults &&
+                                  showScope &&
+                                  !_loading &&
+                                  failure == null
+                              ? page
+                              : null),
                     ),
-                  ],
+                  ] else if (selection == null)
+                    const SizedBox.shrink(key: ValueKey('target-none')),
                 ],
               ));
         });
   }
 }
 
-class _RecordViewSelector extends StatelessWidget {
-  const _RecordViewSelector(
-      {super.key, required this.spatial, required this.onChanged});
-
-  final bool spatial;
-  final ValueChanged<bool> onChanged;
+class _PendingSelectionNotice extends StatelessWidget {
+  const _PendingSelectionNotice(
+      {required this.operations, required this.controls});
+  final TargetOperationCoordinator operations;
+  final ConnectionControlsBuilder controls;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final duration = ExperienceMotion.transition(context);
-    final showIcons = MediaQuery.sizeOf(context).width >=
-        NetPilotLayout.navigationRailMinWidth;
-    Widget option({
-      required bool value,
-      required IconData icon,
-      required String label,
-    }) {
-      final selected = spatial == value;
-      return Expanded(
-        child: Semantics(
-          button: true,
-          selected: selected,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () {
-                if (!selected) onChanged(value);
-              },
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                    horizontal: showIcons ? 8 : 10, vertical: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (showIcons) ...[
-                      Icon(icon,
-                          size: 14,
-                          color: selected
-                              ? NetPilotTheme.brand
-                              : const Color(0xff475569)),
-                      const SizedBox(width: 4),
-                    ],
-                    Flexible(
-                      child: AnimatedDefaultTextStyle(
-                        duration: duration,
-                        curve: ExperienceMotion.curve,
-                        style:
-                            (theme.textTheme.labelMedium ?? const TextStyle())
-                                .copyWith(
-                          fontSize: 11.5,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w600,
-                          color: selected
-                              ? NetPilotTheme.brand
-                              : const Color(0xff475569),
-                        ),
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+    String text(String zh, String en) => targetText(context, zh, en);
+    final pending = operations.pending;
+    final endpoint = pending?.endpoint;
+    return ExperienceInfoStrip(
+      child: OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        overflowAlignment: OverflowBarAlignment.end,
+        spacing: 8,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                  endpoint == null
+                      ? text('正在核对操作记录', 'Checking the operation record')
+                      : text('正在处理 ${targetEndpoint(endpoint)}',
+                          'Processing ${targetEndpoint(endpoint)}'),
+                  style: Theme.of(context).textTheme.labelLarge),
+              Text(text('处理期间暂时无法切换目标。', 'Target selection is paused.')),
+            ],
           ),
-        ),
-      );
-    }
-
-    final thumb = FractionallySizedBox(
-      widthFactor: 0.5,
-      heightFactor: 1.0,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          boxShadow: [
-            BoxShadow(
-              color: NetPilotTheme.ink.withValues(alpha: .08),
-              blurRadius: 5,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        child: const SizedBox.expand(),
-      ),
-    );
-
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
-      child: Center(
-        widthFactor: 1,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xffe9eef6),
-            borderRadius: BorderRadius.circular(8),
+          TextButton(
+            onPressed: pending == null
+                ? null
+                : () => TargetOperationPendingCard.showDetails(context,
+                    coordinator: operations,
+                    connectionControlsBuilder: controls),
+            child: Text(text('查看处理结果', 'View operation result')),
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: IntrinsicWidth(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: duration == Duration.zero
-                          ? Align(
-                              alignment: spatial
-                                  ? AlignmentDirectional.centerEnd
-                                  : AlignmentDirectional.centerStart,
-                              child: thumb,
-                            )
-                          : AnimatedAlign(
-                              duration: duration,
-                              curve: ExperienceMotion.curve,
-                              alignment: spatial
-                                  ? AlignmentDirectional.centerEnd
-                                  : AlignmentDirectional.centerStart,
-                              child: thumb,
-                            ),
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      option(
-                        value: false,
-                        icon: Icons.view_list_rounded,
-                        label: targetText(context, '列表', 'List'),
-                      ),
-                      option(
-                        value: true,
-                        icon: Icons.route_outlined,
-                        label: targetText(context, '线路图', 'Path map'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -1564,6 +1503,7 @@ class _TargetResultRow extends StatelessWidget {
       ],
     );
     final tile = ListTile(
+      enabled: onTap != null,
       selected: selected,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       title: TargetAddress(
@@ -1627,11 +1567,21 @@ class _TargetResultRow extends StatelessWidget {
             ],
           ])),
       trailing: onTap == null
-          ? null
+          ? const Icon(Icons.lock_outline_rounded,
+              size: 16, color: NetPilotTheme.graphMuted)
           : Icon(Icons.chevron_right_rounded,
               size: 18, color: colors.onSurfaceVariant),
       onTap: onTap,
     );
+    if (onTap == null) {
+      return Semantics(
+          button: true,
+          enabled: false,
+          child: ColoredBox(
+            color: NetPilotTheme.fieldSurface,
+            child: tile,
+          ));
+    }
     if (!selected) return tile;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -1662,10 +1612,14 @@ class _AdaptiveVisitDetail extends StatefulWidget {
       {required this.initial,
       required this.nearby,
       required this.builder,
-      required this.canSelect});
+      required this.controls,
+      required this.profileId,
+      this.operations});
   final TargetIdentityView initial;
   final List<TargetIdentityView> nearby;
-  final bool Function() canSelect;
+  final TargetOperationCoordinator? operations;
+  final ConnectionControlsBuilder controls;
+  final String profileId;
   final Widget Function(TargetIdentityView) builder;
   @override
   State<_AdaptiveVisitDetail> createState() => _AdaptiveVisitDetailState();
@@ -1674,12 +1628,29 @@ class _AdaptiveVisitDetail extends StatefulWidget {
 class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
   late TargetIdentityView selected = widget.initial;
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+  Widget build(BuildContext context) {
+    final operations = widget.operations;
+    return operations == null
+        ? _body(context)
+        : ListenableBuilder(
+            listenable: operations, builder: (context, _) => _body(context));
+  }
+
+  Widget _body(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final ops = widget.operations;
+        final locked = ops?.busy == true || ops?.pending != null;
+        final pending = ops?.pending;
         final theme = Theme.of(context);
         final colors = theme.colorScheme;
         final wide = box.maxWidth >= 760 &&
             box.maxHeight >= 340 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
+        if (wide &&
+            pending != null &&
+            pending.profileId == widget.profileId &&
+            pending.endpoint != null) {
+          selected = pending.endpoint!;
+        }
         return Material(
             color: colors.surface,
             child: Row(children: [
@@ -1712,6 +1683,9 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
                                     ),
                                   ],
                                 )),
+                            if (locked && ops != null)
+                              _PendingSelectionNotice(
+                                  operations: ops, controls: widget.controls),
                             Divider(height: 1, color: colors.outlineVariant),
                             Expanded(
                                 child: ListView.separated(
@@ -1737,6 +1711,7 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
                                         ),
                                         clipBehavior: Clip.antiAlias,
                                         child: ListTile(
+                                            enabled: !locked || active,
                                             selected: active,
                                             dense: true,
                                             title: Text(
@@ -1757,12 +1732,10 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
                                                 color: colors.onSurfaceVariant,
                                               ),
                                             ),
-                                            onTap: () {
-                                              if (widget.canSelect() &&
-                                                  t != selected) {
-                                                setState(() => selected = t);
-                                              }
-                                            }),
+                                            onTap: locked && !active
+                                                ? null
+                                                : () => setState(
+                                                    () => selected = t)),
                                       );
                                     }))
                           ]))),

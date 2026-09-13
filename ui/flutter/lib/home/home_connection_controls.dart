@@ -12,7 +12,6 @@ import '../profile/profile_name_presentation.dart';
 import '../widgets/tunnel_presentation.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
-import 'routing_policy_presentation.dart';
 
 /// Reads the current controls state even while another route owns a pending
 /// profile operation or a system activity is returning.
@@ -132,18 +131,16 @@ class HomeConnectionIdentity extends StatelessWidget {
       final name = profile == null
           ? 'NetPilot'
           : profilePresentationName(profile.sourceName);
-      final fingerprint = profile?.contentSha256.split(':').last ?? '';
       final labelStyle = theme.textTheme.labelSmall?.copyWith(
         fontWeight: FontWeight.w700,
         color: NetPilotTheme.ink,
       );
-      Text label(String value, {Color? color, bool mono = false}) => Text(
+      Text label(String value, {Color? color}) => Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: labelStyle?.copyWith(
               color: color,
-              fontFamily: mono ? 'monospace' : null,
             ),
           );
       Widget capsule(Widget child, Color surface, Color border,
@@ -275,27 +272,12 @@ class HomeConnectionIdentity extends StatelessWidget {
           state.tunnelAuthorityReady &&
           (lifecycle.state == TunnelLifecycleStateView.stopped ||
               lifecycle.state == TunnelLifecycleStateView.running);
-      final narrowRibbon = constraints.maxWidth < 310;
-      final configuration = capsule(
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(flex: 3, child: label(name)),
-          if (!narrowRibbon && fingerprint.length >= 4) ...[
-            const SizedBox(width: 5),
-            Flexible(
-              flex: 2,
-              child: label('#${fingerprint.substring(0, 4)}',
-                  color: const Color(0xff7b89a2), mono: true),
-            ),
-          ],
-          if (state.route != HomeRoute.advancedProfiles)
-            const Flexible(
-              child: Icon(Icons.expand_more_rounded,
-                  size: 14, color: Color(0xff475569)),
-            ),
-        ]),
-        const Color(0xfff3f5f9),
-        const Color(0xffdce3ee),
-      );
+      final configuration = Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: label(name)),
+        if (state.route != HomeRoute.advancedProfiles)
+          const Icon(Icons.expand_more_rounded,
+              size: 16, color: NetPilotTheme.graphMuted),
+      ]);
       final profileControl = canSwitch
           ? PopupMenuButton<ProfileSummaryView>(
               tooltip: t.switchProfile,
@@ -334,8 +316,6 @@ class HomeConnectionIdentity extends StatelessWidget {
                 child: Center(widthFactor: 1, child: configuration),
               ),
             );
-      final policy = routingPolicyName(
-          t, routingPolicyPresentation(state.workspace.runtimeConfig));
       return Row(mainAxisSize: MainAxisSize.min, children: [
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: constraints.maxWidth * .34),
@@ -344,18 +324,6 @@ class HomeConnectionIdentity extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Flexible(flex: 5, child: SizedBox(height: 48, child: profileControl)),
-        const SizedBox(width: 8),
-        Flexible(
-          flex: 4,
-          child: Tooltip(
-            message: policy,
-            child: capsule(
-              label(policy, color: NetPilotTheme.brand),
-              const Color(0xffeff4ff),
-              const Color(0xffbfdbfe),
-            ),
-          ),
-        ),
         const SizedBox(width: 8),
         previewBadge,
       ]);

@@ -29,7 +29,8 @@ extension _RestoreRoutingView on _EnhancementGrantsPageState {
     final canConfirm = affected != null && slot != null && _error == null;
     final showRead = canRead && !_outcomeSucceeded;
     return Scaffold(
-      appBar: AppBar(title: Text(text('恢复按原配置', 'Restore original routing'))),
+      appBar: AppBar(
+          title: Text(text('撤销这条换线授权', 'Revoke this rerouting permission'))),
       body: Column(children: [
         if (widget.connectionControlsBuilder case final controls?)
           controls(context, localOperationInProgress: _busy, compact: true),
@@ -54,7 +55,7 @@ extension _RestoreRoutingView on _EnhancementGrantsPageState {
                 icon: Icons.undo_rounded,
                 tone: ExperienceTone.action,
                 title: affected,
-                body: text('撤销这条换线许可会影响此范围内的后续新连接。其他有效许可仍可能适用。',
+                body: text('撤销这条换线授权会影响此范围内的后续新连接。其他有效授权仍可能适用。',
                     'Revoking this permission affects future connections in this scope. Other valid permissions may still apply.'),
               )
             else if (!_busy && _outcome == null && _error == null)
@@ -89,8 +90,7 @@ extension _RestoreRoutingView on _EnhancementGrantsPageState {
                           onPressed: canRead && _mayReview
                               ? () => _revokeSavedSlot(slot)
                               : null,
-                          child:
-                              Text(text('撤销这条换线许可', 'Revoke this permission')),
+                          child: Text(text('确认撤销', 'Confirm revocation')),
                         ),
                     ],
                   ),

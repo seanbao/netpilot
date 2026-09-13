@@ -607,13 +607,12 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           : probe;
     }
 
-    Future<void> inspectSelector(
-        BuildContext sheetContext, HomeNetworkNode node) async {
-      final group = node.selectorGroup;
-      if (group == null || !canSwitchSelector()) return;
+    HomeSelectorMemberPicker selectorPicker(HomeNetworkNode node,
+        {VoidCallback? onBack}) {
+      final group = node.selectorGroup!;
       final probe = widget.pathProbeResult;
-      await showSelectorGroupSheet(
-        sheetContext,
+      return HomeSelectorMemberPicker(
+        onBack: onBack,
         group: group,
         overrides: _selectorOverrides,
         selectionChanges: _selectorChanges,
@@ -695,7 +694,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               ? text('暂无近期连接', 'No recent connections')
               : text('$count 条近期连接', '$count recent connections');
         },
-        supplementary: (node) {
+        memberPicker: (node, back) => selectorPicker(node, onBack: back),
+        supplementary: (node, openPicker) {
           final group = node.selectorGroup;
           if (group == null ||
               (group.proxies.isEmpty &&
@@ -703,18 +703,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   widget.onSelectGroupMember == null)) {
             return null;
           }
-          return Builder(
-            builder: (rowContext) => HomeSelectorGroupControl(
-              group: group,
-              liveGroup: _liveSelectors?.groups[group.name],
-              manualSelection: _selectorOverrides.selections[node.name],
-              onSwitch: canSwitchSelector()
-                  ? () {
-                      FocusScope.of(rowContext).unfocus();
-                      unawaited(inspectSelector(rowContext, node));
-                    }
-                  : null,
-            ),
+          return HomeSelectorGroupControl(
+            group: group,
+            liveGroup: _liveSelectors?.groups[group.name],
+            manualSelection: _selectorOverrides.selections[node.name],
+            onSwitch: canSwitchSelector() ? openPicker : null,
           );
         },
       );
@@ -960,7 +953,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           liveSelectorGroups: _liveSelectors?.groups ?? const {},
           onSwitchSelector: !canSwitchSelector()
               ? null
-              : (node) => unawaited(inspectSelector(context, node)),
+              : (node) => unawaited(selectorPicker(node).show(context)),
           probeInProgress: widget.probeInProgress,
           onProbePaths: widget.onProbePaths,
           onConfigureAdaptiveRouting: HomeRoutingGuideScope.isVisible(context)
@@ -1040,7 +1033,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     required ({String label, bool technical}) Function(T) tag,
     String Function(T)? description,
     String Function(T)? count,
-    Widget? Function(T)? supplementary,
+    Widget? Function(T, VoidCallback)? supplementary,
+    Widget Function(T, VoidCallback)? memberPicker,
     Listenable? changes,
     String? Function()? unavailable,
     bool monospaceName = false,
@@ -1067,6 +1061,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 tag: tag,
                 count: count,
                 supplementary: supplementary,
+                memberPicker: memberPicker,
                 monospaceName: monospaceName,
                 unavailable: unavailable?.call(),
               ),
@@ -1117,6 +1112,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     this.count,
     this.description,
     this.supplementary,
+    this.memberPicker,
     this.unavailable,
   });
 
@@ -1126,7 +1122,8 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final String Function(T) name, searchPath;
   final ({String label, bool technical}) Function(T) tag;
   final String Function(T)? description, count;
-  final Widget? Function(T)? supplementary;
+  final Widget? Function(T, VoidCallback)? supplementary;
+  final Widget Function(T, VoidCallback)? memberPicker;
   final String? unavailable;
   final bool monospaceName;
 
@@ -1136,9 +1133,36 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
 
 class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   final _search = TextEditingController();
+  final _searchField = GlobalKey();
+  final _inventoryFocus = FocusScopeNode();
+  FocusNode? _returnFocus;
+  Widget? _picker;
+
+  void _openPicker(T item) {
+    final builder = widget.memberPicker;
+    if (builder == null) return;
+    _returnFocus =
+        _inventoryFocus.hasFocus ? FocusManager.instance.primaryFocus : null;
+    _inventoryFocus.unfocus();
+    setState(() => _picker = builder(item, _backToInventory));
+  }
+
+  void _backToInventory() {
+    setState(() => _picker = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _picker != null) return;
+      final focus = _returnFocus;
+      if (focus != null && focus.context != null && focus.canRequestFocus) {
+        focus.requestFocus();
+      } else {
+        _inventoryFocus.requestFocus();
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _inventoryFocus.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -1156,153 +1180,169 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                     widget.searchPath(item).toLowerCase().contains(query))
                 .toList(growable: false);
     final zh = context.t.isZh;
-    void close() => Navigator.of(context).pop();
     void select(T item) {
       FocusScope.of(context).unfocus();
       Navigator.of(context).pop(item);
     }
 
-    return SafeArea(
+    final search = Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
+      child: Semantics(
+        key: _searchField,
+        identifier: 'netpilot.home.network_choices.search',
+        child: TextField(
+          controller: _search,
+          enabled: widget.unavailable == null,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: widget.searchLabel,
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: zh ? '清空搜索' : 'Clear search',
+                    icon: const Icon(Icons.cancel_outlined),
+                    onPressed: () => setState(_search.clear),
+                  ),
+          ),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) {
+            if (matches.length == 1) select(matches.single);
+          },
+        ),
+      ),
+    );
+    final inventory = SafeArea(
       top: false,
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * .65,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              ExperienceIconTile(widget.icon,
-                  size: 36, tone: ExperienceTone.action),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(widget.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge),
-                ),
-              ),
-              Semantics(
-                identifier: homeNetworkInspectionCloseSemanticsIdentifier,
-                label: widget.closeLabel,
-                button: true,
-                enabled: true,
-                onTap: close,
-                excludeSemantics: true,
-                child: IconButton(
-                  tooltip: widget.closeLabel,
-                  onPressed: close,
-                  icon: const Icon(Icons.close),
-                ),
-              ),
-            ]),
-            Expanded(
-              child: CustomScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 4, bottom: 12),
-                      child: Semantics(
-                        identifier: 'netpilot.home.network_choices.search',
-                        child: TextField(
-                          controller: _search,
-                          enabled: widget.unavailable == null,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            labelText: widget.searchLabel,
-                            prefixIcon: const Icon(Icons.search, size: 20),
-                            suffixIcon: _search.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: zh ? '清空搜索' : 'Clear search',
-                                    icon: const Icon(Icons.cancel_outlined),
-                                    onPressed: () => setState(_search.clear),
-                                  ),
-                          ),
-                          onChanged: (_) => setState(() {}),
-                          onSubmitted: (_) {
-                            if (matches.length == 1) select(matches.single);
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (matches.isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(widget.unavailable ??
-                            (zh ? '没有匹配的记录' : 'No matching records')),
-                      ),
-                    ),
-                  SliverList.builder(
-                    itemCount: matches.length,
-                    itemBuilder: (context, index) {
-                      final item = matches[index];
-                      final tag = widget.tag(item);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: ExperienceSection(
-                          radius: NetPilotRadii.hero,
-                          child: ExperienceTactile(
-                            child: ListTile(
-                              title: Text(widget.name(item),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleSmall
-                                      ?.copyWith(
-                                          fontFamily: widget.monospaceName
-                                              ? 'monospace'
-                                              : null)),
-                              subtitle: Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Wrap(spacing: 5, runSpacing: 4, children: [
-                                      ExperienceStatusPill(
-                                        label: tag.label,
-                                        tone: ExperienceTone.action,
-                                        monospace: tag.technical,
-                                      ),
-                                      if (widget.count?.call(item)
-                                          case final count?)
-                                        ExperienceStatusPill(
-                                            label: count, maxLines: 2),
-                                    ]),
-                                    if (widget.description?.call(item)
-                                        case final description?)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 3),
-                                        child: Text(description),
-                                      ),
-                                    if (widget.supplementary?.call(item)
-                                        case final details?)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 6),
-                                        child: details,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => select(item),
+          child: LayoutBuilder(builder: (context, box) {
+            final header = HomeNetworkInspectionHeader(
+                icon: widget.icon,
+                title: widget.title,
+                titleMaxLines: 2,
+                closeLabel: widget.closeLabel);
+            final fixedSearch = box.maxHeight >=
+                180 * MediaQuery.textScalerOf(context).scale(1);
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (fixedSearch) ...[header, search],
+                  Expanded(
+                    child: CustomScrollView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      slivers: [
+                        if (!fixedSearch) ...[
+                          SliverToBoxAdapter(child: header),
+                          SliverToBoxAdapter(child: search)
+                        ],
+                        if (matches.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(widget.unavailable ??
+                                  (zh ? '没有匹配的记录' : 'No matching records')),
                             ),
                           ),
+                        SliverList.builder(
+                          itemCount: matches.length,
+                          itemBuilder: (context, index) {
+                            final item = matches[index];
+                            final tag = widget.tag(item);
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: ExperienceSection(
+                                radius: NetPilotRadii.hero,
+                                child: ExperienceTactile(
+                                  child: ListTile(
+                                    title: Text(widget.name(item),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleSmall
+                                            ?.copyWith(
+                                                fontFamily: widget.monospaceName
+                                                    ? 'monospace'
+                                                    : null)),
+                                    subtitle: Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Wrap(
+                                              spacing: 5,
+                                              runSpacing: 4,
+                                              children: [
+                                                ExperienceStatusPill(
+                                                  label: tag.label,
+                                                  tone: ExperienceTone.action,
+                                                  monospace: tag.technical,
+                                                ),
+                                                if (widget.count?.call(item)
+                                                    case final count?)
+                                                  ExperienceStatusPill(
+                                                      label: count,
+                                                      maxLines: 2),
+                                              ]),
+                                          if (widget.description?.call(item)
+                                              case final description?)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 3),
+                                              child: Text(description),
+                                            ),
+                                          if (widget.supplementary?.call(
+                                                  item, () => _openPicker(item))
+                                              case final details?)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 6),
+                                              child: details,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    trailing:
+                                        const Icon(Icons.chevron_right_rounded),
+                                    onTap: () => select(item),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
-          ]),
+                ]);
+          }),
         ),
       ),
+    );
+    return PopScope<T>(
+      canPop: _picker == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && _picker != null) _backToInventory();
+      },
+      child: ExperienceViewTransition(
+          position: _picker == null ? 0 : 1,
+          child: Stack(alignment: Alignment.topCenter, children: [
+            Offstage(
+              offstage: _picker != null,
+              child: FocusScope(
+                  node: _inventoryFocus,
+                  canRequestFocus: _picker == null,
+                  descendantsAreFocusable: _picker == null,
+                  descendantsAreTraversable: _picker == null,
+                  child:
+                      TickerMode(enabled: _picker == null, child: inventory)),
+            ),
+            if (_picker case final picker?) picker,
+          ])),
     );
   }
 }

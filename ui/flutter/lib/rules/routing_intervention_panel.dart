@@ -44,7 +44,7 @@ class RoutingInterventionPanel extends StatelessWidget {
     return Semantics(
       identifier: runtimePolicyInterventionSemanticsIdentifier,
       container: true,
-      label: '${t.routingInterventionTitle}，$summary',
+      label: '${t.routingInterventionTitle}${t.isZh ? '，' : ', '}$summary',
       child: ExperienceSection(
         child: ExpansionTile(
           leading: const ExperienceIconTile(

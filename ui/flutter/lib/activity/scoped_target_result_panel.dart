@@ -251,6 +251,9 @@ class ScopedTargetResultPanel extends StatelessWidget {
         Text(
             '${text('原配置出口', 'Original configuration egress')}: ${source.originalAdapter}',
             style: Theme.of(context).textTheme.titleSmall),
+      if (record.facts.hasTarget())
+        Text(
+            '${text('适用目标', 'Applies to')}: ${targetEndpoint(enhancementCacheTargetView(record.facts.target))} · ${record.facts.target.protocol.toUpperCase()}'),
       Text(title, key: ValueKey('scoped-transfer-state:${record.facts.id}')),
       if (continuation?.phase == 'comparison_ready') ...[
         Text(text('已有新的可比较记录', 'New transfer records are ready to compare'),
@@ -287,17 +290,6 @@ class ScopedTargetResultPanel extends StatelessWidget {
             '${text('最近读取时的来源', 'Source at last read')}: ${status(record.sourceCurrent)}'),
         Text(
             '${text('最近读取时的授权', 'Permission at last read')}: ${status(record.permissionCurrent)}'),
-        Text(
-            '${text('最近读取时的回执保管', 'Receipt custody at last read')}: ${status(record.receiptCurrent)}'),
-        Text(capturedSnapshot
-            ? text('这些核验保留自快照采集时，不是本次续页的当前状态，也不是整个增强集合的 Current。',
-                'These checks were captured with the snapshot, not refreshed by this continuation or proof of the whole collection’s Current.')
-            : text('这些是读取时的独立核验，不是实时状态，也不是整个增强集合的 Current。',
-                'These are independent last-read checks, not live state or the whole collection’s Current.')),
-        if (record.current != null &&
-            record.current!.observedAtUnixMs.toInt() > 0)
-          Text(
-              '${text('核验时间', 'Check time')}: ${time(record.current!.observedAtUnixMs.toInt())}'),
         for (final a in transfer.adoptions) ...[
           const SizedBox(height: 8),
           if (a.attemptId != latestRoute?.attempt)
@@ -308,7 +300,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
           Text(
               '${text('排序依据', 'Rank basis')}: ${basis(a.selection.rankBasis)}'),
           Text(
-              '${text('实际尝试类别', 'Actual attempt lane')}: ${lane(a.selection.actualAttemptLane)}'),
+              '${text('尝试方式', 'Attempt method')}: ${lane(a.selection.actualAttemptLane)}'),
           if (matchesComparison(a) && !transferPreferred(a))
             Text(text('这次实际尝试关联到所示比较；仍不代表应用成功。',
                 'This actual attempt is linked to this comparison; application success remains unconfirmed.')),
@@ -353,8 +345,12 @@ class ScopedTargetResultPanel extends StatelessWidget {
                 else
                   text('NetPilot 对比了这个目标的传输记录，再选择本次出口。',
                       'NetPilot chose this route after comparing transfer records for this destination.'),
-                text('观察时间 · ${time(result.observed.toInt())}',
-                    'Observed at · ${time(result.observed.toInt())}'),
+                text('记录时间 · ${time(result.observed.toInt())}',
+                    'Recorded at · ${time(result.observed.toInt())}'),
+                if (record.facts.hasTarget())
+                  text(
+                      '适用目标 · ${targetEndpoint(enhancementCacheTargetView(record.facts.target))} · ${record.facts.target.protocol.toUpperCase()}',
+                      'Applies to · ${targetEndpoint(enhancementCacheTargetView(record.facts.target))} · ${record.facts.target.protocol.toUpperCase()}'),
                 text('访问结果待确认。', 'Access result unconfirmed.'),
               ].join('\n'),
             ),
@@ -420,9 +416,23 @@ class ScopedTargetResultPanel extends StatelessWidget {
                   ]),
           ],
           ExpansionTile(
-              title: Text(text('记录来源与范围', 'Record source and scope')),
+              key: ValueKey('scoped-technical-details:${record.facts.id}'),
+              title: Text(text('技术细节', 'Technical details')),
               childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
+                if (transfer != null) ...[
+                  Text(
+                      '${text('读取时的回执有效性', 'Receipt validity at last read')}: ${status(record.receiptCurrent)}'),
+                  Text(capturedSnapshot
+                      ? text('核对结果来自采集这条记录时的快照。翻页时沿用同一份结果。',
+                          'These checks were captured with this record. Later pages use the same snapshot.')
+                      : text('这些核对结果只适用于本条记录的读取时间。',
+                          'These checks apply to this record at the time it was read.')),
+                  if (record.current != null &&
+                      record.current!.observedAtUnixMs.toInt() > 0)
+                    Text(
+                        '${text('核验时间', 'Check time')}: ${time(record.current!.observedAtUnixMs.toInt())}'),
+                ],
                 SelectableText(
                     '${text('授权记录', 'Permission record')}: ${record.facts.recordId}'),
                 SelectableText(

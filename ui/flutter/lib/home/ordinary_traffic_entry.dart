@@ -459,7 +459,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         : widget.paused
             ? t('已暂停', 'Paused')
             : enabled > 0
-                ? t('$enabled 条已授权', '$enabled active')
+                ? t('$enabled 条规则已获换线授权', 'Rerouting allowed for $ruleCount')
                 : null;
     final badgeTone = waiting
         ? ExperienceTone.caution
@@ -474,23 +474,16 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
             leading: const ExperienceIconTile(Icons.alt_route_rounded,
                 tone: ExperienceTone.action, size: 32),
             title: Text(context.t.automaticRerouting),
-            subtitle: Text(summary),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (badgeLabel != null &&
-                    MediaQuery.textScalerOf(context).scale(1) <= 1.25) ...[
-                  ExcludeSemantics(
-                    child: ExperienceStatusPill(
-                      label: badgeLabel,
-                      tone: badgeTone,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                const Icon(Icons.chevron_right_rounded, size: 19),
+                Text(summary),
+                if (badgeLabel != null)
+                  ExperienceStatusPill(
+                      label: badgeLabel, tone: badgeTone, maxLines: 3),
               ],
             ),
+            trailing: const Icon(Icons.chevron_right_rounded, size: 19),
             onTap: widget.onOpen));
   }
 }

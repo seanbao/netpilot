@@ -366,7 +366,7 @@ void main() {
 
     await tester.tap(find.text('新建规则'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('固定路径').first);
+    await tester.tap(find.text('固定线路').first);
     await tester.pump();
     await tester.enterText(find.byType(TextField).last, 'example.org');
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
@@ -424,7 +424,7 @@ void main() {
     expect(find.text('域名后缀 example.com'), findsOneWidget);
     expect(find.textContaining('启用 · 均衡'), findsOneWidget);
     expect(find.text('路径学习记录'), findsWidgets);
-    expect(find.text('完整域名 api.example.com'), findsOneWidget);
+    expect(find.text('精确域名 api.example.com'), findsOneWidget);
     expect(find.text('Proxy'), findsWidgets);
     expect(find.text('123 ms'), findsOneWidget);
 

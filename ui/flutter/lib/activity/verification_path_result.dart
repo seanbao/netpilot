@@ -566,11 +566,10 @@ class VerificationPathResultCard extends StatelessWidget {
                     '${quic ? text('证书 SHA-256', 'Certificate SHA-256') : 'TLS SHA-256'}: ${result.certificateSha256}',
                     style: telemetry),
               if (result.httpContractId.isNotEmpty)
-                SelectableText(quic
-                    ? 'HTTP/3 ${result.httpStatus} · ${result.bodyBytes} B\n'
-                        '${result.bodyComplete ? text('已读取完整内容', 'Body fully read') : text('内容未完整读取', 'Body incomplete')}\n'
-                        'SHA-256: ${result.bodySha256}'
-                    : 'HTTP ${result.httpStatus} · ${result.bodyBytes} B\n${text('内容完整', 'Body complete')}: ${result.bodyComplete}\nSHA-256: ${result.bodySha256}'),
+                SelectableText(
+                    '${quic ? 'HTTP/3' : 'HTTP'} ${result.httpStatus} · ${result.bodyBytes} B\n'
+                    '${result.bodyComplete ? text('已读取完整内容', 'Body fully read') : text('未读完', 'Body incomplete')}\n'
+                    'SHA-256: ${result.bodySha256}'),
             ],
           ),
         ],

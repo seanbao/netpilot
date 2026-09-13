@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/enhancement_target_cache_page.dart';
 import 'package:netpilot/activity/runtime_dns_diagnostics_page.dart';
@@ -383,7 +384,7 @@ void main() {
         reduceMotion: true);
     await tester.tap(find.byKey(open));
     await tester.pumpAndSettle();
-    expect(find.text('当前'), findsOneWidget);
+    expect(find.text('当前成员'), findsOneWidget);
     expect(find.text('34 ms'), findsOneWidget);
     expect(find.text('46 ms'), findsOneWidget);
     expect(find.text('动态组'), findsOneWidget);
@@ -473,10 +474,29 @@ void main() {
             .byKey(const ValueKey('profile-maintenance-tab-history'))
             .hitTestable(),
         findsOneWidget);
-    expect(find.textContaining('SHA-256', findRichText: true).hitTestable(),
-        findsOneWidget);
+    expect(find.textContaining('SHA-256', findRichText: true), findsNothing);
+    expect(find.text('预览并恢复').hitTestable(), findsOneWidget);
     await expectLater(find.byKey(_frame),
         matchesGoldenFile('goldens/aerogrid_profile_lifecycle_wide.png'));
+    await tester.tap(find.text('技术细节'));
+    await tester.pumpAndSettle();
+    expect(find.text('rev-2026-11-26-03'), findsOneWidget);
+    const sha =
+        '8179a9fde38011543266fbc249fb3f52851a5cc08d784bf6239aaacca25ccae7';
+    expect(find.text(sha), findsOneWidget);
+    String? copied;
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byTooltip('复制 SHA-256'));
+    await tester.pumpAndSettle();
+    expect(copied, sha);
   });
 
   test('AeroGrid label, accent and measurement colors pass AA contrast', () {
@@ -712,13 +732,19 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: button);
           if (button == 'Settings sheet') {
-            final language = tester.widget<SegmentedButton<AppLanguage>>(
-              find.byType(SegmentedButton<AppLanguage>),
+            final language =
+                tester.widget<ExperienceSegmentedControl<AppLanguage>>(
+              find.byType(ExperienceSegmentedControl<AppLanguage>),
             );
+            expect(language.selected, AppLanguage.en);
             expect(
-                language.style?.backgroundColor
-                    ?.resolve({WidgetState.selected}),
-                NetPilotTheme.brand);
+                find
+                    .descendant(
+                        of: find
+                            .byType(ExperienceSegmentedControl<AppLanguage>),
+                        matching: find.text('English'))
+                    .hitTestable(),
+                findsOneWidget);
           }
           final close = find.bySemanticsIdentifier(identifier);
           expect(close.hitTestable(), findsOneWidget);

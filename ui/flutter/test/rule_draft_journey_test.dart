@@ -292,7 +292,15 @@ void main() {
       await tester.ensureVisible(find.text(t.ruleDraftReview));
       await tester.tap(find.text(t.ruleDraftReview));
       await tester.pumpAndSettle();
-      expect(find.textContaining('updated-content'), findsOneWidget);
+      expect(find.textContaining('updated-content'), findsNothing);
+      await tester.ensureVisible(find.text(t.technicalDetails));
+      await tester.tap(find.text(t.technicalDetails));
+      await tester.pumpAndSettle();
+      expect(find.text('updated-content'), findsOneWidget);
+      expect(
+          find.byTooltip(
+              t.isZh ? '复制 现配置 SHA-256' : 'Copy Current profile SHA-256'),
+          findsOneWidget);
       await tester.tap(find.text(t.ruleDraftAcceptReview));
       await tester.pumpAndSettle();
       expect(submitted, isNull, reason: 'review confirmation must not submit');

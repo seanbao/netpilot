@@ -140,6 +140,17 @@ Future<void> render(WidgetTester t, pb.RuntimeEnhancementTargetCacheEntry value,
   await t.pumpAndSettle();
 }
 
+Future<void> openTechnical(WidgetTester tester) async {
+  final details = find.byWidgetPredicate((w) =>
+      w is ExpansionTile &&
+      w.key.toString().contains('scoped-technical-details:'));
+  await tester.ensureVisible(details);
+  await tester.pumpAndSettle();
+  await tester
+      .tap(find.descendant(of: details, matching: find.byType(ListTile)).first);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(loadProductTestFonts);
   test('optional absence is unknown, not false or remaining zero', () {
@@ -309,13 +320,17 @@ void main() {
     expect(find.text('Adapter returned a connection object'), findsOneWidget);
     expect(find.textContaining('Rank basis: This target’s transfer comparison'),
         findsOneWidget);
-    expect(find.textContaining('Actual attempt lane: Rank-selected attempt'),
+    expect(find.textContaining('Attempt method: Rank-selected attempt'),
         findsOneWidget);
     expect(find.textContaining('application success remains unconfirmed'),
         findsOneWidget);
     expect(
         find.textContaining('after comparing transfer records'), findsNothing);
-    expect(find.textContaining('whole collection’s Current'), findsOneWidget);
+    await openTechnical(t);
+    expect(
+        find.textContaining(
+            'These checks apply to this record at the time it was read.'),
+        findsOneWidget);
     expect(
         find.textContaining('remote TCP handshake, TLS, HTTP, file completion'),
         findsOneWidget);
@@ -377,10 +392,11 @@ void main() {
               ? '这份传输历史已过期'
               : 'This transfer history expired'),
           findsOneWidget);
+      await openTechnical(t);
       expect(
           find.textContaining(language == AppLanguage.zh
-              ? '这些核验保留自快照采集时'
-              : 'These checks were captured with the snapshot'),
+              ? '核对结果来自采集这条记录时的快照'
+              : 'These checks were captured with this record'),
           findsOneWidget);
       expect(value, before);
     });
@@ -436,17 +452,19 @@ void main() {
     expect(find.textContaining('首选线路未能连接，这次用了获准的备用线路。'), findsOneWidget);
     expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
     expect(find.textContaining('实际出口 · 直连'), findsOneWidget);
-    expect(find.textContaining('观察时间 ·'), findsOneWidget);
+    expect(find.textContaining('记录时间 ·'), findsOneWidget);
     expect(find.textContaining('访问结果待确认'), findsOneWidget);
     final details = find.byKey(ValueKey('scoped-transfer-details:${value.id}'));
-    expect(find.textContaining('最近读取时的回执保管'), findsNothing);
-    expect(find.textContaining('实际尝试类别'), findsNothing);
+    expect(find.textContaining('读取时的回执有效性'), findsNothing);
+    expect(find.textContaining('尝试方式'), findsNothing);
     await t.ensureVisible(details);
     await t.pumpAndSettle();
     await t.tap(details);
     await t.pumpAndSettle();
-    expect(find.textContaining('最近读取时的回执保管'), findsOneWidget);
-    expect(find.textContaining('实际尝试类别: 业务发送前的有序备选'), findsOneWidget);
+    expect(find.textContaining('读取时的回执有效性'), findsNothing);
+    expect(find.textContaining('尝试方式: 业务发送前的有序备选'), findsOneWidget);
+    await openTechnical(t);
+    expect(find.textContaining('读取时的回执有效性'), findsOneWidget);
     expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
@@ -531,7 +549,7 @@ void main() {
       'trial candidate displays actual lane separately and neverclaims comparison adoption',
       (t) async {
     await render(t, entry(value: transfer(lane: 'trial_candidate')));
-    expect(find.textContaining('Actual attempt lane: Finite trial candidate'),
+    expect(find.textContaining('Attempt method: Finite trial candidate'),
         findsOneWidget);
     expect(find.textContaining('linked to this comparison'), findsNothing);
     expect(find.textContaining('remaining allowance'),
@@ -547,7 +565,8 @@ void main() {
     expect(find.textContaining('Source at last read: Valid'), findsOneWidget);
     expect(
         find.textContaining('Permission at last read: Valid'), findsOneWidget);
-    expect(find.textContaining('Receipt custody at last read: Not valid'),
+    await openTechnical(t);
+    expect(find.textContaining('Receipt validity at last read: Not valid'),
         findsOneWidget);
     expect(find.textContaining('Remaining allowance at last read: Unconfirmed'),
         findsOneWidget);
@@ -647,8 +666,8 @@ void main() {
       final semantics = t.ensureSemantics();
       await render(t, entry(value: transfer(adopted: true)),
           language: language);
-      final disclosure = find.text(
-          language == AppLanguage.zh ? '记录来源与范围' : 'Record source and scope');
+      final disclosure =
+          find.text(language == AppLanguage.zh ? '技术细节' : 'Technical details');
       await t.ensureVisible(disclosure);
       await t.tap(disclosure);
       await t.pumpAndSettle();

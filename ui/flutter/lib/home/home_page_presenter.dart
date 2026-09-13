@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_route.dart';
@@ -31,6 +33,7 @@ import 'advanced_workspace.dart';
 import 'app_settings_sheet.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
+import 'home_shell.dart' show homeBackSemanticsIdentifier;
 import 'home_connection_controls.dart';
 import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
@@ -105,7 +108,50 @@ class HomePagePresenter {
     );
   }
 
+  // A secondary page opened from a sheet or a target lives above that caller.
+  // The main destinations continue to use the controller's route history.
+  void openDetailDiagnostics(BuildContext context) {
+    unawaited(controller.refreshRuntimeData(force: true));
+    unawaited(controller.syncHostDiagnostics());
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (routeContext) => ConnectionControlsScope(
+        controlsBuilder: (context,
+                {required localOperationInProgress, required compact}) =>
+            HomeConnectionControls(
+                controller: controller,
+                localOperationInProgress: localOperationInProgress,
+                compact: compact),
+        child: Scaffold(
+          appBar: AppBar(
+            leading: Semantics(
+                identifier: homeBackSemanticsIdentifier,
+                child: const BackButton()),
+            title: Text(routeContext.t.diagnostics),
+          ),
+          body: SafeArea(
+              child: ListenableBuilder(
+            listenable: controller.presentationChanges,
+            builder: (context, _) => _buildPage(
+                context, HomeRoute.advancedDiagnostics,
+                stacked: true),
+          )),
+        ),
+      ),
+    ));
+  }
+
   Widget build(BuildContext context, {(String, String)? customPolicyOwner}) {
+    final state = controller.state;
+    if (state.route == HomeRoute.home && customPolicyOwner == null) {
+      return _buildPage(context, HomeRoute.home);
+    }
+    return _buildPage(context,
+        customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy,
+        customPolicyOwner: customPolicyOwner);
+  }
+
+  Widget _buildPage(BuildContext context, HomeRoute route,
+      {bool stacked = false, (String, String)? customPolicyOwner}) {
     final state = controller.state;
     final workspace = state.workspace;
     final profile = workspace.profile;
@@ -227,8 +273,7 @@ class HomePagePresenter {
         VoidCallback? onOrdinarySetupFinished,
         DailyRuleHint? hint}) async {
       final client = controller.enhancementGrants;
-      final needsLiveScope =
-          targetOnly || requireLiveScope || restoreGrantSha256 != null;
+      final needsLiveScope = requireLiveScope || restoreGrantSha256 != null;
       if (!context.mounted ||
           client == null ||
           profile == null ||
@@ -248,7 +293,7 @@ class HomePagePresenter {
                 ordinaryTraffic: ordinary,
                 onOrdinarySetupFinished: onOrdinarySetupFinished,
                 suggestedRule: hint,
-                openAdvanced: ordinary
+                openAdvanced: ordinary || targetOnly
                     ? () => openEnhancementGrants(
                         requireLiveScope: requireLiveScope)
                     : null,
@@ -283,13 +328,13 @@ class HomePagePresenter {
               )));
     }
 
-    final adjustObserved = liveOwner == null ||
+    final openTargetPermission = profile == null ||
             controller.enhancementGrants == null ||
             targetOperations == null
         ? null
-        : (TargetIdentityView target) {
-            openEnhancementGrants(target: target, targetOnly: true).ignore();
-          };
+        : (TargetIdentityView target) =>
+            openEnhancementGrants(target: target, targetOnly: true);
+    final adjustObserved = liveOwner == null ? null : openTargetPermission;
     final restoreObserved = liveOwner == null ||
             controller.enhancementGrants == null ||
             targetOperations == null
@@ -343,10 +388,7 @@ class HomePagePresenter {
                       onOpenEnhancementGrant: adjustObserved,
                       connectionControlsBuilder: targetConnectionControls,
                       onChanged: (_) {},
-                      onOpenDiagnostics: () {
-                        navigator.pop();
-                        controller.selectRoute(HomeRoute.advancedDiagnostics);
-                      },
+                      onOpenDiagnostics: () => openDetailDiagnostics(context),
                     )));
           };
 
@@ -448,10 +490,7 @@ class HomePagePresenter {
           dailyRoutingClient: controller.enhancementGrants,
           onOpenDailyRule: (hint) =>
               openEnhancementGrants(ordinary: true, hint: hint),
-          onOpenEnhancementGrant: controller.enhancementGrants == null ||
-                  controller.targetOperations == null
-              ? null
-              : (target) => openEnhancementGrants(target: target),
+          onOpenEnhancementGrant: openTargetPermission,
           onAdjustRouting: adjustObserved,
           profile: profile,
           authority: controller,
@@ -465,6 +504,7 @@ class HomePagePresenter {
                       '') ==
                   revision,
           connectionControlsBuilder: targetConnectionControls,
+          onOpenDetailDiagnostics: () => openDetailDiagnostics(context),
           onOpenDiagnostics: () =>
               controller.selectRoute(HomeRoute.advancedDiagnostics),
           onOpenConfiguration: () =>
@@ -553,7 +593,7 @@ class HomePagePresenter {
           onRestoreBackup: canUseProfileSources ? restoreBackup : null);
     }
 
-    if (state.route == HomeRoute.home && customPolicyOwner == null) {
+    if (route == HomeRoute.home) {
       final introduceProfile =
           profile != null && controller.showsProfileIntroduction(profile);
       final canGuideRouting = profile != null &&
@@ -727,8 +767,7 @@ class HomePagePresenter {
           appDiagnostics: state.hostDiagnostics?.app,
           openQuickSettingsGuide: true,
           onQuickSettingsAcknowledged: controller.acknowledgeQuickSettingsHint,
-          onOpenDiagnostics: () =>
-              controller.selectRoute(HomeRoute.advancedDiagnostics),
+          onOpenDiagnostics: () => openDetailDiagnostics(context),
         ),
         onAcknowledgeQuickSettingsHint: controller.acknowledgeQuickSettingsHint,
         onRetryProfileHydration: () => controller.retryProfileHydration(),
@@ -753,8 +792,6 @@ class HomePagePresenter {
       ));
     }
 
-    final route =
-        customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy;
     Widget? routingAuthorization() => profile == null ||
             controller.enhancementGrants == null ||
             controller.targetOperations == null
@@ -1126,9 +1163,13 @@ class HomePagePresenter {
           runtimeRefreshedAt: state.runtimeConfigRefreshedAt,
           runtimeRefreshInProgress: state.runtimeRefreshInProgress,
           exportDiagnosticsInProgress: state.exportDiagnosticsInProgress,
-          onPickFile: () => pickFile(HomeRoute.advancedDiagnostics),
-          onOpenConfig: () =>
-              controller.selectRoute(HomeRoute.advancedProfiles),
+          onPickFile: () => pickFile(stacked ? state.route : route),
+          onOpenConfig: () {
+            if (stacked) {
+              Navigator.of(context).popUntil((route) => route.isFirst);
+            }
+            controller.selectRoute(HomeRoute.advancedProfiles);
+          },
           onProbe: controller.probePaths,
           onRefreshRuntimeData: () =>
               controller.refreshRuntimeData(force: true, full: true),
@@ -1146,7 +1187,7 @@ class HomePagePresenter {
             editRule: dialogs.editRuleOverlay,
           ),
           onClearCacheEntry: controller.clearDecisionCacheEntry,
-          onStartTunnel: () => startTunnel(HomeRoute.advancedDiagnostics),
+          onStartTunnel: () => startTunnel(stacked ? state.route : route),
           onStopTunnel: runTunnelSecondaryAction,
           onExportDiagnostics: exportDiagnostics,
           onOpenAppSettings: controller.openAppSettings,
@@ -1236,7 +1277,7 @@ class HomePagePresenter {
       statusReadUnconfirmed: state.tunnelStatusUnconfirmed,
       stopInProgress: state.tunnelStopInProgress,
       failureResolutionInProgress: state.tunnelFailureResolutionInProgress,
-      onStartTunnel: () => startTunnel(route),
+      onStartTunnel: () => startTunnel(stacked ? state.route : route),
       onRunSecondaryTunnelAction: runTunnelSecondaryAction,
       child: advancedChild,
     );

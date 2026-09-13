@@ -564,7 +564,7 @@ void main() {
       await openSettings();
       await tester.tap(shortcut.hitTestable());
       await tester.pumpAndSettle();
-      expect(find.byType(AppSettingsSheet), findsNothing);
+      expect(find.byType(AppSettingsSheet), findsOneWidget);
       expect(diagnosticsOpens, 1);
       expect(tester.takeException(), isNull);
     });

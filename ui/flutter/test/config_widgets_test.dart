@@ -15,6 +15,96 @@ import 'package:netpilot/widgets/presentation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'rule distribution uses every rule for widths, legend and speech in ${language.name}',
+        (tester) async {
+      _useLargeViewport(tester);
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final zh = language == AppLanguage.zh;
+      Future<void> show(List<String> kinds) async {
+        await tester.pumpWidget(_wrap(
+            ConfigPage(
+              profile: _profile(rules: [
+                for (final kind in kinds) RouteRuleView.fromJson({'kind': kind})
+              ]),
+              profiles: [_summary('profile-a', 'home.yaml', active: true)],
+              profileManagerTunnelStatus: TunnelStatusView.stopped(),
+              editorSnapshot: _editor(ProfileEditorStatus.saved),
+              controller: controller,
+              busy: false,
+              profileMutationBlocked: false,
+              compiledHash: null,
+              compiledConfig: null,
+              compiledWarnings: const [],
+              compiledRuntimeRules: const [],
+              onPickFile: () {},
+              onSave: () {},
+              onDiscard: () {},
+              onPreview: () {},
+              onSelectProfile: (_) {},
+              onRenameProfile: (_) {},
+              onDeleteProfile: (_) {},
+            ),
+            language: language));
+        await tester.pumpAndSettle();
+      }
+
+      await show([
+        ...List.filled(6, 'DOMAIN'),
+        ...List.filled(5, 'DOMAIN-SUFFIX'),
+        ...List.filled(4, 'DOMAIN-KEYWORD'),
+        'IP-CIDR',
+        'IP-CIDR',
+        'IP-CIDR6',
+        'GEOIP',
+        'GEOSITE',
+        'MATCH',
+        'FINAL',
+      ]);
+      final counts = [6, 5, 4, 3, 4];
+      final labels = zh
+          ? ['精确域名', '域名后缀', '域名关键词', 'IP 网段', '其他']
+          : [
+              'Exact domain',
+              'Domain suffix',
+              'Domain keyword',
+              'IP range',
+              'Other'
+            ];
+      final summary = [
+        zh ? '共 22 条规则' : '22 rules in total',
+        for (var i = 0; i < counts.length; i++)
+          zh ? '${labels[i]} ${counts[i]} 条' : '${labels[i]} ${counts[i]}',
+      ].join(zh ? '，' : ', ');
+      final chart = find.bySemanticsLabel(summary);
+      expect(chart, findsOneWidget);
+      final bar = find.descendant(of: chart, matching: find.byType(ClipRRect));
+      final blocks =
+          find.descendant(of: bar, matching: find.byType(ColoredBox));
+      expect(blocks, findsNWidgets(5));
+      for (var i = 0; i < counts.length; i++) {
+        expect(find.text('${labels[i]} (${counts[i]})'), findsOneWidget);
+        expect(tester.getSize(blocks.at(i)).width,
+            closeTo(tester.getSize(bar).width * counts[i] / 22, .01));
+        expect(tester.getSize(blocks.at(i)).height, 6);
+      }
+      await show(['GEOIP', 'GEOSITE', 'FINAL', 'MATCH']);
+      expect(
+          find.text(zh ? '地理规则 (2)' : 'Geographic rules (2)'), findsOneWidget);
+      expect(find.text(zh ? '默认规则 (2)' : 'Default rules (2)'), findsOneWidget);
+      expect(find.textContaining(zh ? '其他 (' : 'Other ('), findsNothing);
+      await show(['PROCESS-NAME-REGEX', 'AND', 'IN-PORT']);
+      expect(find.text(zh ? '进程名称正则 (1)' : 'Process name regex (1)'),
+          findsOneWidget);
+      expect(
+          find.text(zh ? '全部条件匹配 (1)' : 'All conditions (1)'), findsOneWidget);
+      expect(find.text(zh ? '入站端口 (1)' : 'Inbound port (1)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('finds the last of 4096 nodes and opens its exact traffic action',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -76,7 +166,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(farNode);
     await tester.pumpAndSettle();
-    expect(find.text('端点指纹'), findsOneWidget);
+    expect(find.text('端点指纹'), findsNothing);
+    final details = find.text('技术细节');
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('0123456789abcdef'), findsOneWidget);
     expect(find.text('wireguard'), findsOneWidget);
     await close('netpilot.config.node_details.close', '关闭节点详情');
     expect(viewedTraffic, isEmpty);
@@ -87,7 +182,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(farNode);
     await tester.pumpAndSettle();
-    expect(find.text('端点指纹'), findsOneWidget);
+    expect(find.text('端点指纹'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const Key('configured-node-view-connections')));
     await tester.pumpAndSettle();
@@ -980,7 +1075,7 @@ void main() {
     await tester.tap(find.text('路径规则（1）'));
     await tester.pumpAndSettle();
     expect(find.text('运行配置中的 NetPilot 规则'), findsOneWidget);
-    expect(find.text('完整域名 example.com'), findsOneWidget);
+    expect(find.text('精确域名 example.com'), findsOneWidget);
     expect(find.textContaining('固定路径规则'), findsWidgets);
     expect(find.text('路径来源'), findsOneWidget);
     expect(find.text('来源 ID'), findsNothing);
@@ -1413,9 +1508,9 @@ void main() {
     expect(find.text('匹配内容：Proxy · 出口：policy-0'), findsOneWidget);
     expect(find.text('匹配内容：Proxy · 出口：policy-5'), findsOneWidget);
     expect(find.text('匹配内容：Proxy · 出口：policy-6'), findsNothing);
-    expect(find.text('完整域名 example-0.com'), findsOneWidget);
-    expect(find.text('完整域名 example-7.com'), findsOneWidget);
-    expect(find.text('完整域名 example-8.com'), findsNothing);
+    expect(find.text('精确域名 example-0.com'), findsOneWidget);
+    expect(find.text('精确域名 example-7.com'), findsOneWidget);
+    expect(find.text('精确域名 example-8.com'), findsNothing);
   });
 
   testWidgets('StaticRuleList renders MATCH as a fallback outbound',

@@ -125,7 +125,7 @@ void main() {
     final originalState = t.state(card);
     const pages = [0, 128, 256, 384];
     expect(host.offsets, pages);
-    expect(find.textContaining('Domain site10.example'), findsOneWidget);
+    expect(find.textContaining('Exact domain site10.example'), findsOneWidget);
 
     // This is the existing detail readback after a target operation.
     Future<void> readBack(int snapshot, int ruleIndex) async {
@@ -143,7 +143,7 @@ void main() {
     expect(host.offsets, pages);
 
     await readBack(3, 11);
-    expect(find.textContaining('Domain site11.example'), findsOneWidget);
+    expect(find.textContaining('Exact domain site11.example'), findsOneWidget);
     expect(host.offsets, [...pages, ...pages]);
 
     host.catalog = h('b');
@@ -226,7 +226,7 @@ void main() {
       );
       expect(section, findsOneWidget);
       if (same) {
-        expect(find.textContaining('Domain download.example'), findsOneWidget);
+        expect(find.textContaining('精确域名 download.example'), findsOneWidget);
         await expectLater(
             find.byKey(preview),
             matchesGoldenFile(

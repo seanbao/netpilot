@@ -220,7 +220,17 @@ class TargetOperationPendingCard extends StatelessWidget {
             ));
       });
 
-  Future<void> _details(BuildContext context) async {
+  Future<void> _details(BuildContext context) => showDetails(context,
+      coordinator: coordinator,
+      connectionControlsBuilder: connectionControlsBuilder,
+      showVerificationLink: showVerificationLink);
+
+  static Future<void> showDetails(
+    BuildContext context, {
+    required TargetOperationCoordinator coordinator,
+    ConnectionControlsBuilder? connectionControlsBuilder,
+    bool showVerificationLink = true,
+  }) async {
     if (coordinator.pending == null) {
       await coordinator.refresh();
       return;
@@ -295,7 +305,7 @@ class TargetOperationPendingCard extends StatelessWidget {
                                                 original.profileDisplayName,
                                             targetOperations: coordinator,
                                             connectionControlsBuilder:
-                                                connectionControlsBuilder!,
+                                                connectionControlsBuilder,
                                             initialCommand:
                                                 original.verificationCommand,
                                           )));

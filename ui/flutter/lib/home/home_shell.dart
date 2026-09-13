@@ -93,32 +93,13 @@ class HomeShell extends StatelessWidget {
       label: t.previewStageNotice,
       child: Tooltip(
         message: t.previewStageNotice,
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compactReleaseBadge ? 5 : 7,
-            vertical: 2,
-          ),
-          decoration: BoxDecoration(
-            color: colors.primaryContainer,
-            border: Border.all(
-              color: colors.primary.withValues(alpha: .20),
-            ),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: compactReleaseBadge
-              ? Icon(
-                  Icons.science_outlined,
-                  size: 15,
-                  color: colors.onPrimaryContainer,
-                )
-              : Text(
-                  t.previewLabel,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onPrimaryContainer,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-        ),
+        child: compactReleaseBadge
+            ? const Icon(Icons.science_outlined,
+                size: 15, color: NetPilotTheme.graphMuted)
+            : Text(t.previewLabel,
+                style: theme.textTheme.labelSmall?.copyWith(
+                    color: NetPilotTheme.graphMuted,
+                    fontWeight: FontWeight.w600)),
       ),
     );
     final shell = Scaffold(
@@ -190,17 +171,11 @@ class HomeShell extends StatelessWidget {
               child: Center(
                 widthFactor: 1,
                 child: Tooltip(
-                  message: t.isZh ? '依据与边界' : 'Evidence and limits',
+                  message: t.openStatusDetails,
                   child: TextButton(
                     onPressed: onShowConnectionEvidence,
                     style: TextButton.styleFrom(
                       foregroundColor: NetPilotTheme.graphMuted,
-                      side: BorderSide(
-                        color: NetPilotTheme.graphMuted.withValues(alpha: .17),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(7),
-                      ),
                       visualDensity: VisualDensity.standard,
                       tapTargetSize: MaterialTapTargetSize.padded,
                       minimumSize: const Size(48, 30),
@@ -210,7 +185,7 @@ class HomeShell extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    child: Text(t.isZh ? '依据与边界' : 'Evidence'),
+                    child: Text(t.openStatusDetails),
                   ),
                 ),
               ),

@@ -475,9 +475,8 @@ void main() {
                 ? '代理通道等待'
                 : 'Proxy command waiting'),
             findsNothing);
-        await tester.tap(find.text(language == AppLanguage.zh
-            ? '记录来源与范围'
-            : 'Record source and scope'));
+        await tester.tap(find
+            .text(language == AppLanguage.zh ? '技术细节' : 'Technical details'));
         await tester.pumpAndSettle();
         expect(find.text(title), findsOneWidget);
         expect(find.textContaining('P50 86 ms'), findsOneWidget);

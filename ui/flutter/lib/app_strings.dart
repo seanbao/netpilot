@@ -136,8 +136,8 @@ class AppStrings {
   String get ruleDraftReview =>
       isZh ? '查看配置差异' : 'Review configuration changes';
   String get ruleDraftReviewBody => isZh
-      ? '下方比较配置内容标识、策略、当前规则与可用出口。其它规则或内核实例变化也会要求重审。确认仅更新审阅依据，不会自动应用草稿。'
-      : 'Compare the content identity, policy, current rule, and available paths. Changes to other rules or the Core instance also require review. Confirming updates the review basis; it does not apply the draft.';
+      ? '核对原来和现在的规则与出口，再继续编辑草稿。应用更改时仍需确认。'
+      : 'Review the previous and current rules and exits, then continue editing. Applying the draft still requires confirmation.';
   String get ruleDraftAcceptReview =>
       isZh ? '确认差异并继续编辑' : 'Accept changes and continue editing';
   String get ruleDraftDeletedRule => isZh
@@ -163,6 +163,13 @@ class AppStrings {
   String get rulesWorkspaceTitle => isZh ? '规则与授权' : 'Rules & permissions';
   String get reroutingPermissionsTitle =>
       isZh ? '换线授权' : 'Rerouting permissions';
+  String get savedReroutingPermission => isZh
+      ? '换线授权已保存。后续连接是否使用了它，可在「访问」中查看。'
+      : 'Permission saved. Check Access to see whether a new connection used it.';
+  String get targetReroutingPermission =>
+      isZh ? '为此目标设置换线授权' : 'Set rerouting permission for this target';
+  String get technicalDetails => isZh ? '技术细节' : 'Technical details';
+  String get openStatusDetails => isZh ? '状态说明' : 'Status details';
   String get closeSettings => isZh ? '关闭设置' : 'Close settings';
   String get closeStrategy => isZh ? '关闭策略选择' : 'Close strategy chooser';
   String get helpCenter => isZh ? '使用帮助' : 'Help';
@@ -1306,8 +1313,8 @@ class AppStrings {
       isZh ? '代理优先 · TCP 建连失败尝试直连' : 'Proxy first · retry TCP directly';
   String get selectionStrategy => isZh ? '选择策略' : 'Selection strategy';
   String get rulePathMode => isZh ? '路径模式' : 'Path mode';
-  String get candidatePathMode => isZh ? '候选路径' : 'Candidate paths';
-  String get fixedPathMode => isZh ? '固定路径' : 'Fixed path';
+  String get candidatePathMode => isZh ? '候选线路' : 'Candidate paths';
+  String get fixedPathMode => isZh ? '固定线路' : 'Fixed path';
   String get fixedPath => isZh ? '固定路径' : 'Fixed path';
   String get candidatePathOrder => isZh ? '候选路径顺序' : 'Candidate path order';
   String get candidatePaths => isZh ? '候选路径' : 'Candidate paths';
@@ -1337,7 +1344,7 @@ class AppStrings {
   String get value => isZh ? '匹配内容' : 'Match value';
   String ruleMatchValueLabel(String kind) => switch (kind) {
         'DOMAIN-SUFFIX' => isZh ? '域名后缀' : 'Domain suffix',
-        'DOMAIN' => isZh ? '完整域名' : 'Exact domain',
+        'DOMAIN' => isZh ? '精确域名' : 'Exact domain',
         'DOMAIN-KEYWORD' => isZh ? '域名关键词' : 'Domain keyword',
         'IP-CIDR' => isZh ? 'IPv4 网段' : 'IPv4 network',
         'IP-CIDR6' => isZh ? 'IPv6 网段' : 'IPv6 network',
@@ -2248,7 +2255,7 @@ class AppStrings {
       case 'DOMAIN-SUFFIX':
         return isZh ? '域名后缀' : 'Domain suffix';
       case 'DOMAIN':
-        return isZh ? '完整域名' : 'Exact domain';
+        return isZh ? '精确域名' : 'Exact domain';
       case 'DOMAIN-KEYWORD':
         return isZh ? '域名关键词' : 'Domain keyword';
       case 'IP-CIDR':

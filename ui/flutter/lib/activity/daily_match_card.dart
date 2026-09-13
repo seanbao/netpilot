@@ -1,6 +1,7 @@
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
+import '../app_strings.dart';
 import '../bridge/control_v1_enhancement_grants.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/control_v1_errors.dart';
@@ -302,9 +303,9 @@ class _DailyMatchCardState extends State<DailyMatchCard>
     if (r == null && k == null) return const SizedBox.shrink();
     final adapter = r?.originalAdapter ?? k!.adapter;
     final symbol = r?.kind ?? k?.kind ?? '';
-    final title = symbol.toUpperCase() == 'MATCH'
-        ? t('默认规则', 'the default rule')
-        : [symbol, r?.value ?? ''].where((s) => s.isNotEmpty).join(' ');
+    final title = symbol.isEmpty
+        ? ''
+        : targetMatchedRuleTitle(context, symbol, r?.value ?? '');
     final returned = e != null &&
         e.dialOutcome == 'returned_connection' &&
         e.actualAdapter.isNotEmpty &&
@@ -341,8 +342,19 @@ class _DailyMatchCardState extends State<DailyMatchCard>
                           widget.open(DailyRuleHint(r.ruleSpace, r.ruleIndex,
                               r.ruleFingerprint, r.originalAdapter));
                         },
-                        child: Text(t(
-                            '查看这条规则的选路范围', 'Review this rule’s routing scope')))
+                        child: Text(t('查看这条规则的选路范围',
+                            'Review this rule’s routing scope'))),
+                  if (symbol.isNotEmpty)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(context.t.technicalDetails),
+                      children: [
+                        SelectableText([
+                          symbol,
+                          if (r != null && r.value.isNotEmpty) r.value
+                        ].join(' '))
+                      ],
+                    ),
                 ])));
   }
 }

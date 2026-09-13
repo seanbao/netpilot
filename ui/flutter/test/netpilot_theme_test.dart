@@ -1,7 +1,10 @@
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/app/netpilot_app.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
@@ -53,6 +56,8 @@ void main() {
       (colors.surfaceContainerHighest, colors.onSurfaceVariant),
       (NetPilotTheme.graphDeep, NetPilotTheme.graphInk),
       (NetPilotTheme.graphBlue, NetPilotTheme.graphMuted),
+      (const Color(0xffeef2f7), NetPilotTheme.graphMuted),
+      (Colors.white, NetPilotTheme.brand),
       (NetPilotTheme.graphBlue, NetPilotTheme.engineNavy),
       (NetPilotTheme.fieldSurface, NetPilotTheme.graphMuted),
       (NetPilotTheme.obsidian, Colors.white),
@@ -70,6 +75,42 @@ void main() {
         reason: '$foreground on $background',
       );
     }
+  });
+
+  testWidgets(
+      'segmented control exposes selection and follows keyboard focus in both directions',
+      (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: StatefulBuilder(
+              builder: (context, setState) => ExperienceSegmentedControl<int>(
+                    selected: selected,
+                    onChanged: (value) => setState(() => selected = value),
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('List')),
+                      ButtonSegment(value: 1, label: Text('Map'))
+                    ],
+                  )),
+        )));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    final button = find.widgetWithText(TextButton, 'Map');
+    expect(tester.widget<TextButton>(button).focusNode!.hasFocus, isTrue);
+    expect(
+        tester
+            .getSemantics(button)
+            .getSemanticsData()
+            .flagsCollection
+            .isSelected,
+        Tristate.isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(selected, 0);
   });
 
   testWidgets('NetPilotApp exposes no alternate day or night theme', (

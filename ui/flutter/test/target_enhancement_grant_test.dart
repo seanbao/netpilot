@@ -840,13 +840,13 @@ void main() {
     await owner.refresh();
     await showTarget(t, c, owner, targetOnly: true);
 
-    expect(find.text('Target routing'), findsOneWidget);
-    expect(find.byType(SegmentedButton<int>), findsNothing);
+    expect(find.text('Target rerouting permission'), findsOneWidget);
+    expect(find.byType(ExperienceSegmentedControl<int>), findsNothing);
     expect(
         find.textContaining('rule or proxy group permissions may still apply'),
         findsOneWidget);
-    expect(find.textContaining('Saved state: Revoked'), findsOneWidget);
-    expect(find.textContaining('Saved state: Authorized'), findsNothing);
+    expect(find.text('Revoked'), findsOneWidget);
+    expect(find.text('Saved'), findsNothing);
     expect(find.textContaining(':8443'), findsNothing);
     expect(find.text('Revoke'), findsNothing);
 
@@ -904,7 +904,7 @@ void main() {
     expect(
         c.lastPreparedCommand!.revokeEnhancementGrant.recordId, exact.recordId);
     expect(c.savedSlots.first.desiredState, 'active');
-    expect(find.textContaining('Saved state: Revoked'), findsOneWidget);
+    expect(find.text('Revoked'), findsOneWidget);
     expect(find.text('Revoke'), findsNothing);
   });
 
@@ -1072,17 +1072,18 @@ void main() {
     expect(find.byKey(const Key('grant-save-outcome')), findsOneWidget);
     expect(
         find.textContaining(
-            'Saving does not prove execution or improved access'),
+            'Check Access to see whether a new connection used it.'),
         findsOneWidget);
     await t.tap(find.byKey(const Key('grant-save-done')));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(
-        find.textContaining('Saved state: Authorized'), 300,
+    final details = find.text('All permission details');
+    await t.scrollUntilVisible(details, 160,
         scrollable: find.byType(Scrollable).first);
+    expect(find.text('Saved'), findsOneWidget);
+    expect(find.textContaining('Saved state: Authorized'), findsNothing);
+    await t.tap(details);
+    await t.pumpAndSettle();
     expect(find.textContaining('Saved state: Authorized'), findsOneWidget);
-    expect(
-        find.textContaining('Saved does not mean executing or improved access'),
-        findsOneWidget);
     final savedCard = find.ancestor(
         of: find.textContaining('Saved state: Authorized'),
         matching: find.byType(ExperienceSection));
@@ -1090,8 +1091,14 @@ void main() {
     expect(
         find.descendant(
             of: savedCard,
-            matching: find
-                .text('${cacheTarget.value}:${cacheTarget.port} · TCP · ANY')),
+            matching: find.textContaining(
+                'Permission saved. Check Access to see whether a new connection used it.')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: savedCard,
+            matching: find.text(
+                '${cacheTarget.value}:${cacheTarget.port} · TCP · Any IP family')),
         findsOneWidget);
     expect(c.sends, 1);
     expect(c.queries, 0);

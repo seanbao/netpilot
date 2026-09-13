@@ -4,8 +4,8 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import 'home_network_inspector.dart';
 import '../design/experience_components.dart';
-import '../design/netpilot_mark.dart';
 
 const appSettingsSemanticsIdentifier = 'netpilot.settings';
 const appSettingsCloseSemanticsIdentifier = 'netpilot.settings.close';
@@ -17,7 +17,7 @@ const appSettingsOpenDiagnosticsSemanticsIdentifier =
 const appSettingsVersionSemanticsIdentifier = 'netpilot.settings.version';
 const appSettingsLicensesSemanticsIdentifier = 'netpilot.settings.licenses';
 
-enum _SettingsSheetAction { acknowledgeQuickSettings, openDiagnostics }
+enum _SettingsSheetAction { acknowledgeQuickSettings }
 
 Future<void> showNetPilotSettingsSheet(
   BuildContext context, {
@@ -26,34 +26,21 @@ Future<void> showNetPilotSettingsSheet(
   Future<void> Function()? onQuickSettingsAcknowledged,
   VoidCallback? onOpenDiagnostics,
 }) async {
-  final controls = ConnectionControlsScope.maybeOf(context);
-  final action = await showModalBottomSheet<_SettingsSheetAction>(
-    context: context,
+  final action = await showHomeNetworkInspectionSheet<_SettingsSheetAction>(
+    context,
     barrierLabel: context.t.closeSettings,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: false,
     backgroundColor: NetPilotTheme.canvas,
     constraints: const BoxConstraints(maxWidth: 640),
-    builder: (sheetContext) => connectionAwareBottomSheet(
-      sheetContext,
-      controlsBuilder: controls,
-      child: AppSettingsSheet(
-        appDiagnostics: appDiagnostics,
-        openQuickSettingsGuide: openQuickSettingsGuide,
-        onOpenDiagnostics: onOpenDiagnostics == null
-            ? null
-            : () => Navigator.of(sheetContext)
-                .pop(_SettingsSheetAction.openDiagnostics),
-      ),
+    builder: (_) => AppSettingsSheet(
+      appDiagnostics: appDiagnostics,
+      openQuickSettingsGuide: openQuickSettingsGuide,
+      onOpenDiagnostics: onOpenDiagnostics,
     ),
   );
   if (!context.mounted) return;
   switch (action) {
     case _SettingsSheetAction.acknowledgeQuickSettings:
       await onQuickSettingsAcknowledged?.call();
-    case _SettingsSheetAction.openDiagnostics:
-      onOpenDiagnostics?.call();
     case null:
       break;
   }
@@ -93,17 +80,13 @@ class AppSettingsSheet extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ExperienceSheetHeader(
-                    leading: const NetPilotMark(size: 28),
-                    title: Text(t.settings),
-                    trailing: Semantics(
-                      identifier: appSettingsCloseSemanticsIdentifier,
-                      button: true,
-                      child: IconButton(
-                        tooltip: t.closeSettings,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                    child: HomeNetworkInspectionHeader(
+                      icon: Icons.settings_outlined,
+                      title: t.settings,
+                      closeLabel: t.closeSettings,
+                      closeIdentifier: appSettingsCloseSemanticsIdentifier,
                     ),
                   ),
                   Flexible(
@@ -344,32 +327,13 @@ class _LanguageSettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final current = context.appLanguage;
-    final colors = Theme.of(context).colorScheme;
-    void selectLanguage(Set<AppLanguage> selection) {
-      final next = selection.first;
-      if (next != current) context.setAppLanguage(next);
-    }
-
-    final selector = SegmentedButton<AppLanguage>(
-      showSelectedIcon: false,
-      style: SegmentedButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        shape: const StadiumBorder(),
-        side: BorderSide(color: colors.outlineVariant),
-        selectedBackgroundColor: NetPilotTheme.brand,
-        selectedForegroundColor: colors.onPrimary,
-        textStyle: Theme.of(context)
-            .textTheme
-            .labelLarge
-            ?.copyWith(fontWeight: FontWeight.w700),
-      ),
+    final selector = ExperienceSegmentedControl<AppLanguage>(
       segments: const [
         ButtonSegment(value: AppLanguage.zh, label: Text('中文')),
         ButtonSegment(value: AppLanguage.en, label: Text('English')),
       ],
-      selected: {current},
-      onSelectionChanged: selectLanguage,
+      selected: current,
+      onChanged: context.setAppLanguage,
     );
 
     return Padding(

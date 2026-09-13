@@ -5,13 +5,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_operation_state.dart';
+import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_enhancement_grants.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/config/config_policy_presets.dart';
+import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/current_status_explanation_sheet.dart';
+import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/home/home_status_explanation.dart';
 import 'package:netpilot/home/ordinary_traffic_entry.dart';
@@ -172,22 +177,47 @@ void main() {
 
   testWidgets('single-theme Settings summary visual contract', (tester) async {
     _useReferencePhone(tester);
-    await tester.pumpWidget(
-      _productSurface(
-        const AppSettingsSheet(
-          appDiagnostics: HostApplicationDiagnosticsView(
-            versionName: '0.1.1',
-            versionCode: 2002,
-          ),
-        ),
+    var diagnostics = 0;
+    await tester.pumpWidget(_productSurface(ConnectionControlsScope(
+      controlsBuilder: (context,
+              {required compact, required localOperationInProgress}) =>
+          ConnectionControlBar(
+        profile: _runningVisualProfile,
+        tunnelStatus: _runningVisualStatus,
+        compact: compact,
+        busy: false,
+        stopInProgress: false,
+        failureResolutionInProgress: false,
+        onStartTunnel: () {},
+        onRunSecondaryTunnelAction: () {},
       ),
-    );
+      child: HomeShell(
+        route: HomeRoute.home,
+        page: _runningHome(onStop: () {}),
+        operation: const UiOperationState.idle(),
+        onRouteSelected: (_) {},
+        appDiagnostics: const HostApplicationDiagnosticsView(
+            versionName: '0.1.1', versionCode: 2002),
+        onOpenDiagnostics: () => diagnostics++,
+      ),
+    )));
+    await tester
+        .tap(find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier));
     await tester.pumpAndSettle();
-
-    await expectLater(
-      find.bySemanticsIdentifier(appSettingsSemanticsIdentifier),
-      matchesGoldenFile('goldens/product_settings_summary.png'),
-    );
+    final stop =
+        find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable();
+    final close =
+        find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier);
+    expect(stop, findsOneWidget);
+    expect(tester.getRect(close).top,
+        greaterThanOrEqualTo(tester.getRect(stop).bottom));
+    await expectLater(find.byKey(const Key('product-preview')),
+        matchesGoldenFile('goldens/product_settings_summary.png'));
+    await tester.tap(find
+        .bySemanticsIdentifier(appSettingsOpenDiagnosticsSemanticsIdentifier));
+    await tester.pumpAndSettle();
+    expect(diagnostics, 1);
+    expect(find.byType(AppSettingsSheet), findsOneWidget);
   });
 
   testWidgets('catalog-only Home shows routing scope without a global winner',
@@ -417,8 +447,8 @@ void main() {
               tester, find.text(t.languageSetting), t.languageSetting);
           _expectWholeWord(tester, find.text('English'), 'English');
           final label = tester.getRect(find.text(t.languageSetting));
-          final selector =
-              tester.getRect(find.byType(SegmentedButton<AppLanguage>));
+          final selector = tester
+              .getRect(find.byType(ExperienceSegmentedControl<AppLanguage>));
           expect(label.overlaps(selector), isFalse);
           expect(selector.left, greaterThanOrEqualTo(0));
           expect(selector.right, lessThanOrEqualTo(width));

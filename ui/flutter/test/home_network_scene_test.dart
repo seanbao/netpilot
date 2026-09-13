@@ -237,6 +237,11 @@ void main() {
     final row = controlV1RuntimeObservationView(_wireTransfer());
     final scene =
         HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 873);
+    addTearDown(tester.view.reset);
+    var browsed = 0;
+    HomeNetworkConnection? inspected;
     await tester.pumpWidget(AppStringsScope(
       language: AppLanguage.en,
       onLanguageChanged: (_) {},
@@ -249,9 +254,9 @@ void main() {
               scene: scene,
               sessionTraffic: null,
               onInspectNode: (_) {},
-              onInspectLine: (_) {},
+              onInspectLine: (line) => inspected = line,
               onBrowseNodes: () {},
-              onBrowseLines: () {},
+              onBrowseLines: () => browsed++,
               onOpenMap: () {},
             ),
           ),
@@ -260,6 +265,18 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('1 connection needs attention'), findsOneWidget);
+    await tester.tap(find.text('1 connection needs attention'));
+    expect(inspected?.target, scene.connections.single.target);
+    expect(find.text('Live paths'), findsOneWidget);
+    final all = find.text('View all');
+    await tester.ensureVisible(all);
+    await tester.pumpAndSettle();
+    expect(all.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(all).dy,
+        closeTo(tester.getCenter(find.text('Live connection evidence')).dy, 1));
+    await tester.tap(all);
+    expect(browsed, 1);
+    await tester.ensureVisible(find.text('Filter now'));
     await tester.tap(find.text('Filter now'));
     await tester.pumpAndSettle();
     final rate = find.text('↓ 853.3 Kbps');

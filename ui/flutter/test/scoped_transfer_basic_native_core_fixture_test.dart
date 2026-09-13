@@ -413,9 +413,9 @@ void main() {
             findsOneWidget);
         expect(
             find.text(language == AppLanguage.zh
-                ? '最近读取时的回执保管: 未确认'
-                : 'Receipt custody at last read: Unconfirmed'),
-            findsOneWidget);
+                ? '读取时的回执有效性: 未确认'
+                : 'Receipt validity at last read: Unconfirmed'),
+            findsNothing);
         expect(
             find.text(language == AppLanguage.zh
                 ? '最近读取的剩余额度: 未确认'
@@ -470,7 +470,7 @@ void main() {
             ? '路径身份（不是节点名称）'
             : 'Path identity (not node name)';
         final sourceTitle =
-            language == AppLanguage.zh ? '记录来源与范围' : 'Record source and scope';
+            language == AppLanguage.zh ? '技术细节' : 'Technical details';
         final sourceDetails = find.text(sourceTitle);
         await tester.scrollUntilVisible(sourceDetails, 300,
             scrollable: find.byType(Scrollable).first);
@@ -479,6 +479,11 @@ void main() {
         expect(sourceDetails.hitTestable(), findsOneWidget);
         await tester.tap(sourceDetails);
         await tester.pumpAndSettle();
+        expect(
+            find.text(language == AppLanguage.zh
+                ? '读取时的回执有效性: 未确认'
+                : 'Receipt validity at last read: Unconfirmed'),
+            findsOneWidget);
         expect(
             find.text(
                 '$identityTitle: ${record.facts.paths.first.candidateIdentity}'),

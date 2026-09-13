@@ -76,7 +76,7 @@ void main() {
       ),
     );
 
-    expect(find.text('完整域名 api.example.com'), findsOneWidget);
+    expect(find.text('精确域名 api.example.com'), findsOneWidget);
     expect(find.text('路径学习记录'), findsOneWidget);
     expect(find.text('选择路径'), findsOneWidget);
     expect(find.text('Proxy'), findsOneWidget);

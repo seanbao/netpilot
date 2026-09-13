@@ -513,9 +513,12 @@ void main() {
     final h = DnsHost()..beginReply = Completer();
     await open(tester, h);
     await review(tester);
-    await tester.ensureVisible(find.byKey(const Key('dns-recovery-confirm')));
-    await tester.tap(find.byKey(const Key('dns-recovery-confirm')));
-    await tester.tap(find.byKey(const Key('dns-recovery-confirm')));
+    final confirm = find.byKey(const Key('dns-recovery-confirm'));
+    await tester.ensureVisible(confirm);
+    final position = tester.getCenter(confirm.hitTestable());
+    await tester.tap(confirm.hitTestable());
+    // A second finger tap lands at the same spot after the review has closed.
+    await tester.tapAt(position);
     await tester.pumpAndSettle();
     final original = h.command!;
     expect(h.begins, 1);

@@ -1719,7 +1719,12 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                             'Fixed destination: ${_command!.facts.fixedDestinationIp}; certificate identity: ${_command!.target.value}')),
                 const SizedBox(height: 12),
                 SelectableText(
-                    '${_command!.profileId}\n${_command!.verificationId}\n${_command!.facts.ticket.source.ownerEpoch}\n${_command!.facts.ticket.routeSnapshotSha256}',
+                    [
+                      "${text('配置 ID', 'Profile ID')}: ${_command!.profileId}",
+                      "${text('检查编号', 'Check ID')}: ${_command!.verificationId}",
+                      "${text('规则映射', 'Rule mapping')}: ${_command!.facts.ticket.source.ownerEpoch}",
+                      "${text('路由摘要', 'Route digest')}: ${_command!.facts.ticket.routeSnapshotSha256}",
+                    ].join('\n'),
                     style: typography.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                         fontFamily: 'monospace')),

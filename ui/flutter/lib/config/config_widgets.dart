@@ -1554,7 +1554,7 @@ class _RuleWaterfallStrip extends StatefulWidget {
 
 class _RuleWaterfallStripState extends State<_RuleWaterfallStrip> {
   (String, String, int, List<RouteRuleView>?)? _distributionKey;
-  List<MapEntry<String, int>> _top = const [];
+  List<MapEntry<String, int>> _segments = const [];
 
   void _updateDistribution() {
     final profile = widget.profile;
@@ -1569,85 +1569,143 @@ class _RuleWaterfallStripState extends State<_RuleWaterfallStrip> {
     final counts = <String, int>{};
     for (final rule in rules) {
       final rawKind = rule.kind.trim().toUpperCase();
-      final bucket = rawKind.startsWith('DOMAIN')
-          ? 'DOMAIN'
-          : rawKind.startsWith('GEO')
-              ? 'GEOIP/SITE'
-              : rawKind.contains('IP-CIDR')
-                  ? 'IP-CIDR'
-                  : rawKind == 'MATCH' || rawKind == 'FINAL'
-                      ? 'FINAL'
-                      : rawKind.isEmpty
-                          ? 'RULE'
-                          : rawKind;
+      final bucket = switch (rawKind) {
+        'GEOIP' || 'GEOSITE' => 'GEOIP/SITE',
+        'IP-CIDR6' => 'IP-CIDR',
+        'MATCH' || 'FINAL' => 'FINAL',
+        '' => 'RULE',
+        _ => rawKind,
+      };
       counts[bucket] = (counts[bucket] ?? 0) + 1;
     }
     final sorted = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    _top = sorted.take(4).toList(growable: false);
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        return byCount != 0 ? byCount : a.key.compareTo(b.key);
+      });
+    final top = sorted.take(4).toList();
+    final remaining =
+        rules.length - top.fold<int>(0, (sum, item) => sum + item.value);
+    _segments = [...top, if (remaining > 0) MapEntry('', remaining)];
     _distributionKey = key;
   }
 
   @override
   Widget build(BuildContext context) {
     _updateDistribution();
-    if (_top.isEmpty) return const SizedBox.shrink();
+    final zh = context.t.isZh;
+    final total = widget.profile.rules.length;
+    String label(String kind) => switch (kind) {
+          '' => zh ? '其他' : 'Other',
+          'DOMAIN' => zh ? '精确域名' : 'Exact domain',
+          'DOMAIN-SUFFIX' => zh ? '域名后缀' : 'Domain suffix',
+          'DOMAIN-KEYWORD' => zh ? '域名关键词' : 'Domain keyword',
+          'DOMAIN-REGEX' => zh ? '域名正则' : 'Domain regex',
+          'DOMAIN-WILDCARD' => zh ? '通配域名' : 'Wildcard domain',
+          'IP-CIDR' => zh ? 'IP 网段' : 'IP range',
+          'IP-SUFFIX' => zh ? 'IP 后缀' : 'IP suffix',
+          'IP-ASN' => zh ? '自治系统' : 'Autonomous system',
+          'GEOIP/SITE' => zh ? '地理规则' : 'Geographic rules',
+          'SRC-GEOIP' => zh ? '来源 IP 地区' : 'Source IP region',
+          'SRC-IP-ASN' => zh ? '来源自治系统' : 'Source autonomous system',
+          'SRC-IP-SUFFIX' => zh ? '来源 IP 后缀' : 'Source IP suffix',
+          'FINAL' => zh ? '默认规则' : 'Default rules',
+          'PROCESS-NAME' => zh ? '进程名称' : 'Process name',
+          'PROCESS-PATH' => zh ? '进程路径' : 'Process path',
+          'PROCESS-NAME-REGEX' => zh ? '进程名称正则' : 'Process name regex',
+          'PROCESS-PATH-REGEX' => zh ? '进程路径正则' : 'Process path regex',
+          'PROCESS-NAME-WILDCARD' => zh ? '通配进程名称' : 'Wildcard process name',
+          'PROCESS-PATH-WILDCARD' => zh ? '通配进程路径' : 'Wildcard process path',
+          'SRC-IP-CIDR' => zh ? '来源 IP 网段' : 'Source IP range',
+          'DST-PORT' => zh ? '目标端口' : 'Destination port',
+          'SRC-PORT' => zh ? '来源端口' : 'Source port',
+          'NETWORK' => zh ? '网络协议' : 'Network protocol',
+          'DSCP' => zh ? '差分服务代码点' : 'Differentiated services code point',
+          'UID' => zh ? '用户标识' : 'User ID',
+          'IN-PORT' => zh ? '入站端口' : 'Inbound port',
+          'IN-TYPE' => zh ? '入站类型' : 'Inbound type',
+          'IN-USER' => zh ? '入站用户' : 'Inbound user',
+          'IN-NAME' => zh ? '入站名称' : 'Inbound name',
+          'REMATCH-NAME' => zh ? '重新匹配名称' : 'Rematch name',
+          'AND' => zh ? '全部条件匹配' : 'All conditions',
+          'OR' => zh ? '任一条件匹配' : 'Any condition',
+          'NOT' => zh ? '反向匹配' : 'Negated condition',
+          'SUB-RULE' => zh ? '子规则' : 'Subrule',
+          'RULE-SET' => zh ? '规则集' : 'Rule set',
+          'RULE' => zh ? '未标明类型' : 'Unspecified type',
+          _ => zh ? '规则类型（$kind）' : kind,
+        };
+    final summary = [
+      zh ? '共 $total 条规则' : '$total rules in total',
+      for (final entry in _segments)
+        zh
+            ? '${label(entry.key)} ${entry.value} 条'
+            : '${label(entry.key)} ${entry.value}',
+    ].join(zh ? '，' : ', ');
     final theme = Theme.of(context);
     const palette = [
       Color(0xff1456f0),
       Color(0xff0099b8),
       Color(0xff059669),
       Color(0xff64748b),
+      Color(0xff946326),
     ];
-    return ExcludeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: SizedBox(
-              height: 6,
-              child: Row(
-                children: [
-                  for (final (i, item) in _top.indexed)
-                    Expanded(
-                      flex: item.value.clamp(1, 100000),
-                      child: ColoredBox(color: palette[i % palette.length]),
+    return Semantics(
+      label: summary,
+      container: true,
+      excludeSemantics: true,
+      child: _segments.isEmpty
+          ? const SizedBox.shrink()
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    height: 6,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, item) in _segments.indexed)
+                          Expanded(
+                            flex: item.value,
+                            child: ColoredBox(color: palette[i]),
+                          ),
+                      ],
                     ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final (i, item) in _top.indexed)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: palette[i % palette.length],
-                        borderRadius: BorderRadius.circular(2),
+                    for (final (i, item) in _segments.indexed)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: palette[i],
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                              child: Text(
+                            '${label(item.key)} (${item.value})',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          )),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${item.key} (${item.value})',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
                   ],
                 ),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
     );
   }
 }

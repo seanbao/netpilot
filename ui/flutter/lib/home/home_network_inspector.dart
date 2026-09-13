@@ -67,11 +67,11 @@ String homeNetworkRouteReasonLabel(
   final (zh, en) = switch (reason) {
     RuntimeRouteChangeReason.fallback => ('首包回退', 'First-packet fallback'),
     RuntimeRouteChangeReason.transferComparison => (
-        '测速择优',
-        'Transfer-based selection'
+        '根据传输记录选线',
+        'Selected using transfer history'
       ),
     RuntimeRouteChangeReason.trial => ('获准试用', 'Approved trial'),
-    _ => ('智能换线', 'Smart reroute'),
+    _ => ('已换线', 'Rerouted'),
   };
   return targetText(context, zh, en);
 }
@@ -79,10 +79,7 @@ String homeNetworkRouteReasonLabel(
 ({String label, bool technical}) homeNetworkNodeTag(
     BuildContext context, HomeNetworkNode node) {
   if (node.kind == HomeNetworkNodeKind.group) {
-    return (
-      label: targetText(context, '策略组', 'Policy group'),
-      technical: false
-    );
+    return (label: targetText(context, '策略组', 'Proxy group'), technical: false);
   }
   final protocol = node.protocol.trim();
   if (protocol.isEmpty) {
@@ -184,15 +181,18 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
   BoxConstraints? constraints,
+  String? barrierLabel,
+  Color? backgroundColor,
 }) {
   final controls = ConnectionControlsScope.maybeOf(context);
   return showModalBottomSheet<T>(
     context: context,
+    barrierLabel: barrierLabel,
     useSafeArea: true,
     isScrollControlled: true,
     showDragHandle: false,
     constraints: constraints,
-    backgroundColor: Colors.white,
+    backgroundColor: backgroundColor ?? Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       side: BorderSide(color: NetPilotTheme.hairline),
@@ -235,10 +235,11 @@ Future<void> showAutopilotImpactSheet(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: HomeNetworkInspectionHeader(
               icon: Icons.insights_rounded,
-              title: targetText(context, '本次领航战报', 'Session autopilot impact'),
+              title: targetText(context, '本次换线记录', 'Rerouting this session'),
               subtitle: targetText(context, '本次会话保留的换线记录',
                   'Recent reroutes retained for this session'),
-              closeLabel: targetText(context, '关闭领航战报', 'Close impact report'),
+              closeLabel:
+                  targetText(context, '关闭换线记录', 'Close rerouting records'),
             ),
           ),
           Flexible(
@@ -286,14 +287,14 @@ class _ImpactSummary extends StatelessWidget {
     String text(String zh, String en) => targetText(context, zh, en);
     final theme = Theme.of(context);
     final metrics = [
-      (text('已智能换线', 'Smart reroutes'), reroutedCount, ExperienceTone.action),
+      (text('已换线', 'Rerouted'), reroutedCount, ExperienceTone.action),
       (
-        text('首包回退保护', 'First-packet fallbacks'),
+        text('首包回退', 'First-packet fallbacks'),
         fallbackCount,
         ExperienceTone.neutral
       ),
       (
-        text('传输择优', 'Transfer optimizations'),
+        text('根据传输记录选线', 'Selected using transfer history'),
         comparisonCount,
         ExperienceTone.neutral
       ),
@@ -553,8 +554,8 @@ Future<void> showHomeLineDetails(
                     onPressed: () =>
                         Navigator.pop(context, _LineAction.restoreRouting),
                     icon: const Icon(Icons.undo_rounded),
-                    label: Text(targetText(
-                        context, '恢复按原配置', 'Restore original routing')),
+                    label: Text(targetText(context, '撤销这条换线授权',
+                        'Revoke this rerouting permission')),
                   ),
                 if (onAdjustRouting != null)
                   OutlinedButton.icon(
@@ -677,6 +678,8 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
     this.monospaceSubtitle = false,
     this.titleMaxLines,
     this.trailingAction,
+    this.onBack,
+    this.closeIdentifier = homeNetworkInspectionCloseSemanticsIdentifier,
   });
 
   final IconData icon;
@@ -686,13 +689,18 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
   final bool monospaceSubtitle;
   final int? titleMaxLines;
   final Widget? trailingAction;
+  final VoidCallback? onBack;
+  final String closeIdentifier;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final style = theme.textTheme;
     return Row(children: [
-      ExperienceIconTile(icon, size: 36, tone: ExperienceTone.action),
+      if (onBack != null)
+        BackButton(onPressed: onBack)
+      else
+        ExperienceIconTile(icon, size: 36, tone: ExperienceTone.action),
       const SizedBox(width: NetPilotSpacing.sm),
       Expanded(
         child: Column(
@@ -717,21 +725,26 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
       ),
       const SizedBox(width: NetPilotSpacing.xxs),
       if (trailingAction != null) trailingAction!,
-      HomeNetworkInspectionCloseButton(label: closeLabel),
+      HomeNetworkInspectionCloseButton(
+          label: closeLabel, identifier: closeIdentifier),
     ]);
   }
 }
 
 class HomeNetworkInspectionCloseButton extends StatelessWidget {
-  const HomeNetworkInspectionCloseButton({super.key, required this.label});
+  const HomeNetworkInspectionCloseButton(
+      {super.key,
+      required this.label,
+      this.identifier = homeNetworkInspectionCloseSemanticsIdentifier});
 
   final String label;
+  final String identifier;
 
   @override
   Widget build(BuildContext context) {
     void close() => Navigator.of(context).pop();
     return Semantics(
-      identifier: homeNetworkInspectionCloseSemanticsIdentifier,
+      identifier: identifier,
       label: label,
       button: true,
       enabled: true,

@@ -268,17 +268,22 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   @override
   Widget build(BuildContext context) {
     final byPackage = {for (final app in _apps) app.packageName: app};
-    final visible = [
+    final query = _search.trim().toLowerCase();
+    final apps = [
       ..._apps,
       for (final name in _selected)
         if (!byPackage.containsKey(name))
-          InstalledAppView(
-              packageName: name,
-              label: text('未在当前应用列表中找到', 'Not found in the current app list'))
-    ]
-        .where((app) => '${app.label} ${app.packageName}'
-            .toLowerCase()
-            .contains(_search.toLowerCase()))
+          InstalledAppView(packageName: name, label: ''),
+    ];
+    final labelCounts = <String, int>{};
+    for (final app in _apps) {
+      labelCounts.update(app.label.trim().toLowerCase(), (count) => count + 1,
+          ifAbsent: () => 1);
+    }
+    final visible = apps
+        .where((app) =>
+            app.label.toLowerCase().contains(query) ||
+            app.packageName.toLowerCase().contains(query))
         .toList();
     final pending = _pendingSave;
     final settledSaved = _saved && !_failed && !_saving;
@@ -347,106 +352,147 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                                 Expanded(
-                                    child: ListView(
+                                    child: CustomScrollView(
                                   key: const Key('app-scope-scroll'),
                                   controller: _scrollController,
-                                  padding: NetPilotLayout.pagePadding,
-                                  children: [
-                                    Text(
-                                      text('选择哪些应用进入 VPN。VPN 内按当前配置选路。',
-                                          'Choose which apps use the VPN. Routing follows the active profile.'),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium,
-                                    ),
-                                    if (errorFeedback != null &&
-                                        !settledErrorAtAction) ...[
-                                      const SizedBox(height: 16),
-                                      errorFeedback,
-                                    ],
-                                    if (_baseline != null) ...[
-                                      ExperienceSectionHeading(
-                                          text('范围模式', 'Scope mode')),
-                                      _scopeModes(context),
-                                      if (_mode != 'all') ...[
-                                        ExperienceSectionHeading(
-                                            text('应用名单', 'Applications')),
-                                        ExperienceSection(
-                                          padding: const EdgeInsets.all(12),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              TextField(
-                                                key: const Key(
-                                                    'app-scope-search'),
-                                                enabled: !_editingBlocked,
-                                                decoration: InputDecoration(
-                                                    filled: true,
-                                                    labelText: text('搜索应用或包名',
-                                                        'Search applications or package names'),
-                                                    prefixIcon: const Icon(
-                                                        Icons.search)),
-                                                onChanged: (value) => setState(
-                                                    () => _search = value),
+                                  slivers: [
+                                    SliverPadding(
+                                        padding: NetPilotLayout.pagePadding
+                                            .copyWith(bottom: 0),
+                                        sliver: SliverList.list(children: [
+                                          Text(
+                                            text('选择哪些应用进入 VPN。VPN 内按当前配置选路。',
+                                                'Choose which apps use the VPN. Routing follows the active profile.'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium,
+                                          ),
+                                          if (errorFeedback != null &&
+                                              !settledErrorAtAction) ...[
+                                            const SizedBox(height: 16),
+                                            errorFeedback,
+                                          ],
+                                          if (_baseline != null) ...[
+                                            ExperienceSectionHeading(
+                                                text('范围模式', 'Scope mode')),
+                                            _scopeModes(context),
+                                            if (_mode != 'all') ...[
+                                              ExperienceSectionHeading(
+                                                  text('应用名单', 'Applications')),
+                                              ExperienceSection(
+                                                padding:
+                                                    const EdgeInsets.all(12),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment
+                                                          .stretch,
+                                                  children: [
+                                                    TextField(
+                                                      key: const Key(
+                                                          'app-scope-search'),
+                                                      enabled: !_editingBlocked,
+                                                      decoration: InputDecoration(
+                                                          filled: true,
+                                                          labelText: text(
+                                                              '搜索应用或包名',
+                                                              'Search applications or package names'),
+                                                          prefixIcon:
+                                                              const Icon(Icons
+                                                                  .search)),
+                                                      onChanged: (value) =>
+                                                          setState(() =>
+                                                              _search = value),
+                                                    ),
+                                                    const SizedBox(height: 12),
+                                                    Text(text(
+                                                        '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
+                                                        '${_selected.length} selected. Saved apps outside this list are kept.')),
+                                                    if (_mode == 'include' &&
+                                                        _selected.isEmpty)
+                                                      Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(top: 8),
+                                                          child: Text(
+                                                              text('至少选择一个应用。',
+                                                                  'Select at least one application.'),
+                                                              style: TextStyle(
+                                                                  color: Theme.of(
+                                                                          context)
+                                                                      .colorScheme
+                                                                      .error))),
+                                                    const SizedBox(height: 12),
+                                                    if (visible.isEmpty)
+                                                      ExperienceMessage(
+                                                          icon:
+                                                              Icons.search_off,
+                                                          title: text(
+                                                              '没有匹配的应用。',
+                                                              'No matching applications.')),
+                                                  ],
+                                                ),
                                               ),
-                                              const SizedBox(height: 12),
-                                              Text(text(
-                                                  '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
-                                                  '${_selected.length} selected. Saved apps outside this list are kept.')),
-                                              if (_mode == 'include' &&
-                                                  _selected.isEmpty)
-                                                Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            top: 8),
-                                                    child: Text(
-                                                        text('至少选择一个应用。',
-                                                            'Select at least one application.'),
-                                                        style: TextStyle(
-                                                            color: Theme.of(
-                                                                    context)
-                                                                .colorScheme
-                                                                .error))),
-                                              const SizedBox(height: 12),
-                                              for (final app in visible)
-                                                CheckboxListTile(
-                                                  dense: true,
-                                                  key: ValueKey(
-                                                      'app-scope-${app.packageName}'),
-                                                  controlAffinity:
-                                                      ListTileControlAffinity
-                                                          .leading,
-                                                  value: _selected.contains(
-                                                      app.packageName),
-                                                  title: Text(app.label),
-                                                  subtitle: Text(
-                                                      app.packageName,
+                                            ],
+                                          ],
+                                        ])),
+                                    if (_baseline != null && _mode != 'all')
+                                      SliverPadding(
+                                        padding: NetPilotLayout.pagePadding
+                                            .copyWith(top: 0),
+                                        sliver: SliverList.builder(
+                                          itemCount: visible.length,
+                                          itemBuilder: (context, index) {
+                                            final app = visible[index];
+                                            final label = app.label.trim();
+                                            final package = app.packageName;
+                                            final showPackage = label.isEmpty ||
+                                                (labelCounts[label
+                                                            .toLowerCase()] ??
+                                                        0) >
+                                                    1 ||
+                                                query.isNotEmpty &&
+                                                    package
+                                                        .toLowerCase()
+                                                        .contains(query);
+                                            return CheckboxListTile(
+                                              key: ValueKey(
+                                                  'app-scope-${app.packageName}'),
+                                              dense: true,
+                                              controlAffinity:
+                                                  ListTileControlAffinity
+                                                      .leading,
+                                              value:
+                                                  _selected.contains(package),
+                                              title: Text(label.isNotEmpty
+                                                  ? label
+                                                  : !byPackage
+                                                          .containsKey(package)
+                                                      ? text('未在当前应用列表中找到',
+                                                          'Not found in the current app list')
+                                                      : text('应用名称未知',
+                                                          'App name unavailable')),
+                                              subtitle: showPackage
+                                                  ? Text(package,
                                                       style: const TextStyle(
                                                           fontFamily:
-                                                              'monospace')),
-                                                  onChanged: _editingBlocked
-                                                      ? null
-                                                      : (value) => setState(() {
-                                                            value == true
-                                                                ? _selected.add(app
-                                                                    .packageName)
-                                                                : _selected
-                                                                    .remove(app
-                                                                        .packageName);
-                                                            _saved = false;
-                                                          }),
-                                                ),
-                                              if (visible.isEmpty)
-                                                ExperienceMessage(
-                                                    icon: Icons.search_off,
-                                                    title: text('没有匹配的应用。',
-                                                        'No matching applications.')),
-                                            ],
-                                          ),
+                                                              'monospace'))
+                                                  : null,
+                                              onChanged: _editingBlocked
+                                                  ? null
+                                                  : (value) => setState(() {
+                                                        if (value == true) {
+                                                          _selected
+                                                              .add(package);
+                                                        } else {
+                                                          _selected
+                                                              .remove(package);
+                                                        }
+                                                        _saved = false;
+                                                      }),
+                                            );
+                                          },
                                         ),
-                                      ],
-                                    ],
+                                      ),
                                   ],
                                 )),
                                 if (settledErrorAtAction &&

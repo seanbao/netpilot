@@ -4,6 +4,7 @@ import '../bridge/control_v1_enhancement_grants.dart';
 import '../rules/ordinary_traffic_scope.dart';
 
 import '../app/netpilot_theme.dart';
+import '../app_strings.dart';
 import '../bridge/control_v1_errors.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
@@ -51,6 +52,7 @@ class TargetDetailsPage extends StatefulWidget {
       this.reviewedConfigurationRevision = '',
       this.prioritizeRoutingHistory = false,
       this.embedded = false,
+      this.sharedScopePage,
       this.nowUnixMs});
   final TargetEvidenceClientPort client;
   final ProfileView profile;
@@ -71,6 +73,9 @@ class TargetDetailsPage extends StatefulWidget {
   final String reviewedConfigurationRevision;
   final bool prioritizeRoutingHistory;
   final bool embedded;
+
+  /// Snapshot whose scope notice is already visible in the adjacent list.
+  final TargetEvidencePageView? sharedScopePage;
   final int? nowUnixMs;
 
   @override
@@ -114,6 +119,52 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       dailyMatchCatalog(widget.readDailyTunnelStatus?.call(), widget.profile);
   EnhancementTargetCacheClientPort? get _scopedClient =>
       widget.targetOperations?.enhancementCacheClient;
+  bool _sharesScopeNotice(TargetEvidencePageView detail) {
+    final list = widget.sharedScopePage;
+    if (!widget.embedded ||
+        list == null ||
+        !_ownerCurrent ||
+        _error != null ||
+        _scopedError != null ||
+        _loading ||
+        _scopedLoading ||
+        !detail.complete ||
+        !list.complete ||
+        !{'current', 'retained'}.contains(detail.scopeStatus)) {
+      return false;
+    }
+    bool limited(TargetEvidencePageView page) =>
+        page.retention.capacitySaturated ||
+        page.retention.historyTrimmed ||
+        page.retention.rawRetentionSaturated;
+    final scope = detail.scope;
+    final other = list.scope;
+    return !limited(detail) &&
+        !limited(list) &&
+        scope != null &&
+        other != null &&
+        detail.snapshotId.isNotEmpty &&
+        detail.snapshotId == list.snapshotId &&
+        detail.snapshotUnixMs == list.snapshotUnixMs &&
+        detail.sourceStateVersion == list.sourceStateVersion &&
+        detail.profileId == list.profileId &&
+        detail.configurationRevision == list.configurationRevision &&
+        detail.currentNetworkVerified == list.currentNetworkVerified &&
+        detail.scopeStatus == list.scopeStatus &&
+        detail.observationOnly == list.observationOnly &&
+        detail.retention.retainedScopeOnly ==
+            list.retention.retainedScopeOnly &&
+        scope.profileId == other.profileId &&
+        scope.profileContentSha256 == other.profileContentSha256 &&
+        scope.configurationRevision == other.configurationRevision &&
+        scope.policySha256 == other.policySha256 &&
+        scope.pathGraphSha256 == other.pathGraphSha256 &&
+        scope.identitySha256 == other.identitySha256 &&
+        scope.epoch == other.epoch &&
+        scope.networkContextId == other.networkContextId &&
+        scope.dnsContextId == other.dnsContextId;
+  }
+
   bool get _mutationBlocked => _sending;
   bool get _canOpenAction =>
       _ownerCurrent &&
@@ -843,8 +894,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                       '更新于 ${targetTimestamp(context, scopedRead.readUnixMs)} · 与普通连接记录分别更新',
                       'Updated ${targetTimestamp(context, scopedRead.readUnixMs)} · Updated separately from connection records')),
                   if (scopedEntries.isEmpty)
-                    Text(text('这次未读到自动选路线索；这不代表访问正常。',
-                        'No automatic routing clues were returned. This does not confirm working access.')),
+                    Text(text('本次读取没有找到这个目标的自动选路记录。',
+                        'No automatic routing records were found for this target in this read.')),
                   if (!scopedRead.complete)
                     Align(
                         alignment: AlignmentDirectional.centerStart,
@@ -1029,7 +1080,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                       child: ListView(
                           key: const Key('target-details-scroll'),
                           padding: widget.embedded
-                              ? const EdgeInsets.fromLTRB(6, 8, 12, 16)
+                              ? const EdgeInsets.fromLTRB(0, 8, 12, 16)
                               : NetPilotLayout.pagePadding,
                           children: [
                         if (!widget.embedded && widget.targetOperations != null)
@@ -1056,149 +1107,70 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                             target: widget.target,
                             event: visitEvents.firstOrNull,
                           ),
-                          _RecentPathMeasurements(items: _items),
                         ],
                         if ((page != null || _scopedPage != null) &&
                             (widget.dailyRoutingClient == null ||
                                 scopedVisit == null ||
-                                ordinaryRecent != null && !newerScoped)) ...[
-                          const SizedBox(height: 8),
-                          ExperienceSection(
-                            child: Padding(
+                                ordinaryRecent != null && !newerScoped))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: ExperienceSection(
                               padding: const EdgeInsets.all(10),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  TargetRecentResultSummary(
-                                      padding: EdgeInsets.zero,
-                                      value:
-                                          newerScoped ? null : ordinaryRecent,
-                                      snapshotUnixMs: page?.snapshotUnixMs ??
-                                          _scopedPage!.readUnixMs,
-                                      nowUnixMs: widget.nowUnixMs,
-                                      currentNetworkVerified: page != null &&
-                                          !page.observationOnly &&
-                                          !newerScoped &&
-                                          page.currentNetworkVerified &&
-                                          _ownerCurrent &&
-                                          !_loading &&
-                                          _error == null),
-                                  if (widget.onOpenEnhancementGrant != null ||
-                                      widget.targetOperations
-                                              ?.enhancementCacheClient !=
-                                          null) ...[
-                                    const SizedBox(height: 10),
-                                    Wrap(spacing: 8, runSpacing: 8, children: [
-                                      if (widget.onOpenEnhancementGrant != null)
-                                        OutlinedButton.icon(
-                                            key: const Key(
-                                                'target-enhancement-permission'),
-                                            onPressed: _canOpenAction
-                                                ? () => widget
-                                                        .onOpenEnhancementGrant!(
-                                                    widget.target)
-                                                : null,
-                                            icon: const Icon(
-                                                Icons.route_outlined,
-                                                size: 17),
-                                            style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(48, 38),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 10,
-                                                      vertical: 6),
-                                              textStyle: Theme.of(context)
-                                                  .textTheme
-                                                  .labelMedium
-                                                  ?.copyWith(
-                                                      fontWeight:
-                                                          FontWeight.w700),
-                                            ),
-                                            label: Text(text('授权这个目标自动改善',
-                                                'Allow enhancement for this target'))),
-                                      if (widget.targetOperations
-                                              ?.enhancementCacheClient !=
-                                          null)
-                                        OutlinedButton.icon(
-                                            key: const Key(
-                                                'target-enhancement-learning'),
-                                            onPressed: _canOpenAction
-                                                ? _openScopedManagement
-                                                : null,
-                                            icon: const Icon(
-                                                Icons.manage_history,
-                                                size: 17),
-                                            style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(48, 38),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 10,
-                                                      vertical: 6),
-                                              textStyle: Theme.of(context)
-                                                  .textTheme
-                                                  .labelMedium
-                                                  ?.copyWith(
-                                                      fontWeight:
-                                                          FontWeight.w700),
-                                            ),
-                                            label: Text(text('增强学习记录',
-                                                'Enhancement learning'))),
-                                    ]),
-                                  ],
-                                  if (_ownerCurrent && !_canOpenAction)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 8),
-                                      child: Text(
-                                          key: const Key(
-                                              'target-details-actions-busy'),
-                                          text('正在处理当前操作，完成后可继续检查访问或管理授权。',
-                                              'Finish the current operation before checking access or managing authorization.')),
-                                    ),
-                                ],
-                              ),
+                              child: TargetRecentResultSummary(
+                                  padding: EdgeInsets.zero,
+                                  value: newerScoped ? null : ordinaryRecent,
+                                  snapshotUnixMs: page?.snapshotUnixMs ??
+                                      _scopedPage!.readUnixMs,
+                                  nowUnixMs: widget.nowUnixMs,
+                                  currentNetworkVerified: page != null &&
+                                      !page.observationOnly &&
+                                      !newerScoped &&
+                                      page.currentNetworkVerified &&
+                                      _ownerCurrent &&
+                                      !_loading &&
+                                      _error == null),
                             ),
                           ),
-                        ] else ...[
-                          const SizedBox(height: 8),
-                          if (widget.onOpenEnhancementGrant != null ||
-                              widget.targetOperations?.enhancementCacheClient !=
-                                  null)
-                            Wrap(spacing: 8, runSpacing: 8, children: [
+                        if (widget.onOpenEnhancementGrant != null ||
+                            widget.targetOperations?.enhancementCacheClient !=
+                                null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Wrap(spacing: 8, runSpacing: 4, children: [
                               if (widget.onOpenEnhancementGrant != null)
                                 OutlinedButton.icon(
-                                    key: const Key(
-                                        'target-enhancement-permission'),
-                                    onPressed: _canOpenAction
-                                        ? () => widget.onOpenEnhancementGrant!(
-                                            widget.target)
-                                        : null,
-                                    icon: const Icon(Icons.route_outlined,
-                                        size: 20),
-                                    label: Text(text('授权这个目标自动改善',
-                                        'Allow enhancement for this target'))),
+                                  key: const Key(
+                                      'target-enhancement-permission'),
+                                  onPressed: _canOpenAction
+                                      ? () => widget.onOpenEnhancementGrant!(
+                                          widget.target)
+                                      : null,
+                                  icon: const Icon(Icons.route_outlined,
+                                      size: 17),
+                                  label:
+                                      Text(context.t.targetReroutingPermission),
+                                ),
                               if (widget.targetOperations
                                       ?.enhancementCacheClient !=
                                   null)
-                                OutlinedButton.icon(
-                                    key: const Key(
-                                        'target-enhancement-learning'),
-                                    onPressed: _canOpenAction
-                                        ? _openScopedManagement
-                                        : null,
-                                    icon: const Icon(Icons.manage_history,
-                                        size: 20),
-                                    label: Text(text(
-                                        '增强学习记录', 'Enhancement learning'))),
+                                TextButton.icon(
+                                  key: const Key('target-enhancement-learning'),
+                                  onPressed: _canOpenAction
+                                      ? _openScopedManagement
+                                      : null,
+                                  icon: const Icon(Icons.manage_history,
+                                      size: 17),
+                                  label:
+                                      Text(text('选路学习记录', 'Routing history')),
+                                ),
                             ]),
-                          if (_ownerCurrent && !_canOpenAction)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                  key: const Key('target-details-actions-busy'),
-                                  text('正在处理当前操作，完成后可继续检查访问或管理授权。',
-                                      'Finish the current operation before checking access or managing authorization.')),
-                            ),
-                        ],
+                          ),
+                        if (_ownerCurrent && !_canOpenAction)
+                          Text(
+                            key: const Key('target-details-actions-busy'),
+                            text('正在处理当前操作，完成后可继续检查访问或管理授权。',
+                                'Finish the current operation before checking access or managing authorization.'),
+                          ),
                         if (prioritizeScopedHistory &&
                             scopedHistory != null) ...[
                           const SizedBox(height: 8),
@@ -1297,6 +1269,11 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                               icon: Icons.info_outline,
                               title: text('需要处理', 'Needs attention'),
                               body: _errorMessage()),
+                        ExperienceSectionHeading(
+                            text('记录与技术细节', 'Records and technical details'),
+                            compact: true),
+                        if (_ownerCurrent)
+                          _RecentPathMeasurements(items: _items),
                         ExperienceSection(
                           child: ExpansionTile(
                             key: const Key('target-troubleshoot'),
@@ -1362,8 +1339,10 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                         if (!prioritizeScopedHistory && scopedHistory != null)
                           scopedHistory,
                         if (page != null) ...[
-                          const SizedBox(height: 16),
-                          TargetScopeMessage(page: page, compact: true),
+                          if (!_sharesScopeNotice(page)) ...[
+                            const SizedBox(height: 16),
+                            TargetScopeMessage(page: page, compact: true),
+                          ],
                           for (final item in _items)
                             if (item.transfer case final transfer?)
                               TargetTransferPanel(
@@ -1811,8 +1790,12 @@ class _TargetEvidenceChain extends StatelessWidget {
         text('命中规则', 'Matched rule'),
         value == null || value.ruleType.isEmpty
             ? unknown
-            : [value.ruleType, if (value.ruleIndexKnown) '#${value.ruleIndex}']
-                .join(' ')
+            : [
+                if (value.ruleIndexKnown && value.ruleIndex != null)
+                  text('第 ${value.ruleIndex! + 1} 条',
+                      'Rule ${value.ruleIndex! + 1}'),
+                targetMatchedRuleType(context, value.ruleType),
+              ].join(' · ')
       ),
       (text('选路模式', 'Routing mode'), mode),
       (
@@ -2027,7 +2010,9 @@ class _RecentPathMeasurements extends StatelessWidget {
                                 style: theme.textTheme.labelSmall?.copyWith(
                                     fontFamily: 'monospace',
                                     fontWeight: FontWeight.w700,
-                                    color: color)),
+                                    color: failed
+                                        ? NetPilotTheme.problem
+                                        : NetPilotTheme.graphMuted)),
                           ]),
                           if (failed || ms > 0) ...[
                             const SizedBox(height: 5),

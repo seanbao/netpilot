@@ -118,6 +118,51 @@ Widget _app(_Client client,
 }
 
 void main() {
+  testWidgets('app rows are lazy and disambiguate labels only where needed',
+      (tester) async {
+    final client = _Client()
+      ..apps = [
+        const InstalledAppView(packageName: 'com.work.mail', label: 'Mail'),
+        const InstalledAppView(packageName: 'com.home.mail', label: 'Mail'),
+        const InstalledAppView(
+            packageName: 'com.reader.client', label: 'Books'),
+        const InstalledAppView(packageName: 'com.unnamed', label: ''),
+        for (var i = 0; i < 1000; i++)
+          InstalledAppView(packageName: 'com.test.$i', label: 'Reader $i'),
+      ];
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('app-scope-search'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'Mail');
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: find.byType(CheckboxListTile), matching: find.text('Mail')),
+        findsNWidgets(2));
+    expect(find.text('com.home.mail'), findsOneWidget);
+    expect(find.text('com.work.mail'), findsOneWidget);
+    await tester.enterText(search, 'Books');
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: find.byType(CheckboxListTile), matching: find.text('Books')),
+        findsOneWidget);
+    expect(find.text('com.reader.client'), findsNothing);
+    await tester.enterText(search, 'com.reader');
+    await tester.pumpAndSettle();
+    expect(find.text('Books'), findsOneWidget);
+    expect(find.text('com.reader.client'), findsOneWidget);
+    await tester.enterText(search, 'unnamed');
+    await tester.pumpAndSettle();
+    expect(find.text('com.unnamed'), findsOneWidget);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('app-scope-com.test.999')), findsNothing);
+    expect(find.byType(CheckboxListTile).evaluate().length, lessThan(40));
+    expect(client.calls, isEmpty);
+  });
+
   testWidgets('saved scope with failed refresh never offers another save',
       (tester) async {
     final client = _Client()..failUpdate = false;

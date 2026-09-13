@@ -1,5 +1,9 @@
+import 'package:netpilot/bridge/control_v1_enhancement_grants.dart';
+import 'package:netpilot/rules/enhancement_grants_page.dart';
+import 'target_enhancement_grant_test.dart' as grant_fixture;
 import 'support/target_address_finder.dart';
 import 'dart:async';
+import 'dart:ui' show Tristate, SemanticsAction;
 import 'package:fixnum/fixnum.dart';
 import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
 import 'support/enhancement_cache_fixtures.dart';
@@ -120,6 +124,144 @@ void main() {
       });
     }
   }
+  for (final pending in [false, true]) {
+    testWidgets(
+        pending
+            ? 'wide Access pins the active receipt through filters and releases it after acknowledgement'
+            : 'wide Access selects A, follows a filter to B, and removes all detail actions at zero matches',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1070, 760);
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      final ops = client.targetOperations;
+      addTearDown(ops.dispose);
+      const a = targetFixtureIdentity, b = targetFixtureOther;
+      client.firstList = targetFixturePage(items: [
+        for (final target in [b, a])
+          TargetEvidenceItemView(target: targetFixtureSummary(target)),
+      ]);
+      await tester.pumpWidget(_app(client, inlineDetails: true));
+      await tester.pumpAndSettle();
+      final rowA =
+          find.byKey(const ValueKey('target-domain-example.test:443-tcp-any'));
+      final rowB =
+          find.byKey(const ValueKey('target-ipv6-[2001:db8::1]:8443-udp-ipv6'));
+      final detail = find.byType(TargetDetailsPage);
+      final search = find.byKey(const ValueKey('target-search-profile-a'));
+      await tester.tap(rowA);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TargetDetailsPage>(detail).target, a);
+      if (pending) {
+        final command = TargetClearCommandView(
+            profileId: client.profile.id,
+            configurationRevision: targetFixtureHash,
+            scopeIdentitySha256: targetFixtureHash,
+            scopeEpoch: 7,
+            target: a,
+            targetEpoch: 1);
+        await ops.store!.create(
+            'pti1_empty',
+            PendingTargetOperationView.clear(
+                command: command,
+                handle: client.prepareClear(command),
+                profileDisplayName: 'Daily'));
+        await ops.refresh();
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(search, 'db8');
+      await tester.pumpAndSettle();
+      expect(rowA, findsNothing);
+      expect(rowB, findsOneWidget);
+      expect(tester.widget<TargetDetailsPage>(detail).target, pending ? a : b);
+      if (pending) {
+        final data = tester.getSemantics(rowB).getSemanticsData();
+        expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(data.hasAction(SemanticsAction.tap), isFalse);
+        await tester.tap(rowB);
+        await tester.pump();
+        expect(tester.widget<TargetDetailsPage>(detail).target, a);
+        expect(find.text('Processing example.test:443'), findsOneWidget);
+        await tester.tap(find.text('View operation result'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pending-outcome-target')), findsOneWidget);
+        expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+            findsOneWidget);
+        expect(client.clearCalls, isEmpty);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(search, 'missing');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('target-list-empty')), findsOneWidget);
+      if (pending) {
+        expect(tester.widget<TargetDetailsPage>(detail).target, a);
+        await ops.dismissReviewed(ops.snapshot!);
+        await tester.pumpAndSettle();
+      }
+      expect(detail, findsNothing);
+      expect(find.byKey(const Key('target-details-verify')), findsNothing);
+      expect(tester.getSize(find.byKey(const Key('target-list-scroll'))).width,
+          1070);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final mode in [
+    'shared',
+    'snapshot',
+    'network changed',
+    'truncated',
+    'partial',
+    'standalone'
+  ]) {
+    testWidgets('Access scope notice follows the $mode detail source',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1070, 760);
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      addTearDown(client.targetOperations.dispose);
+      client.firstDetails = targetFixturePage(
+          details: true,
+          snapshot: mode == 'snapshot' ? 'snapshot-b' : 'snapshot-a',
+          scopeStatus:
+              mode == 'network changed' ? 'network_changed' : 'retained',
+          complete: mode != 'partial',
+          retention: mode != 'truncated'
+              ? null
+              : const TargetRetentionView(
+                  targetLimit: 256,
+                  targetPathLimit: 256,
+                  eventsPerTargetPathLimit: 8,
+                  rawEventLimit: 128,
+                  capacitySaturated: false,
+                  historyTrimmed: true,
+                  rawRetentionSaturated: false,
+                  retainedScopeOnly: true));
+      await tester.pumpWidget(
+          _app(client, details: mode == 'standalone', inlineDetails: true));
+      await tester.pumpAndSettle();
+      final details = find.byType(TargetDetailsPage);
+      await tester.scrollUntilVisible(
+          find.byKey(const Key('target-observations')), 180,
+          scrollable: find
+              .descendant(of: details, matching: find.byType(Scrollable))
+              .first);
+      final scope = find.byKey(const Key('target-scope-message'));
+      expect(find.descendant(of: details, matching: scope),
+          mode == 'shared' ? findsNothing : findsOneWidget);
+      if (mode != 'standalone') {
+        expect(
+            find.descendant(
+                of: find.byKey(const Key('target-list-scroll')),
+                matching: scope),
+            findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('AeroGrid access selects evidence in the same wide workspace',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -477,6 +619,83 @@ void main() {
     expect(client.clearCalls, isEmpty);
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Access opens a historical target offline and explicitly navigates to all profile grants in ${language.name}',
+        (tester) async {
+      final zh = language == AppLanguage.zh;
+      const frame = Key('historical-target-grant-frame');
+      tester.view.physicalSize = const Size(393, 873);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final host = _HistoricalGrantHost();
+      final bridge = testNetPilotBridge(controlV1Client: host);
+      final saved =
+          await bridge.saveProfile(sampleConfig, sourceName: 'historical.yaml');
+      final client = TargetEvidenceFixtureClient();
+      host.fixture = client;
+      final controller = HomeController(bridge: bridge);
+      final exact = grant_fixture.record('target')
+        ..scope.target.value = targetFixtureIdentity.value;
+      final other = exact.deepCopy()..scope.target.protocol = 'udp';
+      host.enhancementGrants.savedSlots.addAll([
+        grant_fixture.savedSlot(exact, 'revoked')..profileId = saved.profileId,
+        grant_fixture.savedSlot(other, 'expired')..profileId = saved.profileId,
+        grant_fixture.savedSlot(grant_fixture.record('group'), 'active')
+          ..profileId = saved.profileId,
+      ]);
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              builder: (context, child) =>
+                  RepaintBoundary(key: frame, child: child!),
+              home: HomeScreen(controllerFactory: () => controller))));
+      await tester.pumpAndSettle();
+      client.profile = controller.state.workspace.profile!;
+      await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+      await tester.pumpAndSettle();
+      await _tap(tester, targetAddressFinder('example.test:443'));
+      await _tap(
+          tester, find.byKey(const Key('target-enhancement-permission')));
+      final editor = find.byType(EnhancementGrantsPage);
+      expect(tester.widget<EnhancementGrantsPage>(editor).initialTarget,
+          targetFixtureIdentity);
+      expect(tester.widget<EnhancementGrantsPage>(editor).targetOnly, isTrue);
+      expect(find.textContaining('example.test:443 · TCP'), findsWidgets);
+      expect(
+          find.byKey(const Key('grant-target-refresh-guide')), findsOneWidget);
+      expect(find.text(zh ? '已撤销' : 'Revoked'), findsOneWidget);
+      expect(find.text(zh ? '已到期' : 'Expired'), findsNothing);
+      expect(find.byType(ExperienceSegmentedControl<int>), findsNothing);
+      expect(
+          tester
+              .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
+              .onPressed,
+          isNull);
+      await expectLater(
+          find.byKey(frame),
+          matchesGoldenFile(
+              'goldens/access_historical_target_grants_${language.name}.png'));
+      final all = find
+          .text(zh ? '管理此配置的全部授权' : 'Manage all permissions for this profile');
+      await tester.ensureVisible(all);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EnhancementGrantsPage>(editor).targetOnly, isFalse);
+      expect(
+          tester.widget<EnhancementGrantsPage>(editor).initialTarget, isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EnhancementGrantsPage>(editor).targetOnly, isTrue);
+      expect(host.enhancementGrants.previews, 0);
+      expect(host.enhancementGrants.sends, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
       'production home access entry opens targets, retains pending clear on Back, and keeps diagnostics direct',
       (tester) async {
@@ -530,9 +749,17 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, find.byKey(const Key('target-troubleshoot')));
     await _tap(tester, find.byKey(const Key('target-detail-diagnostics')));
-    expect(controller.state.route, HomeRoute.advancedDiagnostics);
-    expect(find.byType(TargetDetailsPage), findsNothing);
     expect(find.byType(DiagnosticsPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(controller.state.route, HomeRoute.activity);
+    expect(find.byType(TargetDetailsPage), findsOneWidget);
+    expect(
+        tester.widget<TargetDetailsPage>(find.byType(TargetDetailsPage)).target,
+        targetFixtureIdentity);
+    expect(find.byKey(const Key('target-detail-diagnostics')).hitTestable(),
+        findsOneWidget);
+    expect(client.clearCalls, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1671,6 +1898,13 @@ Future<void> _reviewClear(WidgetTester tester) async {
   await _tap(tester, find.byKey(const Key('target-troubleshoot')));
   await _tap(tester, find.byKey(const Key('target-clear')));
   expect(find.byKey(const Key('target-clear-confirm')), findsOneWidget);
+}
+
+class _HistoricalGrantHost extends _TargetHost
+    implements EnhancementGrantClientProvider {
+  final grants = grant_fixture.TargetPageClient();
+  @override
+  grant_fixture.TargetPageClient get enhancementGrants => grants;
 }
 
 class _TargetHost extends MockNetPilotControlV1Client

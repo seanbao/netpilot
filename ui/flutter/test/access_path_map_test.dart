@@ -9,6 +9,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models/runtime_models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 
+import 'package:netpilot/design/experience_components.dart';
 import 'support/target_evidence_fixtures.dart';
 
 Finder _paintLayer(String name) => find.byWidgetPredicate(
@@ -18,6 +19,43 @@ Finder _paintLayer(String name) => find.byWidgetPredicate(
     );
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'unverified destinations keep a neutral overview ${language.name}',
+        (tester) async {
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: AccessPathMap(
+            liveSession: true,
+            startInOverview: true,
+            targets: [
+              for (final target in [targetFixtureIdentity, targetFixtureOther])
+                (
+                  identity: target,
+                  result: const TargetRecentPresentation('Unconfirmed',
+                      TargetResultCategory.unconfirmed, Icons.help_outline)
+                ),
+            ],
+          ))))));
+      await tester.pumpAndSettle();
+      final pill = tester.widget<ExperienceStatusPill>(find
+          .descendant(
+              of: find.byKey(const Key('access-map-overview')),
+              matching: find.byType(ExperienceStatusPill))
+          .first);
+      expect(
+          pill.label,
+          language == AppLanguage.zh
+              ? '已读记录中暂无异常 · 2 个目标待确认'
+              : 'No issues flagged in these records · 2 destinations unverified');
+      expect(pill.tone, ExperienceTone.neutral);
+    });
+  }
+
   testWidgets('circuit retains its backdrop and plays only topology bursts',
       (tester) async {
     AccessCircuitPath path(String destination, {bool active = true}) => (

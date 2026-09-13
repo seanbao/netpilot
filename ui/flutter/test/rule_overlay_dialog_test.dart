@@ -260,7 +260,7 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
 
-    expect(find.text('固定路径'), findsWidgets);
+    expect(find.text('固定线路'), findsWidgets);
     expect(find.text('保存规则'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, '保存规则'));

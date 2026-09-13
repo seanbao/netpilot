@@ -2005,10 +2005,17 @@ class _ConnectionMapSummary extends StatelessWidget {
             children: [
               ExperienceStatusPill(
                 dot: true,
-                tone:
-                    problemCount == 0 ? ExperienceTone.positive : attentionTone,
+                maxLines: 4,
+                tone: problemCount > 0
+                    ? attentionTone
+                    : unconfirmedDestinations > 0
+                        ? ExperienceTone.neutral
+                        : ExperienceTone.positive,
                 label: problemCount == 0
-                    ? text('全部连接平稳', 'Connections steady')
+                    ? unconfirmedDestinations > 0
+                        ? text('已读记录中暂无异常 · $unconfirmedDestinations 个目标待确认',
+                            'No issues flagged in these records · $unconfirmedDestinations destinations unverified')
+                        : text('全部连接平稳', 'Connections steady')
                     : text(
                         '$problemCount 个目标需关注',
                         problemCount == 1
@@ -2074,7 +2081,7 @@ class _ConnectionMapSummary extends StatelessWidget {
                   ],
                 );
               }),
-              if (unconfirmedDestinations > 0)
+              if (unconfirmedDestinations > 0 && problemCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
