@@ -28,6 +28,55 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+  for (final language in AppLanguage.values) {
+    testWidgets('authorization cards show complete titles in ${language.name}',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final titles = language == AppLanguage.zh
+          ? ['组内候选优选', '跨策略组选路', '直连与代理隔离']
+          : [
+              'Within-group ranking',
+              'Other groups',
+              'Direct and proxy boundary'
+            ];
+      final grants = _EmptyVisualGrants();
+      for (final (viewport, column, scale) in [
+        (360.0, 328.0, 1.0),
+        (898.0, 424.0, 1.0),
+        (898.0, 424.0, 1.3),
+        (360.0, 328.0, 2.0),
+      ]) {
+        tester.view.physicalSize = Size(viewport, 820);
+        await tester.pumpWidget(_productSurface(
+          Align(
+            alignment: Alignment.topRight,
+            child: SizedBox(
+              width: column,
+              child: OrdinaryTrafficEntry(
+                safetyFences: true,
+                client: grants,
+                profileId: 'fixture',
+                configurationRevision: 'fixture-revision',
+                connected: true,
+                onOpen: () async {},
+              ),
+            ),
+          ),
+          language: language,
+          textScale: scale,
+        ));
+        await tester.pumpAndSettle();
+        for (final title in titles) {
+          final text = tester.renderObject<RenderParagraph>(find.text(title));
+          expect(text.didExceedMaxLines, isFalse,
+              reason: '"$title" was clipped at width $column and scale $scale');
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
   testWidgets('AeroGrid wide policy choices and authorization cards',
       (tester) async {
     tester.view.devicePixelRatio = 1;

@@ -38,6 +38,41 @@ func TestSelectorControlKeepsOrdinaryObservations(t *testing.T) {
 	})
 }
 
+func TestLiveSelectorSwitchAndResetRebuildFromFreshNativeCatalog(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	owner := f.catalog.Catalog.Source.OwnerEpoch
+	installed := scopedMigrationBuildCatalog(t, f)
+	for _, reset := range []bool{false, true} {
+		previous := currentRouteAuthorityRead.header
+		if _, err := applySelectorGroupSelection(f.service, owner, "Inner", "DIRECT", reset, false, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ValidateRouteAuthorityCatalogReadJSON(previous.CaptureID); err == nil {
+			t.Fatal("selector change left the old native capture usable")
+		}
+		next := scopedMigrationBuildCatalog(t, f) // First OP133 after the live command must succeed.
+		current := currentRouteAuthorityRead.header
+		if current.CaptureID == previous.CaptureID || current.Source.NativeEpoch <= previous.Source.NativeEpoch ||
+			current.Source.ProxyRevision == previous.Source.ProxyRevision || current.NativeRuntimeToken != previous.NativeRuntimeToken ||
+			next.CatalogExecution.CatalogIdentitySHA256 == installed.CatalogExecution.CatalogIdentitySHA256 {
+			t.Fatal("selector rebuild did not bind the new publication on the same tunnel")
+		}
+		installed = next
+	}
+	previous := currentRouteAuthorityRead.header.CaptureID
+	if _, err := applySelectorGroupSelection(f.service, owner+"-stale", "Inner", "DIRECT", false, false, false); err == nil {
+		t.Fatal("a stale owner changed the selector")
+	}
+	scopedMigrationBuildCatalog(t, f)
+	if currentRouteAuthorityRead.header.CaptureID != previous {
+		t.Fatal("a rejected selector command discarded the current catalog")
+	}
+	ClearRouteAuthorityOwner(owner)
+	if reply := scopedMigrationCatalogResponse(t, f); reply.GetError() == nil {
+		t.Fatal("OP133 accepted a withdrawn native owner")
+	}
+}
+
 func TestSelectorControlResetGroupAndAll(t *testing.T) {
 	content := strings.Replace(enhancementGrantNativeYAML, "name: Review, type: select, proxies:", "name: Review, type: select, default-selected: DIRECT, proxies:", 1)
 	f := newEnhancementGrantNativeFixtureWithYAML(t, content)

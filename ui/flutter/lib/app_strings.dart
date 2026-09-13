@@ -1499,7 +1499,9 @@ class AppStrings {
       ? 'NetPilot 会通过持久化恢复任务替换异常进程。若仍看到此状态，请重新打开应用并导出诊断日志。'
       : 'NetPilot will replace the unhealthy process through its durable recovery job. If this state remains, reopen the app and export diagnostics.';
   String diagnosticRuntimeMonitorReportFailures(int count, String error) {
-    final detail = error.isEmpty ? '' : statusMessage(error);
+    final detail = error.isEmpty
+        ? ''
+        : statusMessage(error).replaceFirst(RegExp(r'[。.]+$'), '');
     return isZh
         ? '连接记录有 $count 次处理失败${detail.isEmpty ? '' : '：$detail'}。VPN 可继续运行，但本次诊断或自动选路证据可能不完整。'
         : 'Connection monitoring had $count processing failure(s)${detail.isEmpty ? '' : ': $detail'}. The VPN can continue, but diagnostics or routing evidence may be incomplete.';

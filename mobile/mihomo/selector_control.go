@@ -13,6 +13,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	"github.com/seanbao/netpilot/internal/appservice"
 )
 
 type selectorSelectionReceipt struct {
@@ -121,12 +122,41 @@ func readLiveSelectorGroup(name string, sel *outboundgroup.Selector) liveSelecto
 // ApplySelectorGroupSelectionJSON changes the selection of the current runtime
 // owner in memory. Only subsequent dials use the selection by default.
 func ApplySelectorGroupSelectionJSON(ownerEpoch, groupName, memberName string, resetToDefault, resetAll, closeExisting bool) (string, error) {
-	operations.Lock()
-	switchStarted := time.Now()
-	receipt, err := applySelectorGroupSelectionLocked(ownerEpoch, groupName, memberName, resetToDefault, resetAll)
-	operations.Unlock()
+	return applySelectorGroupSelection(appservice.DefaultService(), ownerEpoch, groupName, memberName, resetToDefault, resetAll, closeExisting)
+}
+
+func applySelectorGroupSelection(service *appservice.Service, ownerEpoch, groupName, memberName string, resetToDefault, resetAll, closeExisting bool) (string, error) {
+	var receipt selectorSelectionReceipt
+	var switchStarted time.Time
+	var owner *routeAuthorityOwner
+	err := service.ApplyRuntimeSelectorChange(func() (appservice.RuntimeCatalogPublication, error) {
+		operations.Lock()
+		defer operations.Unlock()
+		owner = currentRouteAuthorityOwner.Load()
+		if owner == nil || owner.OwnerEpoch != ownerEpoch || !owner.currentLocked() {
+			return appservice.RuntimeCatalogPublication{}, errRouteAuthorityReadStale
+		}
+		switchStarted = time.Now()
+		source := ruleauthority.Read().Source()
+		var err error
+		receipt, err = applySelectorGroupSelectionLocked(groupName, memberName, resetToDefault, resetAll)
+		if err != nil || len(receipt.AppliedGroups) == 0 || source.NativeEpoch == 0 {
+			return appservice.RuntimeCatalogPublication{}, err
+		}
+		return appservice.RuntimeCatalogPublication{OwnerEpoch: owner.OwnerEpoch, ArtifactSHA256: owner.ArtifactSHA256,
+			NativeEpoch: source.NativeEpoch, RuleRevision: source.RuleRevision, ProxyRevision: source.ProxyRevision}, nil
+	})
 	if err != nil {
 		return "", err
+	}
+	if len(receipt.AppliedGroups) > 0 {
+		// Rebuild ordinary observation facts outside Core's store lock. A
+		// capture failure cannot undo a selection or make the old source current.
+		operations.Lock()
+		if currentRouteAuthorityOwner.Load() == owner && owner.currentLocked() {
+			_, _ = tunnel.CaptureRouteAuthorityCatalog()
+		}
+		operations.Unlock()
 	}
 	if closeExisting && len(receipt.AppliedGroups) > 0 {
 		statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
@@ -143,13 +173,8 @@ func ApplySelectorGroupSelectionJSON(ownerEpoch, groupName, memberName string, r
 	return encodeSelectorSelectionReceipt(receipt)
 }
 
-func applySelectorGroupSelectionLocked(ownerEpoch, groupName, memberName string, resetToDefault, resetAll bool) (selectorSelectionReceipt, error) {
+func applySelectorGroupSelectionLocked(groupName, memberName string, resetToDefault, resetAll bool) (selectorSelectionReceipt, error) {
 	receipt := selectorSelectionReceipt{AppliedGroups: []string{}}
-	owner := currentRouteAuthorityOwner.Load()
-	if owner == nil || owner.OwnerEpoch != ownerEpoch || !owner.currentLocked() {
-		return receipt, errRouteAuthorityReadStale
-	}
-
 	proxies := tunnel.Proxies()
 	groups := []string{groupName}
 	if resetAll {
@@ -169,11 +194,6 @@ func applySelectorGroupSelectionLocked(ownerEpoch, groupName, memberName string,
 			return receipt, fmt.Errorf("set Mihomo selector %q: %w", group, err)
 		}
 		receipt.AppliedGroups = append(receipt.AppliedGroups, group)
-	}
-	if len(receipt.AppliedGroups) > 0 {
-		// Publish structural observation authority for the new selector state.
-		// A failed capture must preserve the successful selection.
-		_, _ = tunnel.CaptureRouteAuthorityCatalog()
 	}
 	return receipt, nil
 }

@@ -299,28 +299,46 @@ func runtimeCatalogCurrentLocked(ctx context.Context, store *stateStore, config 
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
-		authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(store)
-		defer endRuntimeEnhancementAuthorityMutationLocked(store, authorityMutation)
-		if errors.Is(err, ErrRuntimeCatalogSource) {
-			// A trusted, classified parent-source mismatch consumes every private
-			// anchor retained from that publication. Equal hashes/new read IDs
-			// must not later reconstruct continuous consent after observed ABA.
-			for id, anchor := range store.enhancementGrantCommitted {
-				if anchor.Publication == accepted.Publication {
-					delete(store.enhancementGrantCommitted, id)
-				}
-			}
-		}
-		// Revocation is immediate and process-local. Durable facts remain only
-		// as stale history until the next trusted admission advances the epoch.
-		store.runtimeCatalogAccepted = nil
-		store.runtimeCatalogIssued = nil
+		withdrawRuntimeCatalogLocked(store, accepted, errors.Is(err, ErrRuntimeCatalogSource))
 		if errors.Is(err, ErrRuntimeCatalogReadUnavailable) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: %v", ErrRuntimeCatalogSource, err)
 	}
 	return accepted, nil
+}
+
+// ApplyRuntimeSelectorChange serializes the native change with retained-catalog
+// validation. Native returns only the publication it actually superseded. The
+// next build needs a full native admission, including on a reset to the same member.
+func (s *Service) ApplyRuntimeSelectorChange(change func() (RuntimeCatalogPublication, error)) error {
+	store := s.stateStore()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if err := store.ensureWritableLocked(); err != nil {
+		return err
+	}
+	previous, err := change()
+	if err == nil && store.runtimeCatalogAccepted != nil && store.runtimeCatalogAccepted.Publication == previous {
+		withdrawRuntimeCatalogLocked(store, store.runtimeCatalogAccepted, true)
+	}
+	return err
+}
+
+func withdrawRuntimeCatalogLocked(store *stateStore, accepted *runtimeCatalogAccepted, sourceChanged bool) {
+	mutation := beginRuntimeEnhancementAuthorityMutationLocked(store)
+	defer endRuntimeEnhancementAuthorityMutationLocked(store, mutation)
+	if sourceChanged {
+		// Retire every private consent anchor from this publication, including
+		// when a selector reset later restores the same effective member.
+		for id, anchor := range store.enhancementGrantCommitted {
+			if anchor.Publication == accepted.Publication {
+				delete(store.enhancementGrantCommitted, id)
+			}
+		}
+	}
+	store.runtimeCatalogAccepted = nil
+	store.runtimeCatalogIssued = nil
 }
 
 func cloneRuntimeCatalog(value routing.RouteCatalog) routing.RouteCatalog {

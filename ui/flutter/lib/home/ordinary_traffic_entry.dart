@@ -297,50 +297,53 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
             padding: const EdgeInsets.all(9),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                Icon(entry.$1,
-                    size: 14,
-                    color: enabled
-                        ? const Color(0xff046c4e)
-                        : const Color(0xff64748b)),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(entry.$2,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                          fontSize: 12, fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 96),
-                  child: Tooltip(
-                    message: entry.$3,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: enabled
-                            ? const Color(0xffecfdf5)
-                            : const Color(0xfff1f5f9),
-                        borderRadius: BorderRadius.circular(5),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(entry.$1,
+                          size: 14,
+                          color: enabled
+                              ? const Color(0xff046c4e)
+                              : const Color(0xff64748b)),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(entry.$2,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                                fontSize: 12, fontWeight: FontWeight.w700)),
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5, vertical: 2),
-                        child: Text(status,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: enabled
-                                  ? const Color(0xff046c4e)
-                                  : const Color(0xff475569),
-                            )),
+                    ]),
+                    Tooltip(
+                      message: entry.$3,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: enabled
+                              ? const Color(0xffecfdf5)
+                              : const Color(0xfff1f5f9),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 2),
+                          child: Text(status,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: enabled
+                                    ? const Color(0xff046c4e)
+                                    : const Color(0xff475569),
+                              )),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ]),
+              ),
               const SizedBox(height: 5),
               Text(entry.$4,
                   style: theme.textTheme.labelSmall?.copyWith(

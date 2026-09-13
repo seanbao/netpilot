@@ -76,6 +76,38 @@ func temporaryScopedFreshActualTargetState(t *testing.T, f enhancementGrantNativ
 	return next
 }
 
+func TestOrdinaryTCPDoesNotWakeEmptyTemporaryTargetCollection(t *testing.T) {
+	socks := newScopedSOCKSFixture(t)
+	f, _, grant := temporaryScopedRealFixture(t, socks)
+	ctx := t.Context()
+	read, err := f.service.ReadRuntimeTemporaryTargetRoute(ctx, appservice.RuntimeTemporaryTargetRouteReadRequest{ProfileID: f.profile.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.service.PrepareRuntimeTemporaryTargetScopedStateCollection(ctx, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest{
+		ProfileID: f.profile.ID, ExpectedStateVersion: read.SourceStateVersion, ExpectedConfigurationRevision: read.ConfigurationRevision,
+		CatalogIdentitySHA256: grant.Binding().CatalogIdentitySHA256, ExpectedCollectionEpoch: read.Epoch,
+	})
+	if err != nil || len(state.Slots()) != 0 || len(state.Leases()) != 0 {
+		t.Fatal("expected an authoritative empty temporary-target collection", err)
+	}
+	holder, err := PrepareTemporaryTargetScopedStateCollection(ctx, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallTemporaryTargetScopedExecutionCollection(ctx, holder, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := RuntimeTemporaryTargetObservationSequence()
+	body, metadata, err := temporaryScopedExchange(t)
+	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || metadata.RouteScopedExecution != nil {
+		t.Fatal("expected completed ordinary TCP traffic", err)
+	}
+	if RuntimeTemporaryTargetObservationSequence() != before || !holder.Installed() {
+		t.Fatal("ordinary traffic woke temporary-route maintenance for an empty installation")
+	}
+}
+
 func TestTemporaryScopedActualFreshObservationRollsOneTargetWithoutRenewingOther(t *testing.T) {
 	socks := newScopedSOCKSFixture(t)
 	f, first, grant := temporaryScopedRealFixture(t, socks)

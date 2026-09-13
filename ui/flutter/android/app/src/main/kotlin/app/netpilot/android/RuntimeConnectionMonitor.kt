@@ -13,6 +13,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+// One pending deadline each for snapshot expiry, publication retry and the evidence wake.
+internal object AndroidRoutePlanDeadlines : AndroidRuntimeMonitorTelemetryDeadlinePort by
+    AndroidRuntimeMonitorTelemetryBoundedDeadlinePort("NetpilotRoutePlanExpiry", capacity = 3)
+
 internal class RuntimeConnectionMonitor(
     private val profileID: String,
     private val sessionRef: AndroidTunnelSessionRef? = null,
@@ -58,7 +62,7 @@ internal class RuntimeConnectionMonitor(
     private val routePlanNetworkChanges: AndroidRoutingNetworkContextChangePort =
         AndroidRoutingNetworkContextAuthority,
     private val nowMs: () -> Long = System::currentTimeMillis,
-    private val routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = ROUTE_PLAN_DEADLINES,
+    private val routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = AndroidRoutePlanDeadlines,
     private val logWarning: (String) -> Unit = { message -> NetpilotLog.w(TAG, message) },
     private val logError: (String, Throwable) -> Unit = { message, error ->
         NetpilotLog.e(TAG, message, error)
@@ -2322,9 +2326,6 @@ internal class RuntimeConnectionMonitor(
 
     private companion object {
         const val ROUTE_NETWORK_REFRESH_COALESCE_KEY = "route-network-source-refresh"
-        val ROUTE_PLAN_DEADLINES by lazy {
-            AndroidRuntimeMonitorTelemetryBoundedDeadlinePort("NetpilotRoutePlanExpiry", capacity = 2)
-        }
         const val TAG = "NetpilotRuntime"
         const val CONNECTION_STOP_TIMEOUT_MS = 5_000L
         const val TELEMETRY_STOP_TIMEOUT_MS = 5_000L

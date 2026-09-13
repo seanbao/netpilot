@@ -36,6 +36,11 @@ func signalRuntimeTemporaryTargetObservation(native *tunnel.RouteObservedTargetM
 	if native == nil || native.SettledTCPAttempt() == nil || holder == nil || holder.owner != currentRouteAuthorityOwner.Load() || holder.dns == nil || holder.dns.revoked.Load() {
 		return
 	}
+	// An installed empty collection acknowledges inactivity. Only a collection
+	// with a pending slot or an executable lease has a target to refresh.
+	if len(holder.slots) == 0 && len(holder.leases) == 0 {
+		return
+	}
 	temporaryScopedObservationSequence.Add(1)
 	select {
 	case scopedTCPOutcomeQueue.wake <- struct{}{}:

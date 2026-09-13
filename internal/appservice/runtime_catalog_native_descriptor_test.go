@@ -52,6 +52,36 @@ func TestRuntimeCatalogSnapshotReferenceRetainsExactCustodyAndRejectsReplacement
 	}
 }
 
+func TestSelectorChangeWithdrawsOnlyTheSupersededPublication(t *testing.T) {
+	svc, _, reader, req := runtimeCatalogTestFixture(t)
+	req.ExpectedOwnerEpoch = ""
+	result, ref, err := svc.ReadRuntimeCatalogSnapshotReference(t.Context(), req)
+	if err != nil || ref == nil {
+		t.Fatal("missing retained snapshot", err)
+	}
+	store := svc.stateStore()
+	original := reader.capture.Publication
+	other := original
+	other.NativeEpoch++
+	store.enhancementGrantCommitted = map[string]enhancementGrantCommittedAnchor{
+		"old": {Publication: original}, "other": {Publication: other},
+	}
+	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, error) { return other, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := ref.Validate(t.Context(), result.SourceStateVersion); err != nil || len(store.enhancementGrantCommitted) != 2 {
+		t.Fatal("change to another publication revoked current custody", err)
+	}
+	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, error) { return original, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := ref.Validate(t.Context(), result.SourceStateVersion); !errors.Is(err, ErrRuntimeCatalogFence) ||
+		store.runtimeCatalogAccepted != nil || store.runtimeCatalogIssued != nil || len(store.enhancementGrantCommitted) != 1 ||
+		store.enhancementGrantCommitted["other"].Publication != other {
+		t.Fatal("selector change did not retire the exact catalog, issued plans and consent anchors", err)
+	}
+}
+
 func TestRuntimeCatalogSnapshotReferenceFailureDoesNotBecomeFreshAdmission(t *testing.T) {
 	for _, mode := range []string{"absent", "different_profile", "different_content", "different_configuration", "different_artifact", "stale_caller", "owner_supplied", "source_lost", "cancelled", "closed", "frozen", "final_closed", "final_frozen", "final_source_lost", "final_version_changed"} {
 		t.Run(mode, func(t *testing.T) {

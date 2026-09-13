@@ -28,6 +28,25 @@ import java.util.concurrent.atomic.AtomicReference
  * JNI, fixed-route socket behavior, or a device installation.
  */
 class RuntimeConnectionMonitorConfigurationRevocationTest {
+    @Test
+    fun `retry can run while snapshot expiry and ordinary evidence wake are armed`() {
+        val f = ConfigurationRevocationFixture(
+            ordinaryBinding = true, ordinaryDNSApplied = false, deadlinePort = AndroidRoutePlanDeadlines,
+        )
+        try {
+            f.onBuild = { snapshot ->
+                if (snapshot.stateVersion.generation == 2L) f.commit(3, 'c')
+            }
+            f.commit(2, 'c')
+            assertTrue(f.refresh(2))
+            f.awaitInstalled(3)
+            assertEquals(listOf(1L, 2L, 3L), f.builds.toList())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+        } finally {
+            f.monitor.stop()
+        }
+    }
+
     @After
     fun resetHostLogger() = NetpilotLog.setLevel("error")
 
@@ -940,11 +959,13 @@ private inline fun withRevocationFixture(action: (ConfigurationRevocationFixture
 private class ConfigurationRevocationFixture(
     smartRouting: Boolean = true,
     ordinaryBinding: Boolean = false,
+    ordinaryDNSApplied: Boolean = true,
     policyEnabled: Boolean = true,
     initialSelectorControlRevision: Long = 0L,
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
     routePlanPorts: Boolean = true,
     selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
+    deadlinePort: AndroidRuntimeMonitorTelemetryDeadlinePort? = null,
 ) {
     init { NetpilotLog.setLevel("error") }
     private val source = AtomicReference(snapshot(1, 'c').let { it.copy(policy = it.policy.copy(enabled = policyEnabled)) })
@@ -973,7 +994,7 @@ private class ConfigurationRevocationFixture(
         configSHA256 = if (ordinaryBinding) AndroidTunnelSessionCanonicalPolicy.configHash("{}") else "2".repeat(64))
     val ordinaryDNS = ConfigurationOrdinaryDNSNative("sha256:${owner.artifact.configSHA256}")
     private val ordinaryApplied = AndroidDNSAppliedContextStore(ordinaryDNS).also {
-        it.publish(ordinaryKey(CUSTODY_WIFI), ordinaryDNS.publication)
+        if (ordinaryDNSApplied) it.publish(ordinaryKey(CUSTODY_WIFI), ordinaryDNS.publication)
     }
     private val ordinaryCapture = AndroidDNSMonitorCapture(ordinaryDNS, ordinaryApplied)
     private val ordinaryApplySource = if (ordinaryBinding) requireNotNull(AndroidAppliedArtifactSourceReceipt.fromCompilation(
@@ -1099,7 +1120,7 @@ private class ConfigurationRevocationFixture(
         },
         routePlanNetworkContextProvider = network::get,
         routePlanNetworkChanges = networkChanges,
-        routePlanDeadlines = deadlines, nowMs = { 1_000L },
+        routePlanDeadlines = deadlinePort ?: deadlines, nowMs = { 1_000L },
         logWarning = {}, logError = { _, _ -> },
         initialSelectorControlRevision = initialSelectorControlRevision,
         selectorControl = selectorControl,
