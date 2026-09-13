@@ -35,6 +35,10 @@ type rankValidation struct {
 // hard-filter -> health -> normalize -> score -> stable order -> hysteresis ->
 // fallback pipeline through CanonicalPolicySpec.
 func Rank(input RankInput) (RoutePlan, error) {
+	return rank(input, nil)
+}
+
+func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 	validated, err := validateRankInput(input)
 	if err != nil {
 		return RoutePlan{}, err
@@ -46,6 +50,7 @@ func Rank(input RankInput) (RoutePlan, error) {
 		return RoutePlan{}, err
 	}
 	features := normalizeRankFeaturesWithHealth(eligible, validated.healthByPath, input.Network.Metered)
+	speed := applySpeedPriorFeatures(input, validated, eligible, features)
 	candidates := make([]rankCandidate, len(eligible))
 	for index, path := range eligible {
 		identity := pathIdentityOf(path)
@@ -112,7 +117,7 @@ func Rank(input RankInput) (RoutePlan, error) {
 	// The original rule is a cold preference within the filtered candidates.
 	// Apply it before deriving primary, secondary, delay and confidence so the
 	// entire decision remains one deterministic Rank result.
-	if input.ColdOriginalPath != nil {
+	if input.ColdOriginalPath != nil && (speed.tier == "" || candidates[0].path != speed.winner) {
 		if _, eligible := findRankCandidate(candidates, *input.ColdOriginalPath); eligible {
 			moveRankCandidateFirst(candidates, *input.ColdOriginalPath)
 			reason = RoutePlanReasonOriginalPreferred
@@ -138,6 +143,16 @@ func Rank(input RankInput) (RoutePlan, error) {
 		transferBaselineRetained = retainUnimprovedTransferBaseline(input, validated, candidates)
 		if transferBaselineRetained {
 			reason = RoutePlanReasonTransferBaselineRetained
+			c := input.TransferComparison
+			if receipt != nil && c.RetentionBaseline == c.Baseline && c.BaselineLowerBPS <= c.BaselineUpperBPS &&
+				c.CandidateUpperBPS >= c.CandidateLowerBPS && TransferRateDecisive(c.BaselineLowerBPS, c.CandidateUpperBPS, policy, c.RequestedDestinationRelation) {
+				reverse := *c
+				reverse.Baseline, reverse.Candidate = c.Candidate, c.Baseline
+				reverse.BaselineUpperBPS, reverse.CandidateLowerBPS = c.CandidateUpperBPS, c.BaselineLowerBPS
+				reverseInput := input
+				reverseInput.TransferComparison = &reverse
+				speed.decisiveLiveBaseline = preferTargetTransfer(reverseInput, validated, candidates)
+			}
 		}
 	}
 	orderedCount := min(len(candidates), MaxRoutePlanCandidates)
@@ -158,6 +173,9 @@ func Rank(input RankInput) (RoutePlan, error) {
 		return RoutePlan{}, fmt.Errorf("%w: valid-until overflows", ErrInvalidRankInput)
 	}
 	validUntil := input.NowUnixMS + deltaMS
+	if speed.tier != "" {
+		validUntil = min(validUntil, speed.until)
+	}
 	if collectionPreferred {
 		validUntil = min(validUntil, input.TransferCollectionPreference.ValidUntilUnixMS)
 	}
@@ -203,6 +221,9 @@ func Rank(input RankInput) (RoutePlan, error) {
 	}
 	if err := validateRoutePlanShape(plan); err != nil {
 		return RoutePlan{}, err
+	}
+	if receipt != nil {
+		*receipt = speed
 	}
 	return plan, nil
 }

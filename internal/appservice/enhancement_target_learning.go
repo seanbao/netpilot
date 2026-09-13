@@ -25,6 +25,7 @@ const maxRuntimeEnhancementTargetPairs = 256
 // mobile reader supplies the actual synchronous occurrence, current DNS and
 // retained branch IDs; strings from diagnostic events cannot create facts.
 type RuntimeEnhancementTargetQuery struct {
+	SpeedDestination                                          RuntimeSpeedPriorDestination `json:"-"`
 	RuleProviderSemanticSHA256                                string
 	Target                                                    routing.TargetDescriptor
 	DNSContextID, RuleSpace, RuleFingerprint, OriginalAdapter string
@@ -40,6 +41,7 @@ type RuntimeEnhancementTargetOutcome struct {
 	UploadBytes, DownloadBytes                    uint64
 	CloseFailed                                   bool
 	AdapterChain                                  []string
+	OriginAddress                                 string `json:"-"`
 	RequestedAddress                              string
 	DestinationIsFakeIP                           bool
 	StartedUnixNS, ObservedUnixNS                 int64
@@ -167,6 +169,7 @@ type RuntimeEnhancementTargetLearner struct {
 }
 
 type runtimeEnhancementTargetLearner struct {
+	core         *sqliteCoreStateStore
 	collection   *RuntimeEnhancementExecutionCollection
 	cache        *runtimeEnhancementTargetLearningStore
 	keys         map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey
@@ -207,6 +210,8 @@ type runtimeEnhancementTargetLearningEntry struct {
 	transferAuthenticated      bool                             // Never revived from durable samples by one new flow.
 	trial                      *RuntimeEnhancementTransferTrial // Never persisted or reconstructed.
 	adoptions                  []RuntimeEnhancementTargetTransferAdoption
+	speedCohort                string
+	speedSamples               map[string]speedPriorSampleWitness         // Only original authenticated flow receipts, never restored.
 	chainCaptures              map[string]runtimeScopedNativeChainCapture // Never persisted; names cannot mint native custody.
 	chainFence                 *runtimeScopedTransferChainFence           // Shared fail-safe across immutable view copies.
 	comparisonFence            *runtimeScopedComparisonWriteFence         // Failed writes withdraw RAM views without restoring trial credit.
@@ -289,9 +294,10 @@ func (s *Service) PrepareRuntimeEnhancementTargetLearning(ctx context.Context, c
 	if p.store.scopedEnhancementLearning == nil {
 		p.store.scopedEnhancementLearning = newRuntimeEnhancementTargetLearningStore(p.store.state.RuntimeScopedTargetCache)
 	}
+	core := p.store.coreState
 	cache := p.store.scopedEnhancementLearning
 	p.store.mu.Unlock()
-	l := &runtimeEnhancementTargetLearner{collection: c, cache: cache, keys: make(map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey), clock: p.clock,
+	l := &runtimeEnhancementTargetLearner{core: core, collection: c, cache: cache, keys: make(map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey), clock: p.clock,
 		profile: p.planning.Profile, generation: p.planning.Generation, network: p.planning.Network, policySHA256: policyID}
 	for _, lease := range p.leases {
 		b, lp := lease.private.binding, lease.private
@@ -940,6 +946,28 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		withdraw()
 		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
 	}
+	// Only a durable transaction AND all final original-source checks above can
+	// publish a comparison again. This does not unsuspend the original trial.
+	for key, entry := range next.entries {
+		if previous == nil {
+			continue
+		}
+		old, existed := previous.entries[key]
+		if entry.comparisonFence != nil && entry.transfer != nil && existed && old.transfer != nil &&
+			(old.transfer.Decision.ReviewContinuation == nil && entry.transfer.Decision.RetiredAtUnixMS != old.transfer.Decision.RetiredAtUnixMS ||
+				entry.transfer.Decision.ReviewContinuation != nil && (old.transfer.Decision.ReviewContinuation == nil ||
+					entry.transfer.Decision.ReviewContinuation.Generation > old.transfer.Decision.ReviewContinuation.Generation)) {
+			entry.comparisonEpoch = entry.comparisonFence.epoch.Load()
+			next.entries[key] = entry
+		}
+	}
+	if wrote, err := p.persistConfirmedSpeedPriors(ctx, next, changedFlowKeys); err != nil || wrote && !finalWitnessesCurrent() {
+		withdraw()
+		if err != nil {
+			return RuntimeEnhancementTargetIngestResult{}, err
+		}
+		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+	}
 	for flow, stream := range stagedFlows {
 		flow.private.stream = *stream
 		if stream.Progress.Terminal {
@@ -962,21 +990,6 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		if key, valid := p.key(witness.Lease(), facts.Query, now); valid {
 			entry := next.entries[key]
 			entry.completedPassive = sealCompletedPassiveHealth(entry, facts.AttemptID, nil, now)
-			next.entries[key] = entry
-		}
-	}
-	// Only a durable transaction AND all final original-source checks above can
-	// publish a comparison again. This does not unsuspend the original trial.
-	for key, entry := range next.entries {
-		if previous == nil {
-			continue
-		}
-		old, existed := previous.entries[key]
-		if entry.comparisonFence != nil && entry.transfer != nil && existed && old.transfer != nil &&
-			(old.transfer.Decision.ReviewContinuation == nil && entry.transfer.Decision.RetiredAtUnixMS != old.transfer.Decision.RetiredAtUnixMS ||
-				entry.transfer.Decision.ReviewContinuation != nil && (old.transfer.Decision.ReviewContinuation == nil ||
-					entry.transfer.Decision.ReviewContinuation.Generation > old.transfer.Decision.ReviewContinuation.Generation)) {
-			entry.comparisonEpoch = entry.comparisonFence.epoch.Load()
 			next.entries[key] = entry
 		}
 	}

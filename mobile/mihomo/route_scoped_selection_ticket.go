@@ -121,3 +121,12 @@ func (s *ScopedEnhancementExecution) adoptSelection(native *tunnel.RouteScopedTC
 	// flow. Failure to remember metadata cannot replay or close business I/O.
 	_, _ = learner.AdoptSelection(ctx, &scopedEnhancementSelectionAdoption{session: s, native: native, ticket: ticket, flow: flow})
 }
+
+func (c *scopedEnhancementNativeChainCustody) StableSpeedPriorExit() bool {
+	return c != nil && c.native != nil && c.native.StableSpeedPriorExit()
+}
+
+func scopedSpeedPriorDestination(r tunnel.RouteResolution, dnsContextID string) appservice.RuntimeSpeedPriorDestination {
+	alias, origin, family := r.SpeedPriorDestination(dnsContextID)
+	return appservice.RuntimeSpeedPriorDestination{TerminalCNAME: alias, OriginAddress: origin, Family: family, FakeIP: r.DestinationIsFakeIP}
+}

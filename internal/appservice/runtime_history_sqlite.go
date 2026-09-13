@@ -31,8 +31,11 @@ const (
 	maxCoreStateDatabaseBytes            = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes
 	maxRuntimeHistoryRecordPayloadBytes  = 1024 * 1024
 	maxRuntimeHistoryProfilePayloadBytes = 32 * 1024 * 1024
-	runtimeHistoryDatabaseSchemaVersion  = 6
+	runtimeHistoryDatabaseSchemaVersion  = 7
 )
+
+// Physical predecessor with the complete v4/v5 GC migration committed.
+const coreGCWitnessDatabaseSchemaVersion = 6
 
 type sqliteRuntimeHistoryStore struct {
 	path string
@@ -180,14 +183,14 @@ CHECK (replace_database IN (0, 1))`); err != nil {
 		}
 		defer tx.Rollback()
 		if _, err := tx.Exec(
-			fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion),
+			fmt.Sprintf("PRAGMA user_version = %d", coreGCWitnessDatabaseSchemaVersion),
 		); err != nil {
 			return fmt.Errorf("runtime history: migrate core-state schema version: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("runtime history: commit core-state schema migration: %w", err)
 		}
-		schemaVersion = runtimeHistoryDatabaseSchemaVersion
+		schemaVersion = coreGCWitnessDatabaseSchemaVersion
 	} else if schemaVersion == 3 {
 		tx, err := store.beginWrite()
 		if err != nil {
@@ -201,14 +204,14 @@ CHECK (installed_generation > 0)`); err != nil {
 			return fmt.Errorf("runtime history: migrate mutation installation witness: %w", err)
 		}
 		if _, err := tx.Exec(
-			fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion),
+			fmt.Sprintf("PRAGMA user_version = %d", coreGCWitnessDatabaseSchemaVersion),
 		); err != nil {
 			return fmt.Errorf("runtime history: migrate recovery schema version: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("runtime history: commit recovery schema migration: %w", err)
 		}
-		schemaVersion = runtimeHistoryDatabaseSchemaVersion
+		schemaVersion = coreGCWitnessDatabaseSchemaVersion
 	} else if schemaVersion == 4 || schemaVersion == 5 {
 		tx, err := store.beginWrite()
 		if err != nil {
@@ -218,18 +221,43 @@ CHECK (installed_generation > 0)`); err != nil {
 		if _, err := tx.Exec(coreMutationGCWitnessSchema); err != nil {
 			return fmt.Errorf("runtime history: add Core GC witness table: %w", err)
 		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion)); err != nil {
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", coreGCWitnessDatabaseSchemaVersion)); err != nil {
 			return fmt.Errorf("runtime history: migrate Core GC witness schema: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("runtime history: commit transfer payload migration: %w", err)
 		}
-		schemaVersion = runtimeHistoryDatabaseSchemaVersion
+		schemaVersion = coreGCWitnessDatabaseSchemaVersion
 	} else if schemaVersion == 0 {
 		if _, err := store.db.Exec(
-			fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion),
+			fmt.Sprintf("PRAGMA user_version = %d", coreGCWitnessDatabaseSchemaVersion),
 		); err != nil {
 			return fmt.Errorf("runtime history: write schema version: %w", err)
+		}
+		schemaVersion = coreGCWitnessDatabaseSchemaVersion
+	}
+	if schemaVersion == coreGCWitnessDatabaseSchemaVersion {
+		tx, err := store.beginWrite()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var logical int
+		err = tx.QueryRow("SELECT state_schema FROM core_state_meta WHERE singleton = 1").Scan(&logical)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if logical > coreStateSQLiteStorageSchema {
+			return fmt.Errorf("core state: unsupported future storage schema %d", logical)
+		}
+		if err := createSpeedPriorSchema(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion)); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
 		}
 		schemaVersion = runtimeHistoryDatabaseSchemaVersion
 	}
@@ -301,6 +329,11 @@ func validateRuntimeHistorySQLiteSchema(db *sql.DB) error {
 	var physicalVersion int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&physicalVersion); err != nil {
 		return err
+	}
+	if physicalVersion >= 7 {
+		if err := validateSpeedPriorSchema(db); err != nil {
+			return err
+		}
 	}
 	if physicalVersion >= 6 {
 		if err := requireSQLiteSchemaObject(db, "table", "core_mutation_gc_witnesses"); err != nil {

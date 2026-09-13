@@ -48,6 +48,8 @@ type RuntimeEnhancementTargetSelectionTicket struct {
 }
 
 type runtimeScopedSelectionTicket struct {
+	speedView       *speedPriorView
+	speedKeys       []speedPriorKey
 	learner         *runtimeEnhancementTargetLearner
 	store           *runtimeScopedSelectionStore
 	admission       RuntimeEnhancementTargetSelectionAdmissionWitness
@@ -319,6 +321,9 @@ func (t *RuntimeEnhancementTargetSelectionTicket) currentWithContextReasonAndObs
 		return declined("ticket_missing_or_retired")
 	}
 	p := t.private
+	if !p.speedPriorCurrent() {
+		return declined("ticket_speed_prior_current")
+	}
 	if p.health.TransferComparison != nil && (p.comparisonFence == nil || p.comparisonEpoch == math.MaxUint64 || p.comparisonEpoch != p.comparisonFence.epoch.Load()) {
 		return declined("ticket_comparison_fence")
 	}
@@ -360,7 +365,7 @@ func (t *RuntimeEnhancementTargetSelectionTicket) currentWithContextReasonAndObs
 		// A clear/discard published during the final clock/custody checks
 		// still withdraws the original ticket; no later timestamp is needed
 		// to validate these monotonic revocation fences.
-		selectionViewAllowsIssued(p.learner.cache.view.Load(), p.key, p.issued)
+		selectionViewAllowsIssued(p.learner.cache.view.Load(), p.key, p.issued) && p.speedPriorCurrent()
 	if !current && reason != nil {
 		*reason = "ticket_after_context_view_or_comparison"
 	}
@@ -585,6 +590,11 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		plan := cloneSelectionPlan(prior.plan)
 		input.PreviousRoutePlan = &plan
 	}
+	var speed speedPriorMatch
+	if input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil && health.Trial == nil {
+		speed = p.lookupSpeedPriors(lease, key, facts.Query, captures, now)
+		input.SpeedPriors = speed.pairs
+	}
 	ranked, err := ranker.Rank(input)
 	if err != nil {
 		setReason("rank")
@@ -611,8 +621,18 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
 	ranked.Plan.ValidUntilUnixMS = until
+	var speedView *speedPriorView
+	var speedKeys []speedPriorKey
+	for _, index := range ranked.SpeedPriorPairs {
+		speedView = speed.view
+		speedKeys = append(speedKeys, speed.keys[index][:]...)
+	}
+	sealed := ranked
+	sealed.Plan = cloneSelectionPlan(ranked.Plan)
+	sealed.OrderedCandidateIdentities = slices.Clone(ranked.OrderedCandidateIdentities)
+	sealed.SpeedPriorPairs = nil
 	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{learner: p, store: store, admission: w, lease: lease, key: key,
-		facts: facts, captures: captures, ranked: routing.ScopedNativeRankResult{Plan: cloneSelectionPlan(ranked.Plan), OrderedCandidateIdentities: slices.Clone(ranked.OrderedCandidateIdentities)},
+		facts: facts, captures: captures, ranked: sealed, speedKeys: speedKeys, speedView: speedView,
 		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: now, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
 	if !ticket.CurrentWithContext(checkCtx) {
 		setReason("ticket_current")
@@ -723,7 +743,21 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 		delete(store.priors, t.key)
 		return false, ErrRuntimeEnhancementTargetLearning
 	}
+	if len(t.speedKeys) > 0 {
+		p.core.usedSpeedPriors(t.speedKeys, finalNow)
+	}
 	return true, nil
+}
+
+func (t *runtimeScopedSelectionTicket) speedPriorCurrent() bool {
+	return t.speedView == nil || t.learner.core.priors.view.Load() == t.speedView &&
+		scopedTransferControlEnabled(t.learner.collection.private.store, t.key.Scope.ProfileID, t.key.Target)
+}
+
+// StrongL1 is private to the native selection lane. Revalidate the exact
+// ticket, live controls, original expiry and branch set before each use.
+func (t *RuntimeEnhancementTargetSelectionTicket) StrongL1() bool {
+	return t != nil && t.Current() && t.private.ranked.StrongL1(t.private.learner.clock().UnixMilli())
 }
 
 func selectionPriorCurrent(prior *runtimeScopedSelectionPrior, p *runtimeEnhancementTargetLearner, lease *RuntimeEnhancementExecutionLease,
@@ -735,7 +769,7 @@ func selectionPriorCurrent(prior *runtimeScopedSelectionPrior, p *runtimeEnhance
 	// against its own later clock sample without renewing the prior window.
 	view := p.cache.view.Load()
 	currentNow := p.clock().UnixMilli()
-	if prior.retired.Load() || prior.ticket.key != key || prior.ticket.learner.cache != p.cache || now < prior.issued || now >= prior.until ||
+	if !prior.ticket.speedPriorCurrent() || prior.retired.Load() || prior.ticket.key != key || prior.ticket.learner.cache != p.cache || now < prior.issued || now >= prior.until ||
 		currentNow < now || currentNow >= prior.until || !selectionViewCurrentAt(view, key, prior.issued, currentNow) {
 		if prior != nil {
 			prior.retired.Store(true)

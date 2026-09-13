@@ -49,6 +49,7 @@ type ScopedNativeRankHealth struct {
 }
 
 type ScopedNativeRankInput struct {
+	SpeedPriors                  []SpeedPriorPair
 	NowUnixMS                    int64
 	ValidUntilUnixMS             int64 // Fixed admitted scope/branch deadline, never renewed here.
 	Network                      NetworkContext
@@ -68,8 +69,10 @@ type ScopedNativeRankInput struct {
 }
 
 type ScopedNativeRankResult struct {
-	Plan                       RoutePlan
-	OrderedCandidateIdentities []string
+	SpeedPriorPairs                   []int `json:"-"`
+	strongExactFrom, strongExactUntil int64
+	Plan                              RoutePlan
+	OrderedCandidateIdentities        []string
 }
 
 // Prepared outside the native selector. Private paths are only keys for the
@@ -187,13 +190,22 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 	if input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil {
 		previous = nil // Dedicated qualified transfer lanes retain precedence.
 	}
-	plan, err := Rank(RankInput{Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
+	var speed speedPriorDecision
+	plan, err := rank(RankInput{SpeedPriors: input.SpeedPriors, Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
 		NowUnixMS: input.NowUnixMS, PlanGeneration: r.generation, TransferComparison: input.TransferComparison,
-		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference})
+		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed)
 	if err != nil {
 		return ScopedNativeRankResult{}, err
 	}
 	result := ScopedNativeRankResult{Plan: plan, OrderedCandidateIdentities: make([]string, 0, len(plan.OrderedCandidates))}
+	result.SpeedPriorPairs = speed.pairs
+	if plan.ReasonCode == RoutePlanReasonTargetTransfer || speed.decisiveLiveBaseline {
+		result.strongExactFrom = input.NowUnixMS
+		result.strongExactUntil = plan.ValidUntilUnixMS
+	} else if speed.tier == SpeedPriorTarget && speed.winner == plan.Primary {
+		result.strongExactFrom = input.NowUnixMS
+		result.strongExactUntil = min(plan.ValidUntilUnixMS, speed.observed+6*60*60*1000)
+	}
 	for _, path := range plan.OrderedCandidates {
 		id, found := r.ids[path]
 		if !found {
@@ -202,4 +214,10 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		result.OrderedCandidateIdentities = append(result.OrderedCandidateIdentities, id)
 	}
 	return result, nil
+}
+
+// StrongL1 reports an exact decisive comparison at the supplied time. The
+// ticket owner must still verify the original live selection and its fences.
+func (r ScopedNativeRankResult) StrongL1(now int64) bool {
+	return r.strongExactFrom > 0 && now >= r.strongExactFrom && now < r.strongExactUntil
 }

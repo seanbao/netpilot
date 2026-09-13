@@ -256,7 +256,7 @@ func (s *ScopedEnhancementExecution) ObserveRouteScopedTCPOutcome(native *tunnel
 		Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind, ErrorKind: f.ErrorKind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, ElapsedMS: f.ElapsedMS,
 		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, AdapterChain: append([]string(nil), f.AdapterChain...),
-		RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}}
+		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}}
 	if chain, ok := native.ObservationCustody().(*scopedEnhancementNativeChainCustody); ok && chain.session == s {
 		o.facts.NativeChain = chain
 	}
@@ -468,7 +468,7 @@ func (s *ScopedEnhancementExecution) AdmitRouteScopedTCPFlow(native *tunnel.Rout
 	}
 	facts := appservice.RuntimeEnhancementTargetOutcome{Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, StartedUnixNS: f.StartedUnixNS, ObservedUnixNS: f.ObservedUnixNS,
-		ElapsedMS: f.ElapsedMS, AdapterChain: append([]string(nil), f.AdapterChain...), RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}
+		ElapsedMS: f.ElapsedMS, AdapterChain: append([]string(nil), f.AdapterChain...), OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}
 	if chain, ok := native.ObservationCustody().(*scopedEnhancementNativeChainCustody); ok && chain.session == s {
 		facts.NativeChain = chain
 	}
@@ -577,7 +577,7 @@ func scopedEnhancementFlowOutcome(s *ScopedEnhancementExecution, native *tunnel.
 	facts := appservice.RuntimeEnhancementTargetOutcome{Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, StartedUnixNS: f.StartedUnixNS, ObservedUnixNS: f.ObservedUnixNS, ElapsedMS: f.ElapsedMS,
 		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, AdapterChain: append([]string(nil), f.AdapterChain...),
-		RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP, Flow: retained.flow}
+		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP, Flow: retained.flow}
 	facts.NativeChain = retained.facts.NativeChain
 	for _, window := range f.Windows {
 		facts.Windows = append(facts.Windows, appservice.RuntimeEnhancementTransferWindow{Sequence: window.Sequence,
@@ -759,7 +759,7 @@ func scopedEnhancementTargetQuery(resolution tunnel.RouteResolution, candidates 
 	if !ok {
 		return appservice.RuntimeEnhancementTargetQuery{}, false
 	}
-	query := appservice.RuntimeEnhancementTargetQuery{Target: target, DNSContextID: dnsContextID,
+	query := appservice.RuntimeEnhancementTargetQuery{SpeedDestination: scopedSpeedPriorDestination(resolution, dnsContextID), Target: target, DNSContextID: dnsContextID,
 		RuleSpace: resolution.RuleSpace, BindingOrdinal: binding.BindingOrdinal,
 		RuleFingerprint: resolution.RuleFingerprint, OriginalAdapter: resolution.OriginalAdapter,
 		RuleProviderSemanticSHA256: binding.RuleProviderSemanticSHA256,

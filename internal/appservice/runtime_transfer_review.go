@@ -209,7 +209,7 @@ func invalidateRuntimeTransferReview(item runtimeTransferDecision, sample runtim
 // ordinary streams and the original alternative pass the same conservative
 // Rank margin. This derives no permission, credit or extra lifetime. Mere loss
 // of the old advantage does not itself qualify an opposite preference.
-func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64) *routing.TargetTransferComparison {
+func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	if item.RetiredAtUnixMS == 0 || item.ReviewInvalidatedBy != nil || now < item.RetiredAtUnixMS || item.Trial == nil || item.Baseline == nil {
 		return nil
 	}
@@ -236,7 +236,7 @@ func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64) *r
 			candidate = fresh
 		}
 	}
-	comparison := runtimeTransferSamplesComparison(item.Binding, item.Trial.Candidate, *item.Baseline, baseline, candidate, now, item.ValidUntilUnixMS)
+	comparison := runtimeTransferSamplesComparison(item.Binding, item.Trial.Candidate, *item.Baseline, baseline, candidate, now, item.ValidUntilUnixMS, capture...)
 	if comparison != nil {
 		comparison.RetentionBaseline = *item.Baseline
 	}

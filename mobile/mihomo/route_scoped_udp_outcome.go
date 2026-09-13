@@ -312,7 +312,7 @@ func scopedEnhancementUDPTargetQuery(r tunnel.RouteResolution, candidates []Scop
 	if err != nil || !ok {
 		return appservice.RuntimeEnhancementTargetQuery{}, false
 	}
-	q := appservice.RuntimeEnhancementTargetQuery{Target: target, DNSContextID: dns, RuleSpace: r.RuleSpace,
+	q := appservice.RuntimeEnhancementTargetQuery{SpeedDestination: scopedSpeedPriorDestination(r, dns), Target: target, DNSContextID: dns, RuleSpace: r.RuleSpace,
 		BindingOrdinal: binding.BindingOrdinal, RuleFingerprint: r.RuleFingerprint, OriginalAdapter: r.OriginalAdapter,
 		RuleProviderSemanticSHA256: binding.RuleProviderSemanticSHA256}
 	for _, c := range candidates {

@@ -107,6 +107,7 @@ func withMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord]) middlewar
 				return next(ctx, r)
 			}
 
+			source := resolver.DNSMappingSource(ctx)
 			msg, err := next(ctx, r)
 			if err != nil {
 				return nil, err
@@ -145,7 +146,12 @@ func withMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord]) middlewar
 				if verified {
 					validUntil = now + int64(ttl)*1000
 				}
-				recordHostMapping(mapping, ip, host, "dns", validUntil, now, !verified)
+				terminal := ""
+				if verified && ttl > 0 && msg.Rcode == D.RcodeSuccess && !msg.Truncated && q.Qclass == D.ClassINET &&
+					ans.Header().Class == q.Qclass && ans.Header().Rrtype == q.Qtype && !strings.EqualFold(ans.Header().Name, q.Name) {
+					terminal = strings.ToLower(strings.TrimSuffix(ans.Header().Name, "."))
+				}
+				recordDNSHostMapping(mapping, ip, host, "dns", validUntil, now, !verified, terminal, source.CaptureID)
 			}
 
 			return msg, nil
@@ -160,9 +166,6 @@ func mappingAnswerTTL(question, owner string, ttl uint32, answers []D.RR) (uint3
 	current, wanted := canonical(question), canonical(owner)
 	seen := make(map[string]struct{}, 8)
 	for depth := 0; depth < 32; depth++ {
-		if current == wanted {
-			return ttl, true
-		}
 		if _, duplicate := seen[current]; duplicate {
 			return ttl, false
 		}
@@ -173,6 +176,9 @@ func mappingAnswerTTL(question, owner string, ttl uint32, answers []D.RR) (uint3
 			if !ok || canonical(cname.Hdr.Name) != current {
 				continue
 			}
+			if cname.Hdr.Class != D.ClassINET {
+				return ttl, false
+			}
 			next := canonical(cname.Target)
 			if target != "" && next != target {
 				return ttl, false
@@ -181,6 +187,9 @@ func mappingAnswerTTL(question, owner string, ttl uint32, answers []D.RR) (uint3
 			if cname.Hdr.Ttl < ttl {
 				ttl = cname.Hdr.Ttl
 			}
+		}
+		if current == wanted {
+			return ttl, target == ""
 		}
 		if target == "" {
 			return ttl, false

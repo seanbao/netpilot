@@ -7,7 +7,7 @@ import (
 	"fmt"
 )
 
-// Every supported predecessor (12..29) converges through this one transaction.
+// Every supported predecessor (12..30) converges through this one transaction.
 // Current and recovery projections, metadata and later runtime/journal checks
 // commit together. Migration never creates a record or interprets old policy
 // adoption/candidates as consent; only pending desired metadata is added.
@@ -42,7 +42,7 @@ func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDataba
 			return nil, err
 		}
 		for _, profile := range business.Profiles {
-			if profile.SelectorOverrides != nil {
+			if owner.stateSchema < previousSpeedPriorSQLiteStorageSchema && profile.SelectorOverrides != nil {
 				return nil, errors.New("core state: pre30 projection cannot declare selector overrides")
 			}
 		}

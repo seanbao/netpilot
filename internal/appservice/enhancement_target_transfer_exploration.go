@@ -99,18 +99,18 @@ func scopedTransferCandidateAlreadyTried(v *runtimeScopedTransferState, path rou
 	})
 }
 
-func scopedTransferSelectedComparison(v *runtimeScopedTransferState, now int64) (runtimeTransferDecision, *routing.TargetTransferComparison) {
+func scopedTransferSelectedComparison(v *runtimeScopedTransferState, now int64, capture ...*runtimeTransferComparedSamples) (runtimeTransferDecision, *routing.TargetTransferComparison) {
 	if v == nil {
 		return runtimeTransferDecision{}, nil
 	}
-	if comparison := runtimeTransferDecisionComparison(v.Decision, now); comparison != nil {
+	if comparison := runtimeTransferDecisionComparison(v.Decision, now, capture...); comparison != nil {
 		return v.Decision, comparison
 	}
 	if !scopedTransferTrialUnstopped(v) || len(v.CompletedRounds) == 0 {
 		return v.Decision, nil
 	}
 	round := v.CompletedRounds[len(v.CompletedRounds)-1]
-	return round.Decision, runtimeTransferDecisionComparison(round.Decision, now)
+	return round.Decision, runtimeTransferDecisionComparison(round.Decision, now, capture...)
 }
 
 // Restore validates inert history only. No ledger, marker or old round can

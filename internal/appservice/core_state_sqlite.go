@@ -61,7 +61,9 @@ const (
 	// native lease, private confirmation anchor or authenticated RAM flag is stored.
 	previousSelectorOverridesSQLiteStorageSchema = 29
 	// Schema 30 persists profile-owned selector overrides independently of source YAML.
-	coreStateSQLiteStorageSchema     = 30
+	previousSpeedPriorSQLiteStorageSchema = 30
+	// Schema 31 stores confirmed speed comparisons in their own Core table.
+	coreStateSQLiteStorageSchema     = 31
 	maxCoreBusinessStatePayloadBytes = maxStateSnapshotBytes - defaultMutationJournalBytes
 	maxSQLiteIntegerGeneration       = uint64(1<<63 - 1)
 )
@@ -93,6 +95,7 @@ func coreStateTransactionMayHaveCommitted(err error) bool {
 }
 
 type sqliteCoreStateStore struct {
+	priors  speedPriorStore
 	history *sqliteRuntimeHistoryStore
 	gcClock func() time.Time // Private test clock; production witnesses use the transaction wall clock.
 }
@@ -242,6 +245,7 @@ func (store *sqliteCoreStateStore) Initialize(
 	if err := store.history.validateDatabaseSize(); err != nil {
 		return &coreStateTransactionError{operation: "initialize validation", err: err}
 	}
+	store.priors.publish(&speedPriorView{})
 	return nil
 }
 
@@ -323,9 +327,14 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 	if err := validateCoreStateCandidate(&state, metadata.version, coreProfileContentPersisted, false); err != nil {
 		return coreStateLoadResult{}, err
 	}
+	priors, err := loadSpeedPriors(tx)
+	if err != nil {
+		return coreStateLoadResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return coreStateLoadResult{}, fmt.Errorf("core state: finish read transaction: %w", err)
 	}
+	store.priors.publish(priors)
 	result := coreStateLoadResult{state: state, version: metadata.version}
 	if normalized {
 		if baseline == nil {
@@ -465,6 +474,7 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 		"core_mutation_journal_history",
 		"core_mutation_journal",
 		"core_state_recovery",
+		"core_speed_prior",
 	} {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
 			return fmt.Errorf("core state: clear %s during recovery: %w", table, err)
@@ -514,6 +524,7 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 			err:       errors.Join(commitErr, readErr),
 		}
 	}
+	store.priors.publish(nil)
 	if err := store.history.validateDatabaseSize(); err != nil {
 		return &coreStateTransactionError{operation: "recovery reset validation", err: err}
 	}
@@ -629,6 +640,13 @@ func (store *sqliteCoreStateStore) Commit(
 	if err := clearRuntimeHistoryPending(tx); err != nil {
 		return err
 	}
+	var priorView *speedPriorView
+	if businessChanged {
+		priorView, err = store.reconcileSpeedPriors(tx, before, after, targetVersion.Lineage)
+		if err != nil {
+			return err
+		}
+	}
 	if err := writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store)); err != nil {
 		return err
 	}
@@ -641,10 +659,14 @@ func (store *sqliteCoreStateStore) Commit(
 			persisted.mutationDedupeFloorUnixMS == before.MutationDedupeFloorUnixMS {
 			return fmt.Errorf("core state: commit rolled back: %w", commitErr)
 		}
+		store.priors.publish(nil)
 		return &coreStateTransactionError{
 			operation: "commit",
 			err:       errors.Join(commitErr, readErr),
 		}
+	}
+	if priorView != nil {
+		store.priors.publish(priorView)
 	}
 	if err := store.history.validateDatabaseSize(); err != nil {
 		return &coreStateTransactionError{operation: "commit validation", err: err}
@@ -817,6 +839,7 @@ func validateCoreStateMetadataForLoad(metadata coreStateDatabaseMetadata) error 
 		metadata.stateSchema != previousEnhancementGrantSQLiteStorageSchema &&
 		metadata.stateSchema != previousScopedTargetCacheSQLiteStorageSchema &&
 		metadata.stateSchema != previousSelectorOverridesSQLiteStorageSchema &&
+		metadata.stateSchema != previousSpeedPriorSQLiteStorageSchema &&
 		metadata.stateSchema != coreStateSQLiteStorageSchema {
 		if metadata.stateSchema > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", metadata.stateSchema)
@@ -1535,6 +1558,7 @@ func requireEmptyCoreStateRows(queryer sqliteQueryer) error {
 		"core_state_recovery",
 		"core_mutation_journal_history",
 		"core_mutation_gc_witnesses",
+		"core_speed_prior",
 	} {
 		var count int
 		if err := queryer.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {

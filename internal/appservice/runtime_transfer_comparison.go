@@ -28,7 +28,9 @@ func runtimeTransferComparison(value *runtimeTargetLearningState, binding routin
 
 // Pure comparison of one already retained decision. It has no legacy target
 // scope/lease envelope and neither emits a trial nor establishes execution.
-func runtimeTransferDecisionComparison(item runtimeTransferDecision, now int64) *routing.TargetTransferComparison {
+type runtimeTransferComparedSamples struct{ baseline, candidate []runtimeTransferSample }
+
+func runtimeTransferDecisionComparison(item runtimeTransferDecision, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	if item.Trial == nil || item.Baseline == nil || item.TrialStoppedBy != nil || item.PathInvalidatedBy != nil || item.CohortInvalidatedBy != nil ||
 		now < item.CreatedUnixMS || now >= item.ValidUntilUnixMS {
 		return nil
@@ -38,15 +40,15 @@ func runtimeTransferDecisionComparison(item runtimeTransferDecision, now int64) 
 			return nil
 		}
 		if item.ReviewContinuation != nil {
-			return runtimeTransferContinuationComparison(item, now)
+			return runtimeTransferContinuationComparison(item, now, capture...)
 		}
-		return runtimeTransferReviewComparison(item, now)
+		return runtimeTransferReviewComparison(item, now, capture...)
 	}
-	return runtimeTransferOriginalComparison(item, now)
+	return runtimeTransferOriginalComparison(item, now, capture...)
 }
 
 // The original trial cohort is immutable during same-path rate review.
-func runtimeTransferOriginalComparison(item runtimeTransferDecision, now int64) *routing.TargetTransferComparison {
+func runtimeTransferOriginalComparison(item runtimeTransferDecision, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	if item.Trial == nil || item.Baseline == nil || now < item.CreatedUnixMS || now >= item.ValidUntilUnixMS {
 		return nil
 	}
@@ -59,7 +61,7 @@ func runtimeTransferOriginalComparison(item runtimeTransferDecision, now int64) 
 			candidate = append(candidate, sample)
 		}
 	}
-	comparison := runtimeTransferSamplesComparison(item.Binding, *item.Baseline, item.Trial.Candidate, baseline, candidate, now, item.ValidUntilUnixMS)
+	comparison := runtimeTransferSamplesComparison(item.Binding, *item.Baseline, item.Trial.Candidate, baseline, candidate, now, item.ValidUntilUnixMS, capture...)
 	if comparison != nil {
 		comparison.RetentionBaseline = *item.Baseline
 	}
@@ -67,12 +69,12 @@ func runtimeTransferOriginalComparison(item runtimeTransferDecision, now int64) 
 }
 
 // Aggregate qualified cohorts without rewriting their native trial markers.
-func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, baselinePath, candidatePath routing.BoundPathRef, baseline, candidate []runtimeTransferSample, now, until int64) *routing.TargetTransferComparison {
+func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, baselinePath, candidatePath routing.BoundPathRef, baseline, candidate []runtimeTransferSample, now, until int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	if len(baseline) < defaultTransferSamplesPerPath || len(candidate) < defaultTransferSamplesPerPath {
 		return nil
 	}
 	comparison := &routing.TargetTransferComparison{Baseline: baselinePath, Candidate: candidatePath,
-		BaselineSamples: uint32(len(baseline)), CandidateSamples: uint32(len(candidate)), CandidateLowerBPS: math.MaxUint64, ValidUntilUnixMS: until}
+		BaselineSamples: uint32(len(baseline)), CandidateSamples: uint32(len(candidate)), BaselineLowerBPS: math.MaxUint64, CandidateLowerBPS: math.MaxUint64, ValidUntilUnixMS: until}
 	comparison.RequestedDestinationRelation = routing.TransferSameRequestedDestination
 	if baseline[0].RequestedAddress == "" || candidate[0].RequestedAddress == "" || baseline[0].DestinationIsFakeIP || candidate[0].DestinationIsFakeIP {
 		comparison.RequestedDestinationRelation = routing.TransferOriginUnobserved
@@ -94,8 +96,10 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 			comparison.ValidUntilUnixMS = min(comparison.ValidUntilUnixMS, observed+defaultTransferDecisionTTLMS)
 			if groupIndex == 0 {
 				comparison.BaselineUpperBPS = max(comparison.BaselineUpperBPS, rate)
+				comparison.BaselineLowerBPS = min(comparison.BaselineLowerBPS, rate)
 			} else {
 				comparison.CandidateLowerBPS = min(comparison.CandidateLowerBPS, rate)
+				comparison.CandidateUpperBPS = max(comparison.CandidateUpperBPS, rate)
 			}
 		}
 	}
@@ -106,6 +110,9 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 	}
 	if comparison.RequestedDestinationRelation != routing.TransferSameRequestedDestination && comparison.MatchKey.Kind != "DOMAIN" {
 		return nil
+	}
+	if len(capture) > 0 {
+		*capture[0] = runtimeTransferComparedSamples{baseline, candidate}
 	}
 	return comparison
 }

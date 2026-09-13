@@ -60,6 +60,7 @@ type scopedRepeatedResourceLab struct {
 	original, fast, dir string
 	ruleOrdinal         uint32
 	observedHost        string
+	alternateAddress    string
 	policy              *model.RoutingPolicyBundle
 	grants              appservice.EnhancementGrantReadResult
 	source              ruleauthority.Token
@@ -465,7 +466,7 @@ func (l *scopedRepeatedResourceLab) pump(t *testing.T, allowExpiredHeld bool) {
 				"started_unix_ns": opened.StartedUnixNS, "resolution": opened.Resolution, "selection": opened.Selection, "adapter_chain": opened.AdapterChain, "requested_address": opened.RequestedAddress}
 		}
 		l.traces = append(l.traces, trace)
-		if f.Query.Target.Identity.Value != l.observedHost || f.Query.OriginalAdapter != l.original || f.Query.BindingOrdinal != l.ruleOrdinal || f.RequestedAddress != "" && f.RequestedAddress != "198.51.100.10" {
+		if f.Query.Target.Identity.Value != l.observedHost || f.Query.OriginalAdapter != l.original || f.Query.BindingOrdinal != l.ruleOrdinal || f.RequestedAddress != "" && f.RequestedAddress != "198.51.100.10" && f.RequestedAddress != l.alternateAddress {
 			t.Fatal("actual private resource identity changed", f.Kind, f.Query)
 		}
 		l.query = f.Query
@@ -652,6 +653,11 @@ func (l *scopedRepeatedResourceLab) expect(t *testing.T, host, id, path, lane st
 	if r.Path != path || r.Origin != "198.51.100.10:443" || l.metadataByID[id].RouteScopedExecution == nil {
 		t.Fatal("real native scoped resource used unexpected path", id, path, r)
 	}
+	l.checkSettledResource(t, id, lane, startTrace)
+}
+
+func (l *scopedRepeatedResourceLab) checkSettledResource(t *testing.T, id, lane string, startTrace int) {
+	t.Helper()
 	terminals := 0
 	var originalAttempt, originalCoreFlow, originalNativeFlow string
 	for _, trace := range l.traces[startTrace:] {

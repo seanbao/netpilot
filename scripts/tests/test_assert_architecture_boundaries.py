@@ -4988,7 +4988,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             persistence.write_text(persistence_source, encoding="utf-8")
             core = appservice / "core_state_sqlite.go"
             core_source = (
-                "const coreStateSQLiteStorageSchema         = 30\n"
+                "const coreStateSQLiteStorageSchema         = 31\n"
                 "type coreBusinessStateFile struct { Last string }\n"
                 "type sqliteCoreStateStore struct {\n"
                 "  history *sqliteRuntimeHistoryStore\n"
@@ -5019,7 +5019,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             core.write_text(core_source, encoding="utf-8")
             sqlite = appservice / "runtime_history_sqlite.go"
             sqlite_source = (
-                "const runtimeHistoryDatabaseSchemaVersion  = 6\n"
+                "const runtimeHistoryDatabaseSchemaVersion  = 7\n"
                 "const maxCoreStateDatabaseOverheadBytes = 1\n"
                 "const maxCore = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes\n"
                 "// CREATE TABLE IF NOT EXISTS core_state_meta\n"
@@ -5071,7 +5071,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
             retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
             retention_test.parent.mkdir(parents=True, exist_ok=True)
-            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 30\n"
+            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 31\n"
             retention_test.write_text(retention_source, encoding="utf-8")
 
             self.assertEqual([], check_core_state_sqlite_boundary(repository))
@@ -5079,7 +5079,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             mutations = {
                 "stale_android_upgrade_schema": (
                     retention_test,
-                    retention_source.replace("= 30", "= 29"),
+                    retention_source.replace("= 31", "= 30"),
                     "Android retained-upgrade schema expectation must match Core storage schema",
                 ),
                 "missing_android_upgrade_schema": (
@@ -5089,13 +5089,21 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 ),
                 "previous_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*30", "coreStateSQLiteStorageSchema = 29", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 30",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*31", "coreStateSQLiteStorageSchema = 30", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 31",
                 ),
                 "unreviewed_future_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*30", "coreStateSQLiteStorageSchema = 31", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 30",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*31", "coreStateSQLiteStorageSchema = 32", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 31",
+                ),
+                "previous_physical_schema": (
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 7", "runtimeHistoryDatabaseSchemaVersion  = 6"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 7",
+                ),
+                "future_physical_schema": (
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 7", "runtimeHistoryDatabaseSchemaVersion  = 8"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 7",
                 ),
                 "legacy_json_authority": (
                     persistence,

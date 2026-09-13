@@ -173,7 +173,7 @@ func continueRuntimeTransferReview(item runtimeTransferDecision, sample runtimeT
 
 // Returning nil here is authoritative: never recover a superseded initial or
 // first reverse comparison when current intervals overlap or have expired.
-func runtimeTransferContinuationComparison(item runtimeTransferDecision, now int64) *routing.TargetTransferComparison {
+func runtimeTransferContinuationComparison(item runtimeTransferDecision, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	c := item.ReviewContinuation
 	if c == nil || c.StoppedReason != "" || len(c.Latest) != 2 || now < item.RetiredAtUnixMS || now >= item.ValidUntilUnixMS {
 		return nil
@@ -186,7 +186,7 @@ func runtimeTransferContinuationComparison(item runtimeTransferDecision, now int
 	}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
 		a, b := order[0], order[1]
-		comparison := runtimeTransferSamplesComparison(item.Binding, c.Latest[a].Path, c.Latest[b].Path, groups[a], groups[b], now, item.ValidUntilUnixMS)
+		comparison := runtimeTransferSamplesComparison(item.Binding, c.Latest[a].Path, c.Latest[b].Path, groups[a], groups[b], now, item.ValidUntilUnixMS, capture...)
 		if comparison != nil && comparison.CandidateLowerBPS > comparison.BaselineUpperBPS {
 			if item.Baseline == nil {
 				return nil

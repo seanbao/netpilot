@@ -7084,7 +7084,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))",
         ),
         "internal/appservice/runtime_history_sqlite.go": (
-            "runtimeHistoryDatabaseSchemaVersion  = 6",
+            "runtimeHistoryDatabaseSchemaVersion  = 7",
             "tx.Exec(coreMutationGCWitnessSchema)",
             "maxCoreStateDatabaseOverheadBytes",
             "2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes +",
@@ -7129,8 +7129,8 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
     core = repository / "internal/appservice/core_state_sqlite.go"
     if core.exists():
         source = core.read_text(encoding="utf-8")
-        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*30\s*$", source):
-            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 30"))
+        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*31\s*$", source):
+            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 31"))
         retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
         if retention_test.exists():
             core_schema = re.search(r"coreStateSQLiteStorageSchema\s*=\s*(\d+)\b", source)

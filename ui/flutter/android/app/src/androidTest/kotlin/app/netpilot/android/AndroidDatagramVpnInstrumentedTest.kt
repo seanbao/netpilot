@@ -47,7 +47,8 @@ class AndroidDatagramVpnInstrumentedTest {
         val native = AndroidScopedEnhancementExecutionStatus(installed = true, current = true, scopeCount = 1,
             ownerEpoch = owner, loadedArtifactSHA256 = artifact, validUntilUnixMS = 12_000, networkContextID = "network:${"0".repeat(32)}",
             androidNetworkGeneration = 1, networkGeneration = 3, dnsEpoch = 3, routeEpoch = 3, nativeEpoch = "9",
-            ruleRevision = "sha256:${"1".repeat(64)}", proxyRevision = "sha256:${"2".repeat(64)}")
+            ruleRevision = "sha256:${"1".repeat(64)}", proxyRevision = "sha256:${"2".repeat(64)}",
+            udpEnabled = true, udpSniffBlocked = false)
         val before = DatagramChoiceRefreshSource(config, status, network, dns, AndroidRouteAuthoritySource(owner, artifact, "3".repeat(32)), native)
         val after = before.copy(config = config.toBuilder().setStateVersion(version.toBuilder().setGeneration(11)).build())
         val conflict = ResponseEnvelope.newBuilder().setError(StructuredError.newBuilder()

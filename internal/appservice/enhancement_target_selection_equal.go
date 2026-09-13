@@ -6,7 +6,7 @@ import "slices"
 // They confer no authority and must not replace a fresh Facts/Metadata read or
 // any live source, lease, member, generation or ticket fence.
 func sameScopedSelectionQuery(a, b RuntimeEnhancementTargetQuery) bool {
-	return a.Target == b.Target && a.RuleProviderSemanticSHA256 == b.RuleProviderSemanticSHA256 && a.DNSContextID == b.DNSContextID && a.RuleSpace == b.RuleSpace &&
+	return a.SpeedDestination == b.SpeedDestination && a.Target == b.Target && a.RuleProviderSemanticSHA256 == b.RuleProviderSemanticSHA256 && a.DNSContextID == b.DNSContextID && a.RuleSpace == b.RuleSpace &&
 		a.RuleFingerprint == b.RuleFingerprint && a.OriginalAdapter == b.OriginalAdapter &&
 		a.BindingOrdinal == b.BindingOrdinal && a.OriginalCandidateIdentity == b.OriginalCandidateIdentity &&
 		(a.Candidates == nil) == (b.Candidates == nil) && slices.Equal(a.Candidates, b.Candidates)

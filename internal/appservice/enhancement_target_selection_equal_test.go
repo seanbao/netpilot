@@ -28,6 +28,10 @@ func selectionEqualTestMetadata() RuntimeEnhancementTargetNativeChainMetadata {
 
 func TestScopedSelectionTypedQueryEqualityEveryField(t *testing.T) {
 	mutations := map[string]func(*RuntimeEnhancementTargetQuery){
+		"speed-alias":         func(q *RuntimeEnhancementTargetQuery) { q.SpeedDestination.TerminalCNAME = "edge.example" },
+		"speed-family":        func(q *RuntimeEnhancementTargetQuery) { q.SpeedDestination.Family = "ipv4" },
+		"speed-origin":        func(q *RuntimeEnhancementTargetQuery) { q.SpeedDestination.OriginAddress = "8.8.8.8" },
+		"speed-fake":          func(q *RuntimeEnhancementTargetQuery) { q.SpeedDestination.FakeIP = true },
 		"target-kind":         func(q *RuntimeEnhancementTargetQuery) { q.Target.Identity.Kind = "ipv4" },
 		"target-value":        func(q *RuntimeEnhancementTargetQuery) { q.Target.Identity.Value = "other.invalid" },
 		"target-port":         func(q *RuntimeEnhancementTargetQuery) { q.Target.Identity.Port++ },
@@ -213,7 +217,12 @@ func TestScopedSelectionTypedEqualitySchemaShape(t *testing.T) {
 	// requires revisiting the typed comparison/oracle instead of silently
 	// comparing only its old fields.
 	cases := []struct{ actual, expected any }{
+		{RuntimeSpeedPriorDestination{}, struct {
+			TerminalCNAME, OriginAddress, Family string
+			FakeIP                               bool
+		}{}},
 		{RuntimeEnhancementTargetQuery{}, struct {
+			SpeedDestination                                          RuntimeSpeedPriorDestination `json:"-"`
 			RuleProviderSemanticSHA256                                string
 			Target                                                    routing.TargetDescriptor
 			DNSContextID, RuleSpace, RuleFingerprint, OriginalAdapter string

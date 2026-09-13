@@ -579,11 +579,42 @@ PRAGMA user_version = %d;`, runtimeHistoryDatabaseSchemaVersion+1)); err != nil 
 	if err := inspect.QueryRow(`
 SELECT COUNT(*)
 FROM sqlite_master
-WHERE name IN ('runtime_history_meta', 'core_state_meta')`).Scan(&currentObjects); err != nil {
+WHERE name IN ('runtime_history_meta', 'core_state_meta', 'core_speed_prior')`).Scan(&currentObjects); err != nil {
 		t.Fatalf("inspect future-schema objects: %v", err)
 	}
 	if currentObjects != 0 {
 		t.Fatalf("future-schema rejection created %d current objects", currentObjects)
+	}
+}
+
+func TestSQLiteRuntimeHistorySpeedPriorSchemaValidationIsAtomic(t *testing.T) {
+	for _, version := range []int{6, 7} {
+		t.Run(fmt.Sprintf("physical-%d", version), func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := newSQLiteRuntimeHistoryStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite3", filepath.Join(dir, runtimeHistoryDatabaseName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(fmt.Sprintf("DROP INDEX core_speed_prior_target; DROP INDEX core_speed_prior_lru; CREATE INDEX core_speed_prior_lru ON core_speed_prior(observed_ms); PRAGMA user_version=%d", version)); err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := newSQLiteRuntimeHistoryStore(dir); err == nil {
+				opened.Close()
+				t.Fatal("invalid lookup or eviction index accepted")
+			}
+			var physical, repaired int
+			if err := db.QueryRow("SELECT user_version,(SELECT count(*) FROM sqlite_master WHERE name='core_speed_prior_target') FROM pragma_user_version").Scan(&physical, &repaired); err != nil || physical != version || repaired != 0 {
+				t.Fatal("failed validation partially repaired the schema", physical, repaired, err)
+			}
+		})
 	}
 }
 

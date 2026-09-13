@@ -380,7 +380,7 @@ func TestSelectorOverrideSQLiteFailureLeavesNoPartialUpdate(t *testing.T) {
 	}
 }
 
-func TestSelectorOverridesSchema29To30PreservesBusinessRecoveryAndReceipts(t *testing.T) {
+func TestSelectorOverridesSchema29ToCurrentPreservesBusinessRecoveryAndReceipts(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	store, err := newFileStore(dir)
@@ -428,7 +428,7 @@ func TestSelectorOverridesSchema29To30PreservesBusinessRecoveryAndReceipts(t *te
 	defer reopened.Close()
 	schema, current, previous := readEnhancementSchemaRows(t, dir)
 	stored := loaded.state.Profiles[profile.ID]
-	if schema != 30 || !bytes.Equal(original, current) || !bytes.Equal(recovery, previous) || loaded.version != receipt.StateVersion ||
+	if schema != coreStateSQLiteStorageSchema || !bytes.Equal(original, current) || !bytes.Equal(recovery, previous) || loaded.version != receipt.StateVersion ||
 		stored.SelectorOverrides != nil || stored.Content != selectorProfileYAML || stored.ContentRef.ContentSHA256 != profile.ContentSHA256 ||
 		stored.Profile.SourceName != "renamed.yaml" {
 		t.Fatal("schema 29 migration rewrote retained state or changed its version")

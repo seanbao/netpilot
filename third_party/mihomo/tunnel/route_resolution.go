@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -54,7 +56,20 @@ type RouteResolution struct {
 	SchemaVersion             uint32               `json:"schema_version"`
 	// A literal/JSON receipt never carries this process-local matching capability.
 	// It exists only during the actual resolveMetadata selector invocation.
-	nativeRuleContext *routeNativeRuleContext
+	nativeRuleContext                                             *routeNativeRuleContext
+	terminalCNAME, terminalCaptureID, literalOrigin, targetFamily string
+}
+
+// SpeedPriorDestination returns the private resolution snapshot. A literal
+// origin is admitted only when ordinary dialing actually addresses that IP.
+func (r RouteResolution) SpeedPriorDestination(dnsContextID string) (terminalCNAME, literalOrigin, family string) {
+	if r.terminalCaptureID != "" && r.terminalCNAME != "" && r.DNSValidUntilUnixMS > time.Now().UnixMilli() {
+		current := resolver.DNSMappingSource(context.Background())
+		if current.CaptureID == r.terminalCaptureID && current.DNSContextID == dnsContextID {
+			terminalCNAME = r.terminalCNAME
+		}
+	}
+	return terminalCNAME, r.literalOrigin, r.targetFamily
 }
 
 // Validation belongs to the one synchronous selector/apply occurrence. It
@@ -627,6 +642,21 @@ func newRouteResolution(
 		resolution.DNSValidUntilUnixMS = metadata.RouteTargetDNSValidUntilUnixMS
 		resolution.OriginalDestinationIP = metadata.RouteTargetOriginalIP
 		resolution.DestinationIsFakeIP = metadata.RouteTargetDestinationIsFakeIP
+		if ip, err := netip.ParseAddr(metadata.RouteTargetOriginalIP); err == nil {
+			if ip.Unmap().Is4() {
+				resolution.targetFamily = "ipv4"
+			} else {
+				resolution.targetFamily = "ipv6"
+			}
+		}
+		if !resolution.DestinationIsFakeIP && resolution.HostSource == "dns" && resolution.HostConfidence == "corroborated" &&
+			sameRouteTargetHost(host, metadata.Host) && resolution.DNSValidUntilUnixMS > 0 {
+			resolution.terminalCNAME, resolution.terminalCaptureID = metadata.RouteTargetTerminalCNAME, metadata.RouteTargetTerminalCaptureID
+		}
+		if !resolution.DestinationIsFakeIP && destinationIP != "" && destinationIP == resolution.OriginalDestinationIP && metadata.Pure().Host == "" &&
+			(host == "" || resolution.HostSource == "dns" && resolution.HostConfidence == "corroborated" && sameRouteTargetHost(host, metadata.Host)) {
+			resolution.literalOrigin = destinationIP
+		}
 		// Explicit host metadata has no resolver mapping to expire. Mapped
 		// names require the provenance recorded by the resolver owner.
 		if resolution.HostSource == "" && metadata.DNSMode == C.DNSNormal && host != "" {

@@ -90,7 +90,7 @@ func TestSQLiteCoreExpiredTerminalGCAtomicWitness(t *testing.T) {
 	if err := db.QueryRow("SELECT state_schema FROM core_state_meta").Scan(&schema); err != nil || schema != coreStateSQLiteStorageSchema {
 		t.Fatal("business schema changed", schema, err)
 	}
-	if err := db.QueryRow("PRAGMA user_version").Scan(&physical); err != nil || physical != 6 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&physical); err != nil || physical != runtimeHistoryDatabaseSchemaVersion {
 		t.Fatal("physical GC schema", physical, err)
 	}
 }

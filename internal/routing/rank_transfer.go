@@ -16,6 +16,9 @@ type TargetTransferComparison struct {
 	// numeric direction labels. Zero means no retention basis, never permission.
 	RetentionBaseline                   BoundPathRef
 	BaselineUpperBPS, CandidateLowerBPS uint64
+	// Full bounds from the private reducer distinguish a genuinely faster
+	// established path from a baseline retained for lack of improvement.
+	BaselineLowerBPS, CandidateUpperBPS uint64 `json:"-"`
 	BaselineSamples, CandidateSamples   uint32
 	ObservedAtUnixMS, ValidUntilUnixMS  int64
 }
@@ -98,13 +101,7 @@ func preferTargetTransfer(input RankInput, validated rankValidation, candidates 
 	// Initial 30% separation plus the configured switch/hysteresis margin. All
 	// candidate samples must beat all baseline samples; G1 must calibrate this
 	// using completed-resource experiments before release acceptance.
-	margin := uint64(3000) + uint64(validated.prepared.policy.HysteresisBPS) + uint64(validated.prepared.policy.SwitchPenaltyBPS)
-	if c.RequestedDestinationRelation != TransferSameRequestedDestination {
-		margin += 3000
-	}
-	leftHi, leftLo := bits.Mul64(c.CandidateLowerBPS, 10000)
-	rightHi, rightLo := bits.Mul64(c.BaselineUpperBPS, 10000+margin)
-	if leftHi < rightHi || leftHi == rightHi && leftLo <= rightLo {
+	if !TransferRateDecisive(c.CandidateLowerBPS, c.BaselineUpperBPS, validated.prepared.policy, c.RequestedDestinationRelation) {
 		return false
 	}
 	moveRankCandidateFirst(candidates, c.Candidate)
@@ -132,4 +129,19 @@ func retainUnimprovedTransferBaseline(input RankInput, validated rankValidation,
 	}
 	moveRankCandidateFirst(candidates, c.RetentionBaseline)
 	return true
+}
+
+// TransferRateDecisive is the shared strict separation test for an authenticated
+// live comparison and the conservative bounds of a revalidated speed prior.
+func TransferRateDecisive(lower, upper uint64, policy CanonicalPolicySpec, relation RequestedDestinationRelation) bool {
+	if lower == 0 || upper == 0 || lower > MaxHealthThroughputBPS || upper > MaxHealthThroughputBPS {
+		return false
+	}
+	margin := uint64(3000) + uint64(policy.HysteresisBPS) + uint64(policy.SwitchPenaltyBPS)
+	if relation != TransferSameRequestedDestination {
+		margin += 3000
+	}
+	leftHi, leftLo := bits.Mul64(lower, 10000)
+	rightHi, rightLo := bits.Mul64(upper, 10000+margin)
+	return leftHi > rightHi || leftHi == rightHi && leftLo > rightLo
 }

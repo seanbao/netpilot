@@ -83,20 +83,29 @@ func (h *ResolverEnhancer) ObserveFakeIPMapping(ip netip.Addr) (resolver.FakeIPM
 // fields are evidence only: they do not expire/refresh the native reverse cache
 // or alter DNS replies. The bounded cache retains no list of queried names.
 type hostMappingRecord struct {
-	Host, Source          string
-	DNSValidUntilUnixMS   int64
-	ConflictedUntilUnixMS int64
-	UnboundedConflict     bool
-	Unverified            bool
+	Host, Source, TerminalCNAME, TerminalCaptureID string
+	AliasConflictedUntil                           int64
+	DNSValidUntilUnixMS                            int64
+	ConflictedUntilUnixMS                          int64
+	UnboundedConflict                              bool
+	Unverified                                     bool
 }
 
 func recordHostMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord], ip netip.Addr, host, source string, validUntil, now int64, unverified bool) {
+	recordDNSHostMapping(mapping, ip, host, source, validUntil, now, unverified, "", "")
+}
+
+func recordDNSHostMapping(mapping *lru.LruCache[netip.Addr, hostMappingRecord], ip netip.Addr, host, source string, validUntil, now int64, unverified bool, terminal, captureID string) {
 	if mapping == nil {
 		return
 	}
 	mapping.Compute(ip, func(old hostMappingRecord, loaded bool) (hostMappingRecord, bool) {
-		current := hostMappingRecord{Host: host, Source: source, DNSValidUntilUnixMS: validUntil, Unverified: unverified}
+		current := hostMappingRecord{TerminalCNAME: terminal, TerminalCaptureID: captureID, Host: host, Source: source, DNSValidUntilUnixMS: validUntil, Unverified: unverified}
 		if loaded {
+			current.AliasConflictedUntil = old.AliasConflictedUntil
+			if old.TerminalCNAME != terminal && strings.EqualFold(strings.TrimSuffix(old.Host, "."), strings.TrimSuffix(host, ".")) && old.DNSValidUntilUnixMS > now && old.DNSValidUntilUnixMS > current.AliasConflictedUntil {
+				current.AliasConflictedUntil = old.DNSValidUntilUnixMS
+			}
 			current.ConflictedUntilUnixMS, current.UnboundedConflict = old.ConflictedUntilUnixMS, old.UnboundedConflict
 			if !strings.EqualFold(strings.TrimSuffix(old.Host, "."), strings.TrimSuffix(host, ".")) {
 				if old.DNSValidUntilUnixMS == 0 {
@@ -142,6 +151,9 @@ func mappingRecordEvidence(record hostMappingRecord, now int64) resolver.HostMap
 		evidence.Confidence = "current_mapping"
 	case record.DNSValidUntilUnixMS <= now:
 		evidence.Confidence = "expired"
+	}
+	if evidence.Confidence == "corroborated" && record.Source == "dns" && record.AliasConflictedUntil <= now {
+		evidence.TerminalCNAME, evidence.TerminalCaptureID = record.TerminalCNAME, record.TerminalCaptureID
 	}
 	return evidence
 }

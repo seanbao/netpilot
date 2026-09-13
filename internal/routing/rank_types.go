@@ -149,7 +149,39 @@ type PreparedRankContext struct {
 	ready        bool
 }
 
+// SpeedPriorPair describes both sides of one sealed comparison after unique
+// remapping into this native graph. Neither side supplies candidate authority.
+type SpeedPriorTier string
+
+const (
+	SpeedPriorTarget      SpeedPriorTier = "target"
+	SpeedPriorCNAME       SpeedPriorTier = "cname"
+	SpeedPriorRegistrable SpeedPriorTier = "registrable"
+	SpeedPriorPrefix      SpeedPriorTier = "prefix"
+	SpeedPriorExit        SpeedPriorTier = "exit"
+)
+
+type SpeedPriorSide struct {
+	Path         BoundPathRef
+	Lower, Upper uint64
+}
+type SpeedPriorPair struct {
+	Tier                  SpeedPriorTier
+	Winner, Other         SpeedPriorSide
+	ObservedMS, ExpiresMS int64
+}
+
+type speedPriorDecision struct {
+	decisiveLiveBaseline bool
+	tier                 SpeedPriorTier
+	winner               BoundPathRef
+	observed, until      int64
+	pairs                []int
+}
+
 type RankInput struct {
+	SpeedPriors []SpeedPriorPair `json:"-"`
+
 	TransferComparison           *TargetTransferComparison
 	TransferTrialPreference      *TransferTrialPreference
 	TransferCollectionPreference *TransferCollectionPreference

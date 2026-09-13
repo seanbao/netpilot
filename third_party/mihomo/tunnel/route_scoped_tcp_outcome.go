@@ -35,6 +35,7 @@ type RouteScopedTCPOutcomeFacts struct {
 	CloseFailed                   bool
 	StartedUnixNS, ObservedUnixNS int64
 	AdapterChain                  []string
+	OriginAddress                 string `json:"-"`
 	RequestedAddress              string
 	DestinationIsFakeIP           bool
 	Windows                       []RouteScopedTCPTransferWindow
@@ -432,6 +433,9 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 		Kind: "transport_opened", StartedAtUnixMS: dialStarted.UnixMilli(), ObservedAtUnixMS: now.UnixMilli(),
 		StartedUnixNS: now.UnixNano(), ObservedUnixNS: now.UnixNano(), ElapsedMS: now.Sub(dialStarted).Milliseconds(),
 		AdapterChain: append([]string(nil), conn.Chains()...), RequestedAddress: requestedAddress, DestinationIsFakeIP: m.RouteTargetIdentity().DestinationIsFakeIP}}
+	if !flow.facts.DestinationIsFakeIP && requestedAddress != "" && m.Host == "" && p.resolution.literalOrigin == requestedAddress {
+		flow.facts.OriginAddress = requestedAddress
+	}
 	flow.facts.Selection = p.selectionObservation()
 	flow.facts.Candidates = append([]RouteScopedCandidateFact(nil), p.candidateFacts...)
 	if p.current(context.Background(), m) && flow.NativeCurrent() && observer.AdmitRouteScopedTCPFlow(flow) {

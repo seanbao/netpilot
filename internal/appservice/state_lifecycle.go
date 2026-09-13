@@ -93,7 +93,11 @@ func (s *stateStore) flushLocked() error {
 	if s.backend != nil && s.durabilityUncertain {
 		durabilityErr = s.writeLocked()
 	}
-	return errors.Join(deferredErr, flushErr, durabilityErr)
+	var priorErr error
+	if s.coreState != nil {
+		priorErr = s.coreState.flushSpeedPriorUse()
+	}
+	return errors.Join(deferredErr, flushErr, durabilityErr, priorErr)
 }
 
 func (s *stateStore) flushPendingRuntimeSaveLocked() error {

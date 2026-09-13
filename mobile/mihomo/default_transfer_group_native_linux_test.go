@@ -25,7 +25,7 @@ import (
 // creates the change. This isolates group identity freshness from speed relearning.
 func TestDefaultTransferNativeAutomaticGroupChange(t *testing.T) {
 	if direction := os.Getenv("NETPILOT_GROUP_LAB_CHILD"); direction != "" {
-		runMeasuredTransferLab(t, direction+"_autogroup")
+		runScopedMeasuredTransferLab(t, direction+"_autogroup")
 		return
 	}
 	for _, direction := range []string{"proxy_to_direct", "direct_to_proxy"} {

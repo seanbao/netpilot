@@ -3,10 +3,12 @@ package tunnel
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -322,4 +324,64 @@ func PreserveSharedConnectTestState(t *testing.T) {
 	})
 	OnInnerLoading()
 	SetFindProcessMode(process.FindProcessOff)
+}
+
+func TestSpeedPriorResolutionRequiresActualMappingAndLiteralOutbound(t *testing.T) {
+	source := resolver.DNSObservationSource{CaptureID: strings.Repeat("1", 32), OwnerEpoch: "rm1:" + strings.Repeat("2", 32) + ":1", ArtifactSHA256: "sha256:" + strings.Repeat("a", 64), AndroidNetworkGeneration: 1, NetworkGeneration: 2, DNSEpoch: 3, NetworkContextID: "dns-network-v1:1:2", DNSContextID: "dns-network-v1:1:2:dns:3"}
+	if err := resolver.SetDNSObservationSource(source); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(resolver.ClearDNSObservationSource)
+	ip := netip.MustParseAddr("8.8.8.8")
+	mapper := &targetEvidenceMapper{&targetLegacyMapper{host: "client.example"}, resolver.HostMappingEvidence{Host: "client.example", Source: "dns", Confidence: "corroborated", DNSValidUntilUnixMS: time.Now().Add(time.Minute).UnixMilli(), TerminalCNAME: "terminal.example", TerminalCaptureID: source.CaptureID}}
+	installTargetMappingTestState(t, mapper)
+	m := &C.Metadata{NetWork: C.TCP, Type: C.TUN, DstIP: ip, DstPort: 443}
+	if err := preHandleMetadata(m); err != nil {
+		t.Fatal(err)
+	}
+	r := newRouteResolution(m, "DIRECT", nil, Rule, "")
+	if alias, origin, family := r.SpeedPriorDestination(source.DNSContextID); alias != "terminal.example" || origin != ip.String() || family != "ipv4" {
+		t.Fatal(alias, origin, family)
+	}
+	if alias, _, _ := r.SpeedPriorDestination("another DNS context"); alias != "" {
+		t.Fatal("crossed DNS context")
+	}
+	expired := r
+	expired.DNSValidUntilUnixMS = time.Now().UnixMilli()
+	if alias, _, _ := expired.SpeedPriorDestination(source.DNSContextID); alias != "" {
+		t.Fatal("expired witness")
+	}
+	replacement := source
+	replacement.CaptureID = strings.Repeat("3", 32)
+	if err := resolver.SetDNSObservationSource(replacement); err != nil {
+		t.Fatal(err)
+	}
+	if alias, _, _ := r.SpeedPriorDestination(source.DNSContextID); alias != "" {
+		t.Fatal("previous resolver capture supplied alias")
+	}
+	if err := resolver.SetDNSObservationSource(source); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copy RouteResolution
+	if err := json.Unmarshal(raw, &copy); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := copy.SpeedPriorDestination(source.DNSContextID); a != "" || b != "" || c != "" {
+		t.Fatal("serialized route recreated private witness")
+	}
+	for _, mutate := range []func(*C.Metadata){
+		func(m *C.Metadata) { m.RouteTargetDestinationIsFakeIP = true },
+		func(m *C.Metadata) { m.DNSMode = C.DNSNormal; m.RouteTargetHostSource = "explicit" },
+		func(m *C.Metadata) { m.RouteTargetHostConfidence = "conflicted" },
+	} {
+		changed := *m
+		mutate(&changed)
+		if a, o, _ := newRouteResolution(&changed, "DIRECT", nil, Rule, "").SpeedPriorDestination(source.DNSContextID); a != "" || o != "" {
+			t.Fatal("unproved alias/origin", a, o)
+		}
+	}
 }

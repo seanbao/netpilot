@@ -376,6 +376,7 @@ func needLookupIP(metadata *C.Metadata) bool {
 }
 
 func prepareMetadata(metadata *C.Metadata) error {
+	metadata.RouteTargetTerminalCNAME, metadata.RouteTargetTerminalCaptureID = "", ""
 	metadata.RouteTargetDNSValidUntilUnixMS = 0
 	metadata.RouteTargetHostSource, metadata.RouteTargetHostConfidence = "destination_ip", "observed"
 	if metadata.Host != "" {
@@ -447,6 +448,7 @@ func trustedRouteTargetHostConfidence(confidence string) bool {
 }
 
 func applyRouteTargetMappingEvidence(metadata *C.Metadata, mapping resolver.HostMappingEvidence, routedHost string) {
+	metadata.RouteTargetTerminalCNAME, metadata.RouteTargetTerminalCaptureID = mapping.TerminalCNAME, mapping.TerminalCaptureID
 	metadata.RouteTargetHostSource = mapping.Source
 	metadata.RouteTargetHostConfidence = mapping.Confidence
 	metadata.RouteTargetDNSValidUntilUnixMS = mapping.DNSValidUntilUnixMS

@@ -52,7 +52,7 @@ import (
 // This proves a host data-plane chain, not Android TUN performance or E4e's full matrix.
 func TestDefaultTransferNativeMeasuredDownload(t *testing.T) {
 	if direction := os.Getenv("NETPILOT_TRANSFER_LAB_CHILD"); direction != "" {
-		runMeasuredTransferLab(t, direction)
+		runScopedMeasuredTransferLab(t, direction)
 		return
 	}
 	for _, direction := range []string{"proxy_to_direct", "direct_to_proxy", "proxy_to_direct_metered", "direct_to_proxy_metered", "proxy_to_direct_degraded", "direct_to_proxy_degraded", "proxy_to_direct_progress_budget", "direct_to_proxy_progress_budget"} {
@@ -154,9 +154,12 @@ type measuredTransferLab struct {
 	sourceBodyDelay       *time.Duration
 	clientBodyDelay       time.Duration
 	progressBudget        bool
+	scopedProgress        bool
 	progressRelease       chan struct{}
 	progressReleaseOnce   sync.Once
 	progressStopPublished bool
+	groupTransition       bool
+	scoped                *scopedRepeatedResourceLab
 	lateCohort            *nativeLateCohortProgress
 }
 
@@ -165,12 +168,12 @@ type measuredDNSReply struct {
 	Address string `json:"address"`
 }
 
-func runMeasuredTransferLab(t *testing.T, direction string) {
+func newMeasuredTransferLab(t *testing.T, direction string, scoped bool) (*measuredTransferLab, string, map[string]C.Proxy) {
+	t.Helper()
 	catalogReadFixture(t, 0)
 	isolateTemporaryTargetNativeFence(t)
 	original, fast := "AUTO", "DIRECT"
 	metered := strings.HasSuffix(direction, "_metered")
-	degradation := strings.HasSuffix(direction, "_degraded")
 	autoGroup := strings.HasSuffix(direction, "_autogroup")
 	repeatedReview := strings.HasSuffix(direction, "_repeated")
 	progressBudget := strings.HasSuffix(direction, "_progress_budget")
@@ -185,7 +188,7 @@ func runMeasuredTransferLab(t *testing.T, direction string) {
 	lab := &measuredTransferLab{releaseHeld: make(chan struct{}), receiptReady: make(chan measuredTransferReceipt, 64), sessionStartMS: time.Now().UnixMilli(), svc: appservice.New(), owner: "rm1:" + strings.Repeat("c", 32) + ":1", events: make(chan tunnel.RouteAttemptObservation, 512),
 		network: &model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 7, Revision: 3, Transport: "wifi", IPv4Available: true, DNSEpoch: 3, RouteEpoch: 3},
 		body:    bytes.Repeat([]byte("actual measured download content\n"), 32768), fastPath: fast, autoGroup: autoGroup, repeatedReview: repeatedReview,
-		progressBudget: progressBudget, progressRelease: make(chan struct{})}
+		progressBudget: progressBudget, scopedProgress: scoped && progressBudget, progressRelease: make(chan struct{})}
 	if strings.HasSuffix(direction, "_late_cohort") || strings.HasSuffix(direction, "_late_collect") {
 		lab.lateCohort = &nativeLateCohortProgress{CompletedComparison: strings.HasSuffix(direction, "_late_cohort")}
 		lab.body = bytes.Repeat(lab.body, 2)
@@ -193,7 +196,7 @@ func runMeasuredTransferLab(t *testing.T, direction string) {
 	if metered {
 		lab.network.Transport, lab.network.Metered = "cellular", true
 	}
-	defer lab.svc.Close()
+	t.Cleanup(func() { _ = lab.svc.Close() })
 	lab.startDNS(t)
 	lab.startServers(t)
 	t.Cleanup(func() { lab.heldOnce.Do(func() { close(lab.releaseHeld) }) })
@@ -222,7 +225,7 @@ rules:
 		yaml = strings.Replace(yaml, "proxy-groups:", "  - name: test-node-b\n    type: http\n    server: 198.51.100.20\n    port: 3129\nproxy-groups:", 1)
 		yaml = strings.Replace(yaml, "    type: select\n    proxies: [test-node]", "    type: url-test\n    url: http://198.51.100.20:8080/health\n    interval: 0\n    tolerance: 0\n    proxies: [test-node, test-node-b]", 1)
 	}
-	if repeatedReview || progressBudget || lab.lateCohort != nil {
+	if scoped || repeatedReview || progressBudget || lab.lateCohort != nil {
 		e4ePrepareBuiltin(t, lab, yaml)
 	} else {
 		profile, err := lab.svc.SaveProfile(context.Background(), model.ImportProfileRequest{SourceName: "default-download.yaml", Content: yaml})
@@ -265,6 +268,13 @@ rules:
 	if _, err := BindRouteAuthorityOwnerJSON(lab.owner, "sha256:"+lab.artifact.ConfigHash); err != nil {
 		t.Fatal(err)
 	}
+	return lab, original, parsed.Proxies
+}
+
+func runMeasuredTransferLab(t *testing.T, direction string) {
+	lab, original, proxies := newMeasuredTransferLab(t, direction, false)
+	fast := lab.fastPath
+	degradation := strings.HasSuffix(direction, "_degraded")
 	tunnel.OnInnerLoading()
 	defer tunnel.OnSuspend()
 	tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
@@ -300,7 +310,7 @@ rules:
 		lab.checkLateCohortProgress(t, direction, original, fast, hot, finishHeld)
 		return
 	}
-	if progressBudget {
+	if lab.progressBudget {
 		lab.checkTrialProgressBudget(t, direction, original, fast, *hot.TransferTrial, finishHeld)
 		return
 	}
@@ -322,13 +332,13 @@ rules:
 	if routePlanPathTag(hot.Plan.Primary) != fast || hot.Plan.ReasonCode != routing.RoutePlanReasonTargetTransfer || hot.TransferTrial != nil {
 		t.Fatalf("measured samples failed comparative promotion: %+v", hot)
 	}
-	if repeatedReview {
+	if lab.repeatedReview {
 		lab.checkRepeatedTransferReview(t, direction, original, fast, finishHeld)
 		return
 	}
-	if autoGroup {
+	if lab.autoGroup {
 		guard := hot.TransferPathGuard
-		lab.checkAutomaticGroupBeforeDial(t, direction, parsed.Proxies, finishHeld)
+		lab.checkAutomaticGroupBeforeDial(t, direction, proxies, finishHeld)
 		if os.Getenv("NETPILOT_RELEARN_LAB_CHILD") != "" {
 			if guard == nil {
 				t.Fatal("missing original cohort guard")
@@ -419,6 +429,11 @@ rules:
 		expectedReceipts += 2
 	}
 	finishHeld()
+	lab.verifyMeasuredResources(t, direction, baseline, warm, expectedReceipts, addressChange, rateChange)
+}
+
+func (lab *measuredTransferLab) verifyMeasuredResources(t *testing.T, direction string, baseline, warm []measuredTransferReceipt, expectedReceipts int, addressChange, rateChange map[string]any) {
+	t.Helper()
 	for _, b := range baseline {
 		for _, w := range warm {
 			if w.ElapsedMS*100 >= b.ElapsedMS*75 {
@@ -596,7 +611,7 @@ func (lab *measuredTransferLab) startServers(t *testing.T) {
 			body = []byte("held original connection content")
 		}
 		start := time.Now()
-		if lab.progressBudget && r.Header.Get("X-Lab-Request") == "progress-budget" {
+		if lab.progressBudget && r.Header.Get("X-Lab-Request") == "progress-budget" && !lab.scopedProgress {
 			// The request is received on the trial socket, but no HTTP headers
 			// are sent until Core withdraws its remaining trial allowance.
 			select {
@@ -644,7 +659,30 @@ func (lab *measuredTransferLab) startServers(t *testing.T) {
 			}
 			w.(http.Flusher).Flush()
 		}
-		for offset := 0; !held && offset < len(body); offset += 16384 {
+		offset := 0
+		if lab.scopedProgress && r.Header.Get("X-Lab-Request") == "progress-budget" {
+			// Tiny writes keep native progress observable while the same TLS request stalls.
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			ticker := time.NewTicker(4 * time.Second)
+			defer ticker.Stop()
+		waitForStop:
+			for {
+				select {
+				case <-lab.progressRelease:
+					break waitForStop
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+					if _, err := w.Write(body[offset : offset+1]); err != nil {
+						return
+					}
+					offset++
+					w.(http.Flusher).Flush()
+				}
+			}
+		}
+		for ; !held && offset < len(body); offset += 16384 {
 			if offset > 0 && host != "proxy-only.example" {
 				chunkDelay := delay
 				if lab.lateCohort != nil && r.Header.Get("X-Lab-Request") == "late-cohort" && offset >= 1<<20 {
@@ -775,6 +813,14 @@ func (lab *measuredTransferLab) targetPlan(t *testing.T, s routing.RoutePlanSnap
 }
 
 func (lab *measuredTransferLab) pump(t *testing.T) {
+	if lab.groupTransition {
+		lab.pumpGroupTransition(t)
+		return
+	}
+	if lab.scoped != nil {
+		lab.scoped.pump(t, false)
+		return
+	}
 	t.Helper()
 	var events []appservice.RuntimeTargetEvent
 	for len(lab.events) > 0 {
@@ -864,8 +910,14 @@ func (lab *measuredTransferLab) downloadAt(t *testing.T, host, id string, large 
 	start := time.Now()
 	client, ingress := net.Pipe()
 	done := make(chan struct{})
+	metadata := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: netip.MustParseAddr(address), DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 33001}
+	if lab.scoped != nil {
+		lab.scoped.ensureSource(t)
+		metadata.DNSMode = C.DNSNormal
+		lab.scoped.metadataByID[id] = metadata
+	}
 	go func() {
-		tunnel.Tunnel.HandleTCPConn(ingress, &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: netip.MustParseAddr(address), DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 33001})
+		tunnel.Tunnel.HandleTCPConn(ingress, metadata)
 		close(done)
 	}()
 	defer client.Close()
@@ -930,8 +982,7 @@ func (lab *measuredTransferLab) downloadAt(t *testing.T, host, id string, large 
 			}
 			if lab.progressBudget && id == "progress-budget" && !lab.progressStopPublished && !time.Now().Before(nextBudgetReview) {
 				nextBudgetReview = time.Now().Add(time.Second)
-				hot := lab.targetPlan(t, lab.build(t))
-				if hot.TransferTrial == nil && hot.Plan.ReasonCode == routing.RoutePlanReasonTransferTrialEnded {
+				if lab.transferProgressStopped(t) {
 					lab.progressStopPublished = true
 					lab.progressReleaseOnce.Do(func() { close(lab.progressRelease) })
 				}
@@ -962,6 +1013,15 @@ func (lab *measuredTransferLab) downloadAt(t *testing.T, host, id string, large 
 			return receipt
 		}
 	}
+}
+
+func (lab *measuredTransferLab) transferProgressStopped(t *testing.T) bool {
+	t.Helper()
+	if lab.scoped != nil {
+		return lab.scoped.export(t, "progress-review").State == "trial_stopped"
+	}
+	hot := lab.targetPlan(t, lab.build(t))
+	return hot.TransferTrial == nil && hot.Plan.ReasonCode == routing.RoutePlanReasonTransferTrialEnded
 }
 
 // Keep a pre-learning TLS stream open through every subsequent publication.

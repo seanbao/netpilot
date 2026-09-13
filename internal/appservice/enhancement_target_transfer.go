@@ -393,7 +393,7 @@ func suspendScopedTransferWithdrawals(previous, next *runtimeEnhancementTargetLe
 func observeScopedTransfer(f *runtimeScopedTransferFlow, stream *runtimeTargetTransferStream, facts RuntimeEnhancementTargetOutcome, now int64) bool {
 	if facts.Flow == nil || facts.Flow.private != f || facts.AttemptID != f.facts.AttemptID || facts.CandidateIdentity != f.facts.CandidateIdentity ||
 		facts.Trial != f.trial || !reflect.DeepEqual(facts.Query, f.facts.Query) || !reflect.DeepEqual(facts.Selection, f.facts.Selection) || !sameScopedNativeChainCustodyOrNil(facts.NativeChain, f.facts.NativeChain) || !slices.Equal(facts.AdapterChain, f.facts.AdapterChain) ||
-		facts.RequestedAddress != f.facts.RequestedAddress || facts.DestinationIsFakeIP != f.facts.DestinationIsFakeIP || len(facts.Windows) == 0 || len(facts.Windows) > model.MaxRuntimeTransferWindows {
+		facts.OriginAddress != f.facts.OriginAddress || facts.RequestedAddress != f.facts.RequestedAddress || facts.DestinationIsFakeIP != f.facts.DestinationIsFakeIP || len(facts.Windows) == 0 || len(facts.Windows) > model.MaxRuntimeTransferWindows {
 		return false
 	}
 	deadline := max(f.positiveUntil, scopedFlowTrialDeadline(facts.Flow))
@@ -595,6 +595,7 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 	if !ok {
 		return p.advanceScopedTransferExploration(e, flow.lease, now), true
 	}
+	e = rememberSpeedPriorSample(e, flow, sample, now)
 	if e.completedPassive != nil && e.completedPassive.checkpoint != nil && e.completedPassive.checkpoint.trialIssued &&
 		e.transfer != nil && e.transfer.Decision.Trial == nil && now < e.transfer.Decision.ValidUntilUnixMS &&
 		sameCompletedTransferCohort(&e.completedPassive.checkpoint.transfer, e.transfer) {

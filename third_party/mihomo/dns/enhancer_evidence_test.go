@@ -86,7 +86,11 @@ func TestMappingMiddlewareCNAMEZeroTTLAndUnrelatedAnswerEvidence(t *testing.T) {
 			if tc.want == "unverified" {
 				validDeadline = evidence.DNSValidUntilUnixMS == 0
 			}
-			if evidence.Source != "dns" || evidence.Confidence != tc.want || !validDeadline {
+			wantAlias := ""
+			if tc.want == "corroborated" {
+				wantAlias = "origin.example"
+			}
+			if evidence.TerminalCNAME != wantAlias || evidence.Source != "dns" || evidence.Confidence != tc.want || !validDeadline {
 				t.Fatalf("wrong answer provenance/TTL: %+v", evidence)
 			}
 		})
@@ -95,7 +99,7 @@ func TestMappingMiddlewareCNAMEZeroTTLAndUnrelatedAnswerEvidence(t *testing.T) {
 
 func TestMappingAnswerRejectsConflictingOrCyclicCNAME(t *testing.T) {
 	cname := func(owner, target string) *D.CNAME {
-		return &D.CNAME{Hdr: D.RR_Header{Name: owner, Ttl: 10}, Target: target}
+		return &D.CNAME{Hdr: D.RR_Header{Name: owner, Class: D.ClassINET, Rrtype: D.TypeCNAME, Ttl: 10}, Target: target}
 	}
 	for _, answers := range [][]D.RR{
 		{cname("a.example.", "b.example."), cname("a.example.", "c.example.")},
@@ -208,5 +212,21 @@ func TestManualMappingDoesNotAcquireDNSProvenance(t *testing.T) {
 	h.InsertHostByIP(ip, "manual.example")
 	if got := h.FindHostMappingByIP(ip); got.Source != "unknown" || got.Confidence != "unverified" || got.DNSValidUntilUnixMS != 0 {
 		t.Fatalf("manual write became DNS proof: %+v", got)
+	}
+}
+
+func TestTerminalAliasConflictDoesNotChangeNativeHost(t *testing.T) {
+	h := NewEnhancer(EnhancerConfig{EnhancedMode: C.DNSMapping})
+	ip := netip.MustParseAddr("8.8.8.8")
+	recordDNSHostMapping(h.mapping, ip, "site.com", "dns", 2000, 1000, false, "one.net", "capture")
+	recordDNSHostMapping(h.mapping, ip, "SITE.COM.", "dns", 3000, 1500, false, "two.net", "capture")
+	record, _ := h.mapping.Get(ip)
+	for _, c := range []struct {
+		at    int64
+		alias string
+	}{{1501, ""}, {2000, "two.net"}, {3000, ""}} {
+		if got := mappingRecordEvidence(record, c.at); got.TerminalCNAME != c.alias || got.Host != "SITE.COM." {
+			t.Fatal(c, got)
+		}
 	}
 }

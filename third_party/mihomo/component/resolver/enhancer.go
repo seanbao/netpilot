@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 )
@@ -12,11 +13,18 @@ var DefaultHostMapper Enhancer
 // mapping checked by this lookup. Confidence must be examined before using Host
 // as a target identity; native reverse-lookup routing remains a separate API.
 type HostMappingEvidence struct {
-	Host                string
-	Source              string
-	Confidence          string
-	DNSValidUntilUnixMS int64
-	DestinationIsFakeIP bool
+	TerminalCNAME, TerminalCaptureID string `json:"-"` // Only the real, unexpired DNS answer chain.
+	Host                             string
+	Source                           string
+	Confidence                       string
+	DNSValidUntilUnixMS              int64
+	DestinationIsFakeIP              bool
+}
+
+// DNSMappingSource identifies the owner active when this DNS query began.
+// An explicitly unbound parent cannot borrow a later observation source.
+func DNSMappingSource(ctx context.Context) DNSObservationSource {
+	return captureDNSObservationSource(ctx)
 }
 
 type HostMappingEvidenceProvider interface {

@@ -200,3 +200,82 @@ func TestScopedNativeRankRejectsForeignOrAmbiguousProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedNativeSpeedPriorHierarchyDecayAndLivePrecedence(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 501)
+	const hour = int64(3600_000)
+	now := int64(25) * hour
+	pool := []ScopedNativeRankCandidate{{Identity: "original", Direction: "proxy"}, {Identity: "other", Direction: "proxy"}}
+	ranker, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, policy, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ScopedNativeRankInput{Network: rankNetwork(t, graph, policy), NowUnixMS: now, ValidUntilUnixMS: now + 1000, ColdOriginalIdentity: "original"}
+	pair := SpeedPriorPair{Winner: SpeedPriorSide{ranker.paths["other"], 500, 600}, Other: SpeedPriorSide{ranker.paths["original"], 100, 120}, ObservedMS: now - 1, ExpiresMS: now + 1000}
+	tiers := []SpeedPriorTier{SpeedPriorTarget, SpeedPriorCNAME, SpeedPriorRegistrable, SpeedPriorPrefix, SpeedPriorExit}
+	for i := range tiers {
+		input.SpeedPriors = nil
+		for j := len(tiers) - 1; j >= i; j-- {
+			p := pair
+			p.Tier = tiers[j]
+			if j != i {
+				p.Winner.Path, p.Other.Path = p.Other.Path, p.Winner.Path
+			}
+			input.SpeedPriors = append(input.SpeedPriors, p)
+		}
+		result, err := ranker.Rank(input)
+		if err != nil || result.Plan.Primary != pair.Winner.Path || result.StrongL1(now) != (i == 0) || result.StrongL1(now-1) || len(result.SpeedPriorPairs) != 1 {
+			t.Fatal(tiers[i], result, err)
+		}
+	}
+	pair.Tier = SpeedPriorTarget
+	for _, tc := range []struct {
+		age   int64
+		score uint16
+	}{{1, 10000}, {6 * hour, 10000}, {6*hour + 1, 7500}, {12 * hour, 7500}, {12*hour + 1, 6250}, {24*hour - 1, 6250}, {24 * hour, 5000}} {
+		p := pair
+		p.ObservedMS = now - tc.age
+		p.ExpiresMS = p.ObservedMS + 24*hour
+		features := []normalizedFeatures{{throughput: 5000}, {throughput: 5000}}
+		v := rankValidation{prepared: &ranker.prepared}
+		d := applySpeedPriorFeatures(RankInput{SpeedPriors: []SpeedPriorPair{p}, NowUnixMS: now}, v, []BoundPathRef{p.Other.Path, p.Winner.Path}, features)
+		if features[1].throughput != tc.score || (d.tier != "") != (tc.age < 24*hour) {
+			t.Fatal(tc, features, d)
+		}
+		input.SpeedPriors = []SpeedPriorPair{p}
+		result, err := ranker.Rank(input)
+		if err != nil || result.StrongL1(now) != (tc.age < 6*hour) {
+			t.Fatal(tc, result, err)
+		}
+	}
+	contrary := pair
+	contrary.Winner.Path, contrary.Other.Path = pair.Other.Path, pair.Winner.Path
+	lower := pair
+	lower.Tier = SpeedPriorExit
+	input.SpeedPriors = []SpeedPriorPair{pair, contrary, lower}
+	result, err := ranker.Rank(input)
+	if err != nil || result.Plan.Primary != pair.Other.Path || len(result.SpeedPriorPairs) != 0 {
+		t.Fatal("conflict fell through", result, err)
+	}
+	input.SpeedPriors = []SpeedPriorPair{pair}
+	input.ColdOriginalIdentity = ""
+	input.MatchKey = RouteMatchKey{"DOMAIN", "sample.com"}
+	input.TransferCollectionPreference = &TransferCollectionPreference{MatchKey: input.MatchKey, Baseline: pair.Other.Path, ValidUntilUnixMS: now + 1000}
+	result, err = ranker.Rank(input)
+	if err != nil || result.Plan.ReasonCode != RoutePlanReasonTransferCollection || len(result.SpeedPriorPairs) != 0 {
+		t.Fatal("live collection lost precedence", result, err)
+	}
+	input.TransferCollectionPreference = nil
+	input.Health = []ScopedNativeRankHealth{{Identity: "other", Health: PathHealth{ContextID: input.Network.OpaqueID, State: PathHealthQuarantined, CircuitOpenUntilUnixMS: now + 900}}}
+	result, err = ranker.Rank(input)
+	if err != nil || result.Plan.Primary != pair.Other.Path || len(result.SpeedPriorPairs) != 0 {
+		t.Fatal("excluded path applied prior", result, err)
+	}
+	input.Health = nil
+	ranker.prepared.policy.Weights.ConnectLatency += ranker.prepared.policy.Weights.Throughput
+	ranker.prepared.policy.Weights.Throughput = 0
+	result, err = ranker.Rank(input)
+	if err != nil || len(result.SpeedPriorPairs) != 0 {
+		t.Fatal("zero weight applied prior", result, err)
+	}
+}

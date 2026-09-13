@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidUpgradeRetentionInstrumentedTest {
     private companion object {
-        const val EXPECTED_CORE_STORAGE_SCHEMA = 30
+        const val EXPECTED_CORE_STORAGE_SCHEMA = 31
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
         const val MAX_HISTORY_BYTES = 32L * 1024 * 1024
@@ -76,6 +76,90 @@ class AndroidUpgradeRetentionInstrumentedTest {
                 assertTrue(it.getLong(0) > 0)
             }
         }
+    }
+
+    /** Run "before" on the populated v30 install, then "after" with the same nonce after install -r. */
+    @Test fun populatedSchema30RetainsSelectorsRecoveryGrantsBlobsAndJournal() {
+        rejectNoGcReferenceArguments()
+        val args = InstrumentationRegistry.getArguments()
+        val phase = args.getString("netpilotSpeedPriorUpgradePhase")
+        assumeTrue("paired schema 30 retention journey", phase == "before" || phase == "after")
+        val run = args.getString("netpilotSpeedPriorUpgradeRun").orEmpty()
+        check(Regex("[0-9a-f]{16}").matches(run))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.noBackupFilesDir, "netpilot")
+        val witness = File(context.filesDir, "speed-prior-upgrade-$run.sha256")
+        val before = phase == "before"
+        if (!before) AndroidNetpilotCoreRuntime.ensureInitialized(context)
+        val fingerprint = openRetainedDatabase(File(root, "netpilot-runtime-history.sqlite3")).use { db ->
+            assertEquals(if (before) 6 else 7, db.version)
+            db.rawQuery("SELECT state_schema,storage_schema FROM core_state_meta", null).use { row ->
+                check(row.moveToFirst())
+                assertEquals(if (before) 30 else EXPECTED_CORE_STORAGE_SCHEMA, row.getInt(0))
+                assertEquals(1, row.getInt(1))
+            }
+            db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_speed_prior'", null).use { row ->
+                check(row.moveToFirst())
+                assertEquals(if (before) 0 else 1, row.getInt(0))
+            }
+            populatedUpgradeFingerprint(root, db)
+        }
+        if (before) {
+            check(witness.createNewFile())
+            witness.writeText(fingerprint)
+        } else {
+            check(witness.isFile && witness.length() == 71L)
+            assertEquals(witness.readText(), fingerprint)
+        }
+    }
+
+    private fun populatedUpgradeFingerprint(root: File, db: SQLiteDatabase): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        db.rawQuery(
+            "SELECT m.database_id,m.lineage,m.generation,m.mutation_journal_generation,m.mutation_dedupe_floor_unix_ms," +
+                "r.lineage,r.generation,r.mutation_journal_generation,r.mutation_dedupe_floor_unix_ms,h.storage_schema " +
+                "FROM core_state_meta m JOIN core_state_recovery r USING(singleton) JOIN runtime_history_meta h USING(singleton)",
+            null,
+        ).use { row ->
+            check(row.moveToFirst() && row.getInt(9) == 1)
+            for (i in 0..9) frame(digest, row.getString(i))
+            check(!row.moveToNext())
+        }
+        val descriptors = mutableSetOf<Pair<String, Long>>()
+        for ((name, table, column) in listOf(Triple("current", "core_business_state", "payload"), Triple("recovery", "core_state_recovery", "business_payload"))) {
+            db.rawQuery("SELECT $column FROM $table WHERE singleton=1 AND length($column) BETWEEN 1 AND 1048576", null).use { row ->
+                check(row.moveToFirst())
+                val bytes = row.getBlob(0)
+                try {
+                    val state = JSONObject(String(bytes, Charsets.UTF_8))
+                    val profiles = state.getJSONObject("profiles")
+                    check(profiles.keys().asSequence().any {
+                        (profiles.getJSONObject(it).optJSONObject("selector_overrides")?.optJSONObject("selections")?.length() ?: 0) > 0
+                    })
+                    val grants = state.getJSONObject("enhancement_grants").getJSONArray("slots")
+                    check((0 until grants.length()).any { grants.getJSONObject(it).optJSONObject("record") != null })
+                    frame(digest, name, sha256(bytes))
+                    referenceBusinessRoots(bytes, name) {}.values.forEach { descriptors.addAll(it) }
+                } finally { bytes.fill(0) }
+            }
+        }
+        check(descriptors.isNotEmpty())
+        for ((hash, length) in descriptors.sortedBy { it.first }) {
+            val file = File(File(root, "profile-content/blobs"), hash.removePrefix("sha256:") + ".blob")
+            check(file.absoluteFile == file.canonicalFile && file.isFile && file.length() == length)
+            val bytes = file.readBytes()
+            try {
+                check(sha256(bytes) == hash)
+                frame(digest, hash, length.toString())
+            } finally { bytes.fill(0) }
+        }
+        db.rawQuery("SELECT logical_id,fingerprint,payload_sha256,state,terminal_lineage,terminal_generation,result_sha256 FROM core_mutation_journal ORDER BY logical_id", null).use { rows ->
+            check(rows.moveToFirst())
+            do {
+                for (i in 0..6) frame(digest, rows.getString(i))
+            } while (rows.moveToNext())
+        }
+        return hexDigest(digest)
     }
 
     /** Reads retained bodies in the app process; no response protobuf or original identity leaves it. */
@@ -484,7 +568,7 @@ class AndroidUpgradeRetentionInstrumentedTest {
 
     private fun referenceDataVersion(db: SQLiteDatabase): Long {
         db.rawQuery("PRAGMA user_version", null).use { row ->
-            check(row.moveToFirst() && row.getInt(0) == 6 && !row.moveToNext())
+            check(row.moveToFirst() && row.getInt(0) == 7 && !row.moveToNext())
         }
         return db.rawQuery("PRAGMA data_version", null).use { row ->
             check(row.moveToFirst())

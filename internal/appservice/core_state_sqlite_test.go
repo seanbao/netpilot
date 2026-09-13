@@ -1,8 +1,13 @@
 package appservice
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +15,146 @@ import (
 
 	"github.com/seanbao/netpilot/internal/model"
 )
+
+func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
+	for _, phase := range []string{"physical-6", "interrupted-7", "pre30-current", "pre30-recovery", "future"} {
+		t.Run(phase, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := newFileStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc, grant, _, now := enhancementExecutionFixture(t, store)
+			_, granted := enhancementRuntimeTestConfirm(t, svc, grant, now, 931001)
+			profile := saveTunnelArtifactProfile(t, svc, selectorProfileYAML)
+			revision := runtimeConfigForMutationTest(t, svc, profile.ID).ConfigurationRevision
+			var command CoreMutationExecuteRequest
+			var receipt *CoreMutationOutcome
+			for i, selection := range []selectorGroupSelect{{GroupName: "Z", MemberName: "REJECT"}, {GroupName: "A", MemberName: "DIRECT"}} {
+				control := uint64(i)
+				command = mutationRequestForTest(t, now, 931002+i, CoreMutationSetSelectorGroupSelection, setSelectorGroupSelectionPayload{
+					ProfileID: profile.ID, ExpectedConfigurationRevision: revision, ExpectedControlRevision: &control, Select: &selection,
+				})
+				receipt = executeMutationForTest(t, svc, command, now)
+				if receipt.State != MutationStateCommitted {
+					t.Fatal(receipt)
+				}
+			}
+			before := cloneStateFile(store.state)
+			if err := svc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, current, recovery := readEnhancementSchemaRows(t, dir)
+			if !bytes.Contains(current, []byte(`"selector_overrides"`)) || !bytes.Contains(recovery, []byte(`"selector_overrides"`)) {
+				t.Fatal("both retained projections require actual selector overrides")
+			}
+			witness, err := inspectCoreStateTombstone(dir)
+			if err != nil || witness == nil {
+				t.Fatal("missing installation witness", err)
+			}
+			witness.SchemaVersion = 30
+			raw, err := json.Marshal(witness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, stateFileName), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite3", filepath.Join(dir, runtimeHistoryDatabaseName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			schema := 30
+			switch phase {
+			case "pre30-current", "pre30-recovery":
+				schema = 29
+			case "future":
+				schema = 32
+			}
+			if _, err = db.Exec("DROP TABLE core_speed_prior; PRAGMA user_version=6"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Exec("UPDATE core_state_meta SET state_schema=?", schema); err != nil {
+				t.Fatal(err)
+			}
+			if phase == "pre30-recovery" {
+				projected, err := decodeCoreBusinessState(current)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := projected.Profiles[profile.ID]
+				p.SelectorOverrides = nil
+				projected.Profiles[profile.ID] = p
+				current, err = encodeCoreBusinessStateV13(projected)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("UPDATE core_business_state SET payload=?", current); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase == "interrupted-7" {
+				physical, err := newSQLiteRuntimeHistoryStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := physical.Close(); err != nil {
+					t.Fatal(err)
+				}
+				var version, logical int
+				if err := db.QueryRow("SELECT user_version,state_schema FROM pragma_user_version, core_state_meta").Scan(&version, &logical); err != nil || version != 7 || logical != 30 {
+					t.Fatal("interrupted fixture", version, logical, err)
+				}
+			}
+			loaded, err := newFileStore(dir)
+			if schema != 30 {
+				want := "pre30 projection cannot declare selector overrides"
+				if phase == "future" {
+					want = "future storage schema"
+					var physical, installed int
+					if e := db.QueryRow("SELECT user_version,(SELECT count(*) FROM sqlite_master WHERE name='core_speed_prior') FROM pragma_user_version").Scan(&physical, &installed); e != nil || physical != 6 || installed != 0 {
+						t.Fatal("changed a future logical owner's physical database", physical, installed, e)
+					}
+				}
+				gotSchema, gotCurrent, gotRecovery := readEnhancementSchemaRows(t, dir)
+				if err == nil || !strings.Contains(err.Error(), want) || gotSchema != schema || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) {
+					t.Fatal("rejected logical migration changed authority", gotSchema, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened := newServiceWithStore(loaded)
+			defer reopened.Close()
+			gotSchema, gotCurrent, gotRecovery := readEnhancementSchemaRows(t, dir)
+			var physical, history int
+			if err := db.QueryRow("SELECT user_version,storage_schema FROM pragma_user_version,runtime_history_meta").Scan(&physical, &history); err != nil {
+				t.Fatal(err)
+			}
+			if gotSchema != 31 || physical != 7 || history != 1 || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) ||
+				loaded.version != receipt.StateVersion || !reflect.DeepEqual(loaded.state.MutationJournal, before.MutationJournal) ||
+				!reflect.DeepEqual(loaded.state.EnhancementGrants, before.EnhancementGrants) || granted.EnhancementGrant == nil ||
+				len(loaded.enhancementGrantCommitted) != 0 || loaded.state.Profiles[profile.ID].Content != selectorProfileYAML {
+				t.Fatal("migration changed the journal, current/recovery business state, blob or desired grants")
+			}
+			after, err := inspectCoreStateTombstone(dir)
+			if err != nil || after.DatabaseID != witness.DatabaseID || after.SchemaVersion != 31 {
+				t.Fatal("installation witness", after, err)
+			}
+			previous, err := loaded.coreState.LoadRecovery()
+			if err != nil || previous.state.Profiles[profile.ID].SelectorOverrides.Revision != 1 || loaded.state.Profiles[profile.ID].SelectorOverrides.Revision != 2 {
+				t.Fatal("selector overrides did not survive in both generations", err)
+			}
+			want := *receipt
+			want.Replayed = true
+			if got := executeMutationForTest(t, reopened, command, now); !reflect.DeepEqual(got, &want) {
+				t.Fatal("replayed selector receipt changed")
+			}
+		})
+	}
+}
 
 func TestSQLiteCoreRecoveryReconstructsCheckpointMutationJournal(t *testing.T) {
 	dataDir := t.TempDir()

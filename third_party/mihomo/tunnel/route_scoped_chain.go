@@ -95,11 +95,12 @@ type routeScopedChainEdge struct {
 // cached selection. A name, object ordinal, or serialized receipt cannot make
 // it executable. The generation retains transitions even if A returns after B.
 type RouteScopedNativeChainCustody struct {
-	capture *RouteNativeInspection
-	branch  []C.Proxy
-	edges   []routeScopedChainEdge
-	binding *RouteNativeExecutionBinding
-	retired atomic.Bool
+	stableSpeedExit bool
+	capture         *RouteNativeInspection
+	branch          []C.Proxy
+	edges           []routeScopedChainEdge
+	binding         *RouteNativeExecutionBinding
+	retired         atomic.Bool
 }
 
 func (*RouteScopedNativeChainCustody) MarshalJSON() ([]byte, error) {
@@ -226,7 +227,7 @@ func (c *RouteScopedNativeChainCustody) check(ctx context.Context, refresh bool)
 func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, first string) ([]string, *RouteScopedNativeChainCustody, error) {
 	v := routeNativeBranchValidator{capture: c}
 	path, seen := []string{}, map[string]bool{}
-	chain := &RouteScopedNativeChainCustody{capture: c}
+	chain := &RouteScopedNativeChainCustody{capture: c, stableSpeedExit: true}
 	id := root
 	for depth := 0; depth < MaxRouteScopedBranchNodes; depth++ {
 		index, err := v.index(id)
@@ -237,6 +238,9 @@ func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, 
 		row, proxy := c.objects[index], c.retained[index]
 		if !row.Complete || row.DialerObjectID != "" || row.DialerProxy != "" {
 			return nil, nil, ErrRouteNativeBranchUnsupported
+		}
+		if row.IsGroup && (row.Kind != C.Selector.String() || row.SelectionMode != "selector") {
+			chain.stableSpeedExit = false
 		}
 		chain.branch = append(chain.branch, proxy)
 		if !row.IsGroup {
@@ -342,4 +346,10 @@ func (e *RouteScopedExecution) LeafIdentity() string {
 		}
 	}
 	return ""
+}
+
+// StableSpeedPriorExit identifies a particular retained leaf branch. Automatic
+// selection, balancing and implicit dialer hops cannot identify a stable exit.
+func (c *RouteScopedNativeChainCustody) StableSpeedPriorExit() bool {
+	return c != nil && c.stableSpeedExit
 }

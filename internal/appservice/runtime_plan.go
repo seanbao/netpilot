@@ -296,11 +296,15 @@ func runtimeMatchKeyForHost(host string) model.RuntimeMatchKey {
 
 func runtimeDomainSuffix(host string) string {
 	host = normalizeRuntimeHost(host)
-	registrable, err := publicsuffix.EffectiveTLDPlusOne(host)
+	registrable, err := registrableRuntimeDomain(host)
 	if err != nil {
 		return host
 	}
 	return registrable
+}
+
+func registrableRuntimeDomain(host string) (string, error) {
+	return publicsuffix.EffectiveTLDPlusOne(host)
 }
 
 func normalizeRuntimeHost(value string) string {

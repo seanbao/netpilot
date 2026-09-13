@@ -150,3 +150,107 @@ func minMax(values []uint64) (uint64, uint64) {
 	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
 	return values[0], values[len(values)-1]
 }
+
+// Work only on paths left by Rank's hard filters. A pair with an omitted or
+// unhealthy opponent cannot warm a lone path. A conflict in a comparable tier
+// is a cold result, even when a less specific tier has an apparent winner.
+func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPathRef, features []normalizedFeatures) speedPriorDecision {
+	if len(input.SpeedPriors) == 0 || v.prepared.policy.Weights.Throughput == 0 || len(paths) < 2 ||
+		input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil {
+		return speedPriorDecision{}
+	}
+	indices := make(map[BoundPathRef]int, len(paths))
+	for i, p := range paths {
+		if transferPathHasNoAvailabilityLoss(v.healthByPath[pathIdentityOf(p)], v, input.NowUnixMS) {
+			indices[p] = i
+		}
+	}
+	const hour = int64(3_600_000)
+	for _, tier := range [...]SpeedPriorTier{SpeedPriorTarget, SpeedPriorCNAME, SpeedPriorRegistrable, SpeedPriorPrefix, SpeedPriorExit} {
+		bounds := map[BoundPathRef]SpeedPriorSide{}
+		lost := map[BoundPathRef]bool{}
+		decision := speedPriorDecision{tier: tier}
+		for i, p := range input.SpeedPriors {
+			_, a := indices[p.Winner.Path]
+			_, b := indices[p.Other.Path]
+			if p.Tier != tier || !a || !b || p.Winner.Path == p.Other.Path || p.ObservedMS <= 0 || p.ObservedMS > input.NowUnixMS ||
+				p.ExpiresMS <= input.NowUnixMS || p.ExpiresMS-p.ObservedMS > 24*hour {
+				continue
+			}
+			if p.Winner.Lower == 0 || p.Other.Lower == 0 || p.Winner.Upper < p.Winner.Lower || p.Other.Upper < p.Other.Lower ||
+				p.Winner.Upper > MaxHealthThroughputBPS || p.Other.Upper > MaxHealthThroughputBPS {
+				continue
+			}
+			if len(decision.pairs) == 0 {
+				decision.observed, decision.until = p.ObservedMS, p.ExpiresMS
+			}
+			decision.observed = min(decision.observed, p.ObservedMS)
+			decision.until = min(decision.until, p.ExpiresMS)
+			decision.pairs = append(decision.pairs, i)
+			lost[p.Other.Path] = true
+			for _, side := range [...]SpeedPriorSide{p.Winner, p.Other} {
+				if old, ok := bounds[side.Path]; ok {
+					side.Lower = min(old.Lower, side.Lower)
+					side.Upper = max(old.Upper, side.Upper)
+				}
+				bounds[side.Path] = side
+			}
+		}
+		if len(bounds) < 2 {
+			continue
+		}
+		// Every recorded winner must still beat its own opponent across the
+		// full same-tier envelope, including pairs below the fastest path.
+		for _, index := range decision.pairs {
+			pair := input.SpeedPriors[index]
+			if !TransferRateDecisive(bounds[pair.Winner.Path].Lower, bounds[pair.Other.Path].Upper, v.prepared.policy, TransferSameRequestedDestination) {
+				return speedPriorDecision{}
+			}
+		}
+		if input.ColdOriginalPath != nil {
+			if _, compared := bounds[*input.ColdOriginalPath]; !compared {
+				return speedPriorDecision{}
+			}
+		}
+		var best SpeedPriorSide
+		for _, p := range bounds {
+			if p.Lower > best.Lower {
+				best = p
+			}
+		}
+		if lost[best.Path] {
+			return speedPriorDecision{}
+		}
+		low := best.Lower
+		for _, other := range bounds {
+			if other.Path == best.Path {
+				continue
+			}
+			if !TransferRateDecisive(best.Lower, other.Upper, v.prepared.policy, TransferSameRequestedDestination) ||
+				transferAvailabilityLower(v.healthByPath[pathIdentityOf(best.Path)], v.healthByPath[pathIdentityOf(other.Path)]) {
+				return speedPriorDecision{}
+			}
+			low = min(low, other.Lower)
+		}
+		age := input.NowUnixMS - decision.observed
+		divisor := 1
+		switch {
+		case age <= 6*hour:
+			decision.until = min(decision.until, decision.observed+6*hour+1)
+		case age <= 12*hour:
+			divisor = 2
+			decision.until = min(decision.until, decision.observed+12*hour+1)
+		default:
+			divisor = 4
+		}
+		for _, side := range bounds {
+			i := indices[side.Path]
+			score := normalizedFeature(side.Lower, low, best.Lower, true)
+			base := int(features[i].throughput)
+			features[i].throughput = uint16(base + (int(score)-base)/divisor)
+		}
+		decision.winner = best.Path
+		return decision
+	}
+	return speedPriorDecision{}
+}
