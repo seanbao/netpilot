@@ -35,6 +35,7 @@ class Grants implements EnhancementGrantClientPort {
   Object? previewError;
   Completer<void>? previewGate;
   Completer<void>? sendGate;
+  Completer<void>? queryGate;
   common.MutationState queryState = common.MutationState.MUTATION_STATE_UNKNOWN;
   int staleChoiceFailures = 0;
   int stalePreviewFailures = 0;
@@ -238,6 +239,7 @@ class Grants implements EnhancementGrantClientPort {
   Future<pb.QueryMutationResponse> query(
       PreparedEnhancementGrantMutation p) async {
     queries++;
+    await queryGate?.future;
     if (queryState == common.MutationState.MUTATION_STATE_COMMITTED) {
       saved = true;
     }
@@ -2617,6 +2619,53 @@ void main() {
     expect(find.text('当前执行上下文未确认'), findsOneWidget);
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
   });
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Preview explains an active revoke and a receipt query in ${language.name}',
+        (t) async {
+      final zh = language == AppLanguage.zh;
+      final client = Grants()
+        ..saved = true
+        ..pending = true
+        ..sendGate = Completer<void>();
+      await show(t, client, language: language);
+      final reason = find.byKey(const Key('grant-preview-reason'));
+      await t.tap(find.text(zh ? '撤销' : 'Revoke'));
+      await t.pump();
+      expect(
+          t.widget<Text>(reason).data, zh ? '正在撤销授权…' : 'Revoking permission…');
+      client.sendGate!.complete();
+      await t.pumpAndSettle();
+      client.queryGate = Completer<void>();
+      await t.tap(find.text(zh ? '查询操作结果' : 'Query outcome'));
+      await t.pump();
+      expect(t.widget<Text>(reason).data,
+          zh ? '正在查询操作结果…' : 'Querying the operation receipt…');
+      client.queryGate!.complete();
+      await t.pumpAndSettle();
+      expect(client.sends, 1);
+      expect(client.queries, 1);
+    });
+
+    testWidgets('Preview explains an expired review in ${language.name}',
+        (t) async {
+      var now = 1800000000000;
+      final client = Grants()..reviewDeadlineUnixMs = now + 5000;
+      await show(t, client,
+          language: language, nowMs: () => now, scoped: status(now + 50000));
+      await review(t);
+      now += 5001;
+      await t.pump(const Duration(milliseconds: 5001));
+      await closeReview(t);
+      expect(
+          t.widget<Text>(find.byKey(const Key('grant-preview-reason'))).data,
+          language == AppLanguage.zh
+              ? '审阅已过期，请刷新范围并重新预览'
+              : 'The review expired. Refresh the scope and preview again.');
+      expect(client.sends, 0);
+    });
+  }
+
   testWidgets('Preview explains the missing scope and action beside the button',
       (tester) async {
     final client = Grants();

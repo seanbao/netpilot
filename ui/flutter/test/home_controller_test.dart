@@ -213,6 +213,10 @@ void main() {
           const SelectorGroupSelectionAction.select(
               groupName: 'Gateway', memberName: 'Edge West'));
       expect(select.committed, isTrue);
+      final saved =
+          select.runtimeConfig?.selectorOverrides ?? select.committedOverrides!;
+      expect(saved.controlRevision, BigInt.one);
+      expect(saved.selections['Gateway'], 'Edge West');
       expect(
           select.status,
           failedReads == 1

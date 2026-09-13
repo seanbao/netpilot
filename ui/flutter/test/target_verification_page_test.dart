@@ -393,6 +393,35 @@ void main() {
     expect(host.calls.last.query, command.facts.ticket);
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'expanded verification labels the runtime owner epoch in ${language.name}',
+        (tester) async {
+      final host = PageHost();
+      addTearDown(host.dispose);
+      await host.pending();
+      await tester.pumpWidget(app(
+          page(host, command: host.operations.pending!.verificationCommand),
+          language: language));
+      await tester.pumpAndSettle();
+      final details = find.byKey(const Key('verification-check-details'));
+      await tester.ensureVisible(details);
+      await tester.tap(find.descendant(
+          of: details,
+          matching: find
+              .text(language == AppLanguage.zh ? '检查说明' : 'About this check')));
+      await tester.pumpAndSettle();
+      final fields = tester
+          .widget<SelectableText>(find.descendant(
+              of: details, matching: find.byType(SelectableText)))
+          .data!;
+      expect(
+          fields.split('\n'),
+          contains(
+              "${language == AppLanguage.zh ? '运行归属代次' : 'Runtime owner epoch'}: ${host.original!.ticket.source.ownerEpoch}"));
+    });
+  }
+
   testWidgets('unavailable scoped choices show the reason beside reload',
       (tester) async {
     final host = PageHost();

@@ -457,6 +457,7 @@ Future<void> showTarget(
     WidgetTester t, TargetPageClient client, TargetOperationCoordinator owner,
     {bool Function()? current,
     int Function()? nowMs,
+    bool offline = false,
     bool targetOnly = false}) async {
   t.view.physicalSize = const Size(1100, 2000);
   t.view.devicePixelRatio = 1;
@@ -478,7 +479,9 @@ Future<void> showTarget(
               loadSource: () async => (
                     config: old.config(),
                     tunnel: tunnelStatusFixture(
-                        state: TunnelLifecycleStateView.running,
+                        state: offline
+                            ? TunnelLifecycleStateView.stopped
+                            : TunnelLifecycleStateView.running,
                         profileId: 'p',
                         monitor: RuntimeMonitorStatusView(
                             connectionState:
@@ -824,6 +827,167 @@ void main() {
     await t.pumpWidget(const SizedBox());
     owner.dispose();
   });
+  for (final revoke in [false, true]) {
+    testWidgets(
+        'target A preserves target B’s pending ${revoke ? 'revocation' : 'save'} in the same profile',
+        (t) async {
+      final client = TargetPageClient()
+        ..ambiguous = false
+        ..pending = true;
+      final store = CacheIntentStore();
+      final owner = coordinator(client, store);
+      addTearDown(owner.dispose);
+      await owner.refresh();
+      final other = record('target')..scope.target.port = 8443;
+      final reviewed = review('target')..scope = other.scope.deepCopy();
+      client.savedSlots.add(savedSlot(record('target'), 'active'));
+      await expectLater(
+          owner.changeEnhancementGrant(
+              revoke ? revocation(other) : confirmation(reviewed),
+              reviewedRecord: revoke ? other : null,
+              reviewed: revoke ? null : reviewed,
+              profileDisplayName: 'Original YAML',
+              canSendReviewed: () => true),
+          throwsA(isA<TimeoutException>()));
+      final before = store.snapshot;
+      await showTarget(t, client, owner, targetOnly: true);
+      expect(
+          t
+              .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+              .groupValue,
+          'native-observation-a');
+      client.queryState = common.MutationState.MUTATION_STATE_COMMITTED;
+      await t.tap(find.text('Query outcome'));
+      await t.pumpAndSettle();
+      expect(client.queries, 1);
+      expect(client.sends, 1);
+      expect(owner.confirmedTerminal, isTrue);
+      expect(store.deletes, 0);
+      expect(store.snapshot.facts, before.facts);
+      expect(find.byKey(const Key('grant-page-outcome')), findsNothing);
+      expect(find.text('Permission revoked.'), findsNothing);
+      expect(
+          find.text(
+              'Permission saved. Check Access to see whether a new connection used it.'),
+          findsNothing);
+      expect(find.text('Saved'), findsOneWidget);
+      final card = find.byKey(const Key('pending-target-operation'));
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.text('${cacheTarget.value}:8443 · TCP · ANY')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: card, matching: find.text('Configuration: Original YAML')),
+          findsOneWidget);
+      expect(client.savedSlots.single.desiredState, 'active');
+    });
+  }
+
+  testWidgets('query preserves a replacement handle for the same target',
+      (t) async {
+    final client = TargetPageClient()..ambiguous = false;
+    final store = CacheIntentStore();
+    final owner = coordinator(client, store);
+    addTearDown(owner.dispose);
+    Future<TargetOperationIntentSnapshotView> savedIntent(
+        CacheIntentStore storage, String id) {
+      final reviewed = review('target')..reviewId = 'egrp1:${id * 32}';
+      return storage.create(
+          'pti1_empty',
+          PendingTargetOperationView.enhancementGrant(
+              command: client.prepare(confirmation(reviewed)),
+              reviewed: reviewed,
+              profileDisplayName: 'Original YAML'));
+    }
+
+    final original = await savedIntent(store, 'a');
+    await owner.refresh();
+    await showTarget(t, client, owner, targetOnly: true);
+    final replacement = await savedIntent(CacheIntentStore(), 'd');
+    expect(original.intent!.enhancementGrantCommand.handle.toProto(),
+        isNot(replacement.intent!.enhancementGrantCommand.handle.toProto()));
+    store.snapshot = replacement;
+    client.queryState = common.MutationState.MUTATION_STATE_COMMITTED;
+    await t.tap(find.text('Query outcome'));
+    await t.pumpAndSettle();
+    expect(owner.confirmedTerminal, isTrue);
+    expect(store.snapshot.facts, replacement.facts);
+    expect(store.deletes, 0);
+    expect(find.byKey(const Key('grant-page-outcome')), findsNothing);
+    expect(find.byKey(const Key('pending-target-operation')), findsOneWidget);
+  });
+
+  testWidgets(
+      'target editor does not settle a different saved record on the same endpoint',
+      (t) async {
+    final client = TargetPageClient()..ambiguous = false;
+    final store = CacheIntentStore();
+    final owner = coordinator(client, store);
+    addTearDown(owner.dispose);
+    client.savedSlots.add(savedSlot(record('target'), 'active'));
+    final other = record('target')..recordId = 'egr1:${'e' * 32}';
+    final pending = await store.create(
+        'pti1_empty',
+        PendingTargetOperationView.enhancementGrant(
+            command: client.prepare(revocation(other)),
+            reviewedRecord: other,
+            profileDisplayName: 'Original YAML'));
+    await owner.refresh();
+    await showTarget(t, client, owner, targetOnly: true);
+    client.queryState = common.MutationState.MUTATION_STATE_COMMITTED;
+    await t.tap(find.text('Query outcome'));
+    await t.pumpAndSettle();
+    expect(owner.confirmedTerminal, isTrue);
+    expect(store.snapshot.facts, pending.facts);
+    expect(store.deletes, 0);
+    expect(find.byKey(const Key('grant-page-outcome')), findsNothing);
+    expect(find.text('Saved'), findsOneWidget);
+  });
+
+  for (final state in [
+    common.MutationState.MUTATION_STATE_REJECTED_TERMINAL,
+    common.MutationState.MUTATION_STATE_COMMITTED,
+    common.MutationState.MUTATION_STATE_EXPIRED,
+  ]) {
+    testWidgets(
+        'offline target shows its own queried revocation receipt: ${state.name}',
+        (t) async {
+      final client = TargetPageClient()
+        ..available = false
+        ..pending = true;
+      client.savedSlots.add(savedSlot(record('target'), 'active'));
+      final store = CacheIntentStore();
+      final owner = coordinator(client, store);
+      addTearDown(owner.dispose);
+      await owner.refresh();
+      await showTarget(t, client, owner, targetOnly: true, offline: true);
+      await t.tap(find.text('Revoke'));
+      await t.pumpAndSettle();
+      expect(store.snapshot.intent!.isEnhancementGrantRevoke, isTrue);
+      client.queryState = state;
+      await t.tap(find.text('Query outcome'));
+      await t.pumpAndSettle();
+      final outcome = find.byKey(const Key('grant-page-outcome'));
+      expect(outcome.hitTestable(), findsOneWidget);
+      expect(
+          t.widget<Text>(outcome).data,
+          switch (state) {
+            common.MutationState.MUTATION_STATE_REJECTED_TERMINAL =>
+              'Revocation was rejected. Check the saved permission record.',
+            common.MutationState.MUTATION_STATE_COMMITTED =>
+              'Permission revoked.',
+            _ =>
+              'The original receipt is unavailable. Revocation is unconfirmed. Check the saved permission record.',
+          });
+      expect(store.deletes,
+          state == common.MutationState.MUTATION_STATE_EXPIRED ? 0 : 1);
+      expect(client.sends, 1);
+      expect(client.queries, 1);
+      expect(client.previews, 0);
+    });
+  }
   testWidgets(
       'map editor shows only exact saved permissions and preselects a unique actual match without consenting',
       (t) async {

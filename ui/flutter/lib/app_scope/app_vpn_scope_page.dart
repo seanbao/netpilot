@@ -33,7 +33,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   List<InstalledAppView> _apps = const [];
   final Set<String> _selected = {};
   String _mode = 'all';
-  String _search = '';
+  final _search = TextEditingController();
   bool _loading = true;
   bool _saving = false;
   bool _failed = false;
@@ -72,6 +72,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
 
   @override
   void dispose() {
+    _search.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -268,7 +269,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   @override
   Widget build(BuildContext context) {
     final byPackage = {for (final app in _apps) app.packageName: app};
-    final query = _search.trim().toLowerCase();
+    final query = _search.text.trim().toLowerCase();
     final apps = [
       ..._apps,
       for (final name in _selected)
@@ -390,6 +391,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                     TextField(
                                                       key: const Key(
                                                           'app-scope-search'),
+                                                      controller: _search,
                                                       enabled: !_editingBlocked,
                                                       decoration: InputDecoration(
                                                           filled: true,
@@ -399,9 +401,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                           prefixIcon:
                                                               const Icon(Icons
                                                                   .search)),
-                                                      onChanged: (value) =>
-                                                          setState(() =>
-                                                              _search = value),
+                                                      onChanged: (_) =>
+                                                          setState(() {}),
                                                     ),
                                                     const SizedBox(height: 12),
                                                     Text(text(

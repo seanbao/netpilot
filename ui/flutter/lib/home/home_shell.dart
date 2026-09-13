@@ -299,21 +299,9 @@ class HomeShell extends StatelessWidget {
                                               ),
                                             ),
                                           ),
-                                        if (operation.error != null)
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                                16, 8, 16, 0),
-                                            child: Semantics(
-                                              identifier:
-                                                  homeOperationErrorSemanticsIdentifier,
-                                              container: true,
-                                              child: StatusBanner(
-                                                message:
-                                                    operation.error!.text(t),
-                                                isError: true,
-                                              ),
-                                            ),
-                                          ),
+                                        if (operation.error case final error?)
+                                          HomeOperationFeedback(
+                                              message: error, isError: true),
                                         if (tunnelAuthorityState !=
                                             TunnelAuthoritySyncState.ready)
                                           Padding(
@@ -352,17 +340,9 @@ class HomeShell extends StatelessWidget {
                                               ],
                                             ),
                                           ),
-                                        if (operation.notice != null)
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                                16, 8, 16, 0),
-                                            child: Semantics(
-                                              liveRegion: true,
-                                              child: StatusBanner(
-                                                  message: operation.notice!
-                                                      .text(t)),
-                                            ),
-                                          ),
+                                        if (operation.notice case final notice?)
+                                          HomeOperationFeedback(
+                                              message: notice),
                                         if (operation.busy && !compactBusy)
                                           MediaQuery.of(context)
                                                       .disableAnimations ||
@@ -403,6 +383,26 @@ class HomeShell extends StatelessWidget {
       onPointerCancel:
           onPointerCancel == null ? null : (_) => onPointerCancel!(),
       child: shell,
+    );
+  }
+}
+
+class HomeOperationFeedback extends StatelessWidget {
+  const HomeOperationFeedback(
+      {super.key, required this.message, this.isError = false});
+  final UiMessage message;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Semantics(
+        identifier: isError ? homeOperationErrorSemanticsIdentifier : null,
+        container: isError,
+        liveRegion: true,
+        child: StatusBanner(message: message.text(context.t), isError: isError),
+      ),
     );
   }
 }

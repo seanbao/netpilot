@@ -11,6 +11,7 @@ import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
+import '../bridge/target_operation_intent_models.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../activity/target_operation_coordinator.dart';
 import '../activity/target_operation_pending_card.dart';
@@ -289,7 +290,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   pb.ReadEnhancementGrantChoicesResponse? _groups;
   final _otherGroups = <String>{};
   final _draftOtherGroups = <String>{};
-  bool _busy = false;
+  _GrantActivity? _activity;
+  bool get _busy => _activity != null;
+  common.MutationRef? _submittedGrant;
   bool _within = false, _proxyToDirect = false, _directToProxy = false;
   bool _activeProbe = false, _hedge = false;
   String? _error;
@@ -306,7 +309,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   bool _targets = false;
   int _readEpoch = 0;
   int? _lastSourceReadUnixMs;
-  bool _snapshotStale = false;
+  _GrantInvalidation? _invalidation;
+  bool get _snapshotStale => _invalidation != null;
   Timer? _deadlineTimer;
   StateSetter? _reviewSheetSetState;
   String? _draftScopeLabel;
@@ -454,13 +458,23 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       oldWidget.operations.removeListener(_operationChanged);
       widget.operations.addListener(_operationChanged);
     }
+    final ownerChanged = oldWidget.profileId != widget.profileId ||
+        oldWidget.initialTarget != widget.initialTarget ||
+        oldWidget.restoreGrantSha256 != widget.restoreGrantSha256 ||
+        oldWidget.operations != widget.operations;
+    if (ownerChanged) {
+      _submittedGrant = null;
+      _outcome = null;
+      _outcomeSucceeded = false;
+      _error = null;
+      _errorCause = null;
+      _desired = null;
+    }
     final authorityChanged = _observeAuthority();
-    if (!widget.isCurrent() ||
-        authorityChanged ||
-        oldWidget.restoreGrantSha256 != widget.restoreGrantSha256) {
+    if (!widget.isCurrent() || authorityChanged || ownerChanged) {
       _rememberScopeDraft();
       _deadlineTimer?.cancel();
-      _snapshotStale = true;
+      _invalidation = _GrantInvalidation.configuration;
       _sourceAuthority = null;
       _review = null;
       _choices = null;
@@ -468,6 +482,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _selectedGroup = null;
       _selectedRule = null;
       _selectedTarget = null;
+      if (ownerChanged) {
+        _draftScopeLabel = null;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _updateReviewSheet();
       });
@@ -512,7 +529,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     if (!mounted) return;
     final previous = _lastObservedAuthority;
     final changed = _observeAuthority();
-    if (!widget.isCurrent() || changed) _invalidateSnapshot();
+    if (!widget.isCurrent() || changed) {
+      _invalidateSnapshot(reason: _GrantInvalidation.configuration);
+    }
     if (widget.ordinaryTraffic &&
         changed &&
         previous == null &&
@@ -557,13 +576,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _selectedTarget!.validUntilUnixMs.toInt() <= _nowMs;
   }
 
-  void _invalidateSnapshot() {
+  void _invalidateSnapshot({_GrantInvalidation? reason}) {
+    final invalidation = reason ??
+        (!_current || !_deadlineElapsed
+            ? _GrantInvalidation.configuration
+            : _GrantInvalidation.expired);
     _rememberScopeDraft();
     _deadlineTimer?.cancel();
     _deadlineTimer = null;
     if (!mounted) return;
     setState(() {
-      _snapshotStale = true;
+      _invalidation = invalidation;
       _sourceAuthority = null;
       _review = null;
       _choices = null;
@@ -619,7 +642,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             widget.authorityToken!() == authorityAtRead;
     _rememberScopeDraft();
     setState(() {
-      _busy = true;
+      _activity = _GrantActivity.loading;
       if (widget.ordinaryTraffic) {
         _ordinaryCatalogRead = false;
         _desired = null;
@@ -781,7 +804,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             (widget.restoreGrantSha256 == null ||
                 desired.configurationRevision ==
                     source.config.configurationRevision);
-        _snapshotStale = !usable;
+        _invalidation = usable ? null : _GrantInvalidation.configuration;
         _sourceAuthority = usable ? currentAuthority : null;
         _choices = usable ? choices : null;
         _groups = usable ? groups : null;
@@ -849,7 +872,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         });
       }
     } finally {
-      if (mounted && epoch == _readEpoch) setState(() => _busy = false);
+      if (mounted && epoch == _readEpoch) setState(() => _activity = null);
       _updateReviewSheet();
       if (mounted && widget.ordinaryTraffic) _readOrdinaryAfterConnect();
     }
@@ -1025,7 +1048,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       return;
     }
     setState(() {
-      _busy = true;
+      _activity = _GrantActivity.previewing;
       _error = null;
       _review = null;
       _reviewSnapshot = null;
@@ -1241,10 +1264,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _scheduleDeadline();
         // Present the reviewed evidence independently of the long editor.
         // Confirmation remains a second, explicit action with a fixed footer.
-        setState(() => _busy = false);
+        setState(() => _activity = null);
         if (!widget.ordinaryTraffic) await _showReview(snapshot.review);
       } else if (_current) {
-        _invalidateSnapshot();
+        _invalidateSnapshot(
+            reason: review.validUntilUnixMs.toInt() <= _nowMs
+                ? _GrantInvalidation.expired
+                : _GrantInvalidation.configuration);
       }
     } catch (e) {
       if (mounted) {
@@ -1256,7 +1282,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     } finally {
       if (mounted) {
         setState(() {
-          _busy = false;
+          _activity = null;
         });
         _updateReviewSheet();
       }
@@ -1297,6 +1323,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     _sourceCurrent &&
                     displayedReview.validUntilUnixMs.toInt() > _nowMs;
                 final review = displayedReview;
+                final pendingSnapshot = widget.operations.snapshot;
                 final until = DateTime.fromMillisecondsSinceEpoch(
                         review.validUntilUnixMs.toInt())
                     .toLocal()
@@ -1337,6 +1364,18 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
+                                            if (widget.operations.pending
+                                                        ?.isEnhancementGrant ==
+                                                    true &&
+                                                !_ownsGrant(
+                                                    widget.operations.pending,
+                                                    displayedReview:
+                                                        displayedReview))
+                                              TargetOperationPendingCard(
+                                                  coordinator:
+                                                      widget.operations,
+                                                  connectionControlsBuilder: widget
+                                                      .connectionControlsBuilder),
                                             Text(review.scope.hasGroup()
                                                 ? review.scope.group.name
                                                 : review.scope.hasRule()
@@ -1444,7 +1483,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                           OutlinedButton(
                                               key: const Key(
                                                   'grant-review-query'),
-                                              onPressed: _queryPending,
+                                              onPressed: () => _queryPending(
+                                                  pendingSnapshot,
+                                                  displayedReview:
+                                                      displayedReview),
                                               child: Text(s('查询原操作结果',
                                                   'Query original outcome'))),
                                         if (usable)
@@ -1511,51 +1553,111 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     finish();
   }
 
-  Future<void> _finishConfirmedGrantOutcome() async {
-    if (!mounted) return;
+  bool _ownsGrant(PendingTargetOperationView? intent,
+      {pb.EnhancementGrantReview? displayedReview}) {
+    if (!_current ||
+        intent == null ||
+        !intent.isEnhancementGrant ||
+        intent.profileId != widget.profileId) {
+      return false;
+    }
+    if (widget.targetOnly && intent.endpoint != widget.initialTarget) {
+      return false;
+    }
+    final ref = intent.enhancementGrantCommand.handle.toProto();
+    if (_submittedGrant != null && _submittedGrant != ref) return false;
+    if (widget.restoreGrantSha256 case final digest?) {
+      return intent.isEnhancementGrantRevoke &&
+          intent.facts.enhancementGrantRevoke.reviewedRecord.identitySha256 ==
+              digest;
+    }
+    if (displayedReview != null) {
+      return intent.isEnhancementGrantConfirm &&
+          intent.facts.enhancementGrantConfirm.reviewed == displayedReview;
+    }
+    if (_submittedGrant == ref) return true;
+    if (!widget.targetOnly) return false;
+    if (intent.isEnhancementGrantRevoke) {
+      final record = intent.facts.enhancementGrantRevoke.reviewedRecord;
+      return _desired?.slots.any((slot) =>
+              _isExactSavedSlot(slot) &&
+              slot.record.recordId == record.recordId &&
+              (slot.record.identitySha256 == record.identitySha256 ||
+                  slot.desiredState == 'revoked')) ==
+          true;
+    }
+    return true;
+  }
+
+  Future<void> _finishConfirmedGrantOutcome(
+      TargetOperationIntentSnapshotView? reviewed,
+      {pb.EnhancementGrantReview? displayedReview}) async {
+    if (reviewed == null ||
+        !_ownsGrant(reviewed.intent, displayedReview: displayedReview)) {
+      return;
+    }
     final operations = widget.operations;
-    final snapshot = operations.snapshot;
-    if (snapshot?.intent?.isEnhancementGrant != true ||
-        snapshot!.intent!.profileId != widget.profileId ||
-        !operations.confirmedTerminal ||
+    final intent = reviewed.intent!;
+    final receipt = operations.enhancementGrantCommit?.mutation ??
+        operations.enhancementGrantStatus?.receipt;
+    if (!operations.isReviewedIntent(reviewed) ||
+        receipt == null ||
+        receipt.ref != intent.enhancementGrantCommand.handle.toProto() ||
         !operations.canDismiss) {
       return;
     }
-    final state = operations.enhancementGrantCommit?.mutation.state ??
-        operations.enhancementGrantStatus?.receipt.state;
-    final committed = state == common.MutationState.MUTATION_STATE_COMMITTED;
-    final revoking = snapshot.intent!.enhancementGrantCommand.command
-        .hasRevokeEnhancementGrant();
-    final zh = context.appLanguage == AppLanguage.zh;
+    final committed =
+        receipt.state == common.MutationState.MUTATION_STATE_COMMITTED;
+    final rejected =
+        receipt.state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL;
+    final revoking = intent.isEnhancementGrantRevoke;
+    String s(String zh, String en) => context.t.isZh ? zh : en;
+    final String message;
+    if (committed) {
+      message = revoking
+          ? s('授权已撤销。', 'Permission revoked.')
+          : context.t.savedReroutingPermission;
+    } else if (rejected) {
+      message = revoking
+          ? s('撤销授权被拒绝。请核对已保存的授权记录。',
+              'Revocation was rejected. Check the saved permission record.')
+          : s('授权未保存：原操作已明确拒绝。请重新审阅，不会自动重发。',
+              'Permission was not saved: the original operation was rejected. Review again; it will not be resent automatically.');
+    } else if (operations.outcomeExpired) {
+      message = revoking
+          ? s('原回执已失效，撤销结果无法确认。请核对已保存的授权记录。',
+              'The original receipt is unavailable. Revocation is unconfirmed. Check the saved permission record.')
+          : s('原回执已失效，保存结果无法确认。请核对已保存的授权记录。',
+              'The original receipt is unavailable. Saving is unconfirmed. Check the saved permission record.');
+    } else {
+      return;
+    }
     setState(() {
       _outcomeSucceeded = committed;
-      _outcome = committed
-          ? (revoking
-              ? (zh ? '授权已撤销。' : 'Permission revoked.')
-              : context.t.savedReroutingPermission)
-          : (zh
-              ? '授权未保存：原操作已明确拒绝。请重新审阅，不会自动重发。'
-              : 'Permission was not saved: the original operation was rejected. Review again; it will not be resent automatically.');
+      _outcome = message;
       _review = null;
+      _error = null;
     });
     _updateReviewSheet();
-    // Delete only this exact, proven terminal metadata snapshot. Unknown or
-    // lost outcomes never reach this path and remain query-only.
-    await operations.dismissReviewed(snapshot);
-    if (committed && !revoking) {
-      _markOrdinarySetupSaved();
-    }
+    if (!committed && !rejected) return;
+    await operations.dismissReviewed(reviewed);
+    if (committed && !revoking) _markOrdinarySetupSaved();
   }
 
-  String _operationFailureMessage(Object error) {
+  String _operationFailureMessage(TargetOperationIntentSnapshotView? reviewed,
+      {pb.EnhancementGrantReview? displayedReview}) {
     final zh = context.appLanguage == AppLanguage.zh;
     final operations = widget.operations;
-    final intent = operations.pending;
-    final state = operations.enhancementGrantCommit?.mutation.state ??
-        operations.enhancementGrantStatus?.receipt.state;
+    final intent = reviewed?.intent;
+    final receipt = operations.enhancementGrantCommit?.mutation ??
+        operations.enhancementGrantStatus?.receipt;
+    final state = reviewed != null &&
+            operations.isReviewedIntent(reviewed) &&
+            _ownsGrant(intent, displayedReview: displayedReview) &&
+            receipt?.ref == intent!.enhancementGrantCommand.handle.toProto()
+        ? receipt?.state
+        : null;
     if (intent != null &&
-        intent.isEnhancementGrant &&
-        intent.profileId == widget.profileId &&
         state == common.MutationState.MUTATION_STATE_COMMITTED) {
       final action = intent.isEnhancementGrantRevoke
           ? (zh ? '授权已撤销' : 'Permission was revoked')
@@ -1564,10 +1666,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ? '$action，但本机待处理记录整理失败。不会重发；可查询原操作并再次整理。'
           : '$action, but local pending-record cleanup failed. Nothing is resent; query the original operation to retry cleanup.';
     }
-    if (intent != null &&
-        intent.isEnhancementGrant &&
-        intent.profileId == widget.profileId &&
-        state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL) {
+    if (state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL) {
       return zh
           ? '原操作已明确拒绝，但本机待处理记录整理失败。不会重发。'
           : 'The original operation was rejected, but local pending-record cleanup failed. Nothing is resent.';
@@ -1784,10 +1883,24 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     final review = _review;
     final epoch = _readEpoch;
+    common.MutationRef? submitted;
+    TargetOperationIntentSnapshotView? submittedSnapshot() {
+      final snapshot = widget.operations.snapshot;
+      final intent = snapshot?.intent;
+      return submitted != null &&
+              intent?.isEnhancementGrant == true &&
+              intent!.enhancementGrantCommand.handle.toProto() == submitted
+          ? snapshot
+          : null;
+    }
+
     setState(() {
-      _busy = true;
+      _activity = command.hasRevokeEnhancementGrant()
+          ? _GrantActivity.revoking
+          : _GrantActivity.saving;
       _error = null;
       _outcomeSucceeded = false;
+      _outcome = null;
       _reviewSnapshot = null;
     });
     _updateReviewSheet();
@@ -1795,6 +1908,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       await widget.operations.changeEnhancementGrant(command,
           reviewed: command.hasConfirmEnhancementGrant() ? review : null,
           reviewedRecord: record,
+          onPrepared: (ref) => _submittedGrant = submitted = ref,
           profileDisplayName: widget.profileName,
           canSendReviewed: () =>
               _current &&
@@ -1812,7 +1926,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       review != null &&
                       review.validUntilUnixMs.toInt() > _nowMs &&
                       !_deadlineElapsed));
-      await _finishConfirmedGrantOutcome();
+      if (!mounted) return;
+      await _finishConfirmedGrantOutcome(submittedSnapshot(),
+          displayedReview:
+              command.hasConfirmEnhancementGrant() ? review : null);
       if (mounted) {
         setState(() {
           _review = null;
@@ -1822,14 +1939,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = _operationFailureMessage(e);
+          _error = _operationFailureMessage(submittedSnapshot());
           _errorCause = e;
         });
       }
     } finally {
       if (mounted) {
         setState(() {
-          _busy = false;
+          _activity = null;
           _review = null;
         });
         _updateReviewSheet();
@@ -1838,23 +1955,26 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     if (_current && !_pending && _outcome != null) await _load();
   }
 
-  Future<void> _queryPending() async {
+  Future<void> _queryPending(TargetOperationIntentSnapshotView? reviewed,
+      {pb.EnhancementGrantReview? displayedReview}) async {
     if (_busy || !_pending) return;
-    setState(() => _busy = true);
+    setState(() => _activity = _GrantActivity.querying);
     _updateReviewSheet();
     try {
       await widget.operations.refresh();
-      await _finishConfirmedGrantOutcome();
+      await _finishConfirmedGrantOutcome(reviewed,
+          displayedReview: displayedReview);
       if (mounted && !_pending) setState(() => _error = null);
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = _operationFailureMessage(e);
+          _error = _operationFailureMessage(reviewed,
+              displayedReview: displayedReview);
           _errorCause = e;
         });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _activity = null);
       _updateReviewSheet();
     }
     if (_current && !_pending && _outcome != null) await _load();
@@ -1874,6 +1994,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       .first;
 
   Widget _contextOverview(TargetIdentityView? exactTarget) {
+    final pendingSnapshot = widget.operations.snapshot;
     final zh = context.t.isZh;
     String s(String cn, String en) => zh ? cn : en;
     final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
@@ -2059,7 +2180,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     : s('上一条操作结果待确认。仍可编辑并预览范围，保存授权需先处理原记录；查询不会重发原操作。',
                         'The previous outcome is unconfirmed. Editing and scope previews are available; saving waits for that record to be resolved. Queries do not resend the original action.')),
                 OutlinedButton(
-                    onPressed: _busy ? null : _queryPending,
+                    onPressed:
+                        _busy ? null : () => _queryPending(pendingSnapshot),
                     child: Text(s('查询操作结果', 'Query outcome'))),
               ],
             )),
@@ -2334,7 +2456,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
 
   String? _previewRequirement(List<pb.EnhancementGrantTargetChoice> targets) {
     String s(String zh, String en) => context.t.isZh ? zh : en;
-    if (_busy) return s('正在读取授权范围…', 'Reading permission scope…');
+    final progress = switch (_activity) {
+      _GrantActivity.loading => s('正在读取授权范围…', 'Reading permission scope…'),
+      _GrantActivity.previewing =>
+        s('正在预览授权范围…', 'Previewing permission scope…'),
+      _GrantActivity.querying =>
+        s('正在查询操作结果…', 'Querying the operation receipt…'),
+      _GrantActivity.revoking => s('正在撤销授权…', 'Revoking permission…'),
+      _GrantActivity.saving => s('正在保存授权…', 'Saving permission…'),
+      null => null,
+    };
+    if (progress != null) return progress;
     if (!widget.isCurrent()) {
       return s('配置已变化，请返回重新打开', 'The profile changed. Go back and reopen it.');
     }
@@ -2343,6 +2475,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     if (widget.authorityToken != null && widget.authorityToken!() == null) {
       return s('连接此配置后刷新范围', 'Connect this profile and refresh the scope.');
+    }
+    if (_invalidation == _GrantInvalidation.expired) {
+      return s('审阅已过期，请刷新范围并重新预览',
+          'The review expired. Refresh the scope and preview again.');
     }
     if (_snapshotStale) {
       return s('配置已变化，请刷新', 'The configuration changed. Refresh the scope.');
@@ -2391,6 +2527,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         body: Column(children: [
           if (widget.connectionControlsBuilder case final controls?)
             controls(context, localOperationInProgress: _busy, compact: true),
+          if (_outcome != null && !_reviewSheetOpen)
+            ExperienceInfoStrip(
+                child: Semantics(
+                    liveRegion: true,
+                    child:
+                        Text(_outcome!, key: const Key('grant-page-outcome')))),
           Expanded(
               child: ExperiencePageContent(
                   child: ListView(
@@ -2444,8 +2586,6 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                   ),
                 if (!waitingForTarget) ...[
                   const Divider(height: 32),
-                  if (_outcome != null && !_reviewSheetOpen)
-                    Text(_outcome!, key: const Key('grant-page-outcome')),
                   Text(
                       exactTarget == null
                           ? s('在原配置上授权',
@@ -2668,6 +2808,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     ]))));
   }
 }
+
+enum _GrantActivity { loading, previewing, querying, revoking, saving }
+
+enum _GrantInvalidation { configuration, expired }
 
 enum _GrantPreset { safe, boost, custom }
 

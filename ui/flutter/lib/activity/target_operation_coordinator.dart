@@ -411,6 +411,7 @@ class TargetOperationCoordinator extends ChangeNotifier {
       pb.ExecuteRequest command,
       {pb.EnhancementGrantReview? reviewed,
       pb.EnhancementGrantRecord? reviewedRecord,
+      ValueChanged<common.MutationRef>? onPrepared,
       required String profileDisplayName,
       required bool Function() canSendReviewed}) async {
     final client = enhancementGrantClient;
@@ -424,6 +425,7 @@ class TargetOperationCoordinator extends ChangeNotifier {
         reviewedRecord: reviewedRecord,
         profileDisplayName: _displayName(profileDisplayName));
     final revision = snapshot!.revision;
+    onPrepared?.call(prepared.handle.toProto());
     busy = true;
     _locallyUnsentIntentSha256 = null;
     _clearResult();
@@ -742,15 +744,18 @@ class TargetOperationCoordinator extends ChangeNotifier {
     _emit();
   }
 
+  bool isReviewedIntent(TargetOperationIntentSnapshotView reviewed) =>
+      reviewed.intent != null &&
+      snapshot?.revision == reviewed.revision &&
+      pending?.contentSha256 == reviewed.intent!.contentSha256;
+
   /// A terminal receipt, definitively expired/evicted Core reference, or
   /// process-local proof that the pre-send callback failed may be dismissed.
   /// Restored unknown/native not_found remains queryable.
   /// Removing this metadata does not cancel a request or assert success.
   Future<void> dismissReviewed(
       TargetOperationIntentSnapshotView reviewed) async {
-    if (!canDismiss ||
-        snapshot?.revision != reviewed.revision ||
-        pending?.contentSha256 != reviewed.intent?.contentSha256) {
+    if (!canDismiss || !isReviewedIntent(reviewed)) {
       throw StateError('pending result changed; inspect it again');
     }
     busy = true;
@@ -773,9 +778,7 @@ class TargetOperationCoordinator extends ChangeNotifier {
   /// Deletes the exact metadata snapshot, without cancelling or replaying work.
   Future<void> endUnconfirmedReviewed(
       TargetOperationIntentSnapshotView reviewed) async {
-    if (!canEndUnconfirmed ||
-        snapshot?.revision != reviewed.revision ||
-        pending?.contentSha256 != reviewed.intent?.contentSha256) {
+    if (!canEndUnconfirmed || !isReviewedIntent(reviewed)) {
       throw StateError('unconfirmed operation changed; inspect it again');
     }
     busy = true;

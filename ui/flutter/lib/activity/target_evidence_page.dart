@@ -93,6 +93,11 @@ class TargetEvidencePage extends StatefulWidget {
           String profileId, String contentSha256, String configurationRevision)?
       isCurrentOwner;
 
+  static bool supportsInlineDetail(BuildContext context, double paneWidth) =>
+      paneWidth >= 760 &&
+      MediaQuery.textScalerOf(context).scale(1) <= 1.3 &&
+      !FoldableWorkspace.hasCompanionOf(context);
+
   @override
   State<TargetEvidencePage> createState() => _TargetEvidencePageState();
 }
@@ -181,6 +186,9 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   bool _preferRecentProblems = false;
   bool _spatial = false;
   TargetIdentityView? _selectedTarget;
+  // An explicit visit owns the detail even when the first list page lacks it.
+  // The user's next selection or filter change returns control to browsing.
+  bool _requestedDetail = false;
   final _searchInput = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'Access record search');
   int _generation = 0;
@@ -211,13 +219,20 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   void initState() {
     super.initState();
     widget.targetOperations?.addListener(_operationChanged);
+    _resetBrowseConditions();
+    _load();
+  }
+
+  void _resetBrowseConditions() {
     _selectedTarget = widget.initialFocusedTarget;
+    _requestedDetail = _selectedTarget != null;
     _search = widget.initialSearch;
-    _protocol = widget.initialFocusedTarget?.protocol ?? '';
-    _preferRecentProblems = widget.preferRecentProblems;
-    _spatial = widget.spatialByDefault;
-    if (widget.profile != null &&
-        (_search.isEmpty || widget.initialFocusedTarget != null)) {
+    _protocol = _selectedTarget?.protocol ?? '';
+    _resultFilter = null;
+    _filtersExpanded = false;
+    _preferRecentProblems = !_requestedDetail && widget.preferRecentProblems;
+    _spatial = !_requestedDetail && widget.spatialByDefault;
+    if (widget.profile != null && _search.isEmpty && !_requestedDetail) {
       final saved = widget.browseStorage
           ?.readState(context, identifier: _browseIdentifier);
       if (saved is _TargetBrowseConditions) {
@@ -231,23 +246,19 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     }
     _searchInput.text = _search;
     _addressFilter = _parseAddressFilter();
-    _load();
   }
 
   void _operationChanged() => setState(() {});
 
   @override
   void didUpdateWidget(TargetEvidencePage oldWidget) {
-    if (widget.initialFocusedTarget != oldWidget.initialFocusedTarget ||
-        widget.profile?.id != oldWidget.profile?.id) {
-      _selectedTarget = widget.initialFocusedTarget;
-    }
     super.didUpdateWidget(oldWidget);
     if (widget.targetOperations != oldWidget.targetOperations) {
       oldWidget.targetOperations?.removeListener(_operationChanged);
       widget.targetOperations?.addListener(_operationChanged);
     }
-    if (oldWidget.browseStorage != widget.browseStorage ||
+    if (oldWidget.initialFocusedTarget != widget.initialFocusedTarget ||
+        oldWidget.browseStorage != widget.browseStorage ||
         oldWidget.client != widget.client ||
         oldWidget.targetOperations?.enhancementCacheClient != _scopedClient ||
         oldWidget.configurationRevision != widget.configurationRevision ||
@@ -259,14 +270,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       _scopedPage = null;
       _scopedEntries = const [];
       _ordinaryError = _scopedError = null;
-      _search = '';
-      _searchInput.clear();
-      _addressFilter = null;
-      _protocol = '';
-      _resultFilter = null;
-      _filtersExpanded = false;
-      _preferRecentProblems = false;
-      _spatial = widget.spatialByDefault;
+      _resetBrowseConditions();
       _load();
     }
   }
@@ -282,6 +286,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   void _changeBrowseConditions(VoidCallback change) {
     final previousSearch = _search;
     setState(() {
+      _requestedDetail = false;
       _preferRecentProblems = false;
       change();
     });
@@ -324,7 +329,10 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
 
   void _selectSpatialView(bool spatial) {
     if (spatial == _spatial) return;
-    setState(() => _spatial = spatial);
+    setState(() {
+      _requestedDetail = false;
+      _spatial = spatial;
+    });
     _rememberBrowseConditions();
     widget.onSpatialChanged?.call(spatial);
   }
@@ -585,11 +593,10 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     if (widget.client == null || widget.profile == null) return;
     FocusScope.of(context).unfocus();
     if (embedded) {
-      if (widget.targetOperations?.busy == true ||
-          widget.targetOperations?.pending != null) {
-        return;
-      }
-      setState(() => _selectedTarget = target);
+      setState(() {
+        _requestedDetail = false;
+        _selectedTarget = target;
+      });
       return;
     }
     await Navigator.of(context).push<void>(MaterialPageRoute(
@@ -786,32 +793,39 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
               (hasPage && canBrowse || hasFilters || _filtersExpanded);
           final nearby = filtered.map((row) => row.$1.identity).toList();
           final operations = widget.targetOperations;
-          final pending = operations?.pending;
-          final locked = pending != null || operations?.busy == true;
           final spatialAvailable = available.maxWidth >= 340 &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
           final canSplit = widget.inlineDetails &&
-              available.maxWidth >= 760 &&
-              MediaQuery.textScalerOf(context).scale(1) <= 1.3 &&
-              !FoldableWorkspace.hasCompanionOf(context);
+              TargetEvidencePage.supportsInlineDetail(
+                  context, available.maxWidth);
           final pinDetail = canSplit &&
-              locked &&
-              (pending == null || pending.profileId == widget.profile?.id);
-          final showSpatial = _spatial && spatialAvailable && !pinDetail;
+              _ownsPendingSelection(
+                  operations, widget.profile?.id, _selectedTarget);
+          final showSpatial = _spatial && spatialAvailable;
           final wide = canSplit && !showSpatial;
-          if (wide && locked) {
-            if (pending != null) {
-              _selectedTarget = pending.profileId == widget.profile?.id
-                  ? pending.endpoint
-                  : null;
-            }
-          } else if (hasPage && !nearby.contains(_selectedTarget)) {
+          if (!_requestedDetail &&
+              !pinDetail &&
+              hasPage &&
+              !nearby.contains(_selectedTarget)) {
             _selectedTarget = nearby.firstOrNull;
           }
           final selection =
-              hasPage || (wide && locked) ? _selectedTarget : null;
+              hasPage || pinDetail || _requestedDetail ? _selectedTarget : null;
           final split = wide && widget.client != null && selection != null;
           final canOpenRecord = !_loading && widget.client != null;
+          VoidCallback? recordAction(TargetIdentityView target) {
+            if (!canOpenRecord) return null;
+            if (pinDetail) {
+              return target != selection
+                  ? null
+                  : () => TargetOperationPendingCard.showDetails(context,
+                      coordinator: operations!,
+                      connectionControlsBuilder:
+                          widget.connectionControlsBuilder);
+            }
+            return () => _open(target, nearby, embedded: split);
+          }
+
           final header = SliverList.list(children: [
             LayoutBuilder(builder: (context, constraints) {
               final scale = MediaQuery.textScalerOf(context).scale(1);
@@ -978,7 +992,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                         icon: const Icon(Icons.fact_check_outlined, size: 18),
                         label: Text(text('检查这个地址', 'Check this address')))),
             ],
-            if (wide && locked && operations != null)
+            if (pinDetail && operations != null)
               _PendingSelectionNotice(
                   operations: operations,
                   controls: widget.connectionControlsBuilder),
@@ -1076,7 +1090,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                                 label: Text(text('线路图', 'Path map'))),
                           ],
                           selected: showSpatial,
-                          onChanged: pinDetail ? null : _selectSpatialView,
+                          onChanged: _selectSpatialView,
                         ),
                       if (showAttention)
                         FilterChip(
@@ -1243,19 +1257,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   showProtocol:
                       endpointCounts[targetEndpoint(item.identity)]! > 1,
                   presentation: result,
-                  onTap: !canOpenRecord
-                      ? null
-                      : wide && locked
-                          ? item.identity == selection &&
-                                  pending != null &&
-                                  operations != null
-                              ? () => TargetOperationPendingCard.showDetails(
-                                  context,
-                                  coordinator: operations,
-                                  connectionControlsBuilder:
-                                      widget.connectionControlsBuilder)
-                              : null
-                          : () => _open(item.identity, nearby, embedded: split),
+                  onTap: recordAction(item.identity),
                   selected: split && item.identity == selection);
             }
 
@@ -1319,14 +1321,14 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                         SliverToBoxAdapter(
                           child: AccessPathMap(
                             key: const Key('target-access-path-map'),
-                            initialTarget: widget.initialFocusedTarget,
+                            initialTarget: pinDetail
+                                ? selection
+                                : widget.initialFocusedTarget,
                             targets: [
                               for (final (item, result) in filtered)
                                 (identity: item.identity, result: result),
                             ],
-                            onOpen: canOpenRecord
-                                ? (identity) => _open(identity, nearby)
-                                : null,
+                            recordAction: recordAction,
                             onAdjustRouting:
                                 canOpenRecord ? widget.onAdjustRouting : null,
                           ),
@@ -1366,6 +1368,17 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
               ));
         });
   }
+}
+
+// Keep an inspected operation's own detail accessible through list filtering.
+// Receipts for other profiles or endpoints do not own this selection.
+bool _ownsPendingSelection(TargetOperationCoordinator? operations,
+    String? profileId, TargetIdentityView? selected) {
+  final pending = operations?.pending;
+  return selected != null &&
+      pending != null &&
+      pending.profileId == profileId &&
+      pending.endpoint == selected;
 }
 
 class _PendingSelectionNotice extends StatelessWidget {
@@ -1638,19 +1651,12 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
 
   Widget _body(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final ops = widget.operations;
-        final locked = ops?.busy == true || ops?.pending != null;
-        final pending = ops?.pending;
+        final locked = _ownsPendingSelection(ops, widget.profileId, selected);
         final theme = Theme.of(context);
         final colors = theme.colorScheme;
         final wide = box.maxWidth >= 760 &&
             box.maxHeight >= 340 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
-        if (wide &&
-            pending != null &&
-            pending.profileId == widget.profileId &&
-            pending.endpoint != null) {
-          selected = pending.endpoint!;
-        }
         return Material(
             color: colors.surface,
             child: Row(children: [

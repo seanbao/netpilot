@@ -9,14 +9,16 @@ import 'home_selector_selection_result.dart';
 
 typedef HomeSelectorSnapshot = ({
   bool canSwitch,
+  bool liveSelectionCurrent,
   bool groupProbeCurrent,
   LiveSelectorGroupView? liveGroup,
   SelectorGroupOverridesView overrides,
 });
 
 ({String? member, String label}) _memberSelection(BuildContext context,
-    ProxyGroupView group, String? saved, LiveSelectorGroupView? live) {
-  if (live != null && live.now.isNotEmpty) {
+    ProxyGroupView group, String? saved, LiveSelectorGroupView? live,
+    {bool current = true}) {
+  if (current && live != null && live.now.isNotEmpty) {
     return (
       member: live.now,
       label: targetText(context, '当前成员', 'Current member')
@@ -28,7 +30,7 @@ typedef HomeSelectorSnapshot = ({
       label: targetText(context, '已保存选择', 'Saved selection')
     );
   }
-  final configured = live != null && live.defaultSelected.isNotEmpty
+  final configured = current && live != null && live.defaultSelected.isNotEmpty
       ? live.defaultSelected
       : group.defaultSelected;
   if (configured != null && configured.isNotEmpty) {
@@ -39,7 +41,8 @@ typedef HomeSelectorSnapshot = ({
   }
   return (
     member: null,
-    label: targetText(context, '当前成员尚未读取', 'Live member not yet read')
+    label: targetText(context, '当前成员尚未读取',
+        current ? 'Live member not yet read' : 'Current member unread')
   );
 }
 
@@ -95,17 +98,21 @@ class HomeSelectorGroupControl extends StatelessWidget {
     required this.group,
     required this.manualSelection,
     this.liveGroup,
+    this.liveSelectionCurrent = true,
+    this.readOnly = false,
     this.onSwitch,
   });
 
   final ProxyGroupView group;
   final String? manualSelection;
   final LiveSelectorGroupView? liveGroup;
+  final bool liveSelectionCurrent, readOnly;
   final VoidCallback? onSwitch;
 
   @override
   Widget build(BuildContext context) {
-    final source = _memberSelection(context, group, manualSelection, liveGroup);
+    final source = _memberSelection(context, group, manualSelection, liveGroup,
+        current: liveSelectionCurrent);
     final usesProvider = liveGroup?.usesProvider ?? group.proxies.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -124,6 +131,9 @@ class HomeSelectorGroupControl extends StatelessWidget {
                       ?.copyWith(color: NetPilotTheme.brandDeep)),
           ],
         ),
+        if (!liveSelectionCurrent && source.member != null)
+          Text(targetText(context, '当前成员尚未读取', 'Current member unread'),
+              style: Theme.of(context).textTheme.labelSmall),
         if (usesProvider || manualSelection != null || onSwitch != null)
           Wrap(
             spacing: 6,
@@ -151,7 +161,9 @@ class HomeSelectorGroupControl extends StatelessWidget {
                     tapTargetSize: MaterialTapTargetSize.padded,
                     textStyle: Theme.of(context).textTheme.labelMedium,
                   ),
-                  child: Text(targetText(context, '切换', 'Switch')),
+                  child: Text(readOnly
+                      ? targetText(context, '查看', 'Inspect')
+                      : targetText(context, '切换', 'Switch')),
                 ),
             ],
           ),
@@ -227,11 +239,12 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   late SelectorGroupOverridesView _overrides = widget.overrides;
   late LiveSelectorGroupView? _liveGroup = widget.liveGroup;
   bool _reading = false;
+  int _readGeneration = 0;
   bool _closeExisting = false;
   bool _busy = false;
   bool _groupProbeInvalidated = false;
   bool _liveUnconfirmed = false;
-  LiveSelectorGroupView? _beforeLiveSwitch;
+
   HomeSelectorSelectionStatus? _outcome;
   SelectorGroupSelectionAction? _confirmed;
 
@@ -251,13 +264,16 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
 
   Future<void> _refresh({bool force = false}) async {
     if (widget.readLiveSelectors == null || _reading || _busy) return;
+    final generation = ++_readGeneration;
     setState(() => _reading = true);
     final snapshot = await _read(force: force);
-    if (!mounted) return;
+    if (!mounted || generation != _readGeneration) return;
     setState(() {
       _reading = false;
       if (snapshot != null && widget.currentSelection == null) {
         _liveGroup = snapshot.groups[widget.group.name];
+        _liveUnconfirmed = _confirmed != null &&
+            !selectorReadbackMatches(_liveGroup, _confirmed!);
       }
     });
   }
@@ -271,9 +287,6 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     setState(() {
       _busy = true;
       _outcome = null;
-      _liveUnconfirmed = false;
-      _confirmed = null;
-      _beforeLiveSwitch = selection == null ? _liveGroup : selection.liveGroup;
     });
     HomeSelectorSelectionResult result;
     try {
@@ -287,31 +300,30 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final live = snapshot?.groups[widget.group.name];
     setState(() {
       _busy = false;
-      _outcome = result.status;
-      if (result.committed) _groupProbeInvalidated = true;
-      if (result.runtimeConfig case final runtime?) {
-        _overrides = runtime.selectorOverrides;
+      _outcome = result.committedOverrides != null
+          ? HomeSelectorSelectionStatus.confirmed
+          : result.status;
+      if (result.committed) {
+        _readGeneration++;
+        _reading = false;
+        _groupProbeInvalidated = true;
       }
+      _overrides = result.runtimeConfig?.selectorOverrides ??
+          result.committedOverrides ??
+          _overrides;
       if (snapshot != null && widget.currentSelection == null) {
         _liveGroup = live;
       }
-      if (result.status == HomeSelectorSelectionStatus.confirmed) {
-        _liveUnconfirmed =
-            widget.readLiveSelectors != null && !_liveMatches(live, action);
+      if (result.status == HomeSelectorSelectionStatus.confirmed ||
+          result.committedOverrides != null) {
+        _liveUnconfirmed = !selectorReadbackMatches(live, action);
         _confirmed = action;
+      } else if (result.committed) {
+        _liveUnconfirmed = live == null;
+        _confirmed = null;
       }
     });
   }
-
-  bool _liveMatches(
-          LiveSelectorGroupView? live, SelectorGroupSelectionAction? action) =>
-      live != null &&
-      switch (action) {
-        SelectGroupMemberAction(:final memberName) => live.now == memberName,
-        ResetGroupSelectionAction() =>
-          live.now == live.defaultSelected || live.now == live.effectiveDefault,
-        _ => false,
-      };
 
   @override
   Widget build(BuildContext context) => switch (widget.selectionChanges) {
@@ -333,7 +345,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         live != null && live.now.isNotEmpty && !effective.contains(live.now)
             ? [live.now, ...effective]
             : effective;
-    final source = _memberSelection(context, group, override, live);
+    final liveStale =
+        selection == null ? _liveUnconfirmed : !selection.liveSelectionCurrent;
+    final source =
+        _memberSelection(context, group, override, live, current: !liveStale);
     final scopeAvailable = selection?.canSwitch != false;
     final canChange = scopeAvailable &&
         widget.onSelectGroupMember != null &&
@@ -369,8 +384,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                 group.proxies.contains(item.path.name)))
           (item.path.type == 'direct' ? 'DIRECT' : item.path.name): item,
     };
-    final liveUnconfirmed = _liveUnconfirmed &&
-        (identical(live, _beforeLiveSwitch) || !_liveMatches(live, _confirmed));
+    final liveUnconfirmed = _confirmed != null && liveStale;
     final status = !scopeAvailable
         ? null
         : _busy
@@ -448,6 +462,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                   ?.copyWith(color: NetPilotTheme.graphMuted),
                             ),
                           ),
+                        if (liveStale && source.member != null)
+                          Text(text('当前成员尚未读取', 'Current member unread')),
                         if (!members.contains(source.member))
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -495,15 +511,15 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                               ],
                             ),
                           ),
-                        if (scopeAvailable &&
-                            members.isEmpty &&
+                        if ((liveStale || scopeAvailable && members.isEmpty) &&
                             widget.readLiveSelectors != null &&
-                            !_reading)
+                            !_reading &&
+                            !_busy)
                           Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: TextButton(
                               onPressed: () => _refresh(force: true),
-                              child: Text(text('重试', 'Retry')),
+                              child: Text(text('重试读取', 'Retry')),
                             ),
                           ),
                         if (widget.savedGrant != null)

@@ -128,25 +128,14 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         _scopedError != null ||
         _loading ||
         _scopedLoading ||
-        !detail.complete ||
-        !list.complete ||
         !{'current', 'retained'}.contains(detail.scopeStatus)) {
       return false;
     }
-    bool limited(TargetEvidencePageView page) =>
-        page.retention.capacitySaturated ||
-        page.retention.historyTrimmed ||
-        page.retention.rawRetentionSaturated;
     final scope = detail.scope;
     final other = list.scope;
-    return !limited(detail) &&
-        !limited(list) &&
-        scope != null &&
+    return scope != null &&
         other != null &&
-        detail.snapshotId.isNotEmpty &&
-        detail.snapshotId == list.snapshotId &&
-        detail.snapshotUnixMs == list.snapshotUnixMs &&
-        detail.sourceStateVersion == list.sourceStateVersion &&
+        detail.sourceStateVersion.sameLineage(list.sourceStateVersion) &&
         detail.profileId == list.profileId &&
         detail.configurationRevision == list.configurationRevision &&
         detail.currentNetworkVerified == list.currentNetworkVerified &&
@@ -1342,6 +1331,27 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                           if (!_sharesScopeNotice(page)) ...[
                             const SizedBox(height: 16),
                             TargetScopeMessage(page: page, compact: true),
+                          ] else ...[
+                            if (page.snapshotId !=
+                                    widget.sharedScopePage!.snapshotId ||
+                                page.snapshotUnixMs !=
+                                    widget.sharedScopePage!.snapshotUnixMs)
+                              Tooltip(
+                                  message: page.snapshotId,
+                                  child: Text(
+                                      '${text('详情快照', 'Detail snapshot')} · ${targetTimestamp(context, page.snapshotUnixMs)}',
+                                      key: const Key('target-detail-capture'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall)),
+                            if (page.retention.capacitySaturated ||
+                                page.retention.historyTrimmed ||
+                                page.retention.rawRetentionSaturated)
+                              Text(text('记录可能不完整。容量限制或历史裁剪可能使较早记录不再保留。',
+                                  'Records may be incomplete. Capacity limits or history trimming may remove earlier records.')),
+                            if (!page.complete)
+                              Text(text('还有更多详情记录可读取。',
+                                  'More detail records are available.')),
                           ],
                           for (final item in _items)
                             if (item.transfer case final transfer?)

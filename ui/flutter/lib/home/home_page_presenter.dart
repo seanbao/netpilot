@@ -33,7 +33,8 @@ import 'advanced_workspace.dart';
 import 'app_settings_sheet.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
-import 'home_shell.dart' show homeBackSemanticsIdentifier;
+import 'home_shell.dart'
+    show HomeOperationFeedback, homeBackSemanticsIdentifier;
 import 'home_connection_controls.dart';
 import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
@@ -111,7 +112,7 @@ class HomePagePresenter {
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
   void openDetailDiagnostics(BuildContext context) {
-    unawaited(controller.refreshRuntimeData(force: true));
+    unawaited(controller.refreshRuntimeData(force: true, full: true));
     unawaited(controller.syncHostDiagnostics());
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (routeContext) => ConnectionControlsScope(
@@ -131,9 +132,27 @@ class HomePagePresenter {
           body: SafeArea(
               child: ListenableBuilder(
             listenable: controller.presentationChanges,
-            builder: (context, _) => _buildPage(
-                context, HomeRoute.advancedDiagnostics,
-                stacked: true),
+            builder: (context, _) => LayoutBuilder(
+                builder: (context, constraints) => Column(
+                      children: [
+                        Expanded(
+                            child: _buildPage(
+                                context, HomeRoute.advancedDiagnostics,
+                                stacked: true)),
+                        if (controller.state.operation.error ??
+                                controller.state.operation.notice
+                            case final message?)
+                          ConstrainedBox(
+                              constraints: BoxConstraints(
+                                  maxHeight: constraints.maxHeight * .34),
+                              child: SingleChildScrollView(
+                                  child: HomeOperationFeedback(
+                                      message: message,
+                                      isError:
+                                          controller.state.operation.error !=
+                                              null))),
+                      ],
+                    )),
           )),
         ),
       ),
@@ -143,7 +162,10 @@ class HomePagePresenter {
   Widget build(BuildContext context, {(String, String)? customPolicyOwner}) {
     final state = controller.state;
     if (state.route == HomeRoute.home && customPolicyOwner == null) {
-      return _buildPage(context, HomeRoute.home);
+      return LayoutBuilder(
+          builder: (context, pane) => _buildPage(context, HomeRoute.home,
+              inlineTargetDetail: TargetEvidencePage.supportsInlineDetail(
+                  context, pane.maxWidth)));
     }
     return _buildPage(context,
         customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy,
@@ -151,7 +173,9 @@ class HomePagePresenter {
   }
 
   Widget _buildPage(BuildContext context, HomeRoute route,
-      {bool stacked = false, (String, String)? customPolicyOwner}) {
+      {bool inlineTargetDetail = false,
+      bool stacked = false,
+      (String, String)? customPolicyOwner}) {
     final state = controller.state;
     final workspace = state.workspace;
     final profile = workspace.profile;
@@ -637,6 +661,8 @@ class HomePagePresenter {
                   sessionNodeTraffic: liveOwner == null ? null : traffic,
                   pathProbeResult: workspace.pathProbeResult,
                   readLiveSelectorGroups: controller.readLiveSelectorGroups,
+                  recheckSelectorAuthority: () =>
+                      controller.syncTunnelStatus(ensureFreshAfterActive: true),
                   onSelectGroupMember: liveOwner == null || profile == null
                       ? null
                       : (action, {required closeExistingConnections}) async {
@@ -675,8 +701,7 @@ class HomePagePresenter {
                   onOpen: openTarget,
                   onOpenWorkspaceTarget: openTarget != null &&
                           onFocusTarget != null &&
-                          MediaQuery.sizeOf(context).width >= 760 &&
-                          MediaQuery.textScalerOf(context).scale(1) <= 1.25
+                          inlineTargetDetail
                       ? (target) {
                           if (currentLiveScope()) onFocusTarget!(target);
                         }

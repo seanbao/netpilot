@@ -80,6 +80,7 @@ class AccessPathMap extends StatefulWidget {
       {super.key,
       required this.targets,
       this.onOpen,
+      this.recordAction,
       this.onInspectLine,
       this.onCheckLine,
       this.onAdjustRouting,
@@ -104,6 +105,9 @@ class AccessPathMap extends StatefulWidget {
 
   final List<AccessPathTarget> targets;
   final ValueChanged<TargetIdentityView>? onOpen;
+
+  /// Access uses the same per-target action for the list, map and picker.
+  final VoidCallback? Function(TargetIdentityView)? recordAction;
   final ValueChanged<TargetIdentityView>? onInspectLine;
   final ValueChanged<TargetIdentityView>? onCheckLine;
   final ValueChanged<TargetIdentityView>? onAdjustRouting;
@@ -229,9 +233,17 @@ class _AccessPathMapState extends State<AccessPathMap>
     super.dispose();
   }
 
+  bool _canSelectTarget(TargetIdentityView target) =>
+      widget.recordAction == null || widget.recordAction!(target) != null;
+
+  int? _firstSelectable(_MapBranch branch) => branch.indices
+      .where((i) => _canSelectTarget(widget.targets[i].identity))
+      .firstOrNull;
+
   void _select(int index) {
     if (index < 0 || index >= widget.targets.length) return;
     final target = widget.targets[index].identity;
+    if (!_canSelectTarget(target)) return;
     if (index == _index &&
         _hasTargetSelection &&
         !_deviceSelected &&
@@ -361,6 +373,14 @@ class _AccessPathMapState extends State<AccessPathMap>
 
   void _expand(_MapBranch branch, _MapFrame previous, {int? targetIndex}) {
     if (branch.indices.length < 2) return;
+    final index = targetIndex ??
+        (branch.indices.contains(_index) &&
+                _canSelectTarget(widget.targets[_index].identity)
+            ? _index
+            : _firstSelectable(branch));
+    if (index == null || !_canSelectTarget(widget.targets[index].identity)) {
+      return;
+    }
     if (targetIndex != null && _expandedGroup == branch.group) {
       _select(targetIndex);
       return;
@@ -371,8 +391,7 @@ class _AccessPathMapState extends State<AccessPathMap>
       _hasTargetSelection = true;
       _deviceSelected = false;
       _selectedRelay = null;
-      _index = targetIndex ??
-          (branch.indices.contains(_index) ? _index : branch.indices.first);
+      _index = index;
       if (widget.liveSession) {
         _requestedTarget = widget.targets[_index].identity;
       }
@@ -474,7 +493,10 @@ class _AccessPathMapState extends State<AccessPathMap>
                   itemCount: targets.length,
                   itemBuilder: (context, index) {
                     final target = targets[index];
+                    final enabled =
+                        mounted && _canSelectTarget(target.identity);
                     return ListTile(
+                      enabled: enabled,
                       selected: target.identity == current,
                       leading: Icon(target.result.icon,
                           color: targetRecentColor(
@@ -482,8 +504,10 @@ class _AccessPathMapState extends State<AccessPathMap>
                       title: Text(targetEndpoint(target.identity)),
                       subtitle: Text(
                           '${targetProtocol(target.identity)} · ${target.result.label}'),
-                      onTap: () =>
-                          Navigator.of(sheetContext).pop(target.identity),
+                      onTap: enabled
+                          ? () =>
+                              Navigator.of(sheetContext).pop(target.identity)
+                          : null,
                     );
                   },
                 ),
@@ -493,7 +517,7 @@ class _AccessPathMapState extends State<AccessPathMap>
         ),
       ),
     );
-    if (!mounted || chosen == null) return;
+    if (!mounted || chosen == null || !_canSelectTarget(chosen)) return;
     final index = widget.targets.indexWhere((item) => item.identity == chosen);
     if (index < 0) return;
     final group = _groupFor(widget.targets[index]);
@@ -569,8 +593,16 @@ class _AccessPathMapState extends State<AccessPathMap>
             branch.indices.contains(_index) ? _index : branch.indices.first],
     ];
     final canSwipe = branches.length > _windowSize;
-    final onOpen = widget.onOpen;
-    final inspectLine = widget.onInspectLine ?? onOpen;
+    VoidCallback? openRecord(TargetIdentityView target) {
+      if (widget.recordAction case final action?) return action(target);
+      final open = widget.onOpen;
+      return open == null ? null : () => open(target);
+    }
+
+    final onOpen = openRecord(selected.identity);
+    final canInspectLines = widget.onInspectLine != null ||
+        widget.onOpen != null ||
+        widget.recordAction != null;
     final relayId = _selectedRelay;
     final device = _deviceSelected ? widget.deviceReadout : null;
     final relay = relayId == null ? null : widget.relayReadout?.call(relayId);
@@ -588,7 +620,8 @@ class _AccessPathMapState extends State<AccessPathMap>
             selectedBranch.group.lowerRate);
     final canAdjust = focusedTarget != null &&
         selectedBranch.indices.length == 1 &&
-        widget.onAdjustRouting != null;
+        widget.onAdjustRouting != null &&
+        (widget.recordAction == null || onOpen != null);
     final primaryActionStyle = TextButton.styleFrom(
       backgroundColor: theme.colorScheme.primaryContainer,
       foregroundColor: theme.colorScheme.onPrimaryContainer,
@@ -650,9 +683,13 @@ class _AccessPathMapState extends State<AccessPathMap>
             source,
         ].join(' · ');
 
+    final selectable = branches.map(_firstSelectable).toList();
+    final previousPosition =
+        selectable.lastIndexWhere((i) => i != null, position - 1);
+    final nextPosition = selectable.indexWhere((i) => i != null, position + 1);
     void selectPosition(int index) {
       if (index >= 0 && index < branches.length) {
-        _select(branches[index].indices.first);
+        if (selectable[index] case final target?) _select(target);
       }
     }
 
@@ -731,7 +768,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                               : widget.onInspectRelay != null
                                   ? text('点选线路、节点或目标',
                                       'Tap a line, relay or destination')
-                                  : inspectLine == null
+                                  : !canInspectLines
                                       ? text('点选目标', 'Tap a destination')
                                       : text('点选线路或目标',
                                           'Tap a line or destination'),
@@ -984,7 +1021,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                 TextButton.icon(
                   key: const Key('access-map-line-details'),
                   style: canCheck || canAdjust ? null : primaryActionStyle,
-                  onPressed: () => inspectLine!(selected.identity),
+                  onPressed: () => widget.onInspectLine!(selected.identity),
                   icon: const Icon(Icons.show_chart, size: 17),
                   label: Text(text('线路详情', 'Line details')),
                 ),
@@ -1005,9 +1042,9 @@ class _AccessPathMapState extends State<AccessPathMap>
                     tooltip: overview
                         ? text('上一组线路', 'Previous connection group')
                         : text('上一个目标', 'Previous destination'),
-                    onPressed: position == 0
+                    onPressed: previousPosition < 0
                         ? null
-                        : () => selectPosition(position - 1),
+                        : () => selectPosition(previousPosition),
                     icon: const Icon(Icons.chevron_left_rounded),
                   ),
                   if (widget.targets.length > _windowSize)
@@ -1015,7 +1052,9 @@ class _AccessPathMapState extends State<AccessPathMap>
                       message: text('选择目标', 'Choose destination'),
                       child: TextButton(
                         key: const Key('access-map-pick'),
-                        onPressed: () => _pickTarget(frame),
+                        onPressed: selectable.any((i) => i != null)
+                            ? () => _pickTarget(frame)
+                            : null,
                         style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8)),
                         child: Text('${position + 1} / ${branches.length}'),
@@ -1029,13 +1068,13 @@ class _AccessPathMapState extends State<AccessPathMap>
                     tooltip: overview
                         ? text('下一组线路', 'Next connection group')
                         : text('下一个目标', 'Next destination'),
-                    onPressed: position == branches.length - 1
+                    onPressed: nextPosition < 0
                         ? null
-                        : () => selectPosition(position + 1),
+                        : () => selectPosition(nextPosition),
                     icon: const Icon(Icons.chevron_right_rounded),
                   ),
                 ]),
-              if (onOpen != null &&
+              if ((onOpen != null || widget.recordAction != null) &&
                   !canCheck &&
                   readout == null &&
                   selectedBranch.indices.length == 1)
@@ -1044,7 +1083,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                   style: canAdjust || widget.onInspectLine != null
                       ? null
                       : primaryActionStyle,
-                  onPressed: () => onOpen(selected.identity),
+                  onPressed: onOpen,
                   icon: const Icon(Icons.arrow_forward_rounded, size: 17),
                   label: Text(text('查看目标记录', 'Open target record')),
                 ),
@@ -1164,6 +1203,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                         onPointerUp: _finishPointer,
                         onPointerCancel: _finishPointer,
                         child: GestureDetector(
+                          excludeFromSemantics: widget.recordAction != null,
                           behavior: HitTestBehavior.opaque,
                           onHorizontalDragStart:
                               canSwipe ? (_) => _horizontalTravel = 0 : null,
@@ -1185,7 +1225,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                                   }
                                 }
                               : null,
-                          onTapUp: inspectLine == null &&
+                          onTapUp: !canInspectLines &&
                                   widget.lineReadings == null &&
                                   !overview
                               ? null
@@ -1193,7 +1233,10 @@ class _AccessPathMapState extends State<AccessPathMap>
                                   if (_pinched) return;
                                   final hit = _nearestLine(
                                       event.localPosition, lines, emphasized);
-                                  if (hit == null) return;
+                                  if (hit == null ||
+                                      selectable[start + hit.index] == null) {
+                                    return;
+                                  }
                                   if (slice[hit.index].indices.length > 1) {
                                     _expand(slice[hit.index], frame);
                                     return;
@@ -1213,8 +1256,13 @@ class _AccessPathMapState extends State<AccessPathMap>
                                   }
                                   selectPosition(start + hit.index);
                                   if (widget.lineReadings == null) {
-                                    inspectLine
-                                        ?.call(visible[hit.index].identity);
+                                    final target = visible[hit.index].identity;
+                                    if (widget.onInspectLine
+                                        case final inspect?) {
+                                      inspect(target);
+                                    } else {
+                                      openRecord(target)?.call();
+                                    }
                                   }
                                 },
                           child: Stack(children: [
@@ -1430,7 +1478,12 @@ class _AccessPathMapState extends State<AccessPathMap>
                                         center: ends[i], width: 48, height: 48),
                                     child: Semantics(
                                       button: true,
-                                      selected: i == focusedTarget,
+                                      container: widget.recordAction != null,
+                                      enabled: widget.recordAction == null
+                                          ? null
+                                          : selectable[start + i] != null,
+                                      selected: i == focusedTarget &&
+                                          selectable[start + i] != null,
                                       label: slice[i].indices.length > 1
                                           ? text(
                                               '${groupTitle(visible[i])} · ${groupState(slice[i].group)} · ${groupSize(slice[i].indices.length)}，点按展开',
@@ -1449,14 +1502,17 @@ class _AccessPathMapState extends State<AccessPathMap>
                                                 'access-map-target',
                                                 visible[i].identity
                                               )),
-                                        onTap: () {
-                                          if (_pinched) return;
-                                          if (slice[i].indices.length > 1) {
-                                            _expand(slice[i], frame);
-                                          } else {
-                                            selectPosition(start + i);
-                                          }
-                                        },
+                                        onTap: selectable[start + i] == null
+                                            ? null
+                                            : () {
+                                                if (_pinched) return;
+                                                if (slice[i].indices.length >
+                                                    1) {
+                                                  _expand(slice[i], frame);
+                                                } else {
+                                                  selectPosition(start + i);
+                                                }
+                                              },
                                         containedInkWell: true,
                                         radius: 24,
                                         hoverColor: NetPilotTheme.brand

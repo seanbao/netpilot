@@ -218,9 +218,8 @@ extension HomeRuntimeActions on HomeController {
         final snapshot = await refreshConfig(commit: commit) ??
             (currentProfile() ? await refreshConfig(commit: commit) : null);
         if (snapshot == null) {
-          result = const HomeSelectorSelectionResult(
-              HomeSelectorSelectionStatus.failed,
-              committed: true);
+          result = HomeSelectorSelectionResult.committedWithoutReadback(
+              config.selectorOverrides, commit.controlRevision, action);
           return;
         }
         final selections = snapshot.selectorOverrides.selections;

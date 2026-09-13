@@ -26,6 +26,12 @@ import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/diagnostics/diagnostics_page.dart';
+import 'package:netpilot/diagnostics/runtime_session_scope.dart';
+import 'package:netpilot/bridge/runtime_helpers.dart';
+import 'package:netpilot/home/app_settings_sheet.dart';
+import 'package:netpilot/home/home_dialogs.dart';
+import 'package:netpilot/home/simple_home_page.dart';
+import 'home_traffic_overview_test.dart' show trafficSnapshot;
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/home/home_shell.dart';
@@ -182,6 +188,18 @@ void main() {
         await tester.pump();
         expect(tester.widget<TargetDetailsPage>(detail).target, a);
         expect(find.text('Processing example.test:443'), findsOneWidget);
+        await _tap(tester, find.text('Path map'));
+        final mapOpen = find.byKey(const Key('access-map-open'));
+        await _reveal(tester, mapOpen);
+        final mapData = tester.getSemantics(mapOpen).getSemanticsData();
+        expect(mapData.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(mapData.hasAction(SemanticsAction.tap), isFalse);
+        final mapTarget = find.byKey(const ValueKey(('access-map-target', b)));
+        final targetData = tester.getSemantics(mapTarget).getSemanticsData();
+        expect(targetData.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(targetData.hasAction(SemanticsAction.tap), isFalse);
+        await _tap(tester, find.text('List'));
+        expect(tester.widget<TargetDetailsPage>(detail).target, a);
         await tester.tap(find.text('View operation result'));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('pending-outcome-target')), findsOneWidget);
@@ -224,7 +242,8 @@ void main() {
       addTearDown(client.targetOperations.dispose);
       client.firstDetails = targetFixturePage(
           details: true,
-          snapshot: mode == 'snapshot' ? 'snapshot-b' : 'snapshot-a',
+          snapshot: mode == 'shared' ? 'snapshot-a' : 'snapshot-detail',
+          snapshotUnixMs: mode == 'shared' ? 1788830090000 : 1788830160000,
           scopeStatus:
               mode == 'network changed' ? 'network_changed' : 'retained',
           complete: mode != 'partial',
@@ -249,8 +268,49 @@ void main() {
               .descendant(of: details, matching: find.byType(Scrollable))
               .first);
       final scope = find.byKey(const Key('target-scope-message'));
-      expect(find.descendant(of: details, matching: scope),
-          mode == 'shared' ? findsNothing : findsOneWidget);
+      expect(
+          find.descendant(of: details, matching: scope),
+          ['network changed', 'standalone'].contains(mode)
+              ? findsOneWidget
+              : findsNothing);
+      final capture = find.descendant(
+          of: details,
+          matching: find.byKey(const Key('target-detail-capture')));
+      expect(
+          capture,
+          ['snapshot', 'truncated', 'partial'].contains(mode)
+              ? findsOneWidget
+              : findsNothing);
+      if (mode == 'snapshot') {
+        expect(
+            find.text(
+                'This record hasn’t been matched to the current network.'),
+            findsOneWidget);
+        expect(find.byTooltip('snapshot-detail'), findsOneWidget);
+      }
+      if (mode == 'truncated') {
+        expect(
+            find.descendant(
+                of: details,
+                matching:
+                    find.textContaining('Capacity limits or history trimming')),
+            findsOneWidget);
+      }
+      if (mode == 'partial') {
+        expect(
+            find.descendant(
+                of: details,
+                matching: find.text('More detail records are available.')),
+            findsOneWidget);
+      }
+      if (mode == 'network changed') {
+        expect(
+            find.descendant(
+                of: details,
+                matching: find.text(
+                    'These records do not describe the current network.')),
+            findsOneWidget);
+      }
       if (mode != 'standalone') {
         expect(
             find.descendant(
@@ -334,6 +394,147 @@ void main() {
         findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  for (final width in [800.0, 1070.0]) {
+    testWidgets(
+        'Home opens the affected target before Access replies with a saved filter at ${width}dp',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final client = TargetEvidenceFixtureClient();
+      final host = _TargetHost()..fixture = client;
+      final bridge = testNetPilotBridge(controlV1Client: host);
+      final saved =
+          await bridge.saveProfile(sampleConfig, sourceName: 'affected.yaml');
+      MockBridge.startTunnelSnapshot(saved.profileId);
+      final controller = _AffectedTrafficController(bridge: bridge);
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              home: HomeScreen(controllerFactory: () => controller))));
+      await tester.pumpAndSettle();
+      client.profile = controller.state.profile!;
+      const a = targetFixtureIdentity, b = targetFixtureOther;
+      final first = targetFixturePage(
+          profile: client.profile,
+          revision: controller.state.runtimeConfig!.configurationRevision,
+          items: [
+            for (final target in [b, a])
+              TargetEvidenceItemView(target: targetFixtureSummary(target)),
+          ]);
+      client.firstList = first;
+      await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+      await tester.pumpAndSettle();
+      final search = find.byKey(ValueKey('target-search-${saved.profileId}'));
+      await tester.enterText(search, b.value);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, b.value);
+      await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
+      await tester.pumpAndSettle();
+      final gate = client.listWait = Completer<TargetEvidencePageView>();
+      final problem = find.byWidgetPredicate((w) =>
+          w is Semantics && w.properties.hint == 'Open the affected target');
+      await tester.scrollUntilVisible(problem, 200,
+          scrollable: find
+              .descendant(
+                  of: find.byType(SimpleHomePage),
+                  matching: find.byType(Scrollable))
+              .first);
+      await tester.ensureVisible(problem);
+      await tester.tap(problem);
+      await tester.pumpAndSettle();
+      final detail = find.byType(TargetDetailsPage);
+      expect(detail.hitTestable(), findsOneWidget);
+      expect(tester.widget<TargetDetailsPage>(detail).target, a);
+      if (width == 800) {
+        expect(tester.widget<TargetDetailsPage>(detail).embedded, isFalse);
+        expect(controller.state.route, HomeRoute.home);
+      } else {
+        expect(tester.widget<TargetDetailsPage>(detail).embedded, isTrue);
+        expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      }
+      gate.complete(first);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TargetDetailsPage>(detail).target, a);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final priorProfile in [true, false]) {
+    testWidgets(
+        'List and Path map allow the same accessible read beside an unrelated pending receipt (prior profile: $priorProfile)',
+        (tester) async {
+      tester.view.physicalSize = const Size(1070, 880);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      final ops = client.targetOperations;
+      addTearDown(ops.dispose);
+      final command = TargetClearCommandView(
+          profileId: priorProfile ? 'old-profile' : client.profile.id,
+          configurationRevision: targetFixtureHash,
+          scopeIdentitySha256: targetFixtureHash,
+          scopeEpoch: 7,
+          target: targetFixtureOther,
+          targetEpoch: 1);
+      final pending = PendingTargetOperationView.clear(
+          command: command,
+          handle: client.prepareClear(command),
+          profileDisplayName: 'Receipt owner');
+      await ops.store!.create('pti1_empty', pending);
+      await ops.refresh();
+      const otherRow = TargetIdentityView(
+          kind: 'domain',
+          value: 'another.test',
+          port: 443,
+          protocol: 'tcp',
+          family: 'any');
+      client.firstList = targetFixturePage(items: [
+        for (final target in [otherRow, targetFixtureIdentity])
+          TargetEvidenceItemView(target: targetFixtureSummary(target)),
+      ]);
+      await tester.pumpWidget(_app(client, inlineDetails: true));
+      await tester.pumpAndSettle();
+      final detail = find.byType(TargetDetailsPage);
+      final row =
+          find.byKey(const ValueKey('target-domain-example.test:443-tcp-any'));
+      Future<void> activate(Finder control) async {
+        await _reveal(tester, control);
+        final node = tester.getSemantics(control);
+        expect(
+            node.getSemanticsData().flagsCollection.isEnabled, Tristate.isTrue);
+        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        tester.binding.renderViews.first.owner!.semanticsOwner!
+            .performAction(node.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+      }
+
+      await activate(row);
+      expect(tester.widget<TargetDetailsPage>(detail).target,
+          targetFixtureIdentity);
+      expect(find.text('Target selection is paused.'), findsNothing);
+      await _tap(tester, find.text('Path map'));
+      final map = find.byKey(const Key('target-access-path-map'));
+      final node = find.descendant(
+          of: map,
+          matching: find.byKey(
+              const ValueKey(('access-map-target', targetFixtureIdentity))));
+      await activate(node);
+      final open = find.byKey(const Key('access-map-open'));
+      await activate(open);
+      expect(tester.widget<TargetDetailsPage>(detail).target,
+          targetFixtureIdentity);
+      expect(find.text('Target selection is paused.'), findsNothing);
+      expect(ops.pending!.facts, pending.facts);
+      expect(client.clearCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('folded visit keeps the same open details and selection',
       (t) async {
     t.view.devicePixelRatio = 1;
@@ -692,6 +893,94 @@ void main() {
       expect(tester.widget<EnhancementGrantsPage>(editor).targetOnly, isTrue);
       expect(host.enhancementGrants.previews, 0);
       expect(host.enhancementGrants.sends, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final fromSettings in [true, false]) {
+    testWidgets(
+        'pushed Diagnostics requests full data, displays export outcomes and returns to ${fromSettings ? 'Settings' : 'target'}',
+        (tester) async {
+      tester.view.physicalSize = const Size(393, 873);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final client = TargetEvidenceFixtureClient();
+      final host = _DiagnosticsHost()..fixture = client;
+      final bridge = testNetPilotBridge(controlV1Client: host);
+      final saved = await bridge.saveProfile(sampleConfig,
+          sourceName: 'diagnostics.yaml');
+      MockBridge.startTunnelSnapshot(saved.profileId);
+      final controller = HomeController(bridge: bridge);
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              home: HomeScreen(controllerFactory: () => controller))));
+      await tester.pumpAndSettle();
+      client.profile = controller.state.profile!;
+      if (fromSettings) {
+        await _tap(tester,
+            find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier));
+      } else {
+        await _tap(tester, find.bySemanticsIdentifier('netpilot.nav.activity'));
+        await _tap(tester, targetAddressFinder('example.test:443'));
+        await _tap(tester, find.byKey(const Key('target-troubleshoot')));
+      }
+      host.observationLimits.clear();
+      await _tap(
+          tester,
+          fromSettings
+              ? find.bySemanticsIdentifier(
+                  appSettingsOpenDiagnosticsSemanticsIdentifier)
+              : find.byKey(const Key('target-detail-diagnostics')));
+      expect(find.byType(DiagnosticsPage), findsOneWidget);
+      expect(
+          host.observationLimits, contains(runtimeBridgeObservationHardLimit));
+      for (final outcome in ['success', 'cancel', 'failure']) {
+        host.exportOutcome = outcome;
+        final export =
+            find.widgetWithText(OutlinedButton, 'Export diagnostics').first;
+        final scroll = find
+            .descendant(
+                of: find.byType(DiagnosticsPage),
+                matching: find.byType(Scrollable))
+            .first;
+        await tester.scrollUntilVisible(export, 150, scrollable: scroll);
+        await tester.ensureVisible(export);
+        await tester.tap(export);
+        await tester.pumpAndSettle();
+        await tester.tap(find
+            .bySemanticsIdentifier(diagnosticExportSummarySemanticsIdentifier));
+        await tester.pumpAndSettle();
+        final feedback = find.byType(HomeOperationFeedback);
+        final message = switch (outcome) {
+          'success' => 'Diagnostics log exported',
+          'cancel' => 'Diagnostics log export cancelled',
+          _ => 'The result of this export is unconfirmed',
+        };
+        expect(
+            find
+                .descendant(
+                    of: feedback, matching: find.textContaining(message))
+                .hitTestable(),
+            findsOneWidget);
+      }
+      expect(host.exports, 3);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(DiagnosticsPage), findsNothing);
+      if (fromSettings) {
+        expect(find.byType(AppSettingsSheet), findsOneWidget);
+      } else {
+        expect(
+            tester
+                .widget<TargetDetailsPage>(find.byType(TargetDetailsPage))
+                .target,
+            targetFixtureIdentity);
+      }
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -1898,6 +2187,55 @@ Future<void> _reviewClear(WidgetTester tester) async {
   await _tap(tester, find.byKey(const Key('target-troubleshoot')));
   await _tap(tester, find.byKey(const Key('target-clear')));
   expect(find.byKey(const Key('target-clear-confirm')), findsOneWidget);
+}
+
+class _AffectedTrafficController extends HomeController {
+  _AffectedTrafficController({required super.bridge});
+
+  @override
+  Future<RuntimeConfigView> readHomeTraffic(String profileId) async {
+    final owner = currentRuntimeEvidenceOwner(
+        profileId: profileId, tunnelStatus: state.tunnelStatus)!;
+    return trafficSnapshot(owner, [
+      (
+        host: targetFixtureIdentity.value,
+        exit: 'DIRECT',
+        sent: 10,
+        received: 0,
+        concern: true,
+        probe: false
+      )
+    ]).copyWith(stateVersion: state.runtimeConfig!.stateVersion);
+  }
+}
+
+class _DiagnosticsHost extends _TargetHost {
+  final observationLimits = <int>[];
+  var exportOutcome = 'success';
+  var exports = 0;
+
+  @override
+  Future<RuntimeConfigView> getRuntimeConfig(String profileId,
+      {required int observationLimit,
+      required int metricSampleLimit,
+      required int changeHistoryLimit}) {
+    observationLimits.add(observationLimit);
+    return super.getRuntimeConfig(profileId,
+        observationLimit: observationLimit,
+        metricSampleLimit: metricSampleLimit,
+        changeHistoryLimit: changeHistoryLimit);
+  }
+
+  @override
+  Future<ExportDiagnosticsResultView> exportDiagnostics(String text,
+      {required String fileName}) async {
+    exports++;
+    if (exportOutcome == 'failure') {
+      throw StateError('export result unavailable');
+    }
+    return ExportDiagnosticsResultView(
+        exported: exportOutcome == 'success', fileName: fileName, uri: '');
+  }
 }
 
 class _HistoricalGrantHost extends _TargetHost

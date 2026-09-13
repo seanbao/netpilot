@@ -276,9 +276,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'selector reads follow session events and refresh every visible node row',
-      (tester) async {
+  Future<void> verifySelectorReadback(WidgetTester tester,
+      {required bool immediateBack}) async {
     final owner = trafficOwner('8');
     final profile = ProfileView(
       id: owner.profileId,
@@ -376,6 +375,10 @@ void main() {
                   }
                   selected = (action as SelectGroupMemberAction).memberName;
                   sibling = 'Stream Two';
+                  if (!immediateBack) {
+                    return HomeSelectorSelectionResult.committedWithoutReadback(
+                        runtime.selectorOverrides, BigInt.one, action);
+                  }
                   runtime = runtime.copyWith(
                       selectorOverrides: SelectorGroupOverridesView(
                           controlRevision: BigInt.one,
@@ -418,7 +421,15 @@ void main() {
     await tap(member('Provider Two'));
     expect(writes, 2);
     expect(reads, 3);
-    expect(current('Provider One'), findsOneWidget);
+    expect(member('Provider One'), findsOneWidget);
+    expect(current('Provider One'), findsNothing);
+    expect(
+        find.descendant(
+            of: member('Provider Two'), matching: find.text('已保存选择')),
+        findsOneWidget);
+    expect(find.descendant(of: modal, matching: find.text('当前成员尚未读取')),
+        findsOneWidget);
+    expect(find.text('重试读取'), findsOneWidget);
     expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
     expect(find.text('暂时无法读取实时节点。'), findsNothing);
     expect(find.text('81 ms'), findsNothing);
@@ -431,12 +442,38 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await resume();
+    if (immediateBack) {
+      await tap(find.byType(BackButton));
+      expect(reads, 3);
+      expect(find.descendant(of: modal, matching: find.text('当前成员')),
+          findsNothing);
+      final gatewayRow = find.ancestor(
+          of: gateway, matching: find.byType(HomeSelectorGroupControl));
+      expect(find.descendant(of: gatewayRow, matching: find.text('已保存选择')),
+          findsOneWidget);
+      expect(
+          find.descendant(of: gatewayRow, matching: find.text('Provider Two')),
+          findsOneWidget);
+      final siblingRow = find.ancestor(
+          of: find.descendant(
+              of: modal,
+              matching:
+                  find.byKey(const Key('home-selector-switch:Streaming'))),
+          matching: find.byType(HomeSelectorGroupControl));
+      expect(find.descendant(of: siblingRow, matching: find.text('当前成员尚未读取')),
+          findsOneWidget);
+      await tap(gateway);
+    } else {
+      await tap(find.text('重试读取'));
+    }
+    expect(writes, 2);
     expect(reads, 4);
     background.complete(before);
     await tester.pumpAndSettle();
     expect(current('Provider Two'), findsOneWidget);
-    expect(find.text('已切换至 Provider Two · 作用于新连接'), findsOneWidget);
+    if (!immediateBack) {
+      expect(find.text('已切换至 Provider Two · 作用于新连接'), findsOneWidget);
+    }
     await tap(find.byType(BackButton));
     expect(
         find
@@ -466,6 +503,104 @@ void main() {
     await tap(find.byTooltip('关闭节点列表'));
     expect(
         find.byKey(const Key('home-selector-switch:Gateway')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }
+
+  for (final immediateBack in [true, false]) {
+    testWidgets(
+        'selector readback retains cached inventory and refreshes sibling rows (immediate Back: $immediateBack)',
+        (tester) =>
+            verifySelectorReadback(tester, immediateBack: immediateBack));
+  }
+
+  testWidgets(
+      'inline selector catches an immediate grant lookup error and keeps stale inventory during an authority check',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final group = ProxyGroupView(name: 'Gateway', type: 'select');
+    final profile = ProfileView(
+        id: owner.profileId,
+        sourceName: 'Daily.yaml',
+        configHash: 'profile',
+        engine: 'mihomo',
+        nodes: const [],
+        rules: const [],
+        warnings: const [],
+        proxyGroups: [group]);
+    final runtime = trafficSnapshot(owner, const []);
+    final authority = ValueNotifier(true);
+    addTearDown(authority.dispose);
+    var lookups = 0, rechecks = 0, writes = 0;
+    await _showSelectorWorkspace(tester,
+        size: const Size(393, 873),
+        scale: 1,
+        profile: profile,
+        child: ValueListenableBuilder<bool>(
+            valueListenable: authority,
+            builder: (context, confirmed, _) => HomeTrafficOverview(
+                owner: owner,
+                profile: profile,
+                minimumStateVersion: runtime.stateVersion,
+                liveWorkspace: true,
+                snapshotAuthorityConfirmed: confirmed,
+                read: (_) async => runtime,
+                recheckSelectorAuthority: () async {
+                  rechecks++;
+                  authority.value = true;
+                },
+                readLiveSelectorGroups: () async => LiveSelectorGroupsView(
+                        tunnelRunning: true,
+                        proxyRevision: BigInt.one,
+                        ownerEpoch: 'rm1:${'a' * 32}:1',
+                        groups: {
+                          'Gateway': LiveSelectorGroupView(
+                              name: 'Gateway',
+                              now: 'Provider One',
+                              defaultSelected: '',
+                              usesProvider: true,
+                              effectiveMembers: [
+                                'Provider One',
+                                'Provider Two'
+                              ])
+                        }),
+                hasSavedSelectorGroupGrant: (_) {
+                  lookups++;
+                  return Future<bool>.error(
+                      StateError('grant lookup failed immediately'));
+                },
+                onSelectGroupMember: (action,
+                    {required closeExistingConnections}) async {
+                  writes++;
+                  return HomeSelectorSelectionResult.confirmed(runtime);
+                })));
+    final sheet = find.byType(BottomSheet);
+    await tester.ensureVisible(find.byTooltip('全部节点'));
+    await tester.tap(find.byTooltip('全部节点'));
+    await tester.pumpAndSettle();
+    final open = find.descendant(
+        of: sheet,
+        matching: find.byKey(const Key('home-selector-switch:Gateway')));
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(lookups, 1);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('自动换线授权将暂停生效'), findsNothing);
+    expect(find.descendant(of: sheet, matching: find.text('当前成员')),
+        findsOneWidget);
+    authority.value = false;
+    await tester.pumpAndSettle();
+    final member = find.byKey(const Key('home-selector-member:Provider One'));
+    expect(member, findsOneWidget);
+    expect(tester.widget<InkWell>(member).onTap, isNull);
+    expect(
+        find.descendant(of: sheet, matching: find.text('当前成员')), findsNothing);
+    expect(find.text('当前成员尚未读取'), findsWidgets);
+    await tester.tap(find.text('重试读取'));
+    await tester.pumpAndSettle();
+    expect(rechecks, 1);
+    expect(find.descendant(of: member, matching: find.text('当前成员')),
+        findsOneWidget);
+    expect(writes, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -607,7 +742,7 @@ void main() {
             .having((action) => action.groupName, 'group', 'Gateway')
             .having((action) => action.memberName, 'member', 'Edge West'));
     expect(badge('Edge West', '已保存选择'), findsOneWidget);
-    expect(find.text('已切换至 Edge West · 作用于新连接'), findsOneWidget);
+    expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
     await tap(close.hitTestable());
     expect(inCard('Edge West'), findsOneWidget);
     expect(inCard('手动'), findsOneWidget);
@@ -633,7 +768,7 @@ void main() {
             .having((action) => action.groupName, 'group', 'Gateway'));
     expect(client.calls[2].closeExisting, isTrue);
     expect(badge('Edge Japan', '配置默认'), findsOneWidget);
-    expect(find.text('已恢复默认 · 作用于新连接'), findsOneWidget);
+    expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
     expect(reset, findsNothing);
     expect(tester.takeException(), isNull);
   });

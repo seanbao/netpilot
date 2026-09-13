@@ -163,6 +163,36 @@ void main() {
     expect(client.calls, isEmpty);
   });
 
+  testWidgets(
+      'App VPN search keeps the exact filter across All and clears the list filter with the field',
+      (tester) async {
+    final client = _Client();
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('app-scope-search'));
+    final missing = find.byKey(const ValueKey('app-scope-org.missing.app'));
+    await _reveal(tester, search);
+    await tester.enterText(search, ' BroW ');
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    for (final mode in ['all', 'include']) {
+      final change = find.byKey(ValueKey('app-scope-mode-$mode'));
+      await _reveal(tester, change);
+      await tester.tap(change);
+      await tester.pumpAndSettle();
+      if (mode == 'all') expect(search, findsNothing);
+    }
+    await _reveal(tester, search);
+    expect(tester.widget<TextField>(search).controller!.text, ' BroW ');
+    expect(find.text('Browser'), findsOneWidget);
+    expect(missing, findsNothing);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    await _reveal(tester, missing);
+    expect(missing, findsOneWidget);
+    expect(client.calls, isEmpty);
+  });
+
   testWidgets('saved scope with failed refresh never offers another save',
       (tester) async {
     final client = _Client()..failUpdate = false;

@@ -129,6 +129,8 @@ class HomeLiveConnections extends StatefulWidget {
     this.onConfigureAdaptiveRouting,
     this.selectorOverrides,
     this.liveSelectorGroups = const {},
+    this.liveSelectionCurrent,
+    this.selectorsReadOnly = false,
     this.onSwitchSelector,
   });
 
@@ -147,6 +149,8 @@ class HomeLiveConnections extends StatefulWidget {
   final VoidCallback? onConfigureAdaptiveRouting;
   final SelectorGroupOverridesView? selectorOverrides;
   final Map<String, LiveSelectorGroupView> liveSelectorGroups;
+  final bool Function(String group)? liveSelectionCurrent;
+  final bool selectorsReadOnly;
   final ValueChanged<HomeNetworkNode>? onSwitchSelector;
 
   @override
@@ -172,6 +176,9 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
     return HomeSelectorGroupControl(
       group: group,
       liveGroup: live,
+      readOnly: widget.selectorsReadOnly,
+      liveSelectionCurrent:
+          widget.liveSelectionCurrent?.call(group.name) ?? true,
       manualSelection: widget.selectorOverrides?.selections[node.name],
       onSwitch: onSwitch == null ? null : () => onSwitch(node),
     );

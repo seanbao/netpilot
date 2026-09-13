@@ -12,7 +12,11 @@ import '../bridge/profile_repair_input_models.dart';
 
 String _pendingScope(BuildContext context, PendingTargetOperationView pending) {
   final endpoint = pending.endpoint;
-  if (endpoint != null) return targetEndpoint(endpoint);
+  if (endpoint != null) {
+    return pending.isEnhancementGrant
+        ? '${targetEndpoint(endpoint)} · ${targetProtocol(endpoint)}'
+        : targetEndpoint(endpoint);
+  }
   if (pending.isEnhancementGrant) {
     final scope = pending.enhancementGrantScope;
     return scope.hasGroup()
@@ -196,8 +200,12 @@ class TargetOperationPendingCard extends StatelessWidget {
                               ? text('确认记录后可继续目标操作',
                                   'Target actions wait for this check')
                               : _pendingScope(context, pending),
-                          maxLines: 1,
+                          maxLines:
+                              pending?.isEnhancementGrant == true ? null : 1,
                           overflow: TextOverflow.ellipsis),
+                      if (pending != null && pending.isEnhancementGrant)
+                        Text(
+                            '${text('配置', 'Configuration')}: ${pending.profileDisplayName.isEmpty ? pending.profileId : pending.profileDisplayName}'),
                       if (newCheckEntry)
                         Text(failed
                             ? text('重试读取记录后，才能开始新的检查。',
@@ -391,6 +399,9 @@ class TargetOperationPendingCard extends StatelessWidget {
                                               'Only the pending input is deleted; existing drafts and active repairs are retained.')),
                                         ],
                                         if (pending.isEnhancementGrant) ...[
+                                          if (pending.isEnhancementGrantRevoke)
+                                            Text(
+                                                '${text('授权记录', 'Permission record')}: ${pending.facts.enhancementGrantRevoke.reviewedRecord.recordId}'),
                                           if (pending.enhancementGrantScope
                                               .hasTarget())
                                             Text(

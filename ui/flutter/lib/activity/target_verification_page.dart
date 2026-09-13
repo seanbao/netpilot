@@ -1722,7 +1722,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                     [
                       "${text('配置 ID', 'Profile ID')}: ${_command!.profileId}",
                       "${text('检查编号', 'Check ID')}: ${_command!.verificationId}",
-                      "${text('规则映射', 'Rule mapping')}: ${_command!.facts.ticket.source.ownerEpoch}",
+                      "${text('运行归属代次', 'Runtime owner epoch')}: ${_command!.facts.ticket.source.ownerEpoch}",
                       "${text('路由摘要', 'Route digest')}: ${_command!.facts.ticket.routeSnapshotSha256}",
                     ].join('\n'),
                     style: typography.bodySmall?.copyWith(
