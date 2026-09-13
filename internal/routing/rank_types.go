@@ -173,6 +173,7 @@ type SpeedPriorPair struct {
 
 type speedPriorDecision struct {
 	decisiveLiveBaseline bool
+	raceStrongExactUntil int64
 	tier                 SpeedPriorTier
 	winner               BoundPathRef
 	observed, until      int64

@@ -85,6 +85,16 @@ type ScopedNativeRanker struct {
 }
 
 func PrepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavior CanonicalPolicySpec, candidates []ScopedNativeRankCandidate) (*ScopedNativeRanker, error) {
+	return prepareScopedNativeRank(profile, generation, behavior, candidates, false)
+}
+
+// PrepareScopedNativeTLSHelloRank retains canonical parallelism only for a
+// grant-qualified TCP occurrence. Ordinary scoped and UDP projections are serial.
+func PrepareScopedNativeTLSHelloRank(profile ProfileIdentity, generation uint64, behavior CanonicalPolicySpec, candidates []ScopedNativeRankCandidate) (*ScopedNativeRanker, error) {
+	return prepareScopedNativeRank(profile, generation, behavior, candidates, true)
+}
+
+func prepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavior CanonicalPolicySpec, candidates []ScopedNativeRankCandidate, tlsRace bool) (*ScopedNativeRanker, error) {
 	if generation == 0 || !validProfileIdentity(profile.ID, profile.ContentSHA256) || len(candidates) == 0 || len(candidates) > MaxPolicyPaths {
 		return nil, ErrInvalidRankInput
 	}
@@ -134,8 +144,8 @@ func PrepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavio
 		}
 	}
 	// Reuse behavior parameters, but never the old global candidate pool or its
-	// fixed-path identity. Single-attempt scoped execution is currently the only
-	// native consumer; hedge/reactive probe support remains an open Goal gate.
+	// fixed-path identity. Rank owns the secondary and its calibrated delay.
+	// A single eligible path always produces a serial plan.
 	spec := behavior
 	spec.SchemaVersion, spec.ProfileIdentity, spec.GraphGeneration = CanonicalPolicySchemaVersion, profile, generation
 	spec.AllowedPaths, spec.ForbiddenPaths = allowed, []BoundPathRef{}
@@ -143,6 +153,10 @@ func PrepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavio
 	spec.AdaptiveScope, spec.EnforcementMode = AdaptiveScopeAllRules, RouteEnforcementEnforce
 	spec.MaxParallelAttempts = 1
 	spec.FallbackPermissions = FallbackPermissions{AllowDirect: allowDirect, AllowProxy: allowProxy}
+	if tlsRace && len(allowed) >= 2 && behavior.MaxParallelAttempts == 2 && behavior.FallbackPermissions.AllowHedge {
+		spec.MaxParallelAttempts = 2
+		spec.FallbackPermissions.AllowHedge = true
+	}
 	prepared, err := PrepareRankContext(graph, spec)
 	if err != nil {
 		return nil, err
@@ -202,6 +216,9 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 	if plan.ReasonCode == RoutePlanReasonTargetTransfer || speed.decisiveLiveBaseline {
 		result.strongExactFrom = input.NowUnixMS
 		result.strongExactUntil = plan.ValidUntilUnixMS
+	} else if plan.Secondary != nil && speed.raceStrongExactUntil > input.NowUnixMS {
+		result.strongExactFrom = input.NowUnixMS
+		result.strongExactUntil = min(plan.ValidUntilUnixMS, speed.raceStrongExactUntil)
 	} else if speed.tier == SpeedPriorTarget && speed.winner == plan.Primary {
 		result.strongExactFrom = input.NowUnixMS
 		result.strongExactUntil = min(plan.ValidUntilUnixMS, speed.observed+6*60*60*1000)

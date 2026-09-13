@@ -48,6 +48,8 @@ type RuntimeEnhancementTargetSelectionTicket struct {
 }
 
 type runtimeScopedSelectionTicket struct {
+	raceLearning    scopedTLSRaceLearning
+	raceClaimed     atomic.Bool
 	speedView       *speedPriorView
 	speedKeys       []speedPriorKey
 	learner         *runtimeEnhancementTargetLearner
@@ -516,7 +518,14 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		}
 		captures[candidate.CandidateIdentity] = capture
 	}
-	ranker, err := routing.PrepareScopedNativeRank(p.profile, p.generation, p.collection.private.planning.Behavior, facts.Query.Candidates)
+	behavior := p.collection.private.planning.Behavior
+	prepareRank := routing.PrepareScopedNativeRank
+	var raceLearning scopedTLSRaceLearning
+	if key.Target.Protocol == "tcp" && lease.private.binding.allowsTLSHelloRace(behavior) {
+		prepareRank = routing.PrepareScopedNativeTLSHelloRank
+		raceLearning = p.tlsRaceLearning(key)
+	}
+	ranker, err := prepareRank(p.profile, p.generation, behavior, facts.Query.Candidates)
 	if err != nil {
 		setReason("rank_prepare")
 		return routing.ScopedNativeRankResult{}, nil, err
@@ -591,7 +600,7 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		input.PreviousRoutePlan = &plan
 	}
 	var speed speedPriorMatch
-	if input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil && health.Trial == nil {
+	if health.Trial == nil && input.TransferTrialPreference == nil && (input.TransferComparison == nil && input.TransferCollectionPreference == nil || raceLearning.priors != nil) {
 		speed = p.lookupSpeedPriors(lease, key, facts.Query, captures, now)
 		input.SpeedPriors = speed.pairs
 	}
@@ -632,7 +641,7 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	sealed.OrderedCandidateIdentities = slices.Clone(ranked.OrderedCandidateIdentities)
 	sealed.SpeedPriorPairs = nil
 	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{learner: p, store: store, admission: w, lease: lease, key: key,
-		facts: facts, captures: captures, ranked: sealed, speedKeys: speedKeys, speedView: speedView,
+		facts: facts, captures: captures, ranked: sealed, raceLearning: raceLearning, speedKeys: speedKeys, speedView: speedView,
 		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: now, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
 	if !ticket.CurrentWithContext(checkCtx) {
 		setReason("ticket_current")
@@ -654,6 +663,42 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	store.tickets[ticket] = true
 	setReason("accepted")
 	return ranked, ticket, nil
+}
+
+// ClaimTLSHelloRace consumes one private capability on the original ticket.
+// Its closure can only revalidate this transaction. Nothing serializable
+// (including the Rank plan or a copied chain description) can open a socket.
+func (t *RuntimeEnhancementTargetSelectionTicket) ClaimTLSHelloRace(ctx context.Context, ids [2]string, chains [2]RuntimeEnhancementTargetNativeChainCustody) (time.Duration, func(context.Context) bool) {
+	if t == nil || t.private == nil || ctx == nil {
+		return 0, nil
+	}
+	p := t.private
+	order := p.ranked.OrderedCandidateIdentities
+	if p.key.Target.Protocol != "tcp" || !p.lease.private.binding.allowsTLSHelloRace(p.learner.collection.private.planning.Behavior) ||
+		p.ranked.Plan.Secondary == nil || len(order) < 2 || ids != [2]string{order[0], order[1]} || ids[0] == ids[1] ||
+		!speedBranches(p.facts.Query, p.lease.private.binding.Permissions) || sameScopedNativeChainCustody(chains[0], chains[1]) {
+		return 0, nil
+	}
+	for i, id := range ids {
+		if !sameScopedNativeChainCustody(p.captures[id].custody, chains[i]) {
+			return 0, nil
+		}
+	}
+	current := func(ctx context.Context) bool {
+		if !t.CurrentWithContext(ctx) || p.consumed.Load() {
+			return false
+		}
+		now := p.learner.clock().UnixMilli()
+		return now >= p.issued && now < p.until && !p.ranked.StrongL1(now) &&
+			p.health.Trial == nil && p.health.TransferTrialPreference == nil &&
+			(p.raceLearning.trial == nil || now >= p.raceLearning.trial.Metadata().ValidUntilUnixMS) &&
+			p.learner.tlsRaceLearning(p.key) == p.raceLearning &&
+			scopedTransferControlEnabled(p.learner.collection.private.store, p.key.Scope.ProfileID, p.key.Target)
+	}
+	if !current(ctx) || !p.raceClaimed.CompareAndSwap(false, true) {
+		return 0, nil
+	}
+	return time.Duration(p.ranked.Plan.HedgeDelayMS) * time.Millisecond, current
 }
 
 // AdoptSelection stores only bounded private normal-selection history, never

@@ -86,6 +86,7 @@ type ScopedEnhancementExecution struct {
 	created, deadline                 time.Time
 	lastUnixMS                        atomic.Int64
 	retired                           atomic.Bool
+	lastTLSHelloRace                  atomic.Pointer[tunnel.RouteScopedTLSHelloReceipt]
 	flowMu                            sync.Mutex
 	flows                             map[*tunnel.RouteScopedTCPFlow]scopedEnhancementEstablishedFlow
 	chainMu                           sync.Mutex
@@ -160,7 +161,7 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		ArtifactSHA256: b.Publication.ArtifactSHA256, ScopeKind: b.Scope.Kind, OriginalRootName: root.Name,
 		OriginalRootRuntimeIdentity: root.RuntimeIdentity, OriginalRootSemanticSHA256: root.SemanticSHA256,
 		WithinOriginalGroup: *b.Permissions.WithinOriginalGroup, DirectToProxy: *b.Permissions.DirectToProxy,
-		ProxyToDirect: *b.Permissions.ProxyToDirect, ValidUntilUnixMS: b.ValidUntilUnixMS}
+		ProxyToDirect: *b.Permissions.ProxyToDirect, Hedge: b.Permissions.Hedge != nil && *b.Permissions.Hedge, ValidUntilUnixMS: b.ValidUntilUnixMS}
 	if b.Scope.Rule != nil {
 		s.facts.ScopeBindingOrdinal, s.facts.RuleSpace = b.Scope.Rule.BindingOrdinal, b.Scope.Rule.RuleSpace
 		s.facts.RuleFingerprint, s.facts.OriginalAdapter = b.Scope.Rule.RuleFingerprint, b.Scope.Rule.OriginalAdapter

@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -148,6 +149,11 @@ func newSelectionFixtureWithStore(t *testing.T, store *stateStore) selectionFixt
 
 func newSelectionFixtureWithPolicy(t *testing.T, store *stateStore, strategy string) selectionFixture {
 	t.Helper()
+	return newSelectionFixtureWithGrant(t, store, strategy, false, false)
+}
+
+func newSelectionFixtureWithGrant(t *testing.T, store *stateStore, strategy string, hedge, probe bool) selectionFixture {
+	t.Helper()
 	var svc *Service
 	var l *RuntimeEnhancementTargetLearner
 	var lease *RuntimeEnhancementExecutionLease
@@ -159,6 +165,7 @@ func newSelectionFixtureWithPolicy(t *testing.T, store *stateStore, strategy str
 	} else {
 		var request EnhancementGroupGrantReviewRequest
 		svc, request, reader, _ = enhancementExecutionFixture(t, store)
+		request.Permissions.Hedge, request.Permissions.ActiveProbe = &hedge, &probe
 		config := runtimeConfigForMutationTest(t, svc, request.ProfileID)
 		policy := config.RuntimePolicy
 		policy.Strategy = strategy
@@ -660,6 +667,112 @@ func TestScopedSelectionTicketContextKeepsOneShotDefaultAndAuthorityFences(t *te
 			}
 			if mode == "source_changed" && ticket.Current() {
 				t.Fatal("source ABA revived the original lease")
+			}
+		})
+	}
+}
+
+func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
+	for _, mode := range []string{"cold", "probe_only", "active_trial", "strong_exact", "persisted_exact", "pause", "revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := newFileStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newSelectionFixtureWithGrant(t, store, "bandwidth_first", mode != "probe_only", mode == "probe_only")
+			defer f.svc.Close()
+			f.query.Target.Identity.Value = "download.customer.com"
+			f.query.SpeedDestination.Family = "ipv4"
+			for i := range f.query.Candidates {
+				f.query.Candidates[i].SemanticSHA256 = speedPriorHash(i)
+			}
+			speedTestCollection(t, &f, speedPriorHash("same underlay"))
+			if mode == "strong_exact" || mode == "persisted_exact" {
+				trainSpeedTestPair(t, &f, 64<<10, 512<<10)
+			}
+			if mode == "persisted_exact" {
+				if err := f.svc.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := newFileStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.svc = newServiceWithStore(reopened)
+				defer f.svc.Close()
+				f.reader = enhancementResumeAdmit(t, f.svc, f.lease.Binding().ProfileID, f.reader, time.UnixMilli(f.clock.Add(100)))
+				f.query.DNSContextID = "new-process-dns"
+				speedTestCollection(t, &f, speedPriorHash("same underlay"))
+			}
+			if mode == "active_trial" {
+				for i := 0; i < 3; i++ {
+					now := f.clock.Add(10)
+					branch := f.admission.facts.CandidateChains[0]
+					facts := RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: branch.CandidateIdentity, AttemptID: fmt.Sprintf("actual-baseline-%d", i),
+						Kind: "transport_opened", StartedAtUnixMS: now - 5, ObservedAtUnixMS: now, StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000,
+						AdapterChain: branch.NativeChain.Metadata().AdapterChain, NativeChain: branch.NativeChain}
+					flow, err := f.learner.AdmitEstablishedFlow(&scopedTransferTestAdmission{lease: f.lease, live: true, facts: facts})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for seq := int64(1); seq <= 3; seq++ {
+						scopedTransferWindow(t, f.learner, flow, f.clock, seq, time.Second, 64<<10)
+					}
+				}
+			}
+			r, ticket := f.prepare(t)
+			if mode == "persisted_exact" && (!ticket.StrongL1() || ticket.Health().Trial != nil || ticket.Health().TransferComparison != nil || len(ticket.private.speedKeys) == 0) {
+				t.Fatal("exact prior after restart", ticket.StrongL1(), ticket.Health().Trial != nil, ticket.Health().TransferComparison != nil, len(ticket.private.speedKeys), len(f.learner.private.core.priors.view.Load().rows))
+			}
+			if mode == "strong_exact" && !ticket.StrongL1() || mode == "active_trial" && ticket.Health().Trial == nil {
+				t.Fatal("missing warm/trial control fixture")
+			}
+			ids := [2]string{r.OrderedCandidateIdentities[0], r.OrderedCandidateIdentities[1]}
+			chains := [2]RuntimeEnhancementTargetNativeChainCustody{ticket.private.captures[ids[0]].custody, ticket.private.captures[ids[1]].custody}
+			claim := func() func(context.Context) bool {
+				_, current := ticket.ClaimTLSHelloRace(t.Context(), ids, chains)
+				return current
+			}
+			if _, current := ticket.ClaimTLSHelloRace(t.Context(), ids, [2]RuntimeEnhancementTargetNativeChainCustody{chains[1], chains[0]}); current != nil {
+				t.Fatal("swapped native handles admitted")
+			}
+			current := claim()
+			if mode == "probe_only" || mode == "active_trial" || mode == "strong_exact" || mode == "persisted_exact" {
+				if current != nil {
+					t.Fatal("ineligible target or probe grant obtained a race")
+				}
+				return
+			}
+			if current == nil || !current(t.Context()) || claim() != nil {
+				t.Fatal("race permit was missing or replayable", r, ticket.private.healthReadStage)
+			}
+			b := f.lease.Binding()
+			now := time.UnixMilli(f.clock.Load())
+			switch mode {
+			case "pause":
+				revision := uint64(0)
+				target := f.query.Target.Identity
+				payload := setRuntimeTargetTransferPausedPayload{ProfileID: b.ProfileID, ExpectedConfigurationRevision: b.ConfigurationRevision,
+					ExpectedControlRevision: &revision, Paused: new(bool), Target: runtimeTargetMutationIdentity{Kind: string(target.Kind), Value: target.Value, Port: target.Port, Protocol: string(target.Protocol), Family: string(target.Family)}}
+				*payload.Paused = true
+				command := mutationRequestForTest(t, now, 937010, CoreMutationSetRuntimeTargetTransferPaused, payload)
+				out, err := f.svc.executeCoreMutationAt(t.Context(), command, now)
+				if err != nil || out.State != MutationStateCommitted {
+					t.Fatal("pause", out, err)
+				}
+			case "revoke":
+				command := mutationRequestForTest(t, now, 937011, CoreMutationRevokeEnhancementGrant, revokeEnhancementGrantMutationPayload{ProfileID: b.ProfileID, RecordID: b.RecordID,
+					ExpectedRecordRevision: b.RecordRevision, ExpectedRecordSHA256: b.RecordSHA256, ExpectedCollectionRevision: b.CollectionRevision, ExpectedSlotRevision: b.SlotRevision})
+				out, err := f.svc.executeCoreMutationAt(t.Context(), command, now)
+				if err != nil || out.State != MutationStateCommitted {
+					t.Fatal("revoke", out, err)
+				}
+			case "cold":
+				f.clock.Store(ticket.private.until)
+			}
+			if current(t.Context()) {
+				t.Fatal("stale authority remained usable")
 			}
 		})
 	}

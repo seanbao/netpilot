@@ -265,6 +265,15 @@ func TestScopedNativeSpeedPriorHierarchyDecayAndLivePrecedence(t *testing.T) {
 	if err != nil || result.Plan.ReasonCode != RoutePlanReasonTransferCollection || len(result.SpeedPriorPairs) != 0 {
 		t.Fatal("live collection lost precedence", result, err)
 	}
+	policy.MaxParallelAttempts, policy.FallbackPermissions.AllowHedge = 2, true
+	hedgeRank, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = hedgeRank.Rank(input)
+	if err != nil || !result.StrongL1(now) || result.Plan.ReasonCode != RoutePlanReasonTransferCollection || len(result.SpeedPriorPairs) != 0 {
+		t.Fatal("collection must preserve an independent exact-prior race veto", result, err)
+	}
 	input.TransferCollectionPreference = nil
 	input.Health = []ScopedNativeRankHealth{{Identity: "other", Health: PathHealth{ContextID: input.Network.OpaqueID, State: PathHealthQuarantined, CircuitOpenUntilUnixMS: now + 900}}}
 	result, err = ranker.Rank(input)
@@ -277,5 +286,36 @@ func TestScopedNativeSpeedPriorHierarchyDecayAndLivePrecedence(t *testing.T) {
 	result, err = ranker.Rank(input)
 	if err != nil || len(result.SpeedPriorPairs) != 0 {
 		t.Fatal("zero weight applied prior", result, err)
+	}
+}
+
+func TestScopedTLSHelloRankUsesCanonicalStaggerAndHealthFilter(t *testing.T) {
+	graph, policy := rankFixture(t, "latency_first", 491)
+	candidates := []ScopedNativeRankCandidate{{Identity: "a", Direction: "direct"}, {Identity: "b", Direction: "proxy"}}
+	_, input := scopedNativeRankFixture(t)
+	input.ColdOriginalIdentity = "a"
+	r, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.Rank(input)
+	if err != nil || result.Plan.Secondary == nil || *result.Plan.Secondary != result.Plan.OrderedCandidates[1] || result.Plan.HedgeDelayMS != 150 {
+		t.Fatal("missing calibrated Rank secondary", result, err)
+	}
+	input.ColdOriginalIdentity = ""
+	input.Health = []ScopedNativeRankHealth{{Identity: "b", Health: PathHealth{ContextID: input.Network.OpaqueID, State: PathHealthQuarantined, CircuitOpenUntilUnixMS: input.NowUnixMS + 1000}}}
+	result, err = r.Rank(input)
+	if err != nil || result.Plan.Secondary != nil || len(result.OrderedCandidateIdentities) != 1 {
+		t.Fatal("health-excluded candidate acquired a race lane", result, err)
+	}
+	input.Health = nil
+	policy.MaxParallelAttempts, policy.FallbackPermissions.AllowHedge = 1, false
+	r, err = PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = r.Rank(input)
+	if err != nil || result.Plan.Secondary != nil || result.Plan.HedgeDelayMS != 0 {
+		t.Fatal("serial policy acquired a secondary", result, err)
 	}
 }

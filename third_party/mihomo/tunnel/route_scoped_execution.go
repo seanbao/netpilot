@@ -84,7 +84,7 @@ type RouteScopedPermitFacts struct {
 	OriginalRootName, OriginalRootRuntimeIdentity, OriginalRootSemanticSHA256    string
 	ScopeBindingOrdinal                                                          uint32
 	RuleSpace, RuleFingerprint, OriginalAdapter                                  string
-	WithinOriginalGroup, DirectToProxy, ProxyToDirect                            bool
+	WithinOriginalGroup, DirectToProxy, ProxyToDirect, Hedge                     bool
 	Target                                                                       RouteScopedCanonicalTarget
 	ValidUntilUnixMS                                                             int64
 }
@@ -975,6 +975,7 @@ type routeScopedProxy struct {
 	candidateFacts         []RouteScopedCandidateFact
 	observationCustody     RouteScopedObservationCustody
 	selectionTicket        RouteScopedTCPSelectionTicket
+	helloReceipt           *RouteScopedTLSHelloReceipt
 	directConnect          atomic.Pointer[dialer.TCPConnectReceipt]
 	proxySetup             atomic.Pointer[routeScopedProxySetupReceipt]
 }
@@ -982,6 +983,9 @@ type routeScopedProxy struct {
 type routeScopedProxySetupReceipt struct{ receipt C.ScopedProxySetupReceipt }
 
 func (p *routeScopedProxy) ObserveScopedProxySetup(ctx context.Context, m *C.Metadata, conn net.Conn, observed C.ScopedProxySetupReceipt) {
+	if ctx == nil || ctx.Value(scopedTLSAttemptKey{}) != nil {
+		return
+	}
 	receipt := observed
 	if !C.IsActualScopedProxySetupReceipt(receipt) || receipt == nil || p == nil || ctx == nil || ctx.Err() != nil || !receipt.Matches(conn) || !p.leafInvoked.Load() || p.network != C.TCP ||
 		len(p.branch) == 0 || !p.matchesMetadata(m) || p.attemptID.Load() == 0 || !p.current(ctx, m) || receipt.RequestedAddress() != m.RemoteAddress() {
@@ -997,6 +1001,9 @@ func (p *routeScopedProxy) ObserveScopedProxySetup(ctx context.Context, m *C.Met
 }
 
 func (p *routeScopedProxy) ObserveScopedDirectConnect(ctx context.Context, m *C.Metadata, conn net.Conn, receipt *dialer.TCPConnectReceipt) {
+	if ctx == nil || ctx.Value(scopedTLSAttemptKey{}) != nil {
+		return
+	}
 	if p == nil || receipt == nil || !receipt.Matches(conn) || !p.leafInvoked.Load() || p.network != C.TCP ||
 		len(p.branch) == 0 || p.branch[len(p.branch)-1].Type() != C.Direct || !p.matchesMetadata(m) || p.attemptID.Load() == 0 ||
 		!p.current(ctx, m) || receipt.Destination().Port() != m.DstPort {
@@ -1132,6 +1139,9 @@ func (p *routeScopedProxy) CheckAdapter(ctx context.Context, m *C.Metadata, adap
 		return ctx, C.ErrScopedExecutionRevoked
 	}
 	if depth == len(p.branch)-1 {
+		if race, _ := ctx.Value(scopedTLSAttemptKey{}).(*scopedTLSAttempt); race != nil && !race.authorized(ctx) {
+			return ctx, C.ErrScopedExecutionRevoked
+		}
 		p.leafInvoked.Store(true)
 	}
 	return context.WithValue(ctx, routeScopedDepthKey{}, depth+1), nil
@@ -1159,6 +1169,9 @@ func (p *routeScopedProxy) CheckDirectDestination(ctx context.Context, m *C.Meta
 	if leaf.Type() != C.Direct && leaf.Type() != C.Compatible {
 		return C.ErrScopedExecutionRevoked
 	}
+	if race, _ := ctx.Value(scopedTLSAttemptKey{}).(*scopedTLSAttempt); race != nil && !race.authorized(ctx) {
+		return C.ErrScopedExecutionRevoked
+	}
 	destination = destination.Unmap()
 	if fixed := routeScopedFixedDestination(p); fixed.IsValid() && destination != fixed {
 		return C.ErrScopedExecutionRevoked
@@ -1169,7 +1182,13 @@ func (p *routeScopedProxy) CheckDirectDestination(ctx context.Context, m *C.Meta
 	return nil
 }
 
-func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (result C.Conn, resultErr error) {
+func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+	return p.openTCPLeaf(ctx, m, nil)
+}
+
+// A speculative adapter return remains in the attempt's exclusive custody.
+// Only the race coordinator may promote it after joining the other worker.
+func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race *scopedTLSAttempt) (result C.Conn, resultErr error) {
 	observer := installedSelectionDiagnosticObserver.Load()
 	diagnosticStage := diagnosticActorInitialGuard
 	adapterInvoked, adapterReturned, currentKnown, currentAfterAdapter := false, false, false, false
@@ -1187,7 +1206,7 @@ func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (resu
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	ctx = C.WithScopedExecutionGuard(ctx, p)
-	if !p.touchRoot(ctx, m) {
+	if race == nil && !p.touchRoot(ctx, m) {
 		diagnosticStage = diagnosticActorTouchGuard
 		return nil, C.ErrScopedExecutionRevoked
 	}
@@ -1197,13 +1216,28 @@ func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (resu
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	p.attemptStartedAtUnixMS.Store(started.UnixMilli())
-	actualMatchAttempt := beginRouteObservedTCPAttempt(ctx, m, p)
+	var actualMatchAttempt *RouteObservedTCPAttempt
+	if race == nil {
+		actualMatchAttempt = beginRouteObservedTCPAttempt(ctx, m, p)
+	} else {
+		if !race.authorized(ctx) {
+			return nil, C.ErrScopedExecutionRevoked
+		}
+		ctx = context.WithValue(ctx, scopedTLSAttemptKey{}, race)
+	}
 	if actualMatchAttempt != nil {
 		ctx = C.WithNativeRouteAdapterObserver(ctx, actualMatchAttempt)
 		defer func() { actualMatchAttempt.settle(ctx, m, result, resultErr) }()
 	}
+	if race != nil && !race.beginDial(ctx) {
+		return nil, C.ErrScopedExecutionRevoked
+	}
 	adapterInvoked = true
 	conn, err := p.entry.DialContext(ctx, m)
+	if race != nil {
+		race.dialFinished = time.Now()
+		race.retain(conn)
+	}
 	diagnosticAdapterErr, adapterErrorKnown = err, true
 	adapterReturned = conn != nil
 	// Replace only this original check with its existing optional diagnostic
@@ -1214,7 +1248,14 @@ func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (resu
 	}
 	currentAfterAdapter = p.allocationCurrentWithDiagnostic(ctx, m, nil, postAdapterGuard)
 	currentKnown = true
-	if !currentAfterAdapter || ctx.Err() != nil {
+	if race != nil {
+		if !currentAfterAdapter || !race.authorized(ctx) {
+			return nil, C.ErrScopedExecutionRevoked
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else if !currentAfterAdapter || ctx.Err() != nil {
 		diagnosticStage = diagnosticActorPostAdapterGuard
 		returned := conn != nil
 		if conn != nil {
@@ -1252,6 +1293,14 @@ func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (resu
 		conn.AppendToChains(p.execution.candidateRoot)
 	}
 	p.returnedChain = append([]string(nil), conn.Chains()...)
+	diagnosticStage = diagnosticActorConnection
+	if race != nil {
+		return conn, nil
+	}
+	return p.promoteTCPLeaf(m, conn, started), nil
+}
+
+func (p *routeScopedProxy) promoteTCPLeaf(m *C.Metadata, conn C.Conn, started time.Time) C.Conn {
 	flow := newRouteScopedTCPFlow(p, m, conn, started)
 	if p.leafInvoked.Load() && flow == nil && !p.deferControlOutcomes {
 		p.observeTCPOutcome(m, started, "adapter_return", nil, 0, 0, false)
@@ -1260,8 +1309,7 @@ func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (resu
 	if flow != nil {
 		flow.responseConn.CompareAndSwap(nil, wrapped)
 	}
-	diagnosticStage = diagnosticActorConnection
-	return wrapped, nil
+	return wrapped
 }
 
 func (p *routeScopedProxy) ListenPacketContext(ctx context.Context, m *C.Metadata) (C.PacketConn, error) {

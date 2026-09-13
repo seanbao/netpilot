@@ -373,6 +373,21 @@ type autoCloseProxyAdapter struct {
 	closeErr  error
 }
 
+// SupportsScopedTLSHelloRace checks the concrete eager transport behind the
+// parser's lifetime wrapper. Multiplexed, custom and lazy dialers decline.
+func (p *autoCloseProxyAdapter) SupportsScopedTLSHelloRace() bool {
+	switch leaf := p.ProxyAdapter.(type) {
+	case *Direct:
+		return !leaf.tfo
+	case *Http:
+		return leaf.option.DialerForAPI == nil && leaf.option.DialerProxy == "" && !leaf.option.TFO
+	case *Socks5:
+		return leaf.option.DialerForAPI == nil && leaf.option.DialerProxy == "" && !leaf.option.TFO
+	default:
+		return false
+	}
+}
+
 func (p *autoCloseProxyAdapter) DNSPublicationParticipant() *dnspublication.Participant {
 	if adapter, ok := p.ProxyAdapter.(dnspublication.Adapter); ok {
 		return adapter.DNSPublicationParticipant()

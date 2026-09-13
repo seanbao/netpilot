@@ -222,6 +222,26 @@ type runtimeEnhancementTargetLearningEntry struct {
 	datagramAttemptsTruncated  bool
 }
 
+// Snapshot the inputs that could make a cold selection warm or put a trial
+// in progress. A publication during inspection or either attempt withdraws
+// the race without refreshing its original Rank decision.
+type scopedTLSRaceLearning struct {
+	priors   *speedPriorView
+	transfer *runtimeScopedTransferState
+	trial    *RuntimeEnhancementTransferTrial
+}
+
+func (p *runtimeEnhancementTargetLearner) tlsRaceLearning(key runtimeEnhancementLearningKey) (state scopedTLSRaceLearning) {
+	if p.core != nil {
+		state.priors = p.core.priors.view.Load()
+	}
+	if view := p.cache.view.Load(); view != nil {
+		entry := view.entries[key]
+		state.transfer, state.trial = entry.transfer, entry.trial
+	}
+	return
+}
+
 type runtimeCompletedPassiveHealth struct {
 	snapshot      routing.TargetEvidenceSnapshot
 	adoptions     []RuntimeEnhancementTargetTransferAdoption

@@ -1409,8 +1409,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                     .permissions.activeProbe ||
                                                 review.permissions.hedge)
                                               Text(s(
-                                                  '当前 Android 换线执行器仅支持逐一尝试线路。主动探测与并发回退许可会随本次授权保存。',
-                                                  'Android currently tries scoped paths one at a time. Probing and hedging permissions are saved with this grant.')),
+                                                  '允许并发回退时，冷启动 TLS 连接可在两条授权线路上竞速握手。应用数据只走胜出线路。',
+                                                  'With hedging allowed, a cold TLS connection can race its handshake on two authorized paths. Only the winner carries application data.')),
                                             const SizedBox(height: 12),
                                             Text(s(
                                                 '未保存前不会授权。授权只影响后续新连接，不迁移已建立连接，也不重放请求。配置、网络或成员变化可能要求重新审阅。',
@@ -2846,8 +2846,8 @@ class _GrantPresetBar extends StatelessWidget {
         const Key('grant-preset-boost'),
         Icons.bolt_rounded,
         text('允许主动探测与备用尝试', 'Active probing & backup attempts'),
-        text('保存主动探测与并发回退许可。当前 Android 在授权范围内依次尝试线路。',
-            'Save active probing and hedged fallback permissions. Android currently tries authorized paths in sequence.'),
+        text('允许主动探测。冷启动 TLS 握手可在最多两条授权线路上竞速。',
+            'Allow active probes and cold-start TLS handshake races on up to two authorized paths.'),
       ),
       (
         _GrantPreset.custom,

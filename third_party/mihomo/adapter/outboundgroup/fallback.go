@@ -37,19 +37,20 @@ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
 	if err != nil {
 		return nil, err
 	}
+	speculative := scoped && scopedTLSHelloAttempt(ctx, metadata)
 	if !scoped {
 		proxy = f.findAliveProxy(true)
-	} else {
+	} else if !speculative {
 		f.Touch()
 	}
 	c, err := proxy.DialContext(ctx, metadata)
 	if err == nil {
 		c.AppendToChains(f)
-	} else {
+	} else if !speculative {
 		f.onDialFailed(proxy.Type(), err, f.healthCheck)
 	}
 
-	if N.NeedHandshake(c) {
+	if !speculative && N.NeedHandshake(c) {
 		c = callback.NewFirstWriteCallBackConn(c, func(err error) {
 			if err == nil {
 				f.onDialSuccess()

@@ -552,7 +552,7 @@ void main() {
     }
     expect(
         find.textContaining(
-            'Android currently tries authorized paths in sequence.'),
+            'cold-start TLS handshake races on up to two authorized paths.'),
         findsOneWidget);
     expect(client.previews, 0);
     expect(tester.takeException(), isNull);

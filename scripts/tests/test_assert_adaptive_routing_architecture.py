@@ -18,6 +18,10 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             # Prove its updated composition/resolution gates are green before mutations.
             focused_paths = {
                 "internal/appservice/runtime_route_plan_snapshot.go",
+                "internal/appservice/enhancement_runtime_binding.go",
+                "third_party/mihomo/tunnel/route_dial.go",
+                "third_party/mihomo/tunnel/route_scoped_tls_race.go",
+                "third_party/mihomo/tunnel/route_scoped_tls_hello.go",
                 "third_party/mihomo/tunnel/tunnel.go",
                 "third_party/mihomo/tunnel/route_resolution.go",
             }
@@ -25,6 +29,40 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
                 item for item in check(root)
                 if item.path.relative_to(root).as_posix() in focused_paths
             ])
+
+    def test_tls_hello_race_rejects_unsafe_mutations(self) -> None:
+        tunnel = "third_party/mihomo/tunnel/"
+        for label, relative, before, after, message in (
+            ("arbitrary slice", tunnel + "route_scoped_tls_race.go", "hello *sealedClientHello) error",
+             "hello []byte) error", "only a sealed ClientHello"),
+            ("arbitrary write", tunnel + "route_scoped_tls_race.go", "socket.Write([]byte(hello.wire))",
+             "socket.Write(arbitrary)", "only a sealed ClientHello"),
+            ("second writer", tunnel + "route_dial.go", "remote.Write(peekBytes)",
+             "remote.Write(peekBytes); remote.Write(other)", "unreviewed general writer"),
+            ("reuse general writer", tunnel + "route_scoped_tls_race.go", "if err = writeSealedClientHello",
+             "completeTCPRouteHandshake(inbound, socket, peek)\n if err = writeSealedClientHello", "one post-dial caller"),
+            ("second constructor", tunnel + "route_scoped_tls_race.go", "type scopedTLSRace struct",
+             "var forged = &sealedClientHello{wire: payload}\ntype scopedTLSRace struct", "only full wire inspection"),
+            ("replace sealed wire", tunnel + "route_scoped_tls_race.go", "deadline, _ := ctx.Deadline()",
+             "hello.wire = arbitrary\n deadline, _ := ctx.Deadline()", "only full wire inspection"),
+            ("repeat sealed write", tunnel + "route_scoped_tls_race.go", "if err = writeSealedClientHello",
+             "writeSealedClientHello(ctx, a, socket, hello)\n if err = writeSealedClientHello", "only once"),
+            ("missing native hedge", tunnel + "route_scoped_tcp_sequence.go", "!primary.execution.facts.Hedge ||",
+             "", "winning grant Hedge"),
+            ("probe as hedge", "internal/appservice/enhancement_runtime_binding.go", "*b.Permissions.Hedge",
+             "*b.Permissions.ActiveProbe", "winning grant Hedge"),
+            ("publish before cleanup", tunnel + "route_scoped_tls_race.go", "if err := loser.stopAndJoin();",
+             "inbound.Write(winner.response.wire)\n if err := loser.stopAndJoin();", "before publication"),
+            ("ignore close error", tunnel + "route_scoped_tls_race.go", "if err := loser.stopAndJoin(); err != nil",
+             "if err := loser.stopAndJoin(); false", "before publication"),
+            ("skip worker join", tunnel + "route_scoped_tls_race.go", "<-a.done", "// skip join", "before publication"),
+        ):
+            with self.subTest(label=label), self.fixture() as root:
+                path = root / relative
+                source = path.read_text(encoding="utf-8")
+                self.assertIn(before, source)
+                path.write_text(source.replace(before, after, 1), encoding="utf-8")
+                self.assertTrue(any(message in v.detail for v in check(root)))
 
     def test_second_production_planner_is_rejected(self) -> None:
         with self.fixture() as root:
@@ -751,6 +789,15 @@ class AdaptiveRoutingArchitectureTest(unittest.TestCase):
             "val installer = routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller()\n"
             "}\n",
         )
+
+        for relative in (
+            "third_party/mihomo/tunnel/route_scoped_tls_hello.go",
+            "third_party/mihomo/tunnel/route_scoped_tls_race.go",
+            "third_party/mihomo/tunnel/route_scoped_tcp_sequence.go",
+            "internal/appservice/enhancement_target_selection.go",
+            "internal/appservice/enhancement_runtime_binding.go",
+        ):
+            self.write(root, relative, (REPOSITORY / relative).read_text(encoding="utf-8"))
 
         class FixtureContext:
             def __enter__(self_nonlocal):

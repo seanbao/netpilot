@@ -52,6 +52,9 @@ type RouteScopedTCPSelectionFacts struct {
 }
 
 func (p *routeScopedProxy) selectionObservation() RouteScopedTCPSelectionFacts {
+	if p.helloReceipt != nil {
+		return RouteScopedTCPSelectionFacts{}
+	}
 	f := p.selectionFacts
 	f.SelectedCandidateIdentity = p.execution.candidateIdentity
 	f.ActualAttemptLane = p.attemptLane
@@ -433,6 +436,9 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 		Kind: "transport_opened", StartedAtUnixMS: dialStarted.UnixMilli(), ObservedAtUnixMS: now.UnixMilli(),
 		StartedUnixNS: now.UnixNano(), ObservedUnixNS: now.UnixNano(), ElapsedMS: now.Sub(dialStarted).Milliseconds(),
 		AdapterChain: append([]string(nil), conn.Chains()...), RequestedAddress: requestedAddress, DestinationIsFakeIP: m.RouteTargetIdentity().DestinationIsFakeIP}}
+	if p.helloReceipt != nil {
+		flow.facts.ElapsedMS = p.helloReceipt.DialDuration().Milliseconds()
+	}
 	if !flow.facts.DestinationIsFakeIP && requestedAddress != "" && m.Host == "" && p.resolution.literalOrigin == requestedAddress {
 		flow.facts.OriginAddress = requestedAddress
 	}
@@ -513,6 +519,9 @@ func (p *routeScopedProxy) observeTCPOutcome(m *C.Metadata, started time.Time, k
 		AttemptID:       fmt.Sprintf("native-scoped-tcp-v1:%d", p.attemptID.Load()),
 		StartedAtUnixMS: started.UnixMilli(), ObservedAtUnixMS: now.UnixMilli(), ElapsedMS: now.Sub(started).Milliseconds(),
 		UploadBytes: up, DownloadBytes: down, CloseFailed: closeFailed}}
+	if kind == "adapter_return" && p.helloReceipt != nil {
+		o.facts.ElapsedMS = p.helloReceipt.DialDuration().Milliseconds()
+	}
 	o.facts.Selection = p.selectionObservation()
 	o.facts.Candidates = append([]RouteScopedCandidateFact(nil), p.candidateFacts...)
 	o.facts.AdapterChain = append([]string(nil), p.returnedChain...)
@@ -614,7 +623,7 @@ type routeScopedResponseWaiting struct {
 }
 
 func (c *routeScopedTCPConn) ownsResponseObservation() bool {
-	return c != nil && c.flow != nil && c.actor != nil && c.flow.actor == c.actor &&
+	return c != nil && c.flow != nil && c.actor != nil && c.flow.actor == c.actor && c.actor.helloReceipt == nil &&
 		c.flow.responseConn.Load() == c && !c.flow.dialStarted.IsZero()
 }
 

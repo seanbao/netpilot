@@ -66,19 +66,20 @@ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Co
 	if err != nil {
 		return nil, err
 	}
+	speculative := scoped && scopedTLSHelloAttempt(ctx, metadata)
 	if !scoped {
 		proxy = u.fast(true)
-	} else {
+	} else if !speculative {
 		u.Touch()
 	}
 	c, err = proxy.DialContext(ctx, metadata)
 	if err == nil {
 		c.AppendToChains(u)
-	} else {
+	} else if !speculative {
 		u.onDialFailed(proxy.Type(), err, u.healthCheck)
 	}
 
-	if N.NeedHandshake(c) {
+	if !speculative && N.NeedHandshake(c) {
 		c = callback.NewFirstWriteCallBackConn(c, func(err error) {
 			if err == nil {
 				u.onDialSuccess()

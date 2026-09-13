@@ -15,6 +15,7 @@ import (
 
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/dnspublication"
+	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/loopback"
@@ -836,12 +837,13 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		return
 	}
 
+	inspectionDeadline := time.Now().Add(tlsHelloInspectionBudget)
 	peekMutex := sync.Mutex{}
 	if !conn.Peeked() {
 		peekMutex.Lock()
 		go func() {
 			defer peekMutex.Unlock()
-			_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			_ = conn.SetReadDeadline(inspectionDeadline.Add(-50 * time.Millisecond))
 			_, _ = conn.Peek(1)
 			_ = conn.SetReadDeadline(time.Time{})
 		}()
@@ -883,6 +885,22 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	}
 	if pureDialMetadata {
 		dialMetadata = metadata.Pure()
+	}
+	if scoped, ok := proxy.(*routeScopedProxy); ok && dialMetadata.RouteScopedExecution == scoped {
+		if race := claimScopedTLSHelloRace(ctx, scoped); race != nil {
+			if hello := inspectScopedClientHello(conn, &peekMutex, inspectionDeadline); hello != nil {
+				winner := race.run(ctx, dialMetadata, conn, hello)
+				if winner != nil {
+					copyTCPRouteDialOutcome(metadata, winner.metadata)
+					metadata.RouteScopedExecution = winner.actor
+					if winner.metadata.DstIP.IsValid() {
+						metadata.DstIP = winner.metadata.DstIP
+					}
+					relayTrackedTCP(conn, winner.conn, metadata, rule, winner.actor, &peekMutex, winner.upload, winner.download)
+				}
+				return
+			}
+		}
 	}
 	dialStartedAt := time.Now()
 	// A cancelled hedge may report its error after the winner is published.
@@ -934,11 +952,14 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 			return
 		}
 	}
-	logMetadata(metadata, rule, remoteConn)
-
 	scoped, _ := winningProxy.(*routeScopedProxy)
+	relayTrackedTCP(conn, remoteConn, metadata, rule, scoped, &peekMutex, peekLen, 0)
+}
+
+func relayTrackedTCP(conn *N.BufferedConn, remoteConn C.Conn, metadata *C.Metadata, rule C.Rule, scoped *routeScopedProxy, peekMutex *sync.Mutex, up, down int) {
+	logMetadata(metadata, rule, remoteConn)
 	recordObservedRouteSource(metadata, remoteConn.Chains(), scoped, false)
-	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
+	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(up), int64(down), true)
 	defer func(remoteConn C.Conn) {
 		_ = remoteConn.Close()
 	}(remoteConn)

@@ -1,0 +1,442 @@
+package tunnel
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"io"
+	"slices"
+	"sync"
+	"time"
+
+	N "github.com/metacubex/mihomo/common/net"
+	"golang.org/x/crypto/cryptobyte"
+)
+
+const (
+	tlsHelloInspectionBudget = 250 * time.Millisecond
+	maxClientHelloRecord     = 4096
+	maxServerHelloFlight     = 32 << 10
+	maxServerHelloRecords    = 4
+)
+
+var errScopedTLSHello = errors.New("unsupported scoped TLS hello")
+
+// A string owns immutable wire bytes, independent of the inbound bufio.Reader.
+// The sole constructor runs the complete conservative wire grammar below.
+type sealedClientHello struct {
+	wire  string
+	offer tlsHelloOffer
+}
+
+type tlsHelloOffer struct {
+	session                           string
+	ciphers, versions, groups, shares map[uint16]bool
+	extensions                        map[uint16]bool
+	protocols                         map[string]bool
+	psks                              int
+	pskModes                          []byte
+}
+
+func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time.Time) *sealedClientHello {
+	peek.Lock()
+	defer peek.Unlock()
+	if !time.Now().Before(deadline) || c.SetReadDeadline(deadline) != nil {
+		return nil
+	}
+	defer c.SetReadDeadline(time.Time{})
+	header, err := c.Peek(5)
+	if err != nil || header[0] != 22 || header[1] != 3 || header[2] < 1 || header[2] > 3 {
+		return nil
+	}
+	size := 5 + int(binary.BigEndian.Uint16(header[3:]))
+	if size > maxClientHelloRecord || size >= c.Reader().Size() {
+		return nil // A full reader cannot establish the absence of buffered trailing bytes.
+	}
+	record, err := c.Peek(size)
+	if err != nil || c.Buffered() != size || !time.Now().Before(deadline) {
+		return nil
+	}
+	offer, ok := parseScopedClientHello(record[5:])
+	if !ok || !time.Now().Before(deadline) {
+		return nil
+	}
+	return &sealedClientHello{wire: string(record), offer: offer}
+}
+
+type tlsBytes = cryptobyte.String
+
+func tlsZeroByte(b *tlsBytes) bool {
+	var v uint8
+	return b.ReadUint8(&v) && v == 0
+}
+
+func tlsWordSet(b tlsBytes) (map[uint16]bool, bool) {
+	if len(b) == 0 || len(b)%2 != 0 {
+		return nil, false
+	}
+	values := make(map[uint16]bool)
+	for !b.Empty() {
+		var v uint16
+		b.ReadUint16(&v)
+		if values[v] {
+			return nil, false
+		}
+		values[v] = true
+	}
+	return values, true
+}
+
+// Every admitted extension has a complete known grammar. Unknown forms take
+// the ordinary serial path. GREASE extension bodies are opaque by definition.
+func tlsGrease(v uint16) bool { return byte(v) == byte(v>>8) && v&0xf == 0xa }
+
+func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
+	var body, id, ciphers, compression, exts tlsBytes
+	var kind uint8
+	var version uint16
+	if !msg.ReadUint8(&kind) || kind != 1 || !msg.ReadUint24LengthPrefixed(&body) || !msg.Empty() ||
+		!body.ReadUint16(&version) || version != tls.VersionTLS12 || !body.Skip(32) ||
+		!body.ReadUint8LengthPrefixed(&id) || len(id) > 32 || !body.ReadUint16LengthPrefixed(&ciphers) ||
+		!body.ReadUint8LengthPrefixed(&compression) || !bytes.Equal(compression, []byte{0}) {
+		return o, false
+	}
+	o.session = string(id)
+	o.ciphers, ok = tlsWordSet(ciphers)
+	if !ok {
+		return o, false
+	}
+	o.versions = map[uint16]bool{tls.VersionTLS12: true}
+	o.extensions = make(map[uint16]bool)
+	if !body.Empty() && (!body.ReadUint16LengthPrefixed(&exts) || !body.Empty()) {
+		return o, false
+	}
+	for !exts.Empty() {
+		var typ uint16
+		var data tlsBytes
+		if !exts.ReadUint16(&typ) || !exts.ReadUint16LengthPrefixed(&data) || o.extensions[typ] ||
+			typ == 0x002a || typ == 0xfe0d || typ == 0xfd00 || typ == 41 && !exts.Empty() ||
+			!o.clientExtension(typ, data) {
+			return o, false
+		}
+		o.extensions[typ] = true
+	}
+	for group := range o.shares {
+		if !o.groups[group] {
+			return o, false
+		}
+	}
+	if o.psks > 0 && (!o.versions[tls.VersionTLS13] || len(o.pskModes) == 0) {
+		return o, false
+	}
+	return o, o.versions[tls.VersionTLS12] || o.versions[tls.VersionTLS13]
+}
+
+func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
+	var list, value tlsBytes
+	switch typ {
+	case 0: // The only supported SNI name type is host_name, at most once.
+		return b.ReadUint16LengthPrefixed(&list) && b.Empty() && tlsZeroByte(&list) &&
+			list.ReadUint16LengthPrefixed(&value) && list.Empty() && tlsServerName(value)
+	case 5: // OCSP with empty responder and request-extension lists.
+		return bytes.Equal(b, []byte{1, 0, 0, 0, 0})
+	case 10, 13, 50:
+		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() {
+			return false
+		}
+		words, ok := tlsWordSet(list)
+		if typ == 10 {
+			o.groups = words
+		}
+		return ok
+	case 11:
+		return b.ReadUint8LengthPrefixed(&list) && b.Empty() && bytes.Contains(list, []byte{0})
+	case 16:
+		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() || list.Empty() {
+			return false
+		}
+		o.protocols = make(map[string]bool)
+		for !list.Empty() {
+			if !list.ReadUint8LengthPrefixed(&value) || value.Empty() {
+				return false
+			}
+			o.protocols[string(value)] = true
+		}
+		return true
+	case 18, 22, 23, 49: // SCT, encrypt_then_mac, extended_master_secret, post_handshake_auth
+		return b.Empty()
+	case 21:
+		return len(bytes.Trim(b, "\x00")) == 0
+	case 27: // compress_certificate
+		if !b.ReadUint8LengthPrefixed(&list) || !b.Empty() {
+			return false
+		}
+		_, ok := tlsWordSet(list)
+		return ok
+	case 35: // TLS 1.2 session ticket, opaque.
+		return true
+	case 41:
+		var binders tlsBytes
+		if !b.ReadUint16LengthPrefixed(&list) || list.Empty() || !b.ReadUint16LengthPrefixed(&binders) || !b.Empty() {
+			return false
+		}
+		for !list.Empty() {
+			if !list.ReadUint16LengthPrefixed(&value) || value.Empty() || !list.Skip(4) ||
+				!binders.ReadUint8LengthPrefixed(&value) || len(value) < 32 {
+				return false
+			}
+			o.psks++
+		}
+		return binders.Empty()
+	case 43:
+		if !b.ReadUint8LengthPrefixed(&list) || !b.Empty() {
+			return false
+		}
+		var ok bool
+		o.versions, ok = tlsWordSet(list)
+		return ok
+	case 45:
+		if !b.ReadUint8LengthPrefixed(&list) || !b.Empty() || list.Empty() {
+			return false
+		}
+		o.pskModes = slices.Clone(list)
+		return true
+	case 51:
+		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() {
+			return false
+		}
+		o.shares = make(map[uint16]bool)
+		for !list.Empty() {
+			var g uint16
+			if !list.ReadUint16(&g) || o.shares[g] || !list.ReadUint16LengthPrefixed(&value) || !tlsKeyShare(g, value, false) {
+				return false
+			}
+			o.shares[g] = true
+		}
+		return true
+	case 0xff01: // Empty renegotiated_connection on an initial hello.
+		return bytes.Equal(b, []byte{0})
+	default:
+		return tlsGrease(typ)
+	}
+}
+
+// Validate the wire encoding of the reviewed named groups. Peer key
+// authentication and cryptographic negotiation still belong to the endpoints.
+func tlsKeyShare(group uint16, key []byte, server bool) bool {
+	switch group {
+	case 23:
+		return len(key) == 65 && key[0] == 4
+	case 24:
+		return len(key) == 97 && key[0] == 4
+	case 25:
+		return len(key) == 133 && key[0] == 4
+	case 29:
+		return len(key) == 32
+	case 30:
+		return len(key) == 56
+	case 4588: // X25519MLKEM768, encapsulation key vs ciphertext.
+		if server {
+			return len(key) == 1120
+		}
+		return len(key) == 1216
+	default:
+		return tlsGrease(group) && !server && len(key) > 0
+	}
+}
+
+func tlsServerName(name []byte) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	for _, label := range bytes.Split(name, []byte(".")) {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, ch := range label {
+			if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var helloRetryRandom = [...]byte{0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+	0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c}
+
+type scopedServerHello struct {
+	wire     []byte
+	complete time.Time
+	retry    bool
+}
+
+// Read only as far as the complete ServerHello requires. Any suffix returned
+// by that Read belongs to the retained prefix, even partway into a certificate.
+// The unread suffix stays on this socket for the ordinary relay.
+func readScopedServerHello(r io.Reader, offer *tlsHelloOffer) (scopedServerHello, error) {
+	var wire, msg []byte
+	var header [5]byte
+	var scratch [4096]byte
+	for record := 0; record < maxServerHelloRecords; record++ {
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			return scopedServerHello{}, err
+		}
+		length := int(binary.BigEndian.Uint16(header[3:]))
+		if header[0] != 22 || header[1] != 3 || header[2] != 3 || length == 0 || length > 16384 || len(wire)+5+length > maxServerHelloFlight {
+			return scopedServerHello{}, errScopedTLSHello
+		}
+		wire = append(wire, header[:]...)
+		for length > 0 {
+			chunk := scratch[:]
+			if length < len(chunk) {
+				chunk = chunk[:length]
+			}
+			n, err := r.Read(chunk)
+			wire, msg = append(wire, scratch[:n]...), append(msg, scratch[:n]...)
+			length -= n
+			if len(msg) > 0 && msg[0] != 2 {
+				return scopedServerHello{}, errScopedTLSHello
+			}
+			if len(msg) >= 4 {
+				end := 4 + (int(msg[1])<<16 | int(msg[2])<<8 | int(msg[3]))
+				if end > maxServerHelloFlight {
+					return scopedServerHello{}, errScopedTLSHello
+				}
+				if len(msg) >= end {
+					received := time.Now()
+					retry, ok := offer.serverHello(msg[4:end])
+					if !ok {
+						return scopedServerHello{}, errScopedTLSHello
+					}
+					return scopedServerHello{wire: wire, complete: received, retry: retry}, nil
+				}
+			}
+			if err != nil {
+				return scopedServerHello{}, err
+			}
+			if n == 0 {
+				return scopedServerHello{}, io.ErrNoProgress
+			}
+		}
+	}
+	return scopedServerHello{}, errScopedTLSHello
+}
+
+func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
+	var legacy, cipher uint16
+	var random []byte
+	var id, extensions tlsBytes
+	if !b.ReadUint16(&legacy) || legacy != tls.VersionTLS12 || !b.ReadBytes(&random, 32) ||
+		!b.ReadUint8LengthPrefixed(&id) || len(id) > 32 || !b.ReadUint16(&cipher) || !o.ciphers[cipher] ||
+		!tlsZeroByte(&b) || !b.Empty() && (!b.ReadUint16LengthPrefixed(&extensions) || !b.Empty()) {
+		return false, false
+	}
+	retry = bytes.Equal(random, helloRetryRandom[:])
+	exts := make(map[uint16]tlsBytes)
+	for !extensions.Empty() {
+		var typ uint16
+		var data tlsBytes
+		if !extensions.ReadUint16(&typ) || !extensions.ReadUint16LengthPrefixed(&data) {
+			return false, false
+		}
+		if _, dup := exts[typ]; dup || !o.extensions[typ] && !(retry && typ == 44 || typ == 0xff01 && o.ciphers[0x00ff]) {
+			return false, false
+		}
+		exts[typ] = data
+	}
+	version, tls13 := exts[43]
+	if tls13 {
+		if !bytes.Equal(version, []byte{3, 4}) || !o.versions[tls.VersionTLS13] || string(id) != o.session ||
+			cipher < 0x1301 || cipher > 0x1305 {
+			return false, false
+		}
+		return retry, o.server13Extensions(exts, retry)
+	}
+	if retry || !o.versions[tls.VersionTLS12] || !scopedTLS12Cipher(cipher) ||
+		o.versions[tls.VersionTLS13] && (bytes.Equal(random[24:], []byte("DOWNGRD\x01")) || bytes.Equal(random[24:], []byte("DOWNGRD\x00"))) {
+		return false, false
+	}
+	// TLS 1.2 permits a fresh server session ID of any length up to 32.
+	for typ, data := range exts {
+		var list, value tlsBytes
+		switch typ {
+		case 0, 5, 22, 23, 35:
+			if !data.Empty() {
+				return false, false
+			}
+		case 11:
+			if !data.ReadUint8LengthPrefixed(&list) || !data.Empty() || !bytes.Contains(list, []byte{0}) {
+				return false, false
+			}
+		case 16:
+			if !data.ReadUint16LengthPrefixed(&list) || !data.Empty() || !list.ReadUint8LengthPrefixed(&value) || !list.Empty() || !o.protocols[string(value)] {
+				return false, false
+			}
+		case 0xff01:
+			if !bytes.Equal(data, []byte{0}) {
+				return false, false
+			}
+		default:
+			return false, false
+		}
+	}
+	return false, true
+}
+
+func scopedTLS12Cipher(id uint16) bool {
+	for _, suites := range [][]*tls.CipherSuite{tls.CipherSuites(), tls.InsecureCipherSuites()} {
+		for _, suite := range suites {
+			if suite.ID == id {
+				return slices.Contains(suite.SupportedVersions, uint16(tls.VersionTLS12))
+			}
+		}
+	}
+	return false
+}
+
+func (o *tlsHelloOffer) server13Extensions(exts map[uint16]tlsBytes, retry bool) bool {
+	_, hasShare := exts[51]
+	_, hasPSK := exts[41]
+	_, hasCookie := exts[44]
+	for typ, data := range exts {
+		var v uint16
+		var field tlsBytes
+		switch typ {
+		case 43:
+		case 44:
+			if !retry || !data.ReadUint16LengthPrefixed(&field) || field.Empty() || !data.Empty() {
+				return false
+			}
+		case 51:
+			if !data.ReadUint16(&v) || !o.groups[v] || tlsGrease(v) {
+				return false
+			}
+			if retry {
+				if o.shares[v] || !data.Empty() {
+					return false
+				}
+			} else if !o.shares[v] || !data.ReadUint16LengthPrefixed(&field) || !tlsKeyShare(v, field, true) || !data.Empty() {
+				return false
+			}
+		case 41:
+			if retry || !data.ReadUint16(&v) || !data.Empty() || int(v) >= o.psks {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	if retry {
+		return hasShare || hasCookie
+	}
+	if hasPSK {
+		mode := byte(0)
+		if hasShare {
+			mode = 1
+		}
+		return slices.Contains(o.pskModes, mode)
+	}
+	return hasShare
+}

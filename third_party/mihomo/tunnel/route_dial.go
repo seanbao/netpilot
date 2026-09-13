@@ -38,7 +38,7 @@ func rejectCancelledTCPRouteDialResult(ctx context.Context, result tcpRouteDialR
 	return nil
 }
 
-// completeTCPRouteHandshake is the first and only point allowed to copy inbound bytes to the
+// completeTCPRouteHandshake is the sole general first write of inbound bytes to the
 // selected outbound. It runs after the route dial winner is final; an error is terminal and must
 // never cause another candidate to receive the same bytes.
 func completeTCPRouteHandshake(

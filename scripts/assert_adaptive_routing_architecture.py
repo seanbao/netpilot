@@ -214,6 +214,95 @@ def _has_preallocation_native_rule_context(resolution_code: str) -> bool:
     )
 
 
+def _tls_hello_race_violations(repository: Path) -> list[Violation]:
+    tunnel = repository / "third_party/mihomo/tunnel"
+    violations: list[Violation] = []
+
+    def code(path: Path) -> str:
+        return _go_code(path.read_text(encoding="utf-8")) if path.exists() else ""
+
+    def compact(body: str) -> str:
+        return re.sub(r"\s+", "", body)
+
+    race_path = tunnel / "route_scoped_tls_race.go"
+    race = code(race_path)
+    writer = _go_function_body(race, "writeSealedClientHello")
+    if not re.search(r"socket\s+C\.Conn,\s*hello\s+\*sealedClientHello\)\s+error", race) or not re.fullmatch(
+        r"if!a\.authorized\(ctx\)\{returnC\.ErrScopedExecutionRevoked\}"
+        r"n,err:=socket\.Write\(\[\]byte\(hello\.wire\)\)"
+        r"a\.helloWritten=time\.Now\(\)iferr!=nil\{returnerr\}"
+        r"ifn!=len\(hello\.wire\)\{returnio\.ErrShortWrite\}returnnil", compact(writer)
+    ):
+        violations.append(Violation(race_path, "pre-winner writer must accept and write only a sealed ClientHello"))
+
+    # Cover additional functions/files as well as the original two writers.
+    # Hash inputs and the two post-handoff TCP wrapper methods are existing
+    # non-speculative owners. A second call through any owner must still fail.
+    writers = {
+        "route_dial.go": [("completeTCPRouteHandshake", "remote.Write(peekBytes)")],
+        "route_scoped_tls_race.go": [("writeSealedClientHello", "socket.Write([]byte(hello.wire))"),
+                                     ("run", "inbound.Write(winner.response.wire)")],
+        "route_scoped_tcp_outcome.go": [("Write", "c.Conn.Write(b)"), ("WriteBuffer", "c.Write(b.Bytes())")],
+    }
+    write_ref = re.compile(r"\.\s*(?:Write|WriteString|WriteBuffer|WriteTo|ReadFrom|Copy|CopyN|CopyBuffer)\b")
+    seal_constructors = 0
+    for path in tunnel.glob("*.go"):
+        if path.name.endswith("_test.go"):
+            continue
+        source = code(path)
+        handshake_calls = len(re.findall(r"\bcompleteTCPRouteHandshake\s*\(", source))
+        if handshake_calls != int(path.name in ("route_dial.go", "tunnel.go")):
+            violations.append(Violation(path, "the sole general handshake writer requires one post-dial caller"))
+        if path != race_path and re.search(r"\bwriteSealedClientHello\s*\(", source):
+            violations.append(Violation(path, "each attempt can write its sealed ClientHello only once"))
+        seal_constructors += len(re.findall(r"(?<!\*)\bsealedClientHello\s*\{", source))
+        if re.search(r"\bnew\s*\(\s*sealedClientHello\b|\.wire\s*=(?!=)", source):
+            violations.append(Violation(path, "only full wire inspection may seal a ClientHello"))
+        for owner, call in writers.get(path.name, []):
+            body = _go_function_body(source, owner)
+            if compact(body).count(call) != 1:
+                violations.append(Violation(path, f"TCP write escaped its sole reviewed owner {owner}"))
+            source = source.replace(call, "", 1)
+        if path.name in ("route_resolution.go", "rule_provider_semantic.go"):
+            source = re.sub(r"\b(?:digest|h)\.Write\(", "(", source)
+        if path.name in ("connection.go", "route_scoped_packet_fallback.go"):
+            source = re.sub(r"\b(?:pc|a\.io)\.(?:WriteTo|ReadFrom)\(", "(", source)
+        if write_ref.search(source):
+            violations.append(Violation(path, "unreviewed general writer in the tunnel TCP path"))
+
+    hello_path = tunnel / "route_scoped_tls_hello.go"
+    inspect = compact(_go_function_body(code(hello_path), "inspectScopedClientHello"))
+    sealed = "return&sealedClientHello{wire:string(record),offer:offer}"
+    if ("offer,ok:=parseScopedClientHello(record[5:])if!ok||!time.Now().Before(deadline){returnnil}" + sealed not in inspect
+            or seal_constructors != 1):
+        violations.append(Violation(hello_path, "only full wire inspection may seal a ClientHello"))
+
+    exchange = compact(_go_function_body(race, "exchange"))
+    if (exchange.count("writeSealedClientHello(ctx,a,socket,hello)") != 1
+            or compact(race).count("writeSealedClientHello(") != 2):
+        violations.append(Violation(race_path, "each attempt can write its sealed ClientHello only once"))
+
+    run = compact(_go_function_body(race, "run"))
+    cleanup = "iferr:=loser.stopAndJoin();err!=nil{winner.stopAndJoin()returnnil}"
+    publish = "inbound.Write(winner.response.wire)"
+    join = compact(_go_function_body(race, "stopAndJoin"))
+    if (cleanup not in run or publish not in run or run.index(cleanup) >= run.index(publish)
+            or "<-winner.done" not in run[run.index(cleanup):run.index(publish)]
+            or "||!winner.authorized(ctx){winner.stopAndJoin()returnnil}" not in run[run.index(cleanup):run.index(publish)]
+            or not re.search(r"a\.cancel\(\).*a\.stopped=truea\.closeLocked\(\).*<-a\.donereturna\.closeErr", join)):
+        violations.append(Violation(race_path, "server prefix requires acknowledged loser close and join before publication"))
+
+    native = tunnel / "route_scoped_tcp_sequence.go"
+    core = repository / "internal/appservice/enhancement_runtime_binding.go"
+    selection = repository / "internal/appservice/enhancement_target_selection.go"
+    if ("!primary.execution.facts.Hedge||" not in compact(_go_function_body(code(native), "claimScopedTLSHelloRace"))
+            or compact(_go_function_body(code(core), "allowsTLSHelloRace")) !=
+            "returnb.Permissions.Hedge!=nil&&*b.Permissions.Hedge&&policy.MaxParallelAttempts==2&&policy.FallbackPermissions.AllowHedge"
+            or "!p.lease.private.binding.allowsTLSHelloRace(" not in compact(_go_function_body(code(selection), "ClaimTLSHelloRace"))):
+        violations.append(Violation(core, "TLS race requires the winning grant Hedge permission and canonical parallelism"))
+    return violations
+
+
 def check(repository: Path = REPOSITORY) -> list[Violation]:
     violations: list[Violation] = []
 
@@ -931,6 +1020,8 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
                 "manual metric evidence omitted RoutePlanSnapshot refresh consequence",
             )
         )
+
+    violations.extend(_tls_hello_race_violations(repository))
 
     route_dial = repository / "third_party/mihomo/tunnel/route_dial.go"
     route_dial_source = route_dial.read_text(encoding="utf-8") if route_dial.exists() else ""

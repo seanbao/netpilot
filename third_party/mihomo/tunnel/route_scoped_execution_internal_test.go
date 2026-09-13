@@ -190,3 +190,40 @@ func TestScopedExecutionZeroSelectionDoesNotAuthorize(t *testing.T) {
 		t.Fatal("empty execution authorized literal receipt")
 	}
 }
+
+// Interpose only after the real guarded adapter has opened a real socket.
+// Tests use this to observe local Close and to delay an adapter's return.
+func ScopedTLSRaceTestWrapLeaf(s *RouteScopedSelection, wrap func(context.Context, C.Conn) C.Conn) {
+	s.actor.entry = &scopedTLSRaceTestLeaf{Proxy: s.actor.entry, wrap: wrap}
+}
+
+type scopedTLSRaceTestLeaf struct {
+	C.Proxy
+	wrap func(context.Context, C.Conn) C.Conn
+}
+
+func (p *scopedTLSRaceTestLeaf) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+	c, err := p.Proxy.DialContext(ctx, m)
+	if err != nil {
+		return c, err
+	}
+	return p.wrap(ctx, c), nil
+}
+
+func TestScopedTLSHelloSecondaryCountsOnlyAnActualPendingDial(t *testing.T) {
+	primary := &scopedTLSAttempt{}
+	secondary := &scopedTLSAttempt{primary: primary}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if secondary.beginDial(cancelled) || !secondary.dialStarted.IsZero() {
+		t.Fatal("cancelled timer worker counted as a secondary dial")
+	}
+	primary.finished = true
+	if secondary.beginDial(context.Background()) || !secondary.dialStarted.IsZero() {
+		t.Fatal("secondary started after primary completed")
+	}
+	primary.finished = false
+	if !secondary.beginDial(context.Background()) || secondary.dialStarted.IsZero() {
+		t.Fatal("actual secondary dial while primary pending was lost")
+	}
+}

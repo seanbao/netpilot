@@ -19,6 +19,19 @@ import (
 	"golang.org/x/exp/slices"
 )
 
+// The private tunnel actor identifies its own speculative metadata/context.
+// Group choice and traversal guards still run; a race loser must never touch
+// provider health or trigger first-write/failure accounting.
+func scopedTLSHelloAttempt(ctx context.Context, m *C.Metadata) bool {
+	if m == nil || m.RouteScopedExecution == nil {
+		return false
+	}
+	actor, ok := m.RouteScopedExecution.(interface {
+		IsScopedTLSHelloAttempt(context.Context, *C.Metadata) bool
+	})
+	return ok && actor.IsScopedTLSHelloAttempt(ctx, m)
+}
+
 type GroupBase struct {
 	*outbound.Base
 	hidden             bool

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"errors"
+	C "github.com/metacubex/mihomo/constant"
 	"reflect"
 	"time"
 )
@@ -206,4 +207,59 @@ func BindRouteScopedTCPSelectionFacts(ctx context.Context, selection *RouteScope
 		s.actor.selectionFacts = facts
 	}
 	return true
+}
+
+// Only the holder of the actual grant can consume the Core ticket for these
+// two capture-local actors. The returned closure borrows each caller's budget.
+type scopedTLSRaceIssuer interface {
+	ClaimRouteScopedTLSHelloRace(context.Context, RouteScopedTCPSelectionTicket, [2]string, [2]RouteScopedObservationCustody) (time.Duration, func(context.Context) bool)
+}
+
+func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) *scopedTLSRace {
+	if primary == nil || primary.network != C.TCP || primary.trialCandidate != nil || primary.selectionTicket == nil ||
+		!primary.execution.facts.Hedge || len(primary.fallbacks) == 0 {
+		return nil
+	}
+	second := primary.fallbacks[0]
+	if second == nil || second == primary || second.selectionTicket != primary.selectionTicket ||
+		primary.execution.facts != second.execution.facts || !sameScopedPermit(primary.execution.permit, second.execution.permit) ||
+		primary.resolution != second.resolution || !tlsRaceLeafSupported(primary) || !tlsRaceLeafSupported(second) ||
+		primary.branch[len(primary.branch)-1] == second.branch[len(second.branch)-1] {
+		return nil
+	}
+	issuer, ok := primary.execution.permit.(scopedTLSRaceIssuer)
+	if !ok {
+		return nil
+	}
+	ids := [2]string{primary.execution.candidateIdentity, second.execution.candidateIdentity}
+	handles := [2]RouteScopedObservationCustody{primary.observationCustody, second.observationCustody}
+	if ids[0] == ids[1] || handles[0] == nil || handles[1] == nil {
+		return nil
+	}
+	delay, current := issuer.ClaimRouteScopedTLSHelloRace(ctx, primary.selectionTicket, ids, handles)
+	if current == nil || delay < 50*time.Millisecond || delay > 2*time.Second {
+		return nil
+	}
+	return &scopedTLSRace{actors: [2]*routeScopedProxy{primary, second}, stagger: delay, current: current}
+}
+
+// Group traversal stays on its guarded native path. Only the reviewed eager
+// transports can supply cancellable independent sockets for this transaction.
+func tlsRaceLeafSupported(p *routeScopedProxy) bool {
+	if len(p.branch) == 0 || p.trial != nil {
+		return false
+	}
+	for _, hop := range p.branch[:len(p.branch)-1] {
+		if !scopedSmallGroup(hop) {
+			return false
+		}
+	}
+	leaf := p.branch[len(p.branch)-1]
+	const pkg = "github.com/metacubex/mihomo/adapter/outbound"
+	actual := leaf.Adapter()
+	if routeNativeConcrete(actual, pkg, "Direct") {
+		return !leaf.ProxyInfo().TFO
+	}
+	reviewed, ok := actual.(interface{ SupportsScopedTLSHelloRace() bool })
+	return ok && routeNativeConcrete(actual, pkg, "autoCloseProxyAdapter") && reviewed.SupportsScopedTLSHelloRace()
 }

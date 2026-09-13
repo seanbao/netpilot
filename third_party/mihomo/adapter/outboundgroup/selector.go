@@ -27,7 +27,7 @@ type Selector struct {
 
 // DialContext implements C.ProxyAdapter
 func (s *Selector) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	c, err := s.selectedProxy(true).DialContext(ctx, metadata)
+	c, err := s.selectedProxy(!scopedTLSHelloAttempt(ctx, metadata)).DialContext(ctx, metadata)
 	if err == nil {
 		c.AppendToChains(s)
 	}

@@ -2,6 +2,7 @@ package mihomo
 
 import (
 	"context"
+	"time"
 
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
@@ -129,4 +130,21 @@ func (c *scopedEnhancementNativeChainCustody) StableSpeedPriorExit() bool {
 func scopedSpeedPriorDestination(r tunnel.RouteResolution, dnsContextID string) appservice.RuntimeSpeedPriorDestination {
 	alias, origin, family := r.SpeedPriorDestination(dnsContextID)
 	return appservice.RuntimeSpeedPriorDestination{TerminalCNAME: alias, OriginAddress: origin, Family: family, FakeIP: r.DestinationIsFakeIP}
+}
+
+// Only this session can rejoin native handles with the original Core ticket.
+func (s *ScopedEnhancementExecution) ClaimRouteScopedTLSHelloRace(ctx context.Context, selected tunnel.RouteScopedTCPSelectionTicket, ids [2]string, handles [2]tunnel.RouteScopedObservationCustody) (time.Duration, func(context.Context) bool) {
+	ticket, ok := selected.(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	if !ok || ticket == nil || s == nil || !s.facts.Hedge {
+		return 0, nil
+	}
+	var chains [2]appservice.RuntimeEnhancementTargetNativeChainCustody
+	for i, handle := range handles {
+		chain, ok := handle.(*scopedEnhancementNativeChainCustody)
+		if !ok || chain == nil || chain.session != s {
+			return 0, nil
+		}
+		chains[i] = chain
+	}
+	return ticket.ClaimTLSHelloRace(ctx, ids, chains)
 }

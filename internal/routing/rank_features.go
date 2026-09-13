@@ -155,8 +155,9 @@ func minMax(values []uint64) (uint64, uint64) {
 // unhealthy opponent cannot warm a lone path. A conflict in a comparable tier
 // is a cold result, even when a less specific tier has an apparent winner.
 func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPathRef, features []normalizedFeatures) speedPriorDecision {
+	dedicated := input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil
 	if len(input.SpeedPriors) == 0 || v.prepared.policy.Weights.Throughput == 0 || len(paths) < 2 ||
-		input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil {
+		dedicated && (v.prepared.policy.MaxParallelAttempts != 2 || !v.prepared.policy.FallbackPermissions.AllowHedge) {
 		return speedPriorDecision{}
 	}
 	indices := make(map[BoundPathRef]int, len(paths))
@@ -167,6 +168,9 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 	}
 	const hour = int64(3_600_000)
 	for _, tier := range [...]SpeedPriorTier{SpeedPriorTarget, SpeedPriorCNAME, SpeedPriorRegistrable, SpeedPriorPrefix, SpeedPriorExit} {
+		if dedicated && tier != SpeedPriorTarget {
+			break
+		}
 		bounds := map[BoundPathRef]SpeedPriorSide{}
 		lost := map[BoundPathRef]bool{}
 		decision := speedPriorDecision{tier: tier}
@@ -231,6 +235,15 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 				return speedPriorDecision{}
 			}
 			low = min(low, other.Lower)
+		}
+		// An exact prior can veto a cold hello race even while a dedicated
+		// transfer lane owns the order. It must pass the same eligibility,
+		// availability, bounds and conflict checks as an applied prior.
+		if tier == SpeedPriorTarget {
+			decision.raceStrongExactUntil = min(decision.until, decision.observed+6*hour)
+		}
+		if dedicated {
+			return speedPriorDecision{raceStrongExactUntil: decision.raceStrongExactUntil}
 		}
 		age := input.NowUnixMS - decision.observed
 		divisor := 1

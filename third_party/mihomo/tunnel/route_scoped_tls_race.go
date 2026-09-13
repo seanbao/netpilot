@@ -1,0 +1,254 @@
+package tunnel
+
+import (
+	"context"
+	"io"
+	"sync"
+	"time"
+
+	N "github.com/metacubex/mihomo/common/net"
+	C "github.com/metacubex/mihomo/constant"
+)
+
+type scopedTLSRace struct {
+	actors  [2]*routeScopedProxy
+	stagger time.Duration
+	current func(context.Context) bool
+}
+
+type scopedTLSAttemptKey struct{}
+
+type scopedTLSAttempt struct {
+	primary  *scopedTLSAttempt // secondary only, to order its actual dial against primary completion
+	actor    *routeScopedProxy
+	metadata *C.Metadata
+	current  func(context.Context) bool
+	cancel   context.CancelFunc
+	done     chan struct{}
+
+	// Cancellation may win before DialContext actually returns a socket.
+	mu                sync.Mutex
+	stopped, finished bool
+	conn              C.Conn
+	closeErr          error
+
+	dialStarted, dialFinished, helloWritten time.Time
+	response                                scopedServerHello
+}
+
+func (p *routeScopedProxy) IsScopedTLSHelloAttempt(ctx context.Context, m *C.Metadata) bool {
+	a, _ := ctx.Value(scopedTLSAttemptKey{}).(*scopedTLSAttempt)
+	return a != nil && a.actor == p && a.metadata == m
+}
+
+func (a *scopedTLSAttempt) authorized(ctx context.Context) bool {
+	return ctx.Err() == nil && a.current(ctx) && a.actor.allocationCurrent(ctx, a.metadata) && ctx.Err() == nil
+}
+
+// The timer only schedules a worker. Commit the actual secondary dial while
+// the primary is still pending; a cancelled or late worker earns no hedge flag.
+func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
+	if a.primary != nil {
+		a.primary.mu.Lock()
+		defer a.primary.mu.Unlock()
+		if a.primary.finished {
+			return false
+		}
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	a.dialStarted = time.Now()
+	return true
+}
+
+func (a *scopedTLSAttempt) retain(c C.Conn) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.conn = c
+	if a.stopped {
+		a.closeLocked()
+	}
+}
+
+func (a *scopedTLSAttempt) closeLocked() {
+	if a.conn != nil {
+		a.closeErr = a.conn.Close()
+		a.conn = nil
+	}
+}
+
+func (a *scopedTLSAttempt) stopAndJoin() error {
+	if a == nil {
+		return nil
+	}
+	a.cancel()
+	a.mu.Lock()
+	a.stopped = true
+	a.closeLocked()
+	a.mu.Unlock()
+	<-a.done // includes Close of a connection delivered after cancellation
+	return a.closeErr
+}
+
+// The only pre-winner outbound write. There is no retry, even on a short write.
+func writeSealedClientHello(ctx context.Context, a *scopedTLSAttempt, socket C.Conn, hello *sealedClientHello) error {
+	if !a.authorized(ctx) {
+		return C.ErrScopedExecutionRevoked
+	}
+	n, err := socket.Write([]byte(hello.wire))
+	a.helloWritten = time.Now()
+	if err != nil {
+		return err
+	}
+	if n != len(hello.wire) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHello) error {
+	if !a.authorized(ctx) {
+		return C.ErrScopedExecutionRevoked
+	}
+	socket, err := a.actor.openTCPLeaf(ctx, a.metadata, a)
+	if err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	if err = socket.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if err = writeSealedClientHello(ctx, a, socket, hello); err != nil {
+		return err
+	}
+	a.response, err = readScopedServerHello(socket, &hello.offer)
+	if err != nil {
+		return err
+	}
+	if !a.response.complete.Before(deadline) || ctx.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+type scopedTLSResult struct {
+	attempt *scopedTLSAttempt
+	err     error
+}
+
+func (r *scopedTLSRace) start(ctx context.Context, actor *routeScopedProxy, primary *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
+	ctx, cancel := context.WithTimeout(ctx, RouteScopedTCPAttemptBudget)
+	a := &scopedTLSAttempt{primary: primary, actor: actor, current: r.current, cancel: cancel, done: make(chan struct{})}
+	a.metadata = m.Clone()
+	a.metadata.RouteScopedExecution = actor
+	go func() {
+		defer close(a.done)
+		defer cancel()
+		var err error
+		a.metadata, err = routeScopedFixedDialMetadata(actor, a.metadata)
+		if err == nil {
+			err = a.exchange(ctx, hello)
+		}
+		a.mu.Lock()
+		a.finished = true
+		results <- scopedTLSResult{a, err}
+		a.mu.Unlock()
+	}()
+	return a
+}
+
+type scopedTLSHandoff struct {
+	conn             C.Conn
+	metadata         *C.Metadata
+	actor            *routeScopedProxy
+	upload, download int
+}
+
+// This transaction owns both sockets. After entry every failure is terminal.
+// Only the coordinator chooses a winner or publishes any bytes downstream.
+func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) *scopedTLSHandoff {
+	ctx, cancel := context.WithTimeout(parent, RouteScopedTCPOverallBudget)
+	defer cancel()
+	results := make(chan scopedTLSResult, 2)
+	primary := r.start(ctx, r.actors[0], nil, m, hello, results)
+	var secondary, winner, retry *scopedTLSAttempt
+	timer := time.NewTimer(r.stagger)
+	defer timer.Stop()
+	for pending := 1; pending > 0 && winner == nil && ctx.Err() == nil; {
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			primary.mu.Lock()
+			if !primary.finished && ctx.Err() == nil {
+				secondary = r.start(ctx, r.actors[1], primary, m, hello, results)
+				pending++
+			}
+			primary.mu.Unlock()
+		case result := <-results:
+			pending--
+			if result.err != nil {
+				continue
+			}
+			if result.attempt.response.retry {
+				if retry == nil {
+					retry = result.attempt
+				}
+			} else {
+				winner = result.attempt
+			}
+		}
+	}
+	if winner == nil {
+		winner = retry
+	}
+	if winner == nil || ctx.Err() != nil {
+		primary.stopAndJoin()
+		secondary.stopAndJoin()
+		return nil
+	}
+	loser := primary
+	if winner == primary {
+		loser = secondary
+	}
+	if err := loser.stopAndJoin(); err != nil {
+		winner.stopAndJoin()
+		return nil
+	}
+	ack := time.Now()
+	<-winner.done
+	if !winner.authorized(ctx) || winner.conn.SetDeadline(time.Time{}) != nil {
+		winner.stopAndJoin()
+		return nil
+	}
+	hedged := secondary != nil && !secondary.dialStarted.IsZero()
+	receipt := newScopedTLSHelloReceipt(r, winner, hedged, ack)
+	discarded, err := inbound.Discard(len(hello.wire))
+	if err != nil || discarded != len(hello.wire) {
+		winner.stopAndJoin()
+		return nil
+	}
+	deadline, _ := ctx.Deadline()
+	if inbound.SetWriteDeadline(deadline) != nil || !winner.authorized(ctx) {
+		winner.stopAndJoin()
+		return nil
+	}
+	// Commit the sole remaining socket before publishing even an HRR.
+	// Transfer windows begin after this first client-facing write returns.
+	winner.actor.helloReceipt = receipt
+	winner.metadata.RoutePlanHedged = hedged
+	winner.metadata.RoutePlanWinnerAdapter = winner.actor.branch[len(winner.actor.branch)-1].Name()
+	winner.metadata.RoutePlanApplied = !winner.actor.execution.original
+	n, err := inbound.Write(winner.response.wire)
+	if err != nil || n != len(winner.response.wire) || inbound.SetWriteDeadline(time.Time{}) != nil || !winner.authorized(ctx) {
+		winner.stopAndJoin()
+		return nil
+	}
+	conn := winner.actor.promoteTCPLeaf(winner.metadata, winner.conn, winner.dialStarted)
+	if observer, ok := winner.actor.execution.permit.(interface {
+		ObserveRouteScopedTLSHello(*RouteScopedTLSHelloReceipt)
+	}); ok {
+		observer.ObserveRouteScopedTLSHello(receipt)
+	}
+	return &scopedTLSHandoff{conn, winner.metadata, winner.actor, discarded, n}
+}

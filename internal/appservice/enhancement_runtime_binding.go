@@ -54,6 +54,12 @@ type RuntimeEnhancementBinding struct {
 	Roots                 []RuntimeEnhancementRootBinding
 }
 
+// Race authority belongs to this exact committed grant and canonical policy.
+func (b RuntimeEnhancementBinding) allowsTLSHelloRace(policy routing.CanonicalPolicySpec) bool {
+	return b.Permissions.Hedge != nil && *b.Permissions.Hedge &&
+		policy.MaxParallelAttempts == 2 && policy.FallbackPermissions.AllowHedge
+}
+
 type RuntimeEnhancementRootBinding struct {
 	Name                    string
 	Kind                    string

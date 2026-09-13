@@ -528,7 +528,9 @@ func (s *ScopedEnhancementExecution) AdmitRouteScopedTCPFlow(native *tunnel.Rout
 	scopedTCPTerminalSlots[reservation.slot].Store(retained)
 	s.flows[native] = *retained
 	stage, admitted = tunnel.ObservationMobileCoreFlowAdmitted, true
-	s.adoptSelection(native, flow)
+	if facts.Selection != nil {
+		s.adoptSelection(native, flow)
+	}
 	return true
 }
 
@@ -771,4 +773,11 @@ func scopedEnhancementTargetQuery(resolution tunnel.RouteResolution, candidates 
 		}
 	}
 	return query, true
+}
+
+// This bounded private observation never enters the legacy health/adoption queue.
+func (s *ScopedEnhancementExecution) ObserveRouteScopedTLSHello(receipt *tunnel.RouteScopedTLSHelloReceipt) {
+	if receipt.BelongsTo(s) {
+		s.lastTLSHelloRace.Store(receipt)
+	}
 }

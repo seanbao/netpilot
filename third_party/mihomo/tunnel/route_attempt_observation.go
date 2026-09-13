@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -559,4 +560,46 @@ func routeAttemptFailureKind(err error) string {
 		return "timeout"
 	}
 	return "other"
+}
+
+// Kept in process, separate from passive dial/response latency and adoption.
+// A retry request commits a connection but has no normal ServerHello wait.
+type RouteScopedTLSHelloReceipt struct {
+	source          RouteScopedExecutionPermit
+	ticket          RouteScopedTCPSelectionTicket
+	ids             [2]string
+	winner          string
+	attemptID       string
+	dial, helloWait time.Duration
+	cleanup         time.Time
+	hedged, retry   bool
+}
+
+func newScopedTLSHelloReceipt(r *scopedTLSRace, winner *scopedTLSAttempt, hedged bool, ack time.Time) *RouteScopedTLSHelloReceipt {
+	v := &RouteScopedTLSHelloReceipt{source: winner.actor.execution.permit, ticket: winner.actor.selectionTicket,
+		ids:    [2]string{r.actors[0].execution.candidateIdentity, r.actors[1].execution.candidateIdentity},
+		winner: winner.actor.execution.candidateIdentity, attemptID: fmt.Sprintf("native-scoped-tcp-v1:%d", winner.actor.attemptID.Load()),
+		dial: winner.dialFinished.Sub(winner.dialStarted), cleanup: ack, hedged: hedged, retry: winner.response.retry}
+	if !v.retry {
+		v.helloWait = winner.response.complete.Sub(winner.helloWritten)
+	}
+	return v
+}
+
+func (RouteScopedTLSHelloReceipt) MarshalJSON() ([]byte, error) {
+	return nil, errRouteNativeBindingJSON
+}
+func (*RouteScopedTLSHelloReceipt) UnmarshalJSON([]byte) error       { return errRouteNativeBindingJSON }
+func (r *RouteScopedTLSHelloReceipt) CandidateIdentities() [2]string { return r.ids }
+func (r *RouteScopedTLSHelloReceipt) WinnerIdentity() string         { return r.winner }
+func (r *RouteScopedTLSHelloReceipt) AttemptID() string              { return r.attemptID }
+func (r *RouteScopedTLSHelloReceipt) DialDuration() time.Duration    { return r.dial }
+func (r *RouteScopedTLSHelloReceipt) TLSHelloWait() (time.Duration, bool) {
+	return r.helloWait, !r.retry
+}
+func (r *RouteScopedTLSHelloReceipt) CleanupAcknowledgedAt() time.Time { return r.cleanup }
+func (r *RouteScopedTLSHelloReceipt) Hedged() bool                     { return r.hedged }
+
+func (r *RouteScopedTLSHelloReceipt) BelongsTo(source RouteScopedExecutionPermit) bool {
+	return r != nil && r.ticket != nil && sameScopedPermit(r.source, source)
 }

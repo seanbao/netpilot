@@ -54,6 +54,8 @@ type compositionChainFixture struct {
 	heldRelease                    chan struct{}
 	heldReleaseOnce                sync.Once
 	beforeCONNECTReply             func()
+	slowHelloDelay, fastHelloDelay atomic.Int64
+	applicationRequests            atomic.Int64
 	lastRefreshResult              appservice.RuntimeRoutePlanSnapshotResult
 }
 
@@ -208,6 +210,11 @@ func newCompositionChainFixtureWithController(t *testing.T, controller *scopedEn
 // default entry keeps its original in-memory composition and cleanup order.
 func newCompositionChainFixtureWithService(t *testing.T, controller *scopedEnhancementController, service *appservice.Service, readers ...appservice.RuntimeCatalogReader) *compositionChainFixture {
 	t.Helper()
+	return newCompositionChainGrantFixture(t, controller, service, false, readers...)
+}
+
+func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancementController, service *appservice.Service, hedge bool, readers ...appservice.RuntimeCatalogReader) *compositionChainFixture {
+	t.Helper()
 	if controller == nil {
 		t.Fatal("actual fixture controller required")
 	}
@@ -233,8 +240,9 @@ func newCompositionChainFixtureWithService(t *testing.T, controller *scopedEnhan
 		f.reader = readers[0]
 	}
 	t.Cleanup(func() { _ = f.service.Close() })
-	origin := func(interval time.Duration) *httptest.Server {
-		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	origin := func(interval time.Duration, delay *atomic.Int64) *httptest.Server {
+		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.applicationRequests.Add(1)
 			if r.Method != "GET" || r.URL.Path != "/fixture" {
 				http.Error(w, "undeclared business", http.StatusBadRequest)
 				return
@@ -264,10 +272,17 @@ func newCompositionChainFixtureWithService(t *testing.T, controller *scopedEnhan
 				}
 			}
 		}))
+		if hedge {
+			s.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+				time.Sleep(time.Duration(delay.Load()))
+				return nil, nil
+			}}
+		}
+		s.StartTLS()
 		t.Cleanup(s.Close)
 		return s
 	}
-	slow, fast := origin(2*time.Second), origin(1050*time.Millisecond)
+	slow, fast := origin(2*time.Second, &f.slowHelloDelay), origin(1050*time.Millisecond, &f.fastHelloDelay)
 	f.roots = x509.NewCertPool()
 	f.roots.AddCert(slow.Certificate())
 	f.roots.AddCert(fast.Certificate())
@@ -308,7 +323,7 @@ func newCompositionChainFixtureWithService(t *testing.T, controller *scopedEnhan
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{ProfileID: f.profile, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: catalog.Catalog.IdentitySHA256, BindingOrdinal: 0, Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, DirectToProxy: &no, ProxyToDirect: &no, ActiveProbe: &no, Hedge: &no}})
+	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{ProfileID: f.profile, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: catalog.Catalog.IdentitySHA256, BindingOrdinal: 0, Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, DirectToProxy: &no, ProxyToDirect: &no, ActiveProbe: &no, Hedge: &hedge}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,4 +760,51 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 		t.Fatal("retirement changed source or replayed body", f.slow.Load(), f.fast.Load())
 	}
 	t.Logf("actual public rule grant -> 3 baseline + 3 trial verified TLS full bodies -> normal Rank -> native fallback generation -> sealed chain retirement -> production Core write + native ACK; established body complete, obsolete-chain terminal denied without ACK until original Close-anchored pruning; body SHA256=%x; host composition only", sha256.Sum256(f.body))
+}
+
+// The actual reviewed grant, installed Core learner, native handles, ticket,
+// automatic group and TLS endpoints all participate in the same transaction.
+func TestNativeCompositionScopedTLSHelloColdGrantAndWarmComparison(t *testing.T) {
+	for _, name := range []string{"cold", "warm"} {
+		t.Run(name, func(t *testing.T) {
+			warm := name == "warm"
+			f := newCompositionChainGrantFixture(t, &productionScopedEnhancements, nil, true)
+			if warm {
+				for i := 0; i < 3; i++ {
+					f.download(t)
+				}
+				if transfer := f.transfer(t); transfer.Trial == nil || transfer.State != "trial_issued" {
+					t.Fatal("missing actual finite trial before warm-up", transfer.State)
+				}
+				f.refresh(t)
+				for i := 0; i < 3; i++ {
+					f.download(t)
+				}
+				if transfer := f.transfer(t); transfer.ComparisonIdentitySHA256 == "" || transfer.State != "comparison_ready" {
+					t.Fatal("missing actual exact comparison", transfer.State)
+				}
+				f.refresh(t)
+			}
+			f.slowHelloDelay.Store(int64(800 * time.Millisecond))
+			if warm {
+				f.fastHelloDelay.Store(int64(800 * time.Millisecond))
+			}
+			slow, fast, requests := f.slow.Load(), f.fast.Load(), f.applicationRequests.Load()
+			f.controller.mu.Lock()
+			defer f.controller.mu.Unlock()
+			body, m, err := f.exchange(t)
+			if err != nil || sha256.Sum256(body) != sha256.Sum256(f.body) || f.applicationRequests.Load()-requests != 1 {
+				t.Fatal("verified TLS response or application request count", err, f.applicationRequests.Load()-requests)
+			}
+			if m.RouteScopedExecution == nil || m.RoutePlanHedged == warm || f.fast.Load()-fast != 1 {
+				t.Fatal("actual grant/rank did not select expected race or warm path", m.RoutePlanHedged, m.RoutePlanWinnerAdapter, f.slow.Load()-slow, f.fast.Load()-fast)
+			}
+			if warm && f.slow.Load() != slow || !warm && (f.slow.Load()-slow != 1 || m.RoutePlanWinnerAdapter != "alternate") {
+				t.Fatal("unauthorized accepts or wrong cold winner", m.RoutePlanWinnerAdapter, f.slow.Load()-slow)
+			}
+			if err := f.controller.flushLocked(t.Context(), f.service); err != nil {
+				t.Fatal("production ingestion of the committed flow", err)
+			}
+		})
+	}
 }
