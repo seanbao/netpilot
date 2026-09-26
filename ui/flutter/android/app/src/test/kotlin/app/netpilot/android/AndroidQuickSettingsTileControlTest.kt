@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.service.quicksettings.Tile
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.ExecuteResponse
@@ -19,6 +20,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQuickSettingsTileControlTest {
+    @Test
+    fun `tile is unavailable until a fenced read supplies the displayed phase`() {
+        assertEquals(Tile.STATE_UNAVAILABLE, null.systemTileState())
+        assertEquals(Tile.STATE_ACTIVE, AndroidQuickSettingsTilePhase.On.systemTileState())
+        assertEquals(Tile.STATE_INACTIVE, AndroidQuickSettingsTilePhase.Off.systemTileState())
+    }
+
     @Test
     fun `framework bootstrap never uses a new Core selection or rebases its Host baseline`() {
         val old = offSnapshot(hostGeneration = 7, stopped = cursor(3))

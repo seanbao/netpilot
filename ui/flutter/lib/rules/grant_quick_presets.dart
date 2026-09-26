@@ -41,6 +41,7 @@ class _GrantPresetBar extends StatelessWidget {
     required this.enabled,
     required this.hasScope,
     required this.hasOriginalGroup,
+    required this.fastestAvailable,
     required this.directOrigin,
     required this.backup,
     required this.allowsRace,
@@ -49,6 +50,7 @@ class _GrantPresetBar extends StatelessWidget {
 
   final _GrantPreset? selected;
   final bool enabled, hasScope, hasOriginalGroup, directOrigin, allowsRace;
+  final bool fastestAvailable;
   final String? backup;
   final void Function(_GrantPreset, {bool preview}) onSelect;
 
@@ -83,7 +85,9 @@ class _GrantPresetBar extends StatelessWidget {
         _GrantPreset.fastest,
         const Key('grant-preset-boost'),
         Icons.bolt_rounded,
-        s('极速下载（推荐）', 'Fastest download (Recommended)'),
+        fastestAvailable
+            ? s('极速下载（推荐）', 'Fastest download (Recommended)')
+            : s('极速下载', 'Fastest download'),
         [comparison, if (race.isNotEmpty) race].join(s('', ' ')),
       ),
       (
@@ -98,8 +102,11 @@ class _GrantPresetBar extends StatelessWidget {
     final cards = options.map((option) {
       final (preset, key, icon, title, body) = option;
       final custom = preset == _GrantPreset.custom;
-      final available = custom ||
-          hasScope && (preset != _GrantPreset.safe || hasOriginalGroup);
+      final available = switch (preset) {
+        _GrantPreset.safe => hasScope && hasOriginalGroup,
+        _GrantPreset.fastest => hasScope && fastestAvailable,
+        _GrantPreset.custom => true,
+      };
       final active = selected == preset && available;
       final canSelect = enabled && available;
       return ExperienceSection(

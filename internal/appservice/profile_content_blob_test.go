@@ -685,15 +685,18 @@ func (o *profileBlobFaultOperations) Rename(oldPath, newPath string) error {
 	return o.fileOperations.Rename(oldPath, newPath)
 }
 
-func (o *profileBlobFaultOperations) Open(path string) (syncFile, error) {
+func (o *profileBlobFaultOperations) SyncDirectory(path string) error {
 	if o.trigger(profileBlobFaultDirectoryOpen) {
-		return nil, errors.New("injected profile blob directory-open failure")
+		return errors.New("injected profile blob directory-open failure")
 	}
-	file, err := o.fileOperations.Open(path)
-	if err != nil {
-		return nil, err
+	if o.trigger(profileBlobFaultDirectorySync) {
+		return errors.New("injected profile blob directory-sync failure")
 	}
-	return &profileBlobFaultDirectory{syncFile: file, owner: o}, nil
+	err := o.fileOperations.SyncDirectory(path)
+	if o.trigger(profileBlobFaultDirectoryClose) {
+		return errors.Join(err, errors.New("injected profile blob directory-close failure"))
+	}
+	return err
 }
 
 type profileBlobFaultTempFile struct {
@@ -726,26 +729,6 @@ func (f *profileBlobFaultTempFile) Close() error {
 	err := f.atomicTempFile.Close()
 	if f.owner.trigger(profileBlobFaultFileClose) {
 		return errors.Join(err, errors.New("injected profile blob file-close failure"))
-	}
-	return err
-}
-
-type profileBlobFaultDirectory struct {
-	syncFile
-	owner *profileBlobFaultOperations
-}
-
-func (f *profileBlobFaultDirectory) Sync() error {
-	if f.owner.trigger(profileBlobFaultDirectorySync) {
-		return errors.New("injected profile blob directory-sync failure")
-	}
-	return f.syncFile.Sync()
-}
-
-func (f *profileBlobFaultDirectory) Close() error {
-	err := f.syncFile.Close()
-	if f.owner.trigger(profileBlobFaultDirectoryClose) {
-		return errors.Join(err, errors.New("injected profile blob directory-close failure"))
 	}
 	return err
 }

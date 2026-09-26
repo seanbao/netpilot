@@ -83,6 +83,22 @@ func scopedUDPActualIngress(t *testing.T, host string, destination netip.AddrPor
 	return front
 }
 
+func TestScopedUDPSetupFailureRetryUsesOriginalObservation(t *testing.T) {
+	now := time.Now().UnixMilli()
+	for _, age := range []int64{0, 501} {
+		row := &ScopedEnhancementUDPOutcome{facts: appservice.RuntimeEnhancementTargetOutcome{
+			Kind: "adapter_error", ObservedAtUnixMS: now - age,
+		}}
+		if row.TerminalObservationRetryUntilUnixMS() != now-age+500 || row.TargetObservationPending() != (age == 0) {
+			t.Fatalf("wrong setup failure retry at age %d", age)
+		}
+		row.AcknowledgeCommittedTargetObservation()
+		if row.TargetObservationPending() {
+			t.Fatal("acknowledged setup failure is still pending")
+		}
+	}
+}
+
 func TestScopedUDPActualHeldQUICSurvivesPublicRevokeAndOriginalDeadline(t *testing.T) {
 	t.Run("v1_explicit", func(t *testing.T) {
 		testScopedUDPActualHeldQUIC(t, quic.Version1, "quic_v1_initial", false)
@@ -370,7 +386,10 @@ func testScopedUDPActualHeldQUIC(t *testing.T, version quic.Version, initialStat
 	if failure.native.Association() != nil || !failure.TargetDatagramSetupFailed() || failure.native.MatchedBidirectional() {
 		t.Fatal("concrete setup error acquired association or match custody")
 	}
-	if result, err := learner.Ingest(t.Context(), setup); err != nil || result.Accepted != 1 || result.Ignored != 0 || !failure.settled.Load() {
+	if failure.TerminalObservationRetryUntilUnixMS() != failure.native.Facts().ObservedAtUnixMS+500 || !failure.TargetObservationPending() {
+		t.Fatal("unacknowledged UDP setup failure lost its original retry window")
+	}
+	if result, err := learner.Ingest(t.Context(), setup); err != nil || result.Accepted != 1 || result.Ignored != 0 || !failure.settled.Load() || failure.TargetObservationPending() {
 		t.Fatal("concrete pre-fallback failure did not settle on the control path", result, err)
 	}
 	// Reachable origin, trusted root, wrong requested TLS name: the UDP exchange

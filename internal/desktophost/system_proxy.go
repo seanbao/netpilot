@@ -3,14 +3,25 @@
 package desktophost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"time"
 )
+
+const (
+	maxProxyJournalBytes = 64 << 10
+	// Older hosts admitted unbounded OS strings. Allow recovery of multi-MiB
+	// records, while bounding both input bytes and the number of decoded keys.
+	maxLegacyProxyJournalBytes = 8 << 20
+)
+
+var errProxyJournalTooLarge = errors.New("system proxy settings exceed the recovery journal limit")
 
 // Each platform preserves the native representation, including absent values.
 type proxyValue struct {
@@ -37,6 +48,18 @@ type systemProxy struct {
 // The OS proxy belongs to the login account, even when two daemons use
 // different SQLite databases. Only the holder of this lock may change it.
 func (p *systemProxy) recoverOrClaim(enable bool) (*os.File, error) {
+	lock, err := p.claim(enable)
+	if err != nil || lock == nil {
+		return nil, err
+	}
+	if err := p.restore(); err != nil || !enable {
+		p.journal = ""
+		return nil, errors.Join(err, lock.Close())
+	}
+	return lock, nil
+}
+
+func (p *systemProxy) claim(enable bool) (*os.File, error) {
 	dir, err := systemProxyDir()
 	if err != nil {
 		if !enable {
@@ -63,11 +86,6 @@ func (p *systemProxy) recoverOrClaim(enable bool) (*os.File, error) {
 		return nil, err
 	}
 	p.journal = path
-	if err := p.restore(); err != nil || !enable {
-		p.journal = ""
-		closeErr := lock.Close()
-		return nil, errors.Join(err, closeErr)
-	}
 	return lock, nil
 }
 
@@ -75,19 +93,31 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 	if p.journal == "" {
 		return errors.New("no system proxy ownership")
 	}
-	if err := p.restore(); err != nil {
+	previous, err := p.recoveryChanges()
+	if err != nil {
 		return err
 	}
 	var changes []proxyChange
-	for _, v := range p.backend.settings(address) {
+	for i, v := range p.backend.settings(address) {
 		before, err := p.backend.read(ctx, v.Key)
 		if err != nil {
 			return err
+		}
+		// Size the new journal against the settings an owned recovery would
+		// restore. An oversized re-enable must leave that journal and the OS intact.
+		if previous != nil && before == previous[i].Applied {
+			before = previous[i].Before
 		}
 		changes = append(changes, proxyChange{before, v})
 	}
 	data, err := json.Marshal(changes)
 	if err != nil {
+		return err
+	}
+	if len(data) > maxProxyJournalBytes {
+		return errProxyJournalTooLarge
+	}
+	if err := p.restoreChanges(previous); err != nil {
 		return err
 	}
 	if err := atomicPrivateWrite(p.journal, data); err != nil {
@@ -105,31 +135,54 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 }
 
 func (p systemProxy) restore() error {
-	if p.journal == "" {
-		return nil
-	}
-	data, err := readPrivateFile(p.journal, 64<<10)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	changes, err := p.recoveryChanges()
 	if err != nil {
 		return err
 	}
-	var changes []proxyChange
-	if err := json.Unmarshal(data, &changes); err != nil {
-		return err
+	return p.restoreChanges(changes)
+}
+
+func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
+	if p.journal == "" {
+		return nil, nil
+	}
+	data, err := readPrivateFile(p.journal, maxLegacyProxyJournalBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	// Validate the complete record before writing any account setting. Recovery
 	// may only restore keys that this backend would have changed, in that order.
 	keys := p.backend.settings(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1})
-	if len(keys) != len(changes) {
-		return errors.New("incomplete system proxy recovery record")
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+		return nil, errors.New("invalid system proxy recovery record")
 	}
-	for i, change := range changes {
+	changes := make([]proxyChange, len(keys))
+	for i := range changes {
+		if err := decoder.Decode(&changes[i]); err != nil {
+			return nil, err
+		}
+		change := changes[i]
 		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||
 			!change.Applied.Present || change.Applied.Kind != keys[i].Kind {
-			return errors.New("invalid system proxy recovery setting")
+			return nil, errors.New("invalid system proxy recovery setting")
 		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim(']') {
+		return nil, errors.New("unexpected system proxy recovery settings")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("trailing system proxy recovery data")
+	}
+	return changes, nil
+}
+
+func (p systemProxy) restoreChanges(changes []proxyChange) error {
+	if changes == nil {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -172,13 +225,19 @@ func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled 
 		if err != nil {
 			return err
 		}
-		if h.proxyLock == nil {
-			h.proxyLock, err = e.proxy.recoverOrClaim(true)
+		claimed := h.proxyLock == nil
+		if claimed {
+			h.proxyLock, err = e.proxy.claim(true)
 			if err != nil {
 				return err
 			}
 		}
 		if err := e.proxy.enable(ctx, addr); err != nil {
+			if claimed && errors.Is(err, errProxyJournalTooLarge) {
+				h.proxyLock.Close()
+				h.proxyLock = nil
+				e.proxy.journal = ""
+			}
 			return err
 		}
 	} else {

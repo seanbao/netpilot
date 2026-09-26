@@ -374,6 +374,15 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 			if !data.ReadUint16LengthPrefixed(&list) || !data.Empty() || !list.ReadUint8LengthPrefixed(&value) || !list.Empty() || !o.protocols[string(value)] {
 				return false, false
 			}
+		case 18: // RFC 6962 §3.3.1: a nonempty vector of nonempty opaque SerializedSCTs.
+			if !data.ReadUint16LengthPrefixed(&list) || !data.Empty() || list.Empty() {
+				return false, false
+			}
+			for !list.Empty() {
+				if !list.ReadUint16LengthPrefixed(&value) || value.Empty() {
+					return false, false
+				}
+			}
 		case 0xff01:
 			if !bytes.Equal(data, []byte{0}) {
 				return false, false

@@ -352,7 +352,8 @@ void main() {
     expect(store.creates, 0);
   });
 
-  testWidgets('DIRECT without an eligible backup omits groups and racing',
+  testWidgets(
+      'DIRECT without an eligible backup cannot select or preview fastest',
       (t) async {
     final client = _ScenarioClient()..noBackup = true;
     await editor.show(t, client, language: AppLanguage.en);
@@ -364,12 +365,16 @@ void main() {
     await _tap(t, find.text('Actual rules'));
     await _tap(t, find.byType(RadioListTile<int>).first);
     expect(find.textContaining('No eligible proxy group'), findsOneWidget);
-    await _tap(t, _key('grant-quick-preview-fastest'));
-    expect(client.lastPreview!.permissions, _intent(fromDirect: true));
-    expect(t.widget<Text>(_key('grant-reviewed-candidates')).data,
-        contains('1 (DIRECT)'));
-    expect(t.widget<Text>(_key('grant-reviewed-hedge')).data,
-        contains('racing is off'));
+    expect(find.text('Fastest download'), findsOneWidget);
+    expect(find.text('Fastest download (Recommended)'), findsNothing);
+    final fastest = _key('grant-preset-boost');
+    expect(t.widget<Semantics>(fastest).properties.enabled, isFalse);
+    await _tap(t, fastest);
+    expect(t.widget<Semantics>(fastest).properties.selected, isFalse);
+    expect(_key('grant-quick-preview-fastest'), findsNothing);
+    expect(t.widget<OutlinedButton>(_key('grant-preview')).onPressed, isNull);
+    expect(client.previews, 0);
+    expect(client.prepares, 0);
     expect(client.sends, 0);
   });
 

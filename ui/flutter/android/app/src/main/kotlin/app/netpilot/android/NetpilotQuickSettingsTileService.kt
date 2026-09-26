@@ -248,7 +248,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         val phase = snapshot?.phase
         val stateText = getString(phase?.stateResource() ?: R.string.quick_settings_tile_state_working)
         tile.label = getString(R.string.quick_settings_tile_label)
-        tile.state = if (phase == AndroidQuickSettingsTilePhase.On) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = phase.systemTileState()
         tile.contentDescription = getString(
             R.string.quick_settings_tile_content_description,
             stateText,
@@ -336,6 +336,12 @@ class NetpilotQuickSettingsTileService : TileService() {
         const val EXTRA_OPEN_REASON = "app.netpilot.android.extra.QUICK_SETTINGS_REASON"
         const val OPEN_APP_REQUEST_CODE = 29
     }
+}
+
+internal fun AndroidQuickSettingsTilePhase?.systemTileState(): Int = when (this) {
+    null -> Tile.STATE_UNAVAILABLE
+    AndroidQuickSettingsTilePhase.On -> Tile.STATE_ACTIVE
+    else -> Tile.STATE_INACTIVE
 }
 
 /** Process-owned lane prevents rapid tile taps from minting concurrent lifecycle commands. */

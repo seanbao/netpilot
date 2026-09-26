@@ -1489,24 +1489,12 @@ type failDirectorySyncOperations struct {
 	failAt int
 }
 
-func (o *failDirectorySyncOperations) Open(path string) (syncFile, error) {
-	file, err := o.fileOperations.Open(path)
-	if err != nil {
-		return nil, err
-	}
+func (o *failDirectorySyncOperations) SyncDirectory(path string) error {
 	o.opened++
-	if o.opened != o.failAt {
-		return file, nil
+	if o.opened == o.failAt {
+		return errors.New("injected directory sync failure")
 	}
-	return &syncFailingFile{syncFile: file}, nil
-}
-
-type syncFailingFile struct {
-	syncFile
-}
-
-func (*syncFailingFile) Sync() error {
-	return errors.New("injected directory sync failure")
+	return o.fileOperations.SyncDirectory(path)
 }
 
 func saveStateForTest(t *testing.T, store *stateStore, lastProfileID string) {

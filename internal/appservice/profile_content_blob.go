@@ -509,7 +509,7 @@ func (s *fileProfileContentBlobStore) readLocked(
 		if err := os.Chmod(path, 0o600); err != nil {
 			return nil, fmt.Errorf("%w: secure blob: %v", ErrProfileContentBlobPersistence, err)
 		}
-		file, err := s.ops.Open(path)
+		file, err := os.OpenFile(path, os.O_RDWR, 0)
 		if err != nil {
 			return nil, fmt.Errorf("%w: open secured blob: %v", ErrProfileContentBlobPersistence, err)
 		}
@@ -566,15 +566,7 @@ func (s *fileProfileContentBlobStore) writeTempLocked(body []byte) (string, erro
 }
 
 func (s *fileProfileContentBlobStore) syncDirectoryLocked() error {
-	directory, err := s.ops.Open(s.root)
-	if err != nil {
-		return err
-	}
-	if err := directory.Sync(); err != nil {
-		_ = directory.Close()
-		return err
-	}
-	return directory.Close()
+	return s.ops.SyncDirectory(s.root)
 }
 
 func validateProfileContentBlobRoots(

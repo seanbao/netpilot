@@ -396,25 +396,36 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       !(_originalRule?.kind.toUpperCase() == 'NETWORK' &&
           _originalRule?.value.toLowerCase() == 'udp');
 
-  pb.EnhancementGrantGroupChoice? get _quickBackup {
+  Iterable<pb.EnhancementGrantGroupChoice> get _eligibleBackups {
     final groups = _groups;
     if (!_directOrigin ||
         groups == null ||
         groups.catalogIdentitySha256 != _choices?.catalogIdentitySha256 ||
         groups.configurationRevision != _choices?.configurationRevision ||
         groups.sourceStateVersion != _choices?.sourceStateVersion) {
-      return null;
+      return const [];
     }
-    final candidates = groups.groups.where((g) =>
+    return groups.groups.where((g) =>
         _eligibleGroup(g) &&
         !_nonProxyExits.contains(g.rawSelected.toUpperCase()));
+  }
+
+  pb.EnhancementGrantGroupChoice? get _quickBackup {
+    final candidates = _eligibleBackups;
     return _preferredGroup(candidates) ?? candidates.firstOrNull;
   }
+
+  bool get _fastestAvailable =>
+      _hasScope && (!_directOrigin || _quickBackup != null);
+  bool get _missingDirectBackup =>
+      _directOrigin &&
+      _directToProxy &&
+      !_eligibleBackups.any((g) => _otherGroups.contains(g.name));
 
   pb.EnhancementGrantPermissionIntent get _permissionIntent =>
       pb.EnhancementGrantPermissionIntent(
           withinOriginalGroup: _within,
-          directToProxy: _directToProxy,
+          directToProxy: _directToProxy && !_missingDirectBackup,
           proxyToDirect: _proxyToDirect,
           otherGroupNames: _otherGroups.toList()..sort(),
           activeProbe: _activeProbe,
@@ -428,12 +439,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     return !_hasOriginalGroup || original?.effectiveMemberCount != 0;
   }
 
-  pb.EnhancementGrantPermissionIntent _presetIntent(_GrantPreset preset) {
+  pb.EnhancementGrantPermissionIntent? _presetIntent(_GrantPreset preset) {
     final fastest = preset == _GrantPreset.fastest;
+    if (fastest && !_fastestAvailable) return null;
     final backup = fastest ? _quickBackup : null;
     return pb.EnhancementGrantPermissionIntent(
       withinOriginalGroup: _hasOriginalGroup,
-      directToProxy: fastest && _directOrigin,
+      directToProxy: backup != null,
       proxyToDirect: fastest && !_directOrigin,
       otherGroupNames: [if (backup != null) backup.name],
       activeProbe: false,
@@ -1006,6 +1018,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       return;
     }
     final intent = _presetIntent(preset);
+    if (intent == null) return;
     setState(() {
       if (_permissionIntent != intent || _draftOtherGroups.isNotEmpty) {
         _retireEditedReview();
@@ -1160,6 +1173,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _snapshotStale ||
         _choices == null ||
         !_hasPermission ||
+        _missingDirectBackup ||
         !_hasScope) {
       return;
     }
@@ -2527,7 +2541,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExperienceSelectionRow.checkbox(
               value: _directToProxy,
               focusNode: _directOrigin ? _firstPermissionFocus : null,
-              onChanged: enabled && _directOrigin
+              onChanged: enabled && _eligibleBackups.isNotEmpty
                   ? (v) => _changePermission(() => _directToProxy = v ?? false)
                   : null,
               title: Text(s('单独允许直连 → 代理', 'Separately allow DIRECT → proxy'))),
@@ -2647,6 +2661,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           : s('先选一个策略组', 'Choose a proxy group first.');
     }
     if (!_hasPermission) return s('至少允许一项行为', 'Allow at least one action.');
+    if (_missingDirectBackup) {
+      return s('请选择可用的备用代理组', 'Choose an eligible backup proxy group.');
+    }
     return null;
   }
 
@@ -2846,6 +2863,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           enabled: enabled,
           hasScope: _hasScope && _sourceCurrent && !_snapshotStale,
           hasOriginalGroup: _hasOriginalGroup,
+          fastestAvailable: _fastestAvailable,
           directOrigin: _directOrigin,
           backup: _quickBackup?.name,
           allowsRace: _fastestAllowsRace,

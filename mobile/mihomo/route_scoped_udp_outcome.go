@@ -234,7 +234,13 @@ func (o *ScopedEnhancementUDPOutcome) DatagramObservationPending() bool {
 		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) && time.Now().UnixMilli() < o.native.Facts().ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) TerminalObservationRetryUntilUnixMS() int64 {
-	if o == nil || o.facts.Kind != "datagram_bidirectional" && o.facts.Kind != routing.TargetFailureQUICInitialTimeout {
+	if o == nil {
+		return 0
+	}
+	if o.facts.Kind == "adapter_error" {
+		return o.facts.ObservedAtUnixMS + 500
+	}
+	if o.facts.Kind != "datagram_bidirectional" && o.facts.Kind != routing.TargetFailureQUICInitialTimeout {
 		return 0
 	}
 	if o.native != nil && o.native.Facts().Kind == "datagram_windows" {

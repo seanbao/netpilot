@@ -93,7 +93,7 @@ func newSQLiteRuntimeHistoryStore(dataDir string) (*sqliteRuntimeHistoryStore, e
 		_ = db.Close()
 		return nil, err
 	}
-	if err := syncRuntimeHistoryDirectory(dataDir); err != nil {
+	if err := syncDirectory(dataDir); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("runtime history: sync database directory: %w", err)
 	}
@@ -250,24 +250,31 @@ CHECK (installed_generation > 0)`); err != nil {
 		if logical > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", logical)
 		}
-		if err := createSpeedPriorSchema(tx); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion)); err != nil {
-			return err
+		// Load owns both projections of an installed predecessor. It must be
+		// able to roll back the physical upgrade if either projection fails.
+		if errors.Is(err, sql.ErrNoRows) || logical == coreStateSQLiteStorageSchema {
+			if err := upgradeSpeedPriorSchema(tx); err != nil {
+				return err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		schemaVersion = runtimeHistoryDatabaseSchemaVersion
-	}
-	if schemaVersion != runtimeHistoryDatabaseSchemaVersion {
+	} else if schemaVersion != runtimeHistoryDatabaseSchemaVersion {
 		return fmt.Errorf(
 			"runtime history: unsupported database schema %d",
 			schemaVersion,
 		)
 	}
 	return validateRuntimeHistorySQLiteSchema(store.db)
+}
+
+func upgradeSpeedPriorSchema(tx *sql.Tx) error {
+	if err := createSpeedPriorSchema(tx); err != nil {
+		return err
+	}
+	_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion))
+	return err
 }
 
 func validateRuntimeHistorySQLiteSchema(db *sql.DB) error {
@@ -1846,16 +1853,4 @@ func (store *sqliteRuntimeHistoryStore) validateDatabaseSize() error {
 		return fmt.Errorf("core state: database exceeds capacity")
 	}
 	return nil
-}
-
-func syncRuntimeHistoryDirectory(directory string) error {
-	file, err := os.Open(directory)
-	if err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
 }

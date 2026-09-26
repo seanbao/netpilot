@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -297,6 +298,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 		fastPrimary, hrr, fragment, late bool
 	}{
 		{"TLS12", tls.VersionTLS12, false, false, false, false},
+		{"TLS12_SCT", tls.VersionTLS12, false, false, false, false},
 		{"TLS13", tls.VersionTLS13, false, false, false, false},
 		{"automatic_group", tls.VersionTLS13, false, false, false, false},
 		{"primary_before_stagger", tls.VersionTLS13, true, false, false, false},
@@ -311,6 +313,14 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			var requests atomic.Int32
 			origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.Write(file) }))
 			origin.TLS = &tls.Config{MinVersion: v.version, MaxVersion: v.version}
+			scts := [][]byte{[]byte("first opaque SCT"), []byte("second opaque SCT")}
+			if v.name == "TLS12_SCT" {
+				origin.TLS.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+					cert := origin.TLS.Certificates[0]
+					cert.SignedCertificateTimestamps = scts
+					return &cert, nil
+				}
+			}
 			if v.hrr {
 				origin.TLS.CurvePreferences = []tls.CurveID{tls.CurveP256}
 			}
@@ -401,6 +411,9 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			if state := client.ConnectionState(); len(state.VerifiedChains) == 0 || state.Version != v.version {
 				t.Fatal("client did not verify origin TLS")
+			}
+			if v.name == "TLS12_SCT" && !slices.EqualFunc(client.ConnectionState().SignedCertificateTimestamps, scts, bytes.Equal) {
+				t.Fatal("TLS 1.2 client did not receive the complete SCT list")
 			}
 			if _, err := io.WriteString(client, "GET /file HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); err != nil {
 				t.Fatal(err)
@@ -587,7 +600,7 @@ func TestScopedTLSHelloRaceSerialWire(t *testing.T) {
 }
 
 func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
-	for _, mode := range []string{"both_fail", "ticket_revoked", "cancel", "close_error"} {
+	for _, mode := range []string{"both_fail", "malformed_SCT", "ticket_revoked", "cancel", "close_error"} {
 		t.Run(mode, func(t *testing.T) {
 			started := make(chan struct{}, 2)
 			release := make(chan struct{})
@@ -601,10 +614,13 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 				}
 				started <- struct{}{}
 				<-release
-				if mode == "close_error" || mode == "ticket_revoked" {
-					// Structurally valid TLS 1.2 ServerHello, with a cipher from this offer.
+				if mode == "close_error" || mode == "ticket_revoked" || mode == "malformed_SCT" {
 					body := append([]byte{3, 3}, make([]byte, 32)...)
 					body = append(body, 0, 0xc0, 0x2f, 0)
+					if mode == "malformed_SCT" {
+						// The outer vector fits, but its only SCT is truncated.
+						body = append(body, 0, 9, 0, 18, 0, 5, 0, 3, 0, 2, 1)
+					}
 					msg := append([]byte{2, 0, 0, byte(len(body))}, body...)
 					c.Write(append([]byte{22, 3, 3, 0, byte(len(msg))}, msg...))
 				} else {

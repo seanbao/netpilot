@@ -569,17 +569,12 @@ type atomicTempFile interface {
 	Close() error
 }
 
-type syncFile interface {
-	Sync() error
-	Close() error
-}
-
 type fileOperations interface {
 	ReadFile(path string) ([]byte, error)
 	CreateTemp(dir, pattern string) (atomicTempFile, error)
 	Rename(oldPath, newPath string) error
 	Remove(path string) error
-	Open(path string) (syncFile, error)
+	SyncDirectory(path string) error
 }
 
 type osFileOperations struct{}
@@ -612,15 +607,15 @@ func (osFileOperations) CreateTemp(dir, pattern string) (atomicTempFile, error) 
 }
 
 func (osFileOperations) Rename(oldPath, newPath string) error {
-	return os.Rename(oldPath, newPath)
+	return replaceFile(oldPath, newPath)
 }
 
 func (osFileOperations) Remove(path string) error {
 	return os.Remove(path)
 }
 
-func (osFileOperations) Open(path string) (syncFile, error) {
-	return os.Open(path)
+func (osFileOperations) SyncDirectory(path string) error {
+	return syncDirectory(path)
 }
 
 type fileSnapshotBackend struct {
@@ -675,7 +670,7 @@ func (b *fileSnapshotBackend) Commit(current, previous []byte) error {
 			return fmt.Errorf("state: replace previous snapshot: %w", err)
 		}
 		previousRenamed = true
-		if err := b.syncDirectory(dir); err != nil {
+		if err := b.ops.SyncDirectory(dir); err != nil {
 			return fmt.Errorf("state: sync previous snapshot directory: %w", err)
 		}
 	}
@@ -684,7 +679,7 @@ func (b *fileSnapshotBackend) Commit(current, previous []byte) error {
 		return fmt.Errorf("state: replace current snapshot: %w", err)
 	}
 	currentRenamed = true
-	if err := b.syncDirectory(dir); err != nil {
+	if err := b.ops.SyncDirectory(dir); err != nil {
 		return &snapshotCommitError{err: fmt.Errorf("sync current snapshot directory: %w", err)}
 	}
 	return nil
@@ -722,18 +717,6 @@ func (b *fileSnapshotBackend) writeTemp(dir, pattern string, content []byte) (st
 	closed = true
 	keep = true
 	return path, nil
-}
-
-func (b *fileSnapshotBackend) syncDirectory(dir string) error {
-	file, err := b.ops.Open(dir)
-	if err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
 }
 
 func (s *stateStore) load() error {

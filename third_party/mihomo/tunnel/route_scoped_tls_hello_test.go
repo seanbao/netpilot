@@ -75,7 +75,7 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 	offer := tlsHelloOffer{session: "x", ciphers: map[uint16]bool{0xc02f: true, 0x1301: true},
 		versions: map[uint16]bool{tls.VersionTLS12: true, tls.VersionTLS13: true},
 		groups:   map[uint16]bool{23: true, 29: true}, shares: map[uint16]bool{29: true},
-		extensions: map[uint16]bool{43: true, 51: true}}
+		extensions: map[uint16]bool{18: true, 43: true, 51: true}}
 	version := []byte{0, 43, 0, 2, 3, 4}
 	share := append([]byte{0, 51, 0, 36, 0, 29, 0, 32}, make([]byte, 32)...)
 	build := func(random []byte, session string, cipher uint16, extensions ...[]byte) []byte {
@@ -91,6 +91,10 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 		return scopedTestTLSMessage(2, body)
 	}
 	random := make([]byte, 32)
+	sctExtension := func(data ...byte) []byte {
+		return append([]byte{0, 18, 0, byte(len(data))}, data...)
+	}
+	scts := sctExtension(0, 7, 0, 1, 0x11, 0, 2, 0x22, 0x33)
 	ok13 := build(random, "x", 0x1301, version, share)
 	split := func(msg []byte, count int) []byte {
 		var wire []byte
@@ -114,6 +118,13 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 		valid, retry bool
 	}{
 		{"TLS12_fresh_session", scopedTestTLSRecord(build(random, "new", 0xc02f)), true, false},
+		{"TLS12_multiple_SCTs", scopedTestTLSRecord(build(random, "", 0xc02f, scts)), true, false},
+		{"TLS12_empty_SCT_list", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 0))), false, false},
+		{"TLS12_empty_SCT", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 2, 0, 0))), false, false},
+		{"TLS12_truncated_SCT", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 3, 0, 2, 1))), false, false},
+		{"TLS12_trailing_list_byte", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 4, 0, 1, 1, 0))), false, false},
+		{"TLS12_trailing_extension_byte", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 3, 0, 1, 1, 0))), false, false},
+		{"TLS13_SCT_in_ServerHello", scopedTestTLSRecord(build(random, "x", 0x1301, version, share, scts)), false, false},
 		{"TLS13_four_records", split(ok13, 4), true, false},
 		{"HRR", scopedTestTLSRecord(build(helloRetryRandom[:], "x", 0x1301, version, retryNewGroup)), true, true},
 		{"HRR_cookie", scopedTestTLSRecord(build(helloRetryRandom[:], "x", 0x1301, version, []byte{0, 44, 0, 3, 0, 1, 1})), true, true},

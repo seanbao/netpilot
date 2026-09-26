@@ -17,7 +17,7 @@ import (
 )
 
 func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
-	for _, phase := range []string{"physical-6", "retained-31", "interrupted-7", "pre30-current", "pre30-recovery", "future"} {
+	for _, phase := range []string{"physical-6", "retained-31", "interrupted-7", "rollback-at-metadata", "pre30-current", "pre30-recovery", "future"} {
 		t.Run(phase, func(t *testing.T) {
 			dir := t.TempDir()
 			store, err := newFileStore(dir)
@@ -77,7 +77,8 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 			case "future":
 				schema = 33
 			}
-			if phase != "retained-31" {
+			// interrupted-7 models an already split store written by the older upgrader.
+			if phase != "retained-31" && phase != "interrupted-7" {
 				if _, err = db.Exec("DROP TABLE core_speed_prior; PRAGMA user_version=6"); err != nil {
 					t.Fatal(err)
 				}
@@ -101,7 +102,7 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if phase == "interrupted-7" {
+			if phase == "rollback-at-metadata" {
 				physical, err := newSQLiteRuntimeHistoryStore(dir)
 				if err != nil {
 					t.Fatal(err)
@@ -109,9 +110,28 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 				if err := physical.Close(); err != nil {
 					t.Fatal(err)
 				}
-				var version, logical int
-				if err := db.QueryRow("SELECT user_version,state_schema FROM pragma_user_version, core_state_meta").Scan(&version, &logical); err != nil || version != 7 || logical != 30 {
-					t.Fatal("interrupted fixture", version, logical, err)
+				assertPredecessor := func() {
+					t.Helper()
+					var version, priors int
+					if err := db.QueryRow("SELECT user_version,(SELECT count(*) FROM sqlite_master WHERE name='core_speed_prior') FROM pragma_user_version").Scan(&version, &priors); err != nil || version != 6 || priors != 0 {
+						t.Fatal("schema-30 binary cannot reopen its predecessor", version, priors, err)
+					}
+					got, cur, rec := readEnhancementSchemaRows(t, dir)
+					if got != 30 || !bytes.Equal(cur, current) || !bytes.Equal(rec, recovery) {
+						t.Fatal("interruption changed schema-30 projections")
+					}
+				}
+				assertPredecessor()
+				// Abort the logical version write after the DDL and both projection writes.
+				if _, err := db.Exec("CREATE TRIGGER interrupt_upgrade BEFORE UPDATE OF state_schema ON core_state_meta BEGIN SELECT RAISE(ABORT,'interrupted upgrade'); END"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := newFileStore(dir); err == nil || !strings.Contains(err.Error(), "interrupted upgrade") {
+					t.Fatalf("missing injected interruption: %v", err)
+				}
+				assertPredecessor()
+				if _, err := db.Exec("DROP TRIGGER interrupt_upgrade"); err != nil {
+					t.Fatal(err)
 				}
 			}
 			loaded, err := newFileStore(dir)

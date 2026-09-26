@@ -274,6 +274,15 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 		return coreStateLoadResult{}, fmt.Errorf("core state: read business projection: %w", err)
 	}
 	if metadata.stateSchema != coreStateSQLiteStorageSchema {
+		var physical int
+		if err := tx.QueryRow("PRAGMA user_version").Scan(&physical); err != nil {
+			return coreStateLoadResult{}, err
+		}
+		if physical == coreGCWitnessDatabaseSchemaVersion {
+			if err := upgradeSpeedPriorSchema(tx); err != nil {
+				return coreStateLoadResult{}, err
+			}
+		}
 		payload, err = migrateCoreStateEnhancementTransaction(tx, metadata, payload)
 		if err != nil {
 			return coreStateLoadResult{}, err

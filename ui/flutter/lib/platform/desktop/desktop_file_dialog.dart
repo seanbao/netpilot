@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_strings.dart';
 import '../../bridge/control_v1_profile_file_adapter.dart';
+import 'desktop_document_save.dart';
 
 typedef DesktopDocument = ({String name, String content});
 
@@ -52,7 +53,7 @@ class DesktopFileDialogs {
     String? error;
     if (selected != null) {
       try {
-        return await _saveDocument(File(selected), text);
+        return await saveDesktopDocument(File(selected), text);
       } on FileSystemException catch (e) {
         error = e.osError?.message ?? e.message;
       }
@@ -118,7 +119,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
             zh ? '请输入完整的文件路径。' : 'Enter an absolute file path.');
       }
       if (saving != null) {
-        await _saveDocument(file, saving);
+        await saveDesktopDocument(file, saving);
         if (mounted) Navigator.pop(context, file);
         return;
       }
@@ -198,17 +199,6 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
         ],
       ),
     );
-  }
-}
-
-Future<File> _saveDocument(File file, String text) async {
-  // An export may never truncate an existing profile or report.
-  await file.create(exclusive: true);
-  try {
-    return await file.writeAsString(text, flush: true);
-  } on FileSystemException {
-    await file.delete();
-    rethrow;
   }
 }
 

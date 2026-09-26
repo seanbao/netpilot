@@ -57,17 +57,22 @@ func (h *Coordinator) openState() error {
 	}
 	now := time.Now().UnixMilli()
 	h.prune(now)
-	for _, c := range h.state.Commands {
-		if c.State == pb.MutationState_MUTATION_STATE_RUNNING {
-			// The process died after reservation. Its sockets are gone and the
-			// system-proxy recovery ran before reading this journal.
-			c.State = pb.MutationState_MUTATION_STATE_UNKNOWN
-			c.Phase = pb.HostCommandPhase_HOST_COMMAND_PHASE_SETTLED
-			c.UpdatedUnixMs = now
-			c.HostStateVersion = h.version()
+	for id, c := range h.state.Commands {
+		if c.State == pb.MutationState_MUTATION_STATE_RUNNING ||
+			c.State == pb.MutationState_MUTATION_STATE_UNKNOWN && (c.Phase != pb.HostCommandPhase_HOST_COMMAND_PHASE_DISPATCHED || c.TerminalUnixMs != 0 || c.TerminalError != nil || c.Replayed) {
+			h.state.Commands[id] = h.unknownCommand(c, now)
 		}
 	}
 	return h.save()
+}
+
+func (h *Coordinator) unknownCommand(c *pb.HostCommandReceipt, now int64) *pb.HostCommandReceipt {
+	return &pb.HostCommandReceipt{
+		Ref: c.Ref, TunnelSession: c.TunnelSession,
+		State: pb.MutationState_MUTATION_STATE_UNKNOWN, Phase: pb.HostCommandPhase_HOST_COMMAND_PHASE_DISPATCHED,
+		UpdatedUnixMs:    min(c.Ref.ExpiresUnixMs, max(now, c.Ref.CreatedUnixMs, c.UpdatedUnixMs, c.TunnelSession.GetUpdatedUnixMs())),
+		HostStateVersion: h.version(),
+	}
 }
 func (h *Coordinator) save() error {
 	data, err := json.Marshal(h.state)
@@ -272,20 +277,26 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 		}
 	}
 	h.signal()
-	if saveErr := h.save(); saveErr != nil {
-		_ = h.engine.stop()
-		if h.state.SessionActive {
-			h.advanceCursor()
-			h.state.SessionActive = false
-		}
-		c.State = pb.MutationState_MUTATION_STATE_UNKNOWN
-		c.TerminalError = nil
-		return nil, failure(pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED, "desktop command settlement failed; query the original command")
+	if err := h.saveSettlement(c); err != nil {
+		return nil, err
 	}
 	if c.TerminalError != nil {
 		return nil, wireFailure{c.TerminalError}
 	}
 	return h.commandResponse(op, c), nil
+}
+
+func (h *Coordinator) saveSettlement(c *pb.HostCommandReceipt) error {
+	if err := h.save(); err != nil {
+		_ = h.engine.stop()
+		if h.state.SessionActive {
+			h.advanceCursor()
+			h.state.SessionActive = false
+		}
+		h.state.Commands[c.Ref.LogicalId] = h.unknownCommand(c, time.Now().UnixMilli())
+		return failure(pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED, "desktop command settlement failed; query the original command")
+	}
+	return nil
 }
 func (h *Coordinator) commandResponse(op pb.Operation, c *pb.HostCommandReceipt) *pb.ExecuteResponse {
 	out := new(pb.ExecuteResponse)

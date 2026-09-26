@@ -2,11 +2,38 @@ package appservice
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/seanbao/netpilot/internal/model"
 )
+
+func TestDurableStagingAndSnapshotReplacement(t *testing.T) {
+	dir := t.TempDir()
+	if err := syncDirectory(dir); err != nil {
+		t.Fatal("fresh store directory", err)
+	}
+	path := filepath.Join(dir, "stage")
+	if err := atomicWriteFile(path, []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := newFileSnapshotBackend(filepath.Join(dir, "snapshot"))
+	if err := snapshot.Commit([]byte("initial"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.Commit([]byte("replacement"), []byte("initial")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"stage": "replacement", "snapshot": "replacement", "snapshot.prev": "initial"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Fatalf("read %s = %q, %v", name, got, err)
+		}
+	}
+}
 
 func TestOpenIndependentServiceRetainsProfileAndNeverReplacesDefault(t *testing.T) {
 	before := DefaultService()

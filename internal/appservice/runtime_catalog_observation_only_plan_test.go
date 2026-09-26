@@ -245,6 +245,9 @@ func TestRuntimeCatalogObservationOnlyHistoryKeepsCurrentScopedRankAndRevocation
 	if err != nil || ended == nil || ended.State != MutationStateCommitted || collection.Current() || learner.Current() {
 		t.Fatalf("public revocation left a scoped execution/learning capability current: %+v, %v", ended, err)
 	}
+	// The public mutation uses wall time. Observe its commit before preparing
+	// the next cohort with the test's manually advanced observation clock.
+	clock.Store(max(clock.Load(), time.Now().UnixMilli()))
 	afterRevoke := enhancementCollectionPrepare(t, svc, reviewRequest.ProfileID, cohortClock)
 	if len(afterRevoke.Leases()) != 0 {
 		t.Fatal("ordinary history or cached scoped health revived a revoked grant")
