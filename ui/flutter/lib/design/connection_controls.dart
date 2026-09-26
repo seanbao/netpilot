@@ -292,9 +292,11 @@ class ConnectionControlBar extends StatelessWidget {
         preparing: action.isPreparingStart,
         stopInProgress: stopInProgress,
         statusReadUnconfirmed: statusReadUnconfirmed);
-    final readiness =
-        vpnReadiness(hasProfile: profile != null, tunnelStatus: tunnelStatus)
-            .state;
+    final readiness = vpnReadiness(
+            desktopHost: t.isDesktop,
+            hasProfile: profile != null,
+            tunnelStatus: tunnelStatus)
+        .state;
 
     final fullActionLabel = recheck
         ? t.recheckStatus

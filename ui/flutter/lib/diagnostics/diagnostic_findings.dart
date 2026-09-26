@@ -31,6 +31,7 @@ String diagnosticState(
   TunnelStatusView status,
   PathProbeResultView? pathProbeResult, {
   RuntimeConfigView? runtimeConfig,
+  bool desktopHost = false,
 }) {
   final lifecycle = status.lifecycle;
   final runtime = status.runtime;
@@ -43,16 +44,17 @@ String diagnosticState(
     case TunnelLifecycleStateView.starting:
       return 'starting';
     case TunnelLifecycleStateView.running:
+      final engineActive = runtime.proxyEngineActive(desktopHost: desktopHost);
       if (runtime.ingressActive == false) {
         return 'running_without_tun';
       }
-      if (runtime.controlEndpointActive == false) {
+      if (engineActive == false) {
         return 'running_without_core';
       }
       if (!runtimeReadinessEvidenceComplete(
         hostRuntimeActive: runtime.hostRuntimeActive,
         tunIngressReady: runtime.ingressActive,
-        coreControlReady: runtime.controlEndpointActive,
+        coreControlReady: engineActive,
         monitorRunning: runtime.monitor?.connectionState ==
             RuntimeMonitorConnectionStateView.connected,
       )) {
@@ -137,6 +139,7 @@ List<DiagnosticFinding> diagnosticFindings({
     tunnelStatus,
     pathProbeResult,
     runtimeConfig: runtimeConfig,
+    desktopHost: t.isDesktop,
   );
   final action = t.diagnosticNextAction(
     state,
@@ -205,7 +208,7 @@ List<DiagnosticFinding> diagnosticFindings({
   if (lifecycle.state == TunnelLifecycleStateView.running &&
       runtime.hostRuntimeActive == true &&
       runtime.ingressActive == true &&
-      runtime.controlEndpointActive == true &&
+      runtime.proxyEngineActive(desktopHost: t.isDesktop) == true &&
       monitorConnected) {
     findings.add(DiagnosticFinding(
       key: 'runtime_running',

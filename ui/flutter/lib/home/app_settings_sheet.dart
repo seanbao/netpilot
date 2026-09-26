@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
 import 'home_network_inspector.dart';
@@ -99,33 +100,37 @@ class AppSettingsSheet extends StatelessWidget {
                               child: _LanguageSettingsTile()),
                           ExperienceSection(
                             child: Column(children: [
-                              Semantics(
-                                identifier:
-                                    appSettingsQuickSettingsSemanticsIdentifier,
-                                container: true,
-                                child: _SettingsDisclosureTile(
-                                  icon: Icons.dashboard_customize_outlined,
-                                  title: t.quickSettings,
-                                  summary: t.quickSettingsSummary,
-                                  initiallyExpanded: openQuickSettingsGuide,
-                                  paragraphs: [
-                                    t.quickSettingsSettingsBenefit,
-                                    t.quickSettingsSettingsSteps,
-                                    t.quickSettingsSettingsBoundary,
-                                  ],
-                                  action: openQuickSettingsGuide
-                                      ? FilledButton(
-                                          key: const Key(
-                                              'quick-settings-guide-acknowledge'),
-                                          onPressed: () => Navigator.of(context)
-                                              .pop(_SettingsSheetAction
-                                                  .acknowledgeQuickSettings),
-                                          child:
-                                              Text(t.quickSettingsAcknowledge),
-                                        )
-                                      : null,
+                              if (t.isDesktop)
+                                const DesktopProxyTile()
+                              else
+                                Semantics(
+                                  identifier:
+                                      appSettingsQuickSettingsSemanticsIdentifier,
+                                  container: true,
+                                  child: _SettingsDisclosureTile(
+                                    icon: Icons.dashboard_customize_outlined,
+                                    title: t.quickSettings,
+                                    summary: t.quickSettingsSummary,
+                                    initiallyExpanded: openQuickSettingsGuide,
+                                    paragraphs: [
+                                      t.quickSettingsSettingsBenefit,
+                                      t.quickSettingsSettingsSteps,
+                                      t.quickSettingsSettingsBoundary,
+                                    ],
+                                    action: openQuickSettingsGuide
+                                        ? FilledButton(
+                                            key: const Key(
+                                                'quick-settings-guide-acknowledge'),
+                                            onPressed: () => Navigator.of(
+                                                    context)
+                                                .pop(_SettingsSheetAction
+                                                    .acknowledgeQuickSettings),
+                                            child: Text(
+                                                t.quickSettingsAcknowledge),
+                                          )
+                                        : null,
+                                  ),
                                 ),
-                              ),
                               const Divider(
                                   height: 1, indent: 16, endIndent: 16),
                               Semantics(

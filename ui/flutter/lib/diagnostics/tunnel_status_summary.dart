@@ -103,6 +103,7 @@ List<TunnelDiagnosticMetric> tunnelDiagnosticMetrics({
   required TunnelStatusView status,
   required HostDiagnosticsView? hostDiagnostics,
   String profileName = '',
+  bool desktopHost = false,
 }) {
   final lifecycle = status.lifecycle;
   final runtime = status.runtime;
@@ -159,7 +160,7 @@ List<TunnelDiagnosticMetric> tunnelDiagnosticMetrics({
         key: TunnelDiagnosticMetricKey.tunActive,
         value: TunnelDiagnosticMetricValue.activeState(active),
       ),
-    if (runtime.controlEndpointActive case final active?)
+    if (runtime.proxyEngineActive(desktopHost: desktopHost) case final active?)
       TunnelDiagnosticMetric(
         key: TunnelDiagnosticMetricKey.commandServerActive,
         value: TunnelDiagnosticMetricValue.activeState(active),

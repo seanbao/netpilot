@@ -18,13 +18,17 @@ class AppStringsScope extends InheritedWidget {
     super.key,
     required this.language,
     required this.onLanguageChanged,
+    this.desktopPlatform,
     required super.child,
   });
 
   final AppLanguage language;
   final ValueChanged<AppLanguage> onLanguageChanged;
 
-  AppStrings get strings => AppStrings(language);
+  final TargetPlatform? desktopPlatform;
+
+  AppStrings get strings =>
+      AppStrings(language, desktopPlatform: desktopPlatform);
 
   static AppStringsScope of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<AppStringsScope>();
@@ -34,7 +38,8 @@ class AppStringsScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(AppStringsScope oldWidget) {
-    return language != oldWidget.language;
+    return language != oldWidget.language ||
+        desktopPlatform != oldWidget.desktopPlatform;
   }
 }
 
@@ -46,7 +51,12 @@ extension AppStringsContext on BuildContext {
 }
 
 class AppStrings {
-  const AppStrings(this.language);
+  const AppStrings(this.language, {this.desktopPlatform});
+
+  final TargetPlatform? desktopPlatform;
+  bool get isDesktop =>
+      desktopPlatform == TargetPlatform.linux ||
+      desktopPlatform == TargetPlatform.windows;
 
   final AppLanguage language;
 
@@ -187,9 +197,13 @@ class AppStrings {
   String get helpStepChooseStrategy => isZh
       ? '在「连接」核对当前配置。默认按原规则选路，自动换线需要授权。'
       : 'Check the active profile in Connect. Routing follows its rules by default. Rerouting requires permission.';
-  String get helpStepStart => isZh
-      ? '点「连接」，按 Android 提示授予 VPN 权限。连接后在常用应用里试一次。'
-      : 'Tap Connect and approve the Android VPN prompt if it appears. Then try using one of your apps.';
+  String get helpStepStart => isDesktop
+      ? (isZh
+          ? '点「连接」，在应用的代理设置中填入 NetPilot 显示的地址。'
+          : 'Connect, then enter the address shown by NetPilot in your application’s proxy settings.')
+      : isZh
+          ? '点「连接」，按 Android 提示授予 VPN 权限。连接后在常用应用里试一次。'
+          : 'Tap Connect and approve the Android VPN prompt if it appears. Then try using one of your apps.';
   String get helpStepVerify => isZh
       ? '在「访问」查看记录或检查地址。VPN 和系统问题可打开「访问 > 系统诊断」。'
       : 'Open a record or check an address. For VPN or system issues, open Access > System diagnostics.';
@@ -197,12 +211,20 @@ class AppStrings {
   String get helpUnderstandStatusSummary => isZh
       ? '区分 VPN 资源、配置预估与真实连接证据'
       : 'Distinguish VPN resources, configuration estimates, and real evidence';
-  String get helpStatusAuthority => isZh
-      ? '连接状态来自 Android 实际持有的 VPN 资源；配置、策略和规则来自本机已确认的最新记录。页面不会把未知状态猜成成功。'
-      : 'Connection status comes from Android VPN resources. Profiles, policies, and rules come from the latest confirmed local records; unknown state is never guessed as success.';
-  String get helpStatusRuntimeBoundary => isZh
-      ? '“连接运行中”只表示 Android VPN 接口和本机代理内核已启动，不保证每个网站、节点或 DNS 请求都能成功。'
-      : '“Connection running” means the Android VPN interface and local proxy engine are ready. It does not guarantee every site, node, or DNS request works.';
+  String get helpStatusAuthority => isDesktop
+      ? (isZh
+          ? '连接状态来自本机桌面服务。'
+          : 'The local desktop service reports the connection state.')
+      : isZh
+          ? '连接状态来自 Android 实际持有的 VPN 资源；配置、策略和规则来自本机已确认的最新记录。页面不会把未知状态猜成成功。'
+          : 'Connection status comes from Android VPN resources. Profiles, policies, and rules come from the latest confirmed local records; unknown state is never guessed as success.';
+  String get helpStatusRuntimeBoundary => isDesktop
+      ? (isZh
+          ? '代理就绪后，可用配置了代理的应用验证访问。'
+          : 'When the proxy is ready, check access in an app configured to use it.')
+      : isZh
+          ? '“连接运行中”只表示 Android VPN 接口和本机代理内核已启动，不保证每个网站、节点或 DNS 请求都能成功。'
+          : '“Connection running” means the Android VPN interface and local proxy engine are ready. It does not guarantee every site, node, or DNS request works.';
   String get helpStatusEvidenceBoundary => isZh
       ? '规则层级可以在连接前预估；只有实际连接产生的匹配规则、出口和链路才是运行证据。未知或过期状态会明确标记，不由界面猜测。'
       : 'Rule layers can be estimated before a connection. Only matched rules, outbounds, and chains from actual connections are runtime evidence. Unknown or stale state is labeled rather than guessed.';
@@ -349,10 +371,17 @@ class AppStrings {
   String get profiles => isZh ? '配置' : 'Profiles';
   String get policyAndPaths => isZh ? '策略与路径' : 'Policy & paths';
   String get policy => isZh ? '策略' : 'Policy';
-  String get connectionRunning => isZh ? 'VPN 已连接' : 'VPN connected';
+  String get connectionRunning => isDesktop
+      ? (isZh ? '本地代理已连接' : 'Local proxy connected')
+      : isZh
+          ? 'VPN 已连接'
+          : 'VPN connected';
   String get connectionNeedsAttention => isZh ? '连接需检查' : 'Check connection';
-  String get connectionStatusUnconfirmed =>
-      isZh ? '暂时无法读取 VPN 状态' : 'Could not read VPN status';
+  String get connectionStatusUnconfirmed => isDesktop
+      ? (isZh ? '暂时无法读取代理状态' : 'Could not read proxy status')
+      : isZh
+          ? '暂时无法读取 VPN 状态'
+          : 'Could not read VPN status';
   String get connectionStopped => isZh ? '尚未连接' : 'Not connected';
   String get homeReady => isZh ? '已准备' : 'Ready';
   String get connectionFailed => isZh ? '连接需要处理' : 'Connection needs attention';
@@ -368,15 +397,27 @@ class AppStrings {
       isZh ? '正在断开连接，请稍候' : 'Disconnecting, please wait';
   String get connectionStopAwaitingConfirmation =>
       isZh ? '断开结果待确认' : 'Disconnection pending confirmation';
-  String get connectionStopAwaitingConfirmationBody => isZh
-      ? '上次断开的结果仍需确认。可重新检查 Android 的 VPN 状态。'
-      : 'The previous disconnection still needs confirmation. Check the Android VPN status again.';
-  String get simpleHealthRunning => isZh
-      ? 'VPN 运行资源已就绪；请以实际访问结果为准'
-      : 'VPN runtime resources are ready; confirm with real traffic';
-  String get simpleHealthRunningUnhealthy => isZh
-      ? 'VPN 已连接，但部分运行资源尚未就绪'
-      : 'VPN is connected, but some runtime resources are not ready';
+  String get connectionStopAwaitingConfirmationBody => isDesktop
+      ? (isZh
+          ? '请重新检查桌面代理的断开状态。'
+          : 'Check the desktop proxy to confirm disconnection.')
+      : isZh
+          ? '上次断开的结果仍需确认。可重新检查 Android 的 VPN 状态。'
+          : 'The previous disconnection still needs confirmation. Check the Android VPN status again.';
+  String get simpleHealthRunning => isDesktop
+      ? (isZh
+          ? '本地代理已就绪，可在应用中验证访问'
+          : 'Local proxy ready. Check access in your application.')
+      : isZh
+          ? 'VPN 运行资源已就绪；请以实际访问结果为准'
+          : 'VPN runtime resources are ready; confirm with real traffic';
+  String get simpleHealthRunningUnhealthy => isDesktop
+      ? (isZh
+          ? '本地代理的运行状态待确认'
+          : 'The local proxy is awaiting runtime confirmation.')
+      : isZh
+          ? 'VPN 已连接，但部分运行资源尚未就绪'
+          : 'VPN is connected, but some runtime resources are not ready';
   String get simpleHealthError => isZh
       ? '连接出现问题；可重试或查看系统诊断'
       : 'Connection problem; retry or open System diagnostics';
@@ -398,30 +439,56 @@ class AppStrings {
   String get viewRuntimeEvidence => isZh ? '查看运行证据' : 'View runtime evidence';
   String get statusProfileAuthoritySyncing =>
       isZh ? '正在读取当前配置' : 'Reading the current profile';
-  String get statusEvidenceProfileSync => isZh
-      ? '正在核对本机保存的配置与 Android 当前运行状态；同步完成前不会把“没有配置”当作最终结论。'
-      : 'Checking the saved profile against Android\'s current runtime state. NetPilot does not treat “no profile” as final until synchronization finishes.';
-  String get statusEvidenceProfileRequired => isZh
-      ? '本机当前没有已保存的配置，因此还不能生成或启动 VPN。'
-      : 'There is no saved profile on this device, so the VPN cannot be prepared or started yet.';
-  String get statusEvidenceReady => isZh
-      ? '配置和运行设置已读取完成；Android 当前确认 VPN 已停止。'
-      : 'The profile and runtime settings are loaded, and Android currently confirms that the VPN is stopped.';
+  String get statusEvidenceProfileSync => isDesktop
+      ? (isZh
+          ? '正在核对已保存的配置和桌面代理状态。'
+          : 'Checking the saved profile and desktop proxy status.')
+      : isZh
+          ? '正在核对本机保存的配置与 Android 当前运行状态；同步完成前不会把“没有配置”当作最终结论。'
+          : 'Checking the saved profile against Android\'s current runtime state. NetPilot does not treat “no profile” as final until synchronization finishes.';
+  String get statusEvidenceProfileRequired => isDesktop
+      ? (isZh ? '导入配置后即可启动本地代理。' : 'Import a profile to start the local proxy.')
+      : isZh
+          ? '本机当前没有已保存的配置，因此还不能生成或启动 VPN。'
+          : 'There is no saved profile on this device, so the VPN cannot be prepared or started yet.';
+  String get statusEvidenceReady => isDesktop
+      ? (isZh
+          ? '配置已就绪，桌面代理已停止。'
+          : 'The profile is ready and the desktop proxy is stopped.')
+      : isZh
+          ? '配置和运行设置已读取完成；Android 当前确认 VPN 已停止。'
+          : 'The profile and runtime settings are loaded, and Android currently confirms that the VPN is stopped.';
   String get statusEvidencePreparing => isZh
       ? '已收到连接请求，正在完成连接前的检查；尚未确认连接建立。'
       : 'The connection request was received and checks are in progress. A connection has not yet been confirmed.';
-  String get statusEvidencePending => isZh
-      ? 'Android 正在处理 VPN 授权、启动或停止；这只表示操作仍在进行，不代表网络已经可用。'
-      : 'Android is processing VPN authorization, startup, or shutdown. This only means the operation is in progress; it does not prove network access.';
-  String get statusEvidenceRunning => isZh
-      ? 'Android 已确认系统 VPN 接口和本机代理内核均已就绪；这证明 NetPilot 正在接管流量，但不保证每个目标都可访问。'
-      : 'Android confirms that both the system VPN interface and local proxy engine are ready. NetPilot is handling traffic, but individual targets may still be unreachable.';
-  String get statusEvidenceRunningIncomplete => isZh
-      ? 'Android 报告 VPN 正在运行，但系统 VPN 接口或本机代理内核尚未全部确认就绪。'
-      : 'Android reports the VPN as running, but the system VPN interface or local proxy engine is not yet fully confirmed ready.';
-  String get statusEvidenceError => isZh
-      ? 'Android 报告 VPN 启动、运行或停止过程失败；进入诊断可查看原因、系统限制和恢复入口。'
-      : 'Android reports a failure while starting, running, or stopping the VPN. Diagnostics shows the cause, system restrictions, and recovery actions.';
+  String get statusEvidencePending => isDesktop
+      ? (isZh
+          ? '桌面服务正在处理连接请求。'
+          : 'The desktop service is processing the connection request.')
+      : isZh
+          ? 'Android 正在处理 VPN 授权、启动或停止；这只表示操作仍在进行，不代表网络已经可用。'
+          : 'Android is processing VPN authorization, startup, or shutdown. This only means the operation is in progress; it does not prove network access.';
+  String get statusEvidenceRunning => isDesktop
+      ? (isZh
+          ? '桌面服务已确认本地代理和 Mihomo 正在运行。'
+          : 'The desktop service confirms that the local listener and Mihomo are running.')
+      : isZh
+          ? 'Android 已确认系统 VPN 接口和本机代理内核均已就绪；这证明 NetPilot 正在接管流量，但不保证每个目标都可访问。'
+          : 'Android confirms that both the system VPN interface and local proxy engine are ready. NetPilot is handling traffic, but individual targets may still be unreachable.';
+  String get statusEvidenceRunningIncomplete => isDesktop
+      ? (isZh
+          ? '桌面代理的运行资源尚未全部就绪。'
+          : 'The desktop proxy is waiting for its runtime resources.')
+      : isZh
+          ? 'Android 报告 VPN 正在运行，但系统 VPN 接口或本机代理内核尚未全部确认就绪。'
+          : 'Android reports the VPN as running, but the system VPN interface or local proxy engine is not yet fully confirmed ready.';
+  String get statusEvidenceError => isDesktop
+      ? (isZh
+          ? '桌面服务报告连接失败，可打开系统诊断查看。'
+          : 'The desktop service reported a connection failure. Open System diagnostics for details.')
+      : isZh
+          ? 'Android 报告 VPN 启动、运行或停止过程失败；进入诊断可查看原因、系统限制和恢复入口。'
+          : 'Android reports a failure while starting, running, or stopping the VPN. Diagnostics shows the cause, system restrictions, and recovery actions.';
   String statusEvidenceWithTime(String evidence, String time) => isZh
       ? '$evidence\n状态更新时间：$time'
       : '$evidence\nAuthoritative status time: $time';
@@ -437,12 +504,18 @@ class AppStrings {
   String get statusNextImportProfile => isZh
       ? '导入 YAML 文件、HTTPS 订阅或配置备份，预览核对后即可保存。'
       : 'Import a YAML file, HTTPS subscription, or backup, then review and save.';
-  String get statusNextStart => isZh
-      ? '点按「连接」即可开始使用；如系统请求 VPN 授权，请确认。'
-      : 'Tap Connect to start, and approve VPN access if prompted.';
-  String get statusNextPending => isZh
-      ? '请稍候当前操作完成；如果系统请求 VPN 授权，请处理弹窗。'
-      : 'Wait for the current step to finish. If Android requests VPN permission, respond to the dialog.';
+  String get statusNextStart => isDesktop
+      ? (isZh ? '点按「连接」启动本地代理。' : 'Select Connect to start the local proxy.')
+      : isZh
+          ? '点按「连接」即可开始使用；如系统请求 VPN 授权，请确认。'
+          : 'Tap Connect to start, and approve VPN access if prompted.';
+  String get statusNextPending => isDesktop
+      ? (isZh
+          ? '等待桌面代理完成当前操作。'
+          : 'Wait for the desktop proxy to finish the current operation.')
+      : isZh
+          ? '请稍候当前操作完成；如果系统请求 VPN 授权，请处理弹窗。'
+          : 'Wait for the current step to finish. If Android requests VPN permission, respond to the dialog.';
   String get statusNextVerifyTraffic => isZh
       ? '现在可以开始访问网站或应用，是否畅通以实际访问为准。'
       : 'Open a site or app now—actual reachability is confirmed by real traffic.';
@@ -716,7 +789,11 @@ class AppStrings {
     };
   }
 
-  String get chooseProfileFile => isZh ? '选择 YAML 文件' : 'Choose YAML file';
+  String get chooseProfileFile => isDesktop
+      ? (isZh ? '打开文件或粘贴 YAML' : 'Open file or paste YAML')
+      : isZh
+          ? '选择 YAML 文件'
+          : 'Choose YAML file';
   String get loadSampleProfile => isZh ? '载入示例' : 'Load sample';
   String get rawProfileYaml => isZh ? '原始 YAML（敏感）' : 'Raw YAML (sensitive)';
   String get rawProfileYamlBody => isZh
@@ -751,7 +828,11 @@ class AppStrings {
   String get profileSavePolicyStale => isZh
       ? '预览完成后策略又发生了变化，不能继续保存。关闭后重新预览以核对最新状态。'
       : 'The policy changed after this preview, so saving cannot continue. Close and preview again to check the latest state.';
-  String get profileSaveRuntimeImpact => isZh ? '当前 VPN' : 'Current VPN';
+  String get profileSaveRuntimeImpact => isDesktop
+      ? (isZh ? '当前代理' : 'Current proxy')
+      : isZh
+          ? '当前 VPN'
+          : 'Current VPN';
   String get profileSaveRuntimeStopped => isZh
       ? 'VPN 当前已停止，不需要更新运行中的配置；下次启动将使用新版本。'
       : 'The VPN is stopped, so no running configuration needs to be updated. The next start uses the new version.';
@@ -980,10 +1061,26 @@ class AppStrings {
       isZh ? '通知权限未检查' : 'Notification permission not checked';
   String get notificationPermissionTitle =>
       isZh ? '通知权限' : 'Notification permission';
-  String get vpnReadyState => isZh ? 'VPN 可启动' : 'VPN can start';
-  String get vpnRunningState => isZh ? 'VPN 运行中' : 'VPN running';
-  String get vpnPendingState => isZh ? 'VPN 启动处理中' : 'VPN start pending';
-  String get vpnErrorState => isZh ? 'VPN 需要处理' : 'VPN needs attention';
+  String get vpnReadyState => isDesktop
+      ? (isZh ? '本地代理可启动' : 'Local proxy can start')
+      : isZh
+          ? 'VPN 可启动'
+          : 'VPN can start';
+  String get vpnRunningState => isDesktop
+      ? (isZh ? '本地代理运行中' : 'Local proxy running')
+      : isZh
+          ? 'VPN 运行中'
+          : 'VPN running';
+  String get vpnPendingState => isDesktop
+      ? (isZh ? '本地代理正在启动' : 'Local proxy start pending')
+      : isZh
+          ? 'VPN 启动处理中'
+          : 'VPN start pending';
+  String get vpnErrorState => isDesktop
+      ? (isZh ? '本地代理需要处理' : 'Local proxy needs attention')
+      : isZh
+          ? 'VPN 需要处理'
+          : 'VPN needs attention';
   String get tunnelAuthoritySyncing => isZh
       ? '正在向 Android 确认 VPN 当前状态；完成前已暂停启动和配置操作。'
       : 'Synchronizing authoritative VPN state. Start and configuration actions are paused until it is confirmed.';
@@ -1000,8 +1097,16 @@ class AppStrings {
   String get startRequest => isZh ? '启动请求' : 'Start request';
   String get startLimit => isZh ? '最长等待时间' : 'Maximum wait';
   String get lastError => isZh ? '最近失败原因' : 'Latest failure';
-  String get serviceActive => isZh ? 'Android VPN 服务' : 'Android VPN service';
-  String get tunActive => isZh ? '系统 VPN 接口' : 'System VPN interface';
+  String get serviceActive => isDesktop
+      ? (isZh ? '桌面代理服务' : 'Desktop proxy service')
+      : isZh
+          ? 'Android VPN 服务'
+          : 'Android VPN service';
+  String get tunActive => isDesktop
+      ? (isZh ? '本地代理监听' : 'Local proxy listener')
+      : isZh
+          ? '系统 VPN 接口'
+          : 'System VPN interface';
   String get commandServerActive => isZh ? '本机代理内核' : 'Local proxy engine';
   String get runtimeMonitorActive => isZh ? '连接记录' : 'Connection monitoring';
   String get androidRuntime => isZh ? 'Android 环境' : 'Android runtime';
@@ -1080,6 +1185,11 @@ class AppStrings {
             ? '系统 VPN 弹窗被取消或拒绝。请重新启动，并在系统弹窗中确认 VPN 连接。'
             : 'The system VPN dialog was cancelled or denied. Start again and confirm the VPN connection in the system dialog.';
       case 'running_without_tun':
+        if (isDesktop) {
+          return isZh
+              ? '本地代理未在监听。请重新连接。'
+              : 'The local proxy listener is inactive. Reconnect to start it.';
+        }
         return isZh
             ? '状态为运行中，但系统 VPN 接口尚未建立。请停止后重试；如果仍失败，请导出诊断日志。'
             : 'Status is running, but the system VPN interface is not active. Stop and retry; if it still fails, export diagnostics.';
@@ -1096,14 +1206,25 @@ class AppStrings {
             ? '部分候选路径通过了本次探测，其他路径未通过。特定目标仍可能无法访问，请结合该目标的实际连接记录排查。'
             : 'Some candidate paths passed this probe and others did not. A specific target may still be unreachable; check its actual connection records.';
       case 'running_data_plane_unverified':
+        if (isDesktop) {
+          return isZh
+              ? '请让应用通过此代理访问一个地址，然后刷新连接记录。'
+              : 'Open a destination in an app configured to use the proxy, then refresh connection records.';
+        }
         return isZh
             ? '当前还没有观察到属于本次 VPN 的双向连接。候选路径探测只检查单条出口，不代表设备上的 App 流量、系统 VPN 转发和 DNS 都正常；请实际访问目标后刷新连接记录。'
             : 'No bidirectional connection belonging to this VPN has been observed yet. Candidate path probes check one outbound only; they do not prove app traffic, system VPN forwarding, or DNS. Access the target, then refresh connection records.';
       case 'ready':
+        if (isDesktop) {
+          return isZh
+              ? '本次代理会话已记录到双向流量。'
+              : 'This proxy session recorded traffic in both directions.';
+        }
         return isZh
             ? '本次 VPN 已记录到至少一条双向连接，说明数据面能够传输；这不代表每个目标都可访问。若特定目标仍不可用，请筛选该目标的连接记录并探测候选路径。'
             : 'This VPN recorded at least one bidirectional connection, showing that its data plane can carry traffic. This does not mean every target is reachable. If a target still fails, filter its connection records and probe candidate paths.';
       case 'stopped':
+        if (isDesktop) return statusNextStart;
         return isZh
             ? 'VPN 当前未运行。导入配置后点击启动 VPN。'
             : 'VPN is not running. Import a profile, then start VPN.';
@@ -1420,9 +1541,13 @@ class AppStrings {
   String get diagnosticWarnings => isZh ? '提醒' : 'Warnings';
   String get diagnosticOk => isZh ? '正常' : 'OK';
   String get diagnosticStatusCheck => isZh ? '运行状态' : 'Runtime status';
-  String get diagnosticStatusRunningOk => isZh
-      ? 'Android VPN 接口、本机代理内核和连接记录均已启动；这只证明本机资源就绪，不代表每个 DNS 请求或网站都可访问。'
-      : 'The Android VPN interface, local proxy engine, and connection monitoring are running. This proves local readiness, not that every DNS request or site is reachable.';
+  String get diagnosticStatusRunningOk => isDesktop
+      ? (isZh
+          ? '本地代理监听、代理内核和连接记录均已启动。'
+          : 'The local proxy listener, engine, and connection monitoring are running.')
+      : isZh
+          ? 'Android VPN 接口、本机代理内核和连接记录均已启动；这只证明本机资源就绪，不代表每个 DNS 请求或网站都可访问。'
+          : 'The Android VPN interface, local proxy engine, and connection monitoring are running. This proves local readiness, not that every DNS request or site is reachable.';
   String diagnosticStatusProblem(String status) =>
       isZh ? '当前状态：$status。' : 'Current status: $status.';
   String get diagnosticConfigCheck => isZh ? '配置检查' : 'Profile check';

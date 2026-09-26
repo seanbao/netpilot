@@ -84,6 +84,11 @@ class NetPilotBridge {
   late final NetPilotControlV1ClientPort _controlV1Client;
   TargetOperationIntentClientPort? get targetOperationIntentClient {
     final client = _controlV1Client;
+    if (client is NetPilotControlV1Client &&
+        !client.requestsOperation(
+            common.Operation.OPERATION_TARGET_OPERATION_INTENT)) {
+      return null;
+    }
     return client is TargetOperationIntentClientProvider
         ? (client as TargetOperationIntentClientProvider)
             .targetOperationIntentClient
@@ -139,6 +144,25 @@ class NetPilotBridge {
     return client is DailyUseClientProvider
         ? (client as DailyUseClientProvider).dailyUse
         : null;
+  }
+
+  DailyUseClientPort? get localDrafts {
+    final client = _controlV1Client;
+    if (client is NetPilotControlV1Client &&
+        !const [
+          common.Operation.OPERATION_READ_RULE_DRAFT,
+          common.Operation.OPERATION_WRITE_RULE_DRAFT,
+          common.Operation.OPERATION_DELETE_RULE_DRAFT,
+        ].every(client.requestsOperation)) {
+      return null;
+    }
+    return dailyUse;
+  }
+
+  bool get supportsPathProbes {
+    final client = _controlV1Client;
+    return client is! NetPilotControlV1Client ||
+        client.requestsOperation(common.Operation.OPERATION_PROBE_PATHS);
   }
 
   bool get androidConnectionOwnerRulesAvailable {

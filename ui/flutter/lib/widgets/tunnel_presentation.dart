@@ -216,6 +216,7 @@ class TunnelDiagnosticsMetrics extends StatelessWidget {
       status: status,
       hostDiagnostics: hostDiagnostics,
       profileName: profileName,
+      desktopHost: t.isDesktop,
     )
         .map(
           (metric) => Metric(
@@ -256,8 +257,8 @@ class TunnelAttentionPanel extends StatelessWidget {
       status: status,
       hostDiagnostics: hostDiagnostics,
       exportDiagnosticsAvailable: onExportDiagnostics != null,
-      appSettingsAvailable: onOpenAppSettings != null,
-      batterySettingsAvailable: onOpenBatterySettings != null,
+      appSettingsAvailable: !t.isDesktop && onOpenAppSettings != null,
+      batterySettingsAvailable: !t.isDesktop && onOpenBatterySettings != null,
     );
     final isError = model.tone == TunnelAttentionTone.error;
     return Container(
@@ -373,7 +374,7 @@ class RuntimeAttentionPanel extends StatelessWidget {
       status: status,
       hostDiagnostics: hostDiagnostics,
       exportDiagnosticsAvailable: onExportDiagnostics != null,
-      batterySettingsAvailable: onOpenBatterySettings != null,
+      batterySettingsAvailable: !t.isDesktop && onOpenBatterySettings != null,
     );
     final action = _runtimeAttentionActionText(t, model.action);
     return Container(

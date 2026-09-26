@@ -136,7 +136,7 @@ class DiagnosticsPage extends StatelessWidget {
   final bool exportDiagnosticsInProgress;
   final VoidCallback onPickFile;
   final VoidCallback onOpenConfig;
-  final VoidCallback onProbe;
+  final VoidCallback? onProbe;
   final VoidCallback onRefreshRuntimeData;
   final VoidCallback onClearRuntimeDiagnostics;
   final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
@@ -277,28 +277,30 @@ class DiagnosticsPage extends StatelessWidget {
                   onReviewAndEditRule: onReviewAndEditRule,
                   onClearCacheEntry: onClearCacheEntry,
                 ),
-                const SizedBox(height: 10),
-                PathDiagnosticsPanel(
-                  profile: profile,
-                  runtimeConfig: config,
-                  busy: busy,
-                  stopInProgress: tunnelStopInProgress,
-                  failureResolutionInProgress:
-                      tunnelFailureResolutionInProgress,
-                  tunnelStatus: tunnelStatus,
-                  hostDiagnostics: hostDiagnostics,
-                  probeUrlController: probeUrlController,
-                  result: result,
-                  onProbe: onProbe,
-                  onStartTunnel: onStartTunnel,
-                  onStopTunnel: onStopTunnel,
-                  exportingDiagnostics: exportDiagnosticsInProgress,
-                  onExportDiagnostics: onExportDiagnostics,
-                  onOpenAppSettings: onOpenAppSettings,
-                  onOpenBatterySettings: onOpenBatterySettings,
-                  showTunnelActions: showTunnelActions,
-                  showExportAction: false,
-                ),
+                if (onProbe != null) ...[
+                  const SizedBox(height: 10),
+                  PathDiagnosticsPanel(
+                    profile: profile,
+                    runtimeConfig: config,
+                    busy: busy,
+                    stopInProgress: tunnelStopInProgress,
+                    failureResolutionInProgress:
+                        tunnelFailureResolutionInProgress,
+                    tunnelStatus: tunnelStatus,
+                    hostDiagnostics: hostDiagnostics,
+                    probeUrlController: probeUrlController,
+                    result: result,
+                    onProbe: onProbe!,
+                    onStartTunnel: onStartTunnel,
+                    onStopTunnel: onStopTunnel,
+                    exportingDiagnostics: exportDiagnosticsInProgress,
+                    onExportDiagnostics: onExportDiagnostics,
+                    onOpenAppSettings: onOpenAppSettings,
+                    onOpenBatterySettings: onOpenBatterySettings,
+                    showTunnelActions: showTunnelActions,
+                    showExportAction: false,
+                  ),
+                ],
               ],
             ],
           ),
@@ -351,6 +353,7 @@ class _CurrentConnectionCard extends StatelessWidget {
                   tunnelStatus,
                   pathProbeResult,
                   runtimeConfig: runtimeConfig,
+                  desktopHost: context.t.isDesktop,
                 ),
               ),
               if (tunnelStatus.runtime.hasEvidence ||

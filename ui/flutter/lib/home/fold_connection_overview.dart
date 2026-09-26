@@ -46,6 +46,7 @@ class FoldConnectionOverview extends StatelessWidget {
               final unconfirmed = !state.tunnelAuthorityReady ||
                   state.tunnelReadWarning != null;
               final readiness = vpnReadiness(
+                desktopHost: t.isDesktop,
                 hasProfile: profile != null,
                 tunnelStatus: state.tunnelStatus,
               ).state;

@@ -97,6 +97,7 @@ class _RuntimeConfigPanelState extends State<RuntimeConfigPanel> {
       widget.tunnelStatus,
       null,
       runtimeConfig: widget.config,
+      desktopHost: t.isDesktop,
     );
     final showRuntimeAttention =
         runtimeStatusNeedsAttention(diagnosticStateKey);

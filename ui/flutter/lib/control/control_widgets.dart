@@ -29,6 +29,7 @@ class ReadinessCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final readiness = connectionReadiness(
+      desktopHost: t.isDesktop,
       profile: profile,
       runtimeConfig: runtimeConfig,
       tunnelStatus: tunnelStatus,
@@ -47,11 +48,12 @@ class ReadinessCard extends StatelessWidget {
         title: readiness.hasPaths ? t.pathsReady : t.pathsMissing,
         value: readiness.hasPaths ? '${readiness.pathCount}' : t.needsAction,
       ),
-      ReadinessRow(
-        ok: readiness.notification.ok,
-        title: _notificationReadinessTitle(t, readiness.notification),
-        value: _notificationReadinessValue(t, readiness.notification),
-      ),
+      if (!t.isDesktop)
+        ReadinessRow(
+          ok: readiness.notification.ok,
+          title: _notificationReadinessTitle(t, readiness.notification),
+          value: _notificationReadinessValue(t, readiness.notification),
+        ),
       ReadinessRow(
         ok: readiness.vpn.ok,
         title: _vpnReadinessTitle(t, readiness.vpn),
@@ -110,18 +112,17 @@ class ReadinessCard extends StatelessWidget {
                   child: Row(
                     children: [
                       cell(rows[2]),
-                      const SizedBox(width: 6),
-                      cell(rows[3]),
+                      if (rows.length == 4) ...[
+                        const SizedBox(width: 6),
+                        cell(rows[3]),
+                      ],
                     ],
                   ),
                 ),
-              ] else ...[
-                rows[0],
-                rows[1],
-                rows[2],
-                rows[3],
-              ],
-              if (readiness.notification.needsSystemSettings) ...[
+              ] else
+                ...rows,
+              if (!t.isDesktop &&
+                  readiness.notification.needsSystemSettings) ...[
                 const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerLeft,

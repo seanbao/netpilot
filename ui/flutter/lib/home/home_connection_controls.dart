@@ -93,7 +93,9 @@ class HomeConnectionIdentity extends StatelessWidget {
         stopInProgress: state.tunnelStopInProgress,
         statusReadUnconfirmed: state.tunnelStatusUnconfirmed);
     final readiness = vpnReadiness(
-            hasProfile: profile != null, tunnelStatus: state.tunnelStatus)
+            desktopHost: t.isDesktop,
+            hasProfile: profile != null,
+            tunnelStatus: state.tunnelStatus)
         .state;
     final (statusSurface, statusAccent, statusBorder, statusDot) = switch (
         connectionStateTone(readiness,

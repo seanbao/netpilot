@@ -996,6 +996,10 @@ final class TunnelRuntimeView {
   final int? activeElapsedMs;
   final TunnelTransitionView transition;
 
+  // The desktop daemon owns Mihomo in-process and does not expose its control API.
+  bool? proxyEngineActive({required bool desktopHost}) =>
+      desktopHost ? nativeOwnerConfirmed : controlEndpointActive;
+
   bool get hasEvidence =>
       hostRuntimeActive != null ||
       ingressActive != null ||

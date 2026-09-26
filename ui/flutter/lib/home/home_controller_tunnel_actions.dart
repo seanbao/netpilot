@@ -711,7 +711,10 @@ extension HomeTunnelActions on HomeController {
     _maybeRunStartupSelfTest(update.status);
   }
 
+  bool get supportsPathProbes => _bridge.supportsPathProbes;
+
   void _maybeRunStartupSelfTest(TunnelStatusView status) {
+    if (!supportsPathProbes) return;
     _startupSelfTestAction.maybeStart(
       status: status,
       currentProfile: () => _workspace.profile,

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../profile/profile_workspace_state.dart';
@@ -741,7 +743,8 @@ final class DiagnosticExportCapture {
 
   DiagnosticReportRenderContextV1 get reportRenderContext =>
       DiagnosticReportRenderContextV1(
-        strings: AppStrings(appLanguageFromCode(reportLanguageTag)),
+        strings: AppStrings(appLanguageFromCode(reportLanguageTag),
+            desktopPlatform: defaultTargetPlatform),
         languageTag: reportLanguageTag,
         evidenceLevel: requestContext.evidenceLevel,
         runtimeObservationExportLimit: requestContext.maxObservations,

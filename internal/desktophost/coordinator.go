@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -76,7 +77,6 @@ type Coordinator struct {
 	state     hostState
 	statePath string
 	locks     []*os.File
-	cursor    *pb.TunnelSessionCursor
 	activity  map[string]*activityRecord
 	pick      func(context.Context) (string, error)
 	picker    bool
@@ -122,6 +122,11 @@ func openCoordinator(o Options) (*Coordinator, error) {
 	}
 	if err := appservice.ReplaceDefaultStore(o.DataDir); err != nil {
 		return nil, err
+	}
+	if o.AdoptRoutingPolicy {
+		if err := h.adoptRoutingPolicy(); err != nil {
+			return nil, errors.Join(err, appservice.DefaultService().Close())
+		}
 	}
 	success = true
 	return h, nil
@@ -188,7 +193,40 @@ func (h *Coordinator) finish(id string) {
 }
 
 func callCore(ctx context.Context, op *pb.ExecuteRequest) *pb.ResponseEnvelope {
-	r := &pb.RequestEnvelope{ProtocolVersion: proto.Uint32(pb.ProtocolVersion), SchemaFingerprint: proto.String(pb.SchemaFingerprint), RequestId: proto.String("desktop-internal"), DeadlineUnixMs: proto.Int64(time.Now().Add(time.Minute).UnixMilli()), Request: &pb.RequestEnvelope_Execute{Execute: op}}
+	return callCoreWithRef(ctx, op, nil)
+}
+
+func (h *Coordinator) adoptRoutingPolicy() error {
+	version, adopted := appservice.DefaultService().DesktopPolicyAuthority()
+	if adopted {
+		return nil
+	}
+	payload := &pb.AdoptLegacyRoutingPolicyAuthorityRequest{
+		ExpectedCatalogStateVersion: &pb.StateVersion{Lineage: version.Lineage, Generation: version.Generation},
+		LegacySmartRouting:          h.state.Prefs.SmartRouting, LegacyPreferencesGeneration: h.state.Prefs.Generation,
+		LegacyHostStateVersion: h.version(),
+	}
+	b, err := controlv1.CanonicalMutationPayload(payload)
+	if err != nil {
+		return err
+	}
+	start := time.Now().UnixMilli()
+	end := start + (30 * 24 * time.Hour).Milliseconds()
+	ref := &pb.MutationRef{LogicalId: fmt.Sprintf("m1:%d:%d:%s", start, end, randomHex(16)),
+		Operation:          pb.Operation_OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
+		PayloadFingerprint: digest(b), CreatedUnixMs: start, ExpiresUnixMs: end}
+	reply := callCoreWithRef(context.Background(), &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_AdoptLegacyRoutingPolicyAuthority{AdoptLegacyRoutingPolicyAuthority: payload}}, ref)
+	if reply.GetError() != nil {
+		return wireFailure{reply.GetError()}
+	}
+	if reply.GetExecute().GetAdoptLegacyRoutingPolicyAuthority().GetMutation().GetStateVersion() == nil {
+		return errors.New("Core did not confirm desktop routing policy adoption")
+	}
+	return nil
+}
+
+func callCoreWithRef(ctx context.Context, op *pb.ExecuteRequest, ref *pb.MutationRef) *pb.ResponseEnvelope {
+	r := &pb.RequestEnvelope{MutationRef: ref, ProtocolVersion: proto.Uint32(pb.ProtocolVersion), SchemaFingerprint: proto.String(pb.SchemaFingerprint), RequestId: proto.String("desktop-internal"), DeadlineUnixMs: proto.Int64(time.Now().Add(time.Minute).UnixMilli()), Request: &pb.RequestEnvelope_Execute{Execute: op}}
 	b, _ := proto.Marshal(r)
 	out := new(pb.ResponseEnvelope)
 	_ = proto.Unmarshal(core.DesktopExecutor().Execute(ctx, b), out)
@@ -259,7 +297,7 @@ func hostInternal(op pb.Operation) bool {
 }
 func requiresRef(op pb.Operation) bool {
 	switch op {
-	case 104, 106, 107, 108, 111, 112, 113, 114, 115, 116, 132, 137, 138, 140, 143, 148, 149, 152, 153, 154, 156, 159, 160, 163, 164, 165, 166, 205, 212, 213:
+	case 104, 106, 107, 108, 111, 112, 113, 114, 115, 116, 132, 137, 138, 140, 143, 148, 149, 152, 153, 154, 156, 159, 160, 163, 164, 165, 166, 204, 205, 212, 213:
 		return true
 	}
 	return false
@@ -280,7 +318,7 @@ func (h *Coordinator) enabled(op pb.Operation) bool {
 		return !hostInternal(op)
 	}
 	switch op {
-	case 167, 203, 205, 206, 207, 212, 213, 214, 216, 218, 219, 224, 226:
+	case 167, 203, 204, 205, 206, 207, 212, 213, 214, 216, 218, 219, 224, 226:
 		return true
 	case 211:
 		return h.picker
@@ -450,7 +488,7 @@ func (h *Coordinator) executeHost(ctx context.Context, r *pb.RequestEnvelope, op
 		out.Result = &pb.ExecuteResponse_ReadLiveSelectorGroups{ReadLiveSelectorGroups: g}
 	case 203:
 		out.Result = &pb.ExecuteResponse_LoadUiPreferences{LoadUiPreferences: &pb.LoadUiPreferencesResponse{Preferences: h.state.Prefs}}
-	case 205, 212, 213:
+	case 204, 205, 212, 213:
 		return h.command(ctx, r, op, payload)
 	case 206:
 		out.Result = &pb.ExecuteResponse_GetNotificationPermissionStatus{GetNotificationPermissionStatus: permission()}

@@ -224,9 +224,9 @@ class HomeController extends ChangeNotifier {
   })  : _bridge = bridge,
         _enableUiHeartbeat = enableUiHeartbeat,
         ruleDraftStore = ruleDraftStore ??
-            (bridge.dailyUse == null
+            (bridge.localDrafts == null
                 ? null
-                : HostRuleDraftStore(bridge.dailyUse!)),
+                : HostRuleDraftStore(bridge.localDrafts!)),
         _statusRefresh =
             statusRefreshCoordinator ?? TunnelStatusRefreshCoordinator() {
     _wireCoordinators();
@@ -254,9 +254,10 @@ class HomeController extends ChangeNotifier {
   }
 
   late final PersistentRepairDraftStore? persistentRepairDrafts =
-      _bridge.dailyUse == null
+      _bridge.localDrafts == null
           ? null
-          : HostPersistentRepairDraftStore(_bridge.dailyUse!);
+          : HostPersistentRepairDraftStore(_bridge.localDrafts!);
+  DailyUseClientPort? get localDrafts => _bridge.localDrafts;
   late final TargetOperationCoordinator? targetOperations =
       _bridge.targetOperationIntentClient == null &&
               _bridge.targetEvidenceClient == null &&

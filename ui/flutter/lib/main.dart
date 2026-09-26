@@ -1,14 +1,21 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app/netpilot_app.dart';
 import 'bridge/factory.dart';
+import 'platform/desktop/desktop_app.dart';
 import 'platform/android/android_control_v1_host_binding.dart';
 
 export 'app/netpilot_app.dart' show NetPilotApp;
 export 'home/home_screen.dart' show HomeScreen;
 
 void main([List<String> args = const []]) {
+  if (Platform.isLinux || Platform.isWindows) {
+    runApp(DesktopNetPilotApp(systemProxy: args.contains('--system-proxy')));
+    return;
+  }
   final hostBinding = AndroidControlV1HostBinding.production();
   runApp(
     NetPilotApp(

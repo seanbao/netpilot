@@ -268,6 +268,16 @@ flutter-check:
 	$(ENV) && command -v flutter
 	$(ENV) && cd ui/flutter && flutter doctor
 
+.PHONY: desktop-daemon-linux desktop-daemon-windows desktop-linux
+desktop-daemon-linux:
+	GOOS=linux go build -o bin/desktop/linux/netpilot-desktopd ./cmd/netpilot-desktopd
+
+desktop-daemon-windows:
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/desktop/windows/netpilot-desktopd.exe ./cmd/netpilot-desktopd
+
+desktop-linux: desktop-daemon-linux
+	$(ENV) && cd ui/flutter && PATH="$$FLUTTER_HOME/bin:/usr/bin:$$PATH" flutter build linux --release
+
 apk: debug-apk-arm64
 
 apk-x64:

@@ -682,17 +682,18 @@ class HomePagePresenter {
                         : (groupName) => controller.hasSavedSelectorGroupGrant(
                             profile.id, groupName),
                 probeInProgress: probeInProgress,
-                onProbePaths:
-                    liveOwner == null || interactionsBlocked && !probeInProgress
-                        ? null
-                        : () {
-                            final latest = controller.state;
-                            if (currentLiveScope() &&
-                                !latest.operation.busy &&
-                                !latest.tunnelMutationBlocked) {
-                              controller.probePaths();
-                            }
-                          },
+                onProbePaths: !controller.supportsPathProbes ||
+                        liveOwner == null ||
+                        interactionsBlocked && !probeInProgress
+                    ? null
+                    : () {
+                        final latest = controller.state;
+                        if (currentLiveScope() &&
+                            !latest.operation.busy &&
+                            !latest.tunnelMutationBlocked) {
+                          controller.probePaths();
+                        }
+                      },
                 onConfigureAdaptiveRouting:
                     liveOwner != null && canGuideRouting && !interactionsBlocked
                         ? () => openEnhancementGrants(
@@ -862,14 +863,14 @@ class HomePagePresenter {
           onViewNodeConnections: liveOwner == null || liveVersion == null
               ? null
               : openConfiguredNodeTraffic,
-          onOpenLocalDrafts: controller.dailyUseClient == null
+          onOpenLocalDrafts: controller.localDrafts == null
               ? null
               : () {
                   Navigator.of(context).push<void>(MaterialPageRoute(
                       builder: (_) => ListenableBuilder(
                           listenable: controller,
                           builder: (_, __) => LocalDraftsPage(
-                              client: controller.dailyUseClient!,
+                              client: controller.localDrafts!,
                               profiles: controller.state.workspace.profiles,
                               connectionControlsBuilder: (context,
                                       {required localOperationInProgress,
@@ -1008,9 +1009,13 @@ class HomePagePresenter {
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodyMedium),
                       const SizedBox(height: 16),
-                      Text(zh
-                          ? '这里管理策略和应用分流。换线许可在「规则与授权」中设置。'
-                          : 'Manage strategy and app scope here. Set rerouting permissions under Rules & permissions.'),
+                      Text(context.t.isDesktop
+                          ? (zh
+                              ? '在此管理代理策略。换线许可在「规则与授权」中设置。'
+                              : 'Manage proxy strategy here. Set rerouting permissions under Rules & permissions.')
+                          : zh
+                              ? '这里管理策略和应用分流。换线许可在「规则与授权」中设置。'
+                              : 'Manage strategy and app scope here. Set rerouting permissions under Rules & permissions.'),
                       const SizedBox(height: 12),
                       Card(
                         margin: EdgeInsets.zero,
@@ -1042,7 +1047,8 @@ class HomePagePresenter {
                           ),
                         ),
                       ),
-                      if (controller.dailyUseClient case final client?) ...[
+                      if (controller.dailyUseClient case final client?
+                          when !context.t.isDesktop) ...[
                         const SizedBox(height: 16),
                         Card(
                           margin: EdgeInsets.zero,
@@ -1197,7 +1203,7 @@ class HomePagePresenter {
             }
             controller.selectRoute(HomeRoute.advancedProfiles);
           },
-          onProbe: controller.probePaths,
+          onProbe: controller.supportsPathProbes ? controller.probePaths : null,
           onRefreshRuntimeData: () =>
               controller.refreshRuntimeData(force: true, full: true),
           onClearRuntimeDiagnostics: () => controller.clearRuntimeDiagnostics(

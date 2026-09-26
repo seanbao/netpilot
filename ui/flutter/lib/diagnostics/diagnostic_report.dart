@@ -124,6 +124,7 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
     status,
     pathProbeResult,
     runtimeConfig: runtimeConfig,
+    desktopHost: t.isDesktop,
   );
   final diagnosticAction = t.diagnosticNextAction(
     state,

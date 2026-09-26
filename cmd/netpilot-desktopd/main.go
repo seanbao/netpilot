@@ -29,6 +29,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.BoolVar(&o.SystemProxy, "system-proxy", false, "apply the user system proxy while running")
 	flags.BoolVar(&o.TUN, "tun", false, "also require the privileged OS TUN adapter")
 	ready := flags.Bool("print-ready-json", false, "write one JSON ready record to stdout")
+	flags.BoolVar(&o.AdoptRoutingPolicy, "adopt-routing-policy", false, "adopt Core routing policy for the desktop UI")
+	parentPipe := flags.Bool("exit-on-stdin-close", false, "shut down if the supervising GUI exits")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -44,6 +46,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		if err = json.NewEncoder(stdout).Encode(s.Ready()); err != nil {
 			return errors.Join(err, s.Close())
 		}
+	}
+	if *parentPipe {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			cancel()
+		}()
 	}
 	select {
 	case <-ctx.Done():

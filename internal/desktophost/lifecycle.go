@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"time"
 
@@ -19,11 +20,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Only OS command receipts, preferences and host generations are persisted
+var languageTag = regexp.MustCompile(`^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,7}$`)
+var profileDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Only host command receipts, preferences and session state are persisted
 // here. All profile, selection and routing data are read from Core SQLite.
 type hostState struct {
 	Lineage                       string
 	Generation, SessionGeneration uint64
+	Cursor                        *pb.TunnelSessionCursor
+	SessionActive                 bool
 	Prefs                         *pb.UiPreferences
 	Commands                      map[string]*pb.HostCommandReceipt
 }
@@ -44,6 +50,12 @@ func (h *Coordinator) openState() error {
 		}
 	}
 	h.state.Generation++
+	// Ingress belongs to one process. Close its exact durable session if the
+	// previous process exited before recording a Stop.
+	if h.state.SessionActive {
+		h.advanceCursor()
+		h.state.SessionActive = false
+	}
 	now := time.Now().UnixMilli()
 	h.prune(now)
 	for _, c := range h.state.Commands {
@@ -93,11 +105,17 @@ func (h *Coordinator) unsettled(now int64) []*pb.HostCommandReceipt {
 	})
 	return commands
 }
+func (h *Coordinator) advanceCursor() {
+	updated := max(time.Now().UnixMilli(), h.state.Cursor.GetUpdatedUnixMs()+1)
+	h.state.SessionGeneration++
+	h.state.Cursor = &pb.TunnelSessionCursor{Ref: &pb.TunnelSessionRef{OpaqueId: randomHex(32), Generation: h.state.SessionGeneration}, Revision: 1, UpdatedUnixMs: updated}
+}
+
 func (h *Coordinator) expectation() *pb.TunnelSessionExpectation {
-	if h.cursor == nil {
+	if h.state.Cursor == nil {
 		return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Absent{Absent: true}}
 	}
-	return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Session{Session: h.cursor}}
+	return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Session{Session: h.state.Cursor}}
 }
 func (h *Coordinator) status() *pb.TunnelStatusResponse {
 	now := time.Now()
@@ -161,8 +179,19 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 		if q.Reason < pb.TunnelStopReason_TUNNEL_STOP_REASON_USER || q.Reason > pb.TunnelStopReason_TUNNEL_STOP_REASON_RECOVERY {
 			return nil, invalid("invalid stop reason")
 		}
-		if h.cursor == nil || !proto.Equal(q.ExpectedTunnel, h.cursor) {
+		if h.state.Cursor == nil || !proto.Equal(q.ExpectedTunnel, h.state.Cursor) {
 			return nil, conflict("stop tunnel expectation changed")
+		}
+	case 204:
+		q := e.GetUpdateUiPreferences()
+		version = q.ExpectedHostStateVersion
+		if q.ExpectedGeneration != h.state.Prefs.Generation {
+			return nil, conflict("UI preferences changed")
+		}
+		if q.ExperienceMode != pb.ExperienceMode_EXPERIENCE_MODE_UNSPECIFIED || q.QuickSettingsHintAcknowledged != nil ||
+			q.LanguageTag == nil || len(q.GetLanguageTag()) > 63 || !languageTag.MatchString(q.GetLanguageTag()) ||
+			(q.GetProfileIntroductionSha256() != "" && !profileDigest.MatchString(q.GetProfileIntroductionSha256())) {
+			return nil, invalid("invalid desktop UI preferences")
 		}
 	case 205:
 		q := e.GetApplyTunnelPreferences()
@@ -180,7 +209,10 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	if len(h.state.Commands) >= 1024 {
 		return nil, unavailable("desktop command journal is full")
 	}
-	c := &pb.HostCommandReceipt{Ref: ref, State: pb.MutationState_MUTATION_STATE_RUNNING, Phase: pb.HostCommandPhase_HOST_COMMAND_PHASE_PREPARING, UpdatedUnixMs: now, HostStateVersion: h.version(), TunnelSession: h.cursor}
+	c := &pb.HostCommandReceipt{Ref: ref, State: pb.MutationState_MUTATION_STATE_RUNNING, Phase: pb.HostCommandPhase_HOST_COMMAND_PHASE_PREPARING, UpdatedUnixMs: now, HostStateVersion: h.version()}
+	if op != pb.Operation_OPERATION_UPDATE_UI_PREFERENCES {
+		c.TunnelSession = h.state.Cursor
+	}
 	h.state.Commands[ref.LogicalId] = c
 	if err = h.save(); err != nil {
 		delete(h.state.Commands, ref.LogicalId)
@@ -196,21 +228,26 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 		}
 		err = h.engine.load(ctx, q.ProfileId, smart, q.ExpectedRoutingPolicySha256, fmt.Sprintf("rm1:%s:%d", randomHex(16), gen))
 		if err == nil {
-			h.state.SessionGeneration = gen
-			h.cursor = &pb.TunnelSessionCursor{Ref: &pb.TunnelSessionRef{OpaqueId: randomHex(32), Generation: gen}, Revision: 1, UpdatedUnixMs: time.Now().UnixMilli()}
-			c.TunnelSession = h.cursor
+			h.advanceCursor()
+			c.TunnelSession = h.state.Cursor
 		}
 	case 213:
 		err = h.engine.stop()
-		h.cursor = nil
+	case 204:
+		q := e.GetUpdateUiPreferences()
+		h.state.Prefs.LanguageTag = q.GetLanguageTag()
+		if q.ProfileIntroductionSha256 != nil {
+			h.state.Prefs.ProfileIntroductionSha256 = q.ProfileIntroductionSha256
+		}
+		h.state.Prefs.Generation++
 	case 205:
 		q := e.GetApplyTunnelPreferences()
-		if h.cursor != nil {
-			err = h.engine.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.cursor.Ref.Generation))
+		if h.engine.in != nil {
+			err = h.engine.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.Cursor.Ref.Generation))
 			if err == nil {
-				h.cursor = proto.CloneOf(h.cursor)
-				h.cursor.Revision++
-				h.cursor.UpdatedUnixMs = time.Now().UnixMilli()
+				h.state.Cursor = proto.CloneOf(h.state.Cursor)
+				h.state.Cursor.Revision++
+				h.state.Cursor.UpdatedUnixMs = max(time.Now().UnixMilli(), h.state.Cursor.UpdatedUnixMs+1)
 			}
 		}
 		if err == nil {
@@ -218,9 +255,10 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 			h.state.Prefs.Generation++
 		}
 	}
-	if h.engine.in == nil {
-		h.cursor = nil
+	if h.engine.in == nil && h.state.SessionActive {
+		h.advanceCursor()
 	}
+	h.state.SessionActive = h.engine.in != nil
 	h.state.Generation++
 	c.HostStateVersion = h.version()
 	c.Phase = pb.HostCommandPhase_HOST_COMMAND_PHASE_SETTLED
@@ -238,7 +276,10 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	h.signal()
 	if saveErr := h.save(); saveErr != nil {
 		_ = h.engine.stop()
-		h.cursor = nil
+		if h.state.SessionActive {
+			h.advanceCursor()
+			h.state.SessionActive = false
+		}
 		c.State = pb.MutationState_MUTATION_STATE_UNKNOWN
 		c.TerminalError = nil
 		return nil, failure(pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED, "desktop command settlement failed; query the original command")
@@ -255,6 +296,8 @@ func (h *Coordinator) commandResponse(op pb.Operation, c *pb.HostCommandReceipt)
 		out.Result = &pb.ExecuteResponse_StartTunnel{StartTunnel: &pb.StartTunnelResponse{Command: c, Tunnel: h.status()}}
 	case 213:
 		out.Result = &pb.ExecuteResponse_StopTunnel{StopTunnel: &pb.StopTunnelResponse{Command: c, Tunnel: h.status()}}
+	case 204:
+		out.Result = &pb.ExecuteResponse_UpdateUiPreferences{UpdateUiPreferences: &pb.UpdateUiPreferencesResponse{Preferences: h.state.Prefs, Command: c}}
 	case 205:
 		out.Result = &pb.ExecuteResponse_ApplyTunnelPreferences{ApplyTunnelPreferences: &pb.ApplyTunnelPreferencesResponse{Command: c, Tunnel: h.status(), Preferences: h.state.Prefs}}
 	}

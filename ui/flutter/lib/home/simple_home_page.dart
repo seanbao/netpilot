@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../design/connection_controls.dart';
@@ -148,6 +149,7 @@ class SimpleHomePage extends StatelessWidget {
     final t = context.t;
     final state = tunnelStatus.lifecycle.state;
     final readiness = vpnReadiness(
+      desktopHost: t.isDesktop,
       hasProfile: profile != null,
       tunnelStatus: tunnelStatus,
     );
@@ -261,8 +263,11 @@ class SimpleHomePage extends StatelessWidget {
         final vpnPrompt = t.isZh
             ? '若弹出系统的 VPN 连接请求，请同意。'
             : 'Approve the system VPN connection request if Android shows one.';
-        final permissionInstructions =
-            notificationPermission?.required != false &&
+        final permissionInstructions = t.isDesktop
+            ? (t.isZh
+                ? '使用下方显示的本地代理地址。'
+                : 'Use the local proxy address shown below.')
+            : notificationPermission?.required != false &&
                     notificationPermission?.granted != true
                 ? t.isZh
                     ? '通知权限可跳过。$vpnPrompt'
@@ -687,7 +692,10 @@ class SimpleHomePage extends StatelessWidget {
                             ),
                           ],
                         ],
-                        if (profile != null &&
+                        if (t.isDesktop && profile != null)
+                          const DesktopProxyTile(),
+                        if (!t.isDesktop &&
+                            profile != null &&
                             showQuickSettingsHint &&
                             !setupInProgress) ...[
                           const SizedBox(height: 12),
@@ -702,7 +710,8 @@ class SimpleHomePage extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (profile != null &&
+                        if (!t.isDesktop &&
+                            profile != null &&
                             !setupInProgress &&
                             notificationPermission?.required == true &&
                             notificationPermission?.granted == false) ...[

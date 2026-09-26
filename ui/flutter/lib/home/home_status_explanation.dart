@@ -74,6 +74,7 @@ HomeStatusExplanation homeStatusExplanation({
     stopInProgress: stopInProgress,
   );
   final readiness = vpnReadiness(
+    desktopHost: t.isDesktop,
     hasProfile: hasProfile,
     tunnelStatus: tunnelStatus,
   );

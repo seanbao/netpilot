@@ -982,6 +982,8 @@ class NetPilotControlV1Client
 
   final NetPilotControlV1Exchange _exchange;
   final common.Platform _platform;
+  bool requestsOperation(common.Operation operation) =>
+      _requestedOperations.contains(operation);
   final String _clientName;
   final String _clientVersion;
   final int Function() _nowMs;

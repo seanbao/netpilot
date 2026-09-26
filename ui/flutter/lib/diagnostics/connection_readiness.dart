@@ -49,14 +49,16 @@ class VpnReadiness {
 }
 
 VpnReadiness vpnReadiness({
+  bool desktopHost = false,
   required bool hasProfile,
   required TunnelStatusView tunnelStatus,
 }) {
   final state = tunnelStatus.lifecycle.state;
   if (state == TunnelLifecycleStateView.running) {
+    final engineReady =
+        tunnelStatus.runtime.proxyEngineActive(desktopHost: desktopHost);
     return VpnReadiness(
-      tunnelStatus.runtime.ingressActive == true &&
-              tunnelStatus.runtime.controlEndpointActive == true
+      tunnelStatus.runtime.ingressActive == true && engineReady == true
           ? VpnReadinessState.runningHealthy
           : VpnReadinessState.runningUnhealthy,
     );
@@ -257,6 +259,7 @@ class ConnectionReadiness {
 }
 
 ConnectionReadiness connectionReadiness({
+  bool desktopHost = false,
   required ProfileView? profile,
   required RuntimeConfigView? runtimeConfig,
   required TunnelStatusView tunnelStatus,
@@ -271,7 +274,10 @@ ConnectionReadiness connectionReadiness({
     profileSourceName: profile?.sourceName ?? '',
     pathCount: runtimeConfig?.availablePaths.length ?? 0,
     notification: notificationReadiness(notificationPermission),
-    vpn: vpnReadiness(hasProfile: hasProfile, tunnelStatus: tunnelStatus),
+    vpn: vpnReadiness(
+        desktopHost: desktopHost,
+        hasProfile: hasProfile,
+        tunnelStatus: tunnelStatus),
     action: TunnelActionState(
       status: tunnelStatus,
       hasProfile: hasProfile,

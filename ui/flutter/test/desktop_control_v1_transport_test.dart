@@ -1,0 +1,197 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
+import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
+import 'package:netpilot/bridge/factory.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/diagnostics/diagnostic_findings.dart';
+
+const _yaml = '''
+mode: rule
+proxy-groups:
+  - name: Choice
+    type: select
+    proxies: [DIRECT, REJECT]
+rules:
+  - MATCH,Choice
+''';
+
+void main() {
+  test('frames survive fragmented headers, bodies and coalesced frames',
+      () async {
+    final chunks = [
+      [0],
+      [0, 0, 2, 1],
+      [2, 0, 0, 0, 1, 3]
+    ].map(Uint8List.fromList);
+    expect(await desktopIpcFrames(Stream.fromIterable(chunks)).toList(), [
+      [1, 2],
+      [3]
+    ]);
+    for (final bytes in [
+      [0, 0, 0, 0],
+      [0, 32, 0, 1],
+      [0],
+      [0, 0, 0, 2, 1]
+    ]) {
+      await expectLater(
+          desktopIpcFrames(Stream.value(Uint8List.fromList(bytes)))
+              .drain<void>(),
+          throwsFormatException);
+    }
+  });
+
+  test('rejects off-loopback endpoints and malformed session proof', () async {
+    final dir = await Directory.systemTemp.createTemp('np6b-');
+    addTearDown(() => dir.delete(recursive: true));
+    final token = File('${dir.path}/session.token');
+    await token.writeAsString('bad\n');
+    for (final address in ['192.0.2.1:1234', '127.0.0.1:0', '127.0.0.1:1234']) {
+      await expectLater(
+          DesktopDaemonReady.parse(jsonEncode({
+            'version': 1,
+            'transport': 'tcp',
+            'address': address,
+            'token_file': token.path,
+            'data_dir': dir.path,
+          })),
+          throwsFormatException);
+    }
+  });
+
+  if (Platform.isLinux || Platform.isWindows) {
+    late Directory build;
+    late String daemon;
+    setUpAll(() async {
+      build = await Directory.systemTemp.createTemp('np6b-build-');
+      final override = Platform.environment['NETPILOT_DESKTOPD_BIN'];
+      daemon = override ??
+          '${build.path}/netpilot-desktopd${Platform.isWindows ? '.exe' : ''}';
+      if (override == null) {
+        final output = await Process.run(
+            'go', ['build', '-o', daemon, './cmd/netpilot-desktopd'],
+            workingDirectory: '../..');
+        expect(output.exitCode, 0, reason: output.stderr.toString());
+      }
+    });
+    tearDownAll(() => build.delete(recursive: true));
+
+    for (final tcp in [if (Platform.isLinux) false, true]) {
+      test(
+          'real desktop bridge over ${tcp ? 'authenticated TCP' : 'Unix'} imports, switches, stops and quits',
+          () async {
+        final dir = await Directory.systemTemp.createTemp('np6b-');
+        final supervisor = DesktopDaemonSupervisor(
+          executable: daemon,
+          dataDirectory: '${dir.path}/data',
+          runtimeDirectory: '${dir.path}/run',
+          useTcp: tcp,
+          environment: {
+            'XDG_STATE_HOME': dir.path,
+            'XDG_DATA_HOME': dir.path,
+            'LOCALAPPDATA': dir.path
+          },
+        );
+        final transport = DesktopControlV1Transport(supervisor);
+        addTearDown(() async {
+          await transport.dispose();
+          await dir.delete(recursive: true);
+        });
+        final bridge = createNetPilotBridge(
+            hostBinding: transport.hostBinding,
+            tunnelAuthorityChanges: transport.tunnelAuthorityChanges);
+        expect(bridge.dailyUse, isNotNull);
+        expect(bridge.localDrafts, isNull);
+        expect(bridge.targetOperationIntentClient, isNull);
+        expect(bridge.supportsPathProbes, isFalse);
+        final ready = await supervisor.ready;
+        expect(ready.transport, tcp ? 'tcp' : 'unix');
+        final ipc = ready.tokenFile ?? ready.address;
+        expect(await FileSystemEntity.type(ipc),
+            isNot(FileSystemEntityType.notFound));
+        if (tcp) {
+          expect(await File(ipc).length(), 65);
+          final wrong = await Socket.connect(InternetAddress.loopbackIPv4,
+              int.parse(ready.address.split(':').last));
+          wrong.add(ascii.encode('${'0' * 64}\n'));
+          await wrong.flush();
+          expect(
+              await wrong.isEmpty.timeout(const Duration(seconds: 3)), isTrue);
+          wrong.destroy();
+        }
+        final events = StreamIterator(transport.events);
+        addTearDown(events.cancel);
+        Future<DesktopProxySnapshot> nextSnapshot(
+            {required bool running}) async {
+          while (await events.moveNext()) {
+            final snapshot = events.current;
+            if ((snapshot.mixedProxy != null) == running) return snapshot;
+          }
+          throw StateError('Daemon closed the event channel prematurely');
+        }
+
+        expect(
+            (await nextSnapshot(running: false)
+                    .timeout(const Duration(seconds: 5)))
+                .systemProxyActive,
+            isFalse);
+        final initial =
+            await Future.wait([bridge.tunnelStatus(), bridge.tunnelStatus()]);
+        expect(
+            initial.every(
+                (s) => s.lifecycle.state == TunnelLifecycleStateView.stopped),
+            isTrue);
+        expect((await bridge.hostDiagnostics()).app?.applicationId,
+            'netpilot-desktopd');
+        expect(
+            (await bridge.importProfile(_yaml, sourceName: 'choice.yaml'))
+                .proxyGroups
+                .single
+                .name,
+            'Choice');
+        final saved =
+            await bridge.saveProfile(_yaml, sourceName: 'choice.yaml');
+        await bridge.activateProfile(saved.profileId);
+        final started = await bridge.startTunnel(
+            profileId: saved.profileId, smartRouting: false);
+        expect(started.lifecycle.state, TunnelLifecycleStateView.running);
+        expect(started.runtime.ingressActive, isTrue);
+        expect(diagnosticState(started, null, desktopHost: true),
+            'running_data_plane_unverified');
+        expect(
+            (await nextSnapshot(running: true)
+                    .timeout(const Duration(seconds: 5)))
+                .mixedProxy,
+            startsWith('127.0.0.1:'));
+        expect((await bridge.updateUiLanguage('en')).language, 'en');
+        Future<String?> selection() async =>
+            (await bridge.readLiveSelectorGroups(profileId: saved.profileId))
+                .groups['Choice']
+                ?.now;
+        expect(await selection(), 'DIRECT');
+        final config = await bridge.runtimeConfig(saved.profileId);
+        await bridge.setSelectorGroupSelection(saved.profileId,
+            expectedConfigurationRevision: config.configurationRevision,
+            expectedControlRevision: config.selectorOverrides.controlRevision,
+            action: const SelectorGroupSelectionAction.select(
+                groupName: 'Choice', memberName: 'REJECT'),
+            closeExistingConnections: false);
+        expect(await selection(), 'REJECT');
+        expect((await bridge.stopTunnel()).lifecycle.state,
+            TunnelLifecycleStateView.stopped);
+        await nextSnapshot(running: false).timeout(const Duration(seconds: 5));
+        await transport.dispose();
+        expect(await supervisor.dispose(), isTrue,
+            reason: 'Q must exit the daemon before the stdin/kill fallback');
+        expect(await FileSystemEntity.type(ipc), FileSystemEntityType.notFound);
+        await expectLater(
+            transport.exchange(Uint8List(1), const Duration(seconds: 1)),
+            throwsStateError);
+      });
+    }
+  }
+}

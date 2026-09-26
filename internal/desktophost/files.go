@@ -17,6 +17,7 @@ import (
 type Options struct {
 	DataDir, RuntimeDir, Socket, Listen, TokenFile string
 	MixedPort                                      int
+	AdoptRoutingPolicy                             bool
 	SystemProxy, TUN                               bool
 }
 

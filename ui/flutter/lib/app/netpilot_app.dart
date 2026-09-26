@@ -28,9 +28,13 @@ class NetPilotApp extends StatefulWidget {
     required this.bridge,
     this.enableDevelopmentSampleProfile = false,
     this.enableUiHeartbeat = false,
+    this.navigatorKey,
+    this.desktopPlatform,
   });
 
   final NetPilotBridge bridge;
+  final GlobalKey<NavigatorState>? navigatorKey;
+  final TargetPlatform? desktopPlatform;
   final bool enableDevelopmentSampleProfile;
   final bool enableUiHeartbeat;
 
@@ -75,9 +79,11 @@ class _NetPilotAppState extends State<NetPilotApp> {
       builder: (context, _) {
         return AppStringsScope(
           language: _language.language,
+          desktopPlatform: widget.desktopPlatform,
           onLanguageChanged: _language.select,
           child: MaterialApp(
             title: 'NetPilot',
+            navigatorKey: widget.navigatorKey,
             debugShowCheckedModeBanner: false,
             locale: Locale(_language.language.code),
             supportedLocales: const <Locale>[

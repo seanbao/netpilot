@@ -1,0 +1,89 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+
+import '../../app/netpilot_app.dart';
+import '../../bridge/control_v1_client.dart';
+import '../../bridge/desktop_control_v1_transport.dart';
+import '../../bridge/desktop_daemon_supervisor.dart';
+import '../../bridge/factory.dart';
+import '../../bridge/models.dart';
+import 'desktop_file_dialog.dart';
+import 'desktop_proxy_tile.dart';
+
+class DesktopNetPilotApp extends StatefulWidget {
+  const DesktopNetPilotApp({super.key, this.systemProxy = false});
+  final bool systemProxy;
+
+  @override
+  State<DesktopNetPilotApp> createState() => _DesktopNetPilotAppState();
+}
+
+class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
+  final _navigator = GlobalKey<NavigatorState>();
+  late final _transport = DesktopControlV1Transport(
+      DesktopDaemonSupervisor(systemProxy: widget.systemProxy));
+  late final _binding = _transport.hostBinding;
+  late final _bridge = createNetPilotBridge(
+    hostBinding: _binding,
+    controlV1Client: _DesktopClient(
+        hostBinding: _binding, files: DesktopFileDialogs(_navigator)),
+    tunnelAuthorityChanges: _transport.tunnelAuthorityChanges,
+  );
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+        onExitRequested: () async {
+          await _transport.dispose();
+          return AppExitResponse.exit;
+        },
+        onDetach: () => unawaited(_transport.dispose()));
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    unawaited(_transport.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => DesktopProxyScope(
+        transport: _transport,
+        child: NetPilotApp(
+            bridge: _bridge,
+            navigatorKey: _navigator,
+            desktopPlatform: Platform.isWindows
+                ? TargetPlatform.windows
+                : TargetPlatform.linux),
+      );
+}
+
+class _DesktopClient extends NetPilotControlV1Client {
+  _DesktopClient({required super.hostBinding, required this.files});
+  final DesktopFileDialogs files;
+
+  @override
+  Future<PickedProfileView?> pickProfileFile() async {
+    final doc = await files.pick();
+    if (doc == null) return null;
+    return PickedProfileView(
+        sourceName: doc.name,
+        contentLease: await putProfileContent(doc.content));
+  }
+
+  @override
+  Future<ExportDiagnosticsResultView> exportDiagnostics(String text,
+      {required String fileName}) async {
+    final file = await files.save(fileName, text);
+    return ExportDiagnosticsResultView(
+        exported: file != null,
+        fileName: file?.uri.pathSegments.last ?? fileName,
+        uri: file?.absolute.uri.toString() ?? '');
+  }
+}
