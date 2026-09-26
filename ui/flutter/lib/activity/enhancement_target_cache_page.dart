@@ -58,6 +58,8 @@ class _EnhancementTargetCachePageState
   final _transferControls = <TargetIdentityView, TargetTransferControlView>{};
   int get _now => widget.nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
   String text(String zh, String en) => targetText(context, zh, en);
+  String _endpointLabel(TargetIdentityView target) =>
+      '${targetEndpoint(target)} · ${targetProtocol(context, target)}';
   bool get _current => mounted && widget.isCurrent() && !_stale;
   bool get _canWrite =>
       _current &&
@@ -328,8 +330,7 @@ class _EnhancementTargetCachePageState
                       Text(widget.profileName.isEmpty
                           ? profileId
                           : widget.profileName),
-                      Text(
-                          '${targetEndpoint(target)} · ${target.protocol.toUpperCase()} · ${target.family.toUpperCase()}'),
+                      Text(_endpointLabel(target)),
                       const SizedBox(height: 12),
                       Text(udp
                           ? (control.paused
@@ -468,8 +469,7 @@ class _EnhancementTargetCachePageState
                       Text(text('原快照包含以下目标，不仅是当前查看的目标：',
                           'The original snapshot contains these targets, not only the target currently displayed:')),
                       for (final endpoint in saved)
-                        Text(
-                            '${targetEndpoint(endpoint)} · ${endpoint.protocol.toUpperCase()} · ${endpoint.family.toUpperCase()}'),
+                        Text(_endpointLabel(endpoint)),
                       const SizedBox(height: 12),
                       Text(
                           '${text('原有效期截至', 'Original validity ends')}: ${_time(page.facts.restoreValidUntilUnixMs.toInt())}'),
@@ -479,7 +479,7 @@ class _EnhancementTargetCachePageState
                       Text(target == null
                           ? text('范围：这个配置的全部增强学习记录',
                               'Scope: all enhancement learning in this configuration')
-                          : '${targetEndpoint(target)} · ${target.protocol.toUpperCase()} · ${target.family.toUpperCase()}'),
+                          : _endpointLabel(target)),
                       Text(text('清除学习与传输历史，只影响后续新连接的评估。原 YAML、规则、增强授权和已有连接不变。',
                           'Clear learning and transfer history for future connection assessment. Original YAML, rules, enhancement permissions and existing connections remain unchanged.')),
                       Text(text(
@@ -636,7 +636,8 @@ class _EnhancementTargetCachePageState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                          '${targetEndpoint(enhancementCacheTargetView(entry.target))} · ${entry.target.protocol.toUpperCase()} · ${entry.target.family.toUpperCase()}',
+                          _endpointLabel(
+                              enhancementCacheTargetView(entry.target)),
                           style: Theme.of(context)
                               .textTheme
                               .titleSmall
@@ -657,7 +658,7 @@ class _EnhancementTargetCachePageState
                           style: mono),
                       for (final path in entry.paths)
                         Text(
-                            '${path.path.type == 'direct' ? text('直连路径', 'Direct path') : text('已审阅代理路径', 'Reviewed proxy path')} · ${path.level} · ${path.retainedEventCount} ${text('条观察', 'observations')}'),
+                            '${path.path.type == 'direct' ? text('直连路径', 'Direct path') : text('已审阅代理路径', 'Reviewed proxy path')} · ${targetLevel(context, path.level)} · ${path.retainedEventCount} ${text('条观察', path.retainedEventCount == 1 ? 'observation' : 'observations')}'),
                       ScopedTargetResultPanel(
                           record: ScopedTargetTransferRecordView(entry),
                           showReadTimestamp: false,

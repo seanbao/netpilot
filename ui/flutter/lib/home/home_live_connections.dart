@@ -1039,7 +1039,7 @@ class _ConnectionSegment extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
               onTap: onTap,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Center(
                   widthFactor: 1,
                   child: AnimatedContainer(
@@ -1256,21 +1256,18 @@ class _ConnectionRow extends StatelessWidget {
             ),
             if (showDetails) ...[
               const SizedBox(width: 8),
-              SizedBox(
-                width: 44,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Flexible(
-                      child: Text(
-                        t.isZh ? '详情' : 'Open',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: NetPilotTheme.brand,
-                        ),
+                    Text(
+                      t.isZh ? '详情' : 'Open',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: NetPilotTheme.brand,
                       ),
                     ),
                     const Icon(Icons.chevron_right_rounded,
@@ -1390,26 +1387,35 @@ class _NodeCell extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(
-                  child: Text(node.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w700,
-                          color: NetPilotTheme.ink)),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  runSpacing: 2,
+                  children: [
+                    Text(node.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w700,
+                            color: NetPilotTheme.ink)),
+                    Text(
+                        current
+                            ? (t.isZh ? '$count 活跃' : '$count active')
+                            : '—',
+                        style: caption?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: hasAttention
+                                ? attentionTone.palette(theme.colorScheme).$2
+                                : count > 0
+                                    ? NetPilotTheme.healthy
+                                    : NetPilotTheme.graphMuted)),
+                  ],
                 ),
-                const SizedBox(width: 4),
-                Text(current ? (t.isZh ? '$count 活跃' : '$count active') : '—',
-                    style: caption?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: hasAttention
-                            ? attentionTone.palette(theme.colorScheme).$2
-                            : count > 0
-                                ? NetPilotTheme.healthy
-                                : NetPilotTheme.graphMuted)),
-              ]),
+              ),
               const SizedBox(height: 4),
               Tooltip(
                 message: trafficLabel,

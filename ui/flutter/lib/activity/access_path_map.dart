@@ -527,7 +527,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                               context, target.result.category)),
                       title: Text(targetEndpoint(target.identity)),
                       subtitle: Text(
-                          '${targetProtocol(target.identity)} · ${target.result.label}'),
+                          '${targetProtocol(context, target.identity)} · ${target.result.label}'),
                       onTap: enabled
                           ? () =>
                               Navigator.of(sheetContext).pop(target.identity)
@@ -700,7 +700,7 @@ class _AccessPathMapState extends State<AccessPathMap>
 
     String targetDescription(AccessPathTarget target) => [
           targetEndpoint(target.identity),
-          targetProtocol(target.identity),
+          targetProtocol(context, target.identity),
           target.result.label,
           if (targetRouteSourceLabel(context, target.result.routeSource)
               case final source?)
@@ -1559,9 +1559,11 @@ class _AccessPathMapState extends State<AccessPathMap>
                                   ),
                               ]),
                             )),
-                            Positioned.fromRect(
-                              rect: Rect.fromCenter(
-                                  center: source, width: 110, height: 48),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: source.dy - 24,
+                              height: 48,
                               child: Center(
                                 child: _DeviceMarker(
                                   label: text('本机', 'This device'),
@@ -2229,7 +2231,7 @@ class _ConnectionMapAddress extends StatelessWidget {
     final theme = Theme.of(context);
     final protocol = target.family == 'any'
         ? target.protocol.toUpperCase()
-        : targetProtocol(target);
+        : targetProtocol(context, target);
     return Row(children: [
       Expanded(
         child: Wrap(
@@ -2913,9 +2915,18 @@ class AccessPathCircuit extends StatelessWidget {
       child: LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         final compact = width < 440;
-        final bands = compact
-            ? [0.0, width * .18, width * .37, width * .63, width]
-            : [0.0, width * .18, width * .38, width * .69, width];
+        final (deviceEnd, engineEnd, relayEnd) = !compact
+            ? (.18, .38, .69)
+            : MediaQuery.textScalerOf(context).scale(11.5) > 11.5
+                ? (.21, .43, .68)
+                : (.18, .37, .63);
+        final bands = [
+          0.0,
+          width * deviceEnd,
+          width * engineEnd,
+          width * relayEnd,
+          width
+        ];
         const columnHeadHeight = 20.0;
         Rect cell(int column, double y) {
           final span = bands[column + 1] - bands[column];
@@ -2923,7 +2934,7 @@ class AccessPathCircuit extends StatelessWidget {
           return Rect.fromCenter(
             center: Offset(bands[column] + span / 2, y),
             width: math.min(span - inset * 2, column < 2 ? 110 : 170),
-            height: 48,
+            height: column < 2 ? constraints.maxHeight - columnHeadHeight : 48,
           );
         }
 
@@ -2982,6 +2993,7 @@ class AccessPathCircuit extends StatelessWidget {
           List<BoxShadow>? shadows,
           bool monoLabel = false,
           bool monoDetail = false,
+          bool wrap = false,
           double radius = 8,
           VoidCallback? onTap,
         }) =>
@@ -3029,8 +3041,10 @@ class AccessPathCircuit extends StatelessWidget {
                             children: [
                               Text(
                                 label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                maxLines: wrap ? null : 1,
+                                overflow: wrap
+                                    ? TextOverflow.clip
+                                    : TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontFamily: monoLabel ? 'monospace' : null,
@@ -3047,8 +3061,10 @@ class AccessPathCircuit extends StatelessWidget {
                               if (detail != null) ...[
                                 const SizedBox(height: 3),
                                 Text(detail,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: wrap ? null : 1,
+                                    overflow: wrap
+                                        ? TextOverflow.clip
+                                        : TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.labelSmall?.copyWith(
                                         fontFamily:
@@ -3119,6 +3135,7 @@ class AccessPathCircuit extends StatelessWidget {
             ),
           chip(device, deviceLabel,
               detail: deviceDetail,
+              wrap: true,
               border: const Color(0xffcbd5e1),
               borderWidth: 1.3,
               detailInk: NetPilotTheme.brand,
@@ -3126,6 +3143,7 @@ class AccessPathCircuit extends StatelessWidget {
               onTap: onDevice),
           chip(engine, engineLabel,
               detail: engineDetail,
+              wrap: true,
               surface: NetPilotTheme.engineNavy,
               surfaceGradient: const LinearGradient(
                 begin: Alignment.topLeft,

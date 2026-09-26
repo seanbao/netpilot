@@ -341,6 +341,14 @@ class ScopedTargetResultPanel extends StatelessWidget {
     final proofBoundary = text(
         '连接对象或字节进展不能证明 TCP 远端握手、TLS、HTTP、文件完成或日常提速。原连接不迁移，请在原应用中重试新连接。',
         'A connection object or byte progress cannot establish a remote TCP handshake, TLS, HTTP, file completion or everyday speed improvement. Existing connections are not migrated; retry new connections in the original app.');
+    Widget technicalDetails(
+            {required Key key, required List<Widget> children}) =>
+        ExpansionTile(
+          key: key,
+          title: Text(text('技术细节', 'Technical details')),
+          childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [SelectionArea(child: Column(children: children))],
+        );
     return Semantics(
         container: true,
         identifier: 'netpilot.scoped-result.${record.facts.id}',
@@ -438,19 +446,17 @@ class ScopedTargetResultPanel extends StatelessWidget {
                     for (final p in continuation.pending) path(p),
                   ]),
           ],
-          ExpansionTile(
+          technicalDetails(
               key: ValueKey('scoped-technical-details:${record.facts.id}'),
-              title: Text(text('技术细节', 'Technical details')),
-              childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
                 if (race != null) ...[
-                  SelectableText(
+                  Text(
                       '${text('TLS 首选候选', 'TLS primary candidate')} · ${race.primaryCandidateIdentity}'),
-                  SelectableText(
+                  Text(
                       '${text('TLS 备用候选', 'TLS secondary candidate')} · ${race.secondaryCandidateIdentity}'),
-                  SelectableText(
+                  Text(
                       '${text('先返回 ServerHello 的路径', 'First ServerHello')} · ${race.winnerCandidateIdentity} · ${race.clientHelloToServerHelloUs} µs'),
-                  SelectableText(
+                  Text(
                       '${text('胜出尝试标识', 'Winning attempt ID')} · ${race.winnerAttemptId}'),
                 ],
                 if (transfer != null) ...[
@@ -466,16 +472,15 @@ class ScopedTargetResultPanel extends StatelessWidget {
                     Text(
                         '${text('核验时间', 'Check time')}: ${time(record.current!.observedAtUnixMs.toInt())}'),
                 ],
-                SelectableText(
+                Text(
                     '${text('授权记录', 'Permission record')}: ${record.facts.recordId}'),
-                SelectableText(
+                Text(
                     '${text('原规则来源标识', 'Original rule source')}: ${source.ruleSpace} · ${source.ruleFingerprint}'),
-                SelectableText(
+                Text(
                     '${text('网络范围', 'Network context')}: ${source.networkContextId}'),
-                SelectableText(
-                    '${text('解析范围', 'DNS context')}: ${source.dnsContextId}'),
+                Text('${text('解析范围', 'DNS context')}: ${source.dnsContextId}'),
                 for (final p in record.facts.paths)
-                  SelectableText(
+                  Text(
                       '${text('路径身份（不是节点名称）', 'Path identity (not node name)')}: ${p.candidateIdentity}'),
                 if (datagramAttempts.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -497,12 +502,12 @@ class ScopedTargetResultPanel extends StatelessWidget {
                         'Only bounded recent datagram records are retained; this is not the complete access history.')),
                   for (final attempt in datagramAttempts) ...[
                     const SizedBox(height: 8),
-                    SelectableText(
+                    Text(
                         '${attempt.facts.attemptId} · ${attempt.facts.candidateIdentity}'),
                     if (attempt.setupFailed)
                       Text(text('代理通道建立失败', 'Proxy setup failed'))
                     else ...[
-                      SelectableText(formatHostPort(
+                      Text(formatHostPort(
                           attempt.facts.peerIp, attempt.facts.peerPort)),
                       Text(
                           '${text('发送 / 接收字节', 'Sent / received bytes')}: ${attempt.facts.sentBytes.toStringUnsigned()} / ${attempt.facts.receivedBytes.toStringUnsigned()}'),
@@ -534,7 +539,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                     Text(
                         '${text('原记录截止时间', 'Original record deadline')}: ${time(attempt.facts.validUntilUnixMs.toInt())}'),
                     if (attempt.facts.adapterChain.isNotEmpty)
-                      SelectableText(attempt.facts.adapterChain.join(' → ')),
+                      Text(attempt.facts.adapterChain.join(' → ')),
                   ],
                 ],
                 if (setupPriors.isNotEmpty) ...[
@@ -547,10 +552,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
                       'Eligibility below was captured with the snapshot, not live permission or a new check by this continuation.')),
                   for (final prior in setupPriors) ...[
                     const SizedBox(height: 8),
-                    SelectableText(prior.facts.candidateIdentity),
+                    Text(prior.facts.candidateIdentity),
                     Text(
                         '${prior.facts.protocol == 'socks5_connect' ? 'SOCKS5 CONNECT' : 'HTTP CONNECT'} · P50 ${prior.facts.waitingP50Ms} ms · ${prior.facts.sampleCount} ${text('个 ACK 等待样本', 'ACK waiting samples')}'),
-                    SelectableText(
+                    Text(
                         '${text('请求地址（不是已确认源站）', 'Requested address (not confirmed origin)')}: ${prior.facts.requestedAddress}'),
                     Text(
                         '${text('首次 / 最近观察', 'First / last observation')}: ${time(prior.facts.firstObservedUnixMs.toInt())} / ${time(prior.facts.lastObservedUnixMs.toInt())}'),
@@ -586,7 +591,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                       'Eligibility was captured with the snapshot, not live permission or a new check by this continuation.')),
                   for (final prior in responseStartPriors) ...[
                     const SizedBox(height: 8),
-                    SelectableText(prior.facts.candidateIdentity),
+                    Text(prior.facts.candidateIdentity),
                     Text(
                         'P50 ${prior.facts.waitingP50Ms} ms · ${prior.facts.sampleCount} ${text('个首次下行样本', 'first-downstream samples')}'),
                     Text(

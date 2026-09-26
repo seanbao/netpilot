@@ -229,6 +229,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                   decoration: InputDecoration(
                     labelText: t.runtimeDataFilter,
                     helperText: t.runtimeDataFilterHint,
+                    helperMaxLines: 2,
                     prefixIcon: const Icon(Icons.search_outlined),
                     suffixIcon: _filterText.isEmpty
                         ? null
@@ -448,6 +449,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                   ),
                   Metric(
                     label: t.runtimeLogLevel,
+                    wrapValue: true,
                     value:
                         t.runtimeLogLevelLabel(config.runtimePolicy.logLevel),
                   ),
@@ -653,6 +655,7 @@ class _DomainTroubleshootInsightPanel extends StatelessWidget {
             children: [
               Metric(
                 label: t.runtimeFilterAll,
+                wrapValue: true,
                 value: t.domainInsightCounts(
                   insight.observations.length,
                   insight.samples.length,

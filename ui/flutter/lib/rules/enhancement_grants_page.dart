@@ -30,13 +30,7 @@ part 'restore_routing_view.dart';
 
 String _grantEndpoint(BuildContext context, String host, int port,
     String protocol, String family) {
-  final addressFamily = switch (family) {
-    'any' => targetText(context, '任意地址族', 'Any IP family'),
-    'ipv4' => 'IPv4',
-    'ipv6' => 'IPv6',
-    _ => family,
-  };
-  return '${formatHostPort(host, port)} · ${protocol.toUpperCase()} · $addressFamily';
+  return '${formatHostPort(host, port)} · ${protocol.toUpperCase()} · ${targetAddressFamily(context, family)}';
 }
 
 // Only fixed Core grant paths can be disclosed as additional technical details.

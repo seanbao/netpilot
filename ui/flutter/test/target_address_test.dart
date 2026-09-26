@@ -62,7 +62,7 @@ void main() {
               expect(lines.map((box) => box.top).toSet(), hasLength(1));
               expect(
                   find.bySemanticsLabel(
-                      '${targetEndpoint(target)} · ${targetProtocol(target)}'),
+                      '${targetEndpoint(target)} · ${target.protocol.toUpperCase()} · ${target.family == 'ipv4' ? 'IPv4' : 'IPv6'}'),
                   findsOneWidget);
               expect(tester.takeException(), isNull);
             }

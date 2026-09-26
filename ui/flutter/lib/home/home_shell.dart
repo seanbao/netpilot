@@ -74,9 +74,14 @@ class HomeShell extends StatelessWidget {
         (stopAwaitingConfirmation
             ? t.connectionStopAwaitingConfirmationBody
             : null);
-    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textScale = textScaler.scale(1);
+    final largeText = textScale > 1.3;
     final width = MediaQuery.sizeOf(context).width;
-    final compactReleaseBadge = largeText || width < 340;
+    final narrowScaled = width < 400 && textScale > 1;
+    final wrapTitle = route.isSecondary && narrowScaled;
+    final titleStyle = theme.textTheme.titleLarge!;
+    final compactReleaseBadge = largeText || width < 340 || narrowScaled;
     final compactBusy =
         operation.busy && MediaQuery.sizeOf(context).height < 440;
     final wide = width >= NetPilotLayout.navigationRailMinWidth;
@@ -107,7 +112,13 @@ class HomeShell extends StatelessWidget {
         key: connectionIdentity == null
             ? null
             : const ValueKey('home-connection-ribbon'),
-        toolbarHeight: connectionIdentity == null ? 50 : 52,
+        toolbarHeight: wrapTitle
+            ? textScaler.scale(titleStyle.fontSize!) *
+                (titleStyle.height ?? 1.2) *
+                2
+            : connectionIdentity == null
+                ? 50
+                : 52,
         titleSpacing: connectionIdentity == null ? null : 10,
         backgroundColor: colors.surfaceContainerLowest,
         shape: Border(bottom: BorderSide(color: colors.outlineVariant)),
@@ -124,12 +135,13 @@ class HomeShell extends StatelessWidget {
                   HomeRoute.advancedRules => t.rulesWorkspaceTitle,
                   _ => t.diagnostics,
                 },
-                maxLines: 1,
+                maxLines: wrapTitle ? 2 : 1,
                 overflow: TextOverflow.ellipsis)
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (!largeText &&
+                      !narrowScaled &&
                       !paired &&
                       (!compactReleaseBadge || connectionIdentity != null)) ...[
                     const NetPilotMark(size: 26),

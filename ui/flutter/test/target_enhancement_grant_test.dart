@@ -910,7 +910,7 @@ void main() {
       expect(
           find.descendant(
               of: card,
-              matching: find.text('${cacheTarget.value}:8443 · TCP · ANY')),
+              matching: find.text('${cacheTarget.value}:8443 · TCP · Any IP family')),
           findsOneWidget);
       expect(
           find.descendant(

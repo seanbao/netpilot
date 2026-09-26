@@ -258,7 +258,10 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         (
           Icons.tune_rounded,
           t('组内候选优选', 'Within-group ranking'),
-          within == null ? '—' : t('$within 条授权', '$within permissions'),
+          within == null
+              ? '—'
+              : t('$within 条授权',
+                  within == 1 ? '1 permission' : '$within permissions'),
           t('仅调整授权内的新连接', 'New connections in approved scope'),
           (within ?? 0) > 0
         ),

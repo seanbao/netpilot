@@ -803,7 +803,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         icon: Icons.timeline_rounded,
         name: (line) => targetEndpoint(line.target),
         monospaceName: true,
-        tag: (line) => (label: targetProtocol(line.target), technical: true),
+        tag: (line) => (label: targetProtocol(context, line.target), technical: true),
         searchPath: (line) =>
             '${line.hops.join(' ')} ${homeNetworkPath(context, line)}',
         description: (line) => [

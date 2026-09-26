@@ -248,19 +248,24 @@ class HomeConnectionIdentity extends StatelessWidget {
         ]);
         return Semantics(
           identifier: 'netpilot.home.status.explain',
+          button: true,
+          label: t.openStatusDetails,
           child: InkWell(
             onTap: onShowEvidence,
-            child: largeText
-                ? Row(children: [
-                    Expanded(child: statusContents),
-                    const SizedBox(width: 5),
-                    previewBadge,
-                  ])
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [nameLine, statusContents],
-                  ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: largeText
+                  ? Row(children: [
+                      Expanded(child: statusContents),
+                      const SizedBox(width: 5),
+                      previewBadge,
+                    ])
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [nameLine, statusContents],
+                    ),
+            ),
           ),
         );
       }
@@ -318,7 +323,7 @@ class HomeConnectionIdentity extends StatelessWidget {
             );
       return Row(mainAxisSize: MainAxisSize.min, children: [
         ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: constraints.maxWidth * .34),
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth * .54),
           child:
               capsule(statusContents, statusSurface, statusBorder, pill: true),
         ),

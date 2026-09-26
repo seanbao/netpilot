@@ -544,7 +544,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                         ? 'Clear this target’s connection records?'
                         : 'Clear this target’s learned records?')),
                 content: Text(
-                    '${targetEndpoint(command.target)} · ${targetProtocol(command.target)}\n\n${command.observationOnly ? text('只清除当前所示的普通连接记录。自动选路线索未改变；原配置、既有连接和线路选择不变。', 'Only the connection records shown here are cleared. Automatic routing clues are not changed. Configuration, established connections and routing are unchanged.') : text('只清除这份配置与所示网络范围内的目标记忆。后续新连接会重新选择；现有连接、其他目标和持久规则不会因此改写。', 'Only this target’s learning in the displayed configuration and network scope is cleared. New connections will select again; existing connections, other targets, and persistent rules are not rewritten.')}'),
+                    '${targetEndpoint(command.target)} · ${targetProtocol(context, command.target)}\n\n${command.observationOnly ? text('只清除当前所示的普通连接记录。自动选路线索未改变；原配置、既有连接和线路选择不变。', 'Only the connection records shown here are cleared. Automatic routing clues are not changed. Configuration, established connections and routing are unchanged.') : text('只清除这份配置与所示网络范围内的目标记忆。后续新连接会重新选择；现有连接、其他目标和持久规则不会因此改写。', 'Only this target’s learning in the displayed configuration and network scope is cleared. New connections will select again; existing connections, other targets, and persistent rules are not rewritten.')}'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),

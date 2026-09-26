@@ -12,8 +12,15 @@ String targetEndpoint(TargetIdentityView target) =>
 String formatHostPort(String host, int port) =>
     '${host.contains(':') ? '[$host]' : host}:$port';
 
-String targetProtocol(TargetIdentityView target) =>
-    '${target.protocol.toUpperCase()} · ${target.family.toUpperCase()}';
+String targetAddressFamily(BuildContext context, String family) => switch (family) {
+      'any' => targetText(context, '任意地址族', 'Any IP family'),
+      'ipv4' => 'IPv4',
+      'ipv6' => 'IPv6',
+      _ => family,
+    };
+
+String targetProtocol(BuildContext context, TargetIdentityView target) =>
+    '${target.protocol.toUpperCase()} · ${targetAddressFamily(context, target.family)}';
 
 /// Keep the port together and the complete endpoint available to assistive
 /// technology, independently of the visual host/metadata layout.
@@ -27,7 +34,7 @@ class TargetAddress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-      label: '${targetEndpoint(target)} · ${targetProtocol(target)}',
+      label: '${targetEndpoint(target)} · ${targetProtocol(context, target)}',
       excludeSemantics: true,
       child: DefaultTextStyle(
           style: Theme.of(context)
@@ -75,7 +82,7 @@ class TargetAddress extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(target.family == 'any'
                       ? target.protocol.toUpperCase()
-                      : targetProtocol(target)),
+                      : targetProtocol(context, target)),
                 ],
               ])));
 }

@@ -6,10 +6,15 @@ import '../bridge/models.dart';
 import '../design/experience_components.dart';
 
 class Metric extends StatelessWidget {
-  const Metric({super.key, required this.label, required this.value});
+  const Metric(
+      {super.key,
+      required this.label,
+      required this.value,
+      this.wrapValue = false});
 
   final String label;
   final String value;
+  final bool wrapValue;
 
   @override
   Widget build(BuildContext context) {
@@ -43,8 +48,8 @@ class Metric extends StatelessWidget {
           Text(
             value,
             style: theme.textTheme.titleSmall,
-            overflow: TextOverflow.ellipsis,
-            maxLines: 1,
+            overflow: wrapValue ? TextOverflow.clip : TextOverflow.ellipsis,
+            maxLines: wrapValue ? null : 1,
           ),
         ],
       ),
@@ -130,8 +135,7 @@ class StatusBanner extends StatelessWidget {
             child: Text(
               message,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color:
-                        isError ? colors.onErrorContainer : colors.onSurface,
+                    color: isError ? colors.onErrorContainer : colors.onSurface,
                   ),
             ),
           ),

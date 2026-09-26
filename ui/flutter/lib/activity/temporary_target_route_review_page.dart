@@ -546,7 +546,7 @@ class _TemporaryTargetRouteReviewPageState
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: ExperienceStatusPill(
-                          label: targetProtocol(widget.target),
+                          label: targetProtocol(context, widget.target),
                           monospace: true,
                           tone: ExperienceTone.action),
                     ),

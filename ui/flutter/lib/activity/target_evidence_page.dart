@@ -932,6 +932,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                             ),
                             hintText:
                                 text('查找或粘贴地址', 'Search or paste an address'),
+                            hintMaxLines: 2,
                             prefixIcon: const Icon(Icons.search),
                             suffixIcon: _search.isEmpty
                                 ? null
@@ -1732,7 +1733,7 @@ class _AdaptiveVisitDetailState extends State<_AdaptiveVisitDetail> {
                                               ),
                                             ),
                                             subtitle: Text(
-                                              '${targetProtocol(t)} · ${t.port}',
+                                              '${targetProtocol(context, t)} · ${t.port}',
                                               style: theme.textTheme.labelSmall
                                                   ?.copyWith(
                                                 color: colors.onSurfaceVariant,

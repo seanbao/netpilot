@@ -35,7 +35,7 @@ String temporaryScopeLabel(
     BuildContext context, pb.RuntimeTemporaryTargetMatchScope scope) {
   final target =
       temporaryTargetIdentityView(validateTemporaryTargetScope(scope));
-  final base = '${targetEndpoint(target)} · ${targetProtocol(target)}';
+  final base = '${targetEndpoint(target)} · ${targetProtocol(context, target)}';
   return scope.hasDomainAndVerifiedAddresses()
       ? '$base\n${targetText(context, '并且仅限已核验的地址', 'AND only the verified addresses')}: ${scope.domainAndVerifiedAddresses.addresses.map((a) => a.address).join(', ')}'
       : base;

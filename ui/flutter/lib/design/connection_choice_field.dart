@@ -171,19 +171,23 @@ class _ConnectionChoiceFieldState<T extends Object> extends FormFieldState<T> {
         child: InkWell(
             onTap: widget.enabled ? _choose : null,
             onFocusChange: (focused) => setState(() => _focused = focused),
-            child: InputDecorator(
-                decoration: widget.decoration
-                    .copyWith(enabled: widget.enabled, errorText: errorText),
-                isFocused: _focused,
-                isEmpty: selected == null,
-                child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 24),
-                    child: Row(children: [
-                      Expanded(
-                          child: selected?.child ?? const SizedBox.shrink()),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.arrow_drop_down),
-                    ])))));
+            child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(minHeight: kMinInteractiveDimension),
+                child: InputDecorator(
+                    decoration: widget.decoration.copyWith(
+                        enabled: widget.enabled, errorText: errorText),
+                    isFocused: _focused,
+                    isEmpty: selected == null,
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 24),
+                        child: Row(children: [
+                          Expanded(
+                              child:
+                                  selected?.child ?? const SizedBox.shrink()),
+                          const SizedBox(width: 8),
+                          const Icon(Icons.arrow_drop_down),
+                        ]))))));
   }
 }
 

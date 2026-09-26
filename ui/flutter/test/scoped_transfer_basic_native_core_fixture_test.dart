@@ -514,7 +514,7 @@ void main() {
         expect(
             find.descendant(
                 of: find.byType(AlertDialog),
-                matching: find.text('scope.example:80 · TCP · ANY')),
+                matching: find.text(language == AppLanguage.zh ? 'scope.example:80 · TCP · 任意地址族' : 'scope.example:80 · TCP · Any IP family')),
             findsOneWidget);
         expect(port.prepares, 0);
         expect(port.sends, 0);

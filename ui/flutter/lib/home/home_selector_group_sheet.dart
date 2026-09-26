@@ -70,6 +70,7 @@ class HomeStoppedSelectorGroup extends StatelessWidget {
                 Text(group.name, style: Theme.of(context).textTheme.titleSmall),
                 HomeSelectorGroupControl(
                   group: group,
+                  readOnly: true,
                   manualSelection: overrides?.selections[group.name],
                   onSwitch: () => showSelectorGroupSheet(
                     context,
@@ -563,6 +564,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Semantics(
+                          button: true,
+                          enabled: !_busy && canChange,
                           selected: active,
                           child: ExperienceTactile(
                             child: Material(

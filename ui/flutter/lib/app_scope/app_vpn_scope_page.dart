@@ -397,7 +397,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                           filled: true,
                                                           labelText: text(
                                                               '搜索应用或包名',
-                                                              'Search applications or package names'),
+                                                              'Search apps or packages'),
                                                           prefixIcon:
                                                               const Icon(Icons
                                                                   .search)),

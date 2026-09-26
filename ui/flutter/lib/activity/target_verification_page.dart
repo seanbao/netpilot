@@ -842,7 +842,17 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                     coordinator: widget.targetOperations,
                                     connectionControlsBuilder:
                                         widget.connectionControlsBuilder),
-                              if (_command == null) _input() else _result(),
+                              if (_command == null)
+                                InputDecorationTheme(
+                                  data:
+                                      InputDecorationTheme.of(context).copyWith(
+                                    constraints: const BoxConstraints(
+                                        minHeight: kMinInteractiveDimension),
+                                  ),
+                                  child: _input(),
+                                )
+                              else
+                                _result(),
                               if (inlineStart) ...[
                                 const SizedBox(height: 12),
                                 _startAction(),
@@ -1136,8 +1146,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                       autocorrect: false,
                       enableSuggestions: false,
                       decoration: InputDecoration(
-                          labelText: text('固定目标 IP（可选）',
-                              'Fixed destination IP (optional)')),
+                          labelText:
+                              text('固定目标 IP（可选）', 'Fixed IP (optional)')),
                       validator: (value) {
                         final ip = value?.trim() ?? '';
                         if (ip.isEmpty) return null;

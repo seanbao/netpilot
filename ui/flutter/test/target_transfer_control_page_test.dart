@@ -14,6 +14,7 @@ import 'target_transfer_control_test.dart' show TransferFixtureClient;
 TargetEvidencePageView controlPage(
     {bool? paused = false,
     int revision = 4,
+    int snapshotUnixMs = cacheNow,
     TargetIdentityView selected = cacheTarget,
     String? profile}) {
   final base = targetFixturePage(details: true, items: [], found: false);
@@ -27,7 +28,7 @@ TargetEvidencePageView controlPage(
       targetFound: false,
       items: [],
       snapshotId: 'rts1_empty',
-      snapshotUnixMs: cacheNow,
+      snapshotUnixMs: snapshotUnixMs,
       offset: 0,
       totalRetainedItems: 0,
       nextPageToken: '',

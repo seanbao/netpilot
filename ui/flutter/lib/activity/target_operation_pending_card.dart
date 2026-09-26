@@ -14,7 +14,7 @@ String _pendingScope(BuildContext context, PendingTargetOperationView pending) {
   final endpoint = pending.endpoint;
   if (endpoint != null) {
     return pending.isEnhancementGrant
-        ? '${targetEndpoint(endpoint)} · ${targetProtocol(endpoint)}'
+        ? '${targetEndpoint(endpoint)} · ${targetProtocol(context, endpoint)}'
         : targetEndpoint(endpoint);
   }
   if (pending.isEnhancementGrant) {
