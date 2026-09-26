@@ -1,0 +1,48 @@
+import 'package:flutter/material.dart';
+import '../../bridge/control_v1_transport.dart' show desktopControlKey;
+
+import '../../app_route.dart';
+
+class DesktopShortcuts extends StatelessWidget {
+  const DesktopShortcuts(
+      {super.key,
+      required this.onRoute,
+      required this.onSettings,
+      required this.onRefresh,
+      required this.child});
+
+  final ValueChanged<HomeRoute> onRoute;
+  final VoidCallback onSettings;
+  final VoidCallback onRefresh;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Focus(
+        autofocus: true,
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          final focus = FocusManager.instance.primaryFocus?.context;
+          if (ModalRoute.of(context)?.isCurrent != true ||
+              focus?.widget is EditableText ||
+              focus?.findAncestorStateOfType<EditableTextState>() != null) {
+            return KeyEventResult.ignored;
+          }
+          switch (desktopControlKey(event)) {
+            case '1':
+              onRoute(HomeRoute.home);
+            case '2':
+              onRoute(HomeRoute.activity);
+            case '3':
+              onRoute(HomeRoute.advancedProfiles);
+            case ',':
+              onSettings();
+            case 'R':
+              onRefresh();
+            default:
+              return KeyEventResult.ignored;
+          }
+          return KeyEventResult.handled;
+        },
+        child: child,
+      );
+}

@@ -11,15 +11,35 @@ typedef DesktopDocument = ({String name, String content});
 /// User-selected desktop files stay in the GUI. Import bytes still enter Core
 /// through its bounded content leases and the normal preview/confirmation.
 class DesktopFileDialogs {
-  DesktopFileDialogs(this.navigator);
+  DesktopFileDialogs(this.navigator, {this.choosePath = _chooseNativePath});
   final GlobalKey<NavigatorState> navigator;
+  // null means the native facility was unavailable; empty means cancelled.
+  final Future<String?> Function(String? suggestedSavePath) choosePath;
 
-  Future<DesktopDocument?> pick() => showDialog<DesktopDocument>(
-        context: navigator.currentContext!,
-        builder: (_) => const DesktopFileDialog(),
-      );
+  Future<DesktopDocument?> pick() async {
+    final path = await choosePath(null);
+    if (path == '') return null;
+    final context = navigator.currentContext;
+    if (context == null || !context.mounted) return null;
+    final zh = context.t.isZh;
+    String? error;
+    if (path != null) {
+      try {
+        return await _readDocument(File(path), zh);
+      } on FormatException catch (e) {
+        error = e.message;
+      } on FileSystemException catch (e) {
+        error = e.osError?.message ?? e.message;
+      }
+    }
+    if (!context.mounted) return null;
+    return showDialog<DesktopDocument>(
+        context: context,
+        builder: (_) =>
+            DesktopFileDialog(initialPath: path ?? '', initialError: error));
+  }
 
-  Future<File?> save(String name, String text) {
+  Future<File?> save(String name, String text) async {
     final home =
         Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
     var directory = home == null ? Directory.current : Directory(home);
@@ -27,18 +47,33 @@ class DesktopFileDialogs {
     if (downloads.existsSync()) directory = downloads;
     final path =
         File.fromUri(directory.uri.resolve(Uri.encodeComponent(name))).path;
+    final selected = await choosePath(path);
+    if (selected == '') return null;
+    String? error;
+    if (selected != null) {
+      try {
+        return await _saveDocument(File(selected), text);
+      } on FileSystemException catch (e) {
+        error = e.osError?.message ?? e.message;
+      }
+    }
+    final context = navigator.currentContext;
+    if (context == null || !context.mounted) return null;
     return showDialog<File>(
-      context: navigator.currentContext!,
+      context: context,
       barrierDismissible: false,
-      builder: (_) => DesktopFileDialog(saveText: text, initialPath: path),
+      builder: (_) => DesktopFileDialog(
+          saveText: text, initialPath: selected ?? path, initialError: error),
     );
   }
 }
 
 class DesktopFileDialog extends StatefulWidget {
-  const DesktopFileDialog({super.key, this.saveText, this.initialPath = ''});
+  const DesktopFileDialog(
+      {super.key, this.saveText, this.initialPath = '', this.initialError});
   final String? saveText;
   final String initialPath;
+  final String? initialError;
 
   @override
   State<DesktopFileDialog> createState() => _DesktopFileDialogState();
@@ -49,7 +84,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
   final _content = TextEditingController();
   bool _paste = false;
   bool _busy = false;
-  String? _error;
+  late String? _error = widget.initialError;
 
   @override
   void dispose() {
@@ -83,30 +118,11 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
             zh ? '请输入完整的文件路径。' : 'Enter an absolute file path.');
       }
       if (saving != null) {
-        // Reserve the chosen name before writing so a pre-existing report,
-        // source profile or other document cannot be truncated.
-        await file.create(exclusive: true);
-        await file.writeAsString(saving, flush: true);
+        await _saveDocument(file, saving);
         if (mounted) Navigator.pop(context, file);
         return;
       }
-      if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
-        throw FormatException(zh ? '请选择可读取的普通文件。' : 'Choose a readable file.');
-      }
-      final input = await file.open();
-      late DesktopDocument document;
-      try {
-        final bytes = await input.read(controlV1ProfileTransferMaxBytes + 1);
-        if (bytes.isEmpty || bytes.length > controlV1ProfileTransferMaxBytes) {
-          throw FormatException(zh
-              ? '文件须在 4 MiB 以内且有内容。'
-              : 'Choose a nonempty file of up to 4 MiB.');
-        }
-        document =
-            (name: file.uri.pathSegments.last, content: utf8.decode(bytes));
-      } finally {
-        await input.close();
-      }
+      final document = await _readDocument(file, zh);
       if (mounted) Navigator.pop(context, document);
     } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -183,4 +199,94 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
       ),
     );
   }
+}
+
+Future<File> _saveDocument(File file, String text) async {
+  // An export may never truncate an existing profile or report.
+  await file.create(exclusive: true);
+  try {
+    return await file.writeAsString(text, flush: true);
+  } on FileSystemException {
+    await file.delete();
+    rethrow;
+  }
+}
+
+Future<DesktopDocument> _readDocument(File file, bool zh) async {
+  if (!file.isAbsolute ||
+      await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
+    throw FormatException(zh ? '请选择可读取的普通文件。' : 'Choose a readable file.');
+  }
+  final input = await file.open();
+  try {
+    final bytes = await input.read(controlV1ProfileTransferMaxBytes + 1);
+    if (bytes.isEmpty || bytes.length > controlV1ProfileTransferMaxBytes) {
+      throw FormatException(
+          zh ? '文件须在 4 MiB 以内且有内容。' : 'Choose a nonempty file of up to 4 MiB.');
+    }
+    return (name: file.uri.pathSegments.last, content: utf8.decode(bytes));
+  } finally {
+    await input.close();
+  }
+}
+
+Future<String?> _chooseNativePath(String? suggestedSavePath) async {
+  final env = Platform.environment;
+  if (env.containsKey('FLUTTER_TEST')) return null;
+  final saving = suggestedSavePath != null;
+  final choices = <(String, List<String>)>[];
+  if (Platform.isLinux &&
+      ((env['DISPLAY'] ?? '').isNotEmpty ||
+          (env['WAYLAND_DISPLAY'] ?? '').isNotEmpty)) {
+    choices.add((
+      'zenity',
+      [
+        '--file-selection',
+        if (saving) ...['--save', '--filename=$suggestedSavePath']
+      ]
+    ));
+    choices.add((
+      'kdialog',
+      saving ? ['--getsavefilename', suggestedSavePath] : ['--getopenfilename']
+    ));
+  } else if (Platform.isWindows && (env['SystemRoot'] ?? '').isNotEmpty) {
+    const dialog = r"""
+$ErrorActionPreference = 'Stop'
+if (![Environment]::UserInteractive) { exit 2 }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+if ($env:NETPILOT_DIALOG_SAVE_PATH) {
+  $d = New-Object Windows.Forms.SaveFileDialog
+  $d.InitialDirectory = [IO.Path]::GetDirectoryName($env:NETPILOT_DIALOG_SAVE_PATH)
+  $d.FileName = [IO.Path]::GetFileName($env:NETPILOT_DIALOG_SAVE_PATH)
+} else {
+  $d = New-Object Windows.Forms.OpenFileDialog
+}
+try {
+  if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) } else { exit 1 }
+} finally { $d.Dispose() }
+""";
+    choices.add((
+      '${env['SystemRoot']}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-STA', '-Command', dialog]
+    ));
+  }
+  for (final (program, args) in choices) {
+    try {
+      final result = await Process.run(program, args,
+          environment: {'NETPILOT_DIALOG_SAVE_PATH': suggestedSavePath ?? ''},
+          stdoutEncoding: utf8);
+      if (result.exitCode == 1 && result.stderr.toString().trim().isEmpty) {
+        return '';
+      }
+      if (result.exitCode == 0) {
+        final path =
+            result.stdout.toString().replaceFirst(RegExp(r'\r?\n$'), '');
+        if (path.isEmpty || File(path).isAbsolute) return path;
+      }
+    } on ProcessException {
+      continue;
+    }
+  }
+  return null;
 }

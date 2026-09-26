@@ -1,14 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
 import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
 import 'package:netpilot/bridge/factory.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as wire;
+import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
+import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/diagnostic_findings.dart';
+import 'package:netpilot/diagnostics/diagnostic_report.dart';
+import 'package:netpilot/diagnostics/diagnostic_export_policy.dart';
 
 const _yaml = '''
 mode: rule
@@ -106,8 +113,10 @@ void main() {
             tunnelAuthorityChanges: transport.tunnelAuthorityChanges);
         expect(bridge.dailyUse, isNotNull);
         expect(bridge.localDrafts, isNull);
-        expect(bridge.targetOperationIntentClient, isNull);
-        expect(bridge.supportsPathProbes, isFalse);
+        expect(bridge.targetOperationIntentClient, isNotNull);
+        expect(
+            (await bridge.targetOperationIntentClient!.read()).intent, isNull);
+        expect(bridge.supportsPathProbes, isTrue);
         final ready = await supervisor.ready;
         expect(ready.transport, tcp ? 'tcp' : 'unix');
         final ipc = ready.tokenFile ?? ready.address;
@@ -167,6 +176,75 @@ void main() {
                     .timeout(const Duration(seconds: 5)))
                 .mixedProxy,
             startsWith('127.0.0.1:'));
+        final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final held = Completer<HttpResponse>();
+        final serving = origin.listen((request) {
+          if (request.uri.path == '/wait') {
+            held.complete(request.response);
+            return;
+          }
+          request.response.statusCode = HttpStatus.noContent;
+          unawaited(request.response.close());
+        });
+        addTearDown(() async {
+          await origin.close(force: true);
+          await serving.cancel();
+        });
+        final probe = await bridge.probePaths(saved.profileId,
+            url: 'http://127.0.0.1:${origin.port}/test',
+            expected: '204',
+            timeoutMs: 1000,
+            maxPaths: 1);
+        expect(probe.results.single.ok, isTrue);
+        expect(probe.samplesRecorded, isTrue);
+        final slowRequest = wire.RequestEnvelope(
+            protocolVersion: netPilotProtocolVersion,
+            schemaFingerprint: netPilotSchemaFingerprint,
+            requestId: 'desktop-timeout',
+            deadlineUnixMs:
+                Int64(DateTime.now().millisecondsSinceEpoch + 10000),
+            execute: wire.ExecuteRequest(
+                probePaths: reads.ProbePathsRequest(
+                    profileId: saved.profileId,
+                    url: 'http://127.0.0.1:${origin.port}/wait',
+                    maxPaths: 1,
+                    timeoutMs: 5000,
+                    recordSamples: false)));
+        final expired = expectLater(
+            transport.exchange(
+                slowRequest.writeToBuffer(), const Duration(seconds: 1)),
+            throwsA(isA<TimeoutException>()));
+        final response = await held.future.timeout(const Duration(seconds: 3));
+        await expired;
+        response.statusCode = 204;
+        await response.close();
+        // The next exchange opens a fresh control stream while the old read settles.
+        final platform =
+            Platform.isWindows ? TargetPlatform.windows : TargetPlatform.linux;
+        final report = buildDiagnosticReport(DiagnosticReportInput(
+          renderContext: DiagnosticReportRenderContextV1(
+              strings: AppStrings(AppLanguage.en, desktopPlatform: platform),
+              languageTag: 'en',
+              evidenceLevel: DiagnosticExportEvidenceLevel.summary,
+              runtimeObservationExportLimit: 2,
+              runtimeMetricSampleExportLimit: 2,
+              generatedAtUnixMs: DateTime.now().millisecondsSinceEpoch),
+          status: await bridge.tunnelStatus(),
+          hostDiagnostics: await bridge.hostDiagnostics(),
+          profile: null,
+          runtimeConfig: await bridge.runtimeConfig(saved.profileId),
+          pathProbeResult: probe,
+          smartRouting: false,
+          compiledWarnings: const [],
+          compiledRuntimeRules: const [],
+          notificationPermission: null,
+        ));
+        expect(report, contains('desktop_platform=${platform.name}'));
+        expect(report, contains('desktop_ingress_active=true'));
+        expect(report, isNot(contains('\ntun_active=')));
+        expect(report, contains('desktop_native_owner_confirmed=true'));
+        expect(
+            report, isNot(contains('section_android_runtime_evidence_level')));
         expect((await bridge.updateUiLanguage('en')).language, 'en');
         Future<String?> selection() async =>
             (await bridge.readLiveSelectorGroups(profileId: saved.profileId))

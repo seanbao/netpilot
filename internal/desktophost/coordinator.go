@@ -53,7 +53,13 @@ func platformID() pb.Platform {
 	return pb.Platform_PLATFORM_LINUX
 }
 
+// Packaged daemons expose the same version as the desktop application.
+var releaseVersion string
+
 func buildVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if info.Main.Version != "" && info.Main.Version != "(devel)" {
 			return info.Main.Version
@@ -77,6 +83,8 @@ type Coordinator struct {
 	state     hostState
 	statePath string
 	locks     []*os.File
+	proxyLock *os.File
+	canProxy  bool
 	activity  map[string]*activityRecord
 	pick      func(context.Context) (string, error)
 	picker    bool
@@ -89,7 +97,7 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		return nil, errors.New("Mihomo already belongs to a desktop coordinator")
 	}
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
-		picker: pickerAvailable(), pick: pickFile, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
+		canProxy: proxyAvailable(), picker: pickerAvailable(), pick: pickFile, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
 	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}}
 	success := false
 	defer func() {
@@ -109,9 +117,9 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		return nil, err
 	}
 	if proxyLock != nil {
-		h.locks = append(h.locks, proxyLock)
+		h.proxyLock = proxyLock
 	}
-	if o.SystemProxy && !proxyAvailable() {
+	if o.SystemProxy && !h.canProxy {
 		return nil, errors.New("system proxy unavailable in this desktop session")
 	}
 	if err := configureEngine(o.DataDir); err != nil {
@@ -133,6 +141,9 @@ func openCoordinator(o Options) (*Coordinator, error) {
 }
 
 func (h *Coordinator) releaseLocks() {
+	if h.proxyLock != nil {
+		h.proxyLock.Close()
+	}
 	for _, f := range h.locks {
 		f.Close()
 	}
@@ -318,7 +329,7 @@ func (h *Coordinator) enabled(op pb.Operation) bool {
 		return !hostInternal(op)
 	}
 	switch op {
-	case 167, 203, 204, 205, 206, 207, 212, 213, 214, 216, 218, 219, 224, 226:
+	case 167, 202, 203, 204, 205, 206, 207, 212, 213, 214, 216, 218, 219, 224, 226, 227:
 		return true
 	case 211:
 		return h.picker
@@ -346,7 +357,7 @@ func (h *Coordinator) negotiate(q *pb.NegotiateRequest) (*pb.NegotiateResponse, 
 	if h.engine.tunAdapter.Available() {
 		features = append(features, "desktop.tun.available")
 	}
-	if proxyAvailable() {
+	if h.canProxy {
 		features = append(features, "desktop.system_proxy.available")
 	}
 	n := &pb.NegotiateResponse{
@@ -454,6 +465,15 @@ func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
 			return errorBytes(r, invalid("unexpected desktop artifact capability"))
 		}
 		bytes := core.DesktopExecutor().Execute(ctx, input)
+		if (op == pb.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT || op == pb.Operation_OPERATION_REVOKE_ENHANCEMENT_GRANT) && h.engine.in != nil {
+			var reply pb.ResponseEnvelope
+			if proto.Unmarshal(bytes, &reply) == nil && reply.GetExecute() != nil {
+				h.engine.network.verification = nil
+				h.engine.network.nextAttempt = time.Time{}
+				h.engine.refreshPlan(ctx)
+				h.signal()
+			}
+		}
 		if op == 166 {
 			var reply pb.ResponseEnvelope
 			if proto.Unmarshal(bytes, &reply) == nil {
@@ -486,6 +506,12 @@ func (h *Coordinator) executeHost(ctx context.Context, r *pb.RequestEnvelope, op
 			return nil, err
 		}
 		out.Result = &pb.ExecuteResponse_ReadLiveSelectorGroups{ReadLiveSelectorGroups: g}
+	case 202:
+		p, err := h.probe(ctx, e.GetProbePaths())
+		if err != nil {
+			return nil, err
+		}
+		out.Result = &pb.ExecuteResponse_ProbePaths{ProbePaths: p}
 	case 203:
 		out.Result = &pb.ExecuteResponse_LoadUiPreferences{LoadUiPreferences: &pb.LoadUiPreferencesResponse{Preferences: h.state.Prefs}}
 	case 204, 205, 212, 213:
@@ -531,6 +557,12 @@ func (h *Coordinator) executeHost(ctx context.Context, r *pb.RequestEnvelope, op
 			return nil, err
 		}
 		out.Result = &pb.ExecuteResponse_FetchProfileSubscription{FetchProfileSubscription: sub}
+	case 227:
+		intent, err := h.targetIntent(e.GetTargetOperationIntent())
+		if err != nil {
+			return nil, err
+		}
+		out.Result = &pb.ExecuteResponse_TargetOperationIntent{TargetOperationIntent: intent}
 	case 226:
 		v, err := h.engine.verify(ctx, e.GetVerifyRuntimeTarget())
 		if err != nil {

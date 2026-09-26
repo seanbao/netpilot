@@ -31,7 +31,7 @@ String connectionStatusLabel(
   }
   if (status.lifecycle.state == TunnelLifecycleStateView.running &&
       (status.runtime.ingressActive != true ||
-          status.runtime.controlEndpointActive != true)) {
+          status.runtime.proxyEngineActive(desktopHost: t.isDesktop) != true)) {
     return t.connectionNeedsAttention;
   }
   return tunnelOutcomeLabel(t, status.lifecycle.state);

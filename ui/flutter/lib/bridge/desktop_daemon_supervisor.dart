@@ -216,7 +216,9 @@ final class DesktopDaemonSupervisor {
   }
 
   Future<Socket> connect(String channel) async {
-    if (channel != 'C' && channel != 'E') throw ArgumentError.value(channel);
+    if (channel != 'C' && channel != 'E' && channel != 'P') {
+      throw ArgumentError.value(channel);
+    }
     final endpoint = await ready;
     final socket = await endpoint._connect(channel);
     if (_closing == null && identical(_endpoint, endpoint)) return socket;

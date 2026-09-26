@@ -1,11 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
+import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -15,8 +19,10 @@ import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
+import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
+import 'package:netpilot/widgets/tunnel_presentation.dart';
 
 import 'support/control_v1_test_support.dart';
 import 'support/controller_owner.dart';
@@ -31,6 +37,29 @@ class _HostWithDailyUse extends MockNetPilotControlV1Client {
 
   @override
   final DailyUseClientPort dailyUse = _DailyUse();
+}
+
+class _Proxy implements DesktopProxyController {
+  @override
+  final latestSnapshot =
+      DesktopProxySnapshot.decode(Uint8List.fromList(utf8.encode(jsonEncode({
+    'type': 'snapshot',
+    'status': {},
+    'mixed_proxy': '127.0.0.1:4781',
+    'system_proxy_active': false,
+    'system_proxy_available': true,
+    'owner_epoch': 'session',
+    'upload_bytes': 107,
+    'download_bytes': 15500,
+  }))));
+  @override
+  Stream<DesktopProxySnapshot> get events => const Stream.empty();
+  bool? enabled;
+  @override
+  Future<void> setSystemProxy(DesktopProxySnapshot source, bool value) async {
+    expect(source, same(latestSnapshot));
+    enabled = value;
+  }
 }
 
 Widget _app(Widget home, TargetPlatform platform,
@@ -51,6 +80,122 @@ void main() {
     TargetPlatform.windows
   ]) {
     final desktop = platform != TargetPlatform.android;
+    testWidgets('$platform workspace shortcuts respect editable focus',
+        (tester) async {
+      final routes = <HomeRoute>[];
+      var refreshes = 0;
+      await tester.pumpWidget(_app(
+          HomeShell(
+            route: HomeRoute.home,
+            page: const TextField(),
+            operation: const UiOperationState.idle(),
+            onRouteSelected: routes.add,
+            onRefresh: () => refreshes++,
+          ),
+          platform));
+      await tester.pumpAndSettle();
+      Future<void> chord(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      for (final key in [
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.keyR,
+        LogicalKeyboardKey.comma
+      ]) {
+        await chord(key);
+      }
+      expect(
+          routes,
+          desktop
+              ? [HomeRoute.home, HomeRoute.activity, HomeRoute.advancedProfiles]
+              : isEmpty);
+      expect(refreshes, desktop ? 1 : 0);
+      expect(find.byType(AppSettingsSheet),
+          desktop ? findsOneWidget : findsNothing);
+      if (desktop) {
+        Navigator.of(tester.element(find.byType(AppSettingsSheet))).pop();
+        await tester.pumpAndSettle();
+      }
+      routes.clear();
+      refreshes = 0;
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await chord(LogicalKeyboardKey.digit2);
+      await chord(LogicalKeyboardKey.keyR);
+      await chord(LogicalKeyboardKey.comma);
+      expect(routes, isEmpty);
+      expect(refreshes, 0);
+      expect(find.byType(AppSettingsSheet), findsNothing);
+    });
+
+    if (desktop) {
+      testWidgets('$platform session totals require the exact running owner',
+          (tester) async {
+        final proxy = _Proxy();
+        for (final owner in ['session', 'previous']) {
+          await tester.pumpWidget(_app(
+              DesktopProxyScope(
+                  transport: proxy,
+                  child: DesktopSessionTraffic(
+                      owner: owner,
+                      builder: (v) => Text(v == null
+                          ? 'unknown'
+                          : '${v.upload} / ${v.download}'))),
+              platform));
+          expect(find.text(owner == 'session' ? '107 / 15500' : 'unknown'),
+              findsOneWidget);
+        }
+        final t = AppStrings(AppLanguage.en, desktopPlatform: platform);
+        expect(
+            connectionStatusLabel(
+                t,
+                tunnelStatusFixture(
+                    state: TunnelLifecycleStateView.running,
+                    ingressActive: true,
+                    nativeOwnerConfirmed: true,
+                    controlEndpointActive: false)),
+            t.connectionRunning);
+      });
+      testWidgets(
+          '$platform connected proxy copies the live shell command and toggles the displayed owner',
+          (tester) async {
+        final proxy = _Proxy();
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform,
+            (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = call.arguments['text'] as String;
+          }
+          return null;
+        });
+        addTearDown(() =>
+            messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+        await tester.pumpWidget(_app(
+            DesktopProxyScope(
+                transport: proxy, child: const DesktopProxyTile()),
+            platform));
+        expect(find.text('127.0.0.1:4781'), findsOneWidget);
+        await tester.tap(find.text('Copy proxy command'));
+        await tester.pumpAndSettle();
+        expect(
+            copied,
+            platform == TargetPlatform.linux
+                ? 'export http_proxy=http://127.0.0.1:4781 https_proxy=http://127.0.0.1:4781 all_proxy=socks5://127.0.0.1:4781'
+                : r"$env:HTTP_PROXY='http://127.0.0.1:4781'; $env:HTTPS_PROXY='http://127.0.0.1:4781'; $env:ALL_PROXY='socks5://127.0.0.1:4781'");
+        expect(find.text('Proxy command copied'), findsOneWidget);
+        await tester.tap(find.byType(Switch));
+        await tester.pump();
+        expect(proxy.enabled, true);
+      });
+    }
+
     testWidgets('$platform settings expose the applicable connection controls',
         (tester) async {
       await tester.pumpWidget(
@@ -104,6 +249,33 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+      'native desktop chooser opens, saves and cancels without a second dialog',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('netpilot-picker-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/source.yaml')
+      ..writeAsStringSync('mode: rule\n');
+    final output = File('${dir.path}/diagnostic.txt');
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+        _app(const SizedBox.shrink(), TargetPlatform.linux, key: key));
+    final dialogs = DesktopFileDialogs(key,
+        choosePath: (name) async => name == null ? file.path : output.path);
+    expect(await tester.runAsync(dialogs.pick),
+        (name: 'source.yaml', content: 'mode: rule\n'));
+    expect(
+        (await tester.runAsync(
+                () => dialogs.save('diagnostic.txt', 'desktop report\n')))
+            ?.path,
+        output.path);
+    expect(output.readAsStringSync(), 'desktop report\n');
+    final cancelled = DesktopFileDialogs(key, choosePath: (_) async => '');
+    expect(await cancelled.pick(), isNull);
+    expect(await cancelled.save('diagnostic.txt', ''), isNull);
+    expect(find.byType(DesktopFileDialog), findsNothing);
+  });
 
   testWidgets('desktop readiness uses the proxy listener at both widths',
       (tester) async {

@@ -49,6 +49,7 @@ class TargetEvidencePage extends StatefulWidget {
       this.temporaryClient,
       this.loadTemporaryAuthoritySource,
       this.configurationRevision = '',
+      this.refreshRevision = 0,
       this.initialSearch = '',
       this.initialFocusedTarget,
       this.inlineDetails = false,
@@ -75,6 +76,7 @@ class TargetEvidencePage extends StatefulWidget {
   final TemporaryTargetRouteClientPort? temporaryClient;
   final TemporaryTargetAuthoritySource? loadTemporaryAuthoritySource;
   final String configurationRevision;
+  final int refreshRevision;
   final String initialSearch;
   final TargetIdentityView? initialFocusedTarget;
   final bool inlineDetails;
@@ -271,6 +273,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       _scopedEntries = const [];
       _ordinaryError = _scopedError = null;
       _resetBrowseConditions();
+      _load();
+    } else if (oldWidget.refreshRevision != widget.refreshRevision) {
       _load();
     }
   }

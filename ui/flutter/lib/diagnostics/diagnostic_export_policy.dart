@@ -18,9 +18,8 @@ enum DiagnosticExportEvidenceLevel {
 /// while suppressing per-target network evidence. The full level adds typed
 /// connection evidence after an explicit UI choice, while free text, opaque
 /// tunnel tokens, and non-origin URL components remain excluded.
-List<String> diagnosticExportPolicyLines(
-  DiagnosticExportEvidenceLevel level,
-) {
+List<String> diagnosticExportPolicyLines(DiagnosticExportEvidenceLevel level,
+    {bool desktop = false}) {
   final connectionLevel = level.wireName;
   final includesConnectionEvidence = level.includesConnectionEvidence;
   return [
@@ -47,7 +46,10 @@ List<String> diagnosticExportPolicyLines(
     'diagnostics_export_url_fragment_included=false',
     'diagnostics_export_device_system_metadata_included=true',
     'diagnostics_section_host_authority_evidence_level=summary',
-    'diagnostics_section_android_runtime_evidence_level=$connectionLevel',
+    if (desktop)
+      'diagnostics_section_desktop_runtime_evidence_level=$connectionLevel'
+    else
+      'diagnostics_section_android_runtime_evidence_level=$connectionLevel',
     'diagnostics_section_profile_evidence_level=$connectionLevel',
     'diagnostics_section_path_probe_evidence_level=$connectionLevel',
     'diagnostics_section_runtime_changes_evidence_level=$connectionLevel',

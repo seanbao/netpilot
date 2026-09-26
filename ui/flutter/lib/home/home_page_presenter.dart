@@ -57,6 +57,7 @@ class HomePagePresenter {
     this.onOpenRecentProblems,
     this.preferRecentProblems = false,
     this.spatialAccess = false,
+    this.accessRefresh = 0,
     this.onSpatialAccessChanged,
     this.focusedTarget,
     this.onFocusTarget,
@@ -69,6 +70,7 @@ class HomePagePresenter {
   final VoidCallback? onOpenRecentProblems;
   final bool preferRecentProblems;
   final bool spatialAccess;
+  final int accessRefresh;
   final ValueChanged<bool>? onSpatialAccessChanged;
   final TargetIdentityView? focusedTarget;
   final ValueChanged<TargetIdentityView>? onFocusTarget;
@@ -503,6 +505,7 @@ class HomePagePresenter {
           browseStorage: browseStorage,
           initialSearch: initialSearch,
           inlineDetails: state.route == HomeRoute.activity,
+          refreshRevision: accessRefresh,
           initialFocusedTarget:
               state.route == HomeRoute.activity ? focusedTarget : null,
           preferRecentProblems: preferRecentProblems,
@@ -655,6 +658,10 @@ class HomePagePresenter {
                 : ConfiguredNodeField(nodes: profile.nodes)
             : HomeTrafficOverview(
                 owner: mapOwner,
+                desktopOwnerEpoch: context.t.isDesktop && liveOwner != null
+                    ? state.tunnelStatus.runtime.monitor?.routeAuthoritySource
+                        ?.ownerEpoch
+                    : null,
                 liveWorkspace: true,
                 snapshotAuthorityConfirmed: liveOwner != null,
                 minimumStateVersion: liveVersion,

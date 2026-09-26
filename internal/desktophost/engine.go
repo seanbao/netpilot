@@ -44,17 +44,20 @@ func (nativeTun) Open(t LC.Tun) (io.Closer, error) {
 }
 
 type engine struct {
-	options          Options
-	tunAdapter       tunAdapter
-	proxy            systemProxy
-	in               *ingress
-	tun              io.Closer
-	loaded           bool
-	profile, epoch   string
-	applied          *pb.TunnelArtifactIdentity
-	started          time.Time
-	selectorRevision uint64
-	network          networkObservation
+	options                     Options
+	tunAdapter                  tunAdapter
+	proxy                       systemProxy
+	in                          *ingress
+	tun                         io.Closer
+	loaded                      bool
+	profile, epoch              string
+	applied                     *pb.TunnelArtifactIdentity
+	started                     time.Time
+	selectorRevision            uint64
+	network                     networkObservation
+	monitor                     desktopMonitor
+	profileHash, configRevision string
+	probeCancel                 context.CancelFunc
 }
 
 func buildCapability() *pb.TunnelArtifactHostExecutionCapability {
@@ -203,7 +206,12 @@ func (e *engine) load(ctx context.Context, id string, smart *bool, policy string
 			return err
 		}
 	}
+	if e.probeCancel != nil {
+		e.probeCancel()
+	}
 	e.epoch, e.profile = epoch, id
+	e.profileHash, e.configRevision = a.ProfileContentSha256, a.ConfigurationRevision
+	e.monitor = desktopMonitor{started: time.Now()}
 	if evidence := a.GetRoutingPolicyEvidence(); evidence != nil {
 		smart = evidence.DynamicRulesEnabled
 	}
@@ -218,6 +226,9 @@ func (e *engine) load(ctx context.Context, id string, smart *bool, policy string
 }
 
 func (e *engine) stop() error {
+	if e.probeCancel != nil {
+		e.probeCancel()
+	}
 	proxyErr := e.proxy.restore()
 	if e.in == nil && !e.loaded {
 		return proxyErr

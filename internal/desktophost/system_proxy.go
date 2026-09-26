@@ -142,3 +142,44 @@ func (p systemProxy) restore() error {
 	}
 	return syncDirectory(filepath.Dir(p.journal))
 }
+
+// Apply a user toggle only to the same native session shown in the tile.
+// All OS writes use the existing per-user ownership and restoration journal.
+func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := &h.engine
+	if h.closed || !h.canProxy || e.in == nil || e.epoch != owner {
+		return conflict("system proxy session unavailable")
+	}
+	if enabled == e.options.SystemProxy {
+		return nil
+	}
+	if enabled {
+		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
+		if err != nil {
+			return err
+		}
+		if h.proxyLock == nil {
+			h.proxyLock, err = e.proxy.recoverOrClaim(true)
+			if err != nil {
+				return err
+			}
+		}
+		if err := e.proxy.enable(ctx, addr); err != nil {
+			return err
+		}
+	} else {
+		if err := e.proxy.restore(); err != nil {
+			return err
+		}
+		if h.proxyLock != nil {
+			h.proxyLock.Close()
+			h.proxyLock = nil
+			e.proxy.journal = ""
+		}
+	}
+	e.options.SystemProxy = enabled
+	h.signal()
+	return nil
+}

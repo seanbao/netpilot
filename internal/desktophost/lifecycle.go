@@ -13,7 +13,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/seanbao/netpilot/internal/appservice"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"github.com/seanbao/netpilot/internal/controlv1"
@@ -129,11 +128,7 @@ func (h *Coordinator) status() *pb.TunnelStatusResponse {
 		l.ArtifactApply = &pb.TunnelArtifactApplySnapshot{State: pb.TunnelArtifactApplyState_TUNNEL_ARTIFACT_APPLY_STATE_APPLIED, AppliedArtifact: e.applied, DesiredArtifact: e.applied, TargetCoreStateVersion: e.applied.SourceStateVersion, AppliedCoreStateVersion: e.applied.SourceStateVersion, RecoveryRequired: proto.Bool(false)}
 		rt.ActiveSinceUnixMs = proto.Int64(e.started.UnixMilli())
 		rt.ActiveElapsedMs = proto.Uint64(uint64(time.Since(e.started).Milliseconds()))
-		traffic := &pb.RuntimeSessionNodeTraffic{Nodes: map[string]*pb.RuntimeNodeTraffic{}}
-		for node, v := range statistic.DefaultManager.SnapshotWithRecentlyClosed(0).NodeTraffic {
-			traffic.Nodes[node] = &pb.RuntimeNodeTraffic{UploadBytes: uint64(v.Upload), DownloadBytes: uint64(v.Download)}
-		}
-		rt.Monitor = &pb.RuntimeMonitorStatus{ConnectionState: pb.RuntimeMonitorConnectionState_RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED, SessionNodeTraffic: traffic, RouteAuthoritySource: &pb.RouteAuthoritySource{OwnerEpoch: e.epoch, ProfileId: e.profile, ArtifactSha256: "sha256:" + e.applied.ConfigSha256}}
+		rt.Monitor = e.monitorStatus()
 	}
 	return &pb.TunnelStatusResponse{Lifecycle: l, Runtime: rt}
 }
@@ -232,6 +227,9 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 			c.TunnelSession = h.state.Cursor
 		}
 	case 213:
+		if h.engine.in != nil {
+			h.collectRuntime(ctx)
+		}
 		err = h.engine.stop()
 	case 204:
 		q := e.GetUpdateUiPreferences()

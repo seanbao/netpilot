@@ -161,6 +161,7 @@ func (s *Server) monitor() {
 			h.mu.Lock()
 			if h.engine.in != nil {
 				h.engine.refreshPlan(s.ctx)
+				h.collectRuntime(s.ctx)
 			}
 			h.mu.Unlock()
 		}
@@ -186,6 +187,20 @@ func (s *Server) serve(c net.Conn) {
 		s.cancel()
 	case 'E':
 		s.events(c)
+	case 'P':
+		// Desktop-only settings share the same peer authentication as Control-V1.
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		data, err := readFrame(c, 512)
+		if err != nil {
+			return
+		}
+		var q struct {
+			Owner   string `json:"owner_epoch"`
+			Enabled *bool  `json:"enabled"`
+		}
+		ok := json.Unmarshal(data, &q) == nil && q.Enabled != nil && s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
+		reply, _ := json.Marshal(ok)
+		_ = writeFrame(c, reply)
 	case 'C':
 		for {
 			data, err := readFrame(c, maxRequest)
@@ -233,6 +248,8 @@ type desktopEvent struct {
 	Status          json.RawMessage    `json:"status"`
 	Mixed           string             `json:"mixed_proxy,omitempty"`
 	TUN             bool               `json:"tun_active"`
+	ProxyAvailable  bool               `json:"system_proxy_available"`
+	Owner           string             `json:"owner_epoch,omitempty"`
 	SystemProxy     bool               `json:"system_proxy_active"`
 	Upload          int64              `json:"upload_bytes"`
 	Download        int64              `json:"download_bytes"`
@@ -243,11 +260,12 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	event := desktopEvent{Type: "snapshot", Connections: []connectionSample{}}
+	event := desktopEvent{Type: "snapshot", ProxyAvailable: h.canProxy, Connections: []connectionSample{}}
 	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()
 		event.TUN = e.tun != nil
+		event.Owner = e.epoch
 		event.SystemProxy = e.options.SystemProxy
 		event.Upload, event.Download = statistic.DefaultManager.Total()
 		statistic.DefaultManager.Range(func(t statistic.Tracker) bool {

@@ -127,7 +127,11 @@ func result(t *testing.T, c net.Conn, r *pb.RequestEnvelope) *pb.ExecuteResponse
 }
 func saveProfile(t *testing.T, c net.Conn) string {
 	t.Helper()
-	data := []byte("mode: rule\nallow-lan: true\nmixed-port: 23155\nprofile: {store-selected: true}\nproxy-groups:\n  - name: Choice\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,Choice\n")
+	return saveProfileContent(t, c, []byte("mode: rule\nallow-lan: true\nmixed-port: 23155\nprofile: {store-selected: true}\nproxy-groups:\n  - name: Choice\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,Choice\n"), false)
+}
+
+func saveProfileContent(t *testing.T, c net.Conn, data []byte, adopted bool) string {
+	t.Helper()
 	now := time.Now()
 	l := &pb.ProfileContentLease{OpaqueToken: proto.String(randomHex(32)), Descriptor_: &pb.ProfileContentDescriptor{ContentSizeBytes: proto.Uint64(uint64(len(data))), ContentSha256: proto.String(digest(data))}, CreatedUnixMs: proto.Int64(now.UnixMilli()), ExpiresUnixMs: proto.Int64(now.Add(time.Minute).UnixMilli())}
 	for _, p := range []*pb.PutProfileContentRequest{
@@ -142,7 +146,13 @@ func saveProfile(t *testing.T, c net.Conn) string {
 	if result(t, c, preview).GetImportProfile().Profile == nil {
 		t.Fatal("import missing profile")
 	}
-	save := request(t, 104, &pb.SaveProfileRequest{SourceName: "local.yaml", ContentDescriptor: l.Descriptor_})
+	q := &pb.SaveProfileRequest{SourceName: "local.yaml", ContentDescriptor: l.Descriptor_}
+	if adopted {
+		q.InitialRoutingPolicy = &pb.InitialRoutingPolicySelection{Selection: &pb.InitialRoutingPolicySelection_BuiltIn{BuiltIn: &pb.SelectBuiltInPolicyCommand{
+			Ref: &pb.BuiltInPolicyRef{Id: "smart-balanced-v1", Version: 2}, ExpectedProfileContentSha256: digest(data),
+		}}}
+	}
+	save := request(t, 104, q)
 	save.ProfileContentLease = l
 	id := result(t, c, save).GetSaveProfile().ProfileId
 	result(t, c, request(t, 106, &pb.ActivateProfileRequest{ProfileId: id}))

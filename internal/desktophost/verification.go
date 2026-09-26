@@ -16,18 +16,21 @@ import (
 	"github.com/metacubex/mihomo/dns"
 	"github.com/seanbao/netpilot/internal/appservice"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"github.com/seanbao/netpilot/internal/dnsevidence"
 	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
 	native "github.com/seanbao/netpilot/mobile/mihomo"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type networkObservation struct {
-	verification *pb.RuntimeTargetVerificationContext
-	nextAttempt  time.Time
-	signature    string
-	generation   uint64
-	source       *pb.RuntimeDNSCaptureSource
-	v4, v6       bool
+	verification     *pb.RuntimeTargetVerificationContext
+	nextAttempt      time.Time
+	signature        string
+	generation       uint64
+	source           *pb.RuntimeDNSCaptureSource
+	v4, v6           bool
+	observationBound bool
 }
 
 func observeNetwork() (string, bool, bool, error) {
@@ -77,6 +80,7 @@ func (e *engine) syncNetwork() error {
 		n.signature = sig
 		n.generation++
 		n.source = nil
+		n.observationBound = false
 	}
 	if err != nil {
 		return err
@@ -100,6 +104,12 @@ func (e *engine) refreshPlan(ctx context.Context) {
 		return
 	}
 	n := &e.network
+	if !n.observationBound {
+		v := e.applied.SourceStateVersion
+		err := native.BindDesktopObservation(routing.ProfileIdentity{ID: e.profile, ContentSHA256: e.profileHash}, e.configRevision,
+			e.epoch, n.source.ArtifactSha256, model.StateVersion{Lineage: v.Lineage, Generation: v.Generation}, n.context())
+		n.observationBound = err == nil
+	}
 	now := time.Now()
 	if n.verification != nil && now.Add(time.Second).UnixMilli() < n.verification.ValidUntilUnixMs {
 		return
@@ -115,13 +125,50 @@ func (e *engine) refreshPlan(ctx context.Context) {
 	}
 	n.verification = v
 }
+func (n *networkObservation) wireContext() *pb.RuntimeNetworkContextSnapshot {
+	g := n.generation
+	return &pb.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: g, Revision: g, DnsEpoch: g, RouteEpoch: g,
+		Transport: pb.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_OTHER, Ipv4Available: n.v4, Ipv6Available: n.v6}
+}
+
+func (n *networkObservation) context() model.RuntimeNetworkContextObservation {
+	g := n.generation
+	return model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: g, Revision: g, DNSEpoch: g, RouteEpoch: g,
+		Transport: "other", IPv4Available: n.v4, IPv6Available: n.v6}
+}
+
+func (h *Coordinator) collectRuntime(ctx context.Context) {
+	h.reportConnections(ctx)
+	e := &h.engine
+	source := e.network.source
+	if source == nil {
+		return
+	}
+	network := e.network.context()
+	err := native.ReportDesktopTargetObservations(ctx, appservice.RuntimeTargetReportRequest{
+		ProfileID: e.profile, ArtifactSHA256: source.ArtifactSha256, ExpectedOwnerEpoch: e.epoch, NetworkContext: &network, NowUnixMS: time.Now().UnixMilli()})
+	if err != nil {
+		e.monitor.status.ReportFailures++
+		e.monitor.status.LastError = "target_observation_report_failed"
+	}
+	if native.HasPendingDNSObservations() {
+		err = native.ReportDesktopDNSObservations(ctx, dnsevidence.Scope{ProfileID: e.profile, ConfigurationRevision: e.configRevision,
+			Capture: dnsevidence.Capture{CaptureID: source.CaptureId, OwnerEpoch: e.epoch, ArtifactSHA256: source.ArtifactSha256,
+				AndroidNetworkGeneration: source.AndroidNetworkGeneration, NetworkGeneration: source.NetworkGeneration,
+				DNSEpoch: source.DnsEpoch, NetworkContextID: source.NetworkContextId, DNSContextID: source.DnsContextId}})
+		if err != nil {
+			e.monitor.status.ReportFailures++
+			e.monitor.status.LastError = "dns_observation_report_failed"
+		}
+	}
+}
+
 func (e *engine) buildVerificationContext(ctx context.Context, id string) (*pb.RuntimeTargetVerificationContext, error) {
 	cfg, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
 	if err != nil {
 		return nil, err
 	}
-	g := e.network.generation
-	network := &pb.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: g, Revision: g, DnsEpoch: g, RouteEpoch: g, Transport: pb.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_OTHER, Ipv4Available: e.network.v4, Ipv6Available: e.network.v6}
+	network := e.network.wireContext()
 	r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_BuildRoutePlanSnapshot{BuildRoutePlanSnapshot: &pb.BuildRoutePlanSnapshotRequest{ArtifactSha256: "sha256:" + e.applied.ConfigSha256, Context: &pb.RuntimePathPlanningContext{ProfileId: id, ExpectedStateVersion: &pb.StateVersion{Lineage: cfg.StateVersion.Lineage, Generation: cfg.StateVersion.Generation}, NetworkContext: network}}}})
 	if r.GetError() != nil {
 		return nil, wireFailure{r.GetError()}

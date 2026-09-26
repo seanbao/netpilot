@@ -268,12 +268,21 @@ flutter-check:
 	$(ENV) && command -v flutter
 	$(ENV) && cd ui/flutter && flutter doctor
 
-.PHONY: desktop-daemon-linux desktop-daemon-windows desktop-linux
+desktop_version = $(shell sed -n 's/^version: //p' ui/flutter/pubspec.yaml)
+desktop_ldflags = -X github.com/seanbao/netpilot/internal/desktophost.releaseVersion=$(desktop_version)
+
+.PHONY: desktop-daemon-linux desktop-daemon-windows desktop-linux desktop-deb-linux desktop-check-windows
 desktop-daemon-linux:
-	GOOS=linux go build -o bin/desktop/linux/netpilot-desktopd ./cmd/netpilot-desktopd
+	GOOS=linux go build -ldflags '$(desktop_ldflags)' -o bin/desktop/linux/netpilot-desktopd ./cmd/netpilot-desktopd
 
 desktop-daemon-windows:
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/desktop/windows/netpilot-desktopd.exe ./cmd/netpilot-desktopd
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '$(desktop_ldflags)' -o bin/desktop/windows/netpilot-desktopd.exe ./cmd/netpilot-desktopd
+
+desktop-check-windows: desktop-daemon-windows
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o bin/desktop/windows/desktophost.test.exe ./internal/desktophost
+
+desktop-deb-linux:
+	python3 scripts/package_desktop_linux_deb.py
 
 desktop-linux: desktop-daemon-linux
 	$(ENV) && cd ui/flutter && PATH="$$FLUTTER_HOME/bin:/usr/bin:$$PATH" flutter build linux --release

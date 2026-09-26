@@ -146,7 +146,15 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
   final lines = <String>[
     'NetPilot diagnostics',
     'generated_at=$generatedAt',
-    ...diagnosticExportPolicyLines(input.exportEvidenceLevel),
+    ...diagnosticExportPolicyLines(input.exportEvidenceLevel,
+        desktop: t.isDesktop),
+    if (t.isDesktop) ...[
+      'desktop_platform=${t.desktopPlatform!.name}',
+      if (runtime.ingressActive case final active?)
+        'desktop_ingress_active=$active',
+      if (runtime.nativeOwnerConfirmed case final confirmed?)
+        'desktop_native_owner_confirmed=$confirmed',
+    ],
     'diagnostic_state=${diagnosticValue(state)}',
     if (diagnosticAction.isNotEmpty)
       'diagnostic_next_action=${diagnosticFreeTextValue(diagnosticAction)}',
@@ -188,7 +196,8 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
     if (transition.timeoutMs case final timeoutMs?)
       'start_request_timeout_ms=$timeoutMs',
     if (runtime.hostRuntimeActive case final active?) 'service_active=$active',
-    if (runtime.ingressActive case final active?) 'tun_active=$active',
+    if (!t.isDesktop)
+      if (runtime.ingressActive case final active?) 'tun_active=$active',
     if (runtime.controlEndpointActive case final active?)
       'command_server_active=$active',
     if (runtime.nativeOwnerConfirmed case final confirmed?)

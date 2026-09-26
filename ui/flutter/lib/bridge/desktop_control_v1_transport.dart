@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'control_v1_host_binding.dart';
 import 'desktop_daemon_supervisor.dart';
+import 'models/tunnel_models.dart' show RuntimeNodeTrafficView;
 import 'gen/netpilot/v1/common.pb.dart' as common;
 
 const _requestLimit = 64 * 1024;
@@ -43,12 +44,15 @@ Stream<Uint8List> desktopIpcFrames(Stream<Uint8List> chunks) async* {
   }
 }
 
-/// Only the loopback address and proxy mode are presented directly. Tunnel
-/// lifecycle remains authoritative through typed Control-V1 status reads.
+/// Session-wide counters and proxy endpoint from the same daemon event.
 final class DesktopProxySnapshot {
-  DesktopProxySnapshot._(this.mixedProxy, this.systemProxyActive);
+  DesktopProxySnapshot._(this.mixedProxy, this.systemProxyActive,
+      this.systemProxyAvailable, this.owner, this.traffic);
   final String? mixedProxy;
   final bool systemProxyActive;
+  final bool systemProxyAvailable;
+  final String? owner;
+  final RuntimeNodeTrafficView? traffic;
 
   static DesktopProxySnapshot decode(Uint8List bytes) {
     final event = jsonDecode(utf8.decode(bytes));
@@ -63,12 +67,30 @@ final class DesktopProxySnapshot {
         (mixed is! String || desktopLoopbackPort(mixed) == null)) {
       throw const FormatException('Invalid desktop mixed proxy address');
     }
+    final upload = event['upload_bytes'];
+    final download = event['download_bytes'];
+    if ((upload != null || download != null) &&
+        (upload is! int || download is! int || upload < 0 || download < 0)) {
+      throw const FormatException('Invalid desktop session byte counters');
+    }
     return DesktopProxySnapshot._(
-        mixed as String?, event['system_proxy_active'] as bool);
+        mixed as String?,
+        event['system_proxy_active'] as bool,
+        event['system_proxy_available'] == true,
+        event['owner_epoch'] as String?,
+        upload is int && download is int
+            ? (upload: upload, download: download)
+            : null);
   }
 }
 
-final class DesktopControlV1Transport {
+abstract interface class DesktopProxyController {
+  DesktopProxySnapshot? get latestSnapshot;
+  Stream<DesktopProxySnapshot> get events;
+  Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled);
+}
+
+final class DesktopControlV1Transport implements DesktopProxyController {
   DesktopControlV1Transport(this.supervisor);
 
   final DesktopDaemonSupervisor supervisor;
@@ -79,6 +101,7 @@ final class DesktopControlV1Transport {
   int _listenerGeneration = 0;
   bool _closed = false;
   Future<void>? _closing;
+  @override
   DesktopProxySnapshot? latestSnapshot;
   late final _events = StreamController<DesktopProxySnapshot>.broadcast(
     onListen: () => unawaited(_readEvents(++_listenerGeneration)),
@@ -90,6 +113,7 @@ final class DesktopControlV1Transport {
     },
   );
 
+  @override
   Stream<DesktopProxySnapshot> get events => _events.stream;
   Stream<void> get tunnelAuthorityChanges => events.map<void>((_) {});
 
@@ -115,9 +139,11 @@ final class DesktopControlV1Transport {
     final result = Completer<Uint8List>();
     var active = false;
     final timer = Timer(timeout, () {
-      if (active) _dropControl();
+      if (result.isCompleted) return;
       result.completeError(
           TimeoutException('Desktop control exchange timed out', timeout));
+      // Closing the iterator can synchronously wake the pending exchange.
+      if (active) _dropControl();
     });
     _queue = _queue.then((_) async {
       if (result.isCompleted) {
@@ -154,6 +180,27 @@ final class DesktopControlV1Transport {
       }
     });
     return result.future;
+  }
+
+  @override
+  Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled) async {
+    final socket = await supervisor.connect('P');
+    try {
+      final request = utf8.encode(
+          jsonEncode({'owner_epoch': source.owner, 'enabled': enabled}));
+      socket.add(
+          (ByteData(4)..setUint32(0, request.length)).buffer.asUint8List());
+      socket.add(request);
+      await socket.flush();
+      final reply = await desktopIpcFrames(socket)
+          .first
+          .timeout(const Duration(seconds: 12));
+      if (jsonDecode(utf8.decode(reply)) != true) {
+        throw StateError('System proxy change failed');
+      }
+    } finally {
+      socket.destroy();
+    }
   }
 
   void _dropControl() {
@@ -264,6 +311,7 @@ const _desktopOperations = <common.Operation>[
   common.Operation.OPERATION_SET_RUNTIME_TARGET_TRANSFER_PAUSED,
   common.Operation.OPERATION_SET_SELECTOR_GROUP_SELECTION,
   common.Operation.OPERATION_READ_LIVE_SELECTOR_GROUPS,
+  common.Operation.OPERATION_PROBE_PATHS,
   common.Operation.OPERATION_LOAD_UI_PREFERENCES,
   common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
   common.Operation.OPERATION_APPLY_TUNNEL_PREFERENCES,
@@ -277,4 +325,5 @@ const _desktopOperations = <common.Operation>[
   common.Operation.OPERATION_GET_HOST_SNAPSHOT,
   common.Operation.OPERATION_FETCH_PROFILE_SUBSCRIPTION,
   common.Operation.OPERATION_VERIFY_RUNTIME_TARGET,
+  common.Operation.OPERATION_TARGET_OPERATION_INTENT,
 ];

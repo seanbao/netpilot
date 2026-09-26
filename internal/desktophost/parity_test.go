@@ -1,0 +1,300 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestDesktopTrafficAccessAndProbes(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, c)
+	started := startProfile(t, c, id)
+	events := connect(t, s.Ready(), 'E')
+	addr := nextEvent(t, events, true).Mixed
+	hold := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		fmt.Fprint(w, "desktop traffic")
+		w.(http.Flusher).Flush()
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+		}
+	}))
+	defer origin.Close()
+	proxy, _ := url.Parse("http://" + addr)
+	tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	res, err := (&http.Client{Transport: tr, Timeout: 20 * time.Second}).Get(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	buf := make([]byte, len("desktop traffic"))
+	if _, err = io.ReadFull(res.Body, buf); err != nil {
+		t.Fatal(err)
+	}
+	owner := &pb.RuntimeEvidenceOwner{ProfileId: id, TunnelSession: started.Lifecycle.Session.GetSession(), TunnelArtifact: started.Lifecycle.ArtifactApply.AppliedArtifact}
+	rows := func() []*pb.RuntimeObservation {
+		return result(t, c, request(t, 127, &pb.ListRuntimeObservationsRequest{Page: &pb.ListRuntimeObservationsRequest_Start{Start: &pb.ListRuntimeObservationsStart{
+			Owner: owner, PageSize: 32}}})).GetListRuntimeObservations().Observations
+	}
+	awaitDesktop(t, func() bool {
+		for _, r := range rows() {
+			if r.Network == "tcp" && r.State != "closed" && r.DownloadBytes >= int64(len(buf)) && r.Provenance.GetProfileId() == id {
+				return true
+			}
+		}
+		return false
+	})
+	monitor := result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus().Runtime.Monitor
+	if monitor.ObservationsReported == 0 || monitor.SessionNodeTraffic.GetNodes()["DIRECT"].GetDownloadBytes() == 0 {
+		t.Fatal("missing native traffic counters", monitor)
+	}
+	close(hold)
+	io.Copy(io.Discard, res.Body)
+	awaitDesktop(t, func() bool {
+		for _, r := range rows() {
+			if r.State == "closed" && r.DownloadBytes > 0 && r.ClosedUnixSeconds != 0 {
+				return true
+			}
+		}
+		return false
+	})
+	if _, _, _, err := observeNetwork(); err != nil {
+		// An isolated host can still display real live and closed traffic.
+		if got := exchange(t, c, request(t, 202, &pb.ProbePathsRequest{MaxPaths: proto.Uint32(1)})); got.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_UNAVAILABLE {
+			t.Fatal(got)
+		}
+		return
+	}
+	readAccess := func(target *pb.RuntimeTargetIdentity) *pb.ReadRuntimeTargetEvidenceResponse {
+		return result(t, c, request(t, 142, &pb.ReadRuntimeTargetEvidenceRequest{Selector: &pb.ReadRuntimeTargetEvidenceRequest_FirstPage{FirstPage: &pb.RuntimeTargetEvidenceFirstPage{ProfileId: id, Target: target, PageSize: 2}}})).GetReadRuntimeTargetEvidence()
+	}
+	awaitDesktop(t, func() bool { return len(readAccess(nil).Items) > 0 })
+	detail := readAccess(readAccess(nil).Items[0].Target.Target)
+	if len(detail.Items) == 0 || !detail.TargetFound {
+		t.Fatal("missing retained detail", detail)
+	}
+	for _, record := range []bool{false, true} {
+		p := result(t, c, request(t, 202, &pb.ProbePathsRequest{ProfileId: &id, Url: &origin.URL, TimeoutMs: proto.Uint32(1000), MaxPaths: proto.Uint32(16), Expected: proto.String("204"), RecordSamples: &record})).GetProbePaths()
+		if len(p.Results) == 0 || !p.Results[0].GetOk() || p.Results[0].GetStatusCode() != 204 || p.Results[0].DelayMs == nil || p.GetSamplesRecorded() != record || !proto.Equal(p.Provenance.TunnelSession, owner.TunnelSession) {
+			t.Fatal("unexpected typed probe result", p)
+		}
+	}
+	mismatch := result(t, c, request(t, 202, &pb.ProbePathsRequest{Url: &origin.URL, Expected: proto.String("200"), MaxPaths: proto.Uint32(1), RecordSamples: proto.Bool(false)})).GetProbePaths()
+	if mismatch.Results[0].GetOk() || mismatch.Results[0].GetError() != "unexpected_status" {
+		t.Fatal("probe accepted an unexpected HTTP status", mismatch)
+	}
+	stopProfile(t, c, started)
+	if reply := exchange(t, c, request(t, 202, &pb.ProbePathsRequest{MaxPaths: proto.Uint32(1)})); reply.GetError() == nil {
+		t.Fatal("probe ran after Stop")
+	}
+}
+
+func awaitDesktop(t *testing.T, ready func() bool) {
+	t.Helper()
+	for until := time.Now().Add(7 * time.Second); time.Now().Before(until); {
+		if ready() {
+			return
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	t.Fatal("desktop runtime did not publish expected evidence")
+}
+
+func TestDesktopQuickAuthorization(t *testing.T) {
+	o := isolated(t)
+	o.AdoptRoutingPolicy = true
+	s := startTest(t, o)
+	c := connect(t, s.Ready(), 'C')
+	// Two native HTTP adapters target a local CONNECT server. The server
+	// answers inside the tunnel, so no public destination or DNS is needed.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "stage6c.example:18080" {
+			http.Error(w, "unexpected destination", http.StatusBadRequest)
+			return
+		}
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		fmt.Fprint(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
+		if _, err := http.ReadRequest(buf.Reader); err == nil {
+			fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\ngrant")
+		}
+	}))
+	defer upstream.Close()
+	port := upstream.Listener.Addr().(*net.TCPAddr).Port
+	id := saveProfileContent(t, c, []byte(fmt.Sprintf(`mode: rule
+proxies:
+  - {name: Alpha, type: http, server: 127.0.0.1, port: %d}
+  - {name: Beta, type: http, server: 127.0.0.1, port: %d}
+proxy-groups:
+  - {name: Choice, type: select, proxies: [Alpha, Beta]}
+rules:
+  - DOMAIN,stage6c.example,Choice
+  - MATCH,DIRECT
+`, port, port)), true)
+	started := startProfile(t, c, id)
+	src := started.Runtime.Monitor.RouteAuthoritySource
+	cfg := result(t, c, request(t, 110, &pb.RuntimeConfigRequest{ProfileId: id})).GetGetRuntimeConfig()
+	query := &pb.ReadEnhancementGrantChoicesRequest{ProfileId: id, ExpectedStateVersion: cfg.StateVersion, ExpectedConfigurationRevision: cfg.ConfigurationRevision,
+		ExpectedOwnerEpoch: src.OwnerEpoch, ExpectedArtifactSha256: src.ArtifactSha256, Kind: pb.EnhancementGrantChoiceKind_ENHANCEMENT_GRANT_CHOICE_KIND_GROUP, Limit: 32}
+	choices := result(t, c, request(t, 157, query)).GetReadEnhancementGrantChoices()
+	if !slices.ContainsFunc(choices.Groups, func(g *pb.EnhancementGrantGroupChoice) bool { return g.Name == "Choice" && g.EffectiveMemberCount == 2 }) {
+		t.Fatal("missing applied native group", choices)
+	}
+	preview := result(t, c, request(t, 158, &pb.PreviewEnhancementGrantRequest{ProfileId: id, ExpectedStateVersion: choices.SourceStateVersion,
+		ExpectedConfigurationRevision: choices.ConfigurationRevision, CatalogIdentitySha256: choices.CatalogIdentitySha256,
+		Scope: &pb.PreviewEnhancementGrantRequest_Group{Group: &pb.EnhancementGrantGroupReference{GroupName: "Choice"}},
+		Permissions: &pb.EnhancementGrantPermissionIntent{WithinOriginalGroup: proto.Bool(true), DirectToProxy: proto.Bool(false), ProxyToDirect: proto.Bool(false),
+			ActiveProbe: proto.Bool(false), Hedge: proto.Bool(false)}})).GetPreviewEnhancementGrant().Review
+	confirm := request(t, 159, &pb.ConfirmEnhancementGrantRequest{ProfileId: id, ReviewId: preview.ReviewId, ReviewSha256: preview.ReviewSha256,
+		ExpectedSlotRevision: preview.SlotRevision, ExpectedCollectionRevision: preview.CollectionRevision})
+	readPending := request(t, 227, &pb.TargetOperationIntentRequest{Action: &pb.TargetOperationIntentRequest_Read{Read: true}})
+	readIntent := func() *pb.TargetOperationIntentSnapshot {
+		return result(t, c, readPending).GetTargetOperationIntent().Snapshot
+	}
+	intent := &pb.TargetOperationIntent{IntentId: "toi1_" + randomHex(16), ProfileDisplayName: "local.yaml", CreatedUnixMs: confirm.MutationRef.CreatedUnixMs,
+		Command: &pb.TargetOperationIntent_EnhancementGrantConfirm{EnhancementGrantConfirm: &pb.PendingEnhancementGrantConfirmIntent{
+			Command: confirm.GetExecute().GetConfirmEnhancementGrant(), MutationRef: confirm.MutationRef, Reviewed: preview}}}
+	create := request(t, 227, &pb.TargetOperationIntentRequest{Action: &pb.TargetOperationIntentRequest_Create{Create: &pb.CreateTargetOperationIntent{
+		ExpectedRevision: readIntent().Revision, Intent: intent}}})
+	pending := result(t, c, create).GetTargetOperationIntent().Snapshot
+	if !proto.Equal(pending.Intent, intent) || !proto.Equal(result(t, c, create).GetTargetOperationIntent().Snapshot, pending) {
+		t.Fatal("lost pending grant or create replay")
+	}
+	record := result(t, c, confirm).GetConfirmEnhancementGrant().Result
+	list := func() *pb.ReadEnhancementGrantsResponse {
+		return result(t, c, request(t, 161, &pb.ReadEnhancementGrantsRequest{ProfileId: id})).GetReadEnhancementGrants()
+	}
+	grants := list()
+	if len(grants.Slots) != 1 || grants.Slots[0].Record.RecordId != record.RecordId {
+		t.Fatal("missing committed grant", grants)
+	}
+	status := func() *pb.ScopedEnhancementExecutionStatus {
+		return result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus().Runtime.Monitor.ScopedEnhancement
+	}
+	if _, _, _, err := observeNetwork(); err == nil {
+		awaitDesktop(t, func() bool {
+			s := status()
+			return s.GetCurrent() && s.GetScopeCount() > 0 && s.GetOwnerEpoch() == src.OwnerEpoch
+		})
+	}
+	address := nextEvent(t, connect(t, s.Ready(), 'E'), true).Mixed
+	if body, err := httpThrough(address, "http://stage6c.example:18080/"); err != nil || body != "grant" {
+		t.Fatalf("traffic through authorized group: %q %v", body, err)
+	}
+	if _, _, _, err := observeNetwork(); err == nil {
+		cache := request(t, 162, &pb.ReadRuntimeEnhancementTargetCacheRequest{Selector: &pb.ReadRuntimeEnhancementTargetCacheRequest_First{
+			First: &pb.RuntimeEnhancementTargetCachePageFirst{ProfileId: id, PageSize: 2},
+		}})
+		awaitDesktop(t, func() bool {
+			entries := result(t, c, cache).GetReadRuntimeEnhancementTargetCache().Entries
+			return slices.ContainsFunc(entries, func(entry *pb.RuntimeEnhancementTargetCacheEntry) bool {
+				return entry.RecordId == record.RecordId && entry.Target.GetPort() == 18080 && len(entry.Paths) != 0
+			})
+		})
+	}
+	slot := grants.Slots[0]
+	result(t, c, request(t, 160, &pb.RevokeEnhancementGrantRequest{ProfileId: id, RecordId: record.RecordId, ExpectedRecordSha256: record.RecordSha256, ExpectedRecordRevision: record.Revision, ExpectedCollectionRevision: grants.CollectionRevision, ExpectedSlotRevision: slot.SlotRevision}))
+	if status().GetCurrent() || list().Slots[0].DesiredState == slot.DesiredState {
+		t.Fatal("revoked grant still active")
+	}
+	stopProfile(t, c, started)
+	if reply := exchange(t, c, request(t, 157, query)); reply.GetError() == nil {
+		t.Fatal("stopped owner supplied a live catalog")
+	}
+	// Losing the GUI after Confirm leaves the original reviewed intent. The
+	// restarted host recovers exactly that intent; it never reissues a grant.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = startTest(t, o)
+	c = connect(t, s.Ready(), 'C')
+	if !proto.Equal(readIntent(), pending) {
+		t.Fatal("intent changed after restart")
+	}
+	b, err := (proto.MarshalOptions{Deterministic: true}).Marshal(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := &pb.DeleteTargetOperationIntent{ExpectedRevision: pending.Revision, ExpectedIntentId: intent.IntentId, ExpectedIntentSha256: digest(nil)}
+	remove := func() *pb.ResponseEnvelope {
+		return exchange(t, c, request(t, 227, &pb.TargetOperationIntentRequest{Action: &pb.TargetOperationIntentRequest_Delete{Delete: del}}))
+	}
+	if remove().GetError().GetCode() != pb.ErrorCode_ERROR_CODE_CONFLICT {
+		t.Fatal("incorrect intent digest accepted")
+	}
+	del.ExpectedIntentSha256 = digest(b)
+	cleared := remove().GetExecute().GetTargetOperationIntent().GetSnapshot()
+	if cleared == nil || cleared.Intent != nil || !proto.Equal(remove().GetExecute().GetTargetOperationIntent().GetSnapshot(), cleared) {
+		t.Fatal("intent deletion or idempotent replay failed")
+	}
+	if err := os.WriteFile(filepath.Join(o.DataDir, "target-operation.pb"), []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := exchange(t, c, readPending); r.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED {
+		t.Fatal("unreadable pending intent was hidden")
+	}
+}
+
+func TestDesktopSystemProxyToggle(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, c)
+	fake := memoryProxy{map[string]proxyValue{"server": {Key: "server", Value: "original", Present: true}}}
+	s.host.mu.Lock()
+	s.host.engine.proxy.backend = fake
+	s.host.canProxy = true
+	s.host.mu.Unlock()
+	startProfile(t, c, id)
+	ev := nextEvent(t, connect(t, s.Ready(), 'E'), true)
+	toggle := func(owner string, enable bool) bool {
+		conn := connect(t, s.Ready(), 'P')
+		b, _ := json.Marshal(map[string]any{"owner_epoch": owner, "enabled": enable})
+		if err := writeFrame(conn, b); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := readFrame(conn, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(resp) == "true"
+	}
+	if toggle("stale", true) || !toggle(ev.Owner, true) || !nextEvent(t, connect(t, s.Ready(), 'E'), true).SystemProxy {
+		t.Fatal("could not enable the displayed session")
+	}
+	if !toggle(ev.Owner, false) || nextEvent(t, connect(t, s.Ready(), 'E'), true).SystemProxy {
+		t.Fatal("could not disable the displayed session")
+	}
+	s.host.mu.Lock()
+	defer s.host.mu.Unlock()
+	if fake.values["server"].Value != "original" {
+		t.Fatal("lost original system proxy")
+	}
+}

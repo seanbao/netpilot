@@ -46,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _activityBrowseStorage = PageStorageBucket();
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
+  int _accessRefresh = 0;
   TargetIdentityView? _focusedTarget;
 
   void _openRecentProblems() {
@@ -103,6 +104,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             controller: _controller,
             activityBrowseStorage: recentProblems ?? _activityBrowseStorage,
             preferRecentProblems: recentProblems != null,
+            accessRefresh: _accessRefresh,
             spatialAccess: recentProblems == null && _spatialAccess,
             onSpatialAccessChanged: recentProblems != null
                 ? null
@@ -179,6 +181,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 unawaited(
                   _controller.syncTunnelStatus(ensureFreshAfterActive: true),
                 );
+              },
+              onRefresh: () {
+                if (state.operation.busy) return;
+                if (state.route == HomeRoute.activity) {
+                  setState(() => _accessRefresh++);
+                } else if (state.route == HomeRoute.advancedProfiles) {
+                  unawaited(_controller.restoreAppState());
+                }
+                unawaited(
+                    _controller.syncTunnelStatus(ensureFreshAfterActive: true));
+                unawaited(
+                    _controller.refreshRuntimeData(force: true, full: true));
               },
               onRouteSelected: (route) {
                 if (_recentProblemsBrowseStorage != null ||

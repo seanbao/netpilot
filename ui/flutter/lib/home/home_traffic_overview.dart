@@ -55,6 +55,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.liveWorkspace = false,
       this.profile,
       this.sessionNodeTraffic,
+      this.desktopOwnerEpoch,
       this.pathProbeResult,
       this.probeInProgress = false,
       this.onProbePaths,
@@ -73,6 +74,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.hasSavedSelectorGroupGrant});
 
   final RuntimeEvidenceOwner owner;
+  final String? desktopOwnerEpoch;
   final CoreStateVersionView minimumStateVersion;
   final Future<RuntimeConfigView> Function(String profileId) read;
   final bool snapshotAuthorityConfirmed;
@@ -803,7 +805,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         icon: Icons.timeline_rounded,
         name: (line) => targetEndpoint(line.target),
         monospaceName: true,
-        tag: (line) => (label: targetProtocol(context, line.target), technical: true),
+        tag: (line) =>
+            (label: targetProtocol(context, line.target), technical: true),
         searchPath: (line) =>
             '${line.hops.join(' ')} ${homeNetworkPath(context, line)}',
         description: (line) => [
@@ -1016,6 +1019,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         return HomeLiveConnections(
           key: ValueKey(mapScope),
           scene: projection.scene,
+          desktopOwnerEpoch:
+              _hasFreshSnapshot ? widget.desktopOwnerEpoch : null,
           sessionTraffic: _hasFreshSnapshot ? widget.sessionNodeTraffic : null,
           pathProbeResult: currentProbe(),
           selectorOverrides: _selectorOverrides,

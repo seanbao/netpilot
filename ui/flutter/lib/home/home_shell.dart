@@ -14,6 +14,7 @@ import '../design/foldable_workspace.dart';
 import '../help/netpilot_help_center.dart';
 import '../widgets/presentation.dart';
 import 'app_settings_sheet.dart';
+import '../platform/desktop/desktop_shortcuts.dart';
 
 const homePrimaryHomeSemanticsIdentifier = 'netpilot.nav.home';
 const homePrimaryAdvancedSemanticsIdentifier = 'netpilot.nav.advanced';
@@ -34,6 +35,7 @@ class HomeShell extends StatelessWidget {
     this.onRetryTunnelAuthority,
     required this.onRouteSelected,
     this.onOpenDiagnostics,
+    this.onRefresh,
     this.onPointerDown,
     this.onPointerUp,
     this.onPointerCancel,
@@ -53,6 +55,7 @@ class HomeShell extends StatelessWidget {
   final VoidCallback? onRetryTunnelAuthority;
   final ValueChanged<HomeRoute> onRouteSelected;
   final VoidCallback? onOpenDiagnostics;
+  final VoidCallback? onRefresh;
   // Explicit diagnostic hooks; the production HomeScreen leaves them unset.
   final VoidCallback? onPointerDown;
   final VoidCallback? onPointerUp;
@@ -107,7 +110,9 @@ class HomeShell extends StatelessWidget {
                     fontWeight: FontWeight.w600)),
       ),
     );
-    final shell = Scaffold(
+    void openSettings() => showNetPilotSettingsSheet(context,
+        appDiagnostics: appDiagnostics, onOpenDiagnostics: onOpenDiagnostics);
+    Widget shell = Scaffold(
       appBar: AppBar(
         key: connectionIdentity == null
             ? null
@@ -216,11 +221,7 @@ class HomeShell extends StatelessWidget {
             button: true,
             child: IconButton(
               tooltip: t.settings,
-              onPressed: () => showNetPilotSettingsSheet(
-                context,
-                appDiagnostics: appDiagnostics,
-                onOpenDiagnostics: onOpenDiagnostics,
-              ),
+              onPressed: openSettings,
               icon: const Icon(Icons.settings_outlined),
             ),
           ),
@@ -383,6 +384,13 @@ class HomeShell extends StatelessWidget {
               onSelected: onRouteSelected,
             ),
     );
+    if (t.isDesktop && onRefresh != null) {
+      shell = DesktopShortcuts(
+          onRoute: onRouteSelected,
+          onSettings: openSettings,
+          onRefresh: onRefresh!,
+          child: shell);
+    }
     if (onPointerDown == null &&
         onPointerUp == null &&
         onPointerCancel == null) {

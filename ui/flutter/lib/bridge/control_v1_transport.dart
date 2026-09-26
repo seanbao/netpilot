@@ -7,6 +7,19 @@ import 'package:flutter/services.dart';
 Future<void> writePlatformClipboardText(String text) =>
     Clipboard.setData(ClipboardData(text: text));
 
+/// Reads the platform modifier state once for a desktop workspace key press.
+String? desktopControlKey(KeyEvent event) {
+  final keyboard = HardwareKeyboard.instance;
+  if (event is! KeyDownEvent ||
+      !keyboard.isControlPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isMetaPressed ||
+      keyboard.isShiftPressed) {
+    return null;
+  }
+  return event.logicalKey.keyLabel;
+}
+
 const netPilotControlV1Channel = 'netpilot/control.v1';
 const netPilotTunnelAuthorityEventsChannel =
     'netpilot/tunnel-authority-events.v1';

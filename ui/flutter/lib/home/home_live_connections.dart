@@ -9,6 +9,7 @@ import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/value_formatters.dart';
+import '../platform/desktop/desktop_proxy_tile.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
@@ -115,6 +116,7 @@ class HomeLiveConnections extends StatefulWidget {
     super.key,
     required this.scene,
     required this.sessionTraffic,
+    this.desktopOwnerEpoch,
     required this.onInspectNode,
     required this.onInspectLine,
     required this.onBrowseNodes,
@@ -136,6 +138,7 @@ class HomeLiveConnections extends StatefulWidget {
   });
 
   final HomeNetworkScene scene;
+  final String? desktopOwnerEpoch;
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
@@ -312,22 +315,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final traffic = widget.sessionTraffic ??
           const AlwaysStoppedAnimation<Map<String, RuntimeNodeTrafficView>?>(
               null);
-      Widget buildPilot(Map<String, RuntimeNodeTrafficView>? sessionTraffic) {
-        final aggregate = !showTotals
-            ? null
-            : sessionTraffic != null
-                ? sessionTraffic.values.fold<RuntimeNodeTrafficView>(
-                    (upload: 0, download: 0),
-                    (sum, part) => (
-                          upload: sum.upload + part.upload,
-                          download: sum.download + part.download
-                        ))
-                : active == 0
-                    ? null
-                    : (
-                        upload: projection.activeUpload,
-                        download: projection.activeDownload
-                      );
+      Widget buildPilot(RuntimeNodeTrafficView? aggregate,
+          {bool sessionTotal = true}) {
         return current &&
                 (projection.lines.isNotEmpty ||
                     adaptiveAction != null ||
@@ -377,7 +366,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                     text('$active 条活跃', '$active active'),
                 ],
                 traffic: aggregate,
-                trafficIsSessionTotal: sessionTraffic != null,
+                trafficIsSessionTotal: aggregate != null && sessionTotal,
                 isAdaptiveAction: adaptiveAction != null,
                 action: attentionCount > 0
                     ? text('立即筛选', 'Filter now')
@@ -407,11 +396,33 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             : const SizedBox.shrink();
       }
 
-      final pilot = showTotals
-          ? ValueListenableBuilder(
-              valueListenable: traffic,
-              builder: (_, totals, __) => buildPilot(totals))
-          : buildPilot(null);
+      final Widget pilot;
+      if (!showTotals) {
+        pilot = buildPilot(null);
+      } else if (context.t.isDesktop) {
+        // The native per-node map credits each hop in the chain. The desktop
+        // event carries the independently measured total for the whole session.
+        pilot = DesktopSessionTraffic(
+            owner: widget.desktopOwnerEpoch, builder: buildPilot);
+      } else {
+        pilot = ValueListenableBuilder(
+            valueListenable: traffic,
+            builder: (_, totals, __) => buildPilot(
+                totals == null
+                    ? active == 0
+                        ? null
+                        : (
+                            upload: projection.activeUpload,
+                            download: projection.activeDownload
+                          )
+                    : totals.values.fold<RuntimeNodeTrafficView>(
+                        (upload: 0, download: 0),
+                        (sum, part) => (
+                              upload: sum.upload + part.upload,
+                              download: sum.download + part.download
+                            )),
+                sessionTotal: totals != null));
+      }
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
