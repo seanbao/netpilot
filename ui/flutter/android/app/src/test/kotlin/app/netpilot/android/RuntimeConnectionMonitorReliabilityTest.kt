@@ -13,6 +13,24 @@ private const val RELIABILITY_PROFILE = "profile-reliable"
 
 class RuntimeConnectionMonitorReliabilityTest {
     @Test
+    fun `a rejected telemetry attachment never arms unusable evidence wakes`() {
+        val owner = object : AndroidRuntimeMonitorTelemetryOwnerPort by ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE) {
+            override fun attach(subject: AndroidRuntimeMonitorTelemetrySubject,
+                acceptLease: (AndroidRuntimeMonitorTelemetryLease) -> Boolean
+            ) = AndroidRuntimeMonitorTelemetryAttachResult.Rejected("owner is occupied", false)
+        }
+        val deadlines = TestRoutePlanSnapshotDeadlines()
+        val monitor = monitor(RecordingRuntimeEvidencePort(), owner,
+            targetEvidenceCore = AndroidProductionRuntimeCorePorts, routePlanDeadlines = deadlines)
+        try {
+            monitor.start()
+            monitor.connected()
+            assertTrue(monitor.active)
+            assertEquals(0, deadlines.pendingCount)
+        } finally { monitor.stop() }
+    }
+
+    @Test
     fun `failed observation report remains pending until an empty poll retry succeeds`() {
         val evidence = RecordingRuntimeEvidencePort(failingCalls = setOf(1))
         val telemetry = ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE)
@@ -23,12 +41,14 @@ class RuntimeConnectionMonitorReliabilityTest {
         monitor.writeConnectionSnapshots(listOf(snapshot(state = "new", upload = 1L)))
 
         assertEquals(1L, monitor.statusSnapshot().pendingEventBatches)
+        assertTrue(monitor.hasPendingConnectionRetry())
         assertEquals(1L, monitor.statusSnapshot().reportFailures)
         assertEquals(0L, monitor.statusSnapshot().observationsReported)
 
         monitor.writeConnectionSnapshots(emptyList())
 
         assertEquals(0L, monitor.statusSnapshot().pendingEventBatches)
+        assertEquals(false, monitor.hasPendingConnectionRetry())
         assertEquals(1L, monitor.statusSnapshot().observationsReported)
         assertEquals(listOf("new", "new"), evidence.attempts.map { it.single().state })
         monitor.stop()

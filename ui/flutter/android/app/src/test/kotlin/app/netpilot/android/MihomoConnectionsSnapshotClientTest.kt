@@ -9,8 +9,82 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MihomoConnectionsSnapshotClientTest {
+    @Test
+    fun `disconnect releases a parked empty poller without an extra read or error`() {
+        val waiting = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val secondRead = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val client = MihomoRuntimeCommandClientConnection(
+            handler = object : RuntimeConnectionSnapshotHandler {
+                override fun connected() {}
+                override fun disconnected(message: String) = throw AssertionError(message)
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {}
+            },
+            connectionsDeltaJSON = {
+                if (reads.incrementAndGet() > 1) secondRead.countDown()
+                mihomoTestFrame(1)
+            },
+            pollIntervalMs = 2L,
+            idle = object : MihomoConnectionIdleWait {
+                override fun arm() = true
+                override fun disarm() {}
+                override fun close() = closed.countDown()
+                override fun awaitActivity() {
+                    waiting.countDown()
+                    check(closed.await(5, TimeUnit.SECONDS))
+                }
+            },
+        )
+        val done = FutureTask { client.connect() }
+        Thread(done).start()
+        try {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            assertFalse(secondRead.await(60, TimeUnit.MILLISECONDS))
+        } finally {
+            client.disconnect()
+        }
+        done.get(5, TimeUnit.SECONDS)
+        assertEquals(1, reads.get())
+    }
+
+    @Test
+    fun `empty cursor waits for activity while live rows and retained retries keep polling`() {
+        val frames = listOf(mihomoTestFrame(1),
+            mihomoTestFrame(2, """{"connections":[{"id":"flow"}]}"""),
+            mihomoTestFrame(3, """{"connections":[{"id":"flow","closedAt":"now"}]}"""), "", "")
+        val waits = mutableListOf<Int>()
+        var reads = 0
+        lateinit var client: MihomoRuntimeCommandClientConnection
+        client = MihomoRuntimeCommandClientConnection(
+            handler = object : RuntimeConnectionSnapshotHandler {
+                override fun connected() {}
+                override fun disconnected(message: String) = throw AssertionError(message)
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {}
+                override fun hasPendingConnectionRetry() = reads == 4
+            },
+            connectionsDeltaJSON = { frames[reads++] },
+            pollIntervalMs = 1L,
+            idle = object : MihomoConnectionIdleWait {
+                override fun arm() = true
+                override fun disarm() {}
+                override fun close() {}
+                override fun awaitActivity() {
+                    waits += reads
+                    if (reads == frames.size) client.disconnect()
+                }
+            },
+        )
+        client.connect()
+        assertEquals(listOf(1, 5), waits)
+    }
+
     @Test
     fun `distinct flow timestamps reuse two cursor-local formatters`() {
         var formats = 0

@@ -255,7 +255,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     private val effects: AndroidUnderlayEffects<NetworkValue>,
     private val routeLeaseGate: AndroidAppliedRouteLeaseGate<Owner, NetworkValue>,
     private val retryScheduler: AndroidUnderlayRetryScheduler,
-    private val routingContextSink: (AndroidPhysicalUnderlaySourceUpdate<NetworkValue>) -> Unit = {},
+    private val routingContextSink: AndroidRoutingNetworkContextPublisher? = null,
     private val serialLane: AndroidPhysicalUnderlaySerialLane =
         AndroidLockingPhysicalUnderlaySerialLane(),
     private val retryPolicy: AndroidUnderlayRetryPolicy = AndroidUnderlayRetryPolicy(),
@@ -653,6 +653,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 stateChanged.signalAll()
                 transaction
             }
+            routingContextSink?.retire(physicalEpoch, monitorGeneration)
             activeTransaction?.stop()
             val routeFailure = activeTransaction
                 ?.snapshot()
@@ -930,7 +931,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             }
         }
         if (!accepted) return
-        routingContextSink(source)
+        routingContextSink?.publish(source)
 
         when (update) {
             is AndroidPhysicalNetworkReady<NetworkValue> -> {
@@ -1046,6 +1047,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         }
         if (alreadyTerminal) return
 
+        routingContextSink?.retire(physicalEpoch, monitorGeneration)
         bootstrapGate.closePermanently()
         val activeTransaction = stateLock.withLock { transaction }
         activeTransaction?.stop()
@@ -1111,6 +1113,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     ) {
         val transactionEvidence = activeTransaction.snapshot()
         val cleanup = transactionEvidence.phase as? AndroidUnderlayPhase.CleanupPending ?: return
+        routingContextSink?.retire(physicalEpoch, monitorGeneration)
         val cleanupFailure = AndroidPhysicalUnderlayCoordinatorException(
             "physical route cleanup remains pending: ${cleanup.failure.detail}",
         )

@@ -49,6 +49,8 @@ class NetpilotQuickSettingsTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         listening = true
+        // SystemUI may still have the previous process's active tile.
+        if (presentedSnapshot == null) render(null)
         AndroidQuickSettingsTileRefresh.addListener(authorityRefresh)
         refreshAsync()
     }
@@ -98,7 +100,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
         togglePending = true
         invalidatePresentedSnapshot()
-        renderPendingAction()
+        render(null)
         val applicationContext = applicationContext
         val accepted = AndroidQuickSettingsTileProcessRuntime.submitToggle(
             action = { productionCoordinator(applicationContext).toggle(presented) },
@@ -240,21 +242,13 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
     }
 
-    private fun render(snapshot: AndroidQuickSettingsTileActionSnapshot) {
+    private fun render(snapshot: AndroidQuickSettingsTileActionSnapshot?) {
         if (destroyed) return
         val tile = qsTile ?: return
-        val phase = snapshot.phase
-        val stateText = getString(phase.stateResource())
+        val phase = snapshot?.phase
+        val stateText = getString(phase?.stateResource() ?: R.string.quick_settings_tile_state_working)
         tile.label = getString(R.string.quick_settings_tile_label)
-        tile.state = when (phase) {
-            AndroidQuickSettingsTilePhase.On -> Tile.STATE_ACTIVE
-            AndroidQuickSettingsTilePhase.Off,
-            AndroidQuickSettingsTilePhase.NeedsAttention,
-            -> Tile.STATE_INACTIVE
-            AndroidQuickSettingsTilePhase.Starting,
-            AndroidQuickSettingsTilePhase.Stopping,
-            -> Tile.STATE_INACTIVE
-        }
+        tile.state = if (phase == AndroidQuickSettingsTilePhase.On) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.contentDescription = getString(
             R.string.quick_settings_tile_content_description,
             stateText,
@@ -267,26 +261,6 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
         tile.updateTile()
         presentedSnapshot = snapshot
-    }
-
-    private fun renderPendingAction() {
-        if (destroyed) return
-        val tile = qsTile ?: return
-        val stateText = getString(R.string.quick_settings_tile_state_working)
-        tile.label = getString(R.string.quick_settings_tile_label)
-        // Keep long-press navigation available. The coordinator serializes repeated toggle taps.
-        tile.state = Tile.STATE_INACTIVE
-        tile.contentDescription = getString(
-            R.string.quick_settings_tile_content_description,
-            stateText,
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = stateText
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            tile.stateDescription = stateText
-        }
-        tile.updateTile()
     }
 
     private fun showMessage(resource: Int) {

@@ -1077,6 +1077,68 @@ void main() {
     });
   }
 
+  testWidgets('late subscription failure cannot describe a replacement profile',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<ProfileContentLeaseView>();
+    h.client.subscriptionContent = waiting.future;
+    await h.mount(tester);
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    await h.mount(tester, profile: _profile('profile-c', 'switched.yaml'));
+    waiting
+        .completeError(StateError('connection lost partway through download'));
+    await _frame(tester);
+    await h.showIdentity(tester);
+    expect(find.text('switched'), findsOneWidget);
+    expect(find.byKey(const Key('profile-maintenance-outcome')), findsNothing);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+    expect(h.saved, isEmpty);
+  });
+
+  testWidgets('a downloaded lease is released after the page is disposed',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<ProfileContentLeaseView>();
+    h.client.subscriptionContent = waiting.future;
+    await h.mount(tester);
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    await tester.pumpWidget(const SizedBox());
+    waiting.complete(_lease);
+    await _frame(tester);
+    expect(h.released, [_lease]);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'same ID replaced during a subscription fetch cannot preview stale content',
+      (tester) async {
+    final h = _Harness();
+    final waiting = Completer<ProfileContentLeaseView>();
+    h.client.subscriptionContent = waiting.future;
+    await h.mount(tester,
+        profile: _profile('profile-a', 'before.yaml', sha: 'old'));
+    final check = find.text('Check for updates');
+    await h.reveal(tester, check);
+    await tester.tap(check);
+    await _frame(tester);
+    await h.mount(tester,
+        profile: _profile('profile-a', 'changed.yaml', sha: 'new'));
+    waiting.complete(_lease);
+    await _frame(tester);
+    expect(h.released, [_lease]);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
   testWidgets('large metadata review stays bounded at enlarged phone text',
       (tester) async {
     tester.view.physicalSize = const Size(393, 873);

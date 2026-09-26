@@ -4,6 +4,7 @@ import app.netpilot.contract.v1.CancelDisposition
 import app.netpilot.contract.v1.CancelRequest
 import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ExecuteRequest
+import app.netpilot.contract.v1.HostSnapshotRequest
 import app.netpilot.contract.v1.LoadUiPreferencesRequest
 import app.netpilot.contract.v1.NegotiateRequest
 import app.netpilot.contract.v1.Operation
@@ -25,6 +26,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidControlV1HostCoordinatorTest {
+    @Test
+    fun `the next authority read is admitted as soon as the previous reply is visible`() {
+        val coordinator = AndroidControlV1HostCoordinator(dispatcher(::preferences), nowMs = { NOW })
+        fun snapshot(id: String) = envelope(id, NOW + 5_000)
+            .setExecute(ExecuteRequest.newBuilder().setGetHostSnapshot(HostSnapshotRequest.getDefaultInstance()))
+            .build().toByteArray()
+        // Delay retirement bookkeeping until the caller has observed the first reply and
+        // submitted its next fresh OP219. The provider and the reply owner can both run.
+        val lock = coordinator.javaClass.getDeclaredField("lifecycleLock").apply { isAccessible = true }
+        try {
+            val next = synchronized(lock.get(coordinator)) {
+                val first = submit(coordinator, snapshot("previous-snapshot"))
+                assertEquals(AndroidControlV1Admission.ACCEPTED, first.admission)
+                assertEquals("previous-snapshot", first.response.get(2, TimeUnit.SECONDS).requestId)
+                submit(coordinator, snapshot("next-snapshot")).also {
+                    assertEquals(AndroidControlV1Admission.ACCEPTED, it.admission)
+                }
+            }
+            assertEquals("next-snapshot", next.response.get(2, TimeUnit.SECONDS).requestId)
+        } finally {
+            coordinator.close()
+            assertTrue(coordinator.awaitTermination(2_000))
+        }
+    }
+
     @Test
     fun `deadline keeps admitted trace after raw bytes have been scrubbed`() {
         val loaderStarted = CountDownLatch(1)

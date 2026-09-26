@@ -211,6 +211,19 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `a network lost just before subscription cannot leave startup evidence bound to Wi-Fi`() {
+        val f = ConfigurationRevocationFixture(
+            ordinaryBinding = true, routePlanPorts = false, loseNetworkAtSubscription = true,
+        )
+        try {
+            assertEquals(0, f.ordinaryBindCalls.get())
+            assertEquals(null, f.ordinaryDNS.source)
+            f.changeOrdinaryNetwork(CUSTODY_WIFI)
+            assertEquals(CUSTODY_WIFI, f.ordinaryBoundNetwork.get())
+        } finally { f.monitor.stop() }
+    }
+
+    @Test
     fun `failed ordinary bind on a network callback allows same network retry`() {
         val f = ConfigurationRevocationFixture(smartRouting = false, ordinaryBinding = true)
         try {
@@ -1026,6 +1039,7 @@ private class ConfigurationRevocationFixture(
     smartRouting: Boolean = true,
     ordinaryBinding: Boolean = false,
     ordinaryDNSApplied: Boolean = true,
+    loseNetworkAtSubscription: Boolean = false,
     policyEnabled: Boolean = true,
     initialSelectorControlRevision: Long = 0L,
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
@@ -1053,8 +1067,10 @@ private class ConfigurationRevocationFixture(
     @Volatile var onBuild: (AndroidRuntimeSnapshot) -> Unit = {}
     private val nativeInstalled = AtomicReference<AndroidCoreRoutePlanSnapshot?>(null)
     val deadlines = ConfigurationRevocationDeadlines()
-    val networkChanges = ConfigurationRevocationNetworkChanges()
     private val network = AtomicReference<AndroidRoutingNetworkContext?>(CUSTODY_WIFI)
+    val networkChanges = ConfigurationRevocationNetworkChanges {
+        if (loseNetworkAtSubscription) network.set(null)
+    }
     val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = { error(it) })
     private val owner = exactRuntimeTestOwner(smartRouting = smartRouting,
         sourceStateVersion = testCoreStateVersion(1),
@@ -1281,10 +1297,13 @@ private class ConfigurationOrdinaryDNSNative(private val artifact: String) : And
     override fun invalidatePublication(publicationToken: String) { assertEquals(publication, publicationToken); source = null }
 }
 
-private class ConfigurationRevocationNetworkChanges : AndroidRoutingNetworkContextChangePort {
+private class ConfigurationRevocationNetworkChanges(
+    private val beforeSubscribe: () -> Unit,
+) : AndroidRoutingNetworkContextChangePort {
     private val callback = AtomicReference<(() -> Unit)?>(null)
     val activeSubscriptions = AtomicInteger(0)
     override fun subscribe(onChange: () -> Unit): AutoCloseable {
+        beforeSubscribe()
         check(callback.compareAndSet(null, onChange))
         activeSubscriptions.incrementAndGet()
         return AutoCloseable {

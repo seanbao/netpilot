@@ -86,6 +86,7 @@ func (m *Manager) pruneRecentlyClosedLocked(cutoff time.Time) {
 func (m *Manager) removeOldestClosedLocked() {
 	entry := heap.Pop(&m.closedByTime).(*recentlyClosedTracker)
 	m.recentlyClosed.Delete(entry.id)
+	m.monitor.signalActivity()
 }
 
 // The heap keeps the soonest-expiring closure at the head even if concurrent

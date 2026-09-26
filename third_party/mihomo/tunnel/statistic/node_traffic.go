@@ -53,6 +53,7 @@ func (m *Manager) ResetNodeTraffic() {
 	m.monitor.rows = nil
 	m.monitor.nodeTotals = nil
 	m.nodeTraffic.mu.Unlock()
+	m.monitor.signalActivity()
 }
 
 type trackerTraffic struct {
@@ -85,6 +86,7 @@ func (m *Manager) trackTraffic(chain C.Chain, enabled bool, epoch uint64) tracke
 		if counter == nil {
 			counter = &nodeTrafficCounter{}
 			book.nodes[name] = counter
+			m.monitor.signalActivity()
 		}
 		traffic.nodes = append(traffic.nodes, counter)
 	}
@@ -99,6 +101,7 @@ func (t trackerTraffic) uploaded(bytes int64) {
 	for _, node := range t.nodes {
 		node.upload.Add(bytes)
 	}
+	t.manager.monitor.signalActivity()
 }
 
 func (t trackerTraffic) downloaded(bytes int64) {
@@ -109,4 +112,5 @@ func (t trackerTraffic) downloaded(bytes int64) {
 	for _, node := range t.nodes {
 		node.download.Add(bytes)
 	}
+	t.manager.monitor.signalActivity()
 }

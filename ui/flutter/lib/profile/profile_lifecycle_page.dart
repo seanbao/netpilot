@@ -934,15 +934,35 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     );
   }
 
-  Future<void> _withContent(
-      ProfileContentLeaseView lease, Future<void> Function() action) async {
+  Future<void> _withContent(Future<ProfileContentLeaseView?> Function() acquire,
+      Future<void> Function(ProfileContentLeaseView) action) async {
+    final epoch = _ownerEpoch;
+    final source = widget.profile;
+    final release = widget.releaseContent;
+    bool ownsSource() =>
+        mounted &&
+        epoch == _ownerEpoch &&
+        widget.profile?.contentSha256 == source?.contentSha256 &&
+        widget.profile?.configHash == source?.configHash;
+    final ProfileContentLeaseView? lease;
     try {
-      await action();
+      lease = await acquire();
+    } catch (_) {
+      if (ownsSource()) rethrow;
+      return;
+    }
+    if (lease == null) return;
+    try {
+      if (!ownsSource()) {
+        if (mounted) _selectionChanged();
+        return;
+      }
+      await action(lease);
     } finally {
       // A pending durable mutation owns its pinned body until reconciliation.
       if (_pendingUpdate?.contentLease != lease || _pendingHandle == null) {
         try {
-          await widget.releaseContent(lease);
+          await release(lease);
         } catch (_) {/* Lease expires. */}
       }
     }
@@ -981,15 +1001,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   Future<void> _restoreBackup() async {
     if (_createdProfileName != null || _profileMutationBlocked) return;
     final epoch = _ownerEpoch;
-    final picked = await widget.pickFile();
-    if (picked == null) return;
-    final lease = picked.contentLease;
-    if (!mounted || epoch != _ownerEpoch) {
-      await _releaseQuietly(lease);
-      if (mounted) _selectionChanged();
-      return;
-    }
-    await _withContent(lease, () async {
+    await _withContent(() async => (await widget.pickFile())?.contentLease,
+        (lease) async {
       if (_profileMutationBlocked) return;
       bool replace = false;
       if (widget.creationSource == null && _lifecycle != null) {
@@ -1056,18 +1069,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     final state = _lifecycle;
     final source = state?.subscription;
     if (state == null || source == null) return;
-    final epoch = _ownerEpoch;
-    final lease = await widget.client.fetchSubscription(
-        source.url, source.urlSha256,
-        trustedLanHttps: source.trustedLanHttps);
-    if (!mounted || epoch != _ownerEpoch) {
-      await _releaseQuietly(lease);
-      if (mounted) _selectionChanged();
-      return;
-    }
     await _withContent(
-        lease,
-        () => _review(ProfileUpdateView(
+        () => widget.client.fetchSubscription(source.url, source.urlSha256,
+            trustedLanHttps: source.trustedLanHttps),
+        (lease) => _review(ProfileUpdateView(
             profileId: state.profileId,
             configurationRevision: state.configurationRevision,
             kind: ProfileUpdateKindView.yaml,
@@ -1100,19 +1105,12 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       });
       return;
     }
-    final epoch = _ownerEpoch;
     final trustedLanHttps = _importTrustedLanHttps;
     final hash = 'sha256:${sha256.convert(utf8.encode(url))}';
-    final lease = await widget.client
-        .fetchSubscription(url, hash, trustedLanHttps: trustedLanHttps);
-    if (!mounted || epoch != _ownerEpoch) {
-      await _releaseQuietly(lease);
-      if (mounted) _selectionChanged();
-      return;
-    }
     await _withContent(
-        lease,
-        () => _review(ProfileUpdateView(
+        () => widget.client
+            .fetchSubscription(url, hash, trustedLanHttps: trustedLanHttps),
+        (lease) => _review(ProfileUpdateView(
               kind: ProfileUpdateKindView.yaml,
               sourceName: name,
               contentLease: lease,

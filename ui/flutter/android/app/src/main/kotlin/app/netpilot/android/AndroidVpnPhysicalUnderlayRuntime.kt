@@ -84,7 +84,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
     private val registrationFactory: AndroidPhysicalNetworkRegistrationFactory<NetworkValue>,
     private val effects: AndroidUnderlayEffects<NetworkValue>,
     private val retryScheduler: AndroidUnderlayRetryScheduler,
-    private val routingContextSink: (AndroidPhysicalUnderlaySourceUpdate<NetworkValue>) -> Unit = {},
+    private val routingContextSink: AndroidRoutingNetworkContextPublisher? = null,
     private val allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAuthority::next,
     private val createSocketProtector: (
         AndroidAppliedRouteLeaseGate<Any, NetworkValue>,

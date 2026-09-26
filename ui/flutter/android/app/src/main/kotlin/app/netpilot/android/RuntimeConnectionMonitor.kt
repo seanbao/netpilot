@@ -260,8 +260,13 @@ internal class RuntimeConnectionMonitor(
         // The engine already runs: accept only subsequent Go rows, never
         // retro-label initial traffic. This optional source failure does not
         // prevent the command connection or enable policy/grants/probes.
-        prepareOrdinaryObservationSource()
         synchronized(lifecycleLock) {
+            if (!stopped && routeNetworkSubscription == null && (ordinaryObservations != null || routePlanControlEnabled())) {
+                routeNetworkSubscription = routePlanNetworkChanges.subscribe(::refreshRouteSnapshotAfterNetworkChange)
+            }
+            // Register before reading: a loss between the first bind and subscription would
+            // otherwise leave the old network's ordinary capture installed.
+            prepareOrdinaryObservationSource()
             // Selector control needs the exact native owner even when ordinary
             // evidence or scoped RoutePlan publication is unavailable.
             val artifactSHA256 = artifactOwner?.artifact?.routeAuthorityHash
@@ -269,8 +274,6 @@ internal class RuntimeConnectionMonitor(
                 runCatching { routeCatalogOwner?.bind("$connectionProducerID:1", artifactSHA256) }
                     .onFailure { logWarning("native selector owner unavailable") }
             }
-            if (!stopped && routeNetworkSubscription == null && (ordinaryObservations != null || routePlanControlEnabled()))
-                routeNetworkSubscription = routePlanNetworkChanges.subscribe(::refreshRouteSnapshotAfterNetworkChange)
         }
         val admission = connectionOwner.launch(
             acceptTicket = { ticket ->
@@ -828,6 +831,11 @@ internal class RuntimeConnectionMonitor(
         onConnectionFailed(detail)
     }
 
+    override fun hasPendingConnectionRetry(): Boolean =
+        eventBuffer.pendingItemCount() != 0L || synchronized(connectionSnapshotLock) {
+            unsettledConnectionSnapshots.values.any(RuntimeConnectionSnapshot::closed)
+        }
+
     override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
         if (stopped) {
             return
@@ -1308,7 +1316,7 @@ internal class RuntimeConnectionMonitor(
 
     /** Also polls when every dial failed and the native connection list is empty. */
     private fun armTargetEvidenceWake() {
-        if ((targetEvidencePump == null && dnsEvidencePump == null) || artifactOwner == null || !active) return
+        if ((targetEvidencePump == null && dnsEvidencePump == null) || artifactOwner == null || currentTelemetryLease() == null) return
         synchronized(targetWakeLock) {
             if (targetWake != null || !active) return
             val generation = ++targetWakeGeneration

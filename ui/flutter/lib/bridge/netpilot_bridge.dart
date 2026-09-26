@@ -1505,7 +1505,53 @@ class NetPilotBridge {
     // has been reconciled. This keeps lifecycle buttons behind the same
     // process-rebuild barrier as Start, Stop, and Recover.
     await recoverHostCommands();
+    final pending = _pendingStopTunnelReceipt;
+    final authority = _hostControl.latest;
+    if (pending != null && authority != null) {
+      await _retireStopBeforeExternalStart(pending, authority);
+    }
     return _hostControl.getTunnelStatus();
+  }
+
+  // An independent Start can replace the stopped tombstone before the UI reattaches.
+  // Retire only the old command's local recovery handle. A later user Stop must obtain
+  // its own fresh authority and cannot inherit this command or its outcome.
+  Future<void> _retireStopBeforeExternalStart(
+      HostCommandReceiptView pending, HostControlAuthority authority) async {
+    final old = pending.targetTunnel;
+    final live = authority.tunnel.lifecycle.sessionCursor;
+    if (_inFlightStopTunnel != null ||
+        old == null ||
+        live == null ||
+        authority.tunnel.lifecycle.state != TunnelLifecycleStateView.running ||
+        authority.tunnel.runtime.nativeOwnerConfirmed != true ||
+        live.generation < old.generation + 2 ||
+        live.opaqueId == old.opaqueId ||
+        live.updatedAt <= old.updatedAt ||
+        authority.nonterminalPublicCommands.any(
+            (command) => _sameMutationHandle(command.handle, pending.handle))) {
+      return;
+    }
+    try {
+      final receipt = pending.isTerminal
+          ? pending
+          : await _controlV1Client.queryHostCommand(pending.handle);
+      _requireRecoveredCommandProgress(receipt, pending);
+      final settledAt = receipt.terminalAt;
+      if (receipt.state == common.MutationState.MUTATION_STATE_COMMITTED &&
+          receipt.targetTunnel == old &&
+          settledAt > 0 &&
+          settledAt < live.updatedAt &&
+          authority.hostStateVersion.covers(receipt.hostStateVersion) &&
+          identical(_pendingStopTunnelReceipt, pending) &&
+          _inFlightStopTunnel == null) {
+        _clearPendingStopTunnel();
+      }
+    } on NetPilotControlV1Exception {
+      // Keep exact recovery pending. The current session still has its own status read.
+    } on FormatException {
+      // A malformed receipt cannot retire a handle.
+    }
   }
 
   Future<HostDiagnosticsView> hostDiagnostics() async {

@@ -55,12 +55,19 @@ internal fun interface AndroidRoutingNetworkContextChangePort {
     fun subscribe(onChange: () -> Unit): AutoCloseable
 }
 
+internal interface AndroidRoutingNetworkContextPublisher {
+    fun publish(source: AndroidPhysicalUnderlaySourceUpdate<*>)
+    fun retire(epoch: AndroidVpnPhysicalEpoch, generation: Long)
+}
+
 /** Process authority fenced by the physical-underlay owner generation and callback revision. */
-internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkContextChangePort {
+internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkContextChangePort,
+    AndroidRoutingNetworkContextPublisher {
     private data class Owner(
         val physicalEpoch: AndroidVpnPhysicalEpoch,
         val monitorGeneration: Long,
         val revision: Long,
+        val retired: Boolean = false,
     )
 
     private val lock = Any()
@@ -83,13 +90,25 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
     }
 
-    fun publish(source: AndroidPhysicalUnderlaySourceUpdate<*>) {
+    override fun retire(epoch: AndroidVpnPhysicalEpoch, generation: Long) {
+        val listeners = synchronized(lock) {
+            val current = owner ?: return
+            if (current.physicalEpoch != epoch || current.monitorGeneration != generation || current.retired) return
+            owner = current.copy(retired = true)
+            if (context == null) return
+            context = null
+            subscriptions.toList()
+        }
+        notifyChanged(listeners)
+    }
+
+    override fun publish(source: AndroidPhysicalUnderlaySourceUpdate<*>) {
         val notify = synchronized(lock) {
             val update = source.update
             val previous = owner
             val newerOwner = previous == null ||
                 update.ownerGeneration > previous.monitorGeneration ||
-                update.ownerGeneration == previous.monitorGeneration &&
+                !previous.retired && update.ownerGeneration == previous.monitorGeneration &&
                 source.physicalEpoch == previous.physicalEpoch && update.revision > previous.revision
             if (!newerOwner) return
             val previousContext = context
@@ -116,7 +135,11 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
         // No authority lock is held across controller or native calls. Callbacks read the
         // latest context again, so delayed delivery can never renew an earlier network.
-        notify.forEach { subscription ->
+        notifyChanged(notify)
+    }
+
+    private fun notifyChanged(listeners: List<Subscription>) {
+        listeners.forEach { subscription ->
             if (!subscription.closed.get()) runCatching { subscription.onChange() }
                 .onFailure { NetpilotLog.w("NetpilotNetwork", "routing context refresh failed", it) }
         }

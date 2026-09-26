@@ -9,6 +9,35 @@ import org.junit.Test
 
 class AndroidPlatformNotificationReceiptTest {
     @Test
+    fun `persisted applied session after process death needs its exact live owner before the tile is active`() {
+        val authority = activeBaseline()
+        val expected = checkNotNull(authority.tunnelSession).ref
+        val cold = AndroidQuickSettingsTileActionSnapshot.from(authority) { false }
+        assertEquals(AndroidQuickSettingsTilePhase.NeedsAttention, cold.phase)
+        assertNull(cold.stopTarget)
+        val live = AndroidQuickSettingsTileActionSnapshot.from(authority) { it == expected }
+        assertEquals(AndroidQuickSettingsTilePhase.On, live.phase)
+        assertEquals(AndroidVpnNotificationStopTarget.active(authority), live.stopTarget)
+    }
+
+    @Test
+    fun `ordinary refresh suppresses only the same visible receipt and live action tokens`() {
+        val stamp = AndroidPlatformNotificationReceiptPolicy.stamp(unknownScenario().publicationRequest)
+        val desired = AndroidVpnNotificationPresentation(
+            "VPN", "Connected", "vpn", "open", "Disconnect", "one-shot", stamp.stopTarget?.value, stamp,
+        )
+        var posts = 0
+        repeat(20) { publishChangedVpnNotification(desired, { desired.copy() }) { posts++ } }
+        assertEquals(0, posts)
+        val stale = listOf(null, desired.copy(text = "Starting"), desired.copy(stop = "consumed"),
+            desired.copy(stopTarget = null), desired.copy(stopLabel = "断开"), desired.copy(stamp = null),
+            desired.copy(stamp = stamp.copy(preferencesGeneration = stamp.preferencesGeneration + 1)))
+        for (previous in stale) publishChangedVpnNotification(desired, { previous }) { posts++ }
+        publishChangedVpnNotification(desired, { error("readback unavailable") }) { posts++ }
+        assertEquals(stale.size + 1, posts)
+    }
+
+    @Test
     fun `request and receipt bind exact claim preference Host version and rendered content`() {
         val scenario = unknownScenario()
         val request = scenario.publicationRequest

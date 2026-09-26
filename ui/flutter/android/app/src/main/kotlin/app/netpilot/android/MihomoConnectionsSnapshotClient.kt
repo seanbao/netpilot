@@ -16,6 +16,7 @@ internal interface RuntimeConnectionSnapshotHandler {
     fun disconnected(message: String)
     fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>)
     fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) = Unit
+    fun hasPendingConnectionRetry(): Boolean = false
 }
 
 internal data class AndroidNodeTraffic(val upload: Long, val download: Long)
@@ -30,11 +31,25 @@ internal fun interface RuntimeCommandClientFactory {
 }
 
 internal object MihomoRuntimeCommandClientFactory : RuntimeCommandClientFactory {
-    override fun create(handler: RuntimeConnectionSnapshotHandler): RuntimeCommandClientConnection =
-        MihomoRuntimeCommandClientConnection(
+    override fun create(handler: RuntimeConnectionSnapshotHandler): RuntimeCommandClientConnection {
+        val waiter = Mihomo.newConnectionMonitorWaiter()
+        return MihomoRuntimeCommandClientConnection(
             handler = handler,
             connectionsDeltaJSON = Mihomo::connectionsMonitorDeltaJSON,
+            idle = object : MihomoConnectionIdleWait {
+                override fun arm() = waiter.arm()
+                override fun awaitActivity() = waiter.waitForActivity()
+                override fun disarm() = waiter.disarm()
+                override fun close() = waiter.close()
+            },
         )
+    }
+}
+
+internal interface MihomoConnectionIdleWait : AutoCloseable {
+    fun arm(): Boolean
+    fun awaitActivity()
+    fun disarm()
 }
 
 /** Blocking snapshot poller; its process-owned thread is bounded by RuntimeConnectionMonitor. */
@@ -43,6 +58,7 @@ internal class MihomoRuntimeCommandClientConnection(
     private val connectionsDeltaJSON: (String) -> String,
     private val pollIntervalMs: Long = 1_000L,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val idle: MihomoConnectionIdleWait? = null,
 ) : RuntimeCommandClientConnection {
     private val stopped = AtomicBoolean(false)
     private val wakeSignal = Semaphore(0)
@@ -54,11 +70,20 @@ internal class MihomoRuntimeCommandClientConnection(
 
     override fun connect() {
         try {
-            readSnapshot(initial = true)
             while (!stopped.get()) {
-                wakeSignal.tryAcquire(pollIntervalMs, TimeUnit.MILLISECONDS)
+                val armed = !cursor.hasActiveConnections && idle?.arm() == true
+                readSnapshot(initial = cursor.token.isEmpty())
                 if (stopped.get()) break
-                readSnapshot(initial = false)
+                val nextPoll = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(pollIntervalMs)
+                if (armed) {
+                    if (!cursor.hasActiveConnections && !handler.hasPendingConnectionRetry()) {
+                        idle.awaitActivity()
+                    }
+                    idle.disarm()
+                }
+                // Keep the normal sampling cadence during bursts. After a long idle,
+                // the first flow is observable immediately.
+                wakeSignal.tryAcquire(nextPoll - System.nanoTime(), TimeUnit.NANOSECONDS)
             }
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -70,6 +95,8 @@ internal class MihomoRuntimeCommandClientConnection(
                         ?: failure.javaClass.simpleName,
                 )
             }
+        } finally {
+            idle?.close()
         }
     }
 
@@ -86,6 +113,7 @@ internal class MihomoRuntimeCommandClientConnection(
     override fun disconnect() {
         stopped.set(true)
         wakeSignal.release()
+        idle?.close()
     }
 }
 
@@ -104,6 +132,7 @@ internal class MihomoConnectionDeltaCursor(
         private set
     private var epoch: String? = null
     private val active = mutableMapOf<String, RuntimeConnectionSnapshot>()
+    val hasActiveConnections: Boolean get() = active.isNotEmpty()
     private val recentlyClosed = linkedMapOf<String, Long>()
 
     fun accept(json: String): MihomoConnectionDelta {

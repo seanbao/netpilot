@@ -128,7 +128,7 @@ test-mihomo-patch:
 	cd third_party/mihomo && go test -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && go test -count=1 ./component/mmdb
 	cd third_party/mihomo && go test -count=1 ./dns
-	cd third_party/mihomo && go test -count=1 ./hub
+	cd third_party/mihomo && go test -count=1 ./hub ./hub/route
 	cd third_party/mihomo && go test -count=1 ./hub/executor
 	cd third_party/mihomo && go test -count=1 ./tunnel/statistic
 	cd third_party/mihomo && go test -count=1 ./tunnel
@@ -149,7 +149,7 @@ test-mihomo-patch-race:
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/mmdb
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub ./hub/route
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub/executor
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel/statistic
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel

@@ -155,13 +155,19 @@ def verify_takeover_evidence(
         raise TakeoverEvidenceError("competing VPN service was not still active after the test")
     if "198.18.0.1/32" not in tun or "state UNKNOWN" not in tun:
         raise TakeoverEvidenceError("competing VPN tun0 address was not still active after the test")
-    connectivity_markers = (
-        "type: VPN",
-        "InterfaceName: tun0",
-        "198.18.0.1/32",
-        f"EstablishingAppUid: {competitor_uid}",
-    )
-    if any(marker not in connectivity for marker in connectivity_markers):
+    vpn_rows = [
+        line for line in connectivity.splitlines()
+        if line.lstrip().startswith("NetworkAgentInfo")
+        and re.search(r"\bInterfaceName: tun0\b", line)
+        and re.search(r"(?<![.\d])198\.18\.0\.1/32\b", line)
+        and (
+            ("type: VPN[" in line and "state: CONNECTED/CONNECTED" in line)
+            or "ni{VPN CONNECTED extra: VPN:app.netpilot.android.test}" in line
+        )
+    ]
+    if len(vpn_rows) != 1 or set(re.findall(
+        r"\b(?:EstablishingAppUid|OwnerUid): (\d+)\b", vpn_rows[0],
+    )) != {str(competitor_uid)}:
         raise TakeoverEvidenceError(
             "Android connectivity did not attribute the active VPN to the competing package UID"
         )

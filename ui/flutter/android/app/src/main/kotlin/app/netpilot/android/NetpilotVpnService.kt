@@ -1493,7 +1493,7 @@ class NetpilotVpnService : VpnService() {
             retryScheduler = AndroidUnderlayHandlerRetryScheduler.forHandler(
                 Handler(Looper.getMainLooper()),
             ),
-            routingContextSink = AndroidRoutingNetworkContextAuthority::publish,
+            routingContextSink = AndroidRoutingNetworkContextAuthority,
             createSocketProtector = { routeGate, routeOwner ->
                 val binder = AndroidExactSocketRouteBinder.forVpnService(routeGate, this)
                 binder.protectorForOwner(routeOwner)
@@ -3684,6 +3684,8 @@ class NetpilotVpnService : VpnService() {
     private fun refreshDurableRunningNotification(
         capability: AndroidPlatformVpnServiceBoundCapability,
     ) {
+        // A recovered native owner can become observable without a durable phase change.
+        AndroidQuickSettingsTileRefresh.request(applicationContext)
         alwaysOnBootEnrollment.value.running()
         AndroidPlatformVpnServiceAuthorityNotificationRefresher(
             readCurrentLanguageTag = {
@@ -4212,6 +4214,8 @@ class NetpilotVpnService : VpnService() {
             invalidateRecovery = { invalidateDurableRecoverySession() },
             retireNotificationReplay = { retireFrameworkNotificationReplay() },
             stageDurableStop = {
+                val context = applicationContext
+                Handler(Looper.getMainLooper()).post { AndroidQuickSettingsTileRefresh.request(context) }
                 val composition = AndroidNetpilotPlatformStateProcessRuntime.acquire(this)
                 AndroidRevokedVpnPermissionStopCoordinator(
                     repository = composition.repository,
@@ -4224,54 +4228,37 @@ class NetpilotVpnService : VpnService() {
         )
         runCatching { AndroidAlwaysOnBootEnrollment.update(this, false) }
             .onFailure { auditAndroidAlwaysOnBoot("disarm_unavailable") }
-        val stopResult = revoke.durableStop.mapCatching { result ->
-            check(
-                result is AndroidVpnNotificationStopResult.Staged ||
-                    result is AndroidVpnNotificationStopResult.Committed ||
-                    result is AndroidVpnNotificationStopResult.DurableWakeDeferred ||
-                    result == AndroidVpnNotificationStopResult.NoActiveTunnel,
-            ) { "Android VPN revoke returned a non-durable Stop result: $result" }
-            result
-        }
-        stopResult.onSuccess { result ->
-            val logicalID = when (result) {
-                is AndroidVpnNotificationStopResult.Staged -> result.logicalID
-                is AndroidVpnNotificationStopResult.DurableWakeDeferred -> result.logicalID
-                is AndroidVpnNotificationStopResult.Committed,
-                AndroidVpnNotificationStopResult.NoActiveTunnel,
-                AndroidVpnNotificationStopResult.Superseded,
-                AndroidVpnNotificationStopResult.Cancelled,
-                is AndroidVpnNotificationStopResult.Failed,
-                -> null
-            }
-            logicalID?.let { target ->
-                val retained = revokedStopConvergenceTarget.updateAndGet { current ->
-                    current?.also {
-                        check(it == target) {
-                            "Android VPN revoke changed its durable Stop convergence target"
-                        }
-                    } ?: target
+        revoke.finish(
+            recordStop = { result ->
+                val target = when (result) {
+                    is AndroidVpnNotificationStopResult.Staged -> result.logicalID
+                    is AndroidVpnNotificationStopResult.DurableWakeDeferred -> result.logicalID
+                    is AndroidVpnNotificationStopResult.Committed,
+                    AndroidVpnNotificationStopResult.NoActiveTunnel -> null
+                    else -> error("Android VPN revoke returned a non-durable Stop result: $result")
                 }
-                check(retained == target) {
-                    "Android VPN revoke did not retain its exact Stop convergence target"
+                if (target != null) {
+                    check(revokedStopConvergenceTarget.updateAndGet { it ?: target } == target) {
+                        "Android VPN revoke changed its durable Stop convergence target"
+                    }
                 }
-            }
-            recordEvent("Android VPN revoke durable Stop result=${result.javaClass.simpleName}")
-        }.onFailure { failure ->
-            // Every later idle-recovery entry rechecks permission and retries this durable Stop.
-            // Therefore a transient SQLite failure cannot synthesize Restore from Active+Detached.
-            NetpilotLog.e(TAG, "Android VPN revoke could not stage durable Stop", failure)
-            recordEvent("Android VPN revoke durable Stop staging failed")
-        }
-        if (revoke.fence.durableControl) {
-            retireDurableRuntime(revoke.fence.reason)
-        } else {
-            scheduleUnadmittedForegroundCleanup(revoke.fence.reason)
-        }
-        stopSelf()
+                recordEvent("Android VPN revoke durable Stop result=${result.javaClass.simpleName}")
+            },
+            reportFailure = { failure ->
+                NetpilotLog.e(TAG, "Android VPN revoke could not stage durable Stop", failure)
+                recordEvent("Android VPN revoke durable Stop staging failed")
+            },
+            retire = {
+                if (revoke.fence.durableControl) {
+                    retireDurableRuntime(revoke.fence.reason)
+                } else {
+                    scheduleUnadmittedForegroundCleanup(revoke.fence.reason)
+                }
+            },
+            stopService = { super.onRevoke() },
+        )
         NetpilotLog.w(TAG, "stop source: Android VpnService.onRevoke")
         recordEvent("stop source: Android VpnService.onRevoke")
-        super.onRevoke()
     }
 
     private fun hasRuntimeResources(): Boolean =
@@ -4584,7 +4571,9 @@ class NetpilotVpnService : VpnService() {
     }
 
     internal fun confirmsNativeRuntimeOwner(ref: AndroidTunnelSessionRef): Boolean =
-        durableNativeRuntimeOwner.isInitialized() && durableNativeRuntime.confirmsOwner(ref)
+        platformOwnershipFence.confirmsCurrentOwner {
+            durableNativeRuntimeOwner.isInitialized() && durableNativeRuntime.confirmsOwner(ref)
+        }
 
     internal fun volatilePhysicalUnderlaySnapshot(): AndroidVpnPhysicalUnderlayRuntimeSnapshot =
         if (physicalUnderlayRuntimeOwner.isInitialized()) {

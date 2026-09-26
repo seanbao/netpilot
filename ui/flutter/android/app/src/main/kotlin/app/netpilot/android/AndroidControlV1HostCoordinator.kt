@@ -461,10 +461,11 @@ internal class AndroidControlV1HostCoordinator(
                 dispatchRequestBytes?.fill(0)
                 // Always let exchange return, even after the reply deadline won. Dispatcher finalizers
                 // are responsible for completing request and mutation journal state.
-                dispatchPendingReply(
-                    pendingRequest,
-                    exchangeOnBackgroundLane(decoded, pendingRequest.correlation),
-                )
+                val response = exchangeOnBackgroundLane(decoded, pendingRequest.correlation)
+                // The provider has finished. A caller observing this reply may immediately need
+                // the same reserved slot for its next authority read or Stop.
+                pendingRequest.releaseAdmissionOnce()
+                dispatchPendingReply(pendingRequest, response)
             } finally {
                 state.set(AndroidControlV1ProcessTaskState.FINISHED)
                 runner.compareAndSet(currentThread, null)

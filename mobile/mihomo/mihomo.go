@@ -576,8 +576,6 @@ func Shutdown() error {
 		shutdownErr = fmt.Errorf("reset mihomo configuration: %w", err)
 	}
 	closeAllConnections()
-	statistic.DefaultManager.ResetRecentlyClosed()
-	statistic.DefaultManager.ResetNodeTraffic()
 	state.mu.Lock()
 	state.initialized = false
 	state.configLoaded = false
@@ -587,6 +585,8 @@ func Shutdown() error {
 	state.controller = controllerIdentity{}
 	state.routeConfig = ""
 	state.mu.Unlock()
+	statistic.DefaultManager.ResetRecentlyClosed()
+	statistic.DefaultManager.ResetNodeTraffic()
 	tunnel.ClearRouteResolutionSelector()
 	runtime.GC()
 	debug.FreeOSMemory()
@@ -834,6 +834,21 @@ func ConnectionsJSON() (string, error) {
 func ConnectionsMonitorJSON() (string, error) {
 	return connectionsJSON(false)
 }
+
+// ConnectionMonitorWaiter carries wakeups only. The cursor-bound delta remains
+// the sole source of data and session identity.
+type ConnectionMonitorWaiter struct {
+	waiter *statistic.ConnectionMonitorWaiter
+}
+
+func NewConnectionMonitorWaiter() *ConnectionMonitorWaiter {
+	return &ConnectionMonitorWaiter{waiter: statistic.DefaultManager.NewConnectionMonitorWaiter()}
+}
+
+func (w *ConnectionMonitorWaiter) Arm() bool        { return w.waiter.Arm() }
+func (w *ConnectionMonitorWaiter) WaitForActivity() { w.waiter.Wait() }
+func (w *ConnectionMonitorWaiter) Disarm()          { w.waiter.Disarm() }
+func (w *ConnectionMonitorWaiter) Close()           { w.waiter.Close() }
 
 // ConnectionsMonitorDeltaJSON returns a cursor-bound connection delta for the
 // Android monitor. An empty result leaves the cursor unchanged.

@@ -101,8 +101,16 @@ internal data class AndroidQuickSettingsTileActionSnapshot(
     }
 
     companion object {
-        fun from(authority: AndroidPlatformStateAuthority): AndroidQuickSettingsTileActionSnapshot {
+        fun from(
+            authority: AndroidPlatformStateAuthority,
+            confirmsOwner: (AndroidTunnelSessionRef) -> Boolean = AndroidVpnProcessController::confirmsNativeRuntimeOwner,
+        ): AndroidQuickSettingsTileActionSnapshot {
             val phase = AndroidQuickSettingsTileStateProjector.project(authority)
+            if (phase == AndroidQuickSettingsTilePhase.On &&
+                authority.tunnelSession?.ref?.let(confirmsOwner) != true
+            ) {
+                return AndroidQuickSettingsTileActionSnapshot(AndroidQuickSettingsTilePhase.NeedsAttention)
+            }
             return AndroidQuickSettingsTileActionSnapshot(
                 phase = phase,
                 stopTarget = if (phase == AndroidQuickSettingsTilePhase.On) {

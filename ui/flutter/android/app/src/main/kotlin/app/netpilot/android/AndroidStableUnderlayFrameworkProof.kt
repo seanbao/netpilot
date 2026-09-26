@@ -33,9 +33,16 @@ internal fun LinkProperties.stableUnderlayProof(
 ): String = AndroidStableUnderlayProof.create(
     bootIdentity = bootIdentity,
     networkHandle = networkHandle,
-    link = runCatching { stableUnderlayLink(sdkInt) }.getOrNull(),
+    link = readStableUnderlayLink(sdkInt) { stableUnderlayLink(sdkInt) },
     privateDigest = AndroidMihomoControllerSecrets::stableUnderlayProof,
 )
+
+// RouteInfo.getType() is public from API 33. Earlier devices cannot prove route equality.
+internal fun readStableUnderlayLink(
+    sdkInt: Int,
+    readLink: () -> AndroidStableUnderlayLink,
+): AndroidStableUnderlayLink? =
+    if (sdkInt < Build.VERSION_CODES.TIRAMISU) null else runCatching(readLink).getOrNull()
 
 @Suppress("NewApi")
 private fun LinkProperties.stableUnderlayLink(sdkInt: Int): AndroidStableUnderlayLink {
@@ -46,8 +53,6 @@ private fun LinkProperties.stableUnderlayLink(sdkInt: Int): AndroidStableUnderla
             "${address.address.underlayAddress()}/${address.prefixLength};${address.flags};${address.scope}"
         },
         routes = routes.map { route ->
-            // Android 7/8 do not expose route type; without it route equality is unproven.
-            check(sdkInt >= Build.VERSION_CODES.Q)
             val destination = route.destination
             "${destination.address.underlayAddress()}/${destination.prefixLength};" +
                 "${route.gateway?.underlayAddress().orEmpty()};${route.`interface`.orEmpty()};${route.type}"

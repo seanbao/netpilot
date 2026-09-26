@@ -10,6 +10,25 @@ import org.junit.Test
 
 class AndroidVpnServiceDurableAdmissionTest {
     @Test
+    fun `conflicting revoke receipt still retires the instance and stops it even if retirement throws`() {
+        val execution = AndroidVpnServiceRevokeExecution(
+            AndroidVpnServiceRevokeFencePermit(true, "revoked"),
+            Result.success(AndroidVpnNotificationStopResult.Staged("replacement")),
+        )
+        val calls = mutableListOf<String>()
+        val failure = runCatching {
+            execution.finish(
+                recordStop = { error("different outstanding Stop") },
+                reportFailure = { calls += checkNotNull(it.message) },
+                retire = { calls += "retire"; error("cleanup unavailable") },
+                stopService = { calls += "stop" },
+            )
+        }.exceptionOrNull()
+        assertEquals("cleanup unavailable", failure?.message)
+        assertEquals(listOf("different outstanding Stop", "retire", "stop"), calls)
+    }
+
+    @Test
     fun `application wide revoke fences lanes even when callback Service was unadmitted`() {
         val events = mutableListOf<String>()
 
@@ -56,6 +75,17 @@ class AndroidVpnServiceDurableAdmissionTest {
         assertFalse(first.revoke())
         assertTrue(first.isRevoked())
         assertFalse(replacement.isRevoked())
+    }
+
+    @Test
+    fun `tile and Activity cannot confirm a native owner retained across platform revoke`() {
+        val fence = AndroidVpnServicePlatformOwnershipFence()
+        assertTrue(fence.confirmsCurrentOwner { true })
+        assertFalse(fence.confirmsCurrentOwner {
+            fence.revoke()
+            true // SQLite Stop has not retired the native ledger yet.
+        })
+        assertFalse(fence.confirmsCurrentOwner { error("already revoked") })
     }
 
     @Test

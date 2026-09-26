@@ -7,6 +7,16 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class AndroidStableUnderlayProofTest {
+    @Test
+    fun `only platforms with the public route type API read a stable link proof`() {
+        var reads = 0
+        for (api in 24..37) {
+            val link = readStableUnderlayLink(api) { reads++; link() }
+            assertEquals(api >= 33, link != null)
+        }
+        assertEquals(5, reads)
+    }
+
     private val boot = "boot-id:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     private val digest: (ByteArray) -> String = { bytes ->
         "sha256:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {

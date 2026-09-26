@@ -1382,6 +1382,44 @@ void main() {
     expect(typed.calls, isNot(contains('listHostCommands:')));
   });
 
+  for (final proof in ['confirmed', 'no native owner', 'overlapping times']) {
+    test('a tile successor reconciles the previous app Stop with $proof',
+        () async {
+      final typed = _RecordingControlV1Client();
+      final bridge = testNetPilotBridge(controlV1Client: typed);
+      await bridge.startTunnel(profileId: 'profile-1', smartRouting: false);
+      await bridge.stopTunnel();
+      final prior = typed._pendingHostCommand!;
+      final terminal = await typed.queryHostCommand(prior.handle);
+      final old = prior.targetTunnel!;
+      final successor = TunnelSessionCursorView(
+        opaqueId: 'tile-session',
+        generation: old.generation + 2,
+        revision: 1,
+        updatedAt: terminal.terminalAt + (proof == 'overlapping times' ? 0 : 1),
+      );
+      typed
+        .._hostGeneration += 1
+        .._tunnelSession = successor
+        .._tunnelProfileId = 'profile-1'
+        .._tunnelPhase = 'active'
+        ..reportedNativeOwner = proof != 'no native owner';
+      final mutations = typed.hostMutationCount;
+      expect((await bridge.tunnelStatus()).lifecycle.sessionCursor, successor);
+      expect(typed.hostMutationCount, mutations,
+          reason: 'reattachment only reads');
+      if (proof == 'confirmed') {
+        await bridge.stopTunnel();
+        expect(typed.lastStoppedExpected, successor);
+        expect(typed.hostMutationCount, mutations + 1);
+      } else {
+        await expectLater(bridge.stopTunnel(),
+            throwsA(isA<HostControlCommandTimeoutException>()));
+        expect(typed.hostMutationCount, mutations);
+      }
+    });
+  }
+
   test('a later fresh OP219 snapshot reveals a pending Stop', () async {
     final typed = _RecordingControlV1Client();
     final rebuilt = testNetPilotBridge(controlV1Client: typed);
@@ -2728,6 +2766,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
   bool deferStartWitnessWithCancellableCursor = false;
   bool freshStartReturnsUnknown = false;
   bool freshStopReturnsUnknown = false;
+  bool? reportedNativeOwner;
   bool stopResponseProjectionPending = false;
   bool adoptHostCommandQueryVersion = true;
   int pendingHostCommandQueriesBeforeTerminal = 0;
@@ -3722,6 +3761,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
         controlEndpointActive: active,
         controlEndpoint:
             active ? const TunnelControlEndpointView(port: 7890) : null,
+        nativeOwnerConfirmed: reportedNativeOwner,
         observedAt: 1000 + _hostGeneration,
       ),
     );

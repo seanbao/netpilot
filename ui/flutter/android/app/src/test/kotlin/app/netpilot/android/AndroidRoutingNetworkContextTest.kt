@@ -20,6 +20,21 @@ class AndroidRoutingNetworkContextTest {
     fun cleanup() = AndroidRoutingNetworkContextAuthority.resetForTest()
 
     @Test
+    fun `retired context notifies once and late callbacks or stops cannot affect the successor`() {
+        val authority = AndroidRoutingNetworkContextAuthority
+        val generations = mutableListOf<Long?>()
+        authority.subscribe { generations += authority.snapshot()?.androidNetworkGeneration }.use {
+            authority.publish(ready(1))
+            authority.retire(epoch, 7)
+            authority.retire(epoch, 7)
+            authority.publish(ready(99))
+            authority.publish(ready(1, ownerGeneration = 8))
+            authority.retire(epoch, 7)
+            assertEquals(listOf(7L, null, 8L), generations)
+        }
+    }
+
+    @Test
     fun `ready underlay publishes only minimal typed network context`() {
         AndroidRoutingNetworkContextAuthority.publish(ready(revision = 5))
 

@@ -302,7 +302,24 @@ internal class AndroidVpnServiceRevokeFencePermit internal constructor(
 internal class AndroidVpnServiceRevokeExecution internal constructor(
     val fence: AndroidVpnServiceRevokeFencePermit,
     val durableStop: Result<AndroidVpnNotificationStopResult>,
-)
+) {
+    fun finish(
+        recordStop: (AndroidVpnNotificationStopResult) -> Unit,
+        reportFailure: (Throwable) -> Unit,
+        retire: () -> Unit,
+        stopService: () -> Unit,
+    ) {
+        try {
+            durableStop.mapCatching(recordStop).onFailure(reportFailure)
+        } finally {
+            try {
+                retire()
+            } finally {
+                stopService()
+            }
+        }
+    }
+}
 
 /**
  * One-way proof that Android revoked this exact VpnService instance's platform ownership.
@@ -316,6 +333,10 @@ internal class AndroidVpnServicePlatformOwnershipFence {
     fun revoke(): Boolean = revoked.compareAndSet(false, true)
 
     fun isRevoked(): Boolean = revoked.get()
+
+    // The native ledger remains available for cleanup after Android has withdrawn the VPN.
+    fun confirmsCurrentOwner(readNativeOwner: () -> Boolean): Boolean =
+        !isRevoked() && readNativeOwner() && !isRevoked()
 }
 
 /**

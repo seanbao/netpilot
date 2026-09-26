@@ -481,10 +481,17 @@ assert_physical_device_awake_and_unlocked() {
 }
 
 package_uid() {
-    local package_name="$1"
+    local package_name="$1" listing
+    if listing="$(adb_shell cmd package list packages -U --user current "$package_name")" &&
+        [[ "$listing" == *" uid:"* ]]; then
+        # PackageManager also returns prefix matches such as the androidTest package.
+        printf '%s\n' "$listing" | tr -d '\r' | awk -v name="package:$package_name" '
+            $1 == name && NF == 2 && $2 ~ /^uid:[1-9][0-9]*$/ { print substr($2, 5) }'
+        return
+    fi
+    # Keep older PackageManager implementations that expose only dumpsys userId.
     adb_shell dumpsys package "$package_name" |
-        sed -nE 's/^[[:space:]]*userId=([0-9]+).*/\1/p' |
-        head -n 1
+        sed -nE 's/^[[:space:]]*userId=([0-9]+).*/\1/p'
 }
 
 capture_takeover_evidence() {

@@ -24,6 +24,69 @@ func monitorTestTracker(m *Manager, start time.Time, metadata *C.Metadata) *tcpT
 	return tracker
 }
 
+func TestIdleConnectionMonitorWakesForChangesWithoutConsumingDeltas(t *testing.T) {
+	m := testManager()
+	w := m.NewConnectionMonitorWaiter()
+	defer w.Close()
+	initial := m.SnapshotConnectionMonitor("")
+	flow := monitorTestTracker(m, time.Now(), &C.Metadata{})
+	cases := []struct {
+		name string
+		act  func()
+	}{
+		{"join", func() { m.Join(flow) }},
+		{"short terminal", func() { m.Leave(flow) }},
+		{"failed dial", func() { m.RememberClosedInfo(flow.Info(), time.Now()) }},
+		{"late node upload", func() { flow.traffic.uploaded(1) }},
+		{"late node download", func() { flow.traffic.downloaded(1) }},
+		{"node addition", func() { m.trackTraffic(C.Chain{"new"}, true, m.monitor.epoch.Load()) }},
+		{"terminal expiry", func() { m.pruneRecentlyClosed(time.Now().Add(time.Hour)) }},
+		{"cursor reset", m.ResetRecentlyClosed},
+		{"session reset", m.ResetNodeTraffic},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !w.Arm() {
+				t.Fatal("could not arm idle monitor")
+			}
+			tc.act() // entirely between the snapshot and entry to Wait
+			select {
+			case <-w.changed:
+			default:
+				t.Fatal("activity was lost")
+			}
+		})
+	}
+	if delta := m.SnapshotConnectionMonitor(initial.Cursor); delta == nil || !delta.Full || delta.Epoch == initial.Epoch {
+		t.Fatalf("wakeup consumed the successor's full delta: %+v", delta)
+	}
+}
+
+func TestIdleConnectionMonitorCloseUnblocksAndCannotDisarmSuccessor(t *testing.T) {
+	m := testManager()
+	old, next := m.NewConnectionMonitorWaiter(), m.NewConnectionMonitorWaiter()
+	defer next.Close()
+	if !old.Arm() || next.Arm() {
+		t.Fatal("idle slot did not retain its owner")
+	}
+	done := make(chan struct{})
+	go func() { old.Wait(); close(done) }()
+	old.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect stranded the poller")
+	}
+	if old.Arm() || !next.Arm() {
+		t.Fatal("retired waiter retained the idle slot")
+	}
+	old.Disarm()
+	old.Close()
+	if m.monitor.idleWaiter.Load() != next {
+		t.Fatal("retired waiter detached its successor")
+	}
+}
+
 func TestConnectionsMonitorDeltaHeartbeatTerminalAndCatchup(t *testing.T) {
 	m := testManager()
 	now := time.Now()

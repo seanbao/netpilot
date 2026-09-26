@@ -31,6 +31,60 @@ type connectionMonitor struct {
 	scan       uint64
 	rows       map[string]connectionMonitorRow
 	nodeTotals map[string]NodeTraffic
+	idleWaiter atomic.Pointer[ConnectionMonitorWaiter]
+}
+
+// The Android poller arms before taking a snapshot. A change racing the snapshot
+// remains signalled until Wait, even if the entire flow has closed by then.
+type ConnectionMonitorWaiter struct {
+	monitor *connectionMonitor
+	changed chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func (m *Manager) NewConnectionMonitorWaiter() *ConnectionMonitorWaiter {
+	return &ConnectionMonitorWaiter{monitor: &m.monitor, changed: make(chan struct{}, 1), closed: make(chan struct{})}
+}
+
+func (w *ConnectionMonitorWaiter) Arm() bool {
+	select {
+	case <-w.changed:
+	default:
+	}
+	if !w.monitor.idleWaiter.CompareAndSwap(nil, w) {
+		return false
+	}
+	select {
+	case <-w.closed:
+		w.Disarm()
+		return false
+	default:
+		return true
+	}
+}
+
+func (w *ConnectionMonitorWaiter) Wait() {
+	select {
+	case <-w.changed:
+	case <-w.closed:
+	}
+}
+
+func (w *ConnectionMonitorWaiter) Disarm() { w.monitor.idleWaiter.CompareAndSwap(w, nil) }
+
+func (w *ConnectionMonitorWaiter) Close() {
+	w.once.Do(func() { close(w.closed) })
+	w.Disarm()
+}
+
+func (m *connectionMonitor) signalActivity() {
+	if w := m.idleWaiter.Load(); w != nil && m.idleWaiter.CompareAndSwap(w, nil) {
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
+	}
 }
 
 type connectionMonitorRow struct {

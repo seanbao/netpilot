@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -72,6 +73,27 @@ class TakeoverFixture:
 
 
 class AndroidVpnTakeoverEvidenceTest(unittest.TestCase):
+    def test_api_35_connectivity_requires_matching_uid_on_the_same_live_vpn(self) -> None:
+        row = (
+            "NetworkAgentInfo{network{103} ni{VPN CONNECTED extra: VPN:app.netpilot.android.test} "
+            "lp{{InterfaceName: tun0 LinkAddresses: [ 198.18.0.1/32 ]}} "
+            "nc{[ Transports: WIFI|VPN OwnerUid: 10138 AdminUids: [10138] ]}}"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = TakeoverFixture(Path(directory))
+            fixture.connectivity.write_text(row)
+            self.assertEqual(10138, fixture.verify().competitor_uid)
+            for wrong in (
+                row.replace("OwnerUid: 10138", "OwnerUid: 101380"),
+                row.replace("OwnerUid: 10138", "OwnerUid: 10135") + "\nOwnerUid: 10138",
+                row.replace("OwnerUid: 10138", "EstablishingAppUid: 10135 OwnerUid: 10138"),
+                row.replace("ni{VPN CONNECTED", "ni{VPN DISCONNECTED"),
+            ):
+                with self.subTest(wrong=wrong):
+                    fixture.connectivity.write_text(wrong)
+                    with self.assertRaises(TakeoverEvidenceError):
+                        fixture.verify()
+
     def test_accepts_distinct_owner_and_live_competing_vpn(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = TakeoverFixture(Path(directory)).verify()
@@ -149,6 +171,32 @@ class AndroidVpnTakeoverEvidenceTest(unittest.TestCase):
 
 
 class AndroidVpnTakeoverSourceBoundaryTest(unittest.TestCase):
+    def test_gate_reads_exact_current_user_package_uid_with_legacy_fallback(self) -> None:
+        gate = (REPO_ROOT / "scripts/android-vpn-takeover-e2e-gate.sh").read_text()
+        function = "package_uid() {" + gate.split("package_uid() {", 1)[1].split("\n}", 1)[0] + "\n}"
+        android = """
+adb_shell() {
+    if [[ "$*" == "cmd package list packages -U --user current app.netpilot.android" ]]; then
+        printf '%s\\n' "$listing_fixture"
+    elif [[ "$*" == "dumpsys package app.netpilot.android" ]]; then
+        printf '%s\\n' '    userId=10135 gids=[]'
+    else
+        return 1
+    fi
+}
+"""
+        for listing, expected in (
+            ("package:app.netpilot.android.test uid:110138\r\npackage:app.netpilot.android uid:110135\r", "110135"),
+            ("package:app.netpilot.android.test uid:110138", ""),
+            ("Unknown option: -U", "10135"),
+        ):
+            with self.subTest(listing=listing):
+                result = subprocess.run(
+                    ["bash", "-c", android + function + '\nlisting_fixture="$1"; package_uid app.netpilot.android', "bash", listing],
+                    capture_output=True, check=True, text=True,
+                )
+                self.assertEqual(expected, result.stdout.strip())
+
     def test_gate_binds_current_artifacts_real_consent_evidence_and_cleanup(self) -> None:
         gate = (
             REPO_ROOT / "scripts/android-vpn-takeover-e2e-gate.sh"

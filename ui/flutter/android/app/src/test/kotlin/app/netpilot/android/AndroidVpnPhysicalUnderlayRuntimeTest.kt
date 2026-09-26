@@ -573,13 +573,13 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
                 serviceGeneration = 3L,
                 tun = tun,
                 allocateMonitorGeneration = allocator::next,
-                routingContextSink = AndroidRoutingNetworkContextAuthority::publish,
+                routingContextSink = AndroidRoutingNetworkContextAuthority,
             )
             val replacement = Fixture(
                 serviceGeneration = 4L,
                 tun = tun,
                 allocateMonitorGeneration = allocator::next,
-                routingContextSink = AndroidRoutingNetworkContextAuthority::publish,
+                routingContextSink = AndroidRoutingNetworkContextAuthority,
             )
             try {
                 old.runtime.start()
@@ -603,6 +603,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
                     assertNull(AndroidRoutingNetworkContextAuthority.snapshot())
                 }
                 old.runtime.stop()
+                assertNull(AndroidRoutingNetworkContextAuthority.snapshot())
                 tun.closeCurrent()
 
                 replacement.runtime.start()
@@ -741,7 +742,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
         serviceGeneration: Long = 3L,
         val tun: FakeTun = FakeTun(),
         allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAllocator()::next,
-        routingContextSink: (AndroidPhysicalUnderlaySourceUpdate<String>) -> Unit = {},
+        routingContextSink: AndroidRoutingNetworkContextPublisher? = null,
         underlayEffects: AndroidUnderlayEffects<String>? = null,
     ) {
         val registration = FakeRegistration()

@@ -260,6 +260,26 @@ internal enum class NativeNotificationText {
 
 internal data class NativeNotificationCopy(val title: String, val body: String)
 
+/** Fields owned by an ordinary VPN status refresh, including both immutable action tokens. */
+internal data class AndroidVpnNotificationPresentation<Token : Any>(
+    val title: String,
+    val text: String,
+    val channel: String?,
+    val open: Token,
+    val stopLabel: String?,
+    val stop: Token?,
+    val stopTarget: String?,
+    val stamp: AndroidPlatformNotificationReceiptStamp?,
+)
+
+internal fun <Token : Any> publishChangedVpnNotification(
+    desired: AndroidVpnNotificationPresentation<Token>?,
+    readActive: () -> AndroidVpnNotificationPresentation<Token>?,
+    publish: () -> Unit,
+) {
+    if (desired == null || desired != runCatching(readActive).getOrNull()) publish()
+}
+
 internal fun nativeNotificationText(language: String?, key: NativeNotificationText): String {
     val zh = language?.trim()?.lowercase() != "en"
     return when (key) {
@@ -312,32 +332,41 @@ internal class AndroidVpnNotificationController(
         nativeNotificationCopyForStatus(language, status)
 
     fun notifyState(title: String, text: String) {
-        synchronized(publicationLock) {
-            runCatching {
-                val notification = notificationLocked(title, text)
-                frameworkNotifications.prepareForPublication(notification)
-                notificationManager().notify(notificationID, notification)
-            }.onFailure(onFailure)
-        }
+        runCatching { notifyStateOrThrow(title, text, languageProvider()) }.onFailure(onFailure)
     }
 
     fun notifyState(title: String, text: String, language: String?) {
-        synchronized(publicationLock) {
-            runCatching {
-                val notification = notificationLocked(title, text, language)
-                frameworkNotifications.prepareForPublication(notification)
-                notificationManager().notify(notificationID, notification)
-            }.onFailure(onFailure)
-        }
+        runCatching { notifyStateOrThrow(title, text, language) }.onFailure(onFailure)
     }
 
     /** Authority-aware refresh: notify failure is propagated to its explicit result boundary. */
-    fun notifyStateOrThrow(title: String, text: String, language: String) {
+    fun notifyStateOrThrow(title: String, text: String, language: String?) {
         synchronized(publicationLock) {
             val notification = notificationLocked(title, text, language)
             frameworkNotifications.prepareForPublication(notification)
-            notificationManager().notify(notificationID, notification)
+            val manager = notificationManager()
+            publishChangedVpnNotification(notification.presentation(), readActive = {
+                manager.activeNotifications.singleOrNull { it.id == notificationID && it.tag == null }
+                    ?.notification?.presentation()
+            }) { manager.notify(notificationID, notification) }
         }
+    }
+
+    private fun Notification.presentation(): AndroidVpnNotificationPresentation<PendingIntent>? {
+        if (flags and Notification.FLAG_ONGOING_EVENT == 0 || (actions?.size ?: 0) > 1) return null
+        val action = actions?.singleOrNull()
+        val stamp = receiptStamp(extras)
+        if (extras.containsKey(EXTRA_RECEIPT_EFFECT_ID) && stamp == null) return null
+        return AndroidVpnNotificationPresentation(
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return null,
+            text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return null,
+            channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) channelId else null,
+            open = contentIntent ?: return null,
+            stopLabel = action?.title?.toString(),
+            stop = action?.actionIntent,
+            stopTarget = extras.getString(EXTRA_ACTION_STOP_TARGET),
+            stamp = stamp,
+        )
     }
 
     fun notification(
